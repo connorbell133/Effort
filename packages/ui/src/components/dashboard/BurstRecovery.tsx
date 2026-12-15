@@ -4,6 +4,7 @@ import { burstResultLine } from "../../shared/burstResult";
 import type { BurstCreateReceipt, OperationReceipt } from "../../shared/effort";
 import { api } from "../../lib/api";
 import { burstRequests, subscribeBurstRequests, withBurstRequestLock } from "../../lib/burstRecovery";
+import { errorText } from "../../lib/errorText";
 import { watchBurstReceipt } from "../../lib/burstConfirmation";
 import { SettingsSection } from "../settings/settingsLayout";
 import { Button } from "../ui/button";
@@ -65,7 +66,7 @@ export function useBurstRecovery(effort: string, onStarted?: () => void) {
       if (receipt) present(requestId, receipt.result, receipt);
       else report(requestId, "The host has no saved result for this request yet.");
     } catch (error) {
-      report(requestId, String(error));
+      report(requestId, errorText(error));
     } finally {
       checks.current.delete(requestId);
       setCheckingId(current => current === requestId ? null : current);
@@ -77,7 +78,7 @@ export function useBurstRecovery(effort: string, onStarted?: () => void) {
       const dismissed = await withBurstRequestLock(effort, () => burstRequests.clear(effort, requestId));
       if (!dismissed) report(requestId, "Another app window is still waiting for this request.");
     } catch (error) {
-      report(requestId, String(error));
+      report(requestId, errorText(error));
     }
   };
   return { requestId, notice: currentNotice, checking, check, dismiss, present, report };

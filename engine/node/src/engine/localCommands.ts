@@ -1,6 +1,6 @@
 import { changePlacement } from "./terminalPlacement.ts";
 import { createHash } from "node:crypto";
-import { projectConfigUpdate, projectIdentity, projectOwnedKey } from "./projectConfig.ts";
+import { projectConfigUpdate, projectIdentity, projectOwnedKey, validCheckoutCap } from "./projectConfig.ts";
 import { existsSync } from "node:fs";
 import { changeHold, holdLines, holdMessage, holdsIn, leasePort, startService } from "./checkoutRuntime.ts";
 import { dirname, join, resolve } from "node:path";
@@ -27,6 +27,15 @@ import { fill, loadBurst, starter } from "./burst.ts";
 import type { Note } from "../shared/effort.ts";
 
 const object = (v: unknown): v is Bag => !!v && typeof v === "object" && !Array.isArray(v);
+/** Every client's write of checkout_policy.max_checkouts: a malformed cap is refused, never saved to read as "no cap". */
+function refuseBadCap(data: Bag, keys: string[], glob: boolean) {
+  const target = [...(glob ? [] : ["burst"]), "checkout_policy", "max_checkouts"];
+  if (keys.some((k, i) => k !== target[i])) return;
+  const cap = target.reduce<unknown>((node, k) => (node && typeof node === "object" ? (node as Bag)[k] : undefined), data);
+  if (cap !== undefined && !validCheckoutCap(cap))
+    throw Error("checkout_policy.max_checkouts: expected a whole number, 0 for no cap (got " + JSON.stringify(cap) + ")");
+}
+
 export function config(cfg: Bag, a: Bag, effortOnly = false) {
   if (!a.op) return JSON.stringify(cfg, null, 2);
   if (!a.key || (a.value === undefined && a.op !== "unset"))
@@ -74,6 +83,7 @@ export function config(cfg: Bag, a: Bag, effortOnly = false) {
         val = { ...node[last], ...val };
       }
       node[last] = val;
+      refuseBadCap(data, keys, !!a.glob);
     }
     writeJson(path, data);
     return path + ": " + key + (a.op === "unset" ? " removed" : " = " + JSON.stringify(node[last]));

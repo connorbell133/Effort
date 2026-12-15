@@ -24,6 +24,10 @@ def snap(mode, args):
             return { blocks = { { creator_name = "com.superlogical.terminal", block_id = "b1" } } }
           end
           if method == "session.view" then return { windows = {} } end
+          if method == "target.resolve" then
+            if MODE == "nil" then return nil end
+            return { results = { { target = { session_id = "session:here" } } } }
+          end
           return {}
         end }
         """.replace("MODE", repr(mode))
@@ -44,6 +48,11 @@ class SnapLua(unittest.TestCase):
         r = snap("ok", {"sid": "session:live"})
         self.assertIsNone(r["gone"])
         self.assertEqual(len(list(r["blocks"].values())), 1)
+
+    def test_an_unknown_block_names_no_session(self):
+        # A link to a block Rex does not know (EFT-263): no session, not "attempt to index a nil value".
+        self.assertIsNone(snap("nil", {"name": "block:xyz", "block": "block:xyz"})["sid"])
+        self.assertEqual(snap("ok", {"name": "block:b1", "block": "block:b1"})["sid"], "session:here")
 
 
 if __name__ == "__main__":

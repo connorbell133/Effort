@@ -231,7 +231,7 @@ PR merge readiness is configurable. The starter gates require a non-draft PR, pa
 
 ## Accept, reject and queued bursts
 
-The dashboard Burst dialog previews a proposed checkout using the same plan check as the CLI. Its Checkout picker starts at Automatic. Choose Run → After… to use the preceding burst’s checkout, then approve and queue the proposal. The checkout map lists queued work beneath its target checkout. Completion reports offer **Accept work** and **Reject work**.
+The dashboard Burst dialog previews a proposed checkout using the same plan check as the CLI. Its Checkout picker starts at Automatic. Choose Run → After… to use the preceding burst’s checkout, then approve and queue the proposal. The checkout map lists queued work beneath its target checkout. Completion reports offer **Accept work** and **Reject work**. ⌘Enter (Ctrl+Enter off a Mac) starts the burst from the dialog. Escape, the close button or a click outside keeps the typed task for that effort, so reopening the dialog restores it; Cancel or a started burst clears it.
 
 The orchestrator judges a block's work; rex-effort only records the judgement. `rex-effort accept BLOCK [note]` records
 `accepted` in the effort's state (`verdicts`) and action log and marks the DONE it judged as seen, so it leaves the
@@ -344,6 +344,9 @@ edits shared harness and profile defaults in `~/.rex-effort/burst.json`; This ef
 For project profile overrides, select the project in the sidebar and open Dashboard → Burst profiles.
 Project profiles choose from the available harnesses; project-local harness definitions are unsupported.
 Value source indicators show inheritance; resetting a field removes its override and restores inheritance.
+The URL keeps the scope: `/settings/agents?effort=NAME` edits that effort, and `&scope=global` edits `burst.json`
+while showing that effort's values. Harness commands and flags run on the host, so a browser on `serve --http` can't change
+them in either scope; change them in the Mac app or with `rex-effort config set`.
 
 Precedence for project profiles/default: built-in, global, compatible legacy member overrides, explicit project
 overrides. Legacy files remain untouched. Differing legacy values appear in `conflicts` as dotted keys and

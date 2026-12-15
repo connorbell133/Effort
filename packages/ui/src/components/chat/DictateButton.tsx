@@ -25,6 +25,7 @@ import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
+import { errorText } from "../../lib/errorText";
 
 const HOLD_MS = 300;
 const canRecord = () =>
@@ -120,7 +121,7 @@ export function DictateButton({
   useEffect(() => () => cancel(), []); // unmounted while recording: let the microphone go
 
   const fail = (title: string, e: unknown) =>
-    toastManager.add({ type: "error", title, description: e instanceof Error ? e.message : String(e) });
+    toastManager.add({ type: "error", title, description: errorText(e) });
 
   /** Sends one segment; answers land in order, at the caret as it is then. */
   const post = (pcm: Float32Array) => {

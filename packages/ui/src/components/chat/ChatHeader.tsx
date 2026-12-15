@@ -10,6 +10,7 @@ import { cn } from "../../lib/utils";
 import { HarnessIcon, harnessName } from "../HarnessIcon";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
+import { errorText } from "../../lib/errorText";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   WorkspaceBreadcrumb,
@@ -76,7 +77,7 @@ export const ChatHeader = memo(function ChatHeader({
                     await navigator.clipboard.writeText(teamLeadId);
                     toastManager.add({ type: "success", title: "Copied the block id" });
                   } catch (error) {
-                    toastManager.add({ type: "error", title: "Could not copy", description: String(error) });
+                    toastManager.add({ type: "error", title: "Could not copy", description: errorText(error) });
                   }
                 }}
               />

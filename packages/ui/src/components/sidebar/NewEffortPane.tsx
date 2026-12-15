@@ -16,6 +16,7 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
+import { errorText } from "../../lib/errorText";
 import { dirFailure, newEffortProblem, recentCheckouts, startBlocker } from "./newEffort.logic";
 
 const DEFAULT = "__default__"; // the effort Select's value for "the harness's own"
@@ -67,7 +68,7 @@ export function NewEffortPane() {
     } catch (e) {
       const folder = dirFailure(e);
       if (folder) setMissing({ dir, message: folder });
-      else toastManager.add({ type: "error", title: "Could not start the effort", description: String(e) });
+      else toastManager.add({ type: "error", title: "Could not start the effort", description: errorText(e) });
       setBusy(false);
     }
   };

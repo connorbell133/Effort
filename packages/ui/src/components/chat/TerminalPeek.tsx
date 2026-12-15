@@ -8,6 +8,7 @@ import { api, useScreenState } from "../../lib/api";
 import { useSupports } from "../../lib/bridge";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
+import { errorText } from "../../lib/errorText";
 
 const PEEK_LINES = 24;
 const KEYS: Array<{ key: TerminalKey; label: ReactNode; name: string }> = [
@@ -31,7 +32,7 @@ export function TerminalPeek({ effort, blockId, blockName, onClose }: { effort: 
     if (pre.current) pre.current.scrollTop = pre.current.scrollHeight;
   }, [screen]);
   const press = (key: TerminalKey) =>
-    void api.key!(effort, blockId, key).catch((e: unknown) => toastManager.add({ type: "error", title: `Could not press ${key}`, description: String(e) }));
+    void api.key!(effort, blockId, key).catch((e: unknown) => toastManager.add({ type: "error", title: `Could not press ${key}`, description: errorText(e) }));
   return (
     <section aria-label={`${blockName} terminal`} className="mb-2 overflow-hidden rounded-xl border border-border bg-background shadow-xs">
       <pre

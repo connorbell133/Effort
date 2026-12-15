@@ -15,6 +15,7 @@ import { Dialog, DialogClose, DialogDescription, DialogFooter, DialogHeader, Dia
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Sheet, SheetPopup, SheetTitle } from "../ui/sheet";
 import { toastManager } from "../ui/toast";
+import { errorText } from "../../lib/errorText";
 import { ModelList } from "./ModelList";
 import { currentModel, effortLabel, pickCommand, shown, triggerText, type ModelRow, type Pending, type Pick } from "./ModelPicker.logic";
 
@@ -68,7 +69,7 @@ export function ModelPicker({
     try {
       line = pickCommand(models, p);
     } catch (e) {
-      toastManager.add({ type: "error", title: gt`Could not change it`, description: String(e) });
+      toastManager.add({ type: "error", title: gt`Could not change it`, description: errorText(e) });
       return;
     }
     const key = Object.keys(p)[0] as keyof Pending;
@@ -76,7 +77,7 @@ export function ModelPicker({
     setPending((prev) => ({ ...prev, [key]: { value, base: models.current[key] } }));
     api.send(effort, blockId, line).catch((e: unknown) => {
       setPending(({ [key]: _, ...rest }) => rest);
-      toastManager.add({ type: "error", title: gt`Could not send ${{ line }}`, description: String(e) });
+      toastManager.add({ type: "error", title: gt`Could not send ${{ line }}`, description: errorText(e) });
     });
   };
 
@@ -114,7 +115,7 @@ export function ModelPicker({
       setRequest(null);
       setOmitted([]);
     } catch (e) {
-      toastManager.add({ type: "error", title: gt`Could not switch agent`, description: String(e) });
+      toastManager.add({ type: "error", title: gt`Could not switch agent`, description: errorText(e) });
     } finally {
       setSwitching(false);
     }

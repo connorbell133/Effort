@@ -20,6 +20,7 @@ import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
+import { errorText } from "../../lib/errorText";
 import { ComposerCommandMenu, ComposerCommandMenuLayer, commandOptionId } from "./ComposerCommandMenu";
 import { composerMainSurfaceClassName } from "./ComposerSurface";
 import { DictateButton } from "./DictateButton";
@@ -206,7 +207,7 @@ export function ChatComposer({
       attachments.forEach(release);
       setAttachments([]);
     } catch (e) {
-      toastManager.add({ type: "error", title: gt`Could not send`, description: e instanceof Error ? e.message : String(e) });
+      toastManager.add({ type: "error", title: gt`Could not send`, description: errorText(e) });
     } finally {
       setIsSendBusy(false);
     }

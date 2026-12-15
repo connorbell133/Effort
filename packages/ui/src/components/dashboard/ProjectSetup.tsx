@@ -1,4 +1,5 @@
 import { ChevronDownIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { useBlocker } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import type {
   Profile,
@@ -7,25 +8,52 @@ import type {
   SettingRow,
 } from "../../shared/effort";
 import { api } from "../../lib/api";
+import { isElectron } from "../../env";
 import { HarnessIcon } from "../HarnessIcon";
 import { ProfileHarnessEditor } from "../settings/ProfileHarnessEditor";
 import { SettingsRow, SettingsSection } from "../settings/settingsLayout";
+import {
+  AlertDialog,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { toastManager } from "../ui/toast";
+import { errorText } from "../../lib/errorText";
 import { EditableValue } from "./DashboardSetup";
 import { editText } from "./dashboard.logic";
+import {
+  hasProjectSetupProblems,
+  projectSetupProblems,
+  type ProjectSetupProblems,
+} from "./projectSetup.logic";
+
+/** The reason an input's value can't be saved, shown under it and announced with it. */
+function FieldProblem({ id, text }: { id: string; text?: string }) {
+  if (!text) return null;
+  return (
+    <p id={id} className="text-xs text-destructive-foreground">
+      {text}
+    </p>
+  );
+}
 
 function FolderFields({
   folder,
   index,
+  problems = {},
   onChange,
   onRemove,
 }: {
   folder: ProjectFolder;
   index: number;
+  problems?: ProjectSetupProblems["folder"][number];
   onChange: (folder: ProjectFolder) => void;
   onRemove: () => void;
 }) {
@@ -65,7 +93,10 @@ function FolderFields({
             onChange={(e) => onChange({ ...folder, path: e.target.value })}
             placeholder="/absolute/path"
             required
+            aria-invalid={problems.path ? true : undefined}
+            aria-describedby={problems.path ? `folder-${index}-problem` : undefined}
           />
+          <FieldProblem id={`folder-${index}-problem`} text={problems.path} />
         </div>
         <div className="grid gap-1.5">
           <Label htmlFor={`repo-${index}`}>Git repository (optional)</Label>
@@ -74,7 +105,10 @@ function FolderFields({
             value={folder.repo ?? ""}
             onChange={(e) => onChange({ ...folder, repo: e.target.value })}
             placeholder="owner/repository"
+            aria-invalid={problems.repo ? true : undefined}
+            aria-describedby={problems.repo ? `repo-${index}-problem` : undefined}
           />
+          <FieldProblem id={`repo-${index}-problem`} text={problems.repo} />
         </div>
         <div className="grid gap-1.5">
           <Label htmlFor={`prefix-${index}`}>Linear prefixes (optional)</Label>
@@ -92,7 +126,10 @@ function FolderFields({
               });
             }}
             placeholder="APP, WEB"
+            aria-invalid={problems.prefixes ? true : undefined}
+            aria-describedby={problems.prefixes ? `prefix-${index}-problem` : undefined}
           />
+          <FieldProblem id={`prefix-${index}-problem`} text={problems.prefixes} />
         </div>
       </div>
     </div>
@@ -121,7 +158,7 @@ function ProjectProfile({
   const reset = async () => {
     setBusy(true);
     try { await api.projectConfigUpdate!(effort, { [`burst.profiles.${profile.name}`]: null }, host); onEdited(); }
-    catch (e) { toastManager.add({ type: "error", title: "Could not reset project profile", description: String(e) }); }
+    catch (e) { toastManager.add({ type: "error", title: "Could not reset project profile", description: errorText(e) }); }
     finally { setBusy(false); }
   };
   return (
@@ -250,6 +287,15 @@ export function ProjectSetup({
     name !== baseline.name ||
     JSON.stringify(folders) !== JSON.stringify(baseline.folders) ||
     JSON.stringify(linear) !== JSON.stringify(baseline.linear_projects);
+  const problems = projectSetupProblems({ name, folders, linear });
+  const invalid = hasProjectSetupProblems(problems);
+  // Leaving with unsaved edits asks first: in-app navigation shows the dialog below, and in a browser closing the tab gets
+  // the browser's own prompt. Electron shows no prompt for a cancelled unload, so the desktop window is never held open.
+  const leave = useBlocker({
+    shouldBlockFn: () => dirty,
+    enableBeforeUnload: () => dirty && !isElectron,
+    withResolver: true,
+  });
   useEffect(() => {
     if (!dirty) {
       setName(config.name);
@@ -296,9 +342,16 @@ export function ProjectSetup({
                   aria-label="Project name"
                   value={name}
                   required
+                  aria-invalid={problems.name ? true : undefined}
+                  aria-describedby={problems.name ? "project-name-problem" : undefined}
                   onChange={(e) => setName(e.target.value)}
                   className="w-full sm:w-64"
                 />
+              }
+              status={
+                problems.name && (
+                  <FieldProblem id="project-name-problem" text={problems.name} />
+                )
               }
             />
             <SettingsRow title="Recorded Jujutsu changes" description="Allow Changes to read the last recorded @ patch in this project’s local jj workspaces."
@@ -335,6 +388,7 @@ export function ProjectSetup({
                 key={i}
                 folder={folder}
                 index={i}
+                problems={problems.folder[i]}
                 onChange={(value) =>
                   setFolders(folders.map((f, n) => (n === i ? value : f)))
                 }
@@ -344,6 +398,11 @@ export function ProjectSetup({
             {!folders.length && (
               <p className="px-4 py-3 text-sm text-muted-foreground">
                 No context folders.
+              </p>
+            )}
+            {problems.folders && dirty && (
+              <p className="px-4 pb-3 text-sm text-destructive-foreground">
+                {problems.folders}
               </p>
             )}
           </SettingsSection>
@@ -372,6 +431,8 @@ export function ProjectSetup({
                       aria-label={`Linear project ${i + 1} ID`}
                       required
                       value={project.id}
+                      aria-invalid={problems.linear[i] ? true : undefined}
+                      aria-describedby={problems.linear[i] ? `linear-${i}-problem` : undefined}
                       onChange={(e) =>
                         setLinear(
                           linear.map((p, n) =>
@@ -404,6 +465,7 @@ export function ProjectSetup({
                     >
                       <Trash2Icon />
                     </Button>
+                    <FieldProblem id={`linear-${i}-problem`} text={problems.linear[i]} />
                   </div>
                 }
               />
@@ -422,7 +484,12 @@ export function ProjectSetup({
               {error}
             </p>
           )}
-          <div className="flex justify-end gap-2 px-3 sm:px-4">
+          <div className="flex flex-wrap items-center justify-end gap-2 px-3 sm:px-4">
+            {dirty && invalid && (
+              <p id="project-setup-blocked" className="mr-auto text-sm text-muted-foreground">
+                Fix the fields marked above to save.
+              </p>
+            )}
             <Button
               type="button"
               variant="ghost"
@@ -440,7 +507,8 @@ export function ProjectSetup({
             <Button
               type="submit"
               size="sm"
-              disabled={busy || !dirty || !api.projectConfigUpdate}
+              disabled={busy || !dirty || invalid || !api.projectConfigUpdate}
+              aria-describedby={dirty && invalid ? "project-setup-blocked" : undefined}
             >
               {busy ? "Saving…" : "Save project setup"}
             </Button>
@@ -548,6 +616,29 @@ export function ProjectSetup({
           ))}
         </SettingsSection>
       )}
+      <AlertDialog
+        open={leave.status === "blocked"}
+        onOpenChange={(open) => {
+          if (!open) leave.reset?.();
+        }}
+      >
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Discard project setup edits?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Your changes to {baseline.name}&rsquo;s setup are not saved. Leaving this page discards them.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <Button variant="outline" onClick={() => leave.reset?.()}>
+              Keep editing
+            </Button>
+            <Button variant="destructive" onClick={() => leave.proceed?.()}>
+              Discard edits
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
     </>
   );
 }
