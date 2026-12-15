@@ -156,9 +156,11 @@ export const projectOwnedKey = (key: string) =>
   key === "burst.default" || key === "burst.profiles" || key.startsWith("burst.profiles.");
 /** The project's Checkout policy: set on the project itself, never promoted from a member effort. */
 export const projectPolicyKey = (key: string) => key === "burst.checkout_policy" || key.startsWith("burst.checkout_policy.");
+/** checkout_policy.max_checkouts: a whole number, 0 for no cap. -1, 1.5 and 1e20 are refused, not read as "no cap". */
+export const validCheckoutCap = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
 const policyFields: Record<string, (v: unknown) => boolean> = {
   mode: v => ["automatic", "ask", "manual"].includes(v as string),
-  max_checkouts: v => Number.isInteger(v) && (v as number) >= 0,
+  max_checkouts: validCheckoutCap,
   protected: v => Array.isArray(v) && v.every(p => typeof p === "string"),
   pinned: v => Array.isArray(v) && v.every(p => typeof p === "string"),
 };

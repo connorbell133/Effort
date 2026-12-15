@@ -59,6 +59,15 @@ test("policy defaults: automatic, main protected, no cap, nothing pinned; malfor
     pinned: ["/h/p"],
   });
   assert.deepEqual(policyOf({ checkout_policy: { protected: [] } }).protected, []);
+  // EFT-257: only a whole number of 0 or more is a cap; anything else reads as the default and is a problem.
+  for (const bad of [-1, 1.5, 1e20, "abc"]) {
+    assert.equal(policyOf({ checkout_policy: { max_checkouts: bad } }).max_checkouts, 0, String(bad));
+    assert.equal(problems({ ...c({ max_checkouts: bad }), _home: "/unused" })["checkout_policy.max_checkouts"], "expected a whole number, 0 for no cap", String(bad));
+  }
+  for (const good of [0, 1, 40]) {
+    assert.equal(policyOf({ checkout_policy: { max_checkouts: good } }).max_checkouts, good);
+    assert.equal(problems({ ...c({ max_checkouts: good }), _home: "/unused" })["checkout_policy.max_checkouts"], undefined);
+  }
   // A list given as one plain path (config set KEY ~/repo) is that one checkout, not the default.
   assert.deepEqual(policyOf({ checkout_policy: { protected: "~/b", pinned: "~/p" } }, "/h"), { mode: "automatic", max_checkouts: 0, protected: ["/h/b"], pinned: ["/h/p"] });
   // Commas as in Settings: "main" stays protected, never one path called "main, ~/b".

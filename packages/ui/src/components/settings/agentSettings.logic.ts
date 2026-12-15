@@ -74,6 +74,16 @@ export function parseDraft(field: string, text: string): unknown {
   return t;
 }
 
+/**
+ * Max parallel checkouts as typed: null when it can be saved (empty resets it, digits are a whole number, 0 for no
+ * cap), else why not. The engine refuses the same values (validCheckoutCap); -1, 1.5 and 1e20 would read as no cap.
+ */
+export function checkoutCapProblem(text: string): string | null {
+  const t = text.trim();
+  if (!t || (/^\d+$/.test(t) && Number.isSafeInteger(Number(t)))) return null;
+  return `${t.length > 24 ? t.slice(0, 24) + "…" : t} is not a whole number. Enter 1 or more, or 0 for no cap. Not saved.`;
+}
+
 /** The built-in flag fragments (`options` in engine/burst.ts); any other key but cmd, prompt, dialogs and kind is the user's own. */
 export const BUILTIN_FLAGS = ["model", "effort", "plugin", "skills", "tools"] as const;
 const NOT_FLAGS = ["cmd", "prompt", "dialogs", "kind", "models", "default_model"];

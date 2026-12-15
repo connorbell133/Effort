@@ -30,6 +30,12 @@ export function useCommitOnBlur(
       if (event.key === "Enter") {
         event.preventDefault();
         (event.target as HTMLInputElement).blur();
+      } else if (event.key === "Escape" && draft !== null && draft !== value) {
+        // Escape throws the edit away and writes nothing. Only this first Escape is held back from the dialog
+        // around the field (Settings): with nothing left to discard, the next one closes it as usual.
+        event.preventDefault();
+        event.stopPropagation();
+        setDraft(value);
       }
     },
   };

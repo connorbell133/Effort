@@ -11,6 +11,7 @@ import { openInRex, reopenInRex } from "../lib/openInRex";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { usePageTitle } from "../hooks/usePageTitle";
+import { useSupports } from "../lib/bridge";
 import { api, refreshEffortHome, useLiveState, useArchived, useEfforts, useEffortHomeState, useModels } from "../lib/api";
 import { doneReport } from "../lib/blockSeen.logic";
 import { markSent, markVisited } from "../lib/blockSeen";
@@ -99,6 +100,8 @@ export default function ChatView(props: ChatViewProps) {
   // Asked at once, before the board answers (main finds the transcript without it); a block that turns out to be no
   // chat (a shell) stops asking.
   const chatState = useChat(block ? (chat ? block.id : null) : blockId);
+  // A browser client cannot upload: the composer then offers no attach control and refuses files as they are added.
+  const uploads = useSupports("upload");
   const selected = [...recovery.selections.values()].find(p => p.known?.host === host &&
     p.known.effort === effort && p.known.block === blockId);
   const listedOwner = selected?.key ?? (blockId && (blockId === home?.orchestrator || blockId === listed?.orchestrator) ?
@@ -211,7 +214,7 @@ export default function ChatView(props: ChatViewProps) {
         onEarlier={() => loadEarlier(blockId)} marker pending={delivery ? [delivery] : []} author="Team Lead" contentInsetEnd={0} /></div>
       <div className="mx-auto w-full max-w-(--chat-content-max-width) px-4 pb-5"><ComposerSurface.Shell><ComposerSurface.Host>
         <ChatComposer key={draft ?? blockId} draftKey={draft} visible blockId={blockId} blockName="Team Lead" disabled={leadDisabled}
-          upload={async f => api.upload(effort, blockId, f.name, await base64(f))}
+          upload={uploads ? async f => api.upload(effort, blockId, f.name, await base64(f)) : undefined}
           onSend={async (text, paths) => {
             if (!channel.writable || !sameBinding(channel.writable, destination.current)) throw Error("Reconnect the Team Lead before sending.");
             await sendMessage(effort, blockId, composeMessage(text, paths), undefined, channel.writable, selected?.trace);
@@ -465,7 +468,7 @@ export default function ChatView(props: ChatViewProps) {
                             harness={live?.harness ?? null}
                             channel={models?.channel}
                             disabled={stoppedLead ? "This Team Lead has stopped." : terminalLead ? null : leadDisabled}
-                            upload={async (f) => api.upload(home.name, block.id, f.name, await base64(f))}
+                            upload={uploads ? async (f) => api.upload(home.name, block.id, f.name, await base64(f)) : undefined}
                             footerControl={
                               models ? (
                                 <ModelPicker
