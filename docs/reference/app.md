@@ -13,6 +13,8 @@ The desktop and browser app: dashboards, sidebar, chat, right panel, notificatio
 - Notifications
 - Chat and terminal
 - Dictation
+- Desktop setup and project recovery
+- Live Rex check: the app with the engine stopped
 
 ## Dashboards
 
@@ -377,3 +379,33 @@ to switch back to Whisper. Ollama model downloads are managed separately in Olla
 Desktop setup uses the existing public engine SDK connection for project inspection, effort creation, lead recovery, prompt edits, notes and scoped preferences. The native picker still grants one exact folder, and Git initialization still requires the native confirmation for that project. Connection trust settings and custom harness command templates use their existing compatibility paths.
 
 The desktop keeps the original request ID when a setup or note reply is lost. Retry the same selection to resume its receipt. The desktop journal holds only request IDs and fingerprints in the app's data directory. It retains those IDs across an app restart and clears them after confirmation. The engine checks project ownership and the original inputs before committing changes.
+
+## Live Rex check: the app with the engine stopped
+
+`apps/desktop/scripts/live-rex-check.mjs` checks, against your real Rex session, that the desktop and the browser
+fail cleanly while the engine is stopped and recover when it starts. It needs macOS, Node 24, Rex open with an effort
+in it, and the Effort app quit. From a checkout:
+
+    pnpm --dir apps/desktop install --frozen-lockfile
+    pnpm --dir apps/desktop build && pnpm --dir apps/desktop build:gateway
+    node apps/desktop/scripts/live-rex-check.mjs --effort NAME
+
+It opens this checkout's desktop under Playwright (`--app /Applications/Effort.app` checks an installed app instead)
+and gives it a wrapper as `REX_EFFORT_ENGINE_EXECUTABLE` and a logging `rex` first on its `PATH`. With the engine up it
+reads the Board from the desktop, the browser bridge the desktop serves and a standalone gateway attached to the same
+socket. It then stops the owner with `SIGTERM`. While a down flag exists the wrapper turns the desktop's
+`serve --connect` into `serve --connect-only`, so its reconnect cannot start a new owner. From each surface it saves
+`nudge_after` at its current value, sends a burst and reads a block's screen. Each must fail cleanly: an error, or a
+burst receipt with `phase: "failed"`. It also opens the block view and saves a screenshot. Every engine command other
+than `serve` is a private helper and fails the check, as does a desktop call to `rex capture`, `rex events` or
+`rex session list`, or any such process seen in `ps`. If anything else starts an engine during the window (another
+Effort client, or an agent's `rex-effort` call that starts one), the result is inconclusive.
+
+It then removes the flag and checks that the desktop's reconnect starts the engine and every surface reloads the Board.
+It checks that no burst from the down window has a receipt and that the setting has not changed. Each surface must
+then save the setting and pass a burst check. It removes the override if the setting was not already set for the
+effort. `--launch` also starts one real burst from the desktop and one from the browser. A launchd agent
+(`com.rex-effort.serve`) is unloaded for the run and loaded again afterwards. The check stops the engine it started,
+and the next app launch starts a fresh one. It writes `report.json` with every engine and `rex` invocation, and the
+screenshots, to `./live-rex-check-<time>` (`--out DIR`). It exits with 0 when every check passes, 1 when a check
+fails, and 2 when the result is inconclusive.
