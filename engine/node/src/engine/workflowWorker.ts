@@ -60,7 +60,14 @@ export function runWorkflowInWorker<K extends EngineOperation, Result = EngineRe
 ): Promise<Result> {
   if (options?.lane) {
     const { lane, ...rest } = options;
-    const run = (lanes.get(lane) ?? Promise.resolve()).then(() => runWorkflowInWorker(entry, op, params, rest));
+    // The command's deadline counts from its arrival, so a save that waited too long behind others fails instead of
+    // landing after its caller has given up on it.
+    const deadline = Date.now() + (rest.timeoutMs ?? 25_000);
+    const run = (lanes.get(lane) ?? Promise.resolve()).then(() => {
+      const timeoutMs = deadline - Date.now();
+      if (timeoutMs <= 0) throw busy();
+      return runWorkflowInWorker(entry, op, params, { ...rest, timeoutMs });
+    });
     const tail = run.then(() => undefined, () => undefined);
     lanes.set(lane, tail);
     void tail.then(() => { if (lanes.get(lane) === tail) lanes.delete(lane); });

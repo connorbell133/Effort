@@ -68,6 +68,19 @@ test("a lane keeps going after a save fails", async () => {
   assert.deepEqual(await second, { value: "kept" });
 });
 
+test("a save that waits in its lane past its deadline fails instead of landing late", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "effort-lane-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "saved");
+  const first = runWorkflowInWorker(entry, "settings.set", { holdMs: 300, file, value: "first" } as never,
+    { pool: "configuration", workerEntry, lane: "late" });
+  const late = runWorkflowInWorker(entry, "settings.set", { file, value: "late" } as never,
+    { pool: "configuration", workerEntry, lane: "late", timeoutMs: 30 });
+  await assert.rejects(late, /engine is busy running commands/);
+  await first;
+  assert.deepEqual(readFileSync(file, "utf8").trim().split("\n"), ["first"]);
+});
+
 test("stopping the host fails queued commands instead of starting them", async () => {
   const holders = Array.from({ length: capacity }, () =>
     runWorkflowInWorker(entry, "settings.set", { holdMs: 200 } as never, { pool: "configuration", workerEntry }));
