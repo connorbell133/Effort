@@ -7,18 +7,20 @@ import { cn } from "../lib/utils";
 export function EffortLoading({ label, className }: { label?: string; className?: string }) {
   const fill = useRef<HTMLSpanElement>(null);
   useEffect(() => {
+    // Hold the node: React detaches the ref before this cleanup runs, and a frame can land in between.
+    const line = fill.current!;
     const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
     const start = performance.now();
     let frame = 0;
     const advance = (now: number) => {
       const elapsed = Math.max(0, now - start);
       // About 60% at 800 ms, then a continuous glide toward 96% while Rex connects.
-      fill.current!.style.transform = `scaleX(${0.04 + 0.92 * elapsed / (elapsed + 500)})`;
+      line.style.transform = `scaleX(${0.04 + 0.92 * elapsed / (elapsed + 500)})`;
       frame = requestAnimationFrame(advance);
     };
     const syncMotion = () => {
       cancelAnimationFrame(frame);
-      if (motion.matches) fill.current!.style.removeProperty("transform");
+      if (motion.matches) line.style.removeProperty("transform");
       else advance(performance.now());
     };
     syncMotion();
