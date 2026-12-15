@@ -28,7 +28,7 @@ export function newEffortProblem(name: string, efforts: EffortSummary[]): string
  * failure. The desktop app says "<dir> is not a directory"; the engine, for the browser, "Choose an existing project directory."
  */
 export function dirFailure(error: unknown): string | null {
-  return /is not a directory|existing project directory|folder_unavailable|ENOENT/i.test(String(error))
+  return /is not a directory|existing project directory|folder_unavailable/i.test(String(error))
     ? "No folder at this path. Choose an existing directory."
     : null;
 }

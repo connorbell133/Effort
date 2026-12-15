@@ -29,6 +29,8 @@ test("a missing folder stays under the field; other failures are not folder erro
   assert.match(dirFailure(new Error("/nope is not a directory"))!, /No folder at this path/);
   assert.match(dirFailure("ProjectLeadError: Choose an existing project directory.")!, /No folder/);
   assert.equal(dirFailure(new Error("a Rex session named x exists")), null);
+  // A missing program is not a missing folder: its message stays a toast and Start stays on.
+  assert.equal(dirFailure(new Error("spawnSync rex ENOENT")), null);
 });
 
 test("Start effort says what is missing, in the order the form is filled", () => {
