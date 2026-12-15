@@ -17,7 +17,8 @@ const origin = "https://sidebar-header-fixture.invalid";
 
 const [demo] = await fixtureBridge.portfolio();
 const demoBoard = await fixtureBridge.board("Demo");
-const orch = "block:qa-orchestrator", burst = "block:qa-burst", window5 = "block:01a2675d-window";
+const orch = "block:qa-orchestrator", burst = "block:qa-burst", window5 = "block:01a2675d-window", longBurst = "block:qa-long";
+const longName = "qa a burst whose name is far longer than any header could ever hold in one line";
 const base = demoBoard.blocks[0];
 const summary = (name, extra = {}) => ({ ...demo, name, session: name, last_activity: null, ...extra });
 const portfolio = [
@@ -33,6 +34,8 @@ const boards = {
       { ...base, id: orch, name: "Orchestrator", prs: [], harness: "claude", cwd: "/qa", checkout: "/qa" },
       { ...base, id: burst, name: "qa über-long burst name check", role: "agent", parent: orch, profile: "writer", prs: [],
         harness: "claude", state: "working", transcript: "/qa/burst.jsonl", cwd: "/qa/wt", checkout: "/qa/wt", checkout_role: "writer" },
+      { ...base, id: longBurst, name: longName, role: "agent", parent: orch, profile: "writer", prs: [],
+        harness: "claude", state: "working", transcript: "/qa/long.jsonl", cwd: "/qa/wt", checkout: "/qa/wt", checkout_role: "writer" },
     ],
     checkouts: [checkout("/qa", "main", "Orchestrator", [orch]), checkout("/qa/wt", "eft-271-breadcrumb", "qa über-long burst name check", [burst])],
   },
@@ -119,6 +122,24 @@ try {
     // The full names stay on hover (tooltip) and to screen readers (labels).
     expect(await crumb.getByRole("button", { name: "Open qa-throwaway" }).count() === 1, `271 at ${width}: the effort has no full-name label`);
     expect(await crumb.getByRole("button", { name: "Open parent block: Orchestrator" }).count() === 1, `271 at ${width}: the parent has no full-name label`);
+    await close();
+  }
+  // A name longer than the row truncates with an ellipsis inside the breadcrumb, never clipped past its edge.
+  {
+    const { page, close } = await open({ width: 1200, height: 800 }, `/local/qa-throwaway/${encodeURIComponent(longBurst)}`);
+    const crumb = page.getByRole("navigation", { name: "Block breadcrumb" });
+    await crumb.waitFor();
+    await page.waitForTimeout(500);
+    await shot(page, "271-breadcrumb-1200-long-name");
+    const m = await crumb.evaluate((nav) => {
+      const texts = [...nav.querySelectorAll('[data-slot="workspace-breadcrumb-text"]')];
+      const title = texts.at(-1), edge = nav.getBoundingClientRect().right;
+      return { right: title.getBoundingClientRect().right, edge, cut: title.scrollWidth > title.clientWidth,
+        earlier: texts.slice(0, -1).filter((t) => t.textContent !== "/").map((t) => t.getBoundingClientRect().width) };
+    });
+    console.log(JSON.stringify({ long: m }));
+    expect(m.cut && m.right <= m.edge + 0.5, `271 long name: not truncated inside the breadcrumb (${JSON.stringify(m)})`);
+    expect(m.earlier.every((w) => w >= 16), `271 long name: an earlier segment collapsed (${JSON.stringify(m)})`);
     await close();
   }
   if (check) assert.deepEqual(failures, []);

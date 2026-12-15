@@ -20,8 +20,8 @@ import {
 
 /** An effort or parent segment: shrinks long before the current block does, but never below a few letters. */
 const EARLIER_SEGMENT = "min-w-10 shrink-[1000]";
-/** The current block: never narrower than its name while the earlier segments (9rem at their narrowest) can give. */
-const CURRENT_SEGMENT = "min-w-[min(calc(100%_-_9rem),max-content)]";
+/** The current block: as wide as its name, but never past the room the earlier segments need at their narrowest. */
+const CURRENT_SEGMENT = "min-w-0 shrink-0 max-w-[calc(100%_-_9rem)]";
 
 interface ChatHeaderProps {
   effortName: string;
@@ -147,10 +147,10 @@ export const ChatHeader = memo(function ChatHeader({
             {harnessLabel}
           </WorkspaceBreadcrumbItem>
         ) : (
-          // Shrink weights alone still take a sliver off the title (and an ellipsis with it): its minimum is its own
-          // width, up to all of the row but room for the earlier segments, and inside it up to all of the item.
-          <WorkspaceBreadcrumbItem current className={cn("flex-auto gap-1.5", CURRENT_SEGMENT)}>
-            <SharedTooltipTrigger render={<h2 aria-label={blockTitle} className="min-w-[min(100%,max-content)]" dir="auto" />} label={blockTitle}>
+          // Shrink weights alone still take a sliver off the title (and an ellipsis with it), so it does not shrink:
+          // it is as wide as its name, capped to leave the earlier segments (and the harness mark) their few letters.
+          <WorkspaceBreadcrumbItem current className={cn("grow gap-1.5", CURRENT_SEGMENT)}>
+            <SharedTooltipTrigger render={<h2 aria-label={blockTitle} className={cn("min-w-0 shrink-0", harnessLabel ? "max-w-[calc(100%_-_2rem)]" : "max-w-full")} dir="auto" />} label={blockTitle}>
               <WorkspaceBreadcrumbText>{blockTitle}</WorkspaceBreadcrumbText>
             </SharedTooltipTrigger>
             {harnessLabel}
