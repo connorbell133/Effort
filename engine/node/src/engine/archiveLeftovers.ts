@@ -16,7 +16,7 @@ function git(dir: string, ...args: string[]): string | null {
 }
 
 /**
- * What archiving this effort keeps: the worktrees made for it (its own and each burst's) that are still on disk,
+ * What archiving this effort keeps: the worktrees made for it (its own, each burst's and each fork's) still on disk,
  * their local branches, each remote branch of the same name, and the effort's config file. Archive removes none of
  * them, so its preview and result name each one.
  */
@@ -27,6 +27,9 @@ export function archiveLeftovers(cfg: Bag, st: Bag): Leftover[] {
   for (const sp of Object.values<Bag>(st.spawned ?? {}))
     // A burst made its own worktree when it recorded a base commit; a pinned one worked in a checkout it did not make.
     if (sp.dir && sp.base_commit && !sp.pinned) made.push({ name: sp.name || sp.dir, dir: sp.dir, branch: sp.branch, repo: sp.parent_checkout });
+  // A checkout made with `rex-effort fork` and no burst in it is recorded in forks, not spawned. A Jujutsu fork has no branch.
+  for (const f of Object.values<Bag>(st.forks ?? {}))
+    if (f.path) made.push({ name: f.name || f.path, dir: f.path, ...(f.backend !== "jj" && { branch: f.branch }), repo: f.main ?? f.parent });
   const out: Leftover[] = [];
   const seen = new Set<string>();
   const add = (item: Leftover) => {

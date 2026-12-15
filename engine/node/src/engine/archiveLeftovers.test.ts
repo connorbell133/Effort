@@ -16,17 +16,18 @@ function fixture(t: { after: (fn: () => void) => void }) {
   execFileSync("git", ["init", "-q", "--bare", origin]);
   execFileSync("git", ["clone", "-q", origin, repo], { stdio: "pipe" });
   git(repo, "commit", "-q", "--allow-empty", "-m", "base");
-  const lead = join(dir, "wt-lead"), burst = join(dir, "wt-qa-n");
+  const lead = join(dir, "wt-lead"), burst = join(dir, "wt-qa-n"), fork = join(dir, "wt-fork");
   git(repo, "worktree", "add", "-q", "-b", "qa-throwaway", lead);
   git(repo, "worktree", "add", "-q", "-b", "qa-n", burst);
+  git(repo, "worktree", "add", "-q", "-b", "try-x", fork);
   git(burst, "push", "-q", "origin", "qa-n");
   git(repo, "fetch", "-q", "origin");
   const config = join(dir, "qa-throwaway.json");
   writeFileSync(config, "{}");
-  return { dir, repo, lead, burst, config };
+  return { dir, repo, lead, burst, fork, config };
 }
 
-test("archive lists each worktree, local branch, pushed branch and the config it leaves", (t) => {
+test("archive lists each worktree (burst or fork), local branch, pushed branch and the config it leaves", (t) => {
   const f = fixture(t);
   const cfg = { orchestrator: "Orchestrator", _path: f.config, own_checkout: { path: f.lead, branch: "qa-throwaway", parent_checkout: f.repo } };
   const st = {
@@ -37,13 +38,17 @@ test("archive lists each worktree, local branch, pushed branch and the config it
       b3: { name: "swept", dir: join(f.dir, "gone"), base_commit: "abc", branch: "swept", parent_checkout: f.repo },
       b4: { name: "helper", dir: f.repo, branch: "main" },
     },
+    // A fork with no burst in it, and the same burst checkout recorded again as a fork.
+    forks: { "try-x": { name: "try-x", path: f.fork, branch: "try-x", main: f.repo, backend: "git" }, "qa-n": { name: "qa-n", path: f.burst, branch: "qa-n", main: f.repo } },
   };
   assert.deepEqual(archiveLeftovers(cfg, st).map(leftoverLine), [
     `would keep worktree Orchestrator (${f.lead})`,
     `would keep worktree qa-n (${f.burst})`,
+    `would keep worktree try-x (${f.fork})`,
     "would keep local branch qa-throwaway",
     "would keep local branch qa-n",
     "would keep remote branch origin/qa-n",
+    "would keep local branch try-x",
     `would keep the effort config ${f.config}`,
   ]);
 });

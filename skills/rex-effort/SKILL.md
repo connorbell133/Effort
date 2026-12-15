@@ -389,6 +389,9 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
 - Don't close or relabel other blocks; finished agent blocks are retired from the Board (archives scrollback first).
   Every block rex-effort closes stays in the effort's archive (`rex-effort archived`): its transcript, saved screen,
   report and PRs, readable in the Mac app.
+- `rex-effort archive` keeps the effort's worktrees, their local and pushed branches and its config file, and lists each
+  in its preview and result. Sweep first to remove merged ones. An archived effort's name stays taken until its config
+  and state folder are removed (which deletes its archived chats).
 
 ## Commands
 
