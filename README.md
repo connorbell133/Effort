@@ -317,6 +317,8 @@ The standalone gateway supports the Board, burst submission and recovery, sendin
 
 One Effort can show projects from several machines. Each host runs Rex, its own engine, and its own bridge, as in [Use it from your phone](#use-it-from-your-phone). Your app is one more client of each: agents, checkouts, transcripts, and settings stay on the host they belong to.
 
+The owning engine serves saved chats and tool images, including archived conversations while Rex is offline. It also handles local desktop incident history and honors this machine’s telemetry consent. [Engine reference](docs/reference/engine.md)
+
 1. On each host, run `rex-effort serve --http` and `tailscale serve`, and note the HTTPS URL.
 2. In the app, open **Settings → Connections**, choose **Add connection**, give the host a short name such as `studio`, and paste its URL. If the host has a bridge password, enter it too.
 

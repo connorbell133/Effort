@@ -6,6 +6,7 @@ import { registerDesktopBurstConfirmation } from "./desktopBurstConfirmation";
 import { registerBridge } from "./bridge";
 import { registerDesktopIncidents } from "./desktopIncidents";
 import { desktopDiagnostics } from "./desktopDiagnostics";
+import { desktopOwner } from "./rexConnection";
 import { isAppUrl, isExternalUrl } from "./links";
 
 // The app is not a block: started from a Rex terminal it inherits REX_BLOCK, which `rex-effort burst` would record
@@ -24,7 +25,13 @@ const indexHtml = join(__dirname, "../renderer/index.html");
 const appUrl = process.env.ELECTRON_RENDERER_URL ?? pathToFileURL(indexHtml).href;
 const enableUpdates = app.isPackaged && process.platform === "darwin" && !windowlessBridge && !process.env.ELECTRON_RENDERER_URL;
 let watchIncidents: ((win: BrowserWindow) => void) | undefined;
-const diagnostics = desktopDiagnostics(app.getVersion());
+const diagnostics = desktopDiagnostics(app.getVersion(), async signal => {
+  const owner = await desktopOwner("local", signal);
+  return {
+    ...owner,
+    request: (op, params, timeoutMs) => owner.requestEngine(op, params as never, undefined, { timeoutMs }),
+  };
+});
 const registerBurstConfirmationWindow = !windowlessBridge ? registerDesktopBurstConfirmation(ipcMain, appUrl, diagnostics) : undefined;
 
 function open() {

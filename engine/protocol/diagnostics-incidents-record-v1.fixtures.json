@@ -1,0 +1,44 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 2,
+        "op": "diagnostics.incidents.record",
+        "params": {
+          "build": "1.2.3",
+          "event": {
+            "code": "electron.renderer-crash",
+            "frame": "electron.window"
+          }
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 2,
+        "result": null
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 6,
+        "op": "diagnostics.incidents.record",
+        "params": {
+          "build": "1.2.3",
+          "event": {
+            "code": "electron.renderer-crash",
+            "frame": "electron.window",
+            "text": "untrusted"
+          }
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {}
+  ]
+}

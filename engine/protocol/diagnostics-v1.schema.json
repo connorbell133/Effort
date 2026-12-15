@@ -1,0 +1,588 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Effort v1 diagnostic receiver",
+  "$defs": {
+    "readParams": {
+      "type": "object",
+      "properties": {
+        "build": {
+          "type": "string",
+          "x-effort-maxUtf16CodeUnits": 40
+        }
+      },
+      "required": [
+        "build"
+      ],
+      "additionalProperties": false
+    },
+    "readResult": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "scope": {
+          "const": "desktop"
+        },
+        "incidents": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "enum": [
+                      "renderer.bootstrap",
+                      "renderer.error",
+                      "renderer.rejection",
+                      "renderer.boundary"
+                    ]
+                  },
+                  "frame": {
+                    "enum": [
+                      "renderer.bootstrap",
+                      "renderer.root",
+                      "renderer.route",
+                      "renderer.dashboard",
+                      "renderer.chat",
+                      "renderer.settings",
+                      "renderer.bridge",
+                      "renderer.bundle",
+                      "renderer.unknown"
+                    ]
+                  },
+                  "build": {
+                    "type": "string",
+                    "x-effort-maxUtf16CodeUnits": 40
+                  },
+                  "firstSeen": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "lastSeen": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "count": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000000
+                  },
+                  "days": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "day": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "count": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "day",
+                        "count"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "maxItems": 35
+                  }
+                },
+                "required": [
+                  "code",
+                  "frame",
+                  "build",
+                  "firstSeen",
+                  "lastSeen",
+                  "count",
+                  "days"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "enum": [
+                      "electron.renderer-crash",
+                      "electron.renderer-oom",
+                      "electron.renderer-killed",
+                      "electron.renderer-launch-failed",
+                      "electron.renderer-integrity",
+                      "electron.renderer-abnormal",
+                      "electron.renderer-hang"
+                    ]
+                  },
+                  "frame": {
+                    "const": "electron.window"
+                  },
+                  "build": {
+                    "type": "string",
+                    "x-effort-maxUtf16CodeUnits": 40
+                  },
+                  "firstSeen": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "lastSeen": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "count": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000000
+                  },
+                  "days": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "day": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "count": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "day",
+                        "count"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "maxItems": 35
+                  }
+                },
+                "required": [
+                  "code",
+                  "frame",
+                  "build",
+                  "firstSeen",
+                  "lastSeen",
+                  "count",
+                  "days"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "enum": [
+                      "ui.stale-view",
+                      "ui.notification-failed",
+                      "ui.recovered"
+                    ]
+                  },
+                  "frame": {
+                    "const": "ui.burst-confirmation"
+                  },
+                  "correlation": {
+                    "type": "string",
+                    "pattern": "^incident-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                  },
+                  "phase": {
+                    "enum": [
+                      "started",
+                      "queued"
+                    ]
+                  },
+                  "revision": {
+                    "enum": [
+                      "unchanged",
+                      "advanced",
+                      "unavailable"
+                    ]
+                  },
+                  "cause": {
+                    "enum": [
+                      "not_in_board",
+                      "render_missing",
+                      "notification_missing"
+                    ]
+                  },
+                  "build": {
+                    "type": "string",
+                    "x-effort-maxUtf16CodeUnits": 40
+                  },
+                  "firstSeen": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "lastSeen": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "count": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000000
+                  },
+                  "days": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "day": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "count": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "day",
+                        "count"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "maxItems": 35
+                  }
+                },
+                "required": [
+                  "code",
+                  "frame",
+                  "correlation",
+                  "phase",
+                  "revision",
+                  "cause",
+                  "build",
+                  "firstSeen",
+                  "lastSeen",
+                  "count",
+                  "days"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "maxItems": 40
+        },
+        "evictedGroups": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "version",
+        "scope",
+        "incidents",
+        "evictedGroups"
+      ],
+      "additionalProperties": false
+    },
+    "recordParams": {
+      "type": "object",
+      "properties": {
+        "build": {
+          "type": "string",
+          "x-effort-maxUtf16CodeUnits": 40
+        },
+        "event": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "renderer.bootstrap",
+                    "renderer.error",
+                    "renderer.rejection",
+                    "renderer.boundary"
+                  ]
+                },
+                "frame": {
+                  "enum": [
+                    "renderer.bootstrap",
+                    "renderer.root",
+                    "renderer.route",
+                    "renderer.dashboard",
+                    "renderer.chat",
+                    "renderer.settings",
+                    "renderer.bridge",
+                    "renderer.bundle",
+                    "renderer.unknown"
+                  ]
+                }
+              },
+              "required": [
+                "code",
+                "frame"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "electron.renderer-crash",
+                    "electron.renderer-oom",
+                    "electron.renderer-killed",
+                    "electron.renderer-launch-failed",
+                    "electron.renderer-integrity",
+                    "electron.renderer-abnormal",
+                    "electron.renderer-hang"
+                  ]
+                },
+                "frame": {
+                  "const": "electron.window"
+                }
+              },
+              "required": [
+                "code",
+                "frame"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "ui.stale-view",
+                    "ui.notification-failed",
+                    "ui.recovered"
+                  ]
+                },
+                "frame": {
+                  "const": "ui.burst-confirmation"
+                },
+                "correlation": {
+                  "type": "string",
+                  "pattern": "^incident-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                },
+                "phase": {
+                  "enum": [
+                    "started",
+                    "queued"
+                  ]
+                },
+                "revision": {
+                  "enum": [
+                    "unchanged",
+                    "advanced",
+                    "unavailable"
+                  ]
+                },
+                "cause": {
+                  "enum": [
+                    "not_in_board",
+                    "render_missing",
+                    "notification_missing"
+                  ]
+                }
+              },
+              "required": [
+                "code",
+                "frame",
+                "correlation",
+                "phase",
+                "revision",
+                "cause"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "build",
+        "event"
+      ],
+      "additionalProperties": false
+    },
+    "emptyResult": {
+      "type": "null"
+    },
+    "confirmationParams": {
+      "type": "object",
+      "properties": {
+        "metric": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^incident-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            "source": {
+              "const": "desktop"
+            },
+            "build": {
+              "type": "string",
+              "x-effort-maxUtf16CodeUnits": 40
+            },
+            "submittedAt": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "observedAt": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "phase": {
+              "enum": [
+                "started",
+                "queued",
+                null
+              ]
+            },
+            "status": {
+              "enum": [
+                "pending",
+                "confirmed",
+                "unconfirmed",
+                "excluded",
+                "unknown"
+              ]
+            },
+            "elapsedMs": {
+              "oneOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "recoveredAt": {
+              "oneOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "source",
+            "build",
+            "submittedAt",
+            "observedAt",
+            "phase",
+            "status",
+            "elapsedMs",
+            "recoveredAt"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "metric"
+      ],
+      "additionalProperties": false
+    },
+    "beginParams": {
+      "type": "object",
+      "properties": {
+        "boundary": {
+          "enum": [
+            "ipc",
+            "client"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "x-effort-maxUtf16CodeUnits": 128
+        },
+        "parent": {
+          "type": "string",
+          "pattern": "^00-[a-f0-9]{32}-[a-f0-9]{16}-[a-f0-9]{2}$"
+        }
+      },
+      "required": [
+        "boundary",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "beginResult": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "disabled": {
+              "const": true
+            }
+          },
+          "required": [
+            "disabled"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "span": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "traceparent": {
+              "type": "string",
+              "pattern": "^00-[a-f0-9]{32}-[a-f0-9]{16}-[a-f0-9]{2}$"
+            }
+          },
+          "required": [
+            "span",
+            "traceparent"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "endParams": {
+      "type": "object",
+      "properties": {
+        "span": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "failed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "span",
+        "failed"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

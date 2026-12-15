@@ -1,0 +1,46 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "diagnostics.incidents.read",
+        "params": {
+          "build": "1.2.3"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "version": 1,
+          "scope": "desktop",
+          "incidents": [],
+          "evictedGroups": 0
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "diagnostics.incidents.read",
+        "params": {
+          "build": "1.2.3",
+          "unexpected": true
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "version": 1,
+      "scope": "browser",
+      "incidents": [],
+      "evictedGroups": 0
+    }
+  ]
+}

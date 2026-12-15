@@ -1,3 +1,7 @@
+import type { DiagnosticsRequests } from "../engine/desktopDiagnostics.ts";
+import { parseIncident } from "./incidents.ts";
+import { burstConfirmationMetric } from "./burstConfirmationMetrics.ts";
+import type { TranscriptRequests, TranscriptTarget } from "../engine/desktopTranscript.ts";
 import { terminalValidators, type TerminalOperations } from "./terminalProtocol.ts";
 import { runWindowValidators, type RunWindowParams, type RunWindowResult } from "./runWindowProtocol.ts";
 import type { ArchivedBlock, BlockModels, HarnessKind, HarnessModel, SlashCommand, BurstCreateReceipt, BurstRequest, Checkout, EffortHome, EffortSummary, Handoff, Note, OperationReceipt, PromptFile, Patch, Profile, ProjectConfig, SettingRow, SkillCheck } from "./effort.ts";
@@ -21,6 +25,7 @@ export function engineOperationNeedsRex(operation: string): boolean {
     "harness.profileModels", "harness.catalog", "operation.lookup", "archived.screen", "caller.resolve", "terminal.capture", "terminal.history", "terminal.live", "terminal.approve", "upkeep.preview", "upkeep.apply", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched", "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.answer", "recorder.lookup",
     "kickoff.read", "verdict.select", "verdict.accept", "queue.list", "queue.cancel", "queue.move", "project.inspect", "project.provider", "project.git", "provisioning.lookup", "provisioning.resume",
     "settings.set", "settings.patch", "settings.unset", "project.config.update", "prompt.read", "prompt.write", "notes.append", "block.diff",
+    "transcript.slice", "transcript.image", "transcript.session", "diagnostics.incidents.read", "diagnostics.incidents.record", "diagnostics.burst.confirmation", "diagnostics.trace.begin", "diagnostics.trace.end", "transcript.resolve",
   ].includes(operation);
 }
 
@@ -61,7 +66,7 @@ export type CheckoutTouchResult = { status: "done"; output: string; warnings: st
 type SettingTarget = { scope: SettingsScope; key: string };
 type PromptTarget = { effort: string; name: string };
 export type SettingsScope = { kind: "global" } | { kind: "effort"; effort: string };
-type Operations = FinishOperations & SignalOperations & TerminalOperations & ProvisioningOperations & {
+type Operations = DiagnosticsRequests & TranscriptRequests & FinishOperations & SignalOperations & TerminalOperations & ProvisioningOperations & {
   "terminal.attach": [TerminalAttachParams, TerminalAttachment];
   "window.run": [RunWindowParams, RunWindowResult];
   portfolio: [Empty, EffortSummary[]];
@@ -166,10 +171,11 @@ export function engineRejection(value: unknown): EngineRejection {
 
 export type EngineReply = { version: typeof ENGINE_PROTOCOL_VERSION; id: number; result: unknown }
   | { version: typeof ENGINE_PROTOCOL_VERSION; id: number | null; code: EngineRejection; error: string };
+export type TranscriptChanged = TranscriptTarget & { event: "transcript.changed" };
 export type RexEvent = { event: string; session?: string; block?: string };
 export type EngineUpdate =
   | { link: "up" | "down"; engine: "typescript" }
-  | { event: RexEvent }
+  | { event: RexEvent | TranscriptChanged }
   | { patch: Patch };
 export type EnginePush = EngineUpdate & { version: typeof ENGINE_PROTOCOL_VERSION };
 
@@ -178,6 +184,8 @@ export function engineRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export function rexEvent(value: unknown): value is RexEvent {
+  if (engineRecord(value) && value.event === "transcript.changed")
+    return matchesFields(value, { event: v => v === "transcript.changed", ...transcriptTarget });
   return engineRecord(value) && typeof value.event === "string"
     && (value.session === undefined || typeof value.session === "string")
     && (value.block === undefined || typeof value.block === "string");
@@ -319,6 +327,25 @@ const promptTarget = {
 const editFields = (v: unknown, unset: boolean) => engineRecord(v) && Object.keys(v).length > 0
   && Object.values(v).every(value => (unset && value === null) || finishText(value));
 
+const transcriptTarget = {
+  effort: (value: unknown) => typeof value === "string" && value.length <= 8192 && !value.startsWith("block:") && validEffort(value),
+  block: validBlock,
+};
+const transcriptNumber = (value: unknown) => Number.isSafeInteger(value) && Number(value) >= 0;
+const transcriptHash = (value: unknown) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+const transcriptQuery = optional((value: unknown) => value === null || engineRecord(value) && matchesFields(value, {
+  log: optional(v => typeof v === "string" && v.length <= 2048 && !v.includes("\0")),
+  rev: optional(transcriptNumber),
+  before: optional(transcriptNumber),
+  start: optional(transcriptNumber),
+  limit: optional(v => transcriptNumber(v) && Number(v) >= 1 && Number(v) <= 100),
+  continuity: optional(v => engineRecord(v) && matchesFields(v, {
+    history: transcriptHash, digest: transcriptHash, offset: transcriptNumber,
+  })),
+}));
+const diagnosticBuild = (value: unknown) => typeof value === "string" && value.length <= 40;
+const traceParent = (value: unknown) => typeof value === "string" && /^00-[a-f0-9]{32}-[a-f0-9]{16}-[a-f0-9]{2}$/.test(value);
+
 const validators: Validators = {
   ...signalValidators,
   "terminal.attach": { host: value => value === "local", effort: validEffort, block: validBlock, session: optionalRexSession },
@@ -455,6 +482,21 @@ const validators: Validators = {
   "prompt.read": promptTarget,
   "prompt.write": { ...promptTarget, text: value => value === null || finishText(value) },
   "notes.append": { effort: validEffort, requestId: validOperationId, text: value => finishText(value) && value !== "" },
+  "transcript.slice": { ...transcriptTarget, query: transcriptQuery },
+  "transcript.image": { ...transcriptTarget,
+    tool: v => typeof v === "string" && /^(?:[0-9]+:)?[A-Za-z0-9_-]{1,128}$/.test(v),
+    index: v => transcriptNumber(v) && Number(v) <= 255 },
+  "transcript.session": transcriptTarget,
+  "diagnostics.incidents.read": { build: diagnosticBuild },
+  "diagnostics.incidents.record": { build: diagnosticBuild, event: value => !!parseIncident(value) },
+  "diagnostics.burst.confirmation": { metric: value => burstConfirmationMetric(value)?.source === "desktop" },
+  "diagnostics.trace.begin": {
+    boundary: value => value === "ipc" || value === "client",
+    name: value => typeof value === "string" && value.length <= 128,
+    parent: optional(traceParent),
+  },
+  "diagnostics.trace.end": { span: value => engineRequestId(value), failed: value => typeof value === "boolean" },
+  "transcript.resolve": { block: validBlock },
 };
 
 export const engineCapabilities = {

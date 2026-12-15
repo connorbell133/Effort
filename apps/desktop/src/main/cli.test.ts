@@ -153,7 +153,12 @@ test("early desktop diagnostics finds the selected executable on login PATH with
   const script = `
     import assert from "node:assert/strict";
     import { desktopDiagnostics } from ${JSON.stringify(diagnostics.href)};
-    const worker = desktopDiagnostics("fixture");
+    const generation = Symbol();
+    const worker = desktopDiagnostics("fixture", async () => ({
+      host: "local", generation, version: 0, implementation: null, operations: [], legacyHelperAvailable: true,
+      assertCurrent() {}, onDisconnect() { return () => {}; },
+      async request() { throw Error("Expected the installed compatibility path."); },
+    }));
     try {
       await assert.rejects(worker.request("incident.read", undefined, 20), /timed out/);
       assert.deepEqual(await worker.request("incident.read"), ["incident.read", "desktop-diagnostics", "fixture"]);

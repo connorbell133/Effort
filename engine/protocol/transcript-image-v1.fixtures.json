@@ -1,0 +1,41 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 2,
+        "op": "transcript.image",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:agent",
+          "tool": "1:tool-use",
+          "index": 0
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 2,
+        "result": "data:image/png;base64,YQ=="
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 6,
+        "op": "transcript.image",
+        "params": {
+          "effort": "Fixture",
+          "block": "block:agent",
+          "tool": "../image",
+          "index": 0
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    "file:///private"
+  ]
+}

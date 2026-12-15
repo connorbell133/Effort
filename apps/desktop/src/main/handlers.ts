@@ -147,7 +147,19 @@ async function leadBinding(effort: string, block: string, project: string): Prom
   return rex.viaServe("project.lead.binding", params, () => legacyDesktopRead("project.lead.binding", params), "compatibility");
 }
 
-const transcript = desktopTranscript(rex.liveChanged);
+const transcriptOps = { slice: "transcript.slice", image: "transcript.image", session: "transcript.session" } as const;
+const transcript = desktopTranscript(rex.liveChanged, async host => {
+  const owner = await rex.desktopOwner(host);
+  return {
+    ...owner,
+    locate: async block => (await owner.requestEngine("transcript.resolve", { block }))?.effort ?? null,
+    subscribe: owner.subscribeTranscript,
+    async read(op, params) {
+      const operation = transcriptOps[op];
+      return await owner.requestEngine(operation, params as EngineParams<typeof operation>) as never;
+    },
+  };
+});
 
 /**
  * The cwd and file roots of a block of this effort, live or closed: the effort's own board says, never the caller.

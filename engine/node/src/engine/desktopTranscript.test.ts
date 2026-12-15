@@ -69,3 +69,54 @@ test("the installed desktop transcript reader preserves cursors and notices chan
   assert.deepEqual(recovered.messages.map((m: { text: string }) => m.text), ["first", "second"]);
   await restarted.close();
 });
+
+test("typed transcript reads scope identical block IDs to their configured effort", { timeout: 8000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), "effort-transcript-scope-"));
+  const home = join(root, "config");
+  const state = join(root, "state");
+  t.mock.property(process, "env", { ...process.env, REX_EFFORT_HOME: home, REX_EFFORT_STATE: state });
+  const { createTranscriptConnection, resolveDesktopTranscript } = await import("./desktopTranscript.ts");
+  const block = "block:chat";
+  let notify!: (target: { effort: string; block: string }) => void;
+  const change = new Promise(resolve => { notify = resolve; });
+  const reader = createTranscriptConnection(notify);
+  t.after(async () => { reader.close(); await rm(root, { recursive: true, force: true }); });
+  await mkdir(join(home, "efforts"), { recursive: true });
+
+  const record = (value: object) => JSON.stringify(value) + "\n";
+  const user = (text: string) => record({ type: "user", uuid: text, message: { role: "user", content: text } });
+  for (const [effort, image] of [["First", "YQ=="], ["Second", "Yg=="]]) {
+    const directory = join(state, effort);
+    const transcript = join(directory, "chat.jsonl");
+    await mkdir(directory, { recursive: true });
+    await writeFile(join(home, "efforts", effort + ".json"), JSON.stringify({ session: effort }));
+    await writeFile(transcript, user(effort) + record({ type: "user", uuid: "tool-reply", message: {
+      content: [{ type: "tool_result", tool_use_id: "tool-image", content: [{ type: "image", source: {
+        type: "base64", media_type: "image/png", data: image,
+      } }] }],
+    } }));
+    const entry = { kind: "claude", session_id: "session-" + effort, [effort === "Second" ? "transcript" : "transcript_path"]: transcript };
+    await writeFile(join(directory, "state.json"), JSON.stringify({ [effort === "Second" ? "archived" : "transcripts"]: { [block]: entry } }));
+  }
+
+  const first = { effort: "First", block };
+  const second = { effort: "Second", block };
+  await assert.rejects(resolveDesktopTranscript(block), /more than one effort/);
+  assert.equal(await resolveDesktopTranscript("block:missing"), null);
+  const a = await reader.read("transcript.slice", first);
+  const b = await reader.read("transcript.slice", second);
+  assert.equal(a.messages[0]?.text, "First");
+  assert.equal(b.messages[0]?.text, "Second");
+  assert.equal(await reader.read("transcript.image", { ...second, tool: "tool-image", index: 0 }), "data:image/png;base64,Yg==");
+  assert.equal((await reader.read("transcript.session", second))?.session, "session-Second");
+  await appendFile(join(state, "First", "chat.jsonl"), user("next"));
+  assert.deepEqual(await change, first);
+  assert.ok((await reader.read("transcript.slice", { ...first, query: { log: a.log, rev: a.rev } })).messages.some(message => message.text === "next"));
+  assert.deepEqual((await reader.read("transcript.slice", { effort: "First", block: "block:missing" })).messages, []);
+  await assert.rejects(reader.read("transcript.slice", { ...first, rawPath: "/untrusted" } as typeof first), /Unexpected/);
+  await writeFile(join(home, "efforts", "Broken.json"), JSON.stringify({ session: "Broken", state: "" }));
+  await assert.rejects(reader.read("transcript.slice", { ...first, effort: "Broken" }), /Could not read/);
+  await assert.rejects(reader.read("transcript.slice", { ...first, query: { rawPath: "/untrusted" } as {} }), /Invalid transcript/);
+  reader.close();
+  await assert.rejects(reader.read("transcript.slice", first), /busy or closed/);
+});

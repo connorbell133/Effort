@@ -1,0 +1,42 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 4,
+        "op": "diagnostics.trace.begin",
+        "params": {
+          "boundary": "client",
+          "name": "board"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 4,
+        "result": {
+          "span": 1,
+          "traceparent": "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01"
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 7,
+        "op": "diagnostics.trace.begin",
+        "params": {
+          "boundary": "host",
+          "name": "board"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "span": 1
+    }
+  ]
+}

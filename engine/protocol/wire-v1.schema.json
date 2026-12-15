@@ -94,9 +94,9 @@
             "burst.cli.resolve",
             "burst.cli.check",
             "burst.cli.create",
-          "burst.caller.resolve",
-          "burst.caller.check",
-          "burst.caller.create",
+            "burst.caller.resolve",
+            "burst.caller.check",
+            "burst.caller.create",
             "upkeep.preview",
             "upkeep.apply",
             "operation.lookup",
@@ -150,7 +150,16 @@
             "project.config.update",
             "prompt.read",
             "prompt.write",
-            "notes.append"
+            "notes.append",
+            "transcript.slice",
+            "transcript.image",
+            "transcript.session",
+            "diagnostics.incidents.read",
+            "diagnostics.incidents.record",
+            "diagnostics.burst.confirmation",
+            "diagnostics.trace.begin",
+            "diagnostics.trace.end",
+            "transcript.resolve"
           ]
         },
         "params": {
@@ -265,7 +274,20 @@
           "required": [
             "event"
           ],
-          "additionalProperties": true
+          "additionalProperties": true,
+          "if": {
+            "properties": {
+              "event": {
+                "const": "transcript.changed"
+              }
+            },
+            "required": [
+              "event"
+            ]
+          },
+          "then": {
+            "$ref": "transcript-v1.schema.json#/$defs/changed"
+          }
         }
       },
       "required": [

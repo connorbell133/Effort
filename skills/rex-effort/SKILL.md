@@ -196,7 +196,8 @@ A block link opens directly on its named host after a gateway restart. When Rex'
 pass both the effort and block as the first argument to the standalone gateway's `transcriptSlice` or `capture` route.
 Use the same host suffix on both IDs, for example `{"effort":"main@studio","block":"block:agent@studio"}`.
 Ask `GET /bridge/info` which named routes are available after sign-in. The desktop bridge provides review actions,
-file and attachment access, dictation and native setup.
+file and attachment access, dictation and native setup. Desktop reads saved live and archived transcripts from the owning
+engine and reloads observed blocks after reconnect. Local diagnostics follow the engine’s telemetry consent.
 
 ## Switching harnesses
 

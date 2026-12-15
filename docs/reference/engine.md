@@ -93,6 +93,14 @@ owner is unavailable, or is another engine implementation, desktop reports the e
 operation. Settings editing, Doctor, Setup discovery, host routing, transcripts and diagnostics still call their
 helpers directly until they become public operations.
 
+Desktop reads transcript slices, saved session details and tool images from the owner. Transcript
+changes invalidate the scoped block. After reconnect, Desktop reads visible transcripts again and
+renews their observations. Desktop keeps native permission prompts and presentation, while the
+owner stores incidents, applies telemetry consent and finishes spans on the connection that began
+them. When upgrading a running v0.1.3 owner, the supplied desktop executable can provide the
+transcript or diagnostics helper if that local link lacks the capability. A configured substitute
+executable must provide its own advertised operations. See [the protocol](../../engine/protocol/README.md#desktop-transcripts-and-diagnostics).
+
 A standalone gateway attaches via `--socket PATH` or `REX_EFFORT_ENGINE_SOCKET`, defaulting to
 `serve.sock` in the Effort state directory. To start an engine as well, pass
 `--engine-executable /absolute/engine`. With the default socket selection, setting
