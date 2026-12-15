@@ -11,7 +11,7 @@ import { autoQueue, checkQueueStart, finishHostQueueClaim, recoverHostQueue, sta
 import { workflowEnvironment } from "./workflowEnvironment.ts";
 
 type Work = (
-  | { kind: "burst"; params: BurstSubmission }
+  | { kind: "burst"; params: BurstSubmission; callerAware: boolean }
   | { kind: "queue"; cfg: Bag; name: string; token: string }
   | { kind: "manualQueue"; cfg: Bag; params: ReviewParams<"queue.start">; owner: QueueOwner; token: string }
 ) & { deadline: number };
@@ -105,7 +105,7 @@ export function hostBurstWorkers(onCapacity: () => void, log: (error: unknown) =
   }
 
   /** A connection can disappear while its worker is running. The receipt belongs to the host. */
-  function create(params: BurstSubmission, report?: BurstReport): Promise<BurstCreateReceipt> {
+  function create(params: BurstSubmission, report?: BurstReport, callerAware = false): Promise<BurstCreateReceipt> {
     const { requestId, effort } = params;
     const fingerprint = burstFingerprint(params);
     const existing = running.get(requestId);
@@ -117,7 +117,7 @@ export function hostBurstWorkers(onCapacity: () => void, log: (error: unknown) =
     const admissionFailure = async (message: string): Promise<BurstCreateReceipt> =>
       await receiptBeforeAdmissionFailure(params, fingerprint) ?? { phase: "failed", effort, requestId, message };
     if (stopping || slots() < 1) return admissionFailure("The engine is busy starting bursts. Try again.");
-    const work: Work = { kind: "burst", params, deadline: Date.now() + BURST_WORKER_TIMEOUT_MS };
+    const work: Work = { kind: "burst", params, callerAware, deadline: Date.now() + BURST_WORKER_TIMEOUT_MS };
     let worker: Worker;
     try { worker = new Worker(new URL(import.meta.url), { workerData: work, execArgv: [] }); }
     catch (error) {
@@ -210,7 +210,7 @@ if (!isMainThread) {
       else {
         const report: BurstReport | undefined = "options" in work.params
           ? (kind, text) => port.postMessage({ progress: { kind, text } } satisfies Reply) : undefined;
-        port.postMessage({ result: await submitBurst(work.params, signal, scheduleQueue, report) } satisfies Reply);
+        port.postMessage({ result: await submitBurst(work.params, signal, scheduleQueue, report, work.callerAware) } satisfies Reply);
       }
     });
   } catch (err) {

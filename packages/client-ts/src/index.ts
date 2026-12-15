@@ -7,6 +7,7 @@ export * from "./board.js";
 export { EngineRecoveryError, recoveryClassFor, type RecoveryClass, type RecoveryOptions, type RecoveryOutcome } from "./recovery.js";
 import { PROVISIONING_TIMEOUT_MS } from "./provisioning.js";
 import { recoverableError, trackReceiptInputs } from "./recovery.js";
+import { isCallerBurstCreate } from "./callerBurst.js";
 
 export interface Transport {
   write(line: string): void;
@@ -92,10 +93,11 @@ function validate(op: EngineOperation, params: unknown) {
     return;
   }
   const effortRead = op === "board" || op === "board.details" || op === "archived.inventory";
-  if (!effortRead && op !== "operation.lookup" && op !== "burst.create" && op !== "burst.cli.create") return;
+  const createsBurst = op === "burst.create" || isCallerBurstCreate(op);
+  if (!effortRead && op !== "operation.lookup" && !createsBurst) return;
   if (typeof params.effort !== "string" || !/^[^/\\\-\0][^/\\\0]*$/.test(params.effort)) throw invalid();
   if (!effortRead && (typeof params.requestId !== "string" || !/^[a-z0-9_-]{1,128}$/i.test(params.requestId))) throw invalid();
-  if (op === "burst.create" || op === "burst.cli.create") {
+  if (createsBurst) {
     if (typeof params.task !== "string" || params.task.includes("\0")) throw invalid();
   } else if (Object.keys(params).some(key => key !== "effort" && !(op === "operation.lookup" && key === "requestId") && !(op === "board.details" && key === "expanded"))) {
     throw invalid();
@@ -245,7 +247,7 @@ export function createClient(opts: ClientOptions): Client {
     // The launch worker reports its outcome just after its execution deadline.
     const provisioning = op === "effort.create" || op === "effort.init" || op === "project.lead.open";
     const timeout = timeoutMs ?? (provisioning ? PROVISIONING_TIMEOUT_MS + 5000
-      : versioned && (op === "burst.create" || op === "burst.cli.create") ? 125_000 : opts.timeoutMs ?? 30_000);
+      : versioned && (op === "burst.create" || isCallerBurstCreate(op)) ? 125_000 : opts.timeoutMs ?? 30_000);
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(id);

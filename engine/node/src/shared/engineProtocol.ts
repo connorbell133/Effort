@@ -40,6 +40,11 @@ type BurstCliCheckParams = BurstCliSelection & { cwd: string; options: BurstCliO
 type BurstCliCreateParams = BurstCliCheckParams & {
   requestId: string; task: string; brief?: { source: "file" | "stdin"; text: string }; by?: string;
 };
+type CallerBurstContext = { cwd: string; block?: string };
+export type CallerBurstResolve = { effort?: string; caller: CallerBurstContext & { session?: string }; intent: "check" | "create" };
+export type CallerBurstSelection = Omit<BurstCliSelection, "block"> & { caller: CallerBurstContext };
+export type CallerBurstCheck = CallerBurstSelection & { options: Omit<BurstCliOptions, "approved"> };
+export type CallerBurstCreate = CallerBurstCheck & Pick<BurstCliCreateParams, "requestId" | "task" | "brief">;
 type BurstCreateParams = BurstCheckParams & Pick<BurstRequest, "task"> & { requestId: string };
 type HarnessBlock = { block: string; harness?: string | null };
 type RexProcess = { pid?: number; cwd?: string; argv0?: string; invoked_path?: string; path?: string };
@@ -83,6 +88,9 @@ type Operations = FinishOperations & SignalOperations & TerminalOperations & Pro
   "burst.cli.resolve": [{ effort?: string; block?: string; session?: string; check: boolean }, BurstCliSelection];
   "burst.cli.check": [BurstCliCheckParams, SkillCheck];
   "burst.cli.create": [BurstCliCreateParams, BurstCreateReceipt];
+  "burst.caller.resolve": [CallerBurstResolve, CallerBurstSelection];
+  "burst.caller.check": [CallerBurstCheck, SkillCheck];
+  "burst.caller.create": [CallerBurstCreate, BurstCreateReceipt];
   "checkout.action": [Effort & { action: CheckoutActionName; path: string; name?: string; expected?: CheckoutIdentity }, CheckoutResult];
   "checkout.run": [Effort & { request: CheckoutCommand; caller: CheckoutCaller }, CheckoutResult];
   "switch.check": [SwitchOperation, SkillCheck];
@@ -118,7 +126,7 @@ type Operations = FinishOperations & SignalOperations & TerminalOperations & Pro
 } & { [O in ReviewOperation]: [ReviewParams<O>, string] };
 export type EngineOperation = keyof Operations;
 export type EngineRead = Exclude<EngineOperation, "poll" | "linear-credential-changed" | "burst.create"
-  | "burst.cli.create" | "effort.create" | "effort.init" | "project.lead.open" | "project.git" | "provisioning.resume"
+  | "burst.cli.create" | "burst.caller.create" | "effort.create" | "effort.init" | "project.lead.open" | "project.git" | "provisioning.resume"
   | "settings.set" | "settings.patch" | "settings.unset" | "project.config.update" | "prompt.write" | "notes.append"
   | "checkout.hold" | "checkout.tryHold" | "checkout.release" | "checkout.writer" | "checkout.touched"
   | "block.send" | "block.sendLocal" | "signal.ask" | "signal.done" | Exclude<keyof FinishOperations, "pr.checks" | "pr.status" | "proof.scope"> | ReviewOperation | "kickoff.ack" | "checkout.action" | "checkout.run" | "switch.harness" | "upkeep.apply"
@@ -258,10 +266,11 @@ const burstFields = {
   effort: validEffort, profile: flagValue, repo: flagValue, dir: flagValue, base: flagValue, name: flagValue,
   parent: flagValue, after: optionalText, skills: validSkillList, without: validSkillList,
 };
-const cliBurstSelection = {
+const burstSelection = {
   effort: validEffort, mode: (value: unknown) => value === "effort" || value === "session" || value === "global" || value === "standing",
-  block: optional(validBlock),
 };
+const burstCallerFields = { cwd: exactPath, block: optional(validBlock) };
+const burstCallerSession = optional((value: unknown) => typeof value === "string" && /^session:[\w-]{1,64}$/.test(value));
 const cliBurstOptions = {
   profile: optionalText, name: optionalText, repo: optionalText, dir: optionalText, in: optionalText, branch: optionalText,
   base: optionalText, replace: optionalText, move_to: optionalText, after: optionalText, parent: optionalText, agent: optionalText,
@@ -273,9 +282,18 @@ const cliBurstOptions = {
   fork: (value: unknown) => value === true || optionalText(value),
 } satisfies { [K in keyof BurstCliOptions]-?: Field };
 const cliBurstFields = {
-  ...cliBurstSelection, cwd: exactPath,
+  ...burstSelection, ...burstCallerFields,
   options: (value: unknown) => engineRecord(value) && matchesFields(value, cliBurstOptions),
 };
+const { approved: _legacyApproval, ...callerBurstOptions } = cliBurstOptions;
+const callerBurstFields = {
+  ...burstSelection,
+  caller: (value: unknown) => engineRecord(value) && matchesFields(value, burstCallerFields),
+  options: (value: unknown) => engineRecord(value) && matchesFields(value, callerBurstOptions),
+};
+const burstBrief = optional((value: unknown) => engineRecord(value) && matchesFields(value, {
+  source: source => source === "file" || source === "stdin", text: text => typeof text === "string",
+}));
 const holdFields = {
   effort: validEffort, items: checkoutTexts(checkoutText), forBlock: optional(checkoutText), caller: optional(checkoutText),
 };
@@ -339,16 +357,17 @@ const validators: Validators = {
   "provisioning.resume": { requestId: validOperationId },
   "burst.check": burstFields,
   "burst.cli.resolve": {
-    effort: optional(validEffort), block: optional(validBlock), session: value => value === undefined ||
-      (typeof value === "string" && /^session:[\w-]{1,64}$/.test(value)), check: boolean,
+    effort: optional(validEffort), block: optional(validBlock), session: burstCallerSession, check: boolean,
   },
   "burst.cli.check": cliBurstFields,
-  "burst.cli.create": {
-    ...cliBurstFields, requestId: validOperationId, task: finishText, by: optionalText,
-    brief: value => value === undefined || (engineRecord(value) && matchesFields(value, {
-      source: source => source === "file" || source === "stdin", text: text => typeof text === "string",
-    })),
+  "burst.cli.create": { ...cliBurstFields, requestId: validOperationId, task: finishText, by: optionalText, brief: burstBrief },
+  "burst.caller.resolve": {
+    effort: optional(validEffort),
+    caller: value => engineRecord(value) && matchesFields(value, { ...burstCallerFields, session: burstCallerSession }),
+    intent: value => value === "check" || value === "create",
   },
+  "burst.caller.check": callerBurstFields,
+  "burst.caller.create": { ...callerBurstFields, requestId: validOperationId, task: finishText, brief: burstBrief },
   "upkeep.preview": upkeepFields,
   "upkeep.apply": {
     ...upkeepFields, expected: value => value === undefined || validUpkeepSelection(value),

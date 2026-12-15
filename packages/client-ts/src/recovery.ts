@@ -1,5 +1,6 @@
 import { EngineError, type BoardRevision, type EngineOperation, type EngineResult, type WireObject } from "./protocol.js";
 import type { LaunchProgress } from "./index.js";
+import { equivalentCallerBurstInputs, isCallerBurstCreate } from "./callerBurst.js";
 
 export type RecoveryClass = "read" | "idempotent-write" | "receipted-write" | "external-effect-uncertain" | "long-running";
 
@@ -104,6 +105,9 @@ const recoveryClasses = {
   "burst.cli.resolve": "read",
   "burst.cli.check": "read",
   "burst.cli.create": "receipted-write",
+  "burst.caller.resolve": "read",
+  "burst.caller.check": "read",
+  "burst.caller.create": "receipted-write",
   "board.focus": "external-effect-uncertain",
   "board.itemAction": "external-effect-uncertain",
   "board.kickoff": "external-effect-uncertain",
@@ -147,7 +151,7 @@ function boardIsCurrent(op: "board" | "board.details", result: unknown, effort: 
 const provisioning = new Set<EngineOperation>(["effort.create", "effort.init", "project.lead.open"]);
 
 function receiptQuery(op: EngineOperation, { effort, block, requestId }: WireObject) {
-  if (op === "burst.create" || op === "burst.cli.create")
+  if (op === "burst.create" || isCallerBurstCreate(op))
     return { op: "operation.lookup", params: { effort, requestId }, operation: "burst.create" } as const;
   if (op === "provisioning.resume" || provisioning.has(op))
     return { op: "provisioning.lookup", params: { requestId }, operation: op === "provisioning.resume" ? undefined : op } as const;
@@ -171,12 +175,16 @@ export function trackReceiptInputs() {
     const fields = Object.keys(params).sort().map(name => [name, params[name]]);
     const input = JSON.stringify([op, fields]);
     const previous = recent.get(key);
-    if (previous !== undefined && previous !== input)
-      throw new EngineError("invalid_request", "This request ID already identifies different inputs on this client.");
-    const length = key.length + input.length;
+    if (previous !== undefined && previous !== input) {
+      const [previousOp, previousFields] = JSON.parse(previous) as [EngineOperation, Array<[string, unknown]>];
+      if (!equivalentCallerBurstInputs(previousOp, Object.fromEntries(previousFields), op, params))
+        throw new EngineError("invalid_request", "This request ID already identifies different inputs on this client.");
+    }
+    const retained = previous ?? input;
+    const length = key.length + retained.length;
     if (length > 256_000) return;
     recent.delete(key);
-    recent.set(key, input);
+    recent.set(key, retained);
     if (previous === undefined) retainedLength += length;
     while (recent.size > 256 || retainedLength > 256_000) {
       const oldest = recent.entries().next();

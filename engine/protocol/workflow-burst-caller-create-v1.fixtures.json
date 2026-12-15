@@ -1,0 +1,150 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "burst.caller.create",
+        "params": {
+          "effort": "Fixture",
+          "mode": "effort",
+          "caller": {
+            "cwd": "/work/project",
+            "block": "block:caller"
+          },
+          "options": {
+            "in": "previous",
+            "agent": "codex",
+            "skill": [
+              "test-skill"
+            ]
+          },
+          "requestId": "peer-request",
+          "task": "Run checks",
+          "brief": {
+            "source": "stdin",
+            "text": "A\r\nB 🐍\n"
+          }
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "phase": "started",
+          "effort": "Fixture",
+          "requestId": "peer-request",
+          "name": "Check",
+          "block": "block:check",
+          "label": "Check block",
+          "harness": "waiting"
+        }
+      }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 2,
+        "op": "burst.caller.create",
+        "params": {
+          "effort": "Fixture",
+          "mode": "effort",
+          "caller": {
+            "cwd": "/work/project",
+            "block": "block:caller"
+          },
+          "options": {
+            "in": "previous",
+            "agent": "codex",
+            "skill": [
+              "test-skill"
+            ]
+          },
+          "requestId": "peer-file-request",
+          "task": "Run checks",
+          "brief": {
+            "source": "file",
+            "text": "# Inline file\r\n\r\nOriginal bytes.\n"
+          }
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 2,
+        "result": {
+          "phase": "started",
+          "effort": "Fixture",
+          "requestId": "peer-file-request",
+          "name": "Check",
+          "block": "block:check",
+          "label": "Check block",
+          "harness": "waiting"
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "burst.caller.create",
+        "params": {
+          "effort": "Fixture",
+          "mode": "effort",
+          "caller": {
+            "cwd": "/work/project",
+            "block": "block:caller"
+          },
+          "options": {
+            "in": "previous",
+            "agent": "codex",
+            "skill": [
+              "test-skill"
+            ]
+          },
+          "requestId": "peer-request",
+          "task": "Run checks",
+          "brief": {
+            "source": "stdin",
+            "text": "A\r\nB 🐍\n"
+          },
+          "by": "orchestrator"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "burst.caller.create",
+        "params": {
+          "effort": "Fixture",
+          "mode": "effort",
+          "caller": {
+            "cwd": "/work/project",
+            "block": "block:caller"
+          },
+          "options": {
+            "in": "previous",
+            "agent": "codex",
+            "skill": [
+              "test-skill"
+            ]
+          },
+          "requestId": "peer-request",
+          "task": "Run checks",
+          "brief": {
+            "source": "file",
+            "path": "private.md"
+          }
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    42
+  ]
+}

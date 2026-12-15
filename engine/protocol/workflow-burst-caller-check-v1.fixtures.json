@@ -1,0 +1,71 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "burst.caller.check",
+        "params": {
+          "effort": "Fixture",
+          "mode": "effort",
+          "caller": {
+            "cwd": "/work/project",
+            "block": "block:caller"
+          },
+          "options": {
+            "in": "previous",
+            "agent": "codex",
+            "skill": [
+              "test-skill"
+            ]
+          }
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "agent": "codex",
+          "kind": "codex",
+          "model": null,
+          "model_source": "default",
+          "skills": [],
+          "unavailable": [],
+          "discoverable": [],
+          "layout": {
+            "refused": null
+          }
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "burst.caller.check",
+        "params": {
+          "effort": "Fixture",
+          "mode": "effort",
+          "caller": {
+            "cwd": "/work/project",
+            "block": "block:caller"
+          },
+          "options": {
+            "in": "previous",
+            "agent": "codex",
+            "skill": [
+              "test-skill"
+            ],
+            "approved": true
+          }
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    42
+  ]
+}

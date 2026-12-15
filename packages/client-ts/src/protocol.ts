@@ -15,6 +15,7 @@ export const operations = [
   "settings", "settings.global", "project.config", "notes",
   "effort.create", "effort.init", "project.inspect", "project.lead.open", "project.provider", "project.git", "project.lead.binding", "provisioning.lookup", "provisioning.resume", "burst.check",
   "burst.cli.resolve", "burst.cli.check", "burst.cli.create",
+  "burst.caller.resolve", "burst.caller.check", "burst.caller.create",
   "upkeep.preview", "upkeep.apply", "operation.lookup", "caller.resolve", "checkout.hold", "checkout.tryHold", "checkout.release",
   "checkout.holds", "checkout.writer", "checkout.changed", "checkout.list", "checkout.touched",
   "burst.create", "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.request",
@@ -575,6 +576,11 @@ type BurstCliCheckParams = BurstCliSelection & { cwd: string; options: BurstCliO
 type BurstCliCreateParams = BurstCliCheckParams & {
   requestId: string; task: string; brief?: { source: "file" | "stdin"; text: string }; by?: string;
 };
+
+export type CallerBurstResolve = WireParams<"burst.caller.resolve">;
+export type CallerBurstSelection = WireResult<"burst.caller.resolve">;
+export type CallerBurstCheck = WireParams<"burst.caller.check">;
+export type CallerBurstCreate = WireParams<"burst.caller.create">;
 
 type Contracts = TerminalOperations & Omit<ProvisioningOperations, "project.inspect"> & FinishOperations & {
   archived: [BoardParams, ArchivedRow[]];

@@ -1,23 +1,24 @@
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import type { SkillCheck } from "../shared/effort.ts";
-import { checkDependentPlacement, type EngineParams } from "../shared/engineProtocol.ts";
+import { checkDependentPlacement, EngineError, type EngineParams } from "../shared/engineProtocol.ts";
 import { burstCheck, type BurstCheckSnapshot } from "./burstCheck.ts";
 import { withCommandDeadline } from "./commandDeadline.ts";
 import { loadConfig } from "./core.ts";
 import { loadBurstScope } from "./burstCliScope.ts";
+import { loadCallerBurstScope } from "./callerBurst.ts";
 
 type Params = EngineParams<"burst.check" | "burst.cli.check">;
-type Work = { params: Params; deadline: number; hosted: boolean };
-type Reply = { result: SkillCheck } | { error: string } | { session: string };
+type Work = { params: Params; deadline: number; hosted: boolean; callerAware: boolean };
+type Reply = { result: SkillCheck } | { error: string; code?: "invalid_request" } | { session: string };
 
 // Each check can make blocking Git and Rex reads. Bound the workers so one client cannot occupy the daemon.
 let active = 0;
 export function checkBurstInWorker(params: Params, timeoutMs = 25_000,
-  capture?: (session: string) => Promise<BurstCheckSnapshot | undefined>,
+  capture?: (session: string) => Promise<BurstCheckSnapshot | undefined>, callerAware = false,
 ): Promise<SkillCheck> {
   if (active >= 4) return Promise.reject(Error("The engine is busy checking bursts. Try again."));
   return new Promise((resolve, reject) => {
-    const work: Work = { params, deadline: Date.now() + timeoutMs, hosted: !!capture };
+    const work: Work = { params, deadline: Date.now() + timeoutMs, hosted: !!capture, callerAware };
     const worker = new Worker(new URL(import.meta.url), { workerData: work, execArgv: [] });
     active++;
     // Subprocesses use the same deadline. Give the worker a moment to handle their termination cleanly.
@@ -32,7 +33,9 @@ export function checkBurstInWorker(params: Params, timeoutMs = 25_000,
         void capture(reply.session).catch(() => undefined).then(snapshot => {
           if (worker.threadId !== -1) worker.postMessage(snapshot);
         });
-      } else if ("error" in reply) reject(Error(reply.error));
+      } else if ("error" in reply) {
+        reject(reply.code ? new EngineError(reply.code, reply.error) : Error(reply.error));
+      }
       else if ("result" in reply) resolve(reply.result);
     });
     worker.once("error", reject);
@@ -46,7 +49,7 @@ export function checkBurstInWorker(params: Params, timeoutMs = 25_000,
 }
 
 if (!isMainThread) {
-  const { params, deadline, hosted }: Work = workerData;
+  const { params, deadline, hosted, callerAware }: Work = workerData;
   try {
     const cli = "options" in params ? params : undefined;
     const { effort } = params;
@@ -57,7 +60,8 @@ if (!isMainThread) {
     };
     const { after, repo, dir } = options;
     const result = await withCommandDeadline(deadline, async () => {
-      const cfg = cli ? loadBurstScope(cli) : loadConfig(effort, { allowPath: false });
+      const cfg = cli ? (callerAware ? await loadCallerBurstScope(cli) : loadBurstScope(cli))
+        : loadConfig(effort, { allowPath: false });
       const snapshot = hosted && (cfg._path || after || !repo && !dir) ? await new Promise<BurstCheckSnapshot | undefined>(resolve => {
         parentPort!.once("message", resolve);
         parentPort!.postMessage({ session: cfg.session } satisfies Reply);
@@ -66,6 +70,9 @@ if (!isMainThread) {
     });
     parentPort!.postMessage({ result } satisfies Reply);
   } catch (error) {
-    parentPort!.postMessage({ error: error instanceof Error ? error.message : String(error) } satisfies Reply);
+    parentPort!.postMessage({
+      error: error instanceof Error ? error.message : String(error),
+      ...(callerAware && error instanceof EngineError && error.code === "invalid_request" && { code: error.code }),
+    } satisfies Reply);
   }
 }

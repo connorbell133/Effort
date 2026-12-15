@@ -1,0 +1,219 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Effort caller-aware burst operations",
+  "$defs": {
+    "callerContext": {
+      "type": "object",
+      "properties": {
+        "cwd": {
+          "$ref": "workflow-v1.schema.json#/$defs/burst-cli-check-params/properties/cwd"
+        },
+        "block": {
+          "$ref": "caller-v1.schema.json#/$defs/params/properties/block"
+        }
+      },
+      "required": [
+        "cwd"
+      ],
+      "additionalProperties": false
+    },
+    "resolveParams": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "caller": {
+          "type": "object",
+          "properties": {
+            "cwd": {
+              "$ref": "workflow-v1.schema.json#/$defs/burst-cli-check-params/properties/cwd"
+            },
+            "block": {
+              "$ref": "caller-v1.schema.json#/$defs/params/properties/block"
+            },
+            "session": {
+              "$ref": "caller-v1.schema.json#/$defs/params/properties/session"
+            }
+          },
+          "required": [
+            "cwd"
+          ],
+          "additionalProperties": false
+        },
+        "intent": {
+          "enum": [
+            "check",
+            "create"
+          ]
+        }
+      },
+      "required": [
+        "caller",
+        "intent"
+      ],
+      "additionalProperties": false
+    },
+    "selection": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "mode": {
+          "$ref": "workflow-v1.schema.json#/$defs/burst-cli-resolve-result/properties/mode"
+        },
+        "caller": {
+          "$ref": "#/$defs/callerContext"
+        }
+      },
+      "required": [
+        "effort",
+        "mode",
+        "caller"
+      ],
+      "additionalProperties": false
+    },
+    "options": {
+      "type": "object",
+      "properties": {
+        "profile": {
+          "$ref": "workflow-v1.schema.json#/$defs/cliBurstOptions/properties/profile"
+        },
+        "name": {
+          "$ref": "workflow-v1.schema.json#/$defs/cliBurstOptions/properties/name"
+        },
+        "repo": {
+          "$ref": "workflow-v1.schema.json#/$defs/cliBurstOptions/properties/repo"
+        },
+        "dir": {
+          "$ref": "workflow-v1.schema.json#/$defs/cliBurstOptions/properties/dir"
+        },
+        "in": {
+          "$ref": "workflow-v1.schema.json#/$defs/cliBurstOptions/properties/in"
+        },
+        "branch": {
+          "$ref": "workflow-v1.schema.json#/$defs/cliBurstOptions/properties/branch"
+        },
+        "base": {
+          "$ref": "workflow-v1.schema.json#/$defs/cliBurstOptions/properties/base"
+        },
+        "replace": {
+          "$ref": "workflow-v1.schema.json#/$defs/cliBurstOptions/properties/replace"
+        },
+        "move_to": {
+          "$ref": "workflow-v1.schema.json#/$defs/cliBurstOptions/properties/move_to"
+        },
+        "after": {
+          "$ref": "workflow-v1.schema.json#/$defs/cliBurstOptions/properties/after"
+        },
+        "parent": {
+          "$ref": "workflow-v1.schema.json#/$defs/cliBurstOptions/properties/parent"
+        },
+        "agent": {
+          "$ref": "workflow-v1.schema.json#/$defs/cliBurstOptions/properties/agent"
+        },
+        "model": {
+          "$ref": "workflow-v1.schema.json#/$defs/cliBurstOptions/properties/model"
+        },
+        "level": {
+          "$ref": "workflow-v1.schema.json#/$defs/cliBurstOptions/properties/level"
+        },
+        "until": {
+          "$ref": "workflow-v1.schema.json#/$defs/cliBurstOptions/properties/until"
+        },
+        "holds": {
+          "$ref": "workflow-v1.schema.json#/$defs/cliBurstOptions/properties/holds"
+        },
+        "from_orchestrator": {
+          "$ref": "workflow-v1.schema.json#/$defs/cliBurstOptions/properties/from_orchestrator"
+        },
+        "shared": {
+          "$ref": "workflow-v1.schema.json#/$defs/cliBurstOptions/properties/shared"
+        },
+        "from_last_commit": {
+          "$ref": "workflow-v1.schema.json#/$defs/cliBurstOptions/properties/from_last_commit"
+        },
+        "ask_writer": {
+          "$ref": "workflow-v1.schema.json#/$defs/cliBurstOptions/properties/ask_writer"
+        },
+        "skill": {
+          "$ref": "workflow-v1.schema.json#/$defs/cliBurstOptions/properties/skill"
+        },
+        "without_skill": {
+          "$ref": "workflow-v1.schema.json#/$defs/cliBurstOptions/properties/without_skill"
+        },
+        "owns": {
+          "$ref": "workflow-v1.schema.json#/$defs/cliBurstOptions/properties/owns"
+        },
+        "fork": {
+          "$ref": "workflow-v1.schema.json#/$defs/cliBurstOptions/properties/fork"
+        },
+        "as": {
+          "$ref": "workflow-v1.schema.json#/$defs/cliBurstOptions/properties/as"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "checkParams": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "mode": {
+          "$ref": "workflow-v1.schema.json#/$defs/burst-cli-resolve-result/properties/mode"
+        },
+        "caller": {
+          "$ref": "#/$defs/callerContext"
+        },
+        "options": {
+          "$ref": "#/$defs/options"
+        }
+      },
+      "required": [
+        "effort",
+        "mode",
+        "caller",
+        "options"
+      ],
+      "additionalProperties": false
+    },
+    "createParams": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "mode": {
+          "$ref": "workflow-v1.schema.json#/$defs/burst-cli-resolve-result/properties/mode"
+        },
+        "caller": {
+          "$ref": "#/$defs/callerContext"
+        },
+        "options": {
+          "$ref": "#/$defs/options"
+        },
+        "requestId": {
+          "$ref": "operations-v1.schema.json#/$defs/requestId"
+        },
+        "task": {
+          "$ref": "workflow-v1.schema.json#/$defs/burst-cli-create-params/properties/task"
+        },
+        "brief": {
+          "$ref": "workflow-v1.schema.json#/$defs/burst-cli-create-params/properties/brief"
+        }
+      },
+      "required": [
+        "effort",
+        "mode",
+        "caller",
+        "options",
+        "requestId",
+        "task"
+      ],
+      "additionalProperties": false
+    }
+  }
+}
