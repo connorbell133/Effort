@@ -231,7 +231,7 @@ PR merge readiness is configurable. The starter gates require a non-draft PR, pa
 
 ## Accept, reject and queued bursts
 
-The dashboard Burst dialog previews a proposed checkout using the same plan check as the CLI. Its Checkout picker starts at Automatic. Choose Run → After… to use the preceding burst’s checkout, then approve and queue the proposal. The checkout map lists queued work beneath its target checkout. Completion reports offer **Accept work** and **Reject work**.
+The dashboard Burst dialog previews a proposed checkout using the same plan check as the CLI. Its Checkout picker starts at Automatic. Choose Run → After… to use the preceding burst’s checkout, then approve and queue the proposal. The checkout map lists queued work beneath its target checkout. Completion reports offer **Accept work** and **Reject work**. ⌘Enter (Ctrl+Enter off a Mac) starts the burst from the dialog. Escape, the close button or a click outside keeps the typed task for that effort, so reopening the dialog restores it; Cancel or a started burst clears it.
 
 The orchestrator judges a block's work; rex-effort only records the judgement. `rex-effort accept BLOCK [note]` records
 `accepted` in the effort's state (`verdicts`) and action log and marks the DONE it judged as seen, so it leaves the
