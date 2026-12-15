@@ -29,9 +29,22 @@ The stable signing step reads these five Actions secrets. Existing installations
 | --- | --- |
 | `CSC_LINK` | Base64 of a password-protected binary PKCS#12 (`.p12`) export containing the Developer ID Application certificate and private key. On macOS, `base64 -i DeveloperID.p12 \| pbcopy` copies the encoded file. |
 | `CSC_KEY_PASSWORD` | The nonempty password used to encrypt that `.p12`, as plain text. |
-| `APPLE_API_KEY_P8` | The complete multiline PEM text from the team's downloaded `AuthKey_<KEY_ID>.p8`, including the BEGIN and END PRIVATE KEY lines. |
+| `APPLE_API_KEY_P8` | Base64 of the team's downloaded `AuthKey_<KEY_ID>.p8`, as one line. The signing step still accepts the multiline PEM text, but GitHub masks single-line secrets more reliably. |
 | `APPLE_API_KEY_ID` | The App Store Connect key ID for that `.p8`, typically 10 alphanumeric characters. |
 | `APPLE_API_ISSUER` | The team's App Store Connect **Issuer ID** in UUID format. |
+
+Set each value straight from its file or a prompt, so it never passes through the clipboard or shell history. Run these on the Mac that holds the files, and drop `--env macos-release` and the `RC_` prefix for the stable names.
+
+```sh
+repo=connorbell133/Effort
+base64 -i DeveloperID.p12 | gh secret set RC_CSC_LINK --env macos-release --repo "$repo"
+base64 -i AuthKey_KEYID.p8 | gh secret set RC_APPLE_API_KEY_P8 --env macos-release --repo "$repo"
+gh secret set RC_CSC_KEY_PASSWORD --env macos-release --repo "$repo"   # prompts without echoing
+gh secret set RC_APPLE_API_KEY_ID --env macos-release --repo "$repo"
+gh secret set RC_APPLE_API_ISSUER --env macos-release --repo "$repo"
+```
+
+Only the sign step receives the values. It does not trace commands, clears electron-builder's `DEBUG` output, and registers each decoded line of the API key with `::add-mask::` before any tool runs. Uploaded artifacts hold only the signed DMG, ZIP and update manifest. [Using secrets in GitHub Actions](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets)
 
 The release workflow uses GitHub's Apple Silicon `macos-15` runner. electron-builder signs the app and its nested code with Hardened Runtime, submits the app to Apple, staples it, and signs the DMG. The signing step also submits and staples the finished DMG. Verification checks the Developer ID signatures, arm64 executables, stapled tickets and Gatekeeper assessment for both distributed copies of the app before transferring the release files. The tag and draft jobs each get `contents: write` through the built-in token. The package job uses read-only access. [Runner specifications](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) · [electron-builder v26 macOS settings](https://www.electron.build/v26/docs/mac/)
 

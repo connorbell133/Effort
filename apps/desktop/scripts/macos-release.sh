@@ -27,12 +27,25 @@ case "${1:-}" in
     : "${CSC_LINK:?}" "${CSC_KEY_PASSWORD:?}" "${APPLE_API_KEY_P8:?}" "${APPLE_API_KEY_ID:?}" "${APPLE_API_ISSUER:?}"
     keys=$(mktemp -d "${RUNNER_TEMP:?}/effort-sign.XXXXXXXX")
     trap 'rm -rf "$keys"' EXIT
+    # Never trace this step, and keep electron-builder's debug output (full commands and config) off.
+    set +x
+    unset DEBUG
     (
       umask 077
-      printf '%s' "$CSC_LINK" | base64 -D > "$keys/developer-id.p12"
-      printf '%s\n' "$APPLE_API_KEY_P8" > "$keys/AuthKey.p8"
+      printf '%s' "$CSC_LINK" | base64 --decode > "$keys/developer-id.p12"
+      # Prefer the key as one base64 line: Actions masks single-line secrets most reliably.
+      # A multiline PEM secret is still accepted.
+      case "$APPLE_API_KEY_P8" in
+        -----BEGIN*) printf '%s\n' "$APPLE_API_KEY_P8" ;;
+        *) printf '%s' "$APPLE_API_KEY_P8" | base64 --decode ;;
+      esac > "$keys/AuthKey.p8"
     )
-    unset APPLE_API_KEY_P8
+    # The decoded key lines are not registered secrets until masked.
+    while IFS= read -r line || [[ -n $line ]]; do
+      line=${line%$'\r'}
+      if [[ -n $line && $line != -----* ]]; then printf '::add-mask::%s\n' "$line"; fi
+    done < "$keys/AuthKey.p8"
+    unset APPLE_API_KEY_P8 line
     export CSC_LINK="$keys/developer-id.p12" APPLE_API_KEY="$keys/AuthKey.p8"
     targets=(--mac dmg zip)
     if [[ $rc == true ]]; then targets=(--mac dmg "-c.extraMetadata.version=${RELEASE_TAG#v}"); fi
