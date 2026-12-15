@@ -40,7 +40,7 @@ import {
   type SwitchTarget,
 } from "@effort/ui/bridge";
 import * as rex from "./rexConnection.ts";
-import { cli, legacyDesktopConfig, legacyDesktopRead, legacyWorkflow, which } from "./cli.ts";
+import { legacyDesktopConfig, legacyDesktopRead, legacyWorkflow, which } from "./cli.ts";
 import { createDiffAction } from "./diffActions.ts";
 import { createRunAction } from "./runActions.ts";
 import { createBurstActions } from "./burstActions.ts";
@@ -190,22 +190,8 @@ async function effortBlock(effort: string, id: string) {
   throw new Error(`no block ${id} in ${effort}`);
 }
 
-/**
- * A block's screen and scrollback, the tail the terminal view shows: over serve, the last 64 KiB (the view asks every
- * 250 ms). Without serve, a whole `rex capture`, at most one per block every 2 s.
- * Implementation note: the process path reads the whole scrollback (up to ~64 MiB) to keep the tail.
- */
-const captures = new Map<string, { at: number; text: Promise<string> }>();
-function screenTail(blockId: string): Promise<string> {
-  return rex.viaServe("screen", { block: blockId, bytes: 65536 }, () => {
-    const hit = captures.get(blockId);
-    if (hit && Date.now() - hit.at < 2000) return hit.text;
-    const text = cli("rex", "capture", "-s", blockId, "-b", blockId, "--trim", "--unwrap");
-    captures.set(blockId, { at: Date.now(), text });
-    text.catch(() => captures.delete(blockId));
-    return text;
-  });
-}
+/** A block's screen and scrollback, the tail the terminal view shows: the last 64 KiB, from the owner only. */
+const screenTail = (blockId: string): Promise<string> => rex.ownerRead("screen", { block: blockId, bytes: 65536 });
 
 const upkeepTimeout = { timeoutMs: UPKEEP_TIMEOUT_MS + 2000 };
 const upkeepRequest = (effort: string, action: UpkeepAction, skip?: string[]): UpkeepRequest => {
@@ -308,7 +294,6 @@ export const handlers = {
   },
   answerPrompt: async (effort: string, blockId: string, kind: string, label: string) => {
     if (kind !== "codex-hooks" || typeof label !== "string") throw new Error("answerPrompt: a prompt kind and a choice");
-    captures.delete(blockId);
     const result = terminalResult(await rex.viaEngineMutation("terminal.answer",
       { effort: effortArg(effort), block: blockId, kind, label, requestId: randomUUID() }, engineRequired));
     if (!result.applied) throw new Error("answerPrompt: that prompt is no longer on the block's screen");

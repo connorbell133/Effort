@@ -37,7 +37,9 @@ on desktop and mobile. Activity never redirects either page. Direct effort and c
 Burst, signals, transcript hooks and other effort commands use the same CLI as before.
 The connected dashboard loads launch settings and profiles and submits bursts through the running engine. When the
 dashboard detects before dispatch that an older Node engine lacks an operation, it can use the bundled engine. If the
-engine is unavailable or is another implementation, the dashboard shows an error: start or update that engine.
+engine is unavailable or is another implementation, the dashboard shows an error: start or update that engine. The Mac
+app reads Boards, terminal screens and Rex events only through the engine, never Rex directly: while the engine is
+stopped it shows that the engine is required and reloads when the engine returns.
 A trusted local SDK caller can use `burst.caller.resolve` with its working directory and Rex context, then pass
 the resolved selection to `burst.caller.check` or `burst.caller.create`. Supply brief text and a durable request
 ID for creation. Check the original receipt if the reply is lost.

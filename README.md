@@ -89,7 +89,7 @@ rex-effort settings --global --problems
 pnpm --dir apps/desktop live
 ```
 
-Keep the app running. To use `rex-effort` in fresh terminals, add the checkout’s absolute `bin` directory to your shell PATH. For recorded Claude chat, [install the Claude plugin](#claude-code) before starting the effort. A block without recorded chat opens in terminal view.
+Keep the app running. To use `rex-effort` in fresh terminals, add the checkout’s absolute `bin` directory to your shell PATH. For recorded Claude chat, [install the Claude plugin](#claude-code) before starting the effort. A block without recorded chat opens in terminal view. The app reads Boards, terminal screens and Rex events only through the Effort engine. While the engine is stopped, it shows that the engine is required and reloads once the engine is back.
 
 Desktop package builds can take a prebuilt engine from `EFFORT_DESKTOP_ENGINE_ARTIFACT`. Set it to the absolute directory containing `engine-artifact.json` when running `pnpm --dir apps/desktop package:mac`. [Packaging and signed rehearsal](docs/macos-release.md)
 

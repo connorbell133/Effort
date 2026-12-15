@@ -1,9 +1,7 @@
 import { canUseLegacyPath, canUseNodeHelper, EngineError, operations, type Client, type EngineOperation, type EngineParams, type EngineResult as SdkResult } from "@effort/client-ts";
 import type { EngineRead, EngineResult } from "./engineContracts.ts";
-import { spawn } from "node:child_process";
-import { createInterface } from "node:readline";
 import { patchSummaries, type BridgeEvent, type BurstCreateReceipt, type Change, type EffortSummary, type Patch } from "@effort/ui/bridge";
-import { cli, engineRelay, legacyDesktopRead, loginPath } from "./cli.ts";
+import { engineRelay, legacyDesktopRead, loginPath } from "./cli.ts";
 import { coalesce, effortOf } from "./changes.ts";
 import { sdkRelay, type RelayOptions } from "./sdkRelay.ts";
 import { engineRequired } from "./engineRequired.ts";
@@ -25,11 +23,10 @@ const relayOptions: RelayOptions = {
     if (up) {
       legacyOwner = false;
       started();
-      fallbackEvents(false);
       emit({ host: "local", setup: true }); // reconnect: refill local snapshots without touching other Boards
     } else {
       versionedBoards.clear();
-      if (!stopped) { emit({ host: "local", setup: true }); setTimeout(() => serve.up() || fallbackEvents(true), 2000); } // a restart takes under a second
+      if (!stopped) emit({ host: "local", setup: true }); // Boards show that the engine is required until it returns
     }
   },
 };
@@ -63,18 +60,14 @@ export function start(sdk?: SdkRelay) {
   if (sdk) serve = sdkLink(sdk);
   void loginPath().then(() => { if (!stopped) serve.start(); });
   // Release the first reads after the same grace period even if this CLI never starts serve.
-  setTimeout(() => {
-    started();
-    if (!serve.up()) fallbackEvents(true);
-  }, 3000);
+  setTimeout(() => started(), 3000);
 }
 export function stop() {
   stopped = true;
-  fallbackEvents(false);
   serve.stop();
 }
 
-// The app's first asks come before serve's first line (~0.2 s): they wait for it, up to 3 s, not for the process path.
+// The app's first asks come before serve's first line (~0.2 s): they wait for it, up to 3 s.
 let started = () => {};
 const serveStarted = new Promise<void>((resolve) => { started = resolve; });
 
@@ -89,35 +82,27 @@ export async function desktopOwner(host: string, signal?: AbortSignal) {
 }
 
 /**
- * A read answered by the owner. In "compatibility" mode the fallback runs the supplied Node engine's private helper, so
- * it is chosen only when a connected Node owner refused the operation before dispatch (`canUseNodeHelper`). An
- * unreachable owner, an unidentified or unsupported owner, or another engine implementation gets the error instead.
- * Without a mode the fallback is a direct Rex read, used while the owner is unavailable.
+ * A read answered by the owner. The fallback runs the supplied Node engine's private helper, so it is chosen only when a
+ * connected Node owner refused the operation before dispatch (`canUseNodeHelper`). An unreachable owner, an
+ * unidentified or unsupported owner, or another engine implementation gets the error instead.
  */
 export async function viaServe<K extends EngineRead>(
-  op: K, params: EngineParams<K>, fallback: () => Promise<EngineResult<K>>, mode?: "compatibility",
+  op: K, params: EngineParams<K>, fallback: () => Promise<EngineResult<K>>, _mode: "compatibility",
 ): Promise<EngineResult<K>> {
   await serveStarted;
-  if (mode === "compatibility") {
-    if (legacyOwner) throw foreignOwner();
-    try {
-      return await serve.requestEngine(op, params);
-    } catch (error) {
-      if (canUseNodeHelper(error)) return fallback();
-      if (canUseLegacyPath(error)) return engineRequired();
-      throw error;
-    }
+  if (legacyOwner) throw foreignOwner();
+  try {
+    return await serve.requestEngine(op, params);
+  } catch (error) {
+    if (canUseNodeHelper(error)) return fallback();
+    if (canUseLegacyPath(error)) return engineRequired();
+    throw error;
   }
-  const ready = serve.ready(op);
-  if (legacyOwner && !ready) throw foreignOwner();
-  if (ready) {
-    try {
-      return await serve.requestEngine(op, params);
-    } catch (e) {
-      console.error(`rex-effort serve ${op}: ${e}`);
-    }
-  }
-  return fallback();
+}
+
+/** A read only the owner answers: while it is unavailable the app shows that the engine is required, not a Rex read. */
+export function ownerRead<K extends EngineRead>(op: K, params: EngineParams<K>): Promise<EngineResult<K>> {
+  return viaServe(op, params, engineRequired, "compatibility");
 }
 
 /** Wait for the local owner and let the SDK select the managed launch route. */
@@ -141,13 +126,11 @@ export async function viaEngineMutation<K extends EngineOperation, F>(
   }
 }
 
-const sessionLabels = new Map<string, string>(); // session id → label, from the last `rex session list`
+const sessionLabels = new Map<string, string>(); // session id → label, from the owner's last session list
 
 /** Live session labels, noting each one's id for the event stream. */
 async function loadSessionLabels(): Promise<void> {
-  const { sessions } = await viaServe("call", { method: "session.list" }, async () =>
-    JSON.parse(await cli("rex", "session", "list", "--json")),
-  );
+  const { sessions } = await ownerRead("call", { method: "session.list" });
   for (const s of sessions) sessionLabels.set(s.session_id, s.label);
 }
 let listing: Promise<void> | null = null;
@@ -190,8 +173,8 @@ export function burstChanged(effort: string, receipt: BurstCreateReceipt | strin
 let pending: Change[] = [];
 let timer: NodeJS.Timeout | undefined;
 /**
- * Something changed: the screens showing it refetch (a board from serve's memory; with serve down, from the process
- * path). One window's changes are emitted coalesced, per effort.
+ * Something changed: the screens showing it refetch from the owner. One window's changes are emitted coalesced, per
+ * effort.
  */
 export function changed(c: Change) {
   pending.push(c);
@@ -213,48 +196,13 @@ export function liveChanged(block: string) {
 }
 
 /**
- * A Rex event, from serve or the process path: the effort it belongs to, so only that effort's board reloads. An event
+ * A Rex event relayed by the owner: the effort it belongs to, so only that effort's board reloads. An event
  * outside any session: refetch what is shown. A session gone before it could be named (made and closed at once) has
  * nothing on screen: dropped.
  */
 function rexEvent(sessionId: string | undefined, block: string | undefined) {
   if (!sessionId) return changed({});
   void effortOfSession(sessionId).then((effort) => effort && changed({ effort, block }));
-}
-
-// Client joins/leaves are every `rex` call (ours included): ignore them, or each refetch triggers the next.
-const NOISE = /^client_/;
-
-// The process path's events, only while serve is down: `rex events --all` is mostly client join / leave lines.
-let eventsProc: ReturnType<typeof spawn> | null = null;
-function fallbackEvents(on: boolean) {
-  if (!on) {
-    const p = eventsProc;
-    eventsProc = null;
-    p?.kill();
-  } else if (!eventsProc) void events();
-}
-
-async function events() {
-  await loginPath();
-  if (stopped || eventsProc || serve.up()) return;
-  const p = (eventsProc = spawn("rex", ["events", "--all", "--json"], { stdio: ["ignore", "pipe", "ignore"] }));
-  createInterface({ input: p.stdout }).on("line", (line) => {
-    try {
-      const e = JSON.parse(line);
-      const inner = e.type === "session_event" ? e.payload?.event : e;
-      if (NOISE.test(e.type) || NOISE.test(inner?.type ?? "")) return;
-      rexEvent(e.type === "session_event" ? e.payload?.session_id : undefined, inner?.payload?.block_id);
-    } catch {
-      // not JSON: ignore
-    }
-  });
-  p.on("error", () => {});
-  p.on("close", () => {
-    if (eventsProc !== p) return; // stopped: serve is up
-    eventsProc = null;
-    setTimeout(events, 2000); // server restarted or rex missing: retry
-  });
 }
 
 export const up = () => serve.up();
