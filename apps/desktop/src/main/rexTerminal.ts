@@ -1,9 +1,37 @@
+import { isAbsolute } from "node:path";
+import type { TerminalAttachment, TerminalAttachParams } from "@effort/client-ts";
 import { Client, WebSocket } from "undici";
 import { TerminalDecoder, terminalLimit } from "./terminalDecoder.ts";
-import type { NativeTerminal, TerminalPacket } from "@effort/ui/terminal";
+import type { NativeTerminal, TerminalPacket, TerminalTarget } from "@effort/ui/terminal";
 
 type Reply = { resolve(value: any): void; reject(error: Error): void; timer: NodeJS.Timeout };
 const protocol = "rex.data.terminal.v1";
+
+export type RexTerminalAttachment = Pick<TerminalAttachment, "socketPath" | "session" | "block" | "rexHost" | "apiRevision">;
+
+function exactTerminalAttachment(target: TerminalAttachParams, attachment: TerminalAttachment): RexTerminalAttachment {
+  if (!attachment || attachment.host !== "local" || attachment.effort !== target.effort || attachment.block !== target.block ||
+      typeof attachment.session !== "string" || !/^session:[\w-]{1,64}$/.test(attachment.session) ||
+      target.session !== undefined && attachment.session !== target.session ||
+      typeof attachment.rexHost !== "string" || !attachment.rexHost ||
+      typeof attachment.socketPath !== "string" || !isAbsolute(attachment.socketPath) || attachment.socketPath.includes("\0") ||
+      !Number.isSafeInteger(attachment.apiRevision) || attachment.apiRevision <= 0)
+    throw Error("The owning host returned a mismatched native terminal attachment.");
+  return attachment;
+}
+
+/** Prepare the stream only after the owner authorizes this view's exact selection. */
+export async function prepareRexTerminal(
+  { host, effort, block }: TerminalTarget, request: (params: TerminalAttachParams) => Promise<TerminalAttachment>,
+): Promise<() => RexTerminal> {
+  if (host !== "local") throw Error("Unsupported terminal target.");
+  const authorize = async (session?: string) => {
+    const selection = { host, effort, block, ...(session === undefined ? {} : { session }) } as const;
+    return exactTerminalAttachment(selection, await request(selection));
+  };
+  const attachment = await authorize();
+  return () => new RexTerminal(attachment, () => authorize(attachment.session));
+}
 
 // X10 mouse coordinates are offset single bytes. Beyond column 95 they can be invalid UTF-8.
 export function legacyMouseEvent(data: Uint8Array) {
@@ -33,14 +61,20 @@ export class RexTerminal {
   private permittedRevision?: number;
   private latestGrid?: Extract<TerminalPacket, { kind: "grid" }>;
   private deadline: NodeJS.Timeout;
+  private attachment: RexTerminalAttachment;
+  private authorizeRefresh?: () => Promise<RexTerminalAttachment>;
+  private refreshing?: Promise<void>;
   get identity() { return { block: this.target.block_id, session: this.target.session_id }; }
   private target: { session_id: string; block_id: string };
-  constructor(socketPath: string, session: string, block: string) {
+  constructor(attachment: RexTerminalAttachment, authorizeRefresh?: () => Promise<RexTerminalAttachment>) {
+    const { socketPath, session, block, apiRevision } = attachment;
+    this.attachment = { ...attachment };
+    this.authorizeRefresh = authorizeRefresh;
     this.target = { session_id: session, block_id: block };
     this.client = new Client("http://localhost", { socketPath });
     this.deadline = setTimeout(() => this.close("Timed out attaching to the Rex terminal."), 15000);
     this.control = this.socket("control", "rex.control.v1");
-    this.control.onopen = () => this.control.send(JSON.stringify({ type: "hello", api_revision: 31, api_min_revision: 31,
+    this.control.onopen = () => this.control.send(JSON.stringify({ type: "hello", api_revision: apiRevision, api_min_revision: apiRevision,
       client: { kind: "cli", name: "Effort Terminal", version: "1", platform: process.platform } }));
     this.control.onmessage = e => {
       if (this.ended) return;
@@ -81,8 +115,23 @@ export class RexTerminal {
     await this.rpc("session.attach", { session_id: this.target.session_id });
     await this.connectData();
   }
-  async refresh() {
-    if (!this.ready) throw Error("Terminal is connecting.");
+  refresh() {
+    if (!this.ready) return Promise.reject(this.ended ?? Error("Terminal is connecting."));
+    return this.refreshing ??= this.refreshData().finally(() => { this.refreshing = undefined; });
+  }
+  private async refreshData() {
+    if (this.authorizeRefresh) {
+      try {
+        const next = await this.authorizeRefresh();
+        const original = this.attachment;
+        if (next.socketPath !== original.socketPath || next.session !== original.session || next.block !== original.block ||
+            next.rexHost !== original.rexHost || next.apiRevision !== original.apiRevision)
+          throw Error("The Rex terminal attachment changed. Open the terminal again.");
+      } catch (error) {
+        this.close("The owning host could not confirm the Rex terminal attachment.");
+        throw error;
+      }
+    }
     await this.connectData();
   }
   private async connectData() {

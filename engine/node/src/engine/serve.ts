@@ -26,6 +26,7 @@ import { UPKEEP_TIMEOUT_MS } from "./upkeepOperation.ts";
 import { finishWorkerEnvironment } from "./workflowEnvironment.ts";
 import { startStandaloneQueue, type QueueScheduler } from "./queue.ts";
 import { checkBurstInWorker } from "./burstCheckWorker.ts";
+import { authorizeTerminalAttach } from "./terminalAttach.ts";
 import { callerBurstCheckInput, callerBurstCreateInput, callerBurstResolveInput, callerBurstSelection } from "./callerBurst.ts";
 import { traceOperation } from "../node/telemetry.ts";
 import { openEngineConnection, type EngineConnection } from "../node/engineLifecycle.ts";
@@ -1120,6 +1121,7 @@ export async function serveCommand(args: string[]) {
             case "terminal.history": return history.query(request.params);
             case "terminal.live": return terminalLive.live(request.params.block);
             case "terminal.approve": return approveTerminal(request.params, terminalLive.approve, disconnected.signal);
+            case "terminal.attach": return authorizeTerminalAttach(request.params, true, disconnected.signal);
             case "terminal.resolve":
             case "terminal.capture":
             case "terminal.key":

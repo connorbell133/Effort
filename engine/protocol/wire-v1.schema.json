@@ -50,6 +50,7 @@
             "signal.ask",
             "signal.done",
             "signal.wait",
+            "terminal.attach",
             "terminal.capture",
             "terminal.history",
             "terminal.resolve",

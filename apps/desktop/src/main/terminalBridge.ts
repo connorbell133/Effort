@@ -1,14 +1,14 @@
 import { app, ipcMain } from "electron";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { EffortHome } from "@effort/ui/bridge";
 import type { NativeTerminal } from "@effort/ui/terminal";
-import { cli } from "./cli";
+import { engineRequired } from "./engineRequired.ts";
+import { viaEngineMutation } from "./rexConnection.ts";
 import { trustedCredentialFrame } from "./setupBoundary";
-import { RexTerminal } from "./rexTerminal";
+import { prepareRexTerminal } from "./rexTerminal";
 import { TerminalViews } from "./terminalViews";
 
-export function registerTerminalBridge(board: (effort: string) => Promise<EffortHome>) {
+export function registerTerminalBridge() {
   const views = new TerminalViews();
   app.on("web-contents-created", (_event, contents) => {
     const owner = contents.id;
@@ -18,20 +18,8 @@ export function registerTerminalBridge(board: (effort: string) => Promise<Effort
     contents.on("did-start-navigation", (details) => { if (details.isMainFrame && !details.isSameDocument) release(); });
   });
   const terminal = (owner: number): NativeTerminal => ({
-    open: (id, target) => views.open(owner, id, target, async ({ effort, block }) => {
-      const home = await board(effort);
-      const live = home.blocks.find(b => b.id === block);
-      if (!live || (live.host ?? home.host) !== "local") throw Error("This block is no longer live on this Mac.");
-      const [inspect, session, status] = await Promise.all([
-        cli("rex", "block", "inspect", "-s", home.session, block, "--json"),
-        cli("rex", "session", "inspect", home.session, "--json"),
-        cli("rex", "server", "status", "--json"),
-      ].map(result => result.then(raw => JSON.parse(raw))));
-      if (inspect.block.block_id !== block || inspect.block.creator_name !== "com.superlogical.terminal" ||
-          inspect.block.host_id !== status.host_id || inspect.session_id !== session.session_id || !status.endpoint.startsWith("unix://") || status.api_revision !== 31)
-        throw Error("This Rex terminal needs a local revision 31 server.");
-      return () => new RexTerminal(decodeURIComponent(new URL(status.endpoint).pathname), inspect.session_id, block);
-    }),
+    open: (id, target) => views.open(owner, id, target, target =>
+      prepareRexTerminal(target, selection => viaEngineMutation("terminal.attach", selection, engineRequired))),
     refresh: id => views.get(owner, id).refresh(),
     read: async (id) => {
       const packet = await views.get(owner, id).read();
