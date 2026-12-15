@@ -1,6 +1,6 @@
 import { resolve, isAbsolute } from "node:path";
 import { realpathSync, statSync } from "node:fs";
-import type { BurstLayout, SkillCheck } from "../shared/effort.ts";
+import { burstNameProblem, type BurstLayout, type SkillCheck } from "../shared/effort.ts";
 import { burstChecks, expand, kind, loadBurst, modelChoice, nextName, resolveProfile } from "./burst.ts";
 import { burstFlagClash, planCheckout } from "./checkoutPolicy.ts";
 import { findBlock, loadState, projectBlocks, rawBlocks, sessionId, sessions, successor, type Bag } from "./core.ts";
@@ -164,6 +164,8 @@ export function burstCheck(cfg: Bag, a: BurstCheckOptions, snapshot?: BurstCheck
     const at = where ?? (a.from_orchestrator ? null : caller.cwd);
     if (at && cfg._path)
       try {
+        const nameProblem = a.name ? burstNameProblem(a.name) : null;
+        if (nameProblem) throw Error("'" + a.name + "': " + nameProblem);
         const st = stateNow(), blocks = blocksNow();
         const placement = replacing
           ? { ...a, dir: replacing.target, replaces: { id: replacing.old.id, shared: !!replacing.sp.shared } }

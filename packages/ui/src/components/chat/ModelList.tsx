@@ -120,6 +120,7 @@ export function ModelList({
       <div className={cn("flex min-h-0 flex-col overflow-hidden bg-muted/40", className)} data-model-picker-content>
         <ComboboxSearchInput
           ref={searchRef}
+          aria-label={gt`Search models`}
           placeholder={gt`Search models...`}
           value={query}
           onChange={(e) => setQuery(e.target.value)}

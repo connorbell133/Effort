@@ -1,5 +1,5 @@
 import { validSkillList } from "./requestPolicy.ts";
-import { NEW_EFFORT_NAME, type NewEffortRequest, type SwitchTarget } from "@effort/ui/bridge";
+import { NEW_EFFORT_NAME, NEW_EFFORT_RULE, type NewEffortRequest, type SwitchTarget } from "@effort/ui/bridge";
 
 /** Skill names or paths selected for only this run. */
 export function assertSkillList(list: unknown): asserts list is string[] | undefined {
@@ -36,7 +36,7 @@ export function listedModel(target: SwitchTarget, model: unknown): string {
 export function newEffortRequest(req: unknown, targets?: readonly SwitchTarget[]): NewEffortRequest {
   const { name, dir, agent, model, effort } = (req ?? {}) as Record<string, unknown>;
   if (typeof name !== "string" || !NEW_EFFORT_NAME.test(name) || name !== name.trim())
-    throw new Error("name: letters, digits, spaces, _ . - (no slash), 64 at most");
+    throw new Error("name: " + NEW_EFFORT_RULE);
   if (typeof dir !== "string" || !dir.startsWith("/") || dir.includes("\0")) throw new Error("dir: an absolute path");
   if (agent === undefined) {
     if (model !== undefined || effort !== undefined) throw new Error("model and effort need an agent");

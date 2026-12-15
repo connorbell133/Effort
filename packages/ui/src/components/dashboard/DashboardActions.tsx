@@ -4,7 +4,7 @@ import { BrushCleaningIcon, EllipsisIcon, PowerIcon, StethoscopeIcon, ZapIcon, A
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import type { UpkeepAction, UpkeepOutcome, UpkeepPreview, UpkeepSelection } from "../../shared/upkeep";
-import type { EffortActions, EffortHome, Profile } from "../../shared/effort";
+import { BURST_NAME_MAX, burstNameProblem, type EffortActions, type EffortHome, type Profile } from "../../shared/effort";
 import { api, useLive, useLiveState } from "../../lib/api";
 import { supports, useSupports } from "../../lib/bridge";
 import { burstRequests, withBurstRequestLock } from "../../lib/burstRecovery";
@@ -115,12 +115,13 @@ function BurstDialogForEffort({
   const validTarget = after ? predecessors.some((b) => b.id === after)
     : ["new", "directory"].includes(checkout) ? !!path.trim()
     : checkout === "automatic" || known.some((c) => "path:" + c.path === checkout);
+  const nameProblem = blockName.trim() ? burstNameProblem(blockName.trim()) : null;
   const where = { profile: name, ...target, ...(blockName.trim() ? { name: blockName.trim() } : {}), ...(added.length ? { skills: added } : {}) };
   // Refresh the host check when the window regains focus, including after a skill was linked in a terminal.
   const checked = useLiveState(open && validTarget && api.burstCheck ? JSON.stringify([home.name, where]) : null, () => api.burstCheck!(home.name, where), { onFocus: true });
   const plan = skillPlan(checked.value, omitted);
 
-  const ready = validTarget && plan.ready && (!api.burstCheck || (!!checked.value && !checked.error && !checked.value.layout?.refused && !checked.value.layout?.error));
+  const ready = validTarget && !nameProblem && plan.ready && (!api.burstCheck || (!!checked.value && !checked.error && !checked.value.layout?.refused && !checked.value.layout?.error));
   // Where it would work under the Checkout policy; a refusal says why and what is allowed.
   const layout = checked.error || checked.value?.layout?.error ? null : (checked.value?.layout ?? null);
   const first = predecessors.find((b) => b.id === after);
@@ -267,7 +268,11 @@ function BurstDialogForEffort({
             ) : null}
             <div className="grid gap-1.5">
               <Label htmlFor="burst-name">Name</Label>
-              <Input id="burst-name" size="sm" value={blockName} onChange={(e) => setBlockName(e.currentTarget.value)} placeholder="from the task" />
+              <Input id="burst-name" size="sm" value={blockName} onChange={(e) => setBlockName(e.currentTarget.value)} placeholder="BURST-n, or the ticket id"
+                maxLength={BURST_NAME_MAX} spellCheck={false} aria-invalid={nameProblem ? true : undefined} aria-describedby="burst-name-hint" />
+              <p id="burst-name-hint" className={nameProblem ? "text-xs text-destructive-foreground" : "text-xs text-muted-foreground"}>
+                {nameProblem ?? `Its block label, ${BURST_NAME_MAX} characters at most.${layout?.branch ? ` Branch: ${layout.branch}.` : ""}`}
+              </p>
             </div>
             {api.burstCheck ? (
               <SkillChoices

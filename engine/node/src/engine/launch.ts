@@ -12,7 +12,7 @@ import { linearCredential } from "../node/linearCredential.ts";
 import { bootstrapSettings, invalidateResolution, projectConfig, projectIdentity, withProjectResolution } from "./projectConfig.ts";
 import { bootstrapLine, bootstrapNewWorktree, bootstrapNotes, canonicalCheckoutPath, claim, claimCheckout, conflicts, withGitWorktreeAdd, type BootstrapResult } from "./checkoutRuntime.ts";
 import { createHash, randomUUID } from "node:crypto";
-import type { BurstCreateResult } from "../shared/effort.ts";
+import { burstNameProblem, burstSlug, NEW_EFFORT_NAME, NEW_EFFORT_RULE, type BurstCreateResult } from "../shared/effort.ts";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -170,8 +170,8 @@ async function reconcileCreation(path: string, project: string, live: Bag[]) {
 }
 
 export async function newEffort(name: string, a: Bag) {
-  if (!/^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$/.test(name) || name !== name.trim())
-    throw Error("'" + name + "': a name is letters, digits, spaces, _ . - (no slash), 64 at most");
+  if (!NEW_EFFORT_NAME.test(name) || name !== name.trim())
+    throw Error("'" + name + "': " + NEW_EFFORT_RULE);
   const signal = (a.provisioning as ProvisioningAttempt | undefined)?.signal;
   const release = await holdEffortName(name, signal);
   try {
@@ -740,7 +740,8 @@ async function startBlock(
   const asked = src;
   ({ src, useDir } = layout);
   name = name || updateState(cfg, (s) => nextName(s, names));
-  if (name.includes("/")) throw Error("a block name can't contain '/' (it is the folder separator)");
+  const nameProblem = burstNameProblem(name);
+  if (nameProblem) throw Error("'" + name + "': " + nameProblem);
   if (names.includes(name)) throw Error("a block named " + name + " already exists");
   const spec = successor(st, a.parent || context.callerBlock || "");
   const parent = a.parent ? findBlock(blocks, spec) : blocks.find((b) => b.id === spec);
@@ -750,10 +751,7 @@ async function startBlock(
     if (taken.length) throw Error("--holds: already held: " + taken.join(", ") + ". Holds are exclusive; wait or pick another.");
   };
   refuseHeld(blocks, st.holds);
-  const slug = name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "");
+  const slug = burstSlug(name);
   let path: string,
     main: string | null = null,
     newBranch: string | undefined,
@@ -1154,6 +1152,9 @@ async function createBurstResolved(cfg: Bag, c: Bag, a: BurstCreateOptions, cont
     const clash = burstFlagClash(a);
     if (clash) throw Error(clash);
   }
+  // Before anything is queued, forked or made: the name is the block's label and names its branch.
+  const nameProblem = a.name ? burstNameProblem(a.name) : null;
+  if (nameProblem) throw Error("'" + a.name + "': " + nameProblem);
   const replacing = !isRecorder && a.replace ? await replaced(cfg, c, a, context) : null;
   const { p, modelOverride, levelOverride, skillsExtra, skillsWithout } = resolveBurstRun(c, a, replacing, isRecorder ? "recorder" : undefined);
   let task = a.prompt || "",
