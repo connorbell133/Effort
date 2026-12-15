@@ -5,6 +5,7 @@ import { useLayoutEffect, useRef, type ReactNode } from "react";
 
 import type { TerminalKey } from "../../shared/effort";
 import { api, useScreenState } from "../../lib/api";
+import { useSupports } from "../../lib/bridge";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 
@@ -22,6 +23,8 @@ const KEYS: Array<{ key: TerminalKey; label: ReactNode; name: string }> = [
 
 export function TerminalPeek({ effort, blockId, blockName, onClose }: { effort: string; blockId: string; blockName: string; onClose: () => void }) {
   const { value: screen, error } = useScreenState(blockId);
+  // A browser client cannot press keys in Rex: it shows the screen only, and says where the keys work.
+  const keys = useSupports("key");
   const pre = useRef<HTMLPreElement>(null);
   // oxlint-disable-next-line -- stays at the end, where the prompt is
   useLayoutEffect(() => {
@@ -38,12 +41,18 @@ export function TerminalPeek({ effort, blockId, blockName, onClose }: { effort: 
         {screen === null ? (error ?? "Reading the terminal…") : screen.split("\n").slice(-PEEK_LINES).join("\n")}
       </pre>
       <div className="flex flex-wrap items-center gap-1 border-t border-border/70 px-2 py-1.5">
-        {KEYS.map((k) => (
-          <Button key={k.key} size="xs" variant="outline" aria-label={`Press ${k.name}`} disabled={!api.key} onClick={() => press(k.key)}>
-            {k.label}
-          </Button>
-        ))}
-        <span className="ms-auto text-xs text-muted-foreground max-sm:hidden">Keys go to the Rex block</span>
+        {keys ? (
+          <>
+            {KEYS.map((k) => (
+              <Button key={k.key} size="xs" variant="outline" aria-label={`Press ${k.name}`} onClick={() => press(k.key)}>
+                {k.label}
+              </Button>
+            ))}
+            <span className="ms-auto text-xs text-muted-foreground max-sm:hidden">Keys go to the Rex block</span>
+          </>
+        ) : (
+          <span className="me-auto text-xs text-muted-foreground">Press keys in the block from the Effort desktop app or Rex.</span>
+        )}
         <Button size="icon-xs" variant="ghost-muted" aria-label="Hide terminal" onClick={onClose}>
           <XIcon />
         </Button>
