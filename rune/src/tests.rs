@@ -699,6 +699,8 @@ def answer(request, result):
     say({"version": 1, "id": request["id"], "result": result})
 def slice_of(request, text):
     answer(request, {"messages": [{"id": "m", "role": "assistant", "text": text}]})
+def revision(sequence):
+    return {"host": "local", "epoch": "new" if second else "old", "sequence": sequence, "observedAt": "2026-12-13T10:00:00Z"}
 second = os.path.exists(restarted)
 held, down = [], False
 say({"version": 1, "engine": "typescript", "link": "up"})
@@ -713,7 +715,7 @@ for line in sys.stdin:
     elif op == "portfolio":
         answer(request, [{"name": "Atlas", "effort": True, "live": True}])
     elif op == "board":
-        answer(request, {"blocks": [{"id": "block:" + w, "name": "Worker " + w, "state": "idle"} for w in "ab"]})
+        answer(request, {"name": "Atlas", "host": "local", "revision": revision(1), "blocks": [{"id": "block:" + w, "name": "Worker " + w, "state": "idle"} for w in "ab"]})
     elif second:
         slice_of(request, "after restart")
     elif down:
@@ -721,6 +723,8 @@ for line in sys.stdin:
         break
     else:
         held.append(request)
+        if len(held) == 1:
+            say({"version": 1, "patch": {"effort": "Atlas", "block": "block:a", "fields": {"state": "working"}, "revision": revision(2)}})
         if len(held) == 3:
             for request, text in zip(reversed(held), ["final A", "B", "oldest A"]):
                 slice_of(request, text)
@@ -779,7 +783,11 @@ fn a_late_read_never_reaches_the_window_and_a_restarted_engine_is_read_again() {
     pump(&mut rt, "the board", |n| {
         node(n, &a.key("worker")).is_some()
     });
-    for target in [&a, &b, &a] {
+    open_by_keyboard(&mut rt, &a);
+    pump(&mut rt, "the partial Board patch", |n| {
+        labelled(n, "conversation-status", "working") && selected_rows(n) == [a.key("worker")]
+    });
+    for target in [&b, &a] {
         open_by_keyboard(&mut rt, target);
     }
     // Rex going down follows all three replies, so the oldest has been delivered by now.

@@ -1,0 +1,329 @@
+//! Mirrors the SDK Board cache and the v1 Board stream contract. One observation
+//! belongs to one effort on a bound relay. Only full reads can establish an epoch.
+
+use std::collections::HashSet;
+
+use serde_json::Value;
+
+use super::{WorkerRow, string};
+
+/// Each direct owner identifies itself as local. The caller binds it to the UI host.
+const OWNER: &str = "local";
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Revision {
+    epoch: String,
+    sequence: u64,
+}
+
+impl Revision {
+    fn read(value: Option<&Value>) -> Result<Option<Self>, ()> {
+        value
+            .map(|value| {
+                if value["host"] != OWNER || !value["observedAt"].is_string() {
+                    return Err(());
+                }
+                Ok(Self {
+                    epoch: string(&value["epoch"]).ok_or(())?,
+                    sequence: value["sequence"]
+                        .as_u64()
+                        .filter(|&n| n <= 9_007_199_254_740_991)
+                        .ok_or(())?,
+                })
+            })
+            .transpose()
+    }
+
+    fn covers(&self, next: &Self) -> bool {
+        self.epoch == next.epoch && self.sequence >= next.sequence
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Board {
+    home: Option<Value>,
+    revision: Option<Revision>,
+    retired: HashSet<String>,
+    /// A reconnect freezes deltas until an authoritative read validates this baseline again.
+    reconnecting: Option<Disconnect>,
+    /// The ahead-of-base event may arrive while a read is already in flight. If that read
+    /// doesn't cover the event, ask again. An unrevisioned gap has no comparable watermark.
+    deferred: Option<Option<Revision>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Disconnect {
+    Relay,
+    Rex,
+}
+
+pub(super) enum Patch {
+    Ignored,
+    Applied(Option<Vec<WorkerRow>>),
+    Refresh(Option<Revision>),
+}
+
+impl Board {
+    pub(super) fn disconnected(&mut self, reason: Disconnect) {
+        if self.reconnecting != Some(Disconnect::Relay) {
+            self.reconnecting = Some(reason);
+        }
+        self.deferred = None;
+    }
+
+    pub(super) fn defer(&mut self, revision: Option<Revision>) {
+        match (&self.deferred, &revision) {
+            (Some(None), _) => {}
+            (Some(Some(old)), Some(next)) if old.covers(next) => {}
+            _ => self.deferred = Some(revision),
+        }
+    }
+
+    pub(super) fn take_follow_up(&mut self) -> bool {
+        match self.deferred.take() {
+            None => false,
+            Some(None) => true,
+            Some(Some(revision)) => !self.stale(&revision),
+        }
+    }
+
+    fn stale(&self, revision: &Revision) -> bool {
+        self.retired.contains(&revision.epoch)
+            || self
+                .revision
+                .as_ref()
+                .is_some_and(|old| old.covers(revision))
+    }
+
+    pub(super) fn workers(&self) -> Option<Vec<WorkerRow>> {
+        if self.reconnecting.is_some() {
+            return None;
+        }
+        workers(self.home.as_ref()?)
+    }
+
+    pub(super) fn snapshot(
+        &mut self,
+        effort: &str,
+        home: Value,
+        legacy_owner: bool,
+    ) -> Result<Option<Vec<WorkerRow>>, ()> {
+        if !home["host"].is_string() || !home["name"].is_string() {
+            return Err(());
+        }
+        if home["host"] != OWNER
+            || home["name"] != effort
+            || home["revision"]["host"]
+                .as_str()
+                .is_some_and(|host| host != OWNER)
+        {
+            return Ok(None);
+        }
+        let next = Revision::read(home.get("revision"))?;
+        match (&self.revision, &next) {
+            (_, Some(next)) if self.retired.contains(&next.epoch) => return Ok(None),
+            (Some(old), Some(next)) if old.covers(next) => {
+                if self.reconnecting.is_some() && old == next {
+                    self.reconnecting = None;
+                    return Ok(self.workers());
+                }
+                return Ok(None);
+            }
+            (Some(_), None) if self.reconnecting != Some(Disconnect::Relay) || !legacy_owner => {
+                return Ok(None);
+            }
+            _ => {}
+        }
+
+        let rows = workers(&home).ok_or(())?;
+        if let Some(old) = self
+            .revision
+            .take()
+            .filter(|old| next.as_ref().is_none_or(|next| next.epoch != old.epoch))
+        {
+            self.retired.insert(old.epoch);
+        }
+        self.home = Some(home);
+        self.revision = next;
+        self.reconnecting = None;
+        Ok(Some(rows))
+    }
+
+    pub(super) fn patch(&mut self, effort: &str, patch: &Value) -> Patch {
+        let summary = patch.get("summary").is_some();
+        let key = if summary { "boardRevision" } else { "revision" };
+        let raw = patch.get(key);
+        if raw
+            .and_then(|rev| rev["host"].as_str())
+            .is_some_and(|host| host != OWNER)
+        {
+            return Patch::Ignored;
+        }
+        let Ok(next) = Revision::read(raw) else {
+            return Patch::Refresh(None);
+        };
+        if next.as_ref().is_some_and(|rev| self.stale(rev)) {
+            return Patch::Ignored;
+        }
+        if summary {
+            return if self.home.is_some() && next.is_some() {
+                Patch::Refresh(next)
+            } else {
+                Patch::Ignored
+            };
+        }
+        if let Some(home) = patch.get("home")
+            && (home["host"] != OWNER || home["name"] != effort)
+        {
+            return Patch::Ignored;
+        }
+        let contiguous = match (&self.revision, &next) {
+            (Some(old), Some(next)) => {
+                old.epoch == next.epoch && old.sequence.checked_add(1) == Some(next.sequence)
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        let Some(home) = self
+            .home
+            .as_ref()
+            .filter(|_| contiguous && self.reconnecting.is_none())
+        else {
+            return Patch::Refresh(next);
+        };
+        let Some(updated) = apply(home, patch) else {
+            return Patch::Refresh(next);
+        };
+        let rows = if updated["blocks"] == home["blocks"] {
+            None
+        } else {
+            let Some(rows) = workers(&updated) else {
+                return Patch::Refresh(next);
+            };
+            Some(rows)
+        };
+        self.home = Some(updated);
+        self.revision = next;
+        Patch::Applied(rows)
+    }
+}
+
+fn apply(home: &Value, patch: &Value) -> Option<Value> {
+    let revision = patch.get("revision");
+    let mut updated = match (
+        patch.get("home"),
+        patch.get("prs"),
+        patch.get("block"),
+        patch.get("fields"),
+    ) {
+        (Some(replacement), None, None, None) if replacement.get("revision") == revision => {
+            replacement.clone()
+        }
+        (None, Some(prs), None, None) if prs.is_array() => {
+            let mut updated = home.clone();
+            updated["prs"] = prs.clone();
+            updated
+        }
+        (None, None, Some(id), Some(fields)) => {
+            let id = id.as_str()?;
+            let fields = fields.as_object()?;
+            if fields.get("id").is_some_and(|repeated| repeated != id) {
+                return None;
+            }
+            let mut updated = home.clone();
+            let block = updated["blocks"]
+                .as_array_mut()?
+                .iter_mut()
+                .find(|row| row["id"] == id)?;
+            block.as_object_mut()?.extend(fields.clone());
+            updated
+        }
+        (None, None, None, Some(fields)) => {
+            let mut updated = home.clone();
+            updated.as_object_mut()?.extend(
+                fields
+                    .as_object()?
+                    .iter()
+                    .filter(|(key, _)| !matches!(key.as_str(), "host" | "name" | "revision"))
+                    .map(|(key, value)| (key.clone(), value.clone())),
+            );
+            updated
+        }
+        _ => return None,
+    };
+    if let Some(revision) = revision {
+        updated["revision"] = revision.clone();
+    }
+    Some(updated)
+}
+
+fn workers(home: &Value) -> Option<Vec<WorkerRow>> {
+    let mut ids = HashSet::new();
+    home["blocks"]
+        .as_array()?
+        .iter()
+        .map(|block| {
+            let id = block["id"].as_str()?;
+            ids.insert(id).then_some(())?;
+            Some(WorkerRow {
+                id: id.into(),
+                name: string(&block["name"])?,
+                state: string(&block["state"])?,
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sdk_stream_and_snapshot_converge_to_the_same_board() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../engine/protocol/board-stream-v1.fixtures.json"
+        ))
+        .unwrap();
+        let mut board = Board::default();
+        let effort = "Shared";
+        board
+            .snapshot(effort, fixture["snapshots"][0].clone(), false)
+            .unwrap()
+            .unwrap();
+
+        for event in fixture["events"].as_array().unwrap() {
+            if event["host"] != "local" {
+                continue;
+            }
+            if let Some(reply) = event.get("reply") {
+                assert_eq!(board.home.as_ref(), Some(&reply["result"]));
+                continue;
+            }
+            if let Some(snapshot) = event.get("snapshot") {
+                let legacy = event["fromLegacyReconnect"] == true;
+                if legacy {
+                    board.disconnected(Disconnect::Relay);
+                    board.disconnected(Disconnect::Rex);
+                }
+                let accepted = board.snapshot(effort, snapshot.clone(), legacy).unwrap();
+                assert_eq!(accepted.is_some(), event["outcome"] == "apply");
+                continue;
+            }
+            let patch = &event["message"]["patch"];
+            if patch["effort"] != effort && patch["summary"]["name"] != effort {
+                continue;
+            }
+            let before = board.home.clone();
+            let outcome = match board.patch(effort, patch) {
+                Patch::Applied(_) if board.revision.is_none() => "legacy",
+                Patch::Applied(_) => "apply",
+                Patch::Ignored => "ignore",
+                Patch::Refresh(_) => "refresh",
+            };
+            assert_eq!(outcome, event["outcome"], "{patch}");
+            if matches!(outcome, "ignore" | "refresh") {
+                assert_eq!(board.home, before);
+            }
+        }
+    }
+}

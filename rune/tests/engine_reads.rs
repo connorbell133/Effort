@@ -238,7 +238,7 @@ fn inventory_follows_the_portfolio_and_only_advertised_operations_are_sent() {
         &mut reads,
         "local",
         board,
-        json!({"blocks": [{"id": "block:a", "name": "A", "state": "working"}]}),
+        json!({"name": "Atlas", "host": "local", "blocks": [{"id": "block:a", "name": "A", "state": "working"}]}),
     );
     assert!(
         matches!(&updates[..], [Update::Workers { workers, .. }] if workers[0].state == "working")
@@ -315,4 +315,153 @@ fn the_client_starts_the_relay_again_after_it_ends() {
     }
     use HostStatus::{Disconnected, Ready};
     assert_eq!(seen[..4], [Ready, Disconnected, Ready, Disconnected]);
+}
+
+fn board_stamp(epoch: &str, sequence: u64) -> Value {
+    json!({"host": "local", "epoch": epoch, "sequence": sequence, "observedAt": "2026-12-13T10:00:00Z"})
+}
+
+fn board(epoch: &str, sequence: u64, state: &str) -> Value {
+    json!({
+        "host": "local", "name": "Atlas",
+        "revision": board_stamp(epoch, sequence),
+        "blocks": [
+            {"id": "block:a", "name": "Worker A", "state": state},
+            {"id": "block:b", "name": "Worker B", "state": "idle"}
+        ]
+    })
+}
+
+fn patch(reads: &mut Reads, host: &str, patch: Value) -> Vec<Update> {
+    reads.line(host, &json!({"version": 1, "patch": patch}).to_string())
+}
+
+#[test]
+fn board_stream_recovers_from_a_gap_and_retires_the_previous_epoch() {
+    let mut reads = Reads::new(["local".into(), "studio".into()]);
+    for (host, epoch) in [("local", "a"), ("studio", "s")] {
+        connect(&mut reads, host, &ALL);
+        reads.select(Target::session(host, "Atlas"));
+        let baseline = id_of(&sent(&mut reads), "board");
+        reply(&mut reads, host, baseline, board(epoch, 4, "idle"));
+    }
+    let change = |epoch, sequence, fields| json!({"effort": "Atlas", "block": "block:a", "revision": board_stamp(epoch, sequence), "fields": fields});
+    let updates = patch(
+        &mut reads,
+        "local",
+        change("a", 5, json!({"state": "working"})),
+    );
+    assert!(
+        matches!(&updates[..], [Update::Workers { host, workers, .. }]
+        if host == "local" && workers[0].name == "Worker A" && workers[0].state == "working"
+            && workers[1].state == "idle")
+    );
+    let updates = patch(
+        &mut reads,
+        "local",
+        change("a", 6, json!({"name": "Renamed"})),
+    );
+    assert!(matches!(&updates[..], [Update::Workers { workers, .. }]
+        if workers[0].name == "Renamed" && workers[0].state == "working"));
+    assert!(
+        patch(
+            &mut reads,
+            "local",
+            change("a", 5, json!({"state": "stale"}))
+        )
+        .is_empty()
+    );
+    assert!(sent(&mut reads).is_empty());
+
+    assert!(patch(&mut reads, "local", change("a", 9, json!({"state": "gap"}))).is_empty());
+    let asked = sent(&mut reads);
+    assert_eq!(asked[0].0, "local");
+    let resync = id_of(&asked, "board");
+    assert_eq!(asked[0].1["params"]["effort"], "Atlas");
+    let updates = reply(&mut reads, "local", resync, board("a", 9, "blocked"));
+    assert!(
+        matches!(&updates[..], [Update::Workers { workers, .. }] if workers[0].state == "blocked")
+    );
+
+    reads.select(Target::session("local", "Atlas"));
+    let held = id_of(&sent(&mut reads), "board");
+    reads.closed("local");
+    let asked = connect(&mut reads, "local", &ALL);
+    let restored = id_of(&asked, "board");
+    let updates = reply(&mut reads, "local", restored, board("b", 1, "restarted"));
+    assert!(
+        matches!(&updates[..], [Update::Workers { workers, .. }] if workers[0].state == "restarted")
+    );
+    assert!(reply(&mut reads, "local", held, board("a", 10, "late transport")).is_empty());
+    reads.select(Target::session("local", "Atlas"));
+    let current_request = id_of(&sent(&mut reads), "board");
+    assert!(
+        reply(
+            &mut reads,
+            "local",
+            current_request,
+            board("a", 11, "retired epoch")
+        )
+        .is_empty()
+    );
+    assert!(
+        patch(
+            &mut reads,
+            "local",
+            change("a", 12, json!({"state": "retired"}))
+        )
+        .is_empty()
+    );
+    let updates = patch(
+        &mut reads,
+        "local",
+        change("b", 2, json!({"name": "Current"})),
+    );
+    assert!(matches!(&updates[..], [Update::Workers { workers, .. }]
+        if workers[0].name == "Current" && workers[0].state == "restarted"));
+    let updates = patch(
+        &mut reads,
+        "studio",
+        change("s", 5, json!({"name": "Remote"})),
+    );
+    assert!(
+        matches!(&updates[..], [Update::Workers { host, workers, .. }]
+        if host == "studio" && workers[0].name == "Remote" && workers[0].state == "idle")
+    );
+    assert!(sent(&mut reads).is_empty());
+}
+
+#[test]
+fn a_gap_seen_during_an_older_board_read_is_resynced_if_its_reply_misses_the_gap() {
+    let mut reads = Reads::new(["local".into()]);
+    connect(&mut reads, "local", &ALL);
+    let target = Target::session("local", "Atlas");
+    reads.select(target.clone());
+    let first = id_of(&sent(&mut reads), "board");
+    reply(&mut reads, "local", first, board("a", 4, "idle"));
+
+    reads.select(target);
+    let in_flight = id_of(&sent(&mut reads), "board");
+    let mut foreign = board_stamp("foreign", 99);
+    foreign["host"] = "studio".into();
+    assert!(patch(&mut reads, "local", json!({
+        "effort": "Atlas", "block": "block:a", "fields": {"state": "foreign"}, "revision": foreign
+    })).is_empty());
+
+    for seq in [8, 9] {
+        assert!(patch(&mut reads, "local", json!({
+            "effort": "Atlas", "block": "block:a", "fields": {"state": "blocked"}, "revision": board_stamp("a", seq)
+        })).is_empty());
+    }
+    assert!(
+        sent(&mut reads).is_empty(),
+        "the in-flight read may still cover the gap"
+    );
+    reply(&mut reads, "local", in_flight, board("a", 8, "working"));
+    let refresh = id_of(&sent(&mut reads), "board");
+    let updates = reply(&mut reads, "local", refresh, board("a", 9, "blocked"));
+    assert!(
+        matches!(&updates[..], [Update::Workers { workers, .. }] if workers[0].state == "blocked")
+    );
+    assert!(sent(&mut reads).is_empty());
 }
