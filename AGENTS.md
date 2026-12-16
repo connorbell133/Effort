@@ -67,6 +67,9 @@ in Rex (Board, burst, detach, nudges) and what you did not.
 For a change to how the desktop or browser behaves while the engine is stopped, run
 `node apps/desktop/scripts/live-rex-check.mjs` on a Mac (docs/reference/app.md, Live Rex check).
 
+Before any live check on the maintainer's Mac, rebuild and restart the running Effort app from current `main`, so
+merged fixes are in the build you test. The maintainer has given standing permission for this: do it without asking.
+
 ## Linear
 
 Work is planned in Linear, team `EFT`. Before you create, pick up, update or file a Linear issue, read
