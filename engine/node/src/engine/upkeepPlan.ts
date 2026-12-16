@@ -21,13 +21,13 @@ export function observedGitHead(path: string): string {
 }
 
 /** Capture both Git identity and files Git might remove without warning. Track file metadata rather than reading secrets. */
-export function gitCleanupState(path: string, purpose: "cleanup" | "archive" = "cleanup") {
+export function gitCleanupState(path: string) {
   const [top, common] = checkoutOf(path);
   if (top !== path || !common) throw new StaleUpkeep("its checkout identity changed");
   const git = (...args: string[]) => run("git", "--no-optional-locks", "-C", path, ...args);
   const gitDir = git("rev-parse", "--absolute-git-dir").trim();
-  // Cleanup still requires a commit before it can remove or update a checkout.
-  const head = purpose === "archive" ? observedGitHead(path) : git("rev-parse", "--verify", "HEAD").trim();
+  // Cleanup requires a commit before it can remove or update a checkout.
+  const head = git("rev-parse", "--verify", "HEAD").trim();
   if (!head) throw new StaleUpkeep("its checkout HEAD could not be read");
   const dirty = git("status", "--porcelain", "-z", "--untracked-files=all");
   const ignored = git("status", "--porcelain", "-z", "--ignored").split("\0")

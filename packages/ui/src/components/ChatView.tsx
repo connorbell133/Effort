@@ -43,7 +43,7 @@ import { ToolImageBlockContext } from "./chat/ToolImages";
 import { actionPaths, recipientBlock } from "./chat/ActionCards.logic";
 import { opensTerminal } from "../shared/effort";
 import { placeActions } from "../shared/effortActions.logic";
-import { archivedAsBlock, blockTitle, hasChat } from "../lib/blocks";
+import { archivedAsBlock, blockTitle, hasChat, startedBy } from "../lib/blocks";
 import { EffortViewToggle } from "./EffortViewToggle";
 import { PanelLayoutControls, WorkspaceTitlebarControls } from "./chat/PanelLayoutControls";
 import { observeResize } from "../lib/observeResize";
@@ -272,8 +272,8 @@ export default function ChatView(props: ChatViewProps) {
   const terminalOpen = nativeTerminal && view.terminal;
   const hostLabel = host === "local" ? "This Mac" : host;
   const orchestrator = home.blocks.find((b) => b.id === home.orchestrator);
-  const parent = block.parent ? home.blocks.find((b) => b.id === block.parent) : undefined;
   const isOrchestrator = block.id === home.orchestrator;
+  const starter = startedBy(block, home.blocks, home.orchestrator, archived);
   const teamLeadId = (isOrchestrator || block.role === "orchestrator") && (listed?.isProjectLead || guarded) ? block.id : undefined;
   const stoppedLead = !!(teamLeadId && (closed || live?.state === "exited"));
   // A stopped lead effort can own a saved conversation without knowing which legacy block led it.
@@ -337,10 +337,7 @@ export default function ChatView(props: ChatViewProps) {
                 // Only bursts have someone who started them; a service or shell sits right under the effort.
                 isOrchestrator || block.profile === null
                   ? null
-                  : {
-                      title: parent?.name ?? orchestrator?.name ?? "orchestrator",
-                      open: () => openBlock(parent?.id ?? home.orchestrator),
-                    }
+                  : { title: starter.title, open: () => openBlock(starter.id) }
               }
               onOpenEffort={() => openBlock(null)}
               onOpenInRex={!closed ? () => void openInRex(block.id) : closed.transcript ? () => void reopenInRex(home.name, closed.id) : null}

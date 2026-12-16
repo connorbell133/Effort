@@ -140,6 +140,13 @@ entry, for example `"check_commands": {"preview": "gh pr checks $REX_EFFORT_PR |
 `"checks": {"green": ["pr", "green", "preview", "report"]}`. A check name that is neither built in nor in
 `check_commands` never passes. A PR from a block's own branch shows on the Board even without a ticket id in its title.
 
+A burst that changed nothing has nothing a PR could hold. When `rex-effort done` finds its checkout still at the
+commit it started from, with no uncommitted change that was not already there when it started (`start` in its spawn
+record: the commit and the changed paths at launch), it drops the burst's `pr`, `green` and `proof` checks and
+records `nothing_to_publish`, so the burst finishes on its report and the Board stops listing a PR as left. Each
+`done` decides again: once the burst commits or changes a file, it needs its PR. A burst launched before starts were
+recorded always needs its PR.
+
 A burst in a checkout with no GitHub origin (no remote, or one that is not GitHub) cannot open a PR, so its `pr`,
 `green` and `proof` checks are dropped: on the default `until green` profile it finishes on its commits and its report.
 Its brief says so (`texts.finish_no_remote` instead of the mode's `finish` text, and no `{pr}` line of PR rules in

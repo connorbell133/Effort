@@ -62,6 +62,23 @@ export function burstTree(blocks: readonly Block[]) {
   return rows;
 }
 
+/**
+ * Who started a burst, for its breadcrumb: its parent burst, else the effort's orchestrator. Live blocks first, then
+ * the archive, so a closed effort's bursts still name the block that started them; `id` null opens the dashboard.
+ */
+export function startedBy(
+  burst: Pick<Block, "parent">, live: readonly Block[], orchestrator: string | null, archived: readonly ArchivedBlock[] | null,
+): { title: string; id: string | null } {
+  const closed = (id: string) => archived?.find((a) => a.id === id) ?? archived?.find((a) => a.predecessor === id);
+  if (burst.parent) {
+    const found = live.find((b) => b.id === burst.parent) ?? closed(burst.parent);
+    if (found) return { title: found.name, id: found.id };
+  }
+  const lead = (orchestrator ? live.find((b) => b.id === orchestrator) : undefined)
+    ?? archived?.find((a) => a.role === "orchestrator");
+  return lead ? { title: lead.name, id: lead.id } : { title: "Orchestrator", id: orchestrator };
+}
+
 /** An archived block in the shape the chat views read: state "closed", nothing live. */
 export const archivedAsBlock = (a: ArchivedBlock): Block => ({
   id: a.id,
@@ -78,7 +95,7 @@ export const archivedAsBlock = (a: ArchivedBlock): Block => ({
   task: a.task,
   ticket: null,
   prs: a.prs.map((p) => ({ ...p, title: "", ci: null, review: null, merge_ready: false, tickets: [], block: a.id, via: "burst" as const })),
-  parent: null,
+  parent: a.parent ?? null,
   profile: a.profile,
   until: null,
   checks: [],

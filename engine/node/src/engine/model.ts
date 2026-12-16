@@ -251,8 +251,14 @@ export function noRemote(dir?: string | null): boolean {
   return !!top && !repo;
 }
 /** The checks a burst finishes on. In a checkout with no GitHub origin its PR checks cannot be met, so the burst
- * finishes on its commits and the rest (its report) instead of being held unfinished for a PR it cannot open. */
+ * finishes on its commits and the rest (its report) instead of being held unfinished for a PR it cannot open. The
+ * same holds for a burst that changed nothing: there is nothing a PR could hold. */
 export function finishChecks(sp: Bag): string[] {
+  const checks = contractChecks(sp);
+  // `done` found nothing a PR could hold (checkoutStart.ts changedNothing): the burst finishes on the rest.
+  return sp.nothing_to_publish ? checks.filter((c) => !PR_CHECKS.includes(c)) : checks;
+}
+function contractChecks(sp: Bag): string[] {
   if (hasFinishContract(sp.finish_contract) && sp.finish_contract.intent !== "unknown") return sp.finish_contract.checks;
   const checks: string[] = sp.checks || [];
   return checks.some((c) => PR_CHECKS.includes(c)) && noRemote(sp.dir) ? checks.filter((c) => !PR_CHECKS.includes(c)) : checks;

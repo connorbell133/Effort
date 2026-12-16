@@ -8,7 +8,8 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { effortState } from "../adapters/effortPaths.ts";
 import type { CheckRow, FinishFailure, PrChecksParams, PrChecksResult, PrStatusResult, PrOpenParams, PrOpenResult, ProofPostParams, ProofPostResult, PullRequestIdentity } from "../shared/finishOperations.ts";
-import { acquireLock, type Bag } from "./core.ts";
+import { acquireLock, updateState, type Bag } from "./core.ts";
+import { changedNothing } from "./checkoutStart.ts";
 import { branch, changedSince, jjOnly, proofOf, repoOf, ticketIds, topLevel } from "./gitinfo.ts";
 import { fill, loadBurst } from "./burst.ts";
 import { recorderConf } from "./recorder.ts";
@@ -126,6 +127,7 @@ const proofMarker = (cfg: Bag): string => (recorderConf(cfg) || cfg).proof_marke
 // engine finds it: these commands leave its PR checks to the engine. One in a checkout with no GitHub origin
 // has no PR checks at all (finishChecks): it finishes on its commits and report.
 const ownChecks = (rec: Bag): string[] => finishChecks(rec).filter((c: string) => rec.branch || !PR_CHECKS.includes(c));
+const contractHasPr = (rec: Bag): boolean => ownChecks({ ...rec, nothing_to_publish: false }).some((c: string) => PR_CHECKS.includes(c));
 
 /** What the engine will judge left for this burst, as `[check, text]`: its finish checks, against its PR. */
 export async function judge(cfg: Bag, conf: Bag, name: string, rec: Bag, pr: Bag | null): Promise<[string, string][]> {
@@ -416,8 +418,20 @@ export async function checksReport(
 export async function doneDefault(cfg: Bag, conf = loadBurst(cfg), poll = 15_000, block = process.env.REX_BLOCK,
   observed?: (observation: CheckObservation) => void): Promise<string> {
   const texts = conf.texts.finish_commands;
-  const { rec } = callerBurst(cfg, texts, block);
+  const { id, rec } = callerBurst(cfg, texts, block);
   if (!rec?.report) return "";
+  // A burst asked to look, not to change, has nothing a PR could hold. Decided again on each `done`, so a burst that
+  // commits later needs its PR again.
+  const unchanged = contractHasPr(rec) && changedNothing(rec);
+  if (unchanged !== !!rec.nothing_to_publish) {
+    updateState(cfg, (st) => {
+      if (!st.spawned[id]) return;
+      if (unchanged) st.spawned[id].nothing_to_publish = true;
+      else delete st.spawned[id].nothing_to_publish;
+    });
+    if (unchanged) rec.nothing_to_publish = true;
+    else delete rec.nothing_to_publish;
+  }
   // Only a check other than the report needs the PR: a report-only burst, or one in a checkout with no
   // GitHub origin (its PR checks are dropped and burstPr asks nothing), records without asking GitHub.
   const checks = ownChecks(rec);

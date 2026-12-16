@@ -278,6 +278,7 @@ export interface EffortHome {
 export interface ArchivedBlock {
   id: string; // the Rex block id it had
   predecessor?: string;
+  parent?: string | null; // block id of the burst that started it; null or absent = the orchestrator
   name: string;
   role: Role;
   profile: string | null; // burst profile; null for blocks not started by `burst`
