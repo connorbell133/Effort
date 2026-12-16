@@ -432,7 +432,7 @@ test("installed gateways preserve browser permissions and remote recovery across
       await until(async () => {
         const response = await fetch(base + "/bridge/transcriptSlice", data([block, { limit: 20 }]));
         const result = await response.json();
-        if (response.status === 500 && /unavailable|connection|starting|not reachable/i.test(String(result?.error))) return false;
+        if (response.status === 503 && /unavailable|connection|starting|not reachable/i.test(String(result?.error))) return false;
         assert.equal(response.status, 200, JSON.stringify(result));
         assert.deepEqual(result.messages.map(message => message.text), [expected]);
         return true;
@@ -481,7 +481,7 @@ test("installed gateways preserve browser permissions and remote recovery across
     }, "gateway Board");
     await until(async () => {
       const response = await fetch(url + "/bridge/board", data([effort + "@studio"]));
-      if (response.status === 202 || response.status === 500) return false;
+      if (response.status === 202 || response.status === 503) return false; // not connected yet: the host is away
       assert.equal(response.status, 200);
       const board = await response.json();
       assert.equal(board.name, effort + "@studio");
@@ -566,7 +566,10 @@ test("installed gateways preserve browser permissions and remote recovery across
       const hosts = await (await fetch(url + "/bridge/hosts", data([]))).json();
       return hosts.some(host => host.name === "studio" && host.state === "down");
     }, "peer unavailable after SSE disconnect");
-    assert.equal((await fetch(url + "/bridge/board", data([remoteEffort]))).status, 500);
+    // A host that is down is away, not a failed request: 503 with its cause (EFT-302).
+    const away = await fetch(url + "/bridge/board", data([remoteEffort]));
+    assert.equal(away.status, 503);
+    assert.equal((await away.json()).code, "host_unreachable");
     assert.equal(await remoteRow.isVisible(), true);
     const healthy = await (await fetch(url + "/bridge/board", data([effort]))).json();
     assert.equal(healthy.queue.some(row => row.name === "Queued"), true);
