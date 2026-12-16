@@ -117,7 +117,7 @@ function AgentDot({ agent, open }: { agent: MapAgent; open: () => void }) {
         {d.outlined ? <circle cx="6" cy="6" r="6.25" fill="none" stroke="currentColor" strokeWidth="1" strokeDasharray="2 1.5" /> : null}
         {shape}
       </svg>
-      <span className="max-w-32 truncate text-foreground/85">{agent.name}</span>
+      <span className="max-w-32 truncate text-foreground/85" title={agent.name}>{agent.name}</span>
       <span className={cn("shrink-0 text-muted-foreground", agent.state === "needs-you" && "font-medium text-warning-foreground")}>{d.label.split(",")[0]}</span>
     </button>
   );
@@ -126,10 +126,12 @@ function AgentDot({ agent, open }: { agent: MapAgent; open: () => void }) {
 function Tip({ lane }: { lane: Lane }) {
   const c = lane.checkout;
   const status = lane.pr ? prStatus({ state: lane.pr.state as "open", ci: lane.pr.ci as "pass" | null, merge_ready: lane.pr.merge_ready }) : null;
+  const where = c.branch ?? (c.kind === "jj" ? "jj workspace" : c.kind === "folder" ? "folder" : "detached");
   return (
     <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-      <span className="max-w-56 truncate font-mono text-foreground/80" title={c.head ?? undefined}>
-        {c.branch ?? (c.kind === "jj" ? "jj workspace" : c.kind === "folder" ? "folder" : "detached")}
+      {/* The whole branch, which is what gets cut, and the commit it is at (EFT-350). */}
+      <span className="max-w-56 truncate font-mono text-foreground/80" title={c.head ? `${where} at ${c.head}` : where}>
+        {where}
       </span>
       {c.missing ? null : (
         <span className={cn("tabular-nums", c.changes ? "text-foreground/80" : undefined)}>
@@ -225,7 +227,7 @@ function LaneMenu({ lane, home, available, openChat, act }: {
           />
         }
       >
-        <span className="truncate font-mono">{lane.name}</span>
+        <span className="truncate font-mono" title={lane.name}>{lane.name}</span>
         {lane.host !== "local" ? <span className="text-xs font-normal text-muted-foreground">@{lane.host}</span> : null}
       </MenuTrigger>
       <MenuPopup align="start" side="bottom">
@@ -357,7 +359,7 @@ export function CheckoutMapSection({ home, proposal }: { home: EffortHome; propo
               <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 py-1.5">
                 <div className="flex min-w-0 flex-col sm:w-44 sm:shrink-0">
                   <LaneMenu lane={l} home={home} available={available} openChat={openChat} act={beginAction} />
-                  <span className="truncate text-xs text-muted-foreground">
+                  <span className="truncate text-xs text-muted-foreground" title={`${originText(l, byKey)}${l.finished ? " · finished" : ""}`}>
                     {originText(l, byKey)}
                     {l.finished ? " · finished" : ""}
                   </span>

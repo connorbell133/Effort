@@ -289,7 +289,7 @@ function InboxSection({ home, reports = false }: { home: EffortHome; reports?: b
             <span className="flex h-5 items-center">{INBOX_ICON[item.kind]}</span>
             <div className="min-w-0 flex-1 space-y-2">
               <div className="flex min-w-0 items-center gap-2">
-                <h3 className="min-w-0 truncate text-sm font-medium text-foreground">{item.title}</h3>
+                <h3 className="min-w-0 truncate text-sm font-medium text-foreground" title={item.title}>{item.title}</h3>
                 {staleLabel(item) ? <Badge variant="secondary">{staleLabel(item)}</Badge> : null}
                 {block ? (
                   <Link
@@ -380,6 +380,7 @@ function BlocksSection({ home }: { home: EffortHome }) {
                 params={blockParams(home, b.id)}
                 onClick={(e) => e.stopPropagation()}
                 className="min-w-0 truncate text-sm leading-6 font-medium text-foreground outline-none focus-visible:underline"
+                title={b.name}
               >
                 {b.name}
               </Link>
@@ -395,7 +396,7 @@ function BlocksSection({ home }: { home: EffortHome }) {
                 <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
                   <CheckoutChip block={b} checkouts={home.checkouts} />
                   {b.ticket ? (
-                    <span className="inline-flex min-w-0 items-center gap-1 truncate">
+                    <span className="inline-flex min-w-0 items-center gap-1 truncate" title={b.ticket}>
                       <TicketIcon className="size-3 shrink-0" />
                       {b.ticket}
                     </span>
@@ -453,7 +454,7 @@ function PrLine({ pr, home, indent = false }: { pr: PR; home: EffortHome; indent
         <PrStatusIcon status={status} className="size-3.5" />
         <span className={cn("shrink-0 font-mono text-muted-foreground tabular-nums", status.color)}>#{pr.n}</span>
         <span className="sr-only"> {status.label}</span>
-        <span className="min-w-0 truncate text-foreground/80">{pr.title}</span>
+        <span className="min-w-0 truncate text-foreground/80" title={pr.title}>{pr.title}</span>
         {pr.review ? <span className="shrink-0 text-muted-foreground">{pr.review}</span> : null}
         {status.kind === "ready" ? (
           <Badge size="sm" variant="success">
@@ -520,7 +521,7 @@ function WorkSection({ home }: { home: EffortHome }) {
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
             <TicketIcon className="size-4 shrink-0 text-muted-foreground" />
             <span className="shrink-0 font-mono text-xs text-muted-foreground">{ticket.id}</span>
-            <h3 className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{ticket.title}</h3>
+            <h3 className="min-w-0 flex-1 truncate text-sm font-medium text-foreground" title={ticket.title}>{ticket.title}</h3>
             <Progress counts={counts} />
           </div>
           {prsOf(ticket.prs).map((pr) => (
@@ -531,7 +532,7 @@ function WorkSection({ home }: { home: EffortHome }) {
               <div className="flex min-w-0 items-center gap-2 text-xs">
                 <span className={cn("size-1.5 shrink-0 rounded-full", STAGE_CLASS[stage])} title={stage} />
                 <span className="shrink-0 font-mono text-muted-foreground">{c.id}</span>
-                <span className="min-w-0 flex-1 truncate text-foreground/80">{c.title}</span>
+                <span className="min-w-0 flex-1 truncate text-foreground/80" title={c.title}>{c.title}</span>
                 <span className="shrink-0 text-muted-foreground">{c.state}</span>
               </div>
               {prsOf(c.prs).map((pr) => (
@@ -589,6 +590,7 @@ function ServicesSection({ home }: { home: EffortHome }) {
                   to="/$host/$effort/$block"
                   params={blockParams(home, b.id)}
                   className="min-w-0 truncate text-sm font-medium text-foreground hover:underline"
+                  title={b.name}
                 >
                   {b.name}
                 </Link>
@@ -686,7 +688,8 @@ export function EffortDashboard({ host, effort }: { host: string; effort: string
           <WorkspaceBreadcrumb ariaLabel="Effort breadcrumb" className="min-w-0 flex-1">
             {/* Phones keep the toggle whole: the effort's name is in the sidebar and the page title. */}
             <WorkspaceBreadcrumbItem className={cn("shrink", pageToggle && "max-sm:hidden")}>
-              <WorkspaceBreadcrumbText title={host === "local" ? "This Mac" : host}>{label}</WorkspaceBreadcrumbText>
+              {/* Its tooltip names the effort first, as the chat header's does: the label is what truncates (EFT-350). */}
+              <WorkspaceBreadcrumbText title={`${label} · ${host === "local" ? "This Mac" : host}`}>{label}</WorkspaceBreadcrumbText>
             </WorkspaceBreadcrumbItem>
             {pageToggle ? (
               <WorkspaceBreadcrumbItem current>

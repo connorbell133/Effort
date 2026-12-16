@@ -4,7 +4,7 @@ import { XIcon } from "lucide-react";
 import type { CSSProperties } from "react";
 import { cn } from "../../lib/utils";
 import { Button } from "../../components/ui/button";
-import { ControlledOpenContext, renderRetainedPopup } from "../../components/ui/dialog";
+import { ControlledOpenContext, renderModalPopup, renderRetainedPopup } from "../../components/ui/dialog";
 
 function Sheet<Payload>(props: SheetPrimitive.Root.Props<Payload>) {
   return (
@@ -108,7 +108,7 @@ function SheetPopup({
             className,
           )}
           data-slot="sheet-popup"
-          render={keepMounted ? undefined : renderRetainedPopup}
+          render={keepMounted ? renderModalPopup : renderRetainedPopup}
           style={{ ...transitionStyle, ...style }}
           {...props}
         >
