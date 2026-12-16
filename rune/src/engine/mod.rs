@@ -1,9 +1,12 @@
 //! Host-scoped reads from the Effort engine. [`Reads`] is the pure protocol and selection
 //! state (`docs/rune-installed-engine-contract.md`); [`transport::Client`] runs it over one
-//! installed relay per host. It can only encode read operations.
+//! installed relay per host. Writes leave only through [`Reads::submit`], which journals them
+//! first ([`recovery`]).
 
 mod board;
+pub mod recovery;
 pub mod transport;
+mod writes;
 
 use std::collections::HashMap;
 
@@ -105,6 +108,8 @@ struct Link {
     /// The newest request for each thing: an older reply for it is dropped.
     latest: HashMap<Read, u64>,
     boards: HashMap<String, Board>,
+    /// Unanswered writes and receipt lookups.
+    writes: HashMap<u64, writes::Flight>,
 }
 
 /// Every host's link and the selection they read for.
@@ -115,6 +120,7 @@ pub struct Reads {
     /// Bumped on every selection, and captured by each request as it starts.
     generation: u64,
     outgoing: Vec<(String, String)>,
+    journal: Option<recovery::Journal>,
 }
 
 impl Reads {
@@ -138,10 +144,15 @@ impl Reads {
     }
 
     pub fn line(&mut self, host: &str, line: &str) -> Vec<Update> {
-        let Some(link) = self.links.get_mut(host) else {
+        let Ok(mut frame) = serde_json::from_str::<Value>(line) else {
             return vec![];
         };
-        let Ok(mut frame) = serde_json::from_str::<Value>(line) else {
+        if let Some(id) = frame["id"].as_u64()
+            && self.write_frame(host, id, &frame)
+        {
+            return vec![];
+        }
+        let Some(link) = self.links.get_mut(host) else {
             return vec![];
         };
         if let Some(rex) = frame["link"].as_str() {
@@ -237,6 +248,7 @@ impl Reads {
         let mut updates = link.fail(host, "disconnected", self.generation, |_| true);
         link.latest.clear();
         updates.extend(set_status(link, host, HostStatus::Disconnected));
+        self.lose_writes(host, false);
         updates
     }
 
@@ -265,6 +277,7 @@ impl Reads {
                     !matches!(read, Read::Transcript { .. })
                 });
                 updates.extend(set_status(link, host, HostStatus::RexDown));
+                self.lose_writes(host, true);
                 updates
             }
             HostStatus::RexDown if up => self.ready(host),
@@ -425,11 +438,7 @@ impl Reads {
             frame["op"] = read.op().into();
             frame
         } else {
-            let mut frame = json!({"version": 1, "id": id, "op": read.op(), "params": params});
-            if link.app_audience {
-                frame["audience"] = "app".into();
-            }
-            frame
+            link.frame(id, read.op(), &params)
         };
         link.pending.insert(id, (read.clone(), self.generation));
         link.latest.insert(read, id);
@@ -439,6 +448,14 @@ impl Reads {
 }
 
 impl Link {
+    fn frame(&self, id: u64, op: &str, params: &Value) -> Value {
+        let mut frame = json!({"version": 1, "id": id, "op": op, "params": params});
+        if self.app_audience {
+            frame["audience"] = "app".into();
+        }
+        frame
+    }
+
     /// Whether a reply or failure for this request may still change the view: nothing newer
     /// asked for the same thing, and a conversation was asked for by the current selection.
     fn current(&self, read: &Read, id: u64, generation: u64, selected: u64) -> bool {
