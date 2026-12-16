@@ -14,7 +14,7 @@ import { checkoutActionRequest } from "../shared/checkoutActions.ts";
 import { burstSlug, type Checkout } from "../shared/effort.ts";
 import { requestLocalOperation } from "./operationClient.ts";
 import { checkoutsOf } from "./checkouts.ts";
-import { elsewhereReaders, elsewhereText, refusalElsewhere, type ElsewhereReaders } from "./checkoutClaims.ts";
+import { elsewhereReaders, elsewhereText, proofOf, refusalElsewhere, type ElsewhereReaders, type Proof } from "./checkoutClaims.ts";
 import { policyOf } from "./checkoutPolicy.ts";
 import { inArea } from "./ownership.ts";
 import { bootstrapSettings } from "./projectConfig.ts";
@@ -203,7 +203,7 @@ export async function context(cfg: Bag, conf?: Bag, blocks?: Bag[], elsewhere = 
   }
   for (const b of blocks) b.spawn ??= st.spawned[b.id] || {};
   const made = cfg.own_checkout ? [{ ...cfg.own_checkout, name: cfg.orchestrator || "orchestrator" }] : [];
-  const rows = await checkoutsOf(blocks, [], { forks, policy: st.checkout_policy, spawned: st.spawned, made, elsewhere });
+  const rows = await checkoutsOf(blocks, [], { forks, policy: st.checkout_policy, spawned: st.spawned, archived: st.archived, made, elsewhere });
   return { st, forks, blocks, rows, conf: conf ?? loadBurst(cfg), elsewhere };
 }
 type ForkCaller = CheckoutCaller;
@@ -692,7 +692,7 @@ async function merge(cfg: Bag, name: string, o: MergeBackOptions, ctx: Context, 
       if (release) try {
         let elsewhere: string | null;
         try {
-          elsewhere = refusalElsewhere(f.path, ctx.elsewhere, true);
+          elsewhere = refusalElsewhere(f.path, ctx.elsewhere, "made");
         } catch (e) {
           elsewhere = (e as Error).message;
         }
@@ -771,14 +771,16 @@ function mergeJjFork(cfg: Bag, f: Bag, parent: string, o: MergeBackOptions, ctx:
 }
 
 /** What a checkout catches up with: its fork parent's branch, else what its burst was made from, else its upstream. */
-export function baseOf(path: string, forks: Bag, spawned: Bag): { ref: string; since: string | null } | null {
+/** `closed`: the checkout's row, when a closed burst's record names it (sweep forgot the burst, or Archive closed it). */
+export function baseOf(path: string, forks: Bag, spawned: Bag, closed?: Bag | null): { ref: string; since: string | null } | null {
   const f = Object.values<Bag>(forks).find((f) => f.path === path && !f.removed && !f.abandoned);
   if (f) {
     // The branch it was forked from; a fork of a detached parent follows the parent's branch now.
     const ref = !isSha(f.base) ? f.base : (f.parent && isDir(f.parent) && branch(f.parent)) || f.base;
     return { ref: fetched(path, ref), since: f.caught_up?.commit ?? f.base_commit };
   }
-  const sp = Object.values<Bag>(spawned).find((s) => s.dir === path && s.base);
+  const sp = Object.values<Bag>(spawned).find((s) => s.dir === path && s.base) ??
+    (closed?.closed && closed.by_effort && closed.base ? { base: closed.base, base_commit: closed.base_commit, parent_checkout: closed.parent } : undefined);
   // A burst made from HEAD came from its parent checkout's branch (records before launch kept that branch).
   let ref: string | null = !sp ? null : sp.base !== "HEAD" ? sp.base : (isDir(sp.parent_checkout || "") && branch(sp.parent_checkout)) || null;
   if (ref && !ref.startsWith("origin/") && tryGit(path, "rev-parse", "-q", "--verify", "refs/remotes/origin/" + ref).status === 0)
@@ -825,7 +827,7 @@ export async function catchUp(cfg: Bag, spec: string | undefined, o: { allowConf
     record(cfg, "catch-up", { path, backend: "jj", base: f.parent, behind });
     return { ...out, state: result.conflicts.length ? "resolving" : "caught up", paths: jjPaths(path, head, snapshot(path)), conflicts: result.conflicts };
   }
-  const base = baseOf(path, ctx.forks, ctx.st.spawned);
+  const base = baseOf(path, ctx.forks, ctx.st.spawned, row);
   if (!base) throw Error(path + " has no known base: it was not made by Effort and has no upstream");
   const target = git(path, "rev-parse", "--verify", base.ref + "^{commit}"),
     head = git(path, "rev-parse", "HEAD");
@@ -898,10 +900,15 @@ export async function abandon(cfg: Bag, name: string, o: { force?: boolean; expe
     if (sp) {
       const [main] = repoOf(sp.dir);
       f = { name, path: sp.dir, branch: sp.branch, main, burst: true };
+    } else {
+      // A burst that sweep forgot or Archive closed: its row says this effort made the worktree (EFT-335, EFT-336).
+      const row = ctx.rows.find((r) => r.made_by === name && r.by_effort && !r.own && !r.fork && r.path !== r.main);
+      if (row) f = { name, path: row.path, branch: row.branch, main: row.main, burst: true, proof: proofOf(row) };
     }
   }
-  // Whether this effort's records made it. A checkout named by path that they did not make may be another effort's.
-  let madeHere = !!f;
+  // How far this effort's records prove it made it (checkoutClaims Proof). A checkout named by path that they did not make
+  // may be another effort's; one only a closed burst made, another effort may have made again since.
+  let proof: Proof = f ? (f.proof ?? "made") : "none";
   if (!f && isAbsolute(name)) {
     const row = ctx.rows.find((r) => r.path === name && r.path !== r.main);
     if (!row?.orphan || row.own) {
@@ -909,7 +916,7 @@ export async function abandon(cfg: Bag, name: string, o: { force?: boolean; expe
       throw Error(`${name} is not an orphan checkout of this effort` + (why ? ": " + why + ". Nothing was changed" : ""));
     }
     f = { name: basename(name), path: row.path, main: row.main, backend: row.kind === "jj" ? "jj" : "git" };
-    madeHere = !!row.by_effort;
+    proof = proofOf(row);
   }
   if (!f) forkNamed(ctx, name);
   f = f!;
@@ -928,7 +935,7 @@ export async function abandon(cfg: Bag, name: string, o: { force?: boolean; expe
   const release = await claimCheckout(f.path);
   try {
     // Read now, not from the rows: another effort can have started a block there since. --force never overrides it.
-    const elsewhere = refusalElsewhere(f.path, ctx.elsewhere, madeHere);
+    const elsewhere = refusalElsewhere(f.path, ctx.elsewhere, proof);
     if (elsewhere) throw Error(`${f.path}: ${elsewhere}. This effort never removes it. Nothing was changed`);
     return await removeAbandoned(cfg, name, f, users, o, ctx);
   } finally {

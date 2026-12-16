@@ -13,10 +13,11 @@ process.env.REX_EFFORT_HOME = home;
 process.env.REX_EFFORT_STATE = join(home, "state");
 const { starter } = await import("./burst.ts");
 const { checkoutLines } = await import("./checkouts.ts");
-const { abandon, context, makeFork, mergeBack } = await import("./forks.ts");
+const { abandon, catchUp, context, makeFork, mergeBack } = await import("./forks.ts");
 const { markElsewhere, otherEffortClaims } = await import("./checkoutClaims.ts");
 const { claimCheckout } = await import("./checkoutRuntime.ts");
-const { loadState } = await import("./core.ts");
+const { loadState, updateState } = await import("./core.ts");
+const { archiveEntry } = await import("./upkeep.ts");
 test.after(() => rmSync(home, { recursive: true, force: true }));
 
 const git = (cwd: string, ...args: string[]) =>
@@ -139,7 +140,7 @@ test("other efforts' records claim their own checkout, bursts, closed blocks and
   writeFileSync(join(efforts, "b.json"), JSON.stringify({ session: "b", state: stateB, own_checkout: { path: "/w/repo-qa" } }));
   writeFileSync(stateB, JSON.stringify({
     spawned: { "block:1": { name: "lock", dir: "/w/repo-lock", branch: "lock", base_commit: "c" } },
-    archived: { "block:2": { name: "done", cwd: "/w/repo-done", branch: "done" } },
+    archived: { "block:2": { name: "done", cwd: "/w/repo-done", branch: "done" }, "block:3": { name: "made", cwd: "/w/repo-made/pkg", dir: "/w/repo-made", branch: "made" } },
     forks: { f: { name: "f", path: "/w/repo-f" }, g: { name: "g", path: "/w/repo-g", abandoned: { at: "x" } } },
   }));
   const stateA = join(home, "a-state.json");
@@ -149,6 +150,10 @@ test("other efforts' records claim their own checkout, bursts, closed blocks and
   assert.equal(by["/w/repo-qa"], "its own checkout");
   assert.equal(by["/w/repo-lock"], "its burst lock");
   assert.equal(by["/w/repo-done"], "its closed block done");
+  assert.equal(by["/w/repo-made"], "its closed burst made");
+  assert.equal(by["/w/repo-made/pkg"], "its closed block made");
+  assert.deepEqual(claims.filter((c) => c.what.startsWith("its closed")).map((c) => [c.path, !!c.closed]),
+    [["/w/repo-done", true], ["/w/repo-made", false], ["/w/repo-made/pkg", true]], "a closed burst that made it claims it; a block that only worked there is history");
   assert.equal(by["/w/repo-f"], "its fork f");
   assert.equal(by["/w/repo-g"], undefined, "an abandoned fork claims nothing");
   assert.equal(by["/w/repo-a"], undefined, "this effort's own records are not another's claim");
@@ -164,4 +169,154 @@ test("other efforts' records claim their own checkout, bursts, closed blocks and
   const pin: any[] = [{ path: "/w/repo-pin", main: "/w/repo", kind: "worktree", by_effort: false, orphan: true }];
   markElsewhere(pin, { claims: () => pinned, blocks: () => [] });
   assert.deepEqual([pin[0].orphan, pin[0].elsewhere?.what], [false, "its pinned checkouts"]);
+});
+
+test("an effort still knows its own closed burst's worktree: listed as made by it, an orphan, abandoned by name (EFT-336)", async (t) => {
+  const { dir, repo, cfg, conf, theirs, orchestrator } = setup();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // Sweep forgot the finished burst: only its archived entry remains. Older entries keep its folder and branch.
+  updateState(cfg, (s) => { s.archived["block:b"] = { name: "two", role: "agent", cwd: theirs, branch: "b", closed_at: "x" }; });
+  const ctx = await context(cfg, conf, [orchestrator], nobody);
+  const row = ctx.rows.find((r) => r.path === theirs)!;
+  assert.deepEqual([row.made_by, row.by_effort, row.orphan], ["two", true, true]);
+  assert.doesNotMatch(checkoutLines([row]).join("\n"), /not made by Effort/);
+  const r = await abandon(cfg, "two", {}, ctx);
+  assert.equal(r.saved, 1);
+  assert.ok(!existsSync(theirs));
+  assert.equal(git(repo, "show", "b:wip.txt"), "their uncommitted work");
+});
+
+test("a closed folder or branch that moved on is not taken for the closed burst's worktree", async (t) => {
+  const { dir, cfg, conf, theirs, orchestrator } = setup();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  updateState(cfg, (s) => { s.archived["block:b"] = { name: "two", role: "agent", cwd: theirs, branch: "elsewhere", closed_at: "x" }; });
+  const row = (await context(cfg, conf, [orchestrator], nobody)).rows.find((r) => r.path === theirs)!;
+  assert.deepEqual([row.made_by, row.by_effort], [null, false]);
+});
+
+test("after Archive, with no block and no Rex session, the effort lists and abandons the worktrees it made (EFT-335)", async (t) => {
+  const { dir, repo, cfg, conf, theirs } = setup();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const base_commit = git(repo, "rev-parse", "HEAD");
+  // Archive keeps the burst's record; the entry it writes now names the worktree the burst made.
+  const entry = archiveEntry({ id: "block:b", name: "two", role: "agent" },
+    { spawned: { "block:b": { name: "two", dir: theirs, branch: "b", base: "main", base_commit, parent_checkout: repo } }, transcripts: {} });
+  assert.deepEqual([entry.dir, entry.base_commit, entry.base], [theirs, base_commit, "main"]);
+  updateState(cfg, (s) => { s.archived["block:b"] = entry; s.closed = "2026-12-16T00:00:00Z"; });
+  const ctx = await context(cfg, conf, [], nobody);
+  const row = ctx.rows.find((r) => r.path === theirs)!;
+  assert.deepEqual([row.made_by, row.by_effort, row.orphan, row.base], ["two", true, true, "main"]);
+  const r = await abandon(cfg, "two", {}, ctx);
+  assert.equal(r.branch, "b");
+  assert.ok(!existsSync(theirs));
+});
+
+test("a closed --dir burst in another effort's worktree does not make it this effort's: abandon by name refuses it", async (t) => {
+  const { dir, cfg, conf, theirs, orchestrator } = setup();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // The helper worked in B's worktree with --dir: its closed entry names the folder and branch, never that it made it.
+  updateState(cfg, (s) => { s.archived["block:h"] = { name: "helper", role: "agent", cwd: theirs, branch: "b", closed_at: "x" }; });
+  const claimed = { claims: () => [{ path: theirs, effort: "b", what: "its burst two" }], blocks: () => [] };
+  const ctx = await context(cfg, conf, [orchestrator], claimed);
+  const row = ctx.rows.find((r) => r.path === theirs)!;
+  assert.deepEqual([row.by_effort, row.made_by, row.orphan, row.elsewhere?.effort], [false, null, false, "b"]);
+  await assert.rejects(abandon(cfg, "helper", { force: true }, ctx), /no fork|helper/);
+  // Even when the row still says so (read before B's claim appeared), the removal checks B's claim again.
+  const stale = await context(cfg, conf, [orchestrator], nobody);
+  assert.equal(stale.rows.find((r) => r.path === theirs)!.inferred, true);
+  stale.elsewhere = claimed;
+  await assert.rejects(abandon(cfg, "helper", { force: true }, stale), /belongs to effort b \(its burst two\)/);
+  assert.ok(existsSync(join(theirs, "wip.txt")));
+});
+
+test("the closed burst that made a worktree keeps it, whatever order its --dir helper's entry was archived in", async (t) => {
+  const { dir, repo, cfg, conf, theirs, orchestrator } = setup();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const base_commit = git(repo, "rev-parse", "HEAD");
+  updateState(cfg, (s) => {
+    s.archived["block:a"] = { name: "owner", role: "agent", cwd: theirs, dir: theirs, branch: "b", base: "main", base_commit, closed_at: "x" };
+    s.archived["block:h"] = { name: "helper", role: "agent", cwd: theirs, branch: "b", closed_at: "y" };
+  });
+  const row = (await context(cfg, conf, [orchestrator], nobody)).rows.find((r) => r.path === theirs)!;
+  assert.deepEqual([row.made_by, row.inferred, row.base], ["owner", undefined, "main"]);
+});
+
+test("a closed burst's worktree that another effort made again at the same path is that effort's: abandon by name refuses it", async (t) => {
+  const { dir, repo, cfg, conf, theirs, orchestrator } = setup();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const base_commit = git(repo, "rev-parse", "HEAD");
+  const closed = { name: "old", role: "agent", cwd: theirs, dir: theirs, base: "main", base_commit, closed_at: "x" };
+  // On another branch: the closed record names a worktree that is gone, not the one at its path now.
+  updateState(cfg, (s) => { s.archived["block:o"] = { ...closed, branch: "old" }; });
+  let row = (await context(cfg, conf, [orchestrator], nobody)).rows.find((r) => r.path === theirs)!;
+  assert.deepEqual([row.made_by, row.by_effort], [null, false]);
+  await assert.rejects(abandon(cfg, "old", { force: true }, await context(cfg, conf, [orchestrator], nobody)), /old/);
+  // On the same branch name: the other effort's live burst there wins over this effort's history.
+  updateState(cfg, (s) => { s.archived["block:o"] = { ...closed, branch: "b" }; });
+  const live = { claims: () => [{ path: theirs, effort: "b", what: "its burst two" }], blocks: () => [] };
+  row = (await context(cfg, conf, [orchestrator], live)).rows.find((r) => r.path === theirs)!;
+  assert.deepEqual([row.made_by, row.by_effort, row.closed, row.orphan, row.elsewhere?.effort], [null, false, undefined, false, "b"]);
+  await assert.rejects(abandon(cfg, "old", { force: true }, await context(cfg, conf, [orchestrator], live)), /no fork|old/);
+  // Read before that burst started, the row still says this effort's: the removal reads the claims again.
+  const stale = await context(cfg, conf, [orchestrator], nobody);
+  assert.deepEqual([stale.rows.find((r) => r.path === theirs)!.made_by, stale.rows.find((r) => r.path === theirs)!.closed], ["old", true]);
+  stale.elsewhere = live;
+  await assert.rejects(abandon(cfg, "old", { force: true }, stale), /belongs to effort b \(its burst two\)/);
+  assert.ok(existsSync(join(theirs, "wip.txt")));
+  // Another effort's closed block that worked there is history too: it does not take the worktree from the burst that made it.
+  const history = { claims: () => [{ path: theirs, effort: "b", what: "its closed block h", closed: true }], blocks: () => [] };
+  const ctx = await context(cfg, conf, [orchestrator], history);
+  assert.deepEqual([ctx.rows.find((r) => r.path === theirs)!.made_by, ctx.rows.find((r) => r.path === theirs)!.elsewhere], ["old", undefined]);
+  await abandon(cfg, "old", {}, ctx);
+  assert.ok(!existsSync(theirs));
+});
+
+test("a burst name and path used again on another branch: the closed record on the worktree's branch now names it", async (t) => {
+  const { dir, repo, cfg, conf, theirs, orchestrator } = setup();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const base_commit = git(repo, "rev-parse", "HEAD");
+  const entry = { name: "two", role: "agent", cwd: theirs, dir: theirs, base: "main", base_commit };
+  for (const order of [["block:new", "block:old"], ["block:old", "block:new"]]) {
+    updateState(cfg, (s) => {
+      s.archived = {};
+      for (const id of order)
+        s.archived[id] = id === "block:old" ? { ...entry, branch: "two-old", closed_at: "2026-12-01T00:00:00Z" } : { ...entry, branch: "b", closed_at: "2026-12-10T00:00:00Z" };
+    });
+    const row = (await context(cfg, conf, [orchestrator], nobody)).rows.find((r) => r.path === theirs)!;
+    assert.deepEqual([row.made_by, row.by_effort, row.closed], ["two", true, true], order.join());
+  }
+  await abandon(cfg, "two", {}, await context(cfg, conf, [orchestrator], nobody));
+  assert.ok(!existsSync(theirs));
+});
+
+test("two efforts' closed bursts that both made one path: neither can tell whose worktree is there, so neither removes it", async (t) => {
+  const { dir, repo, cfg, conf, theirs, orchestrator } = setup();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const base_commit = git(repo, "rev-parse", "HEAD");
+  updateState(cfg, (s) => { s.archived["block:o"] = { name: "old", role: "agent", cwd: theirs, dir: theirs, branch: "b", base: "main", base_commit, closed_at: "x" }; });
+  const made = { claims: () => [{ path: theirs, effort: "b", what: "its closed burst two" }], blocks: () => [] };
+  const row = (await context(cfg, conf, [orchestrator], made)).rows.find((r) => r.path === theirs)!;
+  assert.deepEqual([row.made_by, row.by_effort, row.orphan, row.elsewhere?.what], [null, false, false, "its closed burst two"]);
+  await assert.rejects(abandon(cfg, "old", { force: true }, await context(cfg, conf, [orchestrator], made)), /old/);
+  const stale = await context(cfg, conf, [orchestrator], nobody);
+  stale.elsewhere = made;
+  await assert.rejects(abandon(cfg, "old", { force: true }, stale), /belongs to effort b \(its closed burst two\)/);
+  assert.ok(existsSync(join(theirs, "wip.txt")));
+});
+
+test("catch-up takes a closed burst's base from its record, as the row shows it", async (t) => {
+  const { dir, repo, cfg, conf, theirs, orchestrator } = setup();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const base_commit = git(repo, "rev-parse", "HEAD");
+  updateState(cfg, (s) => { s.archived["block:b"] = { name: "two", role: "agent", cwd: theirs, dir: theirs, branch: "b", base: "main", base_commit, closed_at: "x" }; });
+  git(theirs, "add", "wip.txt");
+  git(theirs, "commit", "-qm", "wip");
+  writeFileSync(join(repo, "later.txt"), "main moved on\n");
+  git(repo, "add", "later.txt");
+  git(repo, "commit", "-qm", "later");
+  const ctx = await context(cfg, conf, [orchestrator], nobody);
+  assert.equal(ctx.rows.find((r) => r.path === theirs)!.base, "main");
+  const r = await catchUp(cfg, theirs, {}, ctx);
+  assert.equal(r.state, "caught up");
+  assert.ok(existsSync(join(theirs, "later.txt")));
 });

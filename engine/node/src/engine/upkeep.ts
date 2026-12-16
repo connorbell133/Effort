@@ -169,6 +169,10 @@ export function archiveEntry(b: Bag, st: Bag, screen: string | null = null, at?:
     report: sp.report && existsSync(sp.report) ? sp.report : null,
     prs: (b.prs || []).map((p: Bag) => ({ repo: p.repo, n: p.n, url: p.url, state: p.state.toLowerCase() })),
     branch: sp.branch ?? null,
+    // The worktree its burst made: once forgotten or archived, the effort still knows it made it and can abandon it.
+    ...(sp.dir && sp.branch && sp.base_commit
+      ? { dir: sp.dir, base: sp.base ?? null, base_commit: sp.base_commit, parent_checkout: sp.parent_checkout ?? null }
+      : {}),
     ...(sp.request_id ? { request_id: sp.request_id, label: sp.label } : {}),
     closed_at: at || new Date().toISOString(),
   };
@@ -823,6 +827,12 @@ export async function modelCommand(cmd: string, _args: string[], cfg: Bag, value
     }
     return;
   }
+  if (cmd === "checkouts") {
+    const rows = await (await import("./checkoutOperations.ts")).listCheckouts(cfg);
+    if (json) return asJson(rows);
+    for (const line of checkoutLines(rows)) console.log(line);
+    return;
+  }
   const d = await collect(cfg);
   if (cmd === "inbox")
     return asJson(
@@ -837,11 +847,6 @@ export async function modelCommand(cmd: string, _args: string[], cfg: Bag, value
     const rows = ticketTable(await ticketRows(d), d.blocks, values.parent);
     if (json) return asJson(rows);
     console.log(ticketLines(rows).join("\n") || (values.parent ? "no subtickets of " + values.parent : "no tickets"));
-    return;
-  }
-  if (cmd === "checkouts") {
-    if (json) return asJson(d.checkouts);
-    for (const line of checkoutLines(d.checkouts)) console.log(line);
     return;
   }
   if (cmd === "blocks") {
