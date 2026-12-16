@@ -792,9 +792,9 @@ fn a_late_read_never_reaches_the_window_and_a_restarted_engine_is_read_again() {
         labelled(n, "conversation-status", "host-unavailable")
     });
     pump(&mut rt, "the restarted engine's conversation", |n| {
-        transcript_lines(n, &a).is_some_and(|l| l.iter().any(|x| x == "after restart"))
+        labelled(n, "conversation-status", "idle")
+            && transcript_lines(n, &a).is_some_and(|l| l.iter().any(|x| x == "after restart"))
     });
-    assert!(labelled(&tree(&rt), "conversation-status", "idle"));
 
     let ops = std::fs::read_to_string(&log).unwrap();
     for op in ops.lines() {
@@ -805,4 +805,39 @@ fn a_late_read_never_reaches_the_window_and_a_restarted_engine_is_read_again() {
     }
     std::fs::remove_file(&log).unwrap();
     std::fs::remove_file(log.with_extension("restarted")).unwrap();
+}
+
+/// The same window against a real owner: prints what its accessibility tree shows for one
+/// worker, to compare with the desktop's read. Uses the environment `live_relay.rs` describes,
+/// with an owner already running on the private stage.
+#[test]
+#[ignore = "needs a live worker and a private Effort stage"]
+fn shows_one_live_worker_in_the_window() {
+    let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("set {name}"));
+    let target = Target::worker("local", &var("RUNE_LIVE_EFFORT"), &var("RUNE_LIVE_BLOCK"));
+    let relay = [&var("RUNE_LIVE_ENGINE"), "serve", "--connect-only"].map(String::from);
+    let mut rt = window();
+    rt.update(|s, _| {
+        s.connect(
+            vec![("local".into(), relay.to_vec())],
+            std::sync::Arc::new(|| {}),
+        );
+    });
+    pump(&mut rt, "the worker's row", |n| {
+        node(n, &target.key("worker")).is_some()
+    });
+    open_by_keyboard(&mut rt, &target);
+    pump(&mut rt, "its conversation", |n| {
+        transcript_lines(n, &target).is_some_and(|l| !l.is_empty())
+    });
+    let nodes = tree(&rt);
+    let name = |key: String| node(&nodes, &key).map(|n| n["name"].clone());
+    println!(
+        "window {}",
+        serde_json::json!({
+            "row": name(target.key("worker")),
+            "state": name("conversation-status".into()),
+            "lines": transcript_lines(&nodes, &target),
+        })
+    );
 }
