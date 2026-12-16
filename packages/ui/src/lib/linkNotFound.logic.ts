@@ -1,5 +1,6 @@
 // Stale or mistyped links: say what is not there instead of loading forever (EFT-262, EFT-263).
 import type { EffortSummary } from "../shared/effort";
+import { validHostName } from "../shared/hostIds.ts";
 
 type Listed = Pick<EffortSummary, "name" | "session" | "host">;
 
@@ -10,6 +11,28 @@ type Listed = Pick<EffortSummary, "name" | "session" | "host">;
 export function effortMissing(host: string, effort: string, boardError: string | null | undefined, portfolio: readonly Listed[] | null | undefined): boolean {
   if (!boardError || !portfolio) return false;
   return !portfolio.some((e) => e.host === host && (e.name === effort || e.session === effort));
+}
+
+/**
+ * The host an effort or block id names: the connection after its last "@" ("main@studio", "block:ab12@studio"), or
+ * this machine. The gateway reads ids the same way (hostIds.ts) and routes every call by it, so the id, not a link's
+ * host segment, decides whose effort a page reads and acts on.
+ */
+export function idHost(id: string): string {
+  const at = id.lastIndexOf("@");
+  const suffix = at < 1 ? "" : id.slice(at + 1);
+  return validHostName(suffix) ? suffix : "local";
+}
+
+/**
+ * Whether a /$host/$effort(/$block) link can be opened as it is (EFT-317). "ok": the host segment and every id name
+ * the same host. "host": the segment can name no host ("LOCAL", "Other Host"). "mismatch": the ids belong to another
+ * host than the segment says (/otherhost/Effort App is This Mac's effort), so opening it would show, and act on,
+ * the wrong host's effort. Only "ok" may render the page.
+ */
+export function linkHost(host: string, ids: readonly (string | null | undefined)[]): "ok" | "host" | "mismatch" {
+  if (host !== "local" && !validHostName(host)) return "host";
+  return ids.every((id) => id == null || idHost(id) === host) ? "ok" : "mismatch";
 }
 
 /** A project link's key: the JSON pair [host, checkout root] the engine gives (model.ts). null when it is not one. */

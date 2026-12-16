@@ -2,6 +2,8 @@
 // "Not Found", an engine error, or a skeleton that never ends.
 import { Link, type LinkProps } from "@tanstack/react-router";
 import type { ReactNode } from "react";
+import { useHosts } from "../hooks/useHosts";
+import { linkHost } from "../lib/linkNotFound.logic";
 import { isElectron } from "../env";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
@@ -81,4 +83,34 @@ export function SessionNotFound({ host, effort }: { host: string; effort: string
       action={{ label: "Archived blocks", to: "/settings/archived" }}
     />
   );
+}
+
+/** A link to a host this app has no connection to, or a host segment no host can have (EFT-317). */
+export function HostNotFound({ host }: { host: string }) {
+  return (
+    <LinkNotFound
+      heading="Host not found"
+      title={`No connection named ${host}`}
+      description={`This link is for a host named ${host}, and Effort is not connected to one. Settings → Connections lists the hosts it reaches; This Mac is “local”.`}
+      action={{ label: "Connections", to: "/settings/connections" }}
+    />
+  );
+}
+
+/**
+ * The gate of every /$host/$effort page: it renders the page only when the link's host segment and its ids name the
+ * same host. The ids decide whose effort every read and action reaches, so a page under another host's name would
+ * show, and act on, the wrong host's effort (EFT-317): such a link is a not-found page, and the page never mounts.
+ */
+export function HostLink({ host, effort, block, children }: { host: string; effort: string; block?: string; children: ReactNode }) {
+  const verdict = linkHost(host, [effort, block]);
+  const { value: connections } = useHosts();
+  const known = host === "local" || !connections ? null : connections.some((c) => c.name === host);
+  if (verdict === "host" || (known === false && host !== "settings")) return <HostNotFound host={host} />;
+  // A connection the list has not answered for yet: its page loads, and says what it finds there.
+  if (verdict === "ok") return children;
+  // Which page to show depends on whether the host is one at all: wait for the list rather than show the wrong one.
+  if (known === null && host !== "local" && host !== "settings") return <SidebarInset className="h-dvh min-h-0" aria-busy />;
+  // /settings/nope reaches here as host "settings": SessionNotFound says it is no Settings section (EFT-263).
+  return <SessionNotFound host={host} effort={effort} />;
 }

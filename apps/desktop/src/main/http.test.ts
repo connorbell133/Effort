@@ -197,8 +197,23 @@ test("staticFile: files, app routes to index.html, traversal and dotfiles refuse
   assert.equal(await staticFile(root, "/"), join(root, "index.html"));
   assert.equal(await staticFile(root, "/local/Demo/block:0001"), join(root, "index.html"));
   assert.equal(await staticFile(root, "/assets/gone-123.js"), null); // a missing asset is a 404, not the HTML
-  for (const p of ["/../etc/passwd", "/assets/../../x", "/%2e%2e/%2e%2e/etc/passwd", "/..%2fpackage.json", "/assets/..%5c..%5cx", "/.secret", "/%00", "/%E0%A4%A"])
+  for (const p of ["/../etc/passwd", "/assets/../../x", "/%2e%2e/%2e%2e/etc/passwd", "/..%2fpackage.json", "/assets/..%5c..%5cx", "/.secret", "/%00", "/assets/%E0%A4%A", "/.%E0"])
     assert.equal(await staticFile(root, p), null, p);
+});
+
+test("staticFile: what is a file comes from the build, not from a dot in the path (EFT-315, EFT-316)", async () => {
+  const root = renderer();
+  const page = join(root, "index.html");
+  // Effort names may have dots (checkEffort allows them): a page, not a missing file.
+  for (const p of ["/local/v1.2", "/local/qa-s2-x.lock", "/local/a.b/block%3Ax", "/studio/v1.2%40studio", "/local/v1.2/"])
+    assert.equal(await staticFile(root, p), page, p);
+  // A link with broken percent-encoding is the router's to answer: its Page not found, with a way home.
+  for (const p of ["/local/%E0%A4%A", "/local/%ZZ", "/%E0%A4%A"]) assert.equal(await staticFile(root, p), page, p);
+  // A browser fetching a subresource never gets the HTML for a file that is not there; a navigation does.
+  assert.equal(await staticFile(root, "/icon-1024.png", "image"), null);
+  assert.equal(await staticFile(root, "/local/v1.2", "script"), null);
+  assert.equal(await staticFile(root, "/local/v1.2", "document"), page);
+  assert.equal(await staticFile(root, "/apple-touch-icon.png", "image"), join(root, "apple-touch-icon.png"));
 });
 
 test("serves the built renderer: types, cache headers, SPA fallback, compression, same checks as /bridge", async (t) => {
@@ -233,8 +248,14 @@ test("serves the built renderer: types, cache headers, SPA fallback, compression
   assert.equal(manifest.headers["content-type"], "application/manifest+json");
   assert.equal(manifest.headers["cache-control"], "no-cache");
   assert.equal((await callRaw(port, "GET", "/apple-touch-icon.png")).headers["content-type"], "image/png");
-  assert.equal((await call(port, "GET", "/icon-1024.png")).status, 404);
+  assert.equal((await call(port, "GET", "/icon-1024.png", { headers: { "sec-fetch-dest": "image" } })).status, 404);
   assert.equal((await call(port, "GET", "/assets/gone-1.js")).status, 404);
+  // A reload or deep link of an effort with a dot in its name, or of a link with broken encoding: the app (EFT-315/316).
+  for (const p of ["/local/v1.2", "/local/a.b/block%3Ax", "/local/%E0%A4%A"]) {
+    const res = await callRaw(port, "GET", p, { headers: { "sec-fetch-dest": "document" } });
+    assert.equal(res.status, 200, p);
+    assert.match(res.headers["content-type"], /^text\/html/, p);
+  }
   assert.equal((await call(port, "GET", "/.secret")).status, 404);
   assert.equal((await call(port, "GET", "/%2e%2e/%2e%2e/etc/passwd")).status, 404);
   assert.equal((await call(port, "GET", "/", { host: "evil.com" })).status, 403);
