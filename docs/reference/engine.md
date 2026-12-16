@@ -416,7 +416,9 @@ went: the whole EffortHome) and `{summary}` (an EffortSummary). The service drop
 
 The service requests session snapshots over the link and passes them to the same `collect()` the CLI runs. A `rex do` script can't read its stdin while it listens for events, so the link
 reads requests from a FIFO through `rex.exec.start({"cat", FIFO})`; when serve goes, the FIFO closes, `cat` ends and
-the link stops itself. State writes stay under `state.json.lock` from every process (CLI, Board, serve), and a write
+the link stops itself. State writes stay under `state.json.lock` from every process (CLI, Board, serve). Each write is flushed to a temporary
+file and renamed over `state.json`, and the replaced file is kept as `state.json.prev`, so a crash leaves the old or new
+state, never part of one. A write
 that changes nothing is not made, so serve's file watch wakes only for real changes.
 
 ## Closed blocks and archive

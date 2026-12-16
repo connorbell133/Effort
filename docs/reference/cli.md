@@ -44,7 +44,9 @@ Every `rex-effort` command, the JSON it prints for the app, and how `burst` pick
                                # or any block ID it ran in. Its state, chat and routes follow; a running one is left alone
     rex-effort board           # plain text; also inbox (JSON), portfolio, retire [--yes], config
     rex-effort doctor          # what is broken: settings, nothing acting (no serve, no Board), no orchestrator, stale state,
-                               # efforts whose session is gone
+                               # efforts whose session is gone, any effort's damaged state file
+    rex-effort doctor --repair # set this effort's damaged state.json aside (state.json.damaged-TIME) and restore the
+                               # last good copy (state.json.prev), or start empty when there is none
     rex-effort sweep [--yes]   # clear finished work: retire done blocks, remove merged worktrees + branches (and merged-back forks), update the main checkouts this effort works in (not another effort's, not one with uncommitted changes)
     rex-effort accept BLOCK [NOTE]            # the orchestrator's verdict, recorded: its DONE leaves the inbox, queued bursts start
     rex-effort reject BLOCK "what is missing" # recorded, and texts.rejected is typed into the block
@@ -138,6 +140,10 @@ block identity for `ask` or `done`. The owner resolves successor blocks using th
 - If the connection drops during a send, inspect the recipient before repeating it. The client sends no automatic retry.
 - `doctor` uses the installed private executable even with the engine stopped. Use `-e NAME` or an explicit
   config path. Plain text exits 1 when diagnosis finds problems. `doctor --json` prints the problems array in a JSON object.
+- A damaged `state.json` (one that does not parse) is that effort's problem only: its portfolio row, its Board and
+  `doctor` from any effort name the file and `doctor --repair`. Chats, transcript lookups and other efforts keep working,
+  and Sweep keeps every checkout it cannot clear while the file is unreadable. `doctor --repair --json` adds `repaired`
+  (what it did, or null when the file was readable).
 
 ### Notes and project configuration
 
