@@ -390,7 +390,7 @@ function followLeadLabel(candidate: Bag, session: Bag, live: Bag[], configs: Bag
 }
 
 /** Rex may publish program status after session.create returns. Its IDs are available immediately. */
-async function currentLead(candidate: Bag, live: Bag[], configs: Bag[], requestedAgent?: string) {
+async function currentLead(candidate: Bag, live: Bag[], configs: Bag[], wantedAgent: string) {
   const state = loadState(candidate);
   if (state.closed) return null;
   const saved = state.project_lead;
@@ -416,7 +416,9 @@ async function currentLead(candidate: Bag, live: Bag[], configs: Bag[], requeste
   if (saved) followLeadLabel(candidate, session, live, configs);
   if (saved?.starting) await checkNewLead(candidate);
   if (await leadExited(block)) {
-    if (saved?.failed_start && (!requestedAgent || requestedAgent === candidate.agent_cmd)) throw failedLead(candidate.session, candidate.agent_cmd);
+    // A lead that never started is replaced once the project's harness differs from the one that failed (a choice in
+    // the app, or changed settings). With the same harness the failure stands until its block is restarted in Rex.
+    if (saved?.failed_start && wantedAgent === candidate.agent_cmd) throw failedLead(candidate.session, candidate.agent_cmd);
     return null;
   }
   const id = block.id;
@@ -464,8 +466,22 @@ function ownedLeads(configs: Bag[], key: string) {
   return configs.filter(c => ownsProjectLead(c, key) && projectIdentity(c)?.key === key);
 }
 
-function effectiveAgent(cfg: Bag, conf: Bag) {
-  return cfg.agent_cmd || conf.profiles[conf.default]?.agent || "claude";
+function defaultAgent(conf: Bag) {
+  return conf.profiles[conf.default]?.agent || "claude";
+}
+
+/** The harness a project's next Team Lead starts with. It belongs to the project: the harness its current lead
+ * generation started with, else the project's default profile (global and project settings), else claude. Never the
+ * harness of whichever effort asked to open the project (EFT-298), and never one that failed to start. */
+function projectLeadAgent(latest: Bag[], conf: Bag) {
+  const started = latest.find(c => c.agent_cmd && !loadState(c).project_lead?.failed_start);
+  return started?.agent_cmd || defaultAgent(conf);
+}
+
+function latestLeads(configs: Bag[], key: string) {
+  const leads = ownedLeads(configs, key);
+  const generation = Math.max(0, ...leads.map(c => c.project_lead_generation ?? 0));
+  return { generation, latest: leads.filter(c => (c.project_lead_generation ?? 0) === generation) };
 }
 
 /** Identity and saved history can be read while Rex, the provider and optional services are offline. */
@@ -481,7 +497,9 @@ export function inspectProject(cfg: Bag, host: unknown, checkout?: string): Proj
 export function inspectProjectProvider(cfg: Bag, host: unknown, checkout?: string) {
   const project = inspectProject(cfg, host, checkout);
   const lead = project.known && loadConfig(project.known.effort);
-  return { agent: lead?.agent_cmd || effectiveAgent(cfg, loadBurst({ project })), existing: !!lead };
+  if (lead?.agent_cmd) return { agent: lead.agent_cmd, existing: true };
+  const { latest } = latestLeads(configFiles().map(file => loadConfig(file)), project.key);
+  return { agent: projectLeadAgent(latest, loadBurst({ project })), existing: !!lead };
 }
 
 export async function projectSetupGit(cfg: Bag, host: unknown, checkout?: string, expectedProject?: string) {
@@ -513,11 +531,12 @@ export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string
     const live = sessions();
     await reconcileCreation(journal, project.key, live);
     const configs = configFiles().map(file => loadConfig(file));
-    const leads = ownedLeads(configs, project.key);
-    const generation = Math.max(0, ...leads.map(c => c.project_lead_generation ?? 0));
-    const latest = leads.filter(c => (c.project_lead_generation ?? 0) === generation);
+    const { generation, latest } = latestLeads(configs, project.key);
+    const conf = loadBurst({ project });
+    // Resolved before any lead is checked, so a lead that failed to start is judged against what would start now.
+    const agent = requestedAgent || projectLeadAgent(latest, conf);
     for (const candidate of latest) {
-      const current = await currentLead(candidate, live, configs, requestedAgent);
+      const current = await currentLead(candidate, live, configs, agent);
       if (current) return expectedKey ? { ...current, terminalOnly: kind(loadBurst(candidate), { agent: candidate.agent_cmd }) === "opencode", disposition: "reused" as const } : current;
     }
     // Rex quitting or restarting drops the lead's session. A lead with a recorded conversation reopens in its own
@@ -528,10 +547,9 @@ export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string
     const conversation = block && loadState(lost).transcripts[block];
     if (lost && conversation?.session_id && (!requestedAgent || requestedAgent === lost.agent_cmd)) {
       // The same checks as a live lead's before its harness resumes: installed, signed in.
-      const conf = loadBurst({ project }),
-        agent = lost.agent_cmd || (conversation.kind === "codex" ? "codex" : effectiveAgent(lost, conf));
-      checkLeadHarness(conf, agent, project.root);
-      if (conversation.kind === "codex") await checkExistingCodex(harness(conf, { agent }), project.root, agent);
+      const resumed = lost.agent_cmd || (conversation.kind === "codex" ? "codex" : defaultAgent(conf));
+      checkLeadHarness(conf, resumed, project.root);
+      if (conversation.kind === "codex") await checkExistingCodex(harness(conf, { agent: resumed }), project.root, resumed);
       const attempt = provisioning && {
         requestId: provisioning.requestId,
         onDispatch() {
@@ -544,7 +562,7 @@ export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string
       await checkNewLead(loadConfig(lost._path));
       if (provisioning) rmSync(journal, { force: true });
       const reopened = { name: lost.name, session: lost.session, path: lost._path, host: "local", orchestrator: r.block };
-      return expectedKey ? { ...reopened, terminalOnly: kind(conf, { agent }) === "opencode", disposition: "reused" as const } : reopened;
+      return expectedKey ? { ...reopened, terminalOnly: kind(conf, { agent: resumed }) === "opencode", disposition: "reused" as const } : reopened;
     }
     const label = project.name.replace(/[^A-Za-z0-9_.-]+/g, "-").replace(/^[^A-Za-z0-9]+/, "").slice(0, 40) || "Project";
     const base = label + " lead-" + createHash("sha256").update(project.key).digest("hex").slice(0, 8);
@@ -555,8 +573,6 @@ export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string
       if (!occupied.has(name) && !occupied.has(slug) && !existsSync(join(stateDir, slug))) break;
       name = base + "-" + n;
     }
-    const conf = loadBurst({ project });
-    const agent = requestedAgent || latest[0]?.agent_cmd || effectiveAgent(cfg, conf);
     checkLeadHarness(conf, agent, project.root);
     const made = await newEffort(name, { repo: project.root, project, projectLead: true, generation: generation + 1,
       agent, selectedAgent: requestedAgent, quiet: true, journal, provisioning });
