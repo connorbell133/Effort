@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -257,7 +257,7 @@ test("installed recorder commands never replay a mutation whose reply was lost",
 
 
 test("installed scoped delivery keeps secrets and local files off the daemon socket", async t => {
-  const dir = mkdtempSync("/tmp/effort-cli-scoped-");
+  const dir = realpathSync(mkdtempSync("/tmp/effort-cli-scoped-"));
   const path = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
   const artifact = join(dir, "installed");
   execFileSync(process.execPath, [path("../scripts/build.mjs"), "--commands", path("../../../engine/node/src/engine/commands.json"),
