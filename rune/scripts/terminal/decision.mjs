@@ -10,6 +10,7 @@ import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { inspectorAction } from "./inspector.mjs";
 
 const [client, evidence] = process.argv.slice(2);
 assert.ok(["rune", "electron", "remote"].includes(client) && evidence, "Pass rune|electron|remote and an evidence directory");
@@ -141,16 +142,21 @@ async function runeClient() {
     writeFileSync(join(out, `rune-timeout-${purpose.replace(/\W+/g, "-")}.json`), JSON.stringify(state, null, 2));
     throw Error(`Rune did not show ${purpose}`);
   };
-  const action = async (purpose, verb, worker) => {
-    for (let attempt = 0; attempt < 6; attempt++) {
+  const action = (purpose, verb, worker) => inspectorAction({
+    verb,
+    read: async () => {
       const state = await rpc("tree");
       const control = node(state, purpose, worker);
       assert.ok(control?.description && control.actions.includes(verb), `${purpose} ${verb}`);
-      try { return await rpc("action", { revision: state.revision, key: control.key, action: verb, awaitFrame: false }); }
-      catch (error) { if (!error.message.includes("stale tree revision")) throw error; await key("F13"); }
-    }
-    throw Error(`${purpose} stayed stale`);
-  };
+      return { revision: state.revision, control, rect: state.tree.elements.find(e => e.key === control.key)?.rect };
+    },
+    act: (revision, key) => rpc("action", { revision, key, action: verb, awaitFrame: false }),
+    nudge: () => key("F13"),
+    click: (control, x, y) => {
+      log("inspector-click", { control });
+      return rpc("input", { event: { type: "click", x, y }, awaitFrame: false });
+    },
+  });
   const focusedKey = state => all(state).find(n => n.states?.includes("focused"))?.key ?? null;
   return {
     pid: app.pid,
