@@ -1,4 +1,4 @@
-// EFT-311: long effort, burst and checkout names stay inside the cleanup dialogs (Sweep, Retire, Doctor, Archive
+// EFT-311, EFT-348: long effort, burst and checkout names stay inside the cleanup dialogs (Sweep, Retire, Doctor, Archive
 // effort), and the reason a checkout was kept stays readable. Run against the built renderer with CHROMIUM_PATH
 // pointing to an installed Chromium; RENDERER_DIR points at another build (main's, to see it fail);
 // UPKEEP_DIALOG_EVIDENCE_DIR saves screenshots.
@@ -96,6 +96,13 @@ try {
         return [...overflowing, ...scroll, ...cut];
       });
       if (found.length) failures.push(`${where}:\n  ${found.slice(0, 6).join("\n  ")}`);
+      // EFT-348: Archive lists what it will do in the app's words, never the engine's CLI dry-run lines.
+      if (title === "Archive effort") {
+        const text = await dialog.innerText();
+        if (/\bwould (close|write|kill|keep)\b/.test(text)) failures.push(`${where}: shows the CLI's dry-run lines`);
+        if (!text.includes(`Close ${long} (agent)`) || !text.includes(`Kill the Rex session ${long}`))
+          failures.push(`${where}: does not say what Archive will do`);
+      }
       await page.keyboard.press("Escape");
       await dialog.waitFor({ state: "hidden" });
     }

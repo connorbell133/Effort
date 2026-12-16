@@ -85,6 +85,7 @@ test("upkeepPlan: sweep lines become sections, folders by name, repeats once, th
     "would forget 2 finished bursts: sample-menu, sample-review",
     "rex-effort sweep --yes does it",
     "something new",
+    "would tidy something new",
   ]);
   assert.deepEqual(plan.map((s) => [s.key, s.items.map((i) => i.name)]), [
     ["retire", ["sample-chat"]],
@@ -92,7 +93,8 @@ test("upkeepPlan: sweep lines become sections, folders by name, repeats once, th
     ["forget", ["sample-menu", "sample-review"]],
     ["update", ["rex-effort"]],
     ["kept", ["demo-example-b", "rex-effort-mac-app"]],
-    ["other", ["something new"]],
+    // A line the plan does not know reads in the app's words, never as the CLI's `would …`.
+    ["other", ["Something new", "Tidy something new"]],
   ]);
   assert.deepEqual(plan[1]!.items[0], { name: "demo-example-a", detail: "feat/example-a · #2 merged", title: "/wt/demo-example-a", id: "/wt/demo-example-a" });
 });
