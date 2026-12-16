@@ -59,7 +59,7 @@ The installed CLI uses the local owner to preview and start bursts with the call
 
 Use `rex-effort -e LABEL init` to register an existing Rex session with the local engine. The [installed CLI guide](docs/reference/cli.md#installed-cli-setup) covers session selection, startup and offline administration.
 
-With a running local engine, the installed CLI can read settings, profiles, prompts and [project details](docs/reference/cli.md#project-inspection) even when Rex is offline. Use `rex-effort -e NAME checkouts` for a live checkout inventory.
+With a running local engine, the installed CLI can read settings, profiles, prompts and [project details](docs/reference/cli.md#project-inspection) even when Rex is offline. Use `rex-effort -e NAME checkouts` for a live checkout inventory. After Archive, with no Rex session, it lists the worktrees the effort's bursts made from its records, and `rex-effort -e NAME abandon BURST` removes one ([Checkouts](docs/reference/checkouts.md)).
 
 The CLI artifact build consumes a command inventory JSON and an already built client SDK. The engine and desktop application sources are unnecessary for CLI help and for the workflows routed through the installed SDK.
 
