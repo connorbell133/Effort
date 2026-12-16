@@ -252,6 +252,9 @@ export function planCheckout(o: {
     }
   }
   const others = useDir ? there(checkout) : [];
+  // A new worktree, or a new branch in a pinned checkout, must not exist yet: names that differ only in case, spaces
+  // or punctuation ("a." and "-a") share a slug, and so a branch and worktree.
+  const taken = !useDir || pinned ? newCheckoutTaken(c, { name, checkout, branch, main: repoOf(src)[0] || src, pinned, spawned }) : null;
   const layout: Layout = {
     policy: policy.mode,
     checkout,
@@ -275,8 +278,32 @@ export function planCheckout(o: {
     newCheckout: !useDir,
     inUse,
   });
-  if (why) layout.refused = refusal(c, policy, why, layout, name, inUse);
+  if (taken) layout.refused = taken;
+  else if (why) layout.refused = refusal(c, policy, why, layout, name, inUse);
   return { ...layout, useDir, src };
+}
+
+/**
+ * Why a burst can't make its new worktree `checkout` (unless `pinned`) or its new branch `branch` in `main`: either is
+ * already there, the burst that made it named when a state record has it. texts.checkout_taken; null when both are free.
+ * `burst --check`, the burst dialog and the launch itself all ask this, so a name the check passes never fails to start.
+ */
+export function newCheckoutTaken(
+  c: Bag,
+  o: { name: string; checkout: string; branch: string | null; main: string; pinned?: boolean; spawned?: Bag },
+): string | null {
+  const records = Object.values(o.spawned || {}) as Bag[];
+  const sameDir = (d: unknown) => typeof d === "string" && (d === o.checkout || real(d) === real(o.checkout));
+  let what = "", owner: Bag | undefined;
+  if (!o.pinned && existsSync(o.checkout)) {
+    what = "the worktree " + o.checkout;
+    owner = records.find((r) => sameDir(r.dir));
+  } else if (o.branch && git(o.main, "show-ref", "-q", "--verify", "refs/heads/" + o.branch).status === 0) {
+    what = "the branch " + o.branch + " in " + o.main;
+    owner = records.find((r) => r.branch === o.branch && (!r.dir || !isDir(r.dir) || repoOf(r.dir)[0] === o.main));
+  } else return null;
+  const t = c.texts;
+  return fill(t.checkout_taken, { name: o.name, what, owner: owner?.name ? fill(t.checkout_taken_by, { burst: owner.name }) : "" });
 }
 
 /** The layout in plain words, from texts.checkout_layout. */
@@ -357,7 +384,7 @@ export async function makeEffortCheckout(
   }
   const rev = git("rev-parse", "-q", "--verify", "--end-of-options", base + "^{commit}");
   if (rev.status !== 0) throw Error("--base " + base + ": no such commit in " + main);
-  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const slug = burstSlug(name);
   const path = join(worktrees, basename(main) + "-" + slug);
   if (existsSync(path)) throw Error(path + " exists: name the effort differently, or start it in place with --in-place");
   if (git("show-ref", "-q", "--verify", "refs/heads/" + slug).status === 0)
