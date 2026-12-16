@@ -1,4 +1,4 @@
-import { NEW_EFFORT_NAME, NEW_EFFORT_RULE, type EffortHome, type EffortSummary } from "../../shared/effort.ts";
+import { effortKey, NEW_EFFORT_NAME, NEW_EFFORT_RULE, type EffortHome, type EffortSummary } from "../../shared/effort.ts";
 
 /**
  * The project New effort was opened for, from the sidebar's project key: JSON `[host, projectKey]`, where a projectKey
@@ -63,12 +63,13 @@ export function newEffortProblem(name: string, efforts: EffortSummary[], startin
   if (!name) return null; // nothing typed yet
   if (name !== name.trim() || !NEW_EFFORT_NAME.test(name)) return NEW_EFFORT_RULE;
   if (name === starting) return null;
-  const config = name.replace(/[^A-Za-z0-9_.-]+/g, "-");
-  const owner = efforts.find((e) => e.session === name || e.name === config || e.name === name);
+  // The engine's rule (effortKey): names that differ only in case, spaces or punctuation are one effort (EFT-343).
+  const key = effortKey(name);
+  const owner = efforts.find((e) => effortKey(e.session) === key || effortKey(e.name) === key);
   // An archived effort keeps its name and there is no unarchive: say whose it is and what frees it.
   if (owner?.archived)
     return `${name} belongs to the archived effort ${owner.session}. Choose another name, or remove ~/.rex-effort/efforts/${owner.name}.json and its state folder to free it (this deletes its archived chats).`;
-  if (owner) return `${name} is taken.`;
+  if (owner) return owner.session === name ? `${name} is taken.` : `${name} is taken: it differs from ${owner.session} only in case, spaces or punctuation.`;
   return null;
 }
 

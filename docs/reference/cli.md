@@ -82,7 +82,9 @@ JSON for the Mac app (`apps/desktop/`; the shapes are `engine/node/src/shared/ef
     rex-effort -e NAME handoff --json          # Handoff: written fresh while live; once its session is gone, the last one (final)
     rex-effort -e NAME note [TEXT] --json      # Note[], newest first, after adding TEXT
     rex-effort new NAME --repo DIR [--agent H --model M --effort-level L] --json   # NewEffort {name, session, path}; refuses a name that is not a plain
-                               # label (a letter or digit, then letters, digits, spaces, _ . -; 64 at most), an existing effort or session, or a missing directory
+                               # label (a letter or digit, then letters, digits, spaces, _ . -; 64 at most), an existing effort or session, or a missing directory.
+                               # Names that differ only in case, spaces or punctuation (qa-s3-a, QA-S3-A, "qa-s3 a") are one effort:
+                               # they share a config file on a Mac disk, a state folder and a branch, so the second is refused before Rex is asked
 
 ### Installed CLI setup
 

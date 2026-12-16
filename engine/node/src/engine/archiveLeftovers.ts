@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { dirname } from "node:path";
+import { basename, dirname } from "node:path";
 import { loadConfig, loadState, type Bag } from "./core.ts";
 
 /** One thing archive leaves on disk: Sweep, or the person, removes it later. */
@@ -65,13 +65,16 @@ export function doneLine(line: string): string {
  * and what freeing it removes, since there is no unarchive.
  */
 export function effortNameTaken(name: string, owner: string): string {
-  let cfg: Bag, closed = false;
+  let cfg: Bag | null = null, closed = false;
   try {
     cfg = loadConfig(owner);
     closed = !!loadState(cfg).closed;
   } catch {
-    return "an effort named " + name + " exists";
+    /* unreadable: still taken */
   }
-  if (!closed) return "an effort named " + name + " exists";
-  return `${name} belongs to an archived effort. Choose another name, or free it by removing its config ${owner} and its state folder ${dirname(cfg.state)} (this deletes its archived chats).`;
+  const existing = String(cfg?.session || basename(owner, ".json"));
+  // EFT-343: "QA-S3-A" beside "qa-s3-a" is the same effort (one config file on a Mac disk), so name the one that exists.
+  const same = existing === name ? "" : ` (${name} differs from it only in case, spaces or punctuation, so it would share its config, state and branch)`;
+  if (!cfg || !closed) return "an effort named " + existing + " exists" + same;
+  return `${existing} belongs to an archived effort${same}. Choose another name, or free it by removing its config ${owner} and its state folder ${dirname(cfg.state)} (this deletes its archived chats).`;
 }

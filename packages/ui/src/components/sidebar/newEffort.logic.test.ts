@@ -55,6 +55,14 @@ test("a new effort's name: plain, and not an effort or session already", () => {
   for (const taken of ["Mac app", "Mac-app", "Scratch"]) assert.match(newEffortProblem(taken, efforts)!, /taken/);
 });
 
+test("a name that differs from an effort's only in case, spaces or punctuation is taken, as the engine says (EFT-343)", () => {
+  const efforts = [{ name: "qa-s3-a", session: "qa-s3-a" }] as EffortSummary[];
+  for (const name of ["QA-S3-A", "qa-s3 a", "Qa_S3.A"])
+    assert.equal(newEffortProblem(name, efforts), `${name} is taken: it differs from qa-s3-a only in case, spaces or punctuation.`, name);
+  assert.equal(newEffortProblem("qa-s3-a", efforts), "qa-s3-a is taken.");
+  assert.equal(newEffortProblem("qa-s3-b", efforts), null);
+});
+
 test("the effort this form is starting is not taken; another effort with that name still is (EFT-274)", () => {
   // The engine announces the new effort before the start returns, so the portfolio already lists it.
   const efforts = [{ name: "qa-live-check", session: "qa-live-check" }, { name: "Scratch", session: "Scratch" }] as EffortSummary[];
