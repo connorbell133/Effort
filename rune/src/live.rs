@@ -24,6 +24,7 @@ impl Shell {
             .map(|(host, _)| (host.clone(), HostState::Unavailable))
             .collect();
         self.nav = Navigator::new(inventory, vec![]);
+        self.presentation.clear();
         self.live = Some(Live {
             client: Client::connect(hosts, move || wake()),
             transcripts: HashMap::new(),

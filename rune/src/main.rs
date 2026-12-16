@@ -11,6 +11,8 @@ use std::collections::HashMap;
 
 use rune::{AppSpec, Pixels, TextEdit, Tx};
 
+use fixture::Presentation;
+
 use model::{Navigator, Target};
 
 /// The window's state: the navigator plus what the view keeps per host-qualified worker.
@@ -21,16 +23,38 @@ pub struct Shell {
     scroll: HashMap<Target, f32>,
     /// The effort row whose actions menu is open.
     menu: Option<Target>,
-    /// The sidebar's `surface-grain` texture, decoded once.
+    /// The sidebar's `surface-grain` texture, decoded once, at 1x and as captured at 2x.
     grain: Pixels,
+    grain_2x: Pixels,
+    /// The trace's demonstration metadata (harness, checkout, model), keyed by the exact
+    /// fixture workers it describes; empty for any other data source.
+    presentation: HashMap<Target, Presentation>,
+    /// The workspace panel: its open tab, whether the docked panel was closed, whether the
+    /// narrow sheet is open, and whether the open burst's Config disclosure is expanded.
+    panel: Panel,
+    dock_closed: bool,
+    sheet_open: bool,
+    burst_config: bool,
     /// Set when the window reads from installed engines instead of the fixture.
     live: Option<live::Live>,
 }
 
+/// `RightPanelTabs`'s surfaces.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Panel {
+    #[default]
+    Session,
+    Inbox,
+    Work,
+    Blocks,
+    Bursts,
+}
+
 impl Shell {
     fn from_fixture() -> Self {
+        let trace = fixture::trace();
         Self {
-            nav: fixture::navigator(&fixture::trace()),
+            nav: fixture::navigator(&trace),
             drafts: HashMap::new(),
             scroll: HashMap::new(),
             menu: None,
@@ -40,6 +64,16 @@ impl Shell {
                 theme::GRAIN_TILE,
                 theme::GRAIN_RGBA.to_vec(),
             ),
+            grain_2x: Pixels::from_rgba(
+                theme::GRAIN_TILE * 2,
+                theme::GRAIN_TILE * 2,
+                theme::GRAIN_2X_RGBA.to_vec(),
+            ),
+            presentation: fixture::presentation(&trace),
+            panel: Panel::default(),
+            dock_closed: false,
+            sheet_open: false,
+            burst_config: false,
         }
     }
 
@@ -102,7 +136,10 @@ fn shell() -> AppSpec<Shell> {
 
 fn main() {
     // Rune handles windowed launch and headless CLI flags from the same app specification.
-    rune::run(shell());
+    // Chromium's page text, which Effort's renderer is, measures closest to unsmoothed glyphs.
+    rune::App::new(shell())
+        .font_smoothing(rune::FontSmoothing::Off)
+        .run();
 }
 
 #[cfg(test)]

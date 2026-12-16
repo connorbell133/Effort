@@ -257,11 +257,14 @@ fn replays_the_navigation_fixture_through_the_window() {
         }
         assert_eq!(expect["outboundCommands"], 0);
         for n in nodes.iter().filter(|n| n["role"] == "button") {
-            // Only an effort row's menu trigger acts, and it only opens the menu.
-            if n["key"]
-                .as_str()
-                .is_some_and(|k| k.starts_with("row-menu:"))
-            {
+            // Only local presentation acts: an effort row's menu trigger, the workspace panel's
+            // toggle and its Config disclosure and burst rows (which open a worker).
+            if n["key"].as_str().is_some_and(|k| {
+                ["row-menu:", "burst-config:", "burst:"]
+                    .iter()
+                    .any(|p| k.starts_with(p))
+                    || k == "right-panel-toggle"
+            }) {
                 continue;
             }
             assert!(
@@ -759,6 +762,7 @@ fn a_late_read_never_reaches_the_window_and_a_restarted_engine_is_read_again() {
         );
     });
 
+    assert!(read(&mut rt, |s| s.presentation.is_empty()));
     let a = Target::worker("local", "Atlas", "block:a");
     let b = Target::worker("local", "Atlas", "block:b");
     pump(&mut rt, "the board", |n| {
@@ -795,6 +799,20 @@ fn a_late_read_never_reaches_the_window_and_a_restarted_engine_is_read_again() {
         labelled(n, "conversation-status", "idle")
             && transcript_lines(n, &a).is_some_and(|l| l.iter().any(|x| x == "after restart"))
     });
+
+    // The panel does not describe what this build never read.
+    let drawn = |rt: &Runtime<Shell>, key: &str| {
+        rt.elements().iter().any(|e| e.key.as_deref() == Some(key))
+    };
+    rt.click("right-panel-toggle");
+    rt.settle_all();
+    rt.frame(0.0);
+    assert!(drawn(&rt, "panel-unread"));
+    assert!(!drawn(&rt, "session-note"));
+    rt.click("inspector-tab:bursts");
+    rt.frame(0.0);
+    assert!(drawn(&rt, &a.key("burst")));
+    assert!(!drawn(&rt, &a.key("burst-details")));
 
     let ops = std::fs::read_to_string(&log).unwrap();
     for op in ops.lines() {
@@ -840,4 +858,242 @@ fn shows_one_live_worker_in_the_window() {
             "lines": transcript_lines(&nodes, &target),
         })
     );
+}
+
+fn element(rt: &Runtime<Shell>, key: &str) -> rune::ElementInfo {
+    let mut found = rt
+        .elements()
+        .into_iter()
+        .filter(|e| e.key.as_deref() == Some(key));
+    let e = found.next().unwrap_or_else(|| panic!("{key} is drawn"));
+    assert!(found.next().is_none(), "{key} is not unique");
+    e
+}
+
+fn near(got: [f32; 4], want: [f32; 4], within: f32) -> bool {
+    got.iter().zip(want).all(|(a, b)| (a - b).abs() <= within)
+}
+
+#[test]
+fn fixture_metadata_is_scoped_to_the_fixtures_own_workers() {
+    let shown = fixture::presentation(&fixture::trace());
+    let inserted = array(&fixture::trace()["steps"])
+        .map(|step| &step["action"])
+        .find(|a| a["type"] == "insert-worker")
+        .map(|a| Target::worker(str(&a["host"]), str(&a["session"]), str(&a["worker"]["id"])))
+        .expect("the trace inserts a worker");
+    for target in [
+        Target::worker("local", "atlas", "a"),
+        Target::worker("local", "atlas", "b"),
+        Target::worker("studio", "atlas", "b"),
+        inserted,
+    ] {
+        assert!(shown.contains_key(&target), "{target:?}");
+    }
+    assert_eq!(shown.len(), 4, "nothing beyond the trace's workers");
+    assert!(!shown.contains_key(&Target::worker("local", "atlas", "live")));
+}
+
+/// The renderer's adapter metadata, measured in Chromium at 960 and 1280 (the evidence folder's
+/// `eft-370-react-metadata-{narrow,wide}-initial.json`), and gone for a target it does not name.
+#[test]
+fn draws_the_renderers_harness_checkout_and_model() {
+    let studio = Target::worker("studio", "atlas", "b");
+    for (size, checkout_x, model) in [
+        ((960.0, 600.0), 754.5625, [675.6875, 541.0, 151.3125, 28.0]),
+        ((1280.0, 800.0), 750.5625, [615.6875, 741.0, 151.3125, 28.0]),
+    ] {
+        let mut rt = observed(size);
+        open_by_keyboard(&mut rt, &studio);
+        for (key, want, within) in [
+            ("harness", [414.234, 17.984, 96.328, 16.0], 0.1),
+            ("checkout", [checkout_x, 18.0, 89.4375, 16.0], 0.1),
+            ("model", model, 0.1),
+        ] {
+            let got = rect(&rt, &studio.key(key));
+            assert!(near(got, want, within), "{key} at {size:?}: {got:?}");
+        }
+        let nodes = tree(&rt);
+        let model = node(&nodes, &studio.key("model")).unwrap();
+        assert_eq!(model["name"], "Model: Claude Code · Default · Medium");
+        assert!(has_state(&model, "disabled"));
+        assert_eq!(
+            node(&nodes, &studio.key("checkout")).unwrap()["name"],
+            "Checkout demo · writer"
+        );
+        assert_eq!(
+            node(&nodes, &studio.key("harness")).unwrap()["name"],
+            "Claude Code"
+        );
+    }
+
+    let mut rt = observed((960.0, 600.0));
+    rt.update(|s, _| s.presentation.clear());
+    open_by_keyboard(&mut rt, &studio);
+    let nodes = tree(&rt);
+    for key in ["harness", "checkout", "model"] {
+        assert!(node(&nodes, &studio.key(key)).is_none(), "{key}");
+    }
+}
+
+/// Base UI's menu: opened by pointer nothing is highlighted, opened from the keyboard the first
+/// item is (focus-visible, which paints its `bg-accent`). Either way the trigger stays pressed
+/// and the popup blurs what is behind it as `dropdown-glass` does.
+#[test]
+fn the_effort_menu_opens_as_the_renderers_does() {
+    let atlas = Target::session("local", "atlas");
+    let mut rt = window();
+    rt.click(&atlas.key("row-menu"));
+    rt.settle_all();
+    rt.frame(0.0);
+    assert_eq!(
+        element(&rt, &atlas.key("row-menu-popup")).backdrop_blur,
+        12.0
+    );
+    let sweep = element(&rt, &atlas.key("sweep"));
+    assert!(sweep.focused && !sweep.focus_visible, "no highlight");
+    let trigger = element(&rt, &atlas.key("row-menu"));
+    assert_eq!(
+        trigger.fill,
+        theme::Palette::new(false).accent,
+        "the open trigger is pressed"
+    );
+
+    press(&mut rt, Key::Escape);
+    rt.settle_all();
+    rt.frame(0.0);
+    act(&mut rt, &atlas.key("session"), Action::Focus);
+    press(&mut rt, Key::ContextMenu);
+    rt.settle_all();
+    rt.frame(0.0);
+    let sweep = element(&rt, &atlas.key("sweep"));
+    assert!(
+        sweep.focused && sweep.focus_visible,
+        "the first item, highlighted"
+    );
+}
+
+/// `RightPanelSheet` at 960: closed until the toggle opens it over a blurred backdrop, with the
+/// toggle inside its modal; every tab shows its surface; Escape and the toggle close it.
+#[test]
+fn the_narrow_window_opens_the_panel_as_a_sheet() {
+    let studio = Target::worker("studio", "atlas", "b");
+    let mut rt = observed((960.0, 600.0));
+    open_by_keyboard(&mut rt, &studio);
+    assert!(tree(&rt).iter().all(|n| n["role"] != "dialog"), "closed");
+
+    rt.click("right-panel-toggle");
+    rt.settle_all();
+    rt.frame(0.0);
+    assert!(near(
+        rect(&rt, &studio.key("inspector")),
+        [556.8, 0.0, 403.2, 600.0],
+        0.01
+    ));
+    assert_eq!(rect(&rt, "right-panel-toggle"), [919.0, 12.0, 28.0, 28.0]);
+    assert_eq!(element(&rt, "sheet-backdrop").backdrop_blur, 4.0);
+    let nodes = tree(&rt);
+    let toggle = node(&nodes, "right-panel-toggle").expect("one toggle, in the sheet");
+    assert!(has_state(&toggle, "checked"), "{toggle}");
+    assert!(has_state(
+        &node(&nodes, "inspector-tab:session").unwrap(),
+        "focused"
+    ));
+    for (tab, surface, line) in [
+        ("inbox", "inspector-inbox", "inbox-empty"),
+        ("work", "inspector-work", "work-empty"),
+        ("blocks", "inspector-blocks", "blocks-empty"),
+        ("bursts", "inspector-bursts", "all-bursts:studio:atlas:b"),
+        ("session", "inspector-session", "session-note"),
+    ] {
+        rt.click(&format!("inspector-tab:{tab}"));
+        rt.frame(0.0);
+        let nodes = tree(&rt);
+        assert_eq!(node(&nodes, surface).unwrap()["role"], "tab-panel");
+        assert!(
+            rt.elements().iter().any(|e| e.key.as_deref() == Some(line)),
+            "{tab}"
+        );
+    }
+    // `ThreadDetailsSection`s under the Bursts tab, the open burst marked current.
+    rt.click("inspector-tab:bursts");
+    rt.frame(0.0);
+    assert_eq!(
+        node(&tree(&rt), &studio.key("burst")).unwrap()["current"],
+        "page"
+    );
+
+    press(&mut rt, Key::Escape);
+    rt.settle_all();
+    rt.frame(0.0);
+    assert!(read(&mut rt, |s| !s.sheet_open));
+    assert!(element(&rt, "right-panel-toggle").focused, "focus returns");
+
+    rt.click("right-panel-toggle");
+    rt.settle_all();
+    rt.frame(0.0);
+    rt.click("right-panel-toggle");
+    rt.settle_all();
+    rt.frame(0.0);
+    assert!(read(&mut rt, |s| !s.sheet_open), "the toggle closes it");
+}
+
+/// Docked at 1280: open beside the conversation until toggled closed, tabs switch in place.
+#[test]
+fn the_wide_window_docks_the_panel_and_switches_tabs() {
+    let studio = Target::worker("studio", "atlas", "b");
+    let mut rt = observed((1280.0, 800.0));
+    open_by_keyboard(&mut rt, &studio);
+    assert_eq!(
+        rect(&rt, &studio.key("inspector")),
+        [900.0, 0.0, 380.0, 800.0]
+    );
+    rt.click("inspector-tab:bursts");
+    rt.settle_all();
+    rt.frame(0.0);
+    let tab = rect(&rt, "inspector-tab:bursts");
+    assert!(near(tab, [1045.0, 14.0, 80.516, 24.0], 0.01), "{tab:?}");
+    rt.click("right-panel-toggle");
+    rt.settle_all();
+    rt.frame(0.0);
+    assert!(read(&mut rt, |s| s.dock_closed));
+    assert!(
+        rt.elements()
+            .iter()
+            .all(|e| e.key.as_deref() != Some(&studio.key("inspector")))
+    );
+}
+
+/// The sidebar row's `animate-[spin_3s_linear_infinite]` has no reduced-motion override, so it
+/// keeps turning; the working line's `animate-spin` stops under `motion-reduce`.
+#[test]
+fn working_indicators_turn_as_the_renderers_do() {
+    let studio = Target::worker("studio", "atlas", "b");
+    for reduced in [false, true] {
+        let mut rt = observed((960.0, 600.0));
+        rt.set_system_reduced_motion(reduced);
+        open_by_keyboard(&mut rt, &studio);
+        rt.frame(0.25);
+        let phases: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.loop_phase.map(|p| (e.rect, p)))
+            .collect();
+        assert!(!phases.is_empty());
+        for (rect, phase) in phases {
+            let row_spinner = rect[0] < theme::SIDEBAR_W;
+            if row_spinner || !reduced {
+                assert!(phase > 0.0, "turning at {rect:?} (reduced: {reduced})");
+            } else {
+                assert_eq!(phase, 0.0, "held at {rect:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_claude_mark_draws_the_renderers_path() {
+    let d = include_str!("../assets/claude-mark.d");
+    assert!(theme::HARNESS_SOURCE.contains("viewBox=\"0 0 256 257\""));
+    assert!(theme::HARNESS_SOURCE.contains(&format!("<path d=\"{d}\"")));
 }

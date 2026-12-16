@@ -1,6 +1,8 @@
 //! Decodes the portable navigation trace (`tests/fixtures/rune/navigation/`) into the model.
 //! The fixture is compiled in and versioned, so a malformed one is a build defect and panics.
 
+use std::collections::HashMap;
+
 use serde_json::Value;
 
 use crate::model::{HostState, Navigator, Session, SessionKind, Target, Worker};
@@ -93,4 +95,51 @@ pub fn observe(nav: &mut Navigator, action: &Value) -> bool {
         _ => return false,
     }
     true
+}
+
+/// Demonstration metadata the renderer's fixture adapter gives a worker (harness, checkout and
+/// model), shown as Effort shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Presentation {
+    /// The harness kind, e.g. `claude`.
+    pub harness: String,
+    pub checkout_path: String,
+    pub checkout_branch: Option<String>,
+    pub checkout_role: Option<String>,
+    pub model: String,
+    pub effort: Option<String>,
+}
+
+/// The renderer's fixture adapter (the evidence's `capture-react-parity-source.mjs`) gives every
+/// block the desktop sample's first block (`packages/ui/src/shared/fixtures.ts`): Claude Code,
+/// the `/demo` checkout as its writer, and the `fixtures.models` Default model at medium effort.
+/// Here it is kept to exactly the workers the trace names (its sessions' and the ones its steps
+/// insert), so a live target never shows these demonstration values.
+pub fn presentation(trace: &Value) -> HashMap<Target, Presentation> {
+    let shown = Presentation {
+        harness: "claude".into(),
+        checkout_path: "/demo".into(),
+        checkout_branch: None,
+        checkout_role: Some("writer".into()),
+        model: "Default".into(),
+        effort: Some("medium".into()),
+    };
+    let listed = array(&trace["sessions"]).flat_map(|session| {
+        array(&session["workers"])
+            .map(move |w| Target::worker(str(&session["host"]), str(&session["id"]), str(&w["id"])))
+    });
+    let inserted = array(&trace["steps"])
+        .map(|step| &step["action"])
+        .filter(|action| action["type"] == "insert-worker")
+        .map(|action| {
+            Target::worker(
+                str(&action["host"]),
+                str(&action["session"]),
+                str(&action["worker"]["id"]),
+            )
+        });
+    listed
+        .chain(inserted)
+        .map(|target| (target, shown.clone()))
+        .collect()
 }

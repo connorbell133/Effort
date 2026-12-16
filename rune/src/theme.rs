@@ -62,6 +62,12 @@ pub struct Palette {
     /// `dropdown-glass`: `--popover` at 18 % + 80 % of the rest, unblurred, and its 1 px border.
     pub popover: Color,
     pub popover_border: Color,
+    /// `--input`: a select's border (and, at 32 %, its dark fill).
+    pub input: Color,
+    /// The workspace panel's current row (`bg-black/[0.035] dark:bg-white/[0.08]`).
+    pub panel_current: Color,
+    /// `border-border/65`, between panel sections.
+    pub panel_rule: Color,
 }
 
 impl Palette {
@@ -94,6 +100,9 @@ impl Palette {
                 // `--card` #212121
                 popover: c("#212121").alpha(0.836),
                 popover_border: fg.alpha(0.1),
+                input: Color::WHITE.alpha(0.11),
+                panel_current: Color::WHITE.alpha(0.08),
+                panel_rule: c("#303030").alpha(0.65),
             }
         } else {
             let (fg, border) = (c("#171717"), c("#e5e5e5"));
@@ -123,6 +132,10 @@ impl Palette {
                 // `--card` #fafafa
                 popover: c("#fafafa").alpha(0.836),
                 popover_border: fg.alpha(0.1),
+                // `--color-neutral-300`
+                input: c("#d4d4d4"),
+                panel_current: Color::BLACK.alpha(0.035),
+                panel_rule: border.alpha(0.65),
             }
         }
     }
@@ -133,6 +146,8 @@ impl Palette {
 /// shell needs no PNG decoder). Tiled at 256 pt, as `--surface-grain-size` sets it.
 pub const GRAIN_RGBA: &[u8] = include_bytes!("../assets/surface-grain-1x.rgba");
 pub const GRAIN_TILE: u32 = 256;
+/// The same texture as Chromium rasterises it at 2x, 512 pixels for the same 256 points.
+pub const GRAIN_2X_RGBA: &[u8] = include_bytes!("../assets/surface-grain-2x.rgba");
 
 macro_rules! lucide {
     ($name:ident, $id:literal, $stroke:literal, $body:literal) => {
@@ -294,6 +309,39 @@ lucide!(
     "2",
     r#"<path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/>"#
 );
+lucide!(
+    GIT_BRANCH,
+    "git-branch",
+    "2",
+    r#"<path d="M15 6a9 9 0 0 0-9 9V3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/>"#
+);
+lucide!(
+    CHEVRON_RIGHT,
+    "chevron-right",
+    "2",
+    r#"<path d="m9 18 6-6-6-6"/>"#
+);
+lucide!(
+    FOLDER_GIT_2,
+    "folder-git-2",
+    "2",
+    r#"<path d="M18 19a5 5 0 0 1-5-5v8"/><path d="M9 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v5"/><circle cx="13" cy="12" r="2"/><circle cx="20" cy="19" r="2"/>"#
+);
+/// `HarnessIcon`'s Claude Code mark, a 256 × 257 fill in `#d97757`; a test keeps it in step.
+pub static CLAUDE: Icon = Icon {
+    name: "harness-claude",
+    view: 257.0,
+    body: concat!(
+        r#"<path fill="currentColor" transform="translate(0.5 0)" d=""#,
+        include_str!("../assets/claude-mark.d"),
+        r#""/>"#
+    ),
+};
+pub fn claude_color() -> Color {
+    hex("#d97757").expect("claude colour")
+}
+#[cfg(test)]
+pub const HARNESS_SOURCE: &str = include_str!("../../packages/ui/src/components/HarnessIcon.tsx");
 // `sidebar/EffortIcon.tsx`: the ▱ effort silhouette.
 lucide!(EFFORT, "effort", "1.5", r#"<path d="M7 5h15l-5 14H2Z"/>"#);
 

@@ -11,7 +11,7 @@ cd rune
 cargo run --locked
 ```
 
-A window titled **Effort** opens with the sidebar and conversation, filled from the shared navigation fixture (`tests/fixtures/rune/navigation/worker-navigation.json`). Press Tab to reach the sidebar, Up and Down to move between sessions and workers on every host, and Return to open one. Drafts and transcript scroll positions stay with each worker on its own host. Sweep and Archive effort are in each effort row's actions menu, as in Effort. This fixture mode has no engine: Send, Sweep, Archive effort and Make this an effort are shown with their targets but are unavailable, so nothing is ever sent. Chrome Effort draws but this build does not connect (search, the setup guide, settings, the panel toggles, the inspector's other tabs) is drawn, disabled and described as not connected.
+A window titled **Effort** opens with the sidebar and conversation, filled from the shared navigation fixture (`tests/fixtures/rune/navigation/worker-navigation.json`). Press Tab to reach the sidebar, Up and Down to move between sessions and workers on every host, and Return to open one. Drafts and transcript scroll positions stay with each worker on its own host. Sweep and Archive effort are in each effort row's actions menu, as in Effort. This fixture mode has no engine: Send, Sweep, Archive effort and Make this an effort are shown with their targets but are unavailable, so nothing is ever sent. Chrome Effort draws but this build does not connect (search, the setup guide, settings, the inbox filters) is drawn, disabled and described as not connected. The workspace panel works locally: its toggle docks or hides it in a wide window and opens it as a sheet in a narrow one, and its Session, Inbox, Work, Blocks and Bursts tabs show what Effort shows for this fixture. The harness, checkout and model shown for each fixture worker are the renderer's sample adapter values, kept to the workers the fixture names; any other target shows none.
 
 Run Cargo commands from `rune/` so rustup reads the pinned toolchain. The first build downloads the Rust toolchain, Rune, and other locked dependencies. Cargo resolves Rune's workspace companion crates from the same Git revision as the direct dependency.
 
@@ -28,6 +28,7 @@ The window then starts empty and reads this Mac's owner through `rex-effort-engi
 Limits of this stage:
 
 - Only this Mac (`local`) is connected.
+- The workspace panel lists the effort's workers under Bursts. Its other tabs and burst details say they are not read yet, and the harness, checkout and model labels are not shown.
 - Board patches are ignored, so a worker's state updates when it is selected or the engine reconnects.
 - A conversation shows the latest 100 messages, and every role is drawn like a reply.
 - A request has no timeout: a silent owner leaves a view empty until it is selected again.
@@ -70,9 +71,14 @@ Run `cargo run --locked -- --tree /tmp/effort-rune-tree.json` to export the head
 | `composer:HOST:SESSION:WORKER` | `multiline-text-input` | The draft for that worker on that host |
 | `row-menu:HOST:SESSION` | `button` | An effort row's actions menu trigger (`Atlas: actions`); press it, right-click the row, or press Shift+F10 or the Menu key on the row |
 | `sweep:HOST:SESSION`, `archive-effort:HOST:SESSION` | `menu-item` | Effort upkeep inside that menu, disabled in this build (only `focus`) |
-| `open-in-rex:HOST:SESSION:WORKER` | `button` | Open in Rex for that worker's block, disabled in this build. The renderer's harness mark, checkout chip and model picker are not drawn: the shared fixture has no harness, checkout or model for a worker |
+| `open-in-rex:HOST:SESSION:WORKER` | `button` | Open in Rex for that worker's block, disabled in this build |
+| `harness:…`, `checkout:…` (`HOST:SESSION:WORKER`) | — | The header's harness label (`Claude Code`) and checkout chip (`Checkout demo · writer`), fixture demonstration metadata |
+| `model:HOST:SESSION:WORKER` | `button` | The composer's model picker (`Model: Claude Code · Default · Medium`), disabled in this build |
 | `send:…`, `make-effort:HOST:SESSION` | `button` | Send, and a plain session's promotion in the sidebar, disabled in this build (only `focus`) |
-| `inspector:HOST:SESSION:WORKER` | `complementary` | The session inspector, docked at 380 points when the window leaves the chat room for it (1016 points wide or more) |
+| `right-panel-toggle` | `button` | Shows or hides the workspace panel of an open worker; inside the sheet while the sheet is open |
+| `inspector:HOST:SESSION:WORKER` | `complementary` or `dialog` | The workspace panel: docked at 380 points when the window leaves the chat room for it (1016 points wide or more), else a sheet `min(42vw, 28rem)` wide that Escape closes |
+| `inspector-tab:{session,inbox,work,blocks,bursts}` | `tab` | The panel's tabs; `inspector-{tab}` is the open `tab-panel` |
+| `burst:HOST:SESSION:WORKER`, `burst-config:HOST:SESSION:WORKER` | `button` | Under Bursts: a running burst (opens its conversation; the open one is `current`) and the open burst's Config disclosure |
 | `conversation-status` | `status` | The worker's state, or a link error such as `host-not-found` |
 
 Names stay short (**Worker B**). Descriptions say what a control does and to which worker, session and host, for example “Open the conversation with Worker B (worker b) in Atlas on host studio. Status: working.” Rows report `selected` and `focused`, so an agent can focus a row by key, press Return, and confirm where the window went.
