@@ -15,7 +15,8 @@ type Edit = "settings.set" | "settings.patch" | "settings.unset" | "project.conf
 
 function configured(effort: string) {
   const cfg = loadConfig(effort, { allowPath: false });
-  if (!cfg._path) throw Error("Select a configured effort.");
+  // A refused write names the effort and why, so a stale or mistyped link says what went wrong (EFT-347).
+  if (!cfg._path) throw Error(`${JSON.stringify(effort)} is not a configured effort: pick an effort, or make that Rex session one with rex-effort init.`);
   return cfg;
 }
 
