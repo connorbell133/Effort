@@ -66,13 +66,13 @@ test("archive applies when a shared checkout's build output and the person's fil
   assert.equal(loadState(f.cfg).archived["block:qa"].parent, "block:planner");
 });
 
-test("archive lists a burst's own uncommitted files and stops when they change after the preview", async (t) => {
+test("archive lists a burst's own uncommitted files and stops when one changes after the preview", async (t) => {
   const f = sharedCheckout(t);
   writeFileSync(join(f.main, "notes.md"), "the burst's");
   const plan = await f.preview();
   assert.ok(plan.preview.lines.includes(`uncommitted in qa-sweep-b (${f.main}): ?? notes.md`), plan.preview.lines.join("\n"));
 
-  writeFileSync(join(f.main, "more.md"), "also the burst's");
+  writeFileSync(join(f.main, "notes.md"), "the burst's, still being written");
   const result = await f.confirm(plan);
   assert.deepEqual(result.resources.map(item => [item.label, item.status, item.reason]),
     [["fixture effort", "stale", "it changed since the preview"]]);

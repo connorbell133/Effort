@@ -1,7 +1,7 @@
 import { requestLocalOperation } from "./operationClient.ts";
 import { hasCallerGitEnvironment } from "./workflowEnvironment.ts";
 import type { UpkeepAction } from "../shared/upkeep.ts";
-import { existsSync, mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import {
   acquireLock,
@@ -247,6 +247,11 @@ function ownUncommitted(st: Bag): Array<{ name: string; dir: string; code: strin
   }
   return rows;
 }
+/** A changed file's size and times, without reading it: the burst's own work moving on after the preview shows here. */
+function fileIdentity(path: string): string[] | null {
+  const info = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  return info ? [String(info.size), String(info.mtimeNs), String(info.ctimeNs)] : null;
+}
 function closePreviewLines(cfg: Bag, d: Bag): string[] {
   const st = loadState(cfg),
     did = "would ",
@@ -293,11 +298,13 @@ export async function closePlanned(
   const guardRecords = new Map(policyGuards(st));
   for (const { dir, registry } of guards()) guardRecords.set(dir, registry.checkout);
   const pending = (state: Bag) => queueOf(state).some(entry => entry.claim?.running || entry.claim?.dispatching);
-  // What the preview tells about checkouts: each burst's own uncommitted changes and what archive keeps on disk.
+  // What the preview tells about checkouts: each burst's own uncommitted changes (and its files' sizes and times, so
+  // work still going on shows) and what archive keeps on disk.
   // Archive changes no checkout, so build output, caches and the person's own files there are not part of it.
   const observation = (state: Bag, blocks: Bag[]) => upkeepFingerprint([
     blocks.map(cleanupBlockIdentity).sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
-    ownUncommitted(state), archiveLeftovers(cfg, state), state.spawned, state.checkout_policy, pending(state), guards(),
+    ownUncommitted(state).map(row => [row.dir, row.code, row.path, fileIdentity(join(row.dir, row.path))]),
+    archiveLeftovers(cfg, state), state.spawned, state.checkout_policy, pending(state), guards(),
   ]);
   const expected = observation(st, d.blocks);
   const lines = closePreviewLines(cfg, d);
