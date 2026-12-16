@@ -6,6 +6,10 @@ on:
     branches: [main]
 permissions:
   contents: read
+# A newer push to the same PR supersedes this run: cancel it so it stops holding a runner. Runs on main never cancel.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   installed-recovery-paths:
     if: github.event_name == 'pull_request'

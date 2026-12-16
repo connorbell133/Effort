@@ -25,11 +25,11 @@ const until = async (ok: () => unknown, what: string, ms = 5000) => {
 const row = (name: string): EffortSummary => ({ ...fixtures.portfolio[0]!, name, session: name, host: "local", orchestrator: "block:lead1", projectKey: JSON.stringify(["local", `/src/${name}`]) });
 
 /** A host: its own handlers behind a real bridge on a free port, and a way to push its events. */
-async function host(t: TestContext, handlers: Handlers, opts: { version?: string; own?: Handlers; info?: boolean; boardRevisions?: boolean; password?: () => string | null } = {}) {
+async function host(t: TestContext, handlers: Handlers, opts: { version?: string; own?: Handlers; info?: boolean; boardRevisions?: boolean; settingsWrites?: string; password?: () => string | null } = {}) {
   const subs = new Set<(e: BridgeEvent) => void>();
   const subscribe = (cb: (e: BridgeEvent) => void) => (subs.add(cb), () => subs.delete(cb));
   const server = serveBridge(handlers, subscribe, undefined, undefined, {
-    ...(opts.info === false ? {} : { info: { version: opts.version ?? "1.0.0", boardRevisions: opts.boardRevisions } }),
+    ...(opts.info === false ? {} : { info: { version: opts.version ?? "1.0.0", boardRevisions: opts.boardRevisions, ...(opts.settingsWrites ? { settingsWrites: opts.settingsWrites } : {}) } }),
     ...(opts.own ? { own: { handlers: opts.own, subscribe } } : {}),
     ...(opts.password ? { auth: () => ({ password: opts.password!(), names: [] }) } : {}),
   });
@@ -393,6 +393,17 @@ test("another version is said, and a method the host lacks fails with what to do
   assert.equal((await r.status("older"))!.version, null);
   assert.equal(((await r.handlers.portfolio()) as EffortSummary[]).length, 2); // still used
   await assert.rejects(() => r.handlers.burst("main@old", { task: "x" }), /old runs Effort 0\.9\.0, which has no burst\. Update Effort there\./);
+});
+
+test("a connection says how its host takes config writes, so Settings offers only what that host accepts (EFT-285)", async (t) => {
+  const headless = await host(t, { portfolio: async () => [row("main")] }, { settingsWrites: "scoped" }); // serve --http
+  const desktop = await host(t, { portfolio: async () => [row("main")] });
+  const odd = await host(t, { portfolio: async () => [row("main")] }, { settingsWrites: "everything" });
+  const r = router(t, {}, { headless: headless.url, desktop: desktop.url, odd: odd.url });
+  await Promise.all(["headless", "desktop", "odd"].map(r.up));
+  assert.equal((await r.status("headless"))!.settingsWrites, "scoped");
+  assert.equal("settingsWrites" in (await r.status("desktop"))!, false);
+  assert.equal("settingsWrites" in (await r.status("odd"))!, false); // only a value it knows
 });
 
 test("connections are added and removed in settings, and a settings change on this host is noticed", async (t) => {

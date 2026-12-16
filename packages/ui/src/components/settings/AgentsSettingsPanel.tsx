@@ -34,7 +34,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { errorText } from "../../lib/errorText";
-import { canWriteSetting } from "../../lib/settingWrites";
+import { useCanWriteSetting } from "../../hooks/useCanWriteSetting";
 import { HarnessIcon, harnessName } from "../HarnessIcon";
 import { AddAgentDialog, PromptDialog, RemoveDialog } from "./AgentsSettingsDialogs";
 import {
@@ -888,7 +888,9 @@ function AgentsSettings({ effort, scopePicked }: { effort: string; scopePicked: 
   const [burstFrom, setBurstFrom] = useState<string | null>(null);
   const [promptOf, setPromptOf] = useState<string | null>(null);
   const canWrite = !!api.configSet && !!api.configUnset;
-  const writable = (key: string) => canWriteSetting(key, scope === "global");
+  // Per key, for the effort's own host: a write to another host's effort is applied by that host's policy (EFT-285).
+  const canWriteKey = useCanWriteSetting(effort);
+  const writable = (key: string) => canWriteKey(key, scope === "global");
   // A new harness's keys: the scoped policy refuses every burst.agents key, whatever its name.
   const canAddHarness = writable("burst.agents.new");
   const canAddProfile = writable("burst.profiles.new");

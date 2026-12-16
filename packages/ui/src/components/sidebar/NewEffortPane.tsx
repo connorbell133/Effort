@@ -17,11 +17,11 @@ import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
 import { errorText } from "../../lib/errorText";
-import { dirFailure, newEffortProblem, recentCheckouts, startBlocker } from "./newEffort.logic";
+import { dirFailure, folderOptions, newEffortDir, newEffortProblem, newEffortProject, recentCheckouts, startBlocker } from "./newEffort.logic";
 
 const DEFAULT = "__default__"; // the effort Select's value for "the harness's own"
 
-export function NewEffortPane() {
+export function NewEffortPane({ projectKey }: { projectKey?: string } = {}) {
   const navigate = useNavigate();
   const efforts = useEfforts() ?? [];
   const live = efforts.filter((e) => e.live && e.effort);
@@ -32,10 +32,13 @@ export function NewEffortPane() {
   {});
   // The ready harnesses with their models, from the global settings (no effort's own yet).
   const targets = useLive<SwitchTarget[]>(api.newTargets ? "newTargets" : null, () => api.newTargets!(), {}) ?? [];
-  const checkouts = recentCheckouts(homes ?? []);
+  // Opened from a project: start in its root, and offer its own efforts' folders before any other project's.
+  const project = newEffortProject(projectKey);
+  const mine = new Set(project ? efforts.filter((e) => e.host === project.host && e.projectKey === project.projectKey).map((e) => e.name) : []);
+  const checkouts = recentCheckouts(homes ?? [], 8, project && project.host === "local" ? { root: project.root, mine } : undefined);
 
   const [name, setName] = useState("");
-  const [dir, setDir] = useState("");
+  const [dir, setDir] = useState(() => newEffortDir(project));
   // null: the CLI's default, claude on its own default model
   const [choice, setChoice] = useState<{ agent: string; model: string } | null>(null);
   const [level, setLevel] = useState(DEFAULT);
@@ -116,7 +119,7 @@ export function NewEffortPane() {
             </div>
             <div className="grid gap-1.5">
               <Label htmlFor="new-effort-dir">Working directory</Label>
-              <Autocomplete items={checkouts} mode="list" openOnInputClick value={dir} onValueChange={(v) => setDir(v)}>
+              <Autocomplete items={checkouts} filteredItems={folderOptions(checkouts, dir)} mode="list" openOnInputClick value={dir} onValueChange={(v) => setDir(v)}>
                 <AutocompleteInput
                   id="new-effort-dir"
                   size="sm"
