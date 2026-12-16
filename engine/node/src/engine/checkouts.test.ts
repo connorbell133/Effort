@@ -4,6 +4,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { roles } from "./model.ts";
+import type { Bag } from "./core.ts";
 import { assemble, blockCheckout, checkoutLines, changedPaths, checkoutsOf, parseWorktrees } from "./checkouts.ts";
 import { starter } from "./burst.ts";
 import { context, makeFork } from "./forks.ts";
@@ -288,4 +290,45 @@ test("checkouts: writers of separate areas are no TWO WRITERS; overlapping areas
   assert.doesNotMatch(row({ A: { name: "api", role: "writer", owns: ["src"] }, D: { name: "docs", role: "writer", owns: ["docs"] } }), /TWO WRITERS/);
   assert.match(row({ A: { name: "api", role: "writer", owns: ["src"] }, D: { name: "docs", role: "writer", owns: ["src/api"] } }), /TWO WRITERS/);
   assert.match(row(undefined), /TWO WRITERS/);
+});
+
+test("a new effort's checkout and a new burst's are no orphans while their harness is still starting", () => {
+  // As Rex reports them before the harness has published a status: no app, the supervisor (node) in the foreground.
+  const starting = (id: string, label: string, cwd: string) => ({ id, label, name: label, wlabel: label, app: "", proc: "node", cwd, top: cwd });
+  const cfg = { orchestrator: "Orchestrator", own_checkout: { path: "/r/wt-effort", branch: "effort", base: "origin/main", base_commit: "abc" } };
+  const st = {
+    spawned: { b: { name: "impl", kind: "claude", dir: "/r/wt-b", branch: "b", base: "origin/main", base_commit: "abc" }, s: { name: "server", cmd: "npm run dev" } },
+    archived: {}, transcripts: {},
+  };
+  const blocks = roles(cfg, [
+    starting("o", "Orchestrator", "/r/wt-effort"),
+    starting("b", "impl", "/r/wt-b"),
+    starting("s", "server", "/r/wt-b"),
+    // An unlabeled shell split into the Orchestrator window takes the window's name; it is not the orchestrator.
+    { id: "x", label: "", name: "Orchestrator", wlabel: "Orchestrator", app: "", proc: "zsh", cwd: "/r/main", top: "/r/main" },
+  ], st);
+  assert.deepEqual(blocks.map((b) => b.role), ["orchestrator", "agent", "service", "shell"]);
+  for (const b of blocks) b.spawn = (st.spawned as Bag)[b.id] ?? {};
+  const rows = assemble({
+    trees: new Map([["/r/main", [
+      { path: "/r/main", head: "a", branch: "main" },
+      { path: "/r/wt-effort", head: "a", branch: "effort" },
+      { path: "/r/wt-b", head: "a", branch: "b" },
+      { path: "/r/wt-left", head: "a", branch: "left" },
+    ]]]),
+    changes: new Map(), blocks, prs: [], repos: new Map([["/r/main", null]]), exists: () => true,
+    made: [{ ...cfg.own_checkout, name: "Orchestrator" }],
+  });
+  const by = Object.fromEntries(rows.map((r) => [r.path, r]));
+  assert.deepEqual([by["/r/wt-effort"].orphan, by["/r/wt-effort"].writer], [false, "Orchestrator"]);
+  assert.deepEqual([by["/r/wt-b"].orphan, by["/r/wt-b"].writer], [false, "impl"]);
+  assert.equal(by["/r/wt-left"].orphan, true, "a worktree no block works in is still an orphan");
+});
+
+test("a project lead is its recorded block; a legacy lead with none still waits for its harness", () => {
+  const lead = { id: "l", label: "Lead", name: "Lead", wlabel: "Lead", app: "", proc: "node", cwd: "/r" };
+  const cfg = { orchestrator: "Lead", project_lead: "p" };
+  const st = { spawned: {}, archived: {}, transcripts: {}, project_lead: { block: "l" } };
+  assert.equal(roles(cfg, [{ ...lead }], st)[0].role, "orchestrator");
+  assert.equal(roles(cfg, [{ ...lead }], { ...st, project_lead: undefined })[0].role, "service");
 });
