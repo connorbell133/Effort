@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
+mod engine;
 mod fixture;
+mod live;
 mod model;
 mod theme;
 mod view;
@@ -21,6 +23,8 @@ pub struct Shell {
     menu: Option<Target>,
     /// The sidebar's `surface-grain` texture, decoded once.
     grain: Pixels,
+    /// Set when the window reads from installed engines instead of the fixture.
+    live: Option<live::Live>,
 }
 
 impl Shell {
@@ -30,6 +34,7 @@ impl Shell {
             drafts: HashMap::new(),
             scroll: HashMap::new(),
             menu: None,
+            live: None,
             grain: Pixels::from_rgba(
                 theme::GRAIN_TILE,
                 theme::GRAIN_TILE,
@@ -63,7 +68,8 @@ impl Shell {
                 };
             });
         }
-        self.nav.open(target);
+        self.nav.open(target.clone());
+        self.read_selection(target);
         if let Some(open) = self.nav.open_target().filter(|t| t.worker.is_some()) {
             self.drafts.entry(open.clone()).or_default();
         }
@@ -79,6 +85,17 @@ fn shell() -> AppSpec<Shell> {
             }
         })],
         families: (theme::FONT_SANS, "ui-monospace"),
+        // `EFFORT_RUNE_ENGINE=installed` reads this Mac's Effort engine; the default is the fixture.
+        setup: Some(|s, wake| {
+            let installed = std::env::var("EFFORT_RUNE_ENGINE").is_ok_and(|v| v == "installed");
+            if installed && s.live.is_none() {
+                s.connect(
+                    vec![("local".into(), engine::transport::installed_relay())],
+                    wake,
+                );
+            }
+        }),
+        poll: Some(|s, _, _| s.poll()),
         ..AppSpec::new("Effort", (960.0, 600.0), Shell::from_fixture, view::view)
     }
 }

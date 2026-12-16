@@ -120,6 +120,7 @@ impl Client {
     }
 
     /// Blocks for the next arrival, for headless checks. `None` when nothing came in time.
+    #[allow(dead_code)]
     pub fn wait(&mut self, timeout: Duration) -> Option<Vec<Update>> {
         let (host, incoming) = self.incoming.recv_timeout(timeout).ok()?;
         Some(self.apply(host, incoming))

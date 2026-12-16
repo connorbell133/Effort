@@ -683,3 +683,126 @@ fn the_wordmark_copy_draws_the_renderers_paths() {
     assert!(!paths(theme::WORDMARK_SOURCE).is_empty());
     assert_eq!(paths(copy), paths(theme::WORDMARK_SOURCE));
 }
+
+/// A relay that holds the first two conversation reads until the third, then answers newest
+/// first. After that it reports Rex down, and exits on the next conversation read. Its next run
+/// answers straight away.
+const HELD_RELAY: &str = r#"
+import json, os, sys
+log, restarted = sys.argv[1], sys.argv[1] + ".restarted"
+def say(frame):
+    print(json.dumps(frame), flush=True)
+def answer(request, result):
+    say({"version": 1, "id": request["id"], "result": result})
+def slice_of(request, text):
+    answer(request, {"messages": [{"id": "m", "role": "assistant", "text": text}]})
+second = os.path.exists(restarted)
+held, down = [], False
+say({"version": 1, "engine": "typescript", "link": "up"})
+for line in sys.stdin:
+    request = json.loads(line)
+    with open(log, "a") as out:
+        out.write(request["op"] + "\n")
+    op = request["op"]
+    if op == "ping":
+        ops = ["portfolio", "board", "transcript.slice"]
+        say({"id": request["id"], "result": {"runtime": "typescript", "protocol": {"version": 1, "operations": ops}}})
+    elif op == "portfolio":
+        answer(request, [{"name": "Atlas", "effort": True, "live": True}])
+    elif op == "board":
+        answer(request, {"blocks": [{"id": "block:" + w, "name": "Worker " + w, "state": "idle"} for w in "ab"]})
+    elif second:
+        slice_of(request, "after restart")
+    elif down:
+        open(restarted, "w").close()
+        break
+    else:
+        held.append(request)
+        if len(held) == 3:
+            for request, text in zip(reversed(held), ["final A", "B", "oldest A"]):
+                slice_of(request, text)
+            say({"version": 1, "engine": "typescript", "link": "down"})
+            down = True
+"#;
+
+/// Frames the window until `done`, applying updates the way `poll` does.
+fn pump(rt: &mut Runtime<Shell>, what: &str, done: impl Fn(&[Value]) -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        rt.update(|s, _| {
+            s.poll();
+        });
+        rt.frame(0.0);
+        if done(&tree(rt)) {
+            return;
+        }
+        assert!(std::time::Instant::now() < deadline, "never saw {what}");
+        std::thread::yield_now();
+    }
+}
+
+fn labelled(nodes: &[Value], key: &str, label: &str) -> bool {
+    node(nodes, key).is_some_and(|n| n["name"] == label)
+}
+
+#[test]
+fn a_late_read_never_reaches_the_window_and_a_restarted_engine_is_read_again() {
+    let log = std::env::temp_dir().join(format!("rune-held-{}", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let _ = std::fs::remove_file(log.with_extension("restarted"));
+    let relay = ["python3", "-c", HELD_RELAY, log.to_str().unwrap()].map(String::from);
+    let mut rt = window();
+    rt.update(|s, _| {
+        s.connect(
+            vec![("local".into(), relay.to_vec())],
+            std::sync::Arc::new(|| {}),
+        );
+    });
+
+    let a = Target::worker("local", "Atlas", "block:a");
+    let b = Target::worker("local", "Atlas", "block:b");
+    pump(&mut rt, "the board", |n| {
+        node(n, &a.key("worker")).is_some()
+    });
+    for target in [&a, &b, &a] {
+        open_by_keyboard(&mut rt, target);
+    }
+    // Rex going down follows all three replies, so the oldest has been delivered by now.
+    pump(&mut rt, "rex-down", |n| {
+        labelled(n, "conversation-status", "rex-down")
+    });
+    let shown = |rt: &Runtime<Shell>, t: &Target| transcript_lines(&tree(rt), t);
+    assert_eq!(shown(&rt, &a), Some(vec![Value::from("final A")]));
+    assert_eq!(selected_rows(&tree(&rt)), [a.key("worker")]);
+
+    // An unknown host selects nothing and asks nobody, namesake or not.
+    let sent = std::fs::read_to_string(&log).unwrap();
+    rt.update(|s, tx| s.open(Target::worker("nowhere", "Atlas", "block:a"), tx));
+    rt.frame(0.0);
+    assert!(labelled(
+        &tree(&rt),
+        "conversation-status",
+        "host-not-found"
+    ));
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), sent);
+
+    // The engine goes away on this read, and the window says so rather than showing it as live.
+    open_by_keyboard(&mut rt, &a);
+    pump(&mut rt, "the lost host", |n| {
+        labelled(n, "conversation-status", "host-unavailable")
+    });
+    pump(&mut rt, "the restarted engine's conversation", |n| {
+        transcript_lines(n, &a).is_some_and(|l| l.iter().any(|x| x == "after restart"))
+    });
+    assert!(labelled(&tree(&rt), "conversation-status", "idle"));
+
+    let ops = std::fs::read_to_string(&log).unwrap();
+    for op in ops.lines() {
+        assert!(
+            ["ping", "portfolio", "board", "transcript.slice"].contains(&op),
+            "{op} is not a read"
+        );
+    }
+    std::fs::remove_file(&log).unwrap();
+    std::fs::remove_file(log.with_extension("restarted")).unwrap();
+}
