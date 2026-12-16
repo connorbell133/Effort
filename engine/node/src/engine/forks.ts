@@ -202,7 +202,7 @@ export async function context(cfg: Bag, conf?: Bag, blocks?: Bag[], elsewhere = 
       }
   }
   for (const b of blocks) b.spawn ??= st.spawned[b.id] || {};
-  const made = cfg.own_checkout ? [{ ...cfg.own_checkout, name: cfg.orchestrator || "orchestrator" }] : [];
+  const made = cfg.own_checkout && !st.own_checkout_abandoned ? [{ ...cfg.own_checkout, name: cfg.orchestrator || "orchestrator" }] : [];
   const rows = await checkoutsOf(blocks, [], { forks, policy: st.checkout_policy, spawned: st.spawned, archived: st.archived, made, elsewhere });
   return { st, forks, blocks, rows, conf: conf ?? loadBurst(cfg), elsewhere };
 }
@@ -893,6 +893,7 @@ function archiveJjWorkspace(f: Bag): Bag {
 /** `abandon`: remove a fork's worktree and keep its branch (uncommitted work committed to it first). */
 export async function abandon(cfg: Bag, name: string, o: { force?: boolean; expectedPath?: string } = {}, ctx?: Context): Promise<Bag> {
   ctx ??= await context(cfg);
+  const real = (p: string) => (isDir(p) ? realpathSync(p) : resolve(p));
   let f: Bag | undefined = ctx.forks[name];
   if (!f) {
     // A worktree a burst made is abandoned the same way.
@@ -910,8 +911,9 @@ export async function abandon(cfg: Bag, name: string, o: { force?: boolean; expe
   // may be another effort's; one only a closed burst made, another effort may have made again since.
   let proof: Proof = f ? (f.proof ?? "made") : "none";
   if (!f && isAbsolute(name)) {
-    const row = ctx.rows.find((r) => r.path === name && r.path !== r.main);
-    if (!row?.orphan || row.own) {
+    const target = real(name);
+    const row = ctx.rows.find((r) => r.path === target && r.path !== r.main);
+    if (!row?.orphan || (row.own && !ctx.st.closed)) {
       const why = row?.elsewhere ? elsewhereText(row.elsewhere) : null;
       throw Error(`${name} is not an orphan checkout of this effort` + (why ? ": " + why + ". Nothing was changed" : ""));
     }
@@ -923,9 +925,10 @@ export async function abandon(cfg: Bag, name: string, o: { force?: boolean; expe
   if (o.expectedPath && f.path !== o.expectedPath) throw Error(`${name} has moved to another checkout. Reload the Board before retrying.`);
   if (f.abandoned || f.removed || !isDir(f.path)) throw Error(name + "'s worktree is already gone" + (f.branch ? "; its branch is " + f.branch : ""));
   if (resolve(f.path) === resolve(f.main)) throw Error(f.path + " is the repository's main checkout: never abandoned");
-  const real = (p: string) => (isDir(p) ? realpathSync(p) : resolve(p));
-  if (cfg.own_checkout?.path && real(cfg.own_checkout.path) === real(f.path))
-    throw Error(f.path + " is the effort's own checkout: never abandoned");
+  const own = cfg.own_checkout;
+  const ownCheckout = own?.path && real(own.path) === real(f.path);
+  if (ownCheckout && (!isAbsolute(name) || !ctx.st.closed || ctx.blocks.some(b => inside(f!.path, b.cwd) && b.state !== "exited")))
+    throw Error(f.path + " is the effort's own checkout: archive the effort first, then abandon the checkout by its absolute path");
   // A pinned checkout (Checkout policy) is never removed: sweep frees it for the next burst once its PR merged.
   if (policyOf(ctx.conf).pinned.some((p) => inside(real(f!.path), real(expand(p)))))
     throw Error(f.path + " is a pinned checkout: it is never removed. Sweep frees it for the next burst once its PR merged");
@@ -935,7 +938,18 @@ export async function abandon(cfg: Bag, name: string, o: { force?: boolean; expe
   const release = await claimCheckout(f.path);
   try {
     // Read now, not from the rows: another effort can have started a block there since. --force never overrides it.
-    const elsewhere = refusalElsewhere(f.path, ctx.elsewhere, proof);
+    // An archived effort's own checkout is historical evidence. Another claim takes precedence,
+    // and a different branch or repository at the same path does not belong to the archived effort.
+    if (ownCheckout) {
+      const main = repoOf(f.path)[0];
+      const original = own.main ?? (own.parent_checkout && repoOf(own.parent_checkout)[0]);
+      const current = loadState(cfg);
+      if (!main || !original || real(main) !== real(original) || branch(f.path) !== own.branch
+        || !current.closed || current.own_checkout_abandoned)
+        throw Error(f.path + ": the archived checkout identity changed. Nothing was changed");
+      f.own = true;
+    }
+    const elsewhere = refusalElsewhere(f.path, ctx.elsewhere, ownCheckout ? "closed" : proof);
     if (elsewhere) throw Error(`${f.path}: ${elsewhere}. This effort never removes it. Nothing was changed`);
     return await removeAbandoned(cfg, name, f, users, o, ctx);
   } finally {
@@ -976,6 +990,7 @@ async function removeAbandoned(cfg: Bag, name: string, f: Bag, users: string[], 
   updateState(cfg, (s) => {
     const cur = s.forks?.[name];
     if (cur) cur.abandoned = abandoned;
+    if (f.own) s.own_checkout_abandoned = abandoned;
   });
   record(cfg, "abandon", { name, path: f.path, ...abandoned, forced: !!o.force && !!users.length });
   return { name, backend: "git", path: f.path, ...abandoned, ignored };

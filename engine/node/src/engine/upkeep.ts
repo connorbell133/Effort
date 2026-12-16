@@ -85,7 +85,8 @@ function checkoutPolicyForCleanup(cfg: Bag, path: string): "owned" | "pinned" | 
   const real = canonicalCheckoutPath(path);
   // The main checkout of each effort belongs to that effort even when its Rex session is offline.
   const configs = [cfg, ...configFiles().map(path => loadConfig(path))];
-  if (configs.some(config => config.own_checkout?.path && canonicalCheckoutPath(config.own_checkout.path) === real)) return "owned";
+  if (configs.some(config => config.own_checkout?.path && canonicalCheckoutPath(config.own_checkout.path) === real
+    && !loadState(config).own_checkout_abandoned)) return "owned";
   if (configs.some(config => policyOf(loadBurst(config)).pinned.some(p => inside(real, canonicalCheckoutPath(p)))))
     return "pinned";
   return "ordinary";
@@ -442,7 +443,7 @@ function checkoutTop(cwd?: string): string | null {
 export function mainUpdateRefusal(cfg: Bag, main: string, others: Bag[]): string | null {
   const top = canonicalCheckoutPath(main);
   const owner = configFiles().map(path => loadConfig(path)).find(config => config.state !== cfg.state
-    && config.own_checkout?.path && canonicalCheckoutPath(config.own_checkout.path) === top);
+    && config.own_checkout?.path && canonicalCheckoutPath(config.own_checkout.path) === top && !loadState(config).own_checkout_abandoned);
   if (owner) return "it is the effort " + (owner.name || owner.session) + "'s own checkout";
   const users = others.filter(b => checkoutTop(b.cwd) === top).map(b => b.name);
   return users.length ? [...new Set(users)].join(", ") + " of another effort works in it" : null;
@@ -488,7 +489,7 @@ export async function sweep(
   const madeHere = (path: string) => {
     const top = canonicalCheckoutPath(path), cur = loadState(cfg);
     const same = (p: unknown) => typeof p === "string" && !!p && canonicalCheckoutPath(p) === top;
-    return same(cfg.own_checkout?.path) || Object.values<Bag>(cur.spawned ?? {}).some(sp => sp.base_commit && same(sp.dir))
+    return (!cur.own_checkout_abandoned && same(cfg.own_checkout?.path)) || Object.values<Bag>(cur.spawned ?? {}).some(sp => sp.base_commit && same(sp.dir))
       || Object.values<Bag>(cur.forks ?? {}).some(f => !f.removed && !f.abandoned && same(f.path));
   };
   for (const main of [...mains].sort()) {

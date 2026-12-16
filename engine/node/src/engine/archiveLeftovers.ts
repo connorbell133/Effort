@@ -23,7 +23,7 @@ function git(dir: string, ...args: string[]): string | null {
 export function archiveLeftovers(cfg: Bag, st: Bag): Leftover[] {
   const made: Array<{ name: string; dir?: string; branch?: string; repo?: string }> = [];
   if (cfg.own_checkout?.path)
-    made.push({ name: cfg.orchestrator || "orchestrator", dir: cfg.own_checkout.path, branch: cfg.own_checkout.branch, repo: cfg.own_checkout.parent_checkout });
+    made.push({ name: cfg.orchestrator || "orchestrator", dir: st.own_checkout_abandoned ? undefined : cfg.own_checkout.path, branch: cfg.own_checkout.branch, repo: cfg.own_checkout.parent_checkout });
   for (const sp of Object.values<Bag>(st.spawned ?? {}))
     // A burst made its own worktree when it recorded a base commit; a pinned one worked in a checkout it did not make.
     if (sp.dir && sp.base_commit && !sp.pinned) made.push({ name: sp.name || sp.dir, dir: sp.dir, branch: sp.branch, repo: sp.parent_checkout });

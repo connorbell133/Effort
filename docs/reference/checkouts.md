@@ -79,7 +79,7 @@ or switch branches themselves; they use the commands below. They handle Git chec
   far the base moved since the checkout was made and how many commits it took in. Uncommitted changes are refused
   (checkpoint first); conflicts are listed and nothing changes unless `--allow-conflicts`. A helper is refused.
 - `abandon NAME [--force]` removes a fork's (or a burst's) worktree and keeps its branch: uncommitted work is
-  committed to it first (`texts.abandon_commit`). Refused while a block works there, unless `--force`, and while a
+  committed to it first (`texts.abandon_commit`). After Archive, use `rex-effort -e EFFORT abandon ABSOLUTE_PATH` to remove that effort’s former orchestrator worktree while keeping its branch. Refused while a block works there, unless `--force`, and while a
   merge is in progress, and always for a pinned checkout ([Checkout policy](#checkout-policy)), which is never
   removed. The commit that saves the work is upkeep, not the caller's own: a shared checkout's guard lets it by.
   Ignored files are not kept: `git worktree remove` deletes them, here and when `merge-back`
@@ -169,7 +169,7 @@ views):
   none otherwise). The app runs these through the bridge as `rex-effort -e EFFORT COMMAND …`, with arguments from the
   effort's own checkouts, so the app and the CLI do one operation and refuse the same things: `fork NAME
   --from=PATH`, `catch-up PATH`, `merge-back FORK` (a fork with a parent only; a burst's own worktree goes up as a PR)
-  and `abandon FORK` or `abandon BURST` (never the main checkout or the effort's own, `own` in its row). `catch-up`,
+  and `abandon FORK` or `abandon BURST` (the dashboard excludes the main checkout and the effort's own, `own` in its row). `catch-up`,
   `merge-back` and `abandon` run in the effort whose burst made the checkout, even from another effort's dashboard.
 - **`rex-effort board`** ends with a CHECKOUTS section: the map as an indented tree.
 - **The terminal Board**'s page 3 (Checkouts) lists the checkouts with an agent row under each; Enter on an agent jumps to

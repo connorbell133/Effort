@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -209,6 +209,34 @@ test("after Archive, with no block and no Rex session, the effort lists and aban
   const r = await abandon(cfg, "two", {}, ctx);
   assert.equal(r.branch, "b");
   assert.ok(!existsSync(theirs));
+});
+
+test("only the archived effort can abandon its own checkout by path, and its branch is kept (EFT-335)", async (t) => {
+  const { dir, repo, cfg, conf, theirs, orchestrator } = setup();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const owner = { ...cfg, own_checkout: { path: theirs, branch: "b", main: repo, parent_checkout: repo } };
+  await assert.rejects(abandon(owner, theirs, { force: true }, await context(owner, conf, [], nobody)), /not an orphan/);
+  updateState(cfg, s => { s.closed = "2026-12-16T00:00:00Z"; });
+  const claimed = { claims: () => [{ path: theirs, effort: "other", what: "its checkout policy" }], blocks: () => [] };
+  await assert.rejects(abandon(owner, theirs, { force: true }, await context(owner, conf, [], claimed)), /belongs to effort other/);
+  const visitor = { claims: () => [], blocks: () => [{ cwd: theirs, name: "visitor", effort: "other" }] };
+  await assert.rejects(abandon(owner, theirs, { force: true }, await context(owner, conf, [], visitor)), /belongs to effort other/);
+  const helper = { ...orchestrator, cwd: theirs, top: theirs };
+  await assert.rejects(abandon(owner, theirs, { force: true }, await context(owner, conf, [helper], nobody)), /not an orphan/);
+  git(theirs, "switch", "-qc", "reused");
+  await assert.rejects(abandon(owner, theirs, { force: true }, await context(owner, conf, [], nobody)), /archived checkout identity changed/);
+  assert.ok(existsSync(theirs));
+  git(theirs, "switch", "-q", "b");
+  const alias = join(dir, "repo-b-alias");
+  symlinkSync(theirs, alias, "dir");
+  const result = await abandon(owner, alias, {}, await context(owner, conf, [], nobody));
+  assert.equal(result.branch, "b");
+  assert.match(git(repo, "show", "b:wip.txt"), /uncommitted work/);
+  assert.ok(!existsSync(theirs));
+  assert.equal(loadState(cfg).own_checkout_abandoned.branch, "b");
+  git(repo, "worktree", "add", "-q", theirs, "b");
+  await assert.rejects(abandon(owner, theirs, {}, await context(owner, conf, [orchestrator], nobody)), /archived checkout identity changed/);
+  assert.ok(existsSync(theirs));
 });
 
 test("a closed --dir burst in another effort's worktree does not make it this effort's: abandon by name refuses it", async (t) => {

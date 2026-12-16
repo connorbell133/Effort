@@ -570,7 +570,7 @@ async function collectResolved(cfg: Bag, opts: CollectOptions): Promise<Bag> {
     ].sort();
     b.top = topLevel(b.cwd);
   }
-  const own = cfg.own_checkout ? [{ ...cfg.own_checkout, name: cfg.orchestrator || "orchestrator" }] : [];
+  const own = cfg.own_checkout && !st.own_checkout_abandoned ? [{ ...cfg.own_checkout, name: cfg.orchestrator || "orchestrator" }] : [];
   const dirty = new Map<string, string[]>();
   const checkoutRows = await checkoutsOf(bl, allprs, {
     forks: st.forks, spawned: st.spawned, archived: st.archived, made: own, policy: st.checkout_policy, touches: readTouches(cfg.state), dirty,

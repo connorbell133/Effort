@@ -72,7 +72,7 @@ export function otherEffortClaims(cfg: Bag): Claim[] {
       if (typeof path === "string" && path)
         claims.push({ path: canonical(expand(path)), effort, what, ...(covers ? { covers } : {}), ...(closed ? { closed } : {}) });
     };
-    add(config.own_checkout?.path, "its own checkout");
+    if (!st.own_checkout_abandoned) add(config.own_checkout?.path, "its own checkout");
     for (const sp of Object.values<Bag>(st.spawned ?? {})) add(sp.dir, "its burst " + (sp.name || "?"));
     for (const a of Object.values<Bag>(st.archived ?? {})) {
       // A closed burst that made its worktree still claims it against this effort's own closed records: when two efforts'
@@ -194,7 +194,8 @@ export function elsewhereReaders(cfg: Bag): ElsewhereReaders {
   return {
     claims: () => otherEffortClaims(cfg),
     blocks: () => {
-      const sid = sessions().find((s) => s.label === cfg.session || s.session_id === cfg.session)?.session_id ?? null;
+      const sid = loadState(cfg).closed ? null
+        : sessions().find((s) => s.label === cfg.session || s.session_id === cfg.session)?.session_id ?? null;
       return otherSessionBlocks(sid);
     },
   };
