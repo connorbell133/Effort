@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Block, EffortHome, InboxItem, PR, Ticket } from "../../shared/effort";
-import { agentRows, editText, effortKpis, engineMetric, needsYou, otherBlocks, pageOf, profileKey, upkeepInputs, upkeepPlan, GONE_HOLDS } from "./dashboard.logic.ts";
+import { agentRows, burstDraftProblem, editText, effortKpis, engineMetric, needsYou, otherBlocks, pageOf, profileKey, upkeepInputs, upkeepPlan, GONE_HOLDS } from "./dashboard.logic.ts";
 import { ticketStage, workTree } from "../../lib/effortWork.ts";
 
 const b = (id: string, role: Block["role"], state = "idle", parent: string | null = null) =>
@@ -132,6 +132,16 @@ test("engineMetric warns that the engine is stopped only for an effort, not for 
   assert.equal(plain.warn, false);
   assert.ok(plain.title);
   assert.deepEqual(engineMetric(null, undefined), { value: "Stopped", warn: true }, "no portfolio row yet keeps the old reading");
+});
+
+test("a project profile's edit box says why the engine would refuse its text (EFT-308)", () => {
+  assert.match(burstDraftProblem("burst.profiles.ui.prompt", "../../etc/passwd")!, /^Profile ui prompt: .*not a path/);
+  assert.match(burstDraftProblem("burst.profiles.ui.dir", "relative")!, /An absolute folder/);
+  assert.match(burstDraftProblem("burst.profiles.ui.skills", '["a","a"]')!, /Listed more than once: a/);
+  assert.match(burstDraftProblem("burst.profiles.qa", '{"agent":"codex","prompt":"/etc/passwd"}')!, /^Profile qa prompt/);
+  assert.equal(burstDraftProblem("burst.profiles.ui.prompt", "ui.md"), null);
+  assert.equal(burstDraftProblem("burst.profiles.ui.prompt", ""), null, "an empty box resets");
+  assert.equal(burstDraftProblem("since_days", "../x"), null, "not a burst key");
 });
 
 test("a cleanup preview reloads when the effort's blocks, queue or checkouts change, not when a block's status flips", () => {

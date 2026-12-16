@@ -286,6 +286,9 @@ export function planCheckout(o: {
     const here = live.filter((b) => tops.get(b) === checkout && others.includes(b.name));
     ({ owns, clash } = writerClashes({ here, checkout, a, state: o.state ?? { spawned }, spawned }));
   }
+  // A new worktree, or a new branch in a pinned checkout, must not exist yet: names that differ only in case, spaces
+  // or punctuation ("a." and "-a") share a slug, and so a branch and worktree.
+  const taken = !useDir || pinned ? newCheckoutTaken(c, { name, checkout, branch, main: repoOf(src)[0] || src, pinned, spawned }) : null;
   const layout: Layout = {
     policy: policy.mode,
     checkout,
@@ -310,11 +313,39 @@ export function planCheckout(o: {
     newCheckout: !useDir,
     inUse,
   });
-  if (why) {
+  if (taken) layout.refused = taken;
+  else if (why) {
     layout.refusal = why;
     layout.refused = refusal(c, policy, why, layout, name, { inUse, clash, owns });
   }
   return { ...layout, useDir, src, owns };
+}
+
+/**
+ * Why a burst can't make its new worktree `checkout` (unless `pinned`) or its new branch `branch` in `main`: either is
+ * already there, the burst that made it named when a state record has it. texts.checkout_taken; null when both are free.
+ * `burst --check`, the burst dialog and the launch itself all ask this, so a name the check passes never fails to start.
+ */
+export function newCheckoutTaken(
+  c: Bag,
+  o: { name: string; checkout: string; branch: string | null; main: string; pinned?: boolean; spawned?: Bag },
+): string | null {
+  const records = Object.values(o.spawned || {}) as Bag[];
+  const sameDir = (d: unknown) => typeof d === "string" && (d === o.checkout || real(d) === real(o.checkout));
+  let which: "worktree" | "branch", owner: Bag | undefined;
+  if (!o.pinned && existsSync(o.checkout)) {
+    which = "worktree";
+    owner = records.find((r) => sameDir(r.dir));
+  } else if (o.branch && git(o.main, "show-ref", "-q", "--verify", "refs/heads/" + o.branch).status === 0) {
+    which = "branch";
+    owner = records.find((r) => r.branch === o.branch && (!r.dir || !isDir(r.dir) || repoOf(r.dir)[0] === o.main));
+  } else return null;
+  const t = c.texts, where = { checkout: o.checkout, branch: o.branch ?? "", main: o.main };
+  return fill(t.checkout_taken, {
+    name: o.name,
+    what: fill(t.checkout_taken_what[which], where),
+    owner: owner?.name ? fill(t.checkout_taken_by, { burst: owner.name }) : "",
+  });
 }
 
 /** The layout in plain words, from texts.checkout_layout. */
@@ -404,7 +435,7 @@ export async function makeEffortCheckout(
   }
   const rev = git("rev-parse", "-q", "--verify", "--end-of-options", base + "^{commit}");
   if (rev.status !== 0) throw Error("--base " + base + ": no such commit in " + main);
-  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const slug = burstSlug(name);
   const path = join(worktrees, basename(main) + "-" + slug);
   if (existsSync(path)) throw Error(path + " exists: name the effort differently, or start it in place with --in-place");
   if (git("show-ref", "-q", "--verify", "refs/heads/" + slug).status === 0)

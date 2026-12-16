@@ -24,6 +24,7 @@ import { collect, handoffText, roles } from "./model.ts";
 import { serverStart, interruptThread, threadHold } from "./codex.ts";
 import { replace, running, supervisorCommand } from "./supervisor.ts";
 import { withCommandDeadline } from "./commandDeadline.ts";
+import { recordSentFor } from "../adapters/sentLedger.ts";
 import type { SwitchResult } from "../shared/advancedWorkflow.ts";
 
 const harnessOf = (b: Bag) => (b.app || "").toLowerCase().replace(/^claude.*/, "claude") || null;
@@ -139,6 +140,8 @@ async function prepare(
   if (found.length && !packageDir)
     first += "\n\n" + fill(c.texts.skills_listed, { skills: found.map(([, d]) => join(d, "SKILL.md")).join("\n") });
   if (k === "claude" && h.plugin && !p.plugin) p.plugin = root;
+  // The new harness's chat shows this as Effort's handoff, not the person's (EFT-68).
+  recordSentFor(cfg.state, b.id, first, { kind: "effort", purpose: "handoff" });
   const [thread, argv] = await serverStart(c, p, "claude", path, first, command(c, p, first, "claude", packageDir));
   if (k === "codex" && !thread)
     throw Error("Codex could not start a thread on its daemon; the current agent is still running");

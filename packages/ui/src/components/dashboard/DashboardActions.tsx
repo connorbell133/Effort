@@ -376,7 +376,7 @@ function PlanView({ sections, skip, onSkip }: { sections: PlanSection[]; skip?: 
           <ul className="divide-y divide-border/60 rounded-lg border border-border/70">
             {s.items.map((i) => (
               <li key={`${i.name} ${i.detail ?? ""}`} title={i.title}>
-                <label className={cn("flex min-w-0 items-center gap-3 px-3 py-1.5 text-sm", i.id && onSkip && "cursor-pointer hover:bg-accent/50")}>
+                <label className={cn("flex min-w-0 items-start gap-3 px-3 py-1.5 text-sm", i.id && onSkip && "cursor-pointer hover:bg-accent/50")}>
                   {onSkip ? (
                     <Checkbox
                       checked={!!i.id && !skip?.has(i.id)}
@@ -385,8 +385,12 @@ function PlanView({ sections, skip, onSkip }: { sections: PlanSection[]; skip?: 
                       aria-label={`${s.label}: ${i.name}`}
                     />
                   ) : null}
-                  <span className={cn("shrink-0 font-medium", s.key !== "kept" && !(i.id && skip?.has(i.id)) && "text-foreground")}>{i.name}</span>
-                  {i.detail ? <span className="min-w-0 truncate text-xs text-muted-foreground">{i.detail}</span> : null}
+                  {/* Name, then what happens or why it is kept: each wraps (a 64-character name, a path), the detail on
+                      the next line when the name leaves no room, so neither leaves the row nor is cut off. */}
+                  <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 wrap-anywhere">
+                    <span className={cn("min-w-0 font-medium", s.key !== "kept" && !(i.id && skip?.has(i.id)) && "text-foreground")}>{i.name}</span>
+                    {i.detail ? <span className="min-w-0 text-xs text-muted-foreground">{i.detail}</span> : null}
+                  </span>
                 </label>
               </li>
             ))}

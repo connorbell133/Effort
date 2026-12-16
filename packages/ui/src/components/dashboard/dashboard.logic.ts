@@ -1,4 +1,5 @@
 // What the effort dashboard counts and orders, from `board --json`. Pure, so it is tested without a DOM.
+import { burstValueProblem } from "../../shared/configRules.ts";
 import type { Block, EffortHome, InboxItem } from "../../shared/effort";
 import { burstTree, hasChat, isAgent } from "../../lib/blocks.ts";
 import { actionable } from "../../lib/notifications.logic.ts";
@@ -120,6 +121,18 @@ export function pageOf<T>(items: readonly T[], page: number, size: number) {
   const pages = Math.max(1, Math.ceil(items.length / size));
   const p = Math.min(Math.max(0, page), pages - 1);
   return { items: items.slice(p * size, (p + 1) * size), page: p, pages };
+}
+
+/**
+ * Why `text`, typed into the edit box of the config key `key` (as EditableValue writes it: JSON, else a plain string),
+ * breaks one of the engine's burst content rules (shared/configRules.ts); null when it doesn't. Only burst keys have such
+ * rules; an empty box is a reset, never a problem.
+ */
+export function burstDraftProblem(key: string, text: string): string | null {
+  if (!key.startsWith("burst.") || !text.trim()) return null;
+  let value: unknown = text;
+  try { value = JSON.parse(text); } catch { /* a plain string, as the engine reads it */ }
+  return burstValueProblem(key.split(".").slice(1), value);
 }
 
 /**

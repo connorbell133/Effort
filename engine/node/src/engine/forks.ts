@@ -10,7 +10,7 @@ import { bootstrapCheckout, bootstrapLine, bootstrapNewWorktree, claimCheckout, 
 import { commandTimeout, withCommandDeadline } from "./commandDeadline.ts";
 import { advancedWorkflowTimeout, forkWorkerTimeout, type CheckoutCaller, type CheckoutCommand, type CheckoutIdentity, type CheckoutResult } from "../shared/advancedWorkflow.ts";
 import { checkoutActionRequest } from "../shared/checkoutActions.ts";
-import type { Checkout } from "../shared/effort.ts";
+import { burstSlug, type Checkout } from "../shared/effort.ts";
 import { requestLocalOperation } from "./operationClient.ts";
 import { checkoutsOf } from "./checkouts.ts";
 import { policyOf } from "./checkoutPolicy.ts";
@@ -30,8 +30,8 @@ function tryGit(path: string, ...args: string[]) {
   if (p.error) throw p.error;
   return { status: p.status ?? -1, out: (p.stdout || "").trim(), err: (p.stderr || "").trim() };
 }
-export const slugOf = (name: string) =>
-  name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+/** A fork's branch and worktree suffix: the same slug a burst gets (shared/effort.ts burstSlug). */
+export const slugOf = burstSlug;
 
 /** Colocated workspaces keep their existing Git behavior. Native Jujutsu workspaces use jj. */
 export function backendOf(path: string): "git" | "jj" {
@@ -227,7 +227,7 @@ function tell(cfg: Bag, blocks: Bag[], text: string, caller = currentCaller()): 
   for (const b of blocks) {
     if (!b || b.id === caller.block) continue;
     try {
-      sendWork(cfg, b.id, text, b.app);
+      sendWork(cfg, b.id, text, b.app, { kind: "effort", purpose: "notice" });
       record(cfg, "send", { effort: cfg.name, block: b.id, name: b.name, text, by: caller.block || caller.actor || null }, true);
       told.push(b.name);
     } catch {

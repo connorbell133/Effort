@@ -62,6 +62,14 @@ by default.
 
 Electron uses the TypeScript client SDK over the installed private relay to observe the local Board and portfolio, check and submit bursts, and look up launch receipts. The app can quit while the engine keeps running. After a reload, **Check request** looks up the saved request ID on its original host even while Rex is disconnected. If capability discovery fails before dispatch, the desktop can use the same typed operation in its installed engine.
 
+Each desktop keeps its saved state (settings, theme, drafts, pending-burst recovery, seen markers, the setup journal)
+in its profile folder under `~/Library/Application Support`: `rex-effort-mac` for the installed app and
+`rex-effort-mac-dev` for a run from a checkout (`electron-vite dev` or `preview`); `REX_EFFORT_USER_DATA` names another
+folder for either. One desktop runs per profile. A second desktop started on a profile already open prints why on
+stderr, exits and brings the open window forward, because Chromium's Local Storage can only be opened by one process
+and a second one would keep its storage in memory and lose it on quit. A checkout's desktop and the installed app can
+run side by side; the second one to start finds the bridge port taken, logs it and serves its window over IPC only.
+
 ## HTTP bridge, phone and attachments
 
 The app's main process serves its bridge over HTTP on 127.0.0.1 (`REX_EFFORT_HTTP_PORT`, default 5199).
@@ -127,8 +135,20 @@ password with `rex-effort serve --password show` or `REX_EFFORT_BRIDGE_PASSWORD`
 session cookie and named peers send a bearer password. The dev server proxies `/bridge` to the listening
 bridge. [Gateway package](../../packages/gateway/README.md)
 
-A browser with no bridge shows fixtures, badged "Sample data". Over HTTP the bridge leaves out what needs the
-desktop: Keychain writes for the Linear key and setup commands in Terminal.
+A browser holds one `/bridge/events` stream for all its tabs on a host, not one per tab: the bridge speaks HTTP/1.1 on
+loopback, where a browser allows 6 connections per host across every tab, so a stream per tab let a few tabs hold
+them all and every other request in every tab waited (EFT-287). The tabs elect a leader with a Web Lock; it holds the
+stream and passes each event to the other tabs over a BroadcastChannel. When it closes, the next tab opens the stream
+and every tab refetches what it shows; a visible tab takes the stream from a leader that does not answer within 1.5 s
+(a suspended background tab). Where the page lacks Web Locks (plain HTTP on another name than localhost), each tab
+keeps its own stream. A poll of every host (`poll` with no effort, on window focus) answers once this host is asked and
+does not wait for the other hosts.
+
+A page whose bridge does not answer, or answers with a server error, says "Can't reach Effort on this host" and keeps
+trying, with "Try again now"; the app mounts once the bridge answers. A page whose origin has no bridge at all (a 404 or
+the app's HTML for `/bridge`) says so. Sample data (fixtures, badged "Sample data") only shows on purpose, with `?sample`
+in the address, never as a fallback. Over HTTP the bridge leaves out what needs the desktop: Keychain writes for the
+Linear key and setup commands in Terminal.
 
 The bridge serves the built renderer (the supplied web root or the desktop's `apps/desktop/out/renderer`; its own page's Origin
 `http://localhost:5199` passes too): any GET outside `/bridge` is a file from it, or `index.html` for an app route like
@@ -175,6 +195,10 @@ dictation still works in every box.
 ## Chat
 
 Desktop message delivery, terminal keys, prompt choices, approvals, reopen, reviews, and confirmed cleanup run through the local engine. The engine checks the exact block and current prompt or harness question before acting. The engine can preview and revalidate cleanup using its own Rex commands when the Rex event link is down. A lost delivery acknowledgement remains uncertain. Check the block before sending again. An older Node engine can use the supplied engine's pre-dispatch helper for supported checkout and harness changes. When the engine is unavailable or is another implementation, desktop shows the error instead. Operations requiring exact confirmation or delivery binding ask for a compatible engine when the current host lacks them.
+
+A message Effort or another block typed into a block (its kickoff, a nudge, a notice, a `rex-effort send`) shows as a
+labelled row, not the person's bubble: the transcript read names its sender from the effort's sent ledger (engine.md,
+Sent ledger). A kickoff or handoff is folded to its first line until opened.
 
 A file an agent names in its chat (an absolute, `~/` or cwd-relative path, in text, `inline code` or a markdown link)
 is a link when it is there: the bridge's `findFiles` checks a chat's paths in one batch. A click opens it in the right
@@ -338,6 +362,14 @@ read-only (its transcript or saved screen and its PRs; `archived`, after which `
 saved chat and screen). Settings → Archived lists every effort's closed blocks. A burst whose block was closed outside
 rex-effort is listed at once. The sidebar's Bursts section folds what its Show preset leaves out under Completed
 (Active) or Other (Needs you).
+
+The right panel docks beside the chat when the row they share (the window less the sidebar, at whatever width the sidebar
+is) holds the panel at its narrowest (320 px) and leaves the chat 440 px; otherwise it is a sheet over the chat
+(`packages/ui/src/rightPanelLayout.ts`). Docked, its open or closed state is remembered across reloads, as the
+sidebar's is. The sheet always starts closed, also when a wide window narrows into sheet mode, and opens from the
+header toggle, a linked file or a Changes action. Its tabs are Base UI tabs (`components/ui/tabs.tsx`): each tab is
+its own focusable button with a focus ring, Left and Right (and Home, End) move between them, and Enter or Space opens
+one (`apps/desktop/scripts/right-panel.test.mjs` checks these at 1024 to 1440 px and at 375 px).
 
 The right panel opens on its Session tab: the open block's current harness session, read only from that harness's own
 records (the bridge's `session`, from the transcript the block's record names, read incrementally beside the chat).

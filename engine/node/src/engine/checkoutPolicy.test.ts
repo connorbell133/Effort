@@ -474,3 +474,37 @@ test("planCheckout refuses a second writer of a checkout's area, as burst does (
   }
 });
 
+test("planCheckout refuses a burst name whose branch or worktree another burst already made (EFT-310)", () => {
+  const f = fixture();
+  const plan = (name: string, spawned: object = {}, o: object = {}) =>
+    planCheckout({ c: starter, p: {}, a: {}, src: f.repo, useDir: false, blocks: [], spawned, name, worktrees: f.worktrees, fetch: false, ...o });
+  try {
+    // Burst "a." made app-a on branch a; "-a", "A" and "a" all slug to "a".
+    const first = plan("a.");
+    assert.equal(first.refused, null);
+    assert.equal(first.branch, "a");
+    git(f.repo, "worktree", "add", "-q", "-b", "a", first.checkout, "HEAD");
+    const spawned = { b1: { name: "a.", dir: first.checkout, branch: "a" } };
+    for (const name of ["-a", "A", "a"]) {
+      const second = plan(name, spawned);
+      assert.equal(second.checkout, first.checkout, name);
+      assert.equal(
+        second.refused,
+        `${name} would make the worktree ${first.checkout}, which already exists (made by burst a.). Names that differ only in case, spaces or punctuation share a branch and worktree: name this burst differently, or Sweep the old one once its work is merged.`,
+        name,
+      );
+    }
+    // Ahead of a policy refusal: approving the layout would not make it startable.
+    assert.match(plan("-a", spawned, { c: c({ mode: "ask" }) }).refused!, /^-a would make the worktree/);
+    // The worktree removed but its branch kept: the branch is what is taken.
+    git(f.repo, "worktree", "remove", first.checkout);
+    assert.match(plan("-a", spawned).refused!, new RegExp(`^-a would make the branch a in ${f.repo}, which already exists \\(made by burst a\\.\\)`));
+    assert.match(plan("-a").refused!, /^-a would make the branch a in .*, which already exists\. Names/, "no record: no owner named");
+    // A distinct slug, or --branch for a free branch name, is fine.
+    assert.equal(plan("b").refused, null);
+    git(f.repo, "branch", "-q", "-D", "a");
+    assert.equal(plan("-a", spawned).refused, null);
+  } finally {
+    rmSync(f.tmp, { recursive: true, force: true });
+  }
+});

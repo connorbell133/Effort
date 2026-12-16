@@ -101,8 +101,9 @@ Rex has no hidden sessions, so a session Effort creates (a new lead, the standin
 Rex lost it) is collapsed to its header line in each connected Rex app's sidebar; the Terminal tab and **Open in Rex**
 still reach it. `collapse_in_rex: false` in `burst.json` (or an effort's `burst`) leaves new sessions expanded.
 
-**Add project…** uses the harness in the project’s default burst profile. From an existing effort, its configured
-`agent_cmd` takes precedence. Pass `--agent codex` or `--agent claude` to either form of `project-lead` to choose
+**Add project…** uses the harness in the project’s default burst profile, also when opened from an existing effort:
+that effort’s `agent_cmd` never decides the lead’s harness. A replacement keeps the harness its previous lead started
+with, and a lead that failed to start is replaced once the project’s harness differs from the failed one. Pass `--agent codex` or `--agent claude` to either form of `project-lead` to choose
 the harness for a new or replacement lead. A healthy existing lead keeps its harness. With `--json`, a known
 startup failure writes a recovery code and message to stderr and exits nonzero.
 
@@ -267,7 +268,8 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   app sends to it over the daemon, not by typing; with the daemon down it starts as before and its rollout is found by
   the brief its first message names, so keep `{brief}` in `texts.read`). It starts the agent on the brief plus a conventions footer, detaches the
   block into its folder and records it. Name = ticket id when there is one (PRs map to it); without `--name` it is `BURST-n`. A name is 64 characters at most, has no slash and needs an ASCII letter or
-  digit: its branch is the name lower-cased with accents dropped (`Ünï 🚀` → `uni`).
+  digit: its branch is the name lower-cased with accents dropped (`Ünï 🚀` → `uni`). Names that differ only in case,
+  spaces or punctuation (`a.`, `-a`) share a branch and worktree, so a second one is refused (`--check` says so): name it differently.
   A ticket id alone (`rex-effort burst DEMO-123 --repo <repo>`) takes the brief from the ticket itself: its markdown brief in `tickets_dir`, else Linear (images saved beside the brief).
   Profiles inherit global defaults (`~/.rex-effort/burst.json`; prompts in `~/.rex-effort/prompts`, or `$REX_EFFORT_HOME/prompts` when set, skills by name or path). Known projects own burst profiles/defaults in `~/.rex-effort/projects/`; all member efforts and the lead share them. Other burst settings stay per effort.
   Use the profile's harness, model and skills unless the human says otherwise; `--skill` / `--without-skill` change one run, never
@@ -283,7 +285,7 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   If the app loses a burst reply, use **Check request** on that effort's dashboard to recover the original submission. The control is also available if the Board is unavailable or Rex is disconnected while the Effort engine is running. Dismiss the notice only after checking the Board or Rex.
   In the Mac app, Settings → Setup applies across projects on this Mac. Settings → Agents → Global defaults edits shared harness and profile defaults; This effort edits effort harness overrides (harness commands and flags change only in the Mac app or with `rex-effort config set`, not from a browser). For project profile overrides, select the project in the sidebar and open Dashboard → Burst profiles. Project profiles choose available harnesses; project-local harness definitions are unsupported. Harness default lets the harness choose. Value source indicators show inheritance; resetting a field removes its override and restores inheritance.
   Settings → Voice sets the dictation model across efforts on the Mac hosting Effort. Whisper small.en is the default; Refresh models lists locally installed Ollama models with audio input. If the selected model is unavailable, refresh the list or choose Whisper in Settings.
-  Change it with `rex-effort config set burst.profiles.<p>.<key> <value>` (`--global` for every effort). `rex-effort settings` lists every setting, where its value comes from, and what is broken (e.g. a model or effort on a harness that takes none, as opencode's TUI: `burst` warns, the burst runs on opencode's own). `--agent codex` on a profile with a Claude model runs Codex's default model, and `burst` says so: pass `--model gpt-…` for another.
+  Change it with `rex-effort config set burst.profiles.<p>.<key> <value>` (`--global` for every effort). A profile's `prompt` is a file name in the prompts folder, its `dir` absolute or under `~/`, and its `skills` name each skill once: the engine refuses anything else, with the reason. `rex-effort settings` lists every setting, where its value comes from, and what is broken (e.g. a model or effort on a harness that takes none, as opencode's TUI: `burst` warns, the burst runs on opencode's own). `--agent codex` on a profile with a Claude model runs Codex's default model, and `burst` says so: pass `--model gpt-…` for another.
 - A burst is finished when its finish checks pass (PR open, checks green, report written, proof current), not when it prints DONE;
   the engine nudges idle unfinished bursts and raises them as asks after `nudge_max` nudges. `rex-effort blocks` shows `LEFT` for them. A burst the orchestrator accepted (`rex-effort accept`) is finished whatever its checks say, and is not nudged, until new work makes the acceptance stale.
   A burst in a checkout with no GitHub origin finishes on its commits and report (its PR checks are dropped). So does
@@ -359,6 +361,8 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
 - List blocks: `rex-effort blocks` (role, state, DONE/ASK, ticket or task, PR, holds, now). Read one: `rex-effort capture <block> [-n 200]` (scrollback included). Type into one: `rex-effort send <block> '<text>'`; it refuses while
   someone's unsent text sits at the block's prompt (`--queue` waits for it, `--force` overrides: only when the human said so).
   When Effort cannot confirm delivery, check the target conversation before sending again.
+  The recipient's chat shows your message as from you (its block), not from the person; Effort's own kickoffs and
+  nudges show as from Effort. Run `send` from your own block so it is named.
   Wait for one instead of polling `capture`: `rex-effort wait <block> [--until idle|done|ask] [--timeout S]` (exit 124 on timeout).
   Answer a dialog on its screen: `rex-effort key <block> down enter` (enter, esc, up, down, tab, y, n, 1, ctrl+c, …).
   If a key press is unconfirmed, inspect the dialog before repeating it. The installed CLI needs a running engine to read a screen.
