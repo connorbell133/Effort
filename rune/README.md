@@ -11,7 +11,7 @@ cd rune
 cargo run --locked
 ```
 
-A window titled **Effort** opens with the sidebar and conversation, filled from the shared navigation fixture (`tests/fixtures/rune/navigation/worker-navigation.json`). Press Tab to reach the sidebar, Up and Down to move between sessions and workers on every host, and Return to open one. Drafts and transcript scroll positions stay with each worker on its own host. This build has no engine: Send, Sweep, Archive effort and Make this an effort are shown with their targets but are unavailable, so nothing is ever sent.
+A window titled **Effort** opens with the sidebar and conversation, filled from the shared navigation fixture (`tests/fixtures/rune/navigation/worker-navigation.json`). Press Tab to reach the sidebar, Up and Down to move between sessions and workers on every host, and Return to open one. Drafts and transcript scroll positions stay with each worker on its own host. Sweep and Archive effort are in each effort row's actions menu, as in Effort. This build has no engine: Send, Sweep, Archive effort and Make this an effort are shown with their targets but are unavailable, so nothing is ever sent. Chrome Effort draws but this build does not connect (search, the setup guide, settings, the inbox filters) is drawn, disabled and described as not connected. The workspace panel works locally: its toggle docks or hides it in a wide window and opens it as a sheet in a narrow one, and its Session, Inbox, Work, Blocks and Bursts tabs show what Effort shows for this fixture. The harness, checkout and model shown for each fixture worker are the renderer's sample adapter values, kept to the workers the fixture names; any other target shows none.
 
 Run Cargo commands from `rune/` so rustup reads the pinned toolchain. The first build downloads the Rust toolchain, Rune, and other locked dependencies. Cargo resolves Rune's workspace companion crates from the same Git revision as the direct dependency.
 
@@ -28,6 +28,17 @@ bash scripts/headless-smoke.sh
 
 The smoke script uses Bash and Python 3. It runs the executable with Rune's CPU headless renderer in the `observed` scene (the fixture's board observations applied: a worker inserted above Local B and more output). It drives the keyboard through Rune's scripting CLI: Tab and Down to Local B, Return, a typed draft, then each Worker B by its host-qualified ID. It then checks the accessibility tree: Studio's composer is empty, and Local B's draft and transcript come back. `cargo test` replays every step of the fixture through the real window state, view and key routing, and checks transcript scroll restoration per host.
 
+## Compare with Effort's renderer
+
+The view follows `packages/ui` class by class: comments name the Tailwind class or CSS token each size and colour comes from, `src/theme.rs` holds the tokens and icons, and `assets/` holds the sidebar's `surface-grain` tile (Chromium's 1x rendering, as raw RGBA) and the wordmark. `scripts/parity/local.json` and `studio.json` reproduce the reference captures' state: the worker opened from the sidebar, Local B's draft typed, and its row focused. Render one to compare:
+
+```sh
+RUNE_CPU_FIRST=only cargo run --locked -- --scale 1 --size 960x600 --theme dark --font-smoothing off \
+  --scene observed --script scripts/parity/studio.json --at 1 --snap /tmp/rune-studio.png
+```
+
+`--font-smoothing off` draws text as Chromium does for the renderer (without macOS's smoothing dilation). `matches_the_renderer_geometry` in `src/tests.rs` holds the rects measured in the renderer at 960 × 600 and 1280 × 800.
+
 ## Inspect the shell as an agent
 
 Run `cargo run --locked -- --tree /tmp/effort-rune-tree.json` to export the headless tree. Every row, region and control in the `accessibility` tree has a stable key made of its purpose and the engine's IDs, `purpose:host:session[:worker]`. Each ID is percent-encoded (`%`, `:` and `/`), so namesakes on different hosts and IDs that contain separators never share a key:
@@ -38,7 +49,16 @@ Run `cargo run --locked -- --tree /tmp/effort-rune-tree.json` to export the head
 | `worker:HOST:SESSION:WORKER` | `list-box-option` | Sidebar row that opens a worker's conversation |
 | `transcript:HOST:SESSION:WORKER` | `log` | The worker's transcript, one `message:…:N` label per line |
 | `composer:HOST:SESSION:WORKER` | `multiline-text-input` | The draft for that worker on that host |
-| `send:…`, `sweep:HOST:SESSION`, `archive-effort:…`, `make-effort:…` | `button` | Actions, disabled in this build (only `focus`) |
+| `row-menu:HOST:SESSION` | `button` | An effort row's actions menu trigger (`Atlas: actions`); press it, right-click the row, or press Shift+F10 or the Menu key on the row |
+| `sweep:HOST:SESSION`, `archive-effort:HOST:SESSION` | `menu-item` | Effort upkeep inside that menu, disabled in this build (only `focus`) |
+| `open-in-rex:HOST:SESSION:WORKER` | `button` | Open in Rex for that worker's block, disabled in this build |
+| `harness:…`, `checkout:…` (`HOST:SESSION:WORKER`) | — | The header's harness label (`Claude Code`) and checkout chip (`Checkout demo · writer`), fixture demonstration metadata |
+| `model:HOST:SESSION:WORKER` | `button` | The composer's model picker (`Model: Claude Code · Default · Medium`), disabled in this build |
+| `send:…`, `make-effort:HOST:SESSION` | `button` | Send, and a plain session's promotion in the sidebar, disabled in this build (only `focus`) |
+| `right-panel-toggle` | `button` | Shows or hides the workspace panel of an open worker; inside the sheet while the sheet is open |
+| `inspector:HOST:SESSION:WORKER` | `complementary` or `dialog` | The workspace panel: docked at 380 points when the window leaves the chat room for it (1016 points wide or more), else a sheet `min(42vw, 28rem)` wide that Escape closes |
+| `inspector-tab:{session,inbox,work,blocks,bursts}` | `tab` | The panel's tabs; `inspector-{tab}` is the open `tab-panel` |
+| `burst:HOST:SESSION:WORKER`, `burst-config:HOST:SESSION:WORKER` | `button` | Under Bursts: a running burst (opens its conversation; the open one is `current`) and the open burst's Config disclosure |
 | `conversation-status` | `status` | The worker's state, or a link error such as `host-not-found` |
 
 Names stay short (**Worker B**). Descriptions say what a control does and to which worker, session and host, for example “Open the conversation with Worker B (worker b) in Atlas on host studio. Status: working.” Rows report `selected` and `focused`, so an agent can focus a row by key, press Return, and confirm where the window went.
