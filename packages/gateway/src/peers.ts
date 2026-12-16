@@ -31,7 +31,7 @@ export async function checkPassword(name: string, url: string, password: string 
     if (password !== undefined) throw new Error(`${name} has no bridge password set, so none is saved. To set one, run \`rex-effort serve --password show\` on it.`);
     return;
   }
-  if (password === undefined) throw new Error(`${name} asks for its bridge password. On it, \`rex-effort serve --password show\` prints it.`);
+  if (password === undefined) throw new Error(`${askedForPassword(name)} On it, \`rex-effort serve --password show\` prints it.`);
   if (Array.isArray(info.methods) && info.methods.length === 0) throw new Error(`${name} did not accept that password.`);
 }
 
@@ -81,6 +81,13 @@ export interface ConnectionOptions {
 
 /** The host refused the password, or asks for one this connection has not got. */
 class Locked extends Error {}
+
+// A locked connection's status says what the host answered, and nothing about where to fix it: each client's
+// Connections page names its own control (a browser has none). A failed call has no page around it, so it also says
+// where the password is kept.
+const askedForPassword = (name: string) => `${name} asks for its bridge password.`;
+const refusedPassword = (name: string) => `${name} did not accept the saved password.`;
+const PASSWORD_HOME = "A connection's password is set in the Effort desktop app, in Settings → Connections.";
 
 export class PeerReplyUncertain extends Error {}
 
@@ -185,7 +192,7 @@ export class HostConnection {
         this.version = typeof version === "string" ? version : null;
         // A host that asks for a password lists no methods until the request carries the right one.
         if (auth && Array.isArray(methods) && methods.length === 0)
-          throw new Locked(this.opts.password === undefined ? `${this.name} asks for its bridge password. Add it under Edit connection.` : `${this.name} did not accept the saved password. Enter the current one under Edit connection.`);
+          throw new Locked(this.opts.password === undefined ? askedForPassword(this.name) : refusedPassword(this.name));
         this.methods = Array.isArray(methods) ? new Set(methods) : null;
       } else {
         // A bridge from before /bridge/info: its method list is all it says about itself.
@@ -197,7 +204,7 @@ export class HostConnection {
       }
       const res = await this.fetch(`${this.url}/bridge/events`, { headers: { ...headers, accept: "text/event-stream" }, signal: stream.signal });
       if (this.stopped) return;
-      if (res.status === 401) throw new Locked(`${this.name} did not accept the saved password. Enter the current one under Edit connection.`);
+      if (res.status === 401) throw new Locked(refusedPassword(this.name));
       if (!res.ok || !res.body) throw new Error(`its event stream answered HTTP ${res.status}`);
       this.attempt = 0;
       this.set(this.version === this.opts.version ? "up" : "outdated", this.version === this.opts.version ? null
@@ -317,8 +324,8 @@ export class HostConnection {
     }
     if (res.status === 401) {
       // Its password changed under an open connection: say so now, and let the connection find out the rest.
-      this.stream?.abort(new Locked(`${this.name} did not accept the saved password. Enter the current one under Edit connection.`));
-      const message = `${this.name} did not accept the saved password. Enter the current one under Edit connection.`;
+      this.stream?.abort(new Locked(refusedPassword(this.name)));
+      const message = `${refusedPassword(this.name)} ${PASSWORD_HOME}`;
       if (receiptRun) throw new PeerRunUnavailable(message);
       throw new Error(message);
     }
@@ -340,7 +347,8 @@ export class HostConnection {
   /** One bridge call on the host: `args` and the answer are named for this app. */
   async call(method: string, args: readonly unknown[]): Promise<unknown> {
     if (this.state === "down" || this.state === "locked") {
-      const message = this.error ?? `${this.name} is not reachable`;
+      const reason = this.error ?? `${this.name} is not reachable`;
+      const message = this.state === "locked" ? `${reason} ${PASSWORD_HOME}` : reason;
       if (method === "runReceipt") throw new PeerRunUnavailable(message);
       throw new Error(message);
     }
