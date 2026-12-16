@@ -244,3 +244,12 @@ test("profile prompt, folder and lists are refused when they can't work, on ever
   const rows = await request("settings.patch", { scope, key: "burst.profiles.ui", fields: { model: "opus" } });
   assert.match(rows.find((r: { key: string }) => r.key === "burst.profiles.ui.prompt").problem, /not a path/);
 });
+
+test("an effort override of a global profile saved before the name rule is not refused as a new name", async t => {
+  const { home, request } = isolated(t);
+  const long = "x".repeat(65);
+  writeFileSync(join(home, "burst.json"), JSON.stringify({ profiles: { [long]: { agent: "claude" } } }));
+  const rows = await request("settings.editor.patch", { scope, key: `burst.profiles.${long}`, fields: { model: "opus" } });
+  assert.equal(rows.find((r: { key: string }) => r.key === `burst.profiles.${long}.model`).value, "opus");
+  await assert.rejects(request("settings.editor.patch", { scope, key: `burst.profiles.${"y".repeat(65)}`, fields: { model: "opus" } }), /64 characters at most/);
+});

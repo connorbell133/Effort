@@ -62,9 +62,11 @@ export function config(cfg: Bag, a: Bag, effortOnly = false) {
     const data = a.glob && !existsSync(path) ? {} : readJson(path);
     if (!object(data)) throw Error(path + ": expected an object");
     // A profile or harness is named by its key: a new one follows the name rule the editors show at the field. One saved
-    // before the rule keeps working, so only a name this write adds is judged.
-    const group = (a.glob ? data : data.burst)?.[named[0]!];
-    if (a.op !== "unset" && ["profiles", "agents"].includes(named[0]!) && named[1] !== undefined && !(object(group) && Object.hasOwn(group, named[1]))) {
+    // before the rule keeps working, so only a name this write adds is judged: one known at this file or any layer below
+    // (an effort's override of a global profile) is not new.
+    const known = (layer: unknown) => object(layer) && object(layer[named[0]!]) && Object.hasOwn(layer[named[0]!], named[1]!);
+    const exists = () => known(a.glob ? data : data.burst) || known(starter) || known(loadBurst(cfg, undefined, { initialize: false }));
+    if (a.op !== "unset" && ["profiles", "agents"].includes(named[0]!) && named[1] !== undefined && !exists()) {
       const noun = named[0] === "profiles" ? "profile" : "harness";
       const problem = configNameProblem(named[1], { noun });
       if (problem) throw Error(`${noun === "profile" ? "Profile" : "Harness"} name ${JSON.stringify(named[1])}: ${problem}`);
