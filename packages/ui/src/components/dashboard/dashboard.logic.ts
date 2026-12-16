@@ -1,5 +1,6 @@
 // What the effort dashboard counts and orders, from `board --json`. Pure, so it is tested without a DOM.
 import { burstValueProblem } from "../../shared/configRules.ts";
+import { upkeepSentence } from "./archive.logic.ts";
 import type { Block, EffortHome, InboxItem } from "../../shared/effort";
 import { burstTree, hasChat, isAgent } from "../../lib/blocks.ts";
 import { UNMANAGED_SESSION_NOTE, type SessionKind } from "../../lib/effortState.logic.ts";
@@ -129,7 +130,8 @@ export function upkeepPlan(lines: readonly string[]): PlanSection[] {
     else if ((m = line.match(/^kept (.+?): (.+)$/))) add("kept", { name: m[1]!, detail: m[2]! });
     else if ((m = line.match(/^(?:would )?forget \d+ finished bursts?: (.+)$/))) for (const n of m[1]!.split(", ")) add("forget", { name: n, id: n });
     else if ((m = line.match(/^(\/\S+): (.+)$/))) add("update", { name: base(m[1]!), detail: m[2]!, title: m[1]! });
-    else add("other", { name: line });
+    // A line the plan does not know yet still reads as the app's own words, never the CLI's `would …`.
+    else add("other", { name: upkeepSentence(line) });
   }
   return (Object.keys(PLAN_LABELS) as PlanSection["key"][]).flatMap((key) => (out.has(key) ? [{ key, label: PLAN_LABELS[key], items: out.get(key)! }] : []));
 }

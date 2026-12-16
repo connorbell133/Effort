@@ -13,7 +13,7 @@ import { SkillChoices } from "../skills/SkillChoices";
 import { runLabel, skillPlan } from "../skills/skillChoices.logic";
 import { dashboardUpkeeps, upkeepInputs, upkeepPlan, type DashboardUpkeep, type PlanSection } from "./dashboard.logic";
 import type { SessionKind } from "../../lib/effortState.logic";
-import { archiveLines, archiveSummary } from "./archive.logic";
+import { archiveLines, archivePreview, archiveSummary, upkeepSentence } from "./archive.logic";
 import { CheckoutPlanRow, type CheckoutProposal } from "./CheckoutMap";
 import { BurstFailureNotice, BurstRecoveryNotice, useBurstRecovery } from "./BurstRecovery";
 import { cn, isMacPlatform } from "../../lib/utils";
@@ -415,19 +415,33 @@ function ToastLines({ lines }: { lines: string[] }) {
   );
 }
 
-/** Doctor's problems, or archive's preview: what it does, then what it leaves on disk (worktrees, branches, the effort config). */
+/** Doctor's problems, as the engine reports them. */
 function LinesView({ lines }: { lines: string[] }) {
-  const { steps, kept } = archiveLines(lines);
+  return (
+    <ul className="space-y-1 rounded-lg bg-muted px-3 py-2 font-mono text-xs">
+      {lines.map((l, i) => (
+        <li key={i}>{l}</li>
+      ))}
+    </ul>
+  );
+}
+
+/** Archive's preview: what it will do, in the app's words, then what it leaves on disk (worktrees, branches, the effort config). */
+function ArchiveView({ lines }: { lines: string[] }) {
+  const { steps, kept } = archivePreview(lines);
+  const raw = archiveLines(lines).steps;
   return (
     <div className="space-y-4">
-      <ul className="space-y-1 rounded-lg bg-muted px-3 py-2 font-mono text-xs">
-        {steps.map((l, i) => (
-          // close names uncommitted work file by file: what closing would strand.
-          <li key={i} className={cn(l.startsWith("uncommitted in ") && "text-warning-foreground")}>
-            {l}
-          </li>
-        ))}
-      </ul>
+      <section aria-label="What Archive does">
+        <ul className="list-disc space-y-1 pl-5 text-sm">
+          {steps.map((l, i) => (
+            // close names uncommitted work file by file: what closing would strand.
+            <li key={i} className={cn(raw[i]!.startsWith("uncommitted in ") && "text-warning-foreground")}>
+              {l}
+            </li>
+          ))}
+        </ul>
+      </section>
       {kept.length ? (
         <section aria-label="Kept on disk">
           <h3 className="mb-1 flex items-baseline gap-1.5 text-xs font-medium text-muted-foreground">
@@ -435,10 +449,10 @@ function LinesView({ lines }: { lines: string[] }) {
             <span className="tabular-nums">{kept.length}</span>
           </h3>
           <p className="mb-1.5 text-xs text-muted-foreground">Archive leaves these in place. Sweep first to remove merged worktrees and branches.</p>
-          <ul className="space-y-1 rounded-lg border border-border/70 px-3 py-2 font-mono text-xs text-muted-foreground">
+          <ul className="space-y-1 rounded-lg border border-border/70 px-3 py-2 text-xs text-muted-foreground">
             {kept.map((l, i) => (
               <li key={i} className="break-all">
-                {l}
+                {upkeepSentence(l)}
               </li>
             ))}
           </ul>
@@ -536,6 +550,8 @@ export function UpkeepDialog({ kind, effort, onClose }: { kind: Upkeep; effort: 
             <p className="text-sm text-muted-foreground">{u.empty}</p>
           ) : planned(kind) ? (
             <PlanView sections={upkeepPlan(lines)} {...(pick ? { skip, onSkip } : {})} />
+          ) : kind === "close" ? (
+            <ArchiveView lines={lines} />
           ) : (
             <LinesView lines={lines} />
           )}
