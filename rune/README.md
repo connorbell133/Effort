@@ -21,7 +21,7 @@ Run Cargo commands from `rune/` so rustup reads the pinned toolchain. The first 
 EFFORT_RUNE_ENGINE=installed cargo run --locked
 ```
 
-The window then starts empty and reads this Mac's owner through `rex-effort-engine serve --connect`, which starts the owner when none is running. It picks the executable as the desktop does: `REX_EFFORT_ENGINE_EXECUTABLE`, then `REX_EFFORT_ENGINE_ENTRY` (run with `node`), then `rex-effort-engine` on `PATH`. The window only reads, and mutating controls stay unavailable.
+The window then starts empty and reads this Mac's owner through `rex-effort-engine serve --connect`, which starts the owner when none is running. From a checkout it picks the executable as the desktop does: `REX_EFFORT_ENGINE_EXECUTABLE`, then `REX_EFFORT_ENGINE_ENTRY` (run with `node`), then `rex-effort-engine` on `PATH`. The window only reads, and mutating controls stay unavailable.
 
 `src/engine/` holds the protocol and one relay per host, and `src/live.rs` applies its updates to the window. A reply is applied only if nothing newer asked for the same thing, and a conversation only if the current selection asked for it. A host that goes away shows `host-unavailable` and is read again when the relay reconnects. Worker rows update from ordered Board patches. Rune keeps the last Board while fetching a fresh snapshot after a gap or reconnect. A reply can establish a new engine epoch, and subsequent frames from a retired epoch are discarded.
 
@@ -59,6 +59,39 @@ Limits of this stage:
 | `InspectStatus` | Inspect progress and resources (long-running) |
 
 `dismiss` forgets an inspected submission. `tests/recovery.rs` injects the failures.
+
+## The installable preview
+
+An opt-in Apple Silicon build that installs beside Effort as **Effort Rune Preview** (`com.connorbell133.effort.rune-preview`). It is not part of any release or download. It has the limits of the engine mode above: it reads this Mac's engine and sends nothing.
+
+Build it from `rune/` on an Apple Silicon Mac, with the toolchain above:
+
+```sh
+bash scripts/preview/package.sh      # dist/Effort-Rune-Preview-VERSION-arm64.dmg and its SHA-256
+```
+
+**Install:** open the DMG and drag the app to Applications. Install Effort too: the preview runs the engine inside `Effort.app`, with that app's runtime, so it needs no Node.
+
+**Uninstall:** quit it, move the app to the Trash, and remove whatever macOS kept for it:
+
+```sh
+rm -rf ~/Library/Preferences/com.connorbell133.effort.rune-preview.plist \
+  "$HOME/Library/Saved Application State/com.connorbell133.effort.rune-preview.savedState" \
+  ~/Library/Caches/com.connorbell133.effort.rune-preview
+```
+
+The preview writes no settings of its own, and nothing above belongs to Electron Effort. Do not remove `~/.rex-effort` or Effort's own data.
+
+**Which engine:** `REX_EFFORT_ENGINE_EXECUTABLE`, then `REX_EFFORT_ENGINE_ENTRY`, then `Effort.app` in `~/Applications` or `/Applications` (only with bundle identifier `com.connorbell133.effort`; its code signature is not checked), then `rex-effort-engine` on `PATH`. `EFFORT_RUNE_APPS=FOLDER` looks for `Effort.app` in that folder only, for checks. The relay, and any owner it starts, gets the login shell's `PATH`; a shell that gives no answer within 10 seconds is stopped and the usual folders are used.
+
+**Signing and distribution:** by default the build is signed ad hoc, which runs on the Mac that built it. A copy downloaded to another Mac is blocked by Gatekeeper. To distribute one, set `CODESIGN_IDENTITY` to a Developer ID Application identity and set `APPLE_API_KEY` (path to the `.p8`), `APPLE_API_KEY_ID` and `APPLE_API_ISSUER`, as for [Effort's release](../docs/macos-release.md). The script then signs with the hardened runtime, notarizes and staples the app and the DMG. That path has not been run. Hand the DMG and its SHA-256 to testers directly; do not attach it to an Effort release, whose update feed belongs to Electron.
+
+**Check an install:** this opens a window. It installs from the DMG into a new folder under `/private/tmp`, launches against a fixture engine, quits, checks the engine owner is still there, and uninstalls. The folder is kept.
+
+```sh
+pnpm --dir ../engine/node install --frozen-lockfile && pnpm --dir ../engine/node build --engine-only
+bash scripts/preview/proof.sh dist/*.dmg ../engine/node/dist
+```
 
 ## Check the shell
 

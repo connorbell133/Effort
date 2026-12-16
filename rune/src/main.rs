@@ -119,9 +119,11 @@ fn shell() -> AppSpec<Shell> {
             }
         })],
         families: (theme::FONT_SANS, "ui-monospace"),
-        // `EFFORT_RUNE_ENGINE=installed` reads this Mac's Effort engine; the default is the fixture.
+        // The packaged app reads this Mac's Effort engine. From a checkout the default is the fixture,
+        // and `EFFORT_RUNE_ENGINE=installed` reads the engine.
         setup: Some(|s, wake| {
-            let installed = std::env::var("EFFORT_RUNE_ENGINE").is_ok_and(|v| v == "installed");
+            let installed = std::env::var("EFFORT_RUNE_ENGINE")
+                .map_or(engine::transport::bundled(), |v| v == "installed");
             if installed && s.live.is_none() {
                 s.connect(
                     vec![("local".into(), engine::transport::installed_relay())],
@@ -130,11 +132,27 @@ fn shell() -> AppSpec<Shell> {
             }
         }),
         poll: Some(|s, _, _| s.poll()),
-        ..AppSpec::new("Effort", (960.0, 600.0), Shell::from_fixture, view::view)
+        ..AppSpec::new(
+            if engine::transport::bundled() {
+                "Effort Rune Preview"
+            } else {
+                "Effort"
+            },
+            (960.0, 600.0),
+            Shell::from_fixture,
+            view::view,
+        )
     }
 }
 
 fn main() {
+    let mut args = std::env::args_os().skip(1);
+    if args
+        .next()
+        .is_some_and(|a| a == engine::transport::RELAY_FLAG)
+    {
+        return engine::transport::run_relay(args.collect());
+    }
     // Rune handles windowed launch and headless CLI flags from the same app specification.
     // Chromium's page text, which Effort's renderer is, measures closest to unsmoothed glyphs.
     rune::App::new(shell())

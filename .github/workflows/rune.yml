@@ -42,3 +42,28 @@ jobs:
         run: cargo test --locked
       - name: Scripted headless smoke
         run: bash scripts/headless-smoke.sh
+
+  preview:
+    # A fresh hosted Mac: package the preview, then install, launch, quit and uninstall it against a
+    # fixture engine. It does not install the released Effort app or interact with the window.
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 24 }
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with: { version: '10.26.2' }
+      - name: Build the fixture engine
+        run: |
+          pnpm --dir engine/node install --frozen-lockfile
+          pnpm --dir engine/node build --engine-only
+      - name: Install pinned Rust toolchain
+        working-directory: rune
+        run: rustup install --no-self-update
+      - name: Package the preview
+        run: bash rune/scripts/preview/package.sh
+      - name: Install, launch, quit and uninstall
+        run: bash rune/scripts/preview/proof.sh rune/dist/*.dmg engine/node/dist
