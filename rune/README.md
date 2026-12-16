@@ -11,9 +11,28 @@ cd rune
 cargo run --locked
 ```
 
-A window titled **Effort** opens with the sidebar and conversation, filled from the shared navigation fixture (`tests/fixtures/rune/navigation/worker-navigation.json`). Press Tab to reach the sidebar, Up and Down to move between sessions and workers on every host, and Return to open one. Drafts and transcript scroll positions stay with each worker on its own host. Sweep and Archive effort are in each effort row's actions menu, as in Effort. This build has no engine: Send, Sweep, Archive effort and Make this an effort are shown with their targets but are unavailable, so nothing is ever sent. Chrome Effort draws but this build does not connect (search, the setup guide, settings, the panel toggles, the inspector's other tabs) is drawn, disabled and described as not connected.
+A window titled **Effort** opens with the sidebar and conversation, filled from the shared navigation fixture (`tests/fixtures/rune/navigation/worker-navigation.json`). Press Tab to reach the sidebar, Up and Down to move between sessions and workers on every host, and Return to open one. Drafts and transcript scroll positions stay with each worker on its own host. Sweep and Archive effort are in each effort row's actions menu, as in Effort. This fixture mode has no engine: Send, Sweep, Archive effort and Make this an effort are shown with their targets but are unavailable, so nothing is ever sent. Chrome Effort draws but this build does not connect (search, the setup guide, settings, the panel toggles, the inspector's other tabs) is drawn, disabled and described as not connected.
 
 Run Cargo commands from `rune/` so rustup reads the pinned toolchain. The first build downloads the Rust toolchain, Rune, and other locked dependencies. Cargo resolves Rune's workspace companion crates from the same Git revision as the direct dependency.
+
+## Read the installed engine
+
+```sh
+EFFORT_RUNE_ENGINE=installed cargo run --locked
+```
+
+The window then starts empty and reads this Mac's owner through `rex-effort-engine serve --connect`, which starts the owner when none is running. It picks the executable as the desktop does: `REX_EFFORT_ENGINE_EXECUTABLE`, then `REX_EFFORT_ENGINE_ENTRY` (run with `node`), then `rex-effort-engine` on `PATH`. It only reads, and mutating controls stay unavailable.
+
+`src/engine/` holds the protocol and one relay per host, and `src/live.rs` applies its updates to the window. A reply is applied only if nothing newer asked for the same thing, and a conversation only if the current selection asked for it. A host that goes away shows `host-unavailable` and is read again when the relay reconnects.
+
+Limits of this stage:
+
+- Only this Mac (`local`) is connected.
+- Board patches are ignored, so a worker's state updates when it is selected or the engine reconnects.
+- A conversation shows the latest 100 messages, and every role is drawn like a reply.
+- A request has no timeout: a silent owner leaves a view empty until it is selected again.
+
+`tests/live_relay.rs` and `shows_one_live_worker_in_the_window` in `src/tests.rs` are ignored by default. They check one real worker against a private Effort stage; the header of `live_relay.rs` says how to run them.
 
 ## Check the shell
 
