@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "hosts": [
+    { "id": "local", "state": "available" },
+    { "id": "studio", "state": "available" },
+    { "id": "offline", "state": "unavailable" }
+  ],
+  "sessions": [
+    {
+      "host": "local", "id": "atlas", "name": "Atlas", "kind": "effort",
+      "workers": [
+        { "id": "a", "name": "Worker A", "state": "working", "output": ["Local A is preparing."] },
+        { "id": "b", "name": "Worker B", "state": "working", "output": ["Local B started."] }
+      ]
+    },
+    {
+      "host": "studio", "id": "atlas", "name": "Atlas", "kind": "effort",
+      "workers": [
+        { "id": "b", "name": "Worker B", "state": "working", "output": ["Studio B started."] }
+      ]
+    },
+    {
+      "host": "local", "id": "scratch", "name": "Scratch", "kind": "session",
+      "workers": []
+    }
+  ],
+  "steps": [
+    {
+      "action": { "type": "open-link", "target": { "host": "local", "session": "atlas", "worker": null } },
+      "expect": { "selection": { "host": "local", "session": "atlas", "worker": null }, "status": null, "effortActions": true, "outboundCommands": 0 }
+    },
+    {
+      "action": { "type": "open-worker-by-keyboard", "target": { "host": "local", "session": "atlas", "worker": "b" } },
+      "expect": { "selection": { "host": "local", "session": "atlas", "worker": "b" }, "status": "working", "focus": "selected-worker", "output": ["Local B started."], "draft": "", "outboundCommands": 0 }
+    },
+    {
+      "action": { "type": "insert-worker", "host": "local", "session": "atlas", "before": "b", "worker": { "id": "inserted", "name": "Inserted worker", "state": "working", "output": [] } },
+      "expect": { "selection": { "host": "local", "session": "atlas", "worker": "b" }, "status": "working", "focus": "selected-worker", "workerOrder": ["a", "inserted", "b"], "output": ["Local B started."], "outboundCommands": 0 }
+    },
+    {
+      "action": { "type": "append-output", "target": { "host": "local", "session": "atlas", "worker": "b" }, "text": "Local B is still streaming." },
+      "expect": { "selection": { "host": "local", "session": "atlas", "worker": "b" }, "status": "working", "focus": "selected-worker", "output": ["Local B started.", "Local B is still streaming."], "outboundCommands": 0 }
+    },
+    {
+      "action": { "type": "edit-draft", "text": "Local B's unsent draft." },
+      "expect": { "selection": { "host": "local", "session": "atlas", "worker": "b" }, "status": "working", "draft": "Local B's unsent draft.", "outboundCommands": 0 }
+    },
+    {
+      "action": { "type": "open-worker-by-keyboard", "target": { "host": "studio", "session": "atlas", "worker": "b" } },
+      "expect": { "selection": { "host": "studio", "session": "atlas", "worker": "b" }, "status": "working", "focus": "selected-worker", "output": ["Studio B started."], "draft": "", "outboundCommands": 0 }
+    },
+    {
+      "action": { "type": "open-worker-by-keyboard", "target": { "host": "local", "session": "atlas", "worker": "b" } },
+      "expect": { "selection": { "host": "local", "session": "atlas", "worker": "b" }, "status": "working", "focus": "selected-worker", "output": ["Local B started.", "Local B is still streaming."], "draft": "Local B's unsent draft.", "outboundCommands": 0 }
+    },
+    {
+      "action": { "type": "open-link", "target": { "host": "local", "session": "scratch", "worker": null } },
+      "expect": { "selection": { "host": "local", "session": "scratch", "worker": null }, "status": null, "sessionKind": "session", "effortActions": false, "outboundCommands": 0 }
+    },
+    {
+      "action": { "type": "open-link", "target": { "host": "offline", "session": "atlas", "worker": "b" } },
+      "expect": { "selection": null, "status": "host-unavailable", "unresolvedTarget": { "host": "offline", "session": "atlas", "worker": "b" }, "effortActions": false, "outboundCommands": 0 }
+    },
+    {
+      "action": { "type": "open-link", "target": { "host": "unknown", "session": "atlas", "worker": "b" } },
+      "expect": { "selection": null, "status": "host-not-found", "unresolvedTarget": { "host": "unknown", "session": "atlas", "worker": "b" }, "effortActions": false, "outboundCommands": 0 }
+    }
+  ]
+}
