@@ -11,10 +11,11 @@ export class NotFoundError extends Error {
 }
 
 /**
- * The engine names a Rex session that is not there this way (core.ts sessionId), and a name with no effort config,
- * such as a plain Rex session asked for its project, this way (launch.ts selectedOwner, EFT-276).
+ * The engine names a Rex session that is not there, or a block no session has, this way (core.ts sessionId), and a
+ * name with no effort config, such as a plain Rex session asked for its project, this way (launch.ts selectedOwner,
+ * EFT-276).
  */
-const MISSING_SESSION = /\bno (?:Rex session|configured effort) named\b/;
+const MISSING_SESSION = /\bno (?:Rex session|configured effort) named\b|\bno Rex session has block\b/;
 
 /** True for an error that means the thing asked for is not on this host. */
 export function isNotFound(error: unknown): boolean {

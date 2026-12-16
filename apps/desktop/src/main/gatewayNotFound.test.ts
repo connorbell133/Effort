@@ -37,7 +37,8 @@ test("the gateway answers a missing session 404 on board, inspectProject and tra
         throw new EngineError("operation_failed", "Project leads require a configured effort");
       }
       if (operation === "terminal.history") throw new EngineError("operation_failed", "Could not read this effort's terminal history.");
-      if (operation === "caller.resolve") throw new EngineError("operation_failed", "no Rex session named " + params.block);
+      // core.ts sessionId names a missing block as a block (EFT-322), not "no Rex session named block:…".
+      if (operation === "caller.resolve") throw new EngineError("operation_failed", "no Rex session has block " + params.block);
       if (operation === "archived") return [];
       if (operation === "transcript.resolve") return null; // no effort recorded a transcript for it (EFT-286)
       throw Error("unexpected " + operation);
@@ -60,6 +61,9 @@ test("the gateway answers a missing session 404 on board, inspectProject and tra
     assert.equal(answer.body.code, "not_found", name);
   }
   assert.match((await post(port, "inspectProject", ["NoSuchEffort"])).body.error, /No effort or Rex session named NoSuchEffort/);
+  const block = (await post(port, "transcriptSlice", ["block:xyz"])).body.error;
+  assert.match(block, /no Rex session has block block:xyz/);
+  assert.doesNotMatch(block, /session named block:/, "a block id is not a session name (EFT-322)");
 
   // A plain Rex session is on this host, but owns no project: an expected answer, not a server fault (EFT-276).
   const plain = await post(port, "inspectProject", ["Effort App"]);
