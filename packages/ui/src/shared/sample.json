@@ -27,7 +27,7 @@
       "continue": "--resume {conversation}",
       "prompt": "-- {prompt}",
       "dialogs": {
-        "Allow external CLAUDE.md file imports?": "enter",
+        "Yes, allow external imports": "enter",
         "Yes, I trust this folder": "enter"
       }
     },
@@ -39,7 +39,7 @@
       "effort": "-c model_reasoning_effort={effort}",
       "prompt": "-- {prompt}",
       "dialogs": {
-        "Trust this folder?": "enter"
+        "Trust and continue": "enter"
       },
       "thread": {
         "approvalPolicy": "never",

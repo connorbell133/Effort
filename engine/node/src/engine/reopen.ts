@@ -106,6 +106,6 @@ async function reopenLocked(cfg: Bag, spec: string, signal?: AbortSignal, provis
     };
   });
   record(cfg, "reopen", { block: bid, from: id, agent, name, conversation: conversation.session_id });
-  if (!lead && !(await settle(sid, bid, h.dialogs || {}))) throw Error(`${name} did not start in its new block ${bid}`);
+  if (!lead && !(await settle(sid, bid, h.dialogs || {})).started) throw Error(`${name} did not start in its new block ${bid}`);
   return { effort: cfg.name, block: bid, session: cfg.session, agent, reopened: true };
 }

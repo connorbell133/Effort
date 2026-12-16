@@ -118,6 +118,64 @@ test("burst writes a ticket brief, answers startup once and detaches only the ne
   }
 });
 
+test("a burst whose harness stops at a picker Effort won't answer blind gets an ask, and no key is pressed (EFT-312)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "rex-effort-burst-"));
+  const sid = "session:fixture",
+    bid = "block:" + randomUUID(),
+    config = join(dir, "effort.json"),
+    log = join(dir, "rex-calls"),
+    fake = join(dir, "rex");
+  const server = createServer((peer) => peer.once("data", () => peer.end('{"running":true}\n')));
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(address(bid, true), resolve));
+  try {
+    writeFileSync(
+      config,
+      JSON.stringify({
+        session: sid,
+        state: join(dir, "state.json"),
+        // A user's dialog that names the question, not a choice: which row Enter takes is the harness's call.
+        burst: {
+          agents: { fixture: { cmd: "fake-harness", kind: "codex", dialogs: { "Trust this folder?": "enter" } } },
+          profiles: { fixture: { agent: "fixture", place: "dir" } },
+          default: "fixture",
+        },
+      }),
+    );
+    const picker = "  Trust this folder? Codex can read, edit, and run files here.\n\n  1. Trust and continue\n› 2. Quit\n\n  enter continue";
+    writeFileSync(
+      fake,
+      `#!${process.execPath}
+      const args=process.argv.slice(2);
+      require("node:fs").appendFileSync(${JSON.stringify(log)},JSON.stringify(args)+"\\n");
+      let result={};
+      if(args[0]==="do") result={blocks:[],view:{windows:[]}};
+      else if(args[0]==="window") result={block_ids:[${JSON.stringify(bid)}]};
+      else if(args.includes("process")) result={foreground:{name:"fake-harness"}};
+      else if(args.includes("format")) result={content:${JSON.stringify(picker)}};
+      console.log(JSON.stringify(result));`,
+    );
+    chmodSync(fake, 0o700);
+    const program = `
+      import { createBurst } from ${JSON.stringify(new URL("./launch.ts", import.meta.url).href)};
+      import { loadConfig } from ${JSON.stringify(new URL("./core.ts", import.meta.url).href)};
+      await createBurst(loadConfig(${JSON.stringify(config)}), { prompt: "Reply OK", name: "plain", dir: ".", approved: true },
+        { requestId: "fixture-picker", cwd: ${JSON.stringify(dir)}, actor: "fixture" });
+    `;
+    await promisify(execFile)(process.execPath, ["--input-type=module", "-e", program], {
+      env: { ...process.env, PATH: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir },
+    });
+    const calls = readFileSync(log, "utf8").trimEnd().split("\n").map((line) => JSON.parse(line) as string[]);
+    // On main Enter went into the picker, on "Quit".
+    assert.deepEqual(calls.filter((c) => c[0] === "send-key"), []);
+    const ask = readFileSync(join(dir, "actions.jsonl"), "utf8").trimEnd().split("\n").map((l) => JSON.parse(l)).find((a) => a.action === "ask");
+    assert.equal(ask?.by, bid);
+    assert.match(ask.text, /plain is waiting at a startup question .*"Trust this folder\?" is not one of the choices on screen \(Trust and continue · Quit\)/);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a burst into another worktree of a repository records the branch its new worktree was made from", async () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "rex-effort-base-")));
   const sid = "session:fixture",
