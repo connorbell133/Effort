@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { folderPath, hasProjectSetupProblems, projectSetup, projectSetupProblemText } from "./projectSetupRules.ts";
+import { folderPath, hasProjectSetupProblems, projectSetup, projectSetupProblemText, type ProjectSetupValue } from "./projectSetupRules.ts";
 
-const valid = {
+const valid: ProjectSetupValue = {
   name: "Notes",
   folders: [{ path: "/Users/me/Notes", repo: "me/notes", prefixes: ["APP", "WEB-12"] }],
   linear_projects: [{ id: "abc_123-x", name: "Roadmap" }],
 };
-const problems = (draft: Partial<typeof valid> & Record<string, unknown>) => projectSetup({ ...valid, ...draft }).problems;
+const problems = (draft: Record<string, unknown>) => projectSetup({ ...valid, ...draft }).problems;
 
 test("a setup the engine accepts has no problems and is stored as given", () => {
   const { value, problems: found } = projectSetup(valid);
