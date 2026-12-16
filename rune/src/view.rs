@@ -145,7 +145,7 @@ fn sidebar(s: &Shell, grain: &Pixels, p: &Palette) -> El {
         .child(sidebar_header(p))
         .child(scope_and_search(p))
         .child(sidebar_list(s, p))
-        .child(sidebar_footer(p))
+        .child(sidebar_footer(s.live.is_some(), p))
 }
 
 /// `SidebarChromeHeader`: the toggle at `--workspace-controls-left` (8) and the wordmark at
@@ -751,13 +751,20 @@ fn reveal_row(key: String, tx: &mut Tx) {
 }
 
 /// `SidebarChromeFooter`: the setup guide and the settings button.
-fn sidebar_footer(p: &Palette) -> El {
-    let setup = chrome_on(
-        col(),
-        "setup-guide",
-        "Setup guide",
-        "Opens the setup checklist; 0/1 is the reference fixture's state, not a check of this Mac.",
-    );
+fn sidebar_footer(live: bool, p: &Palette) -> El {
+    // This build runs no setup check, so only the fixture shows a count.
+    let (count, what) = if live {
+        (
+            "not checked",
+            "Opens the setup checklist; setup is not checked by this build.",
+        )
+    } else {
+        (
+            "0/1",
+            "Opens the setup checklist; 0/1 is the reference fixture's state, not a check of this Mac.",
+        )
+    };
+    let setup = chrome_on(col(), "setup-guide", "Setup guide", what);
     col()
         .key("sidebar-footer")
         .px(8.0)
@@ -777,7 +784,7 @@ fn sidebar_footer(p: &Palette) -> El {
                         .center_y()
                         .child(icon(&theme::CIRCLE_ALERT, 14.0).color(p.destructive))
                         .child(text("Setup guide").font(XS_MEDIUM).color(p.fg).grow(1.0))
-                        .child(text("0/1").font(XS).color(p.fg.alpha(0.7))),
+                        .child(text(count).font(XS).color(p.fg.alpha(0.7))),
                 )
                 .child(row().mt(8.0).h(2.0).radius(1.0).fill(p.muted_surface)),
         )

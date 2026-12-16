@@ -763,6 +763,17 @@ fn a_late_read_never_reaches_the_window_and_a_restarted_engine_is_read_again() {
     });
 
     assert!(read(&mut rt, |s| s.presentation.is_empty()));
+    // The fixture's setup count says nothing about this Mac.
+    rt.frame(0.0);
+    let nodes = tree(&rt);
+    let guide = node(&nodes, "setup-guide").expect("the setup guide is drawn");
+    assert!(
+        guide["description"]
+            .as_str()
+            .unwrap()
+            .contains("not checked")
+    );
+    assert!(!Value::from(nodes).to_string().contains("0/1"));
     let a = Target::worker("local", "Atlas", "block:a");
     let b = Target::worker("local", "Atlas", "block:b");
     pump(&mut rt, "the board", |n| {
