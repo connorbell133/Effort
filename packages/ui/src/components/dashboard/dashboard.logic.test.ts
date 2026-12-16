@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Block, EffortHome, InboxItem, PR, Ticket } from "../../shared/effort";
-import { agentRows, dashboardIntro, dashboardUpkeeps, editText, effortKpis, engineMetric, needsYou, otherBlocks, pageOf, profileKey, upkeepPlan, GONE_HOLDS } from "./dashboard.logic.ts";
+import { agentRows, dashboardIntro, dashboardUpkeeps, editText, effortKpis, engineMetric, needsYou, otherBlocks, pageOf, profileKey, upkeepInputs, upkeepPlan, GONE_HOLDS } from "./dashboard.logic.ts";
 import { ticketStage, workTree } from "../../lib/effortWork.ts";
 import { sessionKind, UNMANAGED_SESSION_NOTE } from "../../lib/effortState.logic.ts";
 
@@ -147,4 +147,15 @@ test("a plain session's dashboard says it is not an effort and offers no effort 
   // Not listed yet: neither the effort actions nor Make this an effort until the portfolio answers.
   assert.deepEqual(dashboardUpkeeps(sessionKind(undefined), true), ["doctor"]);
   assert.equal(dashboardIntro(sessionKind(undefined)).makeEffort, false);
+});
+
+test("a cleanup preview reloads when the effort's blocks, queue or checkouts change, not when a block's status flips", () => {
+  const block = (id: string, status: string) => ({ id, role: "agent", name: id, status }) as unknown as EffortHome["blocks"][number];
+  const home = (blocks: EffortHome["blocks"], changes = 0) =>
+    ({ blocks, queue: [], checkouts: [{ path: "/w", branch: "main", head: "a", changes, blocks: blocks.map((b) => b.id) }] }) as unknown as EffortHome;
+  const before = upkeepInputs(home([block("block:lead", "working"), block("block:qa", "idle")]));
+  assert.equal(upkeepInputs(home([block("block:qa", "working"), block("block:lead", "idle")])), before);
+  assert.notEqual(upkeepInputs(home([block("block:lead", "idle")])), before);
+  assert.notEqual(upkeepInputs(home([block("block:lead", "working"), block("block:qa", "idle")], 1)), before);
+  assert.equal(upkeepInputs(null), null);
 });

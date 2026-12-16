@@ -33,3 +33,10 @@ for (const action of ["sweep", "retire", "close"] as const) {
     assert.equal(existsSync(join(home, "state", "Plain Session")), false, "no state directory for a plain session");
   });
 }
+
+test("closing one named block still works in a plain session: only effort-wide upkeep is refused", async () => {
+  const plain = loadConfig("Plain Session", { allowPath: false });
+  const request = { effort: plain.name, action: "retire" as const, block: "block:00000000-0000-4000-8000-000000000001", exactBlock: true };
+  // Past the effort gate it goes on to ask Rex, which this test has none of.
+  await assert.rejects(previewUpkeep(plain, request), (e: Error) => !/not a configured effort/.test(e.message));
+});

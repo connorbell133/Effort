@@ -38,10 +38,14 @@ function scope(cfg: Bag, request: UpkeepRequest): string {
   return JSON.stringify([cfg.state, cfg.session, request.action, request.block ?? null, !!request.exactBlock]);
 }
 
-// Sweep, retire and archive act on an effort's own records and blocks. A plain Rex session has neither, so both entry
-// points refuse it for every caller (CLI, desktop, browser) before taking a lock or reading Rex.
+// Sweep, retire (an effort's finished blocks) and archive act on an effort's own records and blocks. A plain Rex session
+// has neither, so both entry points refuse them for every caller (CLI, desktop, browser) before taking a lock or reading
+// Rex. Closing one named block (`retire BLOCK`, the app's Retire / Stop on a block row) works in any session.
+function requireUpkeepScope(cfg: Bag, request: UpkeepRequest) {
+  if (!(request.action === "retire" && request.block)) requireEffort(cfg);
+}
 export async function previewUpkeep(cfg: Bag, request: UpkeepRequest, signal?: AbortSignal): Promise<UpkeepPreview> {
-  requireEffort(cfg);
+  requireUpkeepScope(cfg, request);
   const plan = new UpkeepPlan(scope(cfg, request), undefined, signal);
   await run(cfg, request, plan);
   return plan.preview;
@@ -50,10 +54,17 @@ export async function previewUpkeep(cfg: Bag, request: UpkeepRequest, signal?: A
 export async function applyUpkeep(
   cfg: Bag, request: UpkeepRequest, expected?: UpkeepSelection[], signal?: AbortSignal, actor?: string | null,
 ): Promise<UpkeepResult> {
-  requireEffort(cfg);
+  requireUpkeepScope(cfg, request);
   signal?.throwIfAborted();
-  const release = await acquireLock(join(dirname(cfg.state), "upkeep.lock"), true, signal);
-  if (!release) throw Error("Another cleanup is in progress for this effort. Preview again after it finishes.");
+  // Another cleanup of this effort (an orchestrator retiring its burst) holds the lock for seconds: wait for it, then
+  // compare with what it left. One that outlasts the wait is reported on each resource, as any other refusal is.
+  const release = await waitForCleanup(join(dirname(cfg.state), "upkeep.lock"), signal);
+  if (!release) {
+    const busy = "Another cleanup of this effort is still running. Preview again after it finishes.";
+    if (!expected) throw Error(busy);
+    const reason = "another cleanup of this effort was still running";
+    return { lines: [busy], resources: expected.map(({ id }) => ({ id, label: "previewed resource", status: "stale", reason })) };
+  }
   try {
     const selection = expected ?? (await previewUpkeep(cfg, request, signal)).resources;
     signal?.throwIfAborted();
@@ -62,6 +73,19 @@ export async function applyUpkeep(
     await run(cfg, request, plan);
     return plan.finish();
   } finally { release(); }
+}
+
+/** How long apply waits for another cleanup of the same effort to finish (tests shorten it). */
+export const cleanupWait = { ms: 30_000 };
+
+async function waitForCleanup(path: string, signal?: AbortSignal): Promise<(() => void) | null> {
+  const waited = AbortSignal.timeout(cleanupWait.ms);
+  try {
+    return await acquireLock(path, false, signal ? AbortSignal.any([signal, waited]) : waited);
+  } catch (error) {
+    if (signal?.aborted || !waited.aborted) throw error;
+    return null;
+  }
 }
 
 export function runWorkflowOperation(

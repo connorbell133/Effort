@@ -139,3 +139,17 @@ export function pageOf<T>(items: readonly T[], page: number, size: number) {
   const p = Math.min(Math.max(0, page), pages - 1);
   return { items: items.slice(p * size, (p + 1) * size), page: p, pages };
 }
+
+/**
+ * What a cleanup preview reads that the effort's Board also shows: its blocks, queued bursts and checkouts. When it
+ * changes (a burst retired by the orchestrator, a burst writing files), the open preview is out of date and loads again.
+ * A block's status is left out: no cleanup does something different because a block went from working to idle.
+ */
+export function upkeepInputs(home: Pick<EffortHome, "blocks" | "queue" | "checkouts"> | null): string | null {
+  if (!home) return null;
+  return JSON.stringify([
+    home.blocks.map((b) => [b.id, b.role, b.name]).sort(),
+    (home.queue ?? []).map((q) => [q.name, q.status]),
+    (home.checkouts ?? []).map((c) => [c.path, c.branch, c.head, c.changes, c.blocks.toSorted()]).sort(),
+  ]);
+}

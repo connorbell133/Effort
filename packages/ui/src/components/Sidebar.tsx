@@ -764,7 +764,8 @@ export default function Sidebar() {
               {...(api.newEffort ? {
                 onNewEffort: () => {
                   setOpenMobile(false);
-                  void navigate({ to: "/new" });
+                  // The chosen project's folder is where its new effort starts.
+                  void navigate({ to: "/new", search: selectedProject ? { project: selectedProject.key } : {} });
                 },
               } : {})}
             />
