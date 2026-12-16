@@ -109,7 +109,7 @@ export function browserSdkHandlers(client: Client, changed: () => void, setupAtt
   function setupStatus(explicit?: boolean) {
     if (setupLoad && explicit !== true && Date.now() - setupLoadedAt < 2000) return setupLoad;
     setupLoadedAt = Date.now();
-    const load = gatewaySetup(client.up(), () => client.requestEngine("settings.global", {}),
+    const load = gatewaySetup(client.connectionState?.() ?? client.up(), () => client.requestEngine("settings.global", {}),
       kind => client.requestEngine("setup.skills", { kind }), probe);
     setupLoad = load;
     load.then(() => { if (setupLoad === load) setupLoadedAt = Date.now(); }, () => { if (setupLoad === load) setupLoad = null; });

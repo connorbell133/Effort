@@ -254,7 +254,7 @@ function CheckoutPolicySection({ rows, scope, write }: { rows: readonly SettingR
           {...props("max_checkouts", "Max parallel checkouts")}
           validate={checkoutCapProblem}
           write={(k, v, what) => write(k, v === undefined ? v : Number(v), what)}
-          description="Checkouts made by bursts in use at once: a whole number, 0 for no cap."
+          description="Checkouts made by bursts in use at once: a whole number 0 or more, 0 for no cap."
           field="max_checkouts"
         />
         <TextValueRow

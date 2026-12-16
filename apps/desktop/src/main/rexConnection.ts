@@ -5,6 +5,7 @@ import { engineRelay, legacyDesktopRead, loginPath } from "./cli.ts";
 import { coalesce, effortOf } from "./changes.ts";
 import { sdkRelay, type RelayOptions } from "./sdkRelay.ts";
 import { engineRequired } from "./engineRequired.ts";
+import { watchEngine, type EngineAvailability, type EngineLink, type EngineWatch } from "@effort/gateway/node";
 import { FOREIGN_OWNER_EXIT, STUCK_OWNER_EXIT, stuckOwnerMessage, watchRelayExit } from "./relayExit.ts";
 
 let legacyOwner = false;
@@ -50,16 +51,23 @@ export interface SdkRelay {
 
 function sdkLink(sdk: SdkRelay) {
   const client = sdk.connect(relayOptions);
+  const stateListeners = new Set<(state: EngineLink) => void>();
   // An identified owner ends the stuck-lock error even while Rex is down: host-only reads work again.
   client.subscribe?.({
     onConnectionState(state) {
+      for (const listener of stateListeners) listener(state);
       if (state === "disconnected" || stuckOwner === null) return;
       stuckOwner = null;
       emit({ host: "local", setup: true });
     },
   });
   return {
-    connectionState: () => client.connectionState?.() ?? (client.up() ? "ready" : "disconnected"),
+    connectionState: (): EngineLink => client.connectionState?.() ?? (client.up() ? "ready" : "disconnected"),
+    /** One client subscription serves every listener here. */
+    onConnectionState: (listener: (state: EngineLink) => void) => {
+      stateListeners.add(listener);
+      return () => { stateListeners.delete(listener); };
+    },
     start: client.start,
     stop: client.stop,
     up: client.up,
@@ -77,14 +85,24 @@ function sdkLink(sdk: SdkRelay) {
 
 let serve = sdkLink({ ...sdkRelay, trace: (_operation, run) => run({}) });
 let stopped = false;
+let engineWatch: EngineWatch | null = null;
 export function start(sdk?: SdkRelay) {
   if (sdk) serve = sdkLink(sdk);
+  engineWatch?.stop();
+  const link = serve;
+  // Browsers on this bridge are told when the engine stays away, not left loading (gateway engineAvailability.ts).
+  engineWatch = watchEngine({
+    link: link.connectionState,
+    subscribe: link.onConnectionState,
+    settled: () => { if (!stopped) emit({ host: "local", setup: true, portfolio: true }); },
+  });
   void loginPath().then(() => { if (!stopped) serve.start(); });
   // Release the first reads after the same grace period even if this CLI never starts serve.
   setTimeout(() => started(), 3000);
 }
 export function stop() {
   stopped = true;
+  engineWatch?.stop();
   serve.stop();
 }
 
@@ -235,6 +253,8 @@ function rexEvent(sessionId: string | undefined, block: string | undefined) {
 }
 
 export const up = () => serve.up();
+/** Whether this host's engine can answer the HTTP bridge, and why not (gateway engineAvailability.ts). */
+export const availability = (): EngineAvailability => engineWatch?.availability() ?? (serve.up() ? "ready" : "starting");
 export async function poll(effort?: string) {
   if (serve.up()) await serve.requestEngine("poll", typeof effort === "string" ? { effort } : {});
 }

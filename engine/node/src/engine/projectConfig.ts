@@ -156,7 +156,12 @@ export const projectOwnedKey = (key: string) =>
   key === "burst.default" || key === "burst.profiles" || key.startsWith("burst.profiles.");
 /** The project's Checkout policy: set on the project itself, never promoted from a member effort. */
 export const projectPolicyKey = (key: string) => key === "burst.checkout_policy" || key.startsWith("burst.checkout_policy.");
-/** checkout_policy.max_checkouts: a whole number, 0 for no cap. -1, 1.5 and 1e20 are refused, not read as "no cap". */
+/** checkout_policy.max_checkouts: a whole number 0 or more, 0 for no cap. -1, 1.5 and 1e20 are refused, not read as "no cap". */
+/**
+ * What a refused max_checkouts is told, on every route that refuses one. It names both halves of the rule: "a whole
+ * number" alone reads as if -1 passes it (EFT-275).
+ */
+export const CHECKOUT_CAP_RULE = "expected a whole number 0 or more, 0 for no cap";
 export const validCheckoutCap = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
 const policyFields: Record<string, (v: unknown) => boolean> = {
   mode: v => ["automatic", "ask", "manual"].includes(v as string),

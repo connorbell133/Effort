@@ -443,7 +443,12 @@ function selectedOwner(cfg: Bag, host: unknown, checkout?: string) {
   if (checkout !== undefined) {
     if (!isAbsolute(checkout) || checkout.includes("\0") || !directory(checkout))
       throw new ProjectLeadError("folder_unavailable", "Choose an existing project directory.");
-  } else if (!cfg._path) throw Error("Project leads require a configured effort");
+  } else if (!cfg._path) {
+    // A plain Rex session (or a stale name) owns no project: an expected answer, worded as "not found" for the
+    // gateway (packages/gateway/src/notFound.ts) rather than an engine fault (EFT-276).
+    if (cfg.name) throw Error(`no configured effort named ${cfg.name}`);
+    throw Error("Project leads require a configured effort");
+  }
   const project = projectIdentity(checkout === undefined ? cfg : { checkout });
   if (!project) throw Error("This effort has no known project checkout");
   if (project.host !== host) throw Error("Project host does not match the requested host");

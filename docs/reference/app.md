@@ -70,6 +70,8 @@ A browser on the gateway can open the Team Lead (`projectProvider`, `leadBinding
 
 Settings are checked per key as well. `rex-effort serve --http` answers `settingsWrites: "scoped"` in `/bridge/info`: its config writes take only the keys of the scoped settings policy (`packages/ui/src/shared/settingsPolicy.ts`, the same code as the engine's `engine/node/src/shared/settingsPolicy.ts`; `apps/desktop/src/main/policyParity.test.ts` keeps them equal). `canWriteSetting()` in `packages/ui/src/lib/settingWrites.ts` reads both, so in such a browser Settings → Agents shows harness commands, flags and dialogs read-only, without add, duplicate, remove or reset, and says they change on the host. Profiles, the default profile and the checkout policy stay editable. The desktop app's own bridge omits `settingsWrites` and writes every key.
 
+While this host's engine is away, the bridge says why instead of leaving a browser waiting. For the first 5 seconds after the bridge starts or loses the engine, a Board or portfolio read answers 202 (loading) and other hosts' efforts still list. After that, reads and actions that need the engine answer 503 with `code` `engine_stopped` (no engine), `rex_unavailable` (an engine that can't reach Rex) or `engine_starting`, and a message the dashboard, the sidebar and the Team Lead page all show with Retry. The bridge sends a change event when the grace ends and when the engine returns, so open screens read again by themselves. The setup check's Rex link row says the engine is not running rather than pointing at Rex. `packages/gateway/src/engineAvailability.ts` holds the rule for the gateway and the desktop bridge.
+
 For a separate installation, set `REX_EFFORT_GATEWAY_ENTRY` to the mounted `rex-effort-gateway.mjs` executable.
 The desktop and standalone compatibility CLI resolve `rex-effort serve --http` and `serve --password` through
 that executable. Start `rex-effort-engine serve --daemon` first. The gateway connects to
@@ -110,7 +112,8 @@ The desktop bridge uses its existing block ID calls for these reads.
 and method names, and `POST /bridge/NAME` takes arguments as a JSON array. `GET /bridge/events` streams changes
 as Server-Sent Events. The independent gateway also reports its package version as `artifactVersion`.
 A call about a Rex session, effort or block the host does not have answers 404 with `{"error", "code": "not_found"}`,
-not 500, so a stale link reads differently from a failing engine. The app then shows "Session not found" with a
+not 500, so a stale link reads differently from a failing engine. Asking a plain Rex session for its project
+(`inspectProject`) is the same case: the session has no effort config, so it answers 404. The app then shows "Session not found" with a
 way home, and unknown pages, Settings sections and project links get their own not-found pages.
 Both bridges listen on loopback, validate Host and Origin, and require JSON for POST requests. Configure a bridge
 password with `rex-effort serve --password show` or `REX_EFFORT_BRIDGE_PASSWORD`. Browser sign-in uses a

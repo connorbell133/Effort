@@ -169,10 +169,10 @@ test("max parallel checkouts: a malformed cap is refused on every write route, n
   const key = "burst.checkout_policy.max_checkouts";
   const file = () => JSON.parse(readFileSync(join(home, "efforts", effort + ".json"), "utf8"));
   for (const value of ["-1", "1.5", "1e20"]) {
-    await assert.rejects(request("settings.set", { scope, key, value }), /expected a whole number/, value);
-    await assert.rejects(request("settings.set", { scope: global, key, value }), /expected a whole number/, value);
-    await assert.rejects(request("settings.editor.set", { scope, key, value }), /expected a whole number/, value);
-    await assert.rejects(request("settings.patch", { scope, key: "burst.checkout_policy", fields: { max_checkouts: value } }), /expected a whole number/, value);
+    await assert.rejects(request("settings.set", { scope, key, value }), /expected a whole number 0 or more, 0 for no cap/, value);
+    await assert.rejects(request("settings.set", { scope: global, key, value }), /expected a whole number 0 or more, 0 for no cap/, value);
+    await assert.rejects(request("settings.editor.set", { scope, key, value }), /expected a whole number 0 or more, 0 for no cap/, value);
+    await assert.rejects(request("settings.patch", { scope, key: "burst.checkout_policy", fields: { max_checkouts: value } }), /expected a whole number 0 or more, 0 for no cap/, value);
   }
   await assert.rejects(request("settings.set", { scope, key, value: "abc" }), /Invalid setting value/);
   assert.equal(file().burst, undefined);

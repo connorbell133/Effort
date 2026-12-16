@@ -939,6 +939,20 @@ test("folder inspection works before Rex and a changed owner cannot launch or ad
   assert.equal(existsSync(join(env.REX_EFFORT_HOME,"efforts")), false);
 });
 
+test("a plain Rex session owns no project: inspect and provider answer not found, not an engine fault (EFT-276)", async t => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "effort-plain-")));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const env = { ...process.env, HOME: dir, PATH: "/usr/bin:/bin", REX_EFFORT_HOME: join(dir, "config"),
+    REX_EFFORT_STATE: join(dir, "states"), REX_BLOCK: "", REX_SESSION: "" };
+  const cli = fileURLToPath(new URL("../../../../bin/rex-effort", import.meta.url));
+  for (const flag of ["--inspect", "--provider"]) {
+    const run = promisify(execFile)(process.execPath, [cli, "-e", "Effort App", "project-lead", flag, "--json"], { env });
+    // The gateway reads this wording as "not found" (packages/gateway/src/notFound.ts).
+    await assert.rejects(run, (e: { stderr: string }) => /\bno configured effort named Effort App\b/.test(e.stderr));
+  }
+  assert.equal(existsSync(join(env.REX_EFFORT_HOME, "efforts")), false);
+});
+
 test("a repo burst runs its setup outside the burst lock, then checks its name and holds again before it saves", async () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "rex-effort-burst-race-")));
   const sid = "session:race",

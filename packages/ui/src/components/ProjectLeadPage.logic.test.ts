@@ -28,3 +28,19 @@ test("a bridge without a Team Lead operation names it instead of the generic fai
   const starting = 'Effort project lead: {"code":"lead_starting","message":"Starting"}';
   assert.equal(leadPageFailure(new Error(starting)).code, "lead_starting");
 });
+
+/** What the HTTP bridge (httpBridge.ts) throws for a 503 from a host whose engine is away (EFT-278). */
+const away = (code: string, message: string) => Object.assign(new Error(message), { code });
+
+test("a Team Lead that can't open because the engine is stopped or lacks Rex says so, not 'check the Rex connection' (EFT-278)", () => {
+  const stopped = "The Effort engine on this host is not running. Open the Effort app on this host, or run `rex-effort serve --install` to keep it running, then retry.";
+  assert.deepEqual(leadPageFailure(away("engine_stopped", stopped)), { code: "unknown", message: stopped });
+  assert.deepEqual(leadPageFailure(away("rex_unavailable", "can't reach Rex")), { code: "unknown", message: "can't reach Rex" });
+  // An engine still starting is waited for, as a starting lead is.
+  const starting = leadPageFailure(away("engine_starting", "starting"));
+  assert.equal(starting.code, "lead_starting");
+  assert.equal(nextLeadStartCheck(starting, null, 0), leadStartPolling.interval);
+  // Anything else keeps its own reading: a code the page doesn't know, or none.
+  assert.match(leadPageFailure(away("not_found", "gone")).message, /Check the Rex connection/);
+  assert.match(leadPageFailure(new Error("Engine unavailable")).message, /Check the Rex connection/);
+});

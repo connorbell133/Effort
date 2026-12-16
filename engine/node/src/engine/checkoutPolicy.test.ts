@@ -62,7 +62,7 @@ test("policy defaults: automatic, main protected, no cap, nothing pinned; malfor
   // EFT-257: only a whole number of 0 or more is a cap; anything else reads as the default and is a problem.
   for (const bad of [-1, 1.5, 1e20, "abc"]) {
     assert.equal(policyOf({ checkout_policy: { max_checkouts: bad } }).max_checkouts, 0, String(bad));
-    assert.equal(problems({ ...c({ max_checkouts: bad }), _home: "/unused" })["checkout_policy.max_checkouts"], "expected a whole number, 0 for no cap", String(bad));
+    assert.equal(problems({ ...c({ max_checkouts: bad }), _home: "/unused" })["checkout_policy.max_checkouts"], "expected a whole number 0 or more, 0 for no cap", String(bad));
   }
   for (const good of [0, 1, 40]) {
     assert.equal(policyOf({ checkout_policy: { max_checkouts: good } }).max_checkouts, good);

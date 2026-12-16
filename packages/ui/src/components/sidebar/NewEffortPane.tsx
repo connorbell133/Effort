@@ -42,9 +42,11 @@ export function NewEffortPane() {
   const target = choice && targets.find((t) => t.agent === choice.agent);
   const chosen = target?.models.find((m) => m.id === choice?.model);
   const [busy, setBusy] = useState(false);
+  // The name sent to be started, from Start until it fails: the effort it makes is this form's, never "taken".
+  const [starting, setStarting] = useState<string | null>(null);
   // A folder the last start found missing: its error stays under the field until the path changes.
   const [missing, setMissing] = useState<{ dir: string; message: string } | null>(null);
-  const problem = newEffortProblem(name, efforts);
+  const problem = newEffortProblem(name, efforts, starting);
   const dirProblem = dir && !dir.startsWith("/") ? "An absolute path, starting with /." : missing?.dir === dir ? missing.message : null;
   // With no claude harness ready, the CLI's default can't run: the form asks for a pick instead of naming it.
   const needsModel = targets.length > 0 && !targets.some((t) => t.agent === "claude");
@@ -54,6 +56,7 @@ export function NewEffortPane() {
   const submit = async () => {
     if (!ready || busy) return;
     setBusy(true);
+    setStarting(name);
     try {
       const made = await api.newEffort!({
         name,
@@ -69,6 +72,7 @@ export function NewEffortPane() {
       const folder = dirFailure(e);
       if (folder) setMissing({ dir, message: folder });
       else toastManager.add({ type: "error", title: "Could not start the effort", description: errorText(e) });
+      setStarting(null);
       setBusy(false);
     }
   };

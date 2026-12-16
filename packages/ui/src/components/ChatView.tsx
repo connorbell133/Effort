@@ -12,7 +12,8 @@ import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { usePageTitle } from "../hooks/usePageTitle";
 import { useSupports } from "../lib/bridge";
-import { api, refreshEffortHome, useLiveState, useArchived, useEfforts, useEffortHomeState, useModels } from "../lib/api";
+import { api, refreshEffortHome, useLiveState, useArchived, useEffortsState, useEffortHomeState, useModels } from "../lib/api";
+import { inspectsOwner } from "./ChatView.logic";
 import { doneReport } from "../lib/blockSeen.logic";
 import { markSent, markVisited } from "../lib/blockSeen";
 import { RunCommandContext } from "./chat/runCommand";
@@ -87,7 +88,8 @@ export default function ChatView(props: ChatViewProps) {
   const { value: home, error: homeError } = useEffortHomeState(effort);
   const recovery = useLeadRecovery();
   // The orchestrator from the portfolio too: its chat loads beside the board, not after it.
-  const portfolio = useEfforts();
+  const portfolioState = useEffortsState();
+  const portfolio = portfolioState.value;
   const listed = portfolio?.find((e) => e.name === effort && e.host === host);
   const requested = props.blockId ?? home?.orchestrator ?? listed?.orchestrator ?? null;
   const live = (requested && recipientBlock(home?.blocks, requested)) || null;
@@ -110,8 +112,9 @@ export default function ChatView(props: ChatViewProps) {
     p.known.effort === effort && p.known.block === blockId);
   const listedOwner = selected?.key ?? (blockId && (blockId === home?.orchestrator || blockId === listed?.orchestrator) ?
     (home?.leadProject || (listed?.isProjectLead && listed.projectKey)) : null);
-  // A direct block link can open before the portfolio or optional Work panels have answered.
-  const inspected = useLiveState(!listedOwner && (!listed || listed.isProjectLead) && host === "local" && requested && api.inspectProject ? effort : null,
+  // Only a Team Lead owns a project, and only the portfolio says which sessions are leads (EFT-276).
+  const inspected = useLiveState(inspectsOwner({ host, effort, requested, listedOwner, portfolio,
+    portfolioFailed: portfolioState.error !== null, supported: !!api.inspectProject }) ? effort : null,
     () => api.inspectProject!(effort), {}).value;
   const owner = listedOwner || (inspected?.known?.effort === effort && inspected.known.block === blockId ? inspected.key : null);
   const guarded = !!owner && host === "local" && !!api.leadBinding;

@@ -25,6 +25,17 @@ test("a new effort's name: plain, and not an effort or session already", () => {
   for (const taken of ["Mac app", "Mac-app", "Scratch"]) assert.match(newEffortProblem(taken, efforts)!, /taken/);
 });
 
+test("the effort this form is starting is not taken; another effort with that name still is (EFT-274)", () => {
+  // The engine announces the new effort before the start returns, so the portfolio already lists it.
+  const efforts = [{ name: "qa-live-check", session: "qa-live-check" }, { name: "Scratch", session: "Scratch" }] as EffortSummary[];
+  assert.equal(newEffortProblem("qa-live-check", efforts, "qa-live-check"), null);
+  // Only the name sent is the form's own: before Start, or after a failed start, the same list says taken.
+  assert.match(newEffortProblem("qa-live-check", efforts, null)!, /is taken/);
+  assert.match(newEffortProblem("Scratch", efforts, "qa-live-check")!, /is taken/);
+  // The naming rule still applies to the name being started.
+  assert.match(newEffortProblem("-x", efforts, "-x")!, /^Starts with a letter or digit/);
+});
+
 test("a name an archived effort holds says so and what frees it", () => {
   const efforts = [{ name: "qa-throwaway", session: "qa-throwaway", archived: "2026-12-15T12:00:00Z" }] as EffortSummary[];
   const problem = newEffortProblem("qa-throwaway", efforts)!;
