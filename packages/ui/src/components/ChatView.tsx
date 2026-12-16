@@ -331,8 +331,9 @@ export default function ChatView(props: ChatViewProps) {
               COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
             )}
           >
-            {/* An open sheet carries the toggle in its own tab bar. */}
-            {sheet && rightPanelOpen ? null : <WorkspaceTitlebarControls>{panelLayoutControls}</WorkspaceTitlebarControls>}
+            {/* An open sheet carries a toggle in its own tab bar too. This one stays while the sheet is open (inert behind
+                it), so closing the sheet hands focus back to the toggle that opened it (EFT-349). */}
+            <WorkspaceTitlebarControls>{panelLayoutControls}</WorkspaceTitlebarControls>
             <ChatHeader
               effortName={home.session}
               hostLabel={hostLabel}

@@ -16,6 +16,7 @@ import {
   AutocompleteListVirtualized,
 } from "../../components/ui/autocomplete";
 import { DIALOG_BACKDROP_CLASS, DIALOG_POPUP_CLASS } from "../../components/ui/dialog-styles";
+import { renderModalPopup } from "../../components/ui/dialog";
 import { Button } from "../../components/ui/button";
 import { closeOpenPopups } from "../../components/ui/open-popups";
 
@@ -127,6 +128,7 @@ function CommandDialogPopup({
             className,
           )}
           data-slot="command-dialog-popup"
+          render={renderModalPopup}
           {...props}
         >
           {children}

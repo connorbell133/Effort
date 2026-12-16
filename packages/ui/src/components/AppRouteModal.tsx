@@ -15,7 +15,7 @@ import {
 
 import { useNativeTitlebarHeight } from "../lib/windowControlsOverlay";
 import { Button } from "./ui/button";
-import { DialogBackdrop } from "./ui/dialog";
+import { DialogBackdrop, renderModalPopup } from "./ui/dialog";
 import { closeOpenPopups } from "./ui/open-popups";
 import { SharedTooltipTrigger, suppressFocusTooltip } from "./ui/shared-tooltip";
 
@@ -129,6 +129,7 @@ export function AppRouteModal({
           }}
         >
           <DialogPrimitive.Popup
+            render={renderModalPopup}
             ref={popupRef}
             initialFocus={popupRef}
             finalFocus={(closeType) => {

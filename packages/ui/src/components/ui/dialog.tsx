@@ -8,9 +8,11 @@ import {
   createContext,
   type ReactNode,
   use,
+  useEffect,
   useRef,
   useState,
 } from "react";
+import { holdAppInert } from "../../lib/appInert";
 import { cn } from "../../lib/utils";
 import { useNativeTitlebarHeight } from "../../lib/windowControlsOverlay";
 import { Button, type ButtonSize, type ButtonVariant } from "../../components/ui/button";
@@ -35,11 +37,30 @@ function RetainedWhileClosed({ open, children }: { open: boolean; children: Reac
   return isOpen ? children : retained;
 }
 
-function renderRetainedPopup(props: ComponentProps<"div">, state: { open: boolean }) {
+/** While a modal popup is open, the app behind it is inert (lib/appInert.ts). */
+function AppInertWhileOpen({ open }: { open: boolean }) {
+  useEffect(() => (open ? holdAppInert() : undefined), [open]);
+  return null;
+}
+
+/**
+ * The element of every modal popup (dialogs, alert dialogs, sheets, the command palette, the Settings modal): it says it
+ * is modal (`aria-modal`), as Base UI leaves out, and makes the page behind inert while open (EFT-349).
+ */
+function renderModalPopup(props: ComponentProps<"div">, state: { open: boolean }) {
   return (
-    <div {...props}>
-      <RetainedWhileClosed open={state.open}>{props.children}</RetainedWhileClosed>
+    <div aria-modal={state.open ? true : undefined} {...props}>
+      <AppInertWhileOpen open={state.open} />
+      {props.children}
     </div>
+  );
+}
+
+/** renderModalPopup that keeps showing its last content while it animates closed. */
+function renderRetainedPopup(props: ComponentProps<"div">, state: { open: boolean }) {
+  return renderModalPopup(
+    { ...props, children: <RetainedWhileClosed open={state.open}>{props.children}</RetainedWhileClosed> },
+    state,
   );
 }
 
@@ -266,6 +287,7 @@ function DialogPanel({
 
 export {
   ControlledOpenContext,
+  renderModalPopup,
   renderRetainedPopup,
   Dialog,
   DialogTrigger,

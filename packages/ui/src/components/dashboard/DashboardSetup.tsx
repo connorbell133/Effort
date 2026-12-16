@@ -128,6 +128,7 @@ export function EditableValue({
             "min-w-0 truncate font-mono text-xs",
             shown ? "text-foreground" : "text-muted-foreground/60",
           )}
+          title={shown || undefined}
         >
           {shown || "—"}
         </span>

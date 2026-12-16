@@ -178,7 +178,8 @@ function ProjectProfile({
           className="size-3.5"
         />
         <span className="font-medium">{profile.name}</span>
-        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground"
+          title={`${profile.agent} · ${profile.model || "Harness default"}${profile.default ? " · default" : ""}`}>
           {profile.agent} · {profile.model || "Harness default"}
           {profile.default ? " · default" : ""}
         </span>

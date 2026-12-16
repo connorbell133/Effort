@@ -411,6 +411,12 @@ the app (`lib/routeFocus.ts`). Every page names itself in the window title ("Pro
 Settings", "Team Lead · <project>"). `apps/desktop/scripts/navigation-followups.test.mjs` checks these, 200 % text and
 long names on the not-found page.
 
+Every modal popup (dialogs, sheets such as the phone sidebar and the right panel, the command palette, Settings) is
+built on one render (`renderModalPopup` in `components/ui/dialog.tsx`): it sets `aria-modal`, and the app behind it
+(`#root`) is inert while it is open (`lib/appInert.ts`), so focus cannot reach the page behind by any route. Closing it
+returns focus to the control that opened it. On the dashboards, a name cut short with "…" carries its full text as a
+tooltip. `apps/desktop/scripts/modal-focus-names.test.mjs` checks both at 375 and 1440 px.
+
 The right panel opens on its Session tab: the open block's current harness session, read only from that harness's own
 records (the bridge's `session`, from the transcript the block's record names, read incrementally beside the chat).
 It shows the model, the context in use (with the window when the harness gives it: Codex always, Claude Code once
