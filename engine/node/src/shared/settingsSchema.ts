@@ -104,6 +104,8 @@ const burst = branch({
 const engineOwned = (what: string): Common => ({ managed: what });
 const effort = branch({
   session: leaf(text, engineOwned("the Rex session is the effort's identity: start a new effort with rex-effort new")),
+  session_id: leaf(v => typeof v === "string" && v.startsWith("session:") ? "" : "expected a Rex session id",
+    engineOwned("the engine records the Rex session's id and follows it through renames")),
   name: leaf(text, engineOwned("the effort's name is its file name")),
   state: leaf(text, engineOwned("the state file is the engine's")),
   archive: leaf(text, engineOwned("the archive folder is the engine's")),
