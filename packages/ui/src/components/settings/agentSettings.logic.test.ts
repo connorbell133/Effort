@@ -10,6 +10,8 @@ import {
   executable,
   finishModes,
   nameProblem,
+  profileHarnessChanges,
+  draftProblem,
   parseDraft,
   checkoutCapProblem,
   profileFields,
@@ -83,8 +85,10 @@ test("copies, names and drafts", () => {
     dialogs: { "Allow external CLAUDE.md file imports?": "enter", Mine: "y" },
   });
   assert.equal(copyName("ui", ["ui", "ui-copy"]), "ui-copy-2");
-  assert.equal(nameProblem("a.b", []), "Letters, digits, - and _ only.");
-  assert.equal(nameProblem("ui", ["ui"]), "ui already exists.");
+  assert.equal(nameProblem("a.b", []), "Letters, digits, - and _ only: profile names can't contain “.”.");
+  assert.equal(nameProblem("ui", ["ui"]), "A profile named ui already exists.");
+  assert.equal(nameProblem("x y", [], "harness"), "Letters, digits, - and _ only: harness names can't contain spaces.");
+  assert.equal(nameProblem("__proto__", []), "__proto__ is a reserved name.");
   assert.equal(nameProblem("ok_1", ["ui"]), null);
   assert.deepEqual(parseDraft("skills", " a, b ,,"), ["a", "b"]);
   assert.equal(parseDraft("model", "  "), undefined);
@@ -149,4 +153,26 @@ test("a refused max checkouts value is told what is wrong with it, not called a 
     assert.match(checkoutCapProblem(odd)!, /has characters other than digits\./, odd);
   // Only a fraction is called "not a whole number".
   for (const bad of ["-1", "99999999999999999999", "abc", "1e20"]) assert.doesNotMatch(checkoutCapProblem(bad)!, /whole number/, bad);
+});
+
+test("a profile edit writes only the fields that changed; harness default is written only over a real model (EFT-293)", () => {
+  // A new profile with no model, switched to codex: the model is untouched, so it is not written as "".
+  assert.deepEqual(profileHarnessChanges({ agent: "claude", model: "" }, { agent: "codex", model: "" }), { agent: "codex" });
+  // The built-in ui profile's opus does not run on codex: "" is the override that says harness default.
+  assert.deepEqual(profileHarnessChanges({ agent: "claude", model: "opus" }, { agent: "codex", model: "" }), { agent: "codex", model: "" });
+  assert.deepEqual(profileHarnessChanges({ agent: "claude", model: "opus" }, { agent: "claude", model: "sonnet" }), { model: "sonnet" });
+  assert.deepEqual(profileHarnessChanges({ agent: "codex", model: "" }, { agent: "codex", model: "" }), {});
+});
+
+test("typed profile and checkout fields are judged by the engine's rules before saving (EFT-308)", () => {
+  assert.match(draftProblem("prompt", "../../etc/passwd")!, /not a path/);
+  assert.match(draftProblem("prompt", "/etc/passwd")!, /not a path/);
+  assert.equal(draftProblem("prompt", "ui.md"), null);
+  assert.match(draftProblem("dir", "relative/dir")!, /An absolute folder/);
+  assert.equal(draftProblem("dir", "~/x"), null);
+  assert.equal(draftProblem("dir", "/nonexistent/qa"), null, "made when a burst first runs there");
+  assert.equal(draftProblem("skills", "a,b,,a"), "Listed more than once: a.");
+  assert.equal(draftProblem("skills", "a, b ,,"), null, "empty comma items are dropped, not refused");
+  assert.equal(draftProblem("list", "qa-s1-a, qa-s1-a"), "Listed more than once: qa-s1-a.");
+  assert.equal(draftProblem("dir", "  "), null, "an empty field resets");
 });

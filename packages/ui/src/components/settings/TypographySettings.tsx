@@ -23,6 +23,7 @@ import {
   resolveDefaultFamilyLabel,
 } from "../../appearanceFonts";
 import { AdvancedSettings } from "./AdvancedSettings";
+import { FONT_FAMILY_MAX, fontFamilyVerdict } from "./fontFamily.logic";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
@@ -218,23 +219,30 @@ function FontFamilySettingsRow({
     },
     [],
   );
-  const acceptsFamily = (candidate: string) =>
-    isFontFamilyAvailable(candidate) && (!requireMonospace || isMonospaceFamily(candidate));
+  const verdictOf = (text: string) =>
+    fontFamilyVerdict(text, requireMonospace, { available: isFontFamilyAvailable, monospace: isMonospaceFamily });
   const draftTrimmed = draft.trim();
-  const commitDraft = (next: string) => {
+  // One rule (EFT-294): a usable family is applied and saved; an empty field is the default font, applied only when
+  // the edit ends (Enter or leaving the field), so clearing the field to type another name never resets the font;
+  // anything else is refused with its reason, and the font in use stays.
+  const commitDraft = (next: string, ended: boolean) => {
     setDraftSettled(true);
-    const normalized = next.trim();
-    if (normalized.length > 0 && !acceptsFamily(normalized)) return false;
+    const verdict = verdictOf(next);
+    if (verdict.kind === "refused" || (verdict.kind === "default" && !ended)) return false;
+    const normalized = verdict.kind === "apply" ? verdict.value : "";
     if (normalized !== value) onValueChange(normalized);
     return true;
   };
   const flushDraft = () => {
     const pending = commitTimerRef.current;
     cancelPendingCommit();
-    const committed = pending !== null && pending.value === value && commitDraft(draft);
+    // A draft typed before an outside change (a reset, another window) is dropped, not applied over it.
+    const committed = (pending === null || pending.value === value) && draftTrimmed !== value && commitDraft(draft, true);
     if (committed || draftTrimmed === value) setDraft(draftTrimmed);
   };
-  const draftPending = draftSettled && draftTrimmed.length > 0 && draftTrimmed !== trimmed;
+  const verdict = draftSettled && draftTrimmed !== trimmed ? verdictOf(draft) : null;
+  const refusal = verdict?.kind === "refused" ? verdict.reason : null;
+  const problemId = `${id ?? title}-family-problem`;
   const resetToDefault = () => {
     cancelPendingCommit();
     setDraft(defaultValue);
@@ -249,11 +257,12 @@ function FontFamilySettingsRow({
     <Input
       size="sm"
       aria-label={gt`${{ title }} family`}
-      aria-invalid={draftPending || undefined}
+      aria-invalid={refusal ? true : undefined}
+      aria-describedby={refusal ? problemId : undefined}
       autoCapitalize="off"
       autoComplete="off"
       className="min-w-0 flex-1"
-      maxLength={200}
+      maxLength={FONT_FAMILY_MAX}
       onBlur={flushDraft}
       onChange={(event) => {
         const next = event.currentTarget.value;
@@ -265,7 +274,7 @@ function FontFamilySettingsRow({
         commitTimerRef.current = {
           id: window.setTimeout(() => {
             commitTimerRef.current = null;
-            if (readAdoptedGeneration() === typedInGeneration) commitDraft(next);
+            if (readAdoptedGeneration() === typedInGeneration) commitDraft(next, false);
           }, 400),
           value: typedAgainst,
         };
@@ -326,6 +335,13 @@ function FontFamilySettingsRow({
       description={description}
       resetAction={resetAction}
       control={control}
+      status={
+        refusal ? (
+          <p id={problemId} role="status" className="text-destructive-foreground">
+            {gt`Not applied: ${{ refusal }} Still using ${{ current: trimmed || gt`the default font (${{ defaultFamily }})` }}.`}
+          </p>
+        ) : null
+      }
     />
   );
 }

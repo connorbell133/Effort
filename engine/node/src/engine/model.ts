@@ -20,6 +20,8 @@ import {
   engineOf,
   followSession,
   loadConfig,
+  DamagedStateError,
+  emptyState,
   loadState,
   plainSessionConfig,
   rawBlocks,
@@ -627,12 +629,20 @@ export function doctor(cfg: Bag, live?: Bag[], blocks?: Bag[], others = true): s
   const standing = loadBurst({}).standing.session;
   const session = effortSession(cfg, live);
   if (cfg.session === standing && !session) return [];
-  const bl = blocks ?? (session ? roles(cfg, rawBlocks(session.session_id, cfg)) : []);
-  const st = loadState(cfg),
-    ids = new Set(bl.map((b) => b.id));
   const out = settings(cfg)
     .filter((r) => r.problem)
     .map((r) => `setting ${r.key}: ${r.problem}`);
+  // State first: reading this effort's blocks needs it, so a damaged file is reported before anything else reads it.
+  let st: Bag;
+  try {
+    st = loadState(cfg);
+  } catch (e) {
+    if (!(e instanceof DamagedStateError)) throw e;
+    // Nothing else about this effort can be judged until its state is repaired. Other efforts still can.
+    return [e.message, ...out, ...(others ? otherEffortProblems(cfg, live, standing) : [])];
+  }
+  const bl = blocks ?? (session ? roles(cfg, rawBlocks(session.session_id, cfg), st) : []);
+  const ids = new Set(bl.map((b) => b.id));
   if (!session && cfg.session !== standing) {
     if (!st.closed) out.push(`no Rex session named '${cfg.session}': rex-effort new, or fix "session" in ${cfg._path}`);
     return out;
@@ -660,15 +670,30 @@ export function doctor(cfg: Bag, live?: Bag[], blocks?: Bag[], others = true): s
   // service:NAME is a port leased for a service still starting; sweep frees one left by a killed start.
   const lost = Object.keys(st.holds).find((k) => !ids.has(k) && !st.spawned[k] && !k.startsWith("service:"));
   if (lost) out.push(`holds for a block that is gone (${lost.slice(-8)}): rex-effort sweep --yes`);
-  for (const path of others ? configFiles() : []) {
+  if (others) out.push(...otherEffortProblems(cfg, live, standing));
+  return out;
+}
+/** What doctor says about the other efforts on this host: one whose session is gone, or whose files are damaged. */
+function otherEffortProblems(cfg: Bag, live: Bag[], standing: string): string[] {
+  const out: string[] = [];
+  for (const path of configFiles()) {
     if (path === cfg._path) continue;
     let other: Bag;
     try {
       other = loadConfig(path);
-    } catch {
-      other = { name: basename(path), session: "?unreadable" };
+    } catch (e) {
+      out.push(`effort ${basename(path, ".json")}: its config ${path} cannot be read (${(e as Error).message})`);
+      continue;
     }
-    if (other.session !== standing && !effortSession(other, live) && (!other.state || !loadState(other).closed))
+    let closed = false;
+    try {
+      closed = !!other.state && !!loadState(other).closed;
+    } catch (e) {
+      if (!(e instanceof DamagedStateError)) throw e;
+      out.push(e.message);
+      continue;
+    }
+    if (other.session !== standing && !effortSession(other, live) && !closed)
       out.push(
         `effort ${other.name}: its session '${other.session}' is gone; remove ${other.name}.json if the effort is over`,
       );
@@ -964,8 +989,16 @@ function projectSummary(cfg: Bag, blocks: Bag[] | undefined, problems: string[])
   }
 }
 export function summary(cfg: Bag, live: boolean, d?: Bag | null, problems: string[] = []): Bag {
-  const st = loadState(cfg),
-    since: string[] = (d?.blocks || []).map((b: Bag) => b.since).filter(Boolean);
+  let st: Bag;
+  try {
+    st = loadState(cfg);
+  } catch (e) {
+    // A damaged state file is this effort's problem, shown on its row; it never takes the portfolio down.
+    if (!(e instanceof DamagedStateError)) throw e;
+    st = emptyState();
+    if (!problems.includes(e.message)) problems = [e.message, ...problems];
+  }
+  const since: string[] = (d?.blocks || []).map((b: Bag) => b.since).filter(Boolean);
   since.sort((a, b) => Date.parse(b) - Date.parse(a));
   const items = d ? inbox(d) : null;
   const completions = new Set(d?.done.map((b: Bag) => b.id));

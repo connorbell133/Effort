@@ -7,7 +7,7 @@ import { sendGuard, typingIn } from "./blockControl.ts";
 import { recordSentFor } from "../adapters/sentLedger.ts";
 import type { MessageSender } from "../shared/effort.ts";
 import {
-  recordedSession, acquireLock, configFiles, findBlock, loadConfig, loadState, rawBlocks, rex, record,
+  recordedSession, acquireLock, configFiles, DamagedFileError, findBlock, loadConfig, loadState, rawBlocks, rex, record,
   effortSessionId, snapshotArgs, staleAcceptanceWhenUnlocked, successor, workLockPath, type Bag,
 } from "./core.ts";
 
@@ -53,8 +53,14 @@ async function sender(cfg: Bag, live: Bag[], shell: Shell, caller?: LocalCaller,
     } else if (caller?.codexThread) {
       // Only current, unique Codex registrations can identify a caller outside Rex.
       const matches = configFiles().flatMap(path => {
-        const candidate = loadConfig(path);
-        const st = loadState(candidate);
+        let candidate: Bag, st: Bag;
+        try {
+          candidate = loadConfig(path);
+          st = loadState(candidate);
+        } catch (e) {
+          if (e instanceof DamagedFileError) return []; // another effort's damaged files attribute nothing
+          throw e;
+        }
         return Object.entries(st.transcripts as Record<string, Bag>)
           .filter(([id, t]) => !st.archived[id] && successor(st, id) === id
             && t.kind === "codex" && t.session_id === caller.codexThread)

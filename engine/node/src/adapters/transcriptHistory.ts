@@ -3,6 +3,7 @@ import { createReadStream } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { blockChain } from "../shared/blockChain.ts";
+import { parseJsonFile } from "../shared/damagedFile.ts";
 import { harnessName, type ChatMessage, type TranscriptQuery, type TranscriptSlice } from "../shared/effort.ts";
 import { harnessFor } from "./harness/index.ts";
 import { assignSenders, readSent } from "./sentLedger.ts";
@@ -35,7 +36,7 @@ const readHistory = (stateDir: string, blockId: string, effortState?: string) =>
     }
     return sessions.length ? { sessions, dir, chain, current: chain.at(-1)! } : null;
   };
-  if (effortState) return readFile(effortState, "utf8").then(data => read(JSON.parse(data), dirname(effortState)), error => {
+  if (effortState) return readFile(effortState, "utf8").then(data => read(parseJsonFile(effortState, data), dirname(effortState)), error => {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
   });

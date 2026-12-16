@@ -1,5 +1,5 @@
 import type { RecordingResult, RecordingSuccess } from "../shared/finishOperations.ts";
-import { actions, deliverText, loadState, record, sendText, updateState, writeJson, type Bag } from "./core.ts";
+import { actions, deliverText, loadState, record, sendText, updateState, writeState, type Bag } from "./core.ts";
 import { recordSentFor } from "../adapters/sentLedger.ts";
 import { fill, starter } from "./burst.ts";
 
@@ -104,7 +104,7 @@ export function requestProof(
     const request = { sha: pr.head, at: new Date().toISOString(), recorder: r.name, block: r.id, dispatchId: requestId, dispatch: "pending" };
     st.requested[prKey(pr)] = request;
     // Callers hold the effort state lock. Commit the decision before typing anything into Rex.
-    if (cfg?.state) writeJson(cfg.state, st);
+    if (cfg?.state) writeState(cfg, st);
     recordSentFor(cfg?.state, r.id, msg, { kind: "effort", purpose: "notice" });
     sendText(r.id, msg, r.app);
     if (cfg?._path) record(cfg, "record", {

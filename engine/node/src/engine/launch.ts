@@ -80,7 +80,7 @@ import { recorderConf } from "./recorder.ts";
 import { effortNameTaken } from "./archiveLeftovers.ts";
 import { kickoffLine, kickoffSource, kickoffText, writeKickoff } from "./kickoff.ts";
 import { brief } from "./tickets.ts";
-import { burstFlagClash, effortStart, forkRefusal, makeEffortCheckout, ownCheckoutText, planCheckout, policyOf, policyText, removeEffortCheckout, type OwnCheckout } from "./checkoutPolicy.ts";
+import { burstFlagClash, effortStart, forkRefusal, makeEffortCheckout, newCheckoutTaken, ownCheckoutText, planCheckout, policyOf, policyText, removeEffortCheckout, type OwnCheckout } from "./checkoutPolicy.ts";
 import { checkExistingCodex, serverStart, interruptThread, threadHold, type FirstTurn } from "./codex.ts";
 import { burstCheck, burstLocation, otherBlocks, replacementTarget, resolveBurstRun, type BurstCheckOptions } from "./burstCheck.ts";
 import { settle, switchCheck, switchHarness } from "./switch.ts";
@@ -851,9 +851,11 @@ async function startBlock(
     }
     lock.checkout = await claimCheckout(path);
     context.signal?.throwIfAborted();
-    if (existsSync(path)) throw Error(path + " exists");
-    owns = parseOwns(a.owns, path); // before anything is made
     newBranch = a.branch || slug;
+    // The check the plan made, again under the checkout's claim: another burst may have made it since.
+    const taken = newCheckoutTaken(c, { name, checkout: path, branch: newBranch!, main, spawned: loadState(cfg).spawned });
+    if (taken) throw Error(taken);
+    owns = parseOwns(a.owns, path); // before anything is made
     if (newBranch!.startsWith("-")) throw Error("a branch name can't start with '-': " + newBranch);
     madeFrom = a.from_orchestrator && !a.repo ? src : main;
     baseCommit = run(
