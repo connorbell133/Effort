@@ -125,3 +125,14 @@ test("a bridge that does not say why the engine is away keeps waiting, as before
   const post = await bridge(t, httpHandlers({ setupStatus: async () => ({}), portfolio: refused, board: refused } as unknown as Parameters<typeof httpHandlers>[0], { ready: () => false }));
   assert.equal((await post("board", "Demo")).status, 202);
 });
+
+test("an engine that took a call and never answered is a 503 engine_unresponsive, not a 500 (EFT-302)", async t => {
+  const silent = () => Promise.reject(new EngineError("timeout_after_dispatch", "rex-effort serve: no answer to board"));
+  const post = await bridge(t, httpHandlers({
+    setupStatus: async () => ({}), portfolio: silent, board: silent,
+  } as unknown as Parameters<typeof httpHandlers>[0], { ready: () => true, availability: () => "ready" }));
+  const frozen = await post("board", "Demo");
+  assert.equal(frozen.status, 503);
+  assert.equal(frozen.body.code, "engine_unresponsive");
+  assert.match(frozen.body.error, /did not answer in time/);
+});

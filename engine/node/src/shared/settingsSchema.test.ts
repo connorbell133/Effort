@@ -53,6 +53,9 @@ test("keys the engine owns, old names and global-only keys are refused where the
   assert.equal(settingProblem("effort", "pr_cache_seconds", 30), "pr_cache_seconds is now called pr_poll_seconds");
   assert.match(settingProblem("effort", "burst.hosts", { a: "https://a.ts.net" }), /a global setting: set it with --global/);
   assert.equal(settingProblem("global", "hosts", { a: "https://a.ts.net" }), "");
+  // One entry of a global-only setting is global only too.
+  assert.equal(settingProblem("effort", "burst.hosts.studio", "https://s.ts.net"), "burst.hosts: a global setting: set it with --global");
+  assert.equal(settingProblem("global", "hosts.studio", "https://s.ts.net"), "");
 });
 
 test("a stored file's problems are listed by key, and the engine's own keys are not judged", () => {

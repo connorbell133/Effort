@@ -186,6 +186,8 @@ type Found = { node: Node; problem?: undefined } | { node?: undefined; problem: 
 function lookup(file: SettingsFile, keys: string[]): Found {
   let node: Node = root(file);
   for (const [i, k] of keys.entries()) {
+    // A key under a global-only setting is global only too (burst.hosts.studio, not only burst.hosts).
+    if (node.globalOnly && file === "effort") return { problem: `${keys.slice(0, i).join(".")}: a global setting: set it with --global` };
     if (node.kind === "tree") return { node };
     if (node.kind === "leaf") return { problem: `${keys.slice(0, i).join(".")} is not an object` };
     const next: Node | undefined = Object.hasOwn(node.fields, k) ? node.fields[k] : node.each;
@@ -232,6 +234,7 @@ export function settingProblem(file: SettingsFile, key: string, value: unknown):
   const found = lookup(file, keys);
   if (!found.node) return found.problem;
   if (found.node.managed) return `${key} is managed by Effort: ${found.node.managed}`;
+  if (found.node.globalOnly && file === "effort") return `${key}: a global setting: set it with --global`;
   if (found.node.renamed) return `${key} is now called ${found.node.renamed}`;
   const out: Record<string, string> = {};
   check(found.node, value, key, file, out);
