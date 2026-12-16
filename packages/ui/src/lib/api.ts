@@ -15,6 +15,8 @@ export { everything } from "../shared/effort";
 export interface Live<T> {
   value: T | null; // the last value loaded under this key; kept when a later load fails
   error: string | null; // the last load's error, null once one succeeds
+  /** The last error's code, where the load records one (shared stores): not_found, engine_stopped, … */
+  errorCode?: string | null;
   retry: () => void;
 }
 

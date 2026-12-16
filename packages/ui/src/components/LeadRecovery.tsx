@@ -1,7 +1,8 @@
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { ProjectSelection, LeadRoute } from "../shared/projectOpen";
-import { canChooseRecoveryAgent, readLeadFailure, type LeadFailure, type RecoveryAgent } from "../shared/leadRecovery";
+import { canChooseRecoveryAgent, type LeadFailure, type RecoveryAgent } from "../shared/leadRecovery";
+import { leadFailure } from "./ProjectLeadPage.logic";
 import { api, refreshEffortHome, refreshEfforts } from "../lib/api";
 import { OpenTrace, ProjectIntents } from "../lib/projectOpening";
 import { settingsShowsLeadRecovery } from "./LeadRecovery.logic";
@@ -113,7 +114,7 @@ export function LeadRecoveryProvider({ children }: { children: ReactNode }) {
       return true;
     } catch (error) {
       if (intents.current(intent)) {
-        let failure = readLeadFailure(error);
+        let failure = leadFailure(error);
         if (request.kind === "add" && !request.ticket && error instanceof Error && error.message.includes("This folder contains files"))
           failure = { ...failure, message: "This folder contains files. Choose Open existing folder or select an empty folder." };
         setPending({ request, failure });

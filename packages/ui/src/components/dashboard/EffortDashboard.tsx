@@ -71,6 +71,7 @@ import { rowPr } from "../../lib/blocks";
 import { type Stage, type WorkParent, workTree } from "../../lib/effortWork";
 import { SessionNotFound } from "../LinkNotFound";
 import { effortMissing } from "../../lib/linkNotFound.logic";
+import { hostUnavailableCode } from "../../shared/hostUnavailable";
 
 export const ROLE_ICON: Record<Block["role"], ComponentType<{ className?: string }>> = {
   orchestrator: BotIcon,
@@ -619,7 +620,7 @@ function ServicesSection({ home }: { home: EffortHome }) {
 // ---------- Page ----------
 
 export function EffortDashboard({ host, effort }: { host: string; effort: string }) {
-  const { value: home, error, retry } = useEffortHomeState(effort);
+  const { value: home, error, errorCode, retry } = useEffortHomeState(effort);
   const portfolio = useEfforts();
   const summary = portfolio?.find((e) => e.name === effort && e.host === host);
   const dashboard = useRef<HTMLElement>(null);
@@ -639,7 +640,8 @@ export function EffortDashboard({ host, effort }: { host: string; effort: string
   usePageTitle(label);
 
   // A link to a session this host does not have (a typo, an old link): say so, not the engine's error (EFT-263).
-  if (!home && effortMissing(host, effort, error, portfolio)) return <SessionNotFound host={host} effort={effort} />;
+  // An engine that is not running says so instead (EFT-277): its host's efforts are not listed while it is away.
+  if (!home && !hostUnavailableCode(errorCode) && effortMissing(host, effort, error, portfolio)) return <SessionNotFound host={host} effort={effort} />;
   // Archived, or its Rex session is gone: one state, what it left behind, and a way out.
   if (closed)
     return <ClosedEffortPage host={host} effort={effort} label={label} home={home ?? null} summary={summary} />;
@@ -674,6 +676,10 @@ export function EffortDashboard({ host, effort }: { host: string; effort: string
         {home ? (
           <SettingsPageContainer width="expanded">
             <EffortBurstRecovery effort={effort} />
+            {/* The engine went away after this Board loaded: it is the last one seen, and the cause is said (EFT-277). */}
+            {error && hostUnavailableCode(errorCode) ? (
+              <LoadError className="mx-3 sm:mx-4" title={`Showing the last Board of ${label}`} error={error} retry={retry} />
+            ) : null}
             <SettingsSection title={label} description="Effort dashboard · Current work toward this outcome." variant="plain">
               {summary?.projectKey && <SettingsRow title={summary.projectName ?? "Project"} description="Shared context folders and burst profiles" control={<Button size="xs" variant="outline" render={<Link to="/projects/$projectKey" params={{ projectKey: summary.projectKey }} />}>Project dashboard</Button>} />}
               {orchestrator?.task && <p className="whitespace-pre-wrap px-3 py-3 text-sm sm:px-4">{orchestrator.task}</p>}

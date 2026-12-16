@@ -11,7 +11,8 @@ import { browserSdkHandlers } from "./browserOperations.ts";
 import { gatewayProvisioningJournal } from "./provisioningJournal.ts";
 import { browserCall, browserResult, canForwardBrowserCall, isBrowserMethod, isBrowserWrite, isGlobalBrowserEdit, type BrowserMethod } from "./browserRoutes.ts";
 import { bridgeNames, createPassword, passwordFile, readPassword, removePassword, watchedPassword } from "./bridgeAuth.ts";
-import { PENDING, publicHandlers, type Handlers } from "./bridgePolicy.ts";
+import { PENDING, publicHandlers, readWhileAway, type Handlers } from "./bridgePolicy.ts";
+import { namedUnavailable, watchEngine, type EngineAvailability } from "./engineAvailability.ts";
 import { serveBridge } from "./http.ts";
 import { installGatewayLogin, removeGatewayLogin, requireMac } from "./launchAgent.ts";
 import { checkPassword, HostConnection, hostPasswords, PeerReplyUncertain } from "./peers.ts";
@@ -47,7 +48,8 @@ function knownBrowserMethod(name: string): BrowserMethod {
   return name;
 }
 
-function httpSurface(router: ReturnType<typeof routeHosts<ReturnType<typeof browserSdkHandlers>["handlers"]>>, ready: () => boolean, forwarded: boolean): Handlers {
+function httpSurface(router: ReturnType<typeof routeHosts<ReturnType<typeof browserSdkHandlers>["handlers"]>>, ready: () => boolean,
+  availability: () => EngineAvailability, forwarded: boolean): Handlers {
   const all = forwarded ? router.own : router.handlers;
   const methods = publicHandlers(all) as Handlers;
   return Object.fromEntries(Object.entries(methods).flatMap(([name, handler]) => {
@@ -56,8 +58,8 @@ function httpSurface(router: ReturnType<typeof routeHosts<ReturnType<typeof brow
       const { host } = browserCall(name, raw, forwarded ? [] : router.hostNames());
       if (forwarded && isGlobalBrowserEdit(name, raw)) throw Error("Change global settings on the host you are using.");
       if (!ready()) {
-        if (name === "portfolio") return forwarded ? PENDING : router.offlineReads.portfolio();
-        if (name === "board") return forwarded ? PENDING : router.offlineReads.board(raw[0] as string);
+        if (name === "portfolio") return readWhileAway(forwarded ? PENDING : router.offlineReads.portfolio(), availability());
+        if (name === "board") return readWhileAway(forwarded ? PENDING : router.offlineReads.board(raw[0] as string), availability());
       }
       const burst = name === "burst" && host !== "local" ? { ...(raw[1] as { requestId?: string }) } : undefined;
       if (burst) {
@@ -69,7 +71,7 @@ function httpSurface(router: ReturnType<typeof routeHosts<ReturnType<typeof brow
       } catch (error) {
         const unconfirmed = error instanceof PeerReplyUncertain || error instanceof EngineError
           && ["timeout_after_dispatch", "disconnected_after_dispatch"].includes(error.code);
-        if (!unconfirmed || !isBrowserWrite(name)) throw error;
+        if (!unconfirmed || !isBrowserWrite(name)) throw namedUnavailable(error, availability());
         const message = "The host did not confirm this operation. Check the Board before retrying.";
         if (burst) return { phase: "uncertain", effort: raw[0], requestId: burst.requestId, message };
         throw Error(message, { cause: error });
@@ -162,10 +164,16 @@ export async function main(args: string[], version: string) {
       forwardResult: browserResult,
     }),
   });
+  // A browser is told when this host's engine is not running, not left waiting for it (engineAvailability.ts).
+  const engineWatch = watchEngine({
+    link: client.connectionState,
+    subscribe: listener => client.subscribe({ onConnectionState: listener }),
+    settled: () => emit({ host: "local", setup: true, portfolio: true }),
+  });
   client.start();
-  const server = serveBridge(httpSurface(router, client.up, false), router.subscribe, undefined, assets && resolve(assets), {
+  const server = serveBridge(httpSurface(router, client.up, engineWatch.availability, false), router.subscribe, undefined, assets && resolve(assets), {
     info: { version, artifactVersion: packageInfo.version, boardRevisions: true },
-    own: { handlers: httpSurface(router, client.up, true), subscribe },
+    own: { handlers: httpSurface(router, client.up, engineWatch.availability, true), subscribe },
     auth: () => ({ password: passwordNow(), names: allowedNames() }),
   });
   let relay: ReturnType<typeof startEngineRelay> | undefined;
@@ -193,6 +201,7 @@ export async function main(args: string[], version: string) {
   } finally {
     process.off("SIGINT", interrupted);
     process.off("SIGTERM", interrupted);
+    engineWatch.stop();
     router.stop();
     client.stop();
     relay?.stdin.destroy();
