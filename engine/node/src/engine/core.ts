@@ -411,30 +411,56 @@ export function loadState(cfg: Bag): Bag {
 }
 /** The state of an effort that has none yet. */
 export const emptyState = (): Bag => withStateDefaults({});
-/** The keys every state has, and whether each holds an object (records by id) or a list. Absent or null keys are filled in. */
-const stateKeys: Record<string, "map" | "list"> = {
-  requested: "map", compare: "map", answered: "map", done_seen: "map", pushed: "map", waited: "map", spawned: "map",
-  holds: "map", nudged: "map", transcripts: "map", archived: "map", predecessors: "map", verdicts: "map",
-  notes: "list", queue: "list",
+/** A JSON type that a state key, or each entry in it, must have. */
+type Shape = "object" | "list" | "string" | "strings";
+/**
+ * The keys every state has: whether each holds an object (records by id) or a list, and, where the engine reads its
+ * entries, what each entry must be. Keys whose entries vary by version (answered, done_seen, pushed) leave them open.
+ * Absent or null keys are filled in.
+ */
+const stateKeys: Record<string, { kind: "object" | "list"; entries?: Shape }> = {
+  requested: { kind: "object", entries: "object" }, compare: { kind: "object", entries: "strings" },
+  answered: { kind: "object" }, done_seen: { kind: "object" }, pushed: { kind: "object" },
+  waited: { kind: "object", entries: "object" }, spawned: { kind: "object", entries: "object" },
+  holds: { kind: "object", entries: "strings" }, nudged: { kind: "object", entries: "object" },
+  transcripts: { kind: "object", entries: "object" }, archived: { kind: "object", entries: "object" },
+  predecessors: { kind: "object", entries: "string" }, verdicts: { kind: "object", entries: "object" },
+  notes: { kind: "list", entries: "string" }, queue: { kind: "list", entries: "object" },
 };
 const kindOf = (value: unknown) =>
   Array.isArray(value) ? "a list" : value === null ? "null" : typeof value === "object" ? "an object" : typeof value === "string" ? "a string" : "a " + typeof value;
+const shapeName: Record<Shape, string> = { object: "an object", list: "a list", string: "a string", strings: "a list of strings" };
+function hasShape(value: unknown, shape: Shape): boolean {
+  switch (shape) {
+    case "object": return !!value && typeof value === "object" && !Array.isArray(value);
+    case "list": return Array.isArray(value);
+    case "string": return typeof value === "string";
+    case "strings": return Array.isArray(value) && value.every(item => typeof item === "string");
+  }
+}
 /**
  * Why a parsed state cannot be used, or null when it can. Every reader relies on these types, so a file that breaks
- * them is damaged like one that does not parse (EFT-334): doctor names it and --repair replaces it.
+ * them is damaged like one that does not parse (EFT-334, EFT-346): doctor names the key and entry, --repair replaces it.
  */
 function stateShapeProblem(st: unknown): string | null {
-  if (!st || typeof st !== "object" || Array.isArray(st)) return "it holds " + kindOf(st) + ", not an object";
-  for (const [key, kind] of Object.entries(stateKeys)) {
+  if (!hasShape(st, "object")) return "it holds " + kindOf(st) + ", not an object";
+  for (const [key, { kind, entries }] of Object.entries(stateKeys)) {
     const value = (st as Bag)[key];
     if (value === undefined || value === null) continue;
-    if (kind === "list" ? !Array.isArray(value) : typeof value !== "object" || Array.isArray(value))
-      return `its "${key}" holds ${kindOf(value)}, not ${kind === "list" ? "a list" : "an object"}`;
+    if (!hasShape(value, kind)) return `its "${key}" holds ${kindOf(value)}, not ${shapeName[kind]}`;
+    if (!entries) continue;
+    for (const [at, entry] of kind === "list" ? (value as unknown[]).entries() : Object.entries(value)) {
+      if (!hasShape(entry, entries)) {
+        const where = kind === "list" ? `item ${Number(at) + 1}` : JSON.stringify(at);
+        const what = entries === "strings" && Array.isArray(entry) ? "a list with " + kindOf(entry.find(item => typeof item !== "string")) : kindOf(entry);
+        return `its "${key}" entry ${where} holds ${what}, not ${shapeName[entries]}`;
+      }
+    }
   }
   return null;
 }
 function withStateDefaults(st: Bag): Bag {
-  for (const [key, kind] of Object.entries(stateKeys)) st[key] ??= kind === "list" ? [] : {};
+  for (const [key, { kind }] of Object.entries(stateKeys)) st[key] ??= kind === "list" ? [] : {};
   return st;
 }
 export function updateState<T>(cfg: Bag, fn: (st: Bag) => T): T {
