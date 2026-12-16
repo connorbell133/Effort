@@ -16,7 +16,7 @@ import {
   TriangleAlertIcon,
   ZapIcon,
 } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useRef, useState, type ReactNode } from "react";
 
 import type { Found, Profile, SettingRow } from "../../shared/effort";
 import * as fixtures from "../../shared/fixtures";
@@ -34,6 +34,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { errorText } from "../../lib/errorText";
+import { canWriteSetting } from "../../lib/settingWrites";
 import { HarnessIcon, harnessName } from "../HarnessIcon";
 import { AddAgentDialog, PromptDialog, RemoveDialog } from "./AgentsSettingsDialogs";
 import {
@@ -103,6 +104,25 @@ function useWhich(commands: string[], effort: string) {
 
 type Write = (key: string, value: unknown, what: string) => Promise<boolean>;
 
+/**
+ * Whether this client can change a key at the page's scope (lib/settingWrites.ts). A row whose key it cannot change
+ * shows its value read-only, with no reset, so the browser never offers an edit its host refuses (EFT-280).
+ */
+const Writable = createContext<(key: string) => boolean>(() => true);
+
+/** Said where the client cannot change harnesses: they run on the host. */
+export const HARNESS_ON_HOST = "Harness commands and flags change on the host: in the Effort desktop app, or with rex-effort config set.";
+
+/** A value this client cannot change, shown as text where the control would be. */
+function ReadOnlyValue({ value, label }: { value: unknown; label: string }) {
+  const text = settingValueText(value);
+  return (
+    <code aria-label={`${label} (read-only)`} data-read-only className="max-w-full rounded-md bg-muted px-2 py-1 font-mono text-xs break-all text-foreground">
+      {text || <span className="text-muted-foreground">not set</span>}
+    </code>
+  );
+}
+
 // ---------- shared rows ----------
 
 function ValueRow({
@@ -129,6 +149,7 @@ function ValueRow({
 }) {
   const source = valued?.source ?? "built-in";
   const problem = refused ?? valued?.problem;
+  const writable = useContext(Writable)(settingKey);
   return (
     <SettingsRow
       id={id}
@@ -137,7 +158,7 @@ function ValueRow({
       inheritance={<SettingInheritance source={source} value={settingValueText(valued?.value)} />}
       inheritanceMuted={source === "built-in"}
       resetAction={
-        source === scope ? (
+        source === scope && writable ? (
           <SettingResetButton
             ariaLabel={`Reset ${title}`}
             tooltip={scope === "global" ? "Remove from burst.json" : "Remove this effort's override"}
@@ -153,7 +174,7 @@ function ValueRow({
           </span>
         ) : null
       }
-      control={control}
+      control={writable ? control : <ReadOnlyValue value={valued?.value} label={title} />}
     />
   );
 }
@@ -521,6 +542,8 @@ function AgentEditor({
   const dialogsKey = `burst.agents.${agent.name}.dialogs`;
   const writeDialogs = (next: Record<string, unknown>, what: string) =>
     write(dialogsKey, Object.keys(next).length ? next : undefined, what);
+  const writable = useContext(Writable);
+  const editable = writable(`burst.agents.${agent.name}`);
 
   return (
     <div className={EDITOR}>
@@ -529,16 +552,25 @@ function AgentEditor({
         badges={sources.every((s) => s === "built-in") ? <Badge size="sm" variant="outline">built-in</Badge> : null}
         actions={
           <>
-            <IconAction label={`Duplicate ${agent.name}`} onClick={onDuplicate}>
-              <CopyIcon />
-            </IconAction>
-            <IconAction label={`Remove ${agent.name}`} onClick={onRemove} disabled={!canRemove} reason={removeReason} destructive>
-              <Trash2Icon />
-            </IconAction>
+            {editable ? (
+              <>
+                <IconAction label={`Duplicate ${agent.name}`} onClick={onDuplicate}>
+                  <CopyIcon />
+                </IconAction>
+                <IconAction label={`Remove ${agent.name}`} onClick={onRemove} disabled={!canRemove} reason={removeReason} destructive>
+                  <Trash2Icon />
+                </IconAction>
+              </>
+            ) : null}
           </>
         }
       />
       <SettingsRow title="Status" status={<StatusLine state={status.state}>{status.text}</StatusLine>} />
+      {editable ? null : (
+        <p role="note" data-harness-read-only className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
+          Read-only here. {HARNESS_ON_HOST}
+        </p>
+      )}
       <KindRow agent={agent} scope={scope} write={write} />
       {["cmd", ...flagKeys(agent), "prompt"].map((f) => {
         const off = flagRemoval(f, agent.fields[f], scope);
@@ -573,7 +605,7 @@ function AgentEditor({
           />
         );
       })}
-      <AddFlagForm agent={agent} write={write} />
+      {editable ? <AddFlagForm agent={agent} write={write} /> : null}
       <SubHeading>Dialogs answered while it starts</SubHeading>
       {agent.dialogs.map((d) => (
         <SettingsRow
@@ -584,7 +616,7 @@ function AgentEditor({
           control={
             <div className="flex w-full items-center justify-end gap-1">
               <code className="rounded-md bg-muted px-2 py-1 text-xs">{settingValueText(d.value)}</code>
-              <IconAction
+              {editable ? <IconAction
                 label="Remove this dialog"
                 disabled={d.source !== scope}
                 reason={d.source === "built-in" ? "Built in" : `Set in ${d.source === "global" ? "burst.json" : "this effort"}`}
@@ -596,12 +628,12 @@ function AgentEditor({
                 }}
               >
                 <Trash2Icon />
-              </IconAction>
+              </IconAction> : null}
             </div>
           }
         />
       ))}
-      <form
+      {editable ? <form
         className="flex flex-wrap items-center gap-2 px-3 py-3 sm:px-4"
         onSubmit={(e) => {
           e.preventDefault();
@@ -629,7 +661,7 @@ function AgentEditor({
           <PlusIcon />
           Add dialog
         </Button>
-      </form>
+      </form> : null}
     </div>
   );
 }
@@ -855,7 +887,11 @@ function AgentsSettings({ effort, scopePicked }: { effort: string; scopePicked: 
   const [removing, setRemoving] = useState<Removing>(null);
   const [burstFrom, setBurstFrom] = useState<string | null>(null);
   const [promptOf, setPromptOf] = useState<string | null>(null);
-  const canWrite = typeof api.configSet === "function" && typeof api.configUnset === "function";
+  const canWrite = !!api.configSet && !!api.configUnset;
+  const writable = (key: string) => canWriteSetting(key, scope === "global");
+  // A new harness's keys: the scoped policy refuses every burst.agents key, whatever its name.
+  const canAddHarness = writable("burst.agents.new");
+  const canAddProfile = writable("burst.profiles.new");
 
   const write: Write = async (key, value, what) => {
     if (!canWrite) return false;
@@ -882,6 +918,7 @@ function AgentsSettings({ effort, scopePicked }: { effort: string; scopePicked: 
   const profileObject = (name: string) => (rows ? copyOf(profileFields(rows, name)) : {});
 
   return (
+    <Writable.Provider value={writable}>
     <SettingsPageContainer className="@container/agents">
       <SettingsSection
         id="agents-scope"
@@ -913,7 +950,7 @@ function AgentsSettings({ effort, scopePicked }: { effort: string; scopePicked: 
         title={scope === "global" ? "Global harness defaults" : "Effort harness overrides"}
         description="CLI commands and flag templates, including the built-in Claude Code, Codex and OpenCode harnesses. Reset removes the selected scope's value to restore inheritance. They run on the host, so they change in either scope from the Effort desktop app or with rex-effort config set, not from a browser."
         titleAction={
-          <IconAction label="Add a harness" onClick={() => setAdding({ kind: "agent", copy: null })} disabled={!canWrite}>
+          <IconAction label="Add a harness" onClick={() => setAdding({ kind: "agent", copy: null })} disabled={!canAddHarness} reason={canWrite ? HARNESS_ON_HOST : undefined}>
             <PlusIcon />
           </IconAction>
         }
@@ -924,7 +961,7 @@ function AgentsSettings({ effort, scopePicked }: { effort: string; scopePicked: 
         ) : (
           <MasterDetail
             addLabel="Add harness"
-            onAdd={canWrite ? () => setAdding({ kind: "agent", copy: null }) : undefined}
+            onAdd={canAddHarness ? () => setAdding({ kind: "agent", copy: null }) : undefined}
             list={agents.map((a) => {
               const s = agentStatus(a, which);
               return (
@@ -969,7 +1006,7 @@ function AgentsSettings({ effort, scopePicked }: { effort: string; scopePicked: 
         title={scope === "global" ? "Global profile defaults" : "Effort profiles"}
         description="Defaults for future bursts: harness, model, effort level, prompt, finish mode and working directory. Each value's source shows whether it is inherited or overridden."
         titleAction={
-          <IconAction label="Add a profile" onClick={() => setAdding({ kind: "profile", copy: null })} disabled={!canWrite}>
+          <IconAction label="Add a profile" onClick={() => setAdding({ kind: "profile", copy: null })} disabled={!canAddProfile}>
             <PlusIcon />
           </IconAction>
         }
@@ -980,7 +1017,7 @@ function AgentsSettings({ effort, scopePicked }: { effort: string; scopePicked: 
         ) : (
           <MasterDetail
             addLabel="Add profile"
-            onAdd={canWrite ? () => setAdding({ kind: "profile", copy: null }) : undefined}
+            onAdd={canAddProfile ? () => setAdding({ kind: "profile", copy: null }) : undefined}
             list={profiles.map((p) => {
               const bad = Object.values(profileFields(rows, p.name)).some((f) => f!.problem);
               return (
@@ -1072,5 +1109,6 @@ function AgentsSettings({ effort, scopePicked }: { effort: string; scopePicked: 
       ) : null}
       {promptOf ? <PromptDialog effort={effort} name={promptOf} onClose={() => setPromptOf(null)} /> : null}
     </SettingsPageContainer>
+    </Writable.Provider>
   );
 }

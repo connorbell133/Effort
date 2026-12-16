@@ -6,14 +6,14 @@ import { lazy, type ReactNode, Suspense, useEffect, useState } from "react";
 
 import type { Block, EffortHome } from "../../shared/effort";
 import { usePreviewPanelInlineSize } from "../../hooks/usePreviewPanelInlineSize";
-import { useDiffState } from "../../lib/api";
+import { api, useDiffState } from "../../lib/api";
 import { RightPanelSheet } from "../RightPanelSheet";
 import { RightPanelTabs } from "../RightPanelTabs";
 import { baseName } from "../../shared/fileLinks";
 import { FileViewer } from "./FileViewer";
 import { isAgent, hasChat } from "../../lib/blocks";
 import { RightPanelSurfaceContent } from "./RightPanelSurfaceContent";
-import { openTab, PANEL_TABS, type PanelTab, storedPick } from "./panelTab.logic";
+import { offeredTab, openTab, PANEL_TABS, type PanelReads, type PanelTab, storedPick } from "./panelTab.logic";
 import { SessionSurface } from "./SessionSurface";
 import { ScrollArea } from "../ui/scroll-area";
 import { FileLinksContext } from "../../lib/fileLinks";
@@ -51,9 +51,11 @@ export function ChatRightPanel({ home, block, sheet, open, onCloseSheet, layoutC
   useSeenVersion();
   const inbox = inboxNotifications(home.inbox, (item) => notificationArchived(home, item)).active;
   // A pick holds for this block (and this file, this link); another block opens on openTab's choice again.
+  // The client is known before the app mounts (lib/bridge.ts): a browser on the gateway has neither.
+  const reads: PanelReads = { session: !!api.session, changes: !!api.diff };
   const key = `${home.name}\n${block?.id ?? ""}\n${initialTab ?? ""}\n${file ?? ""}`;
   const { active, select, openFile } = usePanelTab(key,
-    openTab({ file: !!file, initialTab, closed: block?.state === "closed", stored: localStorage.getItem(tabKey(home.name)) }),
+    openTab({ file: !!file, initialTab, closed: block?.state === "closed", stored: localStorage.getItem(tabKey(home.name)), reads }),
     onOpenFile);
   const [recordedFor, setRecordedFor] = useState<string | null>(null);
   const recorded = active === "changes" && recordedFor === key && (!sheet || open);
@@ -61,7 +63,7 @@ export function ChatRightPanel({ home, block, sheet, open, onCloseSheet, layoutC
   useEffect(() => {
     if (recordedFor !== key || active !== "changes" || (diff.value && !diff.value.jj?.enabled)) setRecordedFor(null);
   }, [active, key, diff.value, recordedFor]);
-  const hasChanges = !!diff.value?.source || !!diff.value?.jj || active === "changes";
+  const hasChanges = reads.changes && (!!diff.value?.source || !!diff.value?.jj || active === "changes");
   const inlineSize = usePreviewPanelInlineSize({ widthStorageKey: `rex-effort:right-panel-width:${home.name}` });
   const openPrs = home.prs.filter((p) => p.state === "open").length;
   const others = home.blocks.filter((b) => !hasChat(b)).length;
@@ -74,7 +76,7 @@ export function ChatRightPanel({ home, block, sheet, open, onCloseSheet, layoutC
       activeTabId={active}
       onActivate={(id) => {
         if (id === "file") return select("file");
-        const tab = PANEL_TABS.find((s) => s === id) ?? "session";
+        const tab = PANEL_TABS.find((s) => s === id && offeredTab(s, reads)) ?? "inbox";
         const keep = storedPick(tab);
         if (keep) localStorage.setItem(tabKey(home.name), keep);
         select(tab);
@@ -82,7 +84,7 @@ export function ChatRightPanel({ home, block, sheet, open, onCloseSheet, layoutC
       tabs={[
         // First, so a long tab strip never scrolls the open file out of sight.
         ...(file && onCloseFile ? [{ id: "file", title: baseName(file), icon: FileTextIcon, onClose: onCloseFile }] : []),
-        { id: "session", title: "Session", icon: ActivityIcon },
+        ...(reads.session ? [{ id: "session", title: "Session", icon: ActivityIcon }] : []),
         {
           id: "inbox",
           title: "Inbox",
@@ -98,20 +100,20 @@ export function ChatRightPanel({ home, block, sheet, open, onCloseSheet, layoutC
     >
       {active === "file" && file && block && onOpenFile ? (
         <FileViewer key={file} effort={home.name} blockId={block.id} path={file} onOpen={openFile} />
-      ) : active === "session" ? (
+      ) : active === "session" && reads.session ? (
         <ScrollArea scrollFade className="min-h-0 flex-1">
           {/* keyed by block: another block's session never shows while this one loads */}
           <div className="pb-4" data-session-surface>
             <SessionSurface key={block?.id ?? ""} block={block} />
           </div>
         </ScrollArea>
-      ) : active === "changes" ? (
+      ) : active === "changes" && reads.changes ? (
         <Suspense fallback={null}>
           <ChangesSurface key={`${home.name}/${block?.id}`} state={diff} onRecordedChange={(on) => setRecordedFor(on ? key : null)} />
         </Suspense>
       ) : (
         <FileLinksContext.Provider value={{ open: openFile }}>
-          <RightPanelSurfaceContent surface={active === "file" ? "inbox" : active} home={home} block={block} />
+          <RightPanelSurfaceContent surface={active === "file" || active === "session" || active === "changes" ? "inbox" : active} home={home} block={block} />
         </FileLinksContext.Provider>
       )}
     </RightPanelTabs>

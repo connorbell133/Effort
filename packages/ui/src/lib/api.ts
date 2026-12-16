@@ -7,7 +7,7 @@ import { serial } from "../shared/serial";
 import { favoriteKey } from "../shared/favorites";
 import { keyedLoad, sharedLoad } from "../shared/sharedLoad";
 import { keptValues } from "./keptValues";
-import { api } from "./bridge";
+import { api, need } from "./bridge";
 
 export { api, sampleData } from "./bridge";
 export { everything } from "../shared/effort";
@@ -290,7 +290,7 @@ export function useFavorites(): [string[], (kind: string, model: string, on: boo
     const key = favoriteKey(kind, model);
     favoritesStore.patch((l) => (on ? [...l.filter((f) => f !== key), key] : l.filter((f) => f !== key)));
     try {
-      const list = await api.favorite!(kind, model, on);
+      const list = await need("favorite")(kind, model, on);
       favoritesStore.patch(() => list);
     } catch (e) {
       void favoritesStore.refresh();

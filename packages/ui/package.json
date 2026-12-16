@@ -66,6 +66,7 @@
     "./dictation": "./src/shared/dictation.ts",
     "./favorites": "./src/shared/favorites.ts",
     "./setup": "./src/shared/setup.ts",
+    "./settings-policy": "./src/shared/settingsPolicy.ts",
     "./advanced-workflow": "./src/shared/advancedWorkflow.ts",
     "./checkout-actions": "./src/shared/checkoutActions.ts",
     "./harness-settings": "./src/shared/harnessSettings.ts",

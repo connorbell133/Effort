@@ -6,7 +6,7 @@ import { Button } from "../components/ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../components/ui/select";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "../components/settings/settingsLayout";
 import { api } from "../lib/api";
-import { isUnsupportedBridgeMethod } from "../lib/bridge";
+import { isUnsupportedBridgeMethod, need } from "../lib/bridge";
 import { useGT } from "../lib/i18n";
 
 function VoiceSettings() {
@@ -20,7 +20,8 @@ function VoiceSettings() {
     setPending(true);
     setError(undefined);
     try {
-      setModels(await (select === undefined ? api.dictationModels!() : api.dictationModels!(select)));
+      const models = need("dictationModels");
+      setModels(await (select === undefined ? models() : models(select)));
     } catch (e) {
       if (isUnsupportedBridgeMethod(e)) setUnavailable(true);
       else setError(e instanceof Error ? e.message : String(e));

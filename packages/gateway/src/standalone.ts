@@ -172,7 +172,9 @@ export async function main(args: string[], version: string) {
   });
   client.start();
   const server = serveBridge(httpSurface(router, client.up, engineWatch.availability, false), router.subscribe, undefined, assets && resolve(assets), {
-    info: { version, artifactVersion: packageInfo.version, boardRevisions: true },
+    // settingsWrites: browser config writes go through the engine's scoped settings policy (browserOperations), so the
+    // UI shows the keys it refuses, such as harness commands, as read-only instead of failing on save (EFT-280).
+    info: { version, artifactVersion: packageInfo.version, boardRevisions: true, settingsWrites: "scoped" },
     own: { handlers: httpSurface(router, client.up, engineWatch.availability, true), subscribe },
     auth: () => ({ password: passwordNow(), names: allowedNames() }),
   });

@@ -1,6 +1,6 @@
 import type { Bridge } from "./effort.ts";
 
-type Methods = Required<Omit<Bridge, "onChange" | "onPatch">>;
+type Methods = Required<Omit<Bridge, "onChange" | "onPatch" | "settingsWrites">>;
 export type BridgeMethod = keyof Methods;
 
 const names = [

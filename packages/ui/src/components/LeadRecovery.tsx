@@ -1,3 +1,4 @@
+import { need } from "../lib/bridge";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { ProjectSelection, LeadRoute } from "../shared/projectOpen";
@@ -136,7 +137,7 @@ export function LeadRecoveryProvider({ children }: { children: ReactNode }) {
   async function connect(selection: Selection, agent?: RecoveryAgent) {
     const made = await intents.once(JSON.stringify([selection.key, agent]), () => selection.ticket
       ? window.desktopBridge!.openFolder!(selection.ticket, selection.key, agent)
-      : api.openProjectLead!(selection.member!, selection.host, agent, selection.key));
+      : need("openProjectLead")(selection.member!, selection.host, agent, selection.key));
     selection.terminalOnly = !!made.terminalOnly;
     selection.trace.mark(made.disposition === "created" ? "lead-created" : "lead-reused");
     void refreshEfforts();
@@ -212,8 +213,8 @@ function RecoveryActions({ inSettings = false }: { inSettings?: boolean }) {
   return <>
     {inspect && here && window.desktopBridge?.openRexApp &&
       <Button variant="outline" onClick={() => { void window.desktopBridge!.openRexApp!().catch(() => setNotice("Open Rex from Applications and select the session named above.")); }}>Open Rex</Button>}
-    {terminal && window.desktopBridge && <Button variant="outline" onClick={() => {
-      void api.openSetupTerminal(terminal.id).then(() => setNotice("Press Enter in Terminal to run the command, then retry here."),
+    {terminal && window.desktopBridge && api.openSetupTerminal && <Button variant="outline" onClick={() => {
+      void api.openSetupTerminal!(terminal.id).then(() => setNotice("Press Enter in Terminal to run the command, then retry here."),
         () => setNotice(installer ? "Open Terminal to install " + installer + ", then retry here." : "Terminal could not open. Follow the command in the message above, then retry."));
     }}>{terminal.label}</Button>}
     {notice && <span role="status" className="text-xs">{notice}</span>}

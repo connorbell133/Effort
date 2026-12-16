@@ -24,16 +24,27 @@ export const isUnsupportedBridgeMethod = (error: unknown): error is UnsupportedB
 
 /**
  * What the connected client declares it can do: the desktop preload names every method, a browser's /bridge lists only
- * the ones its gateway routes (packages/gateway browserRoutes). null until the client is known. The late bridge below
- * defines every method, so `api.x` existing says nothing about whether the client can do it.
+ * the ones its gateway routes (packages/gateway browserRoutes). null until the client is known.
+ *
+ * Every component asks the same question the same way: is `api.x` there? (The Bridge type makes each method a client may
+ * lack optional, so TypeScript asks for that check.) The late bridge below defines every method while discovery is in
+ * flight, so once the client is known `api` becomes the client itself, and a method it does not offer is undefined.
+ * The renderer mounts only then (whenKnown), so no component reads the late bridge's answer.
  */
 let offered: ReadonlySet<string> | null = null;
 const known = new Set<() => void>();
+let markKnown: () => void = () => {};
+let knownPromise: Promise<void> = Promise.resolve();
 
 function declare(bridge: Bridge) {
   offered = new Set(Object.keys(bridge).filter(name => typeof (bridge as unknown as Record<string, unknown>)[name] === "function"));
+  api = bridge;
+  markKnown();
   known.forEach(cb => cb());
 }
+
+/** Resolves once the client is known and `api` answers only what it offers. The renderer mounts after it. */
+export const whenKnown = (): Promise<void> => knownPromise;
 
 /** Whether this client can call the method. false while the client is not known yet, so nothing is offered early. */
 export const supports = (method: BridgeMethod): boolean => offered?.has(method) ?? false;
@@ -45,6 +56,16 @@ const onKnown = (cb: () => void) => {
 
 /** supports(), rendering again once the client is known. */
 export const useSupports = (method: BridgeMethod): boolean => useSyncExternalStore(onKnown, () => supports(method));
+
+/**
+ * The method, for a caller that must not check `api.x` first (a page that names what this client lacks): one the client
+ * does not offer rejects with UnsupportedBridgeMethod instead of a TypeError.
+ */
+export function need<M extends BridgeMethod>(method: M): NonNullable<Bridge[M]> {
+  const fn = api[method];
+  if (typeof fn === "function") return fn as NonNullable<Bridge[M]>;
+  return (async () => { throw new UnsupportedBridgeMethod(method); }) as unknown as NonNullable<Bridge[M]>;
+}
 
 /** Calls made while HTTP discovery is in flight wait for the selected backend. */
 function lateBridge(ready: Promise<Bridge>): Bridge {
@@ -77,8 +98,8 @@ export let rendererVersion = "unknown";
 export function configureBridge(source: Bridge | Promise<Bridge | null>, version: string) {
   rendererVersion = version;
   offered = null;
+  knownPromise = new Promise(resolve => { markKnown = resolve; });
   if (!(source instanceof Promise)) {
-    api = source;
     declare(source);
     return;
   }

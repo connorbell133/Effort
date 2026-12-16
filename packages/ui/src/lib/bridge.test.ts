@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { bridgeMethods, type BridgeMethod } from "../shared/bridgeMethods.ts";
 import type { Bridge } from "../shared/effort.ts";
-import { api, configureBridge, supports } from "./bridge.ts";
+import { api, configureBridge, isUnsupportedBridgeMethod, need, supports, whenKnown } from "./bridge.ts";
 import { httpBridge } from "./httpBridge.ts";
 
 // What a browser on the gateway cannot do (packages/gateway browserRoutes browserUnsupported): the desktop app's own
@@ -23,7 +23,21 @@ test("the browser client offers only the methods its gateway lists, though the l
   for (const name of ["board", "send", "capture", "sweep", "burst"] as const) assert.equal(supports(name), true, name);
 });
 
-test("the desktop client offers every method", () => {
+test("once the browser client is known, api has only the methods it offers, so `api.x` checks answer for it (EFT-279)", async (t) => {
+  const listed = every.filter(name => !desktopOnly.includes(name) && name !== "session" && name !== "diff");
+  t.mock.method(globalThis, "fetch", async () => Response.json(listed));
+  configureBridge(httpBridge(), "test");
+  await whenKnown(); // the renderer mounts after this
+  for (const name of [...desktopOnly, "session", "diff"] as const) assert.equal(api[name], undefined, name);
+  for (const name of listed) assert.equal(typeof api[name], "function", name);
+  assert.equal(typeof api.onChange, "function");
+  // A caller that names what the client lacks still gets UnsupportedBridgeMethod, not a TypeError.
+  await assert.rejects(need("session")("block:1"), (e: unknown) => isUnsupportedBridgeMethod(e) && e.method === "session");
+});
+
+test("the desktop client offers every method", async () => {
   configureBridge({ ...bridgeMethods(async () => undefined), onChange: () => () => {} } as Bridge, "test");
+  await whenKnown();
   for (const name of every) assert.equal(supports(name), true, name);
+  for (const name of every) assert.equal(typeof api[name], "function", name);
 });

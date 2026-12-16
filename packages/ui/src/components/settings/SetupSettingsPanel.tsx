@@ -18,6 +18,7 @@ export function SetupSettingsPanel() {
     const candidate = draft;
     setDraft(""); setBusy(true); setMessage("");
     try {
+      if (!api.removeLinearKey || !api.saveLinearKey) throw Error("Change the Linear key in the Effort desktop app on this Mac.");
       if (remove) await api.removeLinearKey(); else await api.saveLinearKey(candidate);
       setMessage(remove ? "Saved key removed. An inherited environment key may still be used." : "Key saved in macOS Keychain.");
     } catch (e) {setMessage(e instanceof Error ? e.message : "Credential change could not be verified. Check again.");}
