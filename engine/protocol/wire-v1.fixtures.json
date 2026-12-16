@@ -30,7 +30,10 @@
             "provisioning.lookup",
             "provisioning.resume"
           ],
-          "traceContext": "w3c"
+          "traceContext": "w3c",
+          "audiences": [
+            "app"
+          ]
         }
       }
     },

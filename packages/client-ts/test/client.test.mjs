@@ -177,6 +177,30 @@ test("one discovery, reordered answers, invalid IDs, interleaved pushes and snap
   assert.deepEqual(patches, [wire.pushes[2].patch]);
 });
 
+test("the app audience reaches only owners that advertise it", async t => {
+  const { client, sent, ping, receive } = fixture(t, { audience: "app" });
+  const result = json(manifest.board.fixtures).accepted[0].reply.result;
+  const older = client.requestEngine("board", params);
+  await ping({ ...current, protocol: { ...current.protocol, audiences: undefined } });
+  assert.equal(Object.hasOwn(sent[1], "audience"), false);
+  receive({ version: 1, id: sent[1].id, result });
+  await older;
+
+  const fresh = fixture(t, { audience: "app" });
+  const asked = fresh.client.requestEngine("board", params);
+  await fresh.ping({ ...current, protocol: { ...current.protocol, audiences: ["app"] } });
+  assert.equal(fresh.sent[1].audience, "app");
+  fresh.receive({ version: 1, id: fresh.sent[1].id, result });
+  await asked;
+
+  const cli = fixture(t);
+  const plain = cli.client.requestEngine("board", params);
+  await cli.ping({ ...current, protocol: { ...current.protocol, audiences: ["app"] } });
+  assert.equal(Object.hasOwn(cli.sent[1], "audience"), false);
+  cli.receive({ version: 1, id: cli.sent[1].id, result });
+  await plain;
+});
+
 test("launch progress is scoped to its in-flight request and cannot complete a launch", async t => {
   const diagnostics = [];
   const { client, sent, ping, receive } = fixture(t, { onDiagnostic: value => diagnostics.push(value) });

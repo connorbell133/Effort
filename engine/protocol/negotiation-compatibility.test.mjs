@@ -37,6 +37,7 @@ test("the Node owner preserves the v1 link greeting and unversioned ping exchang
         version: 1,
         operations: schema.request.properties.op.enum,
         traceContext: "w3c",
+        audiences: ["app"],
       },
       pid: owner.pid,
     },

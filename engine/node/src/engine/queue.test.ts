@@ -761,6 +761,20 @@ test("a queued burst keeps its area, the human's approval and a brief read from 
   assert.equal(readFileSync(e.args.brief, "utf8"), "# From stdin\n");
 });
 
+test("a burst queued from the app keeps the app's wording for when it starts; one from the CLI keeps the CLI's", async () => {
+  const { withAudience } = await import("./audience.ts");
+  const dir = join(scratch, "audience"),
+    live = join(dir, "blocks.json");
+  fakeRex(join(dir, "bin"), live, join(dir, "calls"));
+  writeFileSync(live, JSON.stringify([block("block:a", "A", dir)]));
+  const cfg: Bag = { ...defaults, name: "audience", session: "session:audience", _path: join(dir, "audience.json"), state: join(dir, "s/state.json") };
+  updateState(cfg, (s) => Object.assign(s, state(), { queue: [] }));
+  const app = withAudience("app", () => queueBurst(cfg, { after: "A", name: "FromApp", prompt: "x" }, null));
+  const cli = queueBurst(cfg, { after: "A", name: "FromCli", prompt: "x" }, null);
+  assert.equal(app.args.audience, "app");
+  assert.equal(cli.args.audience, undefined);
+});
+
 test("queue defer removes a worktree that holds only its bootstrap's copies, and frees a pinned checkout instead of removing it", async () => {
   assert.equal(deferKeeps([], null), false);
   assert.equal(deferKeeps(["notes"], null), true);
