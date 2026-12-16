@@ -17,9 +17,8 @@ use crate::model::{Selection, Session, SessionKind, Target, Worker, host_key};
 use crate::theme::{self, Palette, SM, SM_MEDIUM, XS, XS_MEDIUM};
 use crate::{Panel, Shell};
 
-const UNAVAILABLE: &str =
-    "Unavailable in this fixture build: no engine is connected, so nothing is sent.";
-const NOT_CONNECTED: &str = "Shown as Effort shows it, but not connected in this fixture build.";
+const UNAVAILABLE: &str = "Unavailable in this build, so nothing is sent.";
+const NOT_CONNECTED: &str = "Shown as Effort shows it, but not connected in this build.";
 
 pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     let p = Palette::new(cx.system_dark());
@@ -146,7 +145,7 @@ fn sidebar(s: &Shell, grain: &Pixels, p: &Palette) -> El {
         .child(sidebar_header(p))
         .child(scope_and_search(p))
         .child(sidebar_list(s, p))
-        .child(sidebar_footer(p))
+        .child(sidebar_footer(s.live.is_some(), p))
 }
 
 /// `SidebarChromeHeader`: the toggle at `--workspace-controls-left` (8) and the wordmark at
@@ -752,13 +751,20 @@ fn reveal_row(key: String, tx: &mut Tx) {
 }
 
 /// `SidebarChromeFooter`: the setup guide and the settings button.
-fn sidebar_footer(p: &Palette) -> El {
-    let setup = chrome_on(
-        col(),
-        "setup-guide",
-        "Setup guide",
-        "Opens the setup checklist; 0/1 is the reference fixture's state, not a check of this Mac.",
-    );
+fn sidebar_footer(live: bool, p: &Palette) -> El {
+    // This build runs no setup check, so only the fixture shows a count.
+    let (count, what) = if live {
+        (
+            "not checked",
+            "Opens the setup checklist; setup is not checked by this build.",
+        )
+    } else {
+        (
+            "0/1",
+            "Opens the setup checklist; 0/1 is the reference fixture's state, not a check of this Mac.",
+        )
+    };
+    let setup = chrome_on(col(), "setup-guide", "Setup guide", what);
     col()
         .key("sidebar-footer")
         .px(8.0)
@@ -778,7 +784,7 @@ fn sidebar_footer(p: &Palette) -> El {
                         .center_y()
                         .child(icon(&theme::CIRCLE_ALERT, 14.0).color(p.destructive))
                         .child(text("Setup guide").font(XS_MEDIUM).color(p.fg).grow(1.0))
-                        .child(text("0/1").font(XS).color(p.fg.alpha(0.7))),
+                        .child(text(count).font(XS).color(p.fg.alpha(0.7))),
                 )
                 .child(row().mt(8.0).h(2.0).radius(1.0).fill(p.muted_surface)),
         )
@@ -1476,7 +1482,7 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
         }
         el
     };
-    let (title, surface) = match s.panel {
+    let (title, mut surface) = match s.panel {
         Panel::Session => ("Session", session_surface(s, target, p)),
         Panel::Inbox => ("Inbox", inbox_surface(width, p)),
         Panel::Work => ("Work", empty_row("work-empty", "No tickets or PRs yet.", p)),
@@ -1486,6 +1492,10 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
         ),
         Panel::Bursts => ("Bursts", bursts_surface(s, target, p)),
     };
+    // The other surfaces describe the fixture, so they must not speak for a real engine.
+    if s.live.is_some() && s.panel != Panel::Bursts {
+        surface = empty_row("panel-unread", "Not read from the engine in this build.", p);
+    }
     let panel = col()
         .key(target.key("inspector"))
         .w(width)
@@ -1790,6 +1800,10 @@ fn bursts_surface(s: &Shell, target: &Target, p: &Palette) -> El {
                 // `ThreadDetailsMeta`: no profile and nothing it is doing now, so empty.
                 .child(row().min_h(20.0)),
         );
+    }
+    // Profile and folder are not read from the engine yet.
+    if s.live.is_some() {
+        return all;
     }
     col().child(details).child(all)
 }

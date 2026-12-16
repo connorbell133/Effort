@@ -1,0 +1,463 @@
+//! Host-scoped reads from the Effort engine. [`Reads`] is the pure protocol and selection
+//! state (`docs/rune-installed-engine-contract.md`); [`transport::Client`] runs it over one
+//! installed relay per host. It can only encode read operations.
+
+pub mod transport;
+
+use std::collections::HashMap;
+
+use serde_json::{Value, json};
+
+use crate::model::Target;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HostStatus {
+    #[default]
+    Disconnected,
+    Ready,
+    /// The owner answers, Rex does not: transcripts only.
+    RexDown,
+    Unsupported,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Read {
+    Portfolio,
+    Board { session: String },
+    Transcript { session: String, block: String },
+}
+
+impl Read {
+    fn op(&self) -> &'static str {
+        match self {
+            Self::Portfolio => "portfolio",
+            Self::Board { .. } => "board",
+            Self::Transcript { .. } => "transcript.slice",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionRow {
+    /// The engine's effort selector.
+    pub id: String,
+    pub effort: bool,
+    pub live: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkerRow {
+    pub id: String,
+    pub name: String,
+    pub state: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Message {
+    pub id: String,
+    pub role: String,
+    pub text: String,
+}
+
+/// What the view applies, in order. Stale replies never become one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Update {
+    Host {
+        host: String,
+        status: HostStatus,
+    },
+    Sessions {
+        host: String,
+        sessions: Vec<SessionRow>,
+    },
+    Workers {
+        host: String,
+        session: String,
+        workers: Vec<WorkerRow>,
+    },
+    Transcript {
+        target: Target,
+        messages: Vec<Message>,
+    },
+    Failed {
+        host: String,
+        read: Read,
+        code: String,
+    },
+}
+
+#[derive(Default)]
+struct Link {
+    status: HostStatus,
+    /// The id of the unanswered discovery ping.
+    ping: Option<u64>,
+    /// 0 is the legacy flat dialect.
+    version: u8,
+    operations: Vec<String>,
+    app_audience: bool,
+    rex_up: bool,
+    /// Never reset, so a reply from an earlier connection matches nothing.
+    last_id: u64,
+    pending: HashMap<u64, (Read, u64)>,
+    /// The newest request for each thing: an older reply for it is dropped.
+    latest: HashMap<Read, u64>,
+}
+
+/// Every host's link and the selection they read for.
+#[derive(Default)]
+pub struct Reads {
+    links: HashMap<String, Link>,
+    selection: Option<Target>,
+    /// Bumped on every selection, and captured by each request as it starts.
+    generation: u64,
+    outgoing: Vec<(String, String)>,
+}
+
+impl Reads {
+    pub fn new(hosts: impl IntoIterator<Item = String>) -> Self {
+        Self {
+            links: hosts.into_iter().map(|h| (h, Link::default())).collect(),
+            ..Self::default()
+        }
+    }
+
+    /// Lines to write, as `(host, json)`.
+    pub fn take_outgoing(&mut self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.outgoing)
+    }
+
+    /// An unknown host, or one that cannot answer, is sent nothing: never another host's namesake.
+    pub fn select(&mut self, target: Target) -> Vec<Update> {
+        self.generation += 1;
+        self.selection = Some(target);
+        self.load_selection()
+    }
+
+    pub fn line(&mut self, host: &str, line: &str) -> Vec<Update> {
+        let Some(link) = self.links.get_mut(host) else {
+            return vec![];
+        };
+        let Ok(frame) = serde_json::from_str::<Value>(line) else {
+            return vec![];
+        };
+        if let Some(rex) = frame["link"].as_str() {
+            return self.rex_link(host, &frame, rex == "up");
+        }
+        if let Some(event) = frame.get("event") {
+            return self.event(host, event);
+        }
+        let Some(id) = frame["id"].as_u64() else {
+            return vec![];
+        };
+        if link.ping == Some(id) {
+            return self.negotiate(host, &frame["result"]);
+        }
+        let Some((read, generation)) = link.pending.remove(&id) else {
+            return vec![];
+        };
+        if !link.current(&read, id, generation, self.generation) {
+            return vec![];
+        }
+        let target = match &read {
+            Read::Transcript { session, block } => Some(Target::worker(host, session, block)),
+            _ => None,
+        };
+        if let Some(code) = frame["code"].as_str() {
+            return vec![failed(host, read, code)];
+        }
+        let result = &frame["result"];
+        let update = match &read {
+            Read::Portfolio => sessions(result).map(|sessions| Update::Sessions {
+                host: host.into(),
+                sessions,
+            }),
+            Read::Board { session } => workers(result).map(|workers| Update::Workers {
+                host: host.into(),
+                session: session.clone(),
+                workers,
+            }),
+            Read::Transcript { .. } => messages(result)
+                .zip(target)
+                .map(|(messages, target)| Update::Transcript { target, messages }),
+        };
+        let Some(update) = update else {
+            return vec![failed(host, read, "invalid_result")];
+        };
+        let mut updates = vec![];
+        if let Update::Sessions { sessions, .. } = &update {
+            for session in sessions.iter().filter(|s| s.live) {
+                let board = Read::Board {
+                    session: session.id.clone(),
+                };
+                updates.extend(self.request(host, board));
+            }
+        }
+        updates.insert(0, update);
+        updates
+    }
+
+    /// The host's relay ended. Its pending reads are lost and are not replayed; the next
+    /// greeting negotiates again and reads afresh.
+    pub fn closed(&mut self, host: &str) -> Vec<Update> {
+        let Some(link) = self.links.get_mut(host) else {
+            return vec![];
+        };
+        link.ping = None;
+        link.operations.clear();
+        let mut updates = link.fail(host, "disconnected", self.generation, |_| true);
+        link.latest.clear();
+        updates.extend(set_status(link, host, HostStatus::Disconnected));
+        updates
+    }
+
+    fn rex_link(&mut self, host: &str, frame: &Value, up: bool) -> Vec<Update> {
+        let link = self.links.get_mut(host).expect("caller found the host");
+        if frame["engine"] != "typescript" || frame["version"].as_u64().is_some_and(|v| v != 1) {
+            return set_status(link, host, HostStatus::Unsupported)
+                .into_iter()
+                .collect();
+        }
+        link.rex_up = up;
+        match link.status {
+            HostStatus::Disconnected if link.ping.is_none() => {
+                link.last_id += 1;
+                link.ping = Some(link.last_id);
+                let ping = json!({"id": link.last_id, "op": "ping"}).to_string();
+                self.outgoing.push((host.into(), ping));
+                vec![]
+            }
+            HostStatus::Ready if !up => {
+                // Rex-dependent reads in flight can no longer be answered.
+                let mut updates = link.fail(host, "unavailable", self.generation, |read| {
+                    !matches!(read, Read::Transcript { .. })
+                });
+                updates.extend(set_status(link, host, HostStatus::RexDown));
+                updates
+            }
+            HostStatus::RexDown if up => self.ready(host),
+            _ => vec![],
+        }
+    }
+
+    fn negotiate(&mut self, host: &str, result: &Value) -> Vec<Update> {
+        let link = self.links.get_mut(host).expect("caller found the host");
+        link.ping = None;
+        let protocol = &result["protocol"];
+        let operations = protocol["operations"].as_array().and_then(|ops| {
+            ops.iter()
+                .map(|op| op.as_str().map(str::to_owned))
+                .collect::<Option<Vec<_>>>()
+        });
+        match (result["runtime"] == "typescript", protocol.is_null()) {
+            (true, true) => {
+                link.version = 0;
+                link.operations = ["portfolio", "board"].map(str::to_owned).to_vec();
+                link.app_audience = false;
+            }
+            (true, false) if protocol["version"] == 1 && operations.is_some() => {
+                link.version = 1;
+                link.operations = operations.unwrap_or_default();
+                link.app_audience = protocol["audiences"]
+                    .as_array()
+                    .is_some_and(|a| a.iter().any(|v| v == "app"));
+            }
+            _ => {
+                return set_status(link, host, HostStatus::Unsupported)
+                    .into_iter()
+                    .collect();
+            }
+        }
+        if link.rex_up {
+            self.ready(host)
+        } else {
+            let mut updates: Vec<_> = set_status(link, host, HostStatus::RexDown)
+                .into_iter()
+                .collect();
+            updates.extend(self.load_selection_on(host));
+            updates
+        }
+    }
+
+    fn ready(&mut self, host: &str) -> Vec<Update> {
+        let link = self.links.get_mut(host).expect("caller found the host");
+        let mut updates: Vec<_> = set_status(link, host, HostStatus::Ready)
+            .into_iter()
+            .collect();
+        updates.extend(self.request(host, Read::Portfolio));
+        updates.extend(self.load_selection_on(host));
+        updates
+    }
+
+    /// Board patches are ignored until revision reconciliation (EFT-356).
+    fn event(&mut self, host: &str, event: &Value) -> Vec<Update> {
+        if event["event"] != "transcript.changed" {
+            return vec![];
+        }
+        let open = self.selection.as_ref().filter(|t| {
+            t.host == host
+                && event["effort"] == t.session.as_str()
+                && t.worker.as_deref().is_some_and(|w| event["block"] == w)
+        });
+        let Some(open) = open else { return vec![] };
+        let read = Read::Transcript {
+            session: open.session.clone(),
+            block: open.worker.clone().unwrap_or_default(),
+        };
+        self.request(host, read).into_iter().collect()
+    }
+
+    fn load_selection_on(&mut self, host: &str) -> Vec<Update> {
+        if self.selection.as_ref().is_some_and(|t| t.host == host) {
+            self.load_selection()
+        } else {
+            vec![]
+        }
+    }
+
+    fn load_selection(&mut self) -> Vec<Update> {
+        let Some(target) = self.selection.clone() else {
+            return vec![];
+        };
+        let session = target.session.clone();
+        let board = Read::Board {
+            session: session.clone(),
+        };
+        let mut updates: Vec<_> = self.request(&target.host, board).into_iter().collect();
+        if let Some(block) = target.worker {
+            updates.extend(self.request(&target.host, Read::Transcript { session, block }));
+        }
+        updates
+    }
+
+    /// Queues a read if the host can answer it. A missing capability is reported with no frame.
+    fn request(&mut self, host: &str, read: Read) -> Option<Update> {
+        let link = self.links.get_mut(host)?;
+        let transcript = matches!(read, Read::Transcript { .. });
+        match link.status {
+            HostStatus::Ready => {}
+            HostStatus::RexDown if transcript => {}
+            _ => return None,
+        }
+        if !link.operations.iter().any(|op| op == read.op()) {
+            return Some(failed(host, read, "unsupported_operation"));
+        }
+        link.last_id += 1;
+        let id = link.last_id;
+        let params = match &read {
+            Read::Portfolio => json!({}),
+            Read::Board { session } => json!({"effort": session}),
+            Read::Transcript { session, block } => {
+                json!({"effort": session, "block": block, "query": {"limit": 100}})
+            }
+        };
+        let frame = if link.version == 0 {
+            let mut frame = params;
+            frame["id"] = id.into();
+            frame["op"] = read.op().into();
+            frame
+        } else {
+            let mut frame = json!({"version": 1, "id": id, "op": read.op(), "params": params});
+            if link.app_audience {
+                frame["audience"] = "app".into();
+            }
+            frame
+        };
+        link.pending.insert(id, (read.clone(), self.generation));
+        link.latest.insert(read, id);
+        self.outgoing.push((host.into(), frame.to_string()));
+        None
+    }
+}
+
+impl Link {
+    /// Whether a reply or failure for this request may still change the view: nothing newer
+    /// asked for the same thing, and a conversation was asked for by the current selection.
+    fn current(&self, read: &Read, id: u64, generation: u64, selected: u64) -> bool {
+        self.latest.get(read) == Some(&id)
+            && (!matches!(read, Read::Transcript { .. }) || generation == selected)
+    }
+
+    /// Drops the matching reads in flight and reports only those that are still current.
+    fn fail(
+        &mut self,
+        host: &str,
+        code: &str,
+        selected: u64,
+        lost: impl Fn(&Read) -> bool,
+    ) -> Vec<Update> {
+        let ids: Vec<u64> = self
+            .pending
+            .iter()
+            .filter(|(_, (read, _))| lost(read))
+            .map(|(id, _)| *id)
+            .collect();
+        ids.into_iter()
+            .filter_map(|id| {
+                let (read, generation) = self.pending.remove(&id)?;
+                self.current(&read, id, generation, selected)
+                    .then(|| failed(host, read, code))
+            })
+            .collect()
+    }
+}
+
+fn set_status(link: &mut Link, host: &str, status: HostStatus) -> Option<Update> {
+    (std::mem::replace(&mut link.status, status) != status).then(|| Update::Host {
+        host: host.into(),
+        status,
+    })
+}
+
+fn failed(host: &str, read: Read, code: &str) -> Update {
+    Update::Failed {
+        host: host.into(),
+        read,
+        code: code.into(),
+    }
+}
+
+fn string(value: &Value) -> Option<String> {
+    value.as_str().map(str::to_owned)
+}
+
+fn sessions(result: &Value) -> Option<Vec<SessionRow>> {
+    result
+        .as_array()?
+        .iter()
+        .map(|s| {
+            Some(SessionRow {
+                id: string(&s["name"])?,
+                effort: s["effort"].as_bool()?,
+                live: s["live"].as_bool()?,
+            })
+        })
+        .collect()
+}
+
+fn workers(result: &Value) -> Option<Vec<WorkerRow>> {
+    result["blocks"]
+        .as_array()?
+        .iter()
+        .map(|b| {
+            Some(WorkerRow {
+                id: string(&b["id"])?,
+                name: string(&b["name"])?,
+                state: string(&b["state"])?,
+            })
+        })
+        .collect()
+}
+
+fn messages(result: &Value) -> Option<Vec<Message>> {
+    result["messages"]
+        .as_array()?
+        .iter()
+        .map(|m| {
+            Some(Message {
+                id: string(&m["id"])?,
+                role: string(&m["role"])?,
+                text: string(&m["text"])?,
+            })
+        })
+        .collect()
+}
