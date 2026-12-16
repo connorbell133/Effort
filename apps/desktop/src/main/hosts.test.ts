@@ -165,11 +165,29 @@ test("every host's efforts are one portfolio, and a call goes to the host its id
   assert.deepEqual(mine, [["main", "block:lead1", "hello"]]);
 
   await r.handlers.poll();
-  assert.deepEqual(asked.at(-1), ["poll"]);
+  await until(() => asked.at(-1)?.[0] === "poll", "the other host asked to poll"); // a nudge: the other host is asked, not waited for
   assert.equal(await r.handlers.file("/studio/a.png"), "data:studio"); // not this machine's: the host that has it
   await assert.rejects(() => r.handlers.file("/nowhere.png"), /not an uploaded image/);
   assert.deepEqual(await r.handlers.dictate("main@studio", "block:lead1@studio", "pcm"), { text: "main@studio block:lead1@studio main@studio" });
   assert.deepEqual(await r.handlers.dictate("main", null, "pcm"), { text: "local" });
+});
+
+test("polling every host answers once this host is asked, not after the slowest other host (EFT-287)", async (t) => {
+  let answer: () => void = () => {};
+  let asked = false;
+  const studio = await host(t, {
+    portfolio: async () => [row("main")],
+    poll: () => new Promise<void>((resolve) => { asked = true; answer = resolve; }),
+  });
+  let local = 0;
+  const r = router(t, { poll: async () => { local++; } }, { studio: studio.url });
+  await r.up("studio");
+  // On main this waited for studio, holding the browser's request (and its connection) open until studio answered.
+  const done = await Promise.race([r.handlers.poll().then(() => "answered"), new Promise((resolve) => setTimeout(resolve, 1000, "waiting"))]);
+  assert.equal(done, "answered");
+  assert.equal(local, 1);
+  await until(() => asked, "studio asked to poll");
+  answer();
 });
 
 test("a host's events arrive named for it, and its summary patches keep the portfolio current", async (t) => {

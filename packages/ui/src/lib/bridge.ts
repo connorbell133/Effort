@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 
 import type { Bridge } from "../shared/effort";
 import { bridgeMethods, type BridgeMethod } from "../shared/bridgeMethods.ts";
+import { sampleRequested } from "./httpBridge.ts";
 
 declare global {
   interface Window {
@@ -105,6 +106,9 @@ export function configureBridge(source: Bridge | Promise<Bridge | null>, version
   }
   api = lateBridge(source.then(async bridge => {
     if (bridge) return bridge;
+    // Fixtures only on purpose (`?sample`): a host that is slow or down is never shown as sample efforts (EFT-287).
+    // Without them the app does not mount, and the page says why (lib/bridgeStatus.ts).
+    if (!sampleRequested()) return new Promise<never>(() => {});
     const { fixtureBridge } = await import("../shared/fixtureBridge");
     sampleData = true;
     document.title = `Sample data · ${document.title}`;
