@@ -62,6 +62,14 @@ by default.
 
 Electron uses the TypeScript client SDK over the installed private relay to observe the local Board and portfolio, check and submit bursts, and look up launch receipts. The app can quit while the engine keeps running. After a reload, **Check request** looks up the saved request ID on its original host even while Rex is disconnected. If capability discovery fails before dispatch, the desktop can use the same typed operation in its installed engine.
 
+Each desktop keeps its saved state (settings, theme, drafts, pending-burst recovery, seen markers, the setup journal)
+in its profile folder under `~/Library/Application Support`: `rex-effort-mac` for the installed app and
+`rex-effort-mac-dev` for a run from a checkout (`electron-vite dev` or `preview`); `REX_EFFORT_USER_DATA` names another
+folder for either. One desktop runs per profile. A second desktop started on a profile already open prints why on
+stderr, exits and brings the open window forward, because Chromium's Local Storage can only be opened by one process
+and a second one would keep its storage in memory and lose it on quit. A checkout's desktop and the installed app can
+run side by side; the second one to start finds the bridge port taken, logs it and serves its window over IPC only.
+
 ## HTTP bridge, phone and attachments
 
 The app's main process serves its bridge over HTTP on 127.0.0.1 (`REX_EFFORT_HTTP_PORT`, default 5199).
