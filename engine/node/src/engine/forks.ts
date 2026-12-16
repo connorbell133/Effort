@@ -663,9 +663,15 @@ async function merge(cfg: Bag, name: string, o: MergeBackOptions, ctx: Context, 
     if (users.length) out.kept = users.join(", ") + " still works there; sweep removes it later";
     else if (uncommitted(f.path).length) out.kept = "it has uncommitted changes";
     else {
-      // Another Rex session's block can work in a fork too: its folder must not vanish under it.
-      const release = await claimCheckout(f.path);
+      // Another Rex session's block can work in a fork too: its folder must not vanish under it. The merge is done
+      // already, so a launch holding the checkout only keeps the worktree; the merge is still recorded below.
+      let release: (() => void) | null = null;
       try {
+        release = await claimCheckout(f.path);
+      } catch (e) {
+        out.kept = (e as Error).message + "; sweep removes it later";
+      }
+      if (release) try {
         let elsewhere: string | null;
         try {
           elsewhere = refusalElsewhere(f.path, ctx.elsewhere, true);

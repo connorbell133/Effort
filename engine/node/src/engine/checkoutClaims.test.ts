@@ -15,6 +15,8 @@ const { starter } = await import("./burst.ts");
 const { checkoutLines } = await import("./checkouts.ts");
 const { abandon, context, makeFork, mergeBack } = await import("./forks.ts");
 const { markElsewhere, otherEffortClaims } = await import("./checkoutClaims.ts");
+const { claimCheckout } = await import("./checkoutRuntime.ts");
+const { loadState } = await import("./core.ts");
 test.after(() => rmSync(home, { recursive: true, force: true }));
 
 const git = (cwd: string, ...args: string[]) =>
@@ -108,6 +110,26 @@ test("this effort's own fork: abandon --force and merge-back leave it while anot
   assert.equal(merged.state, "merged");
   assert.match(merged.kept, /belongs to effort b \(visitor works in it\); sweep removes it later/);
   assert.ok(existsSync(f.path));
+});
+
+test("merge-back still records a merge done while a launch holds the fork's checkout, and only keeps the worktree", async (t) => {
+  const { dir, repo, cfg, conf, orchestrator } = setup();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const f = await makeFork(cfg, { name: "l", from: repo, bootstrap: null }, await context(cfg, conf, [orchestrator], nobody));
+  writeFileSync(join(f.path, "l.txt"), "l\n");
+  git(f.path, "add", ".");
+  git(f.path, "commit", "-qm", "l");
+  const release = await claimCheckout(f.path);
+  try {
+    const merged = await mergeBack(cfg, "l", {}, await context(cfg, conf, [orchestrator], nobody), { cwd: repo });
+    assert.equal(merged.state, "merged");
+    assert.match(merged.kept, /Another launch is preparing .*; sweep removes it later/);
+  } finally {
+    release();
+  }
+  assert.ok(existsSync(f.path));
+  assert.equal(git(repo, "show", "HEAD:l.txt"), "l");
+  assert.ok(loadState(cfg).forks.l.merged, "the merge is recorded, so sweep knows the fork merged back");
 });
 
 test("other efforts' records claim their own checkout, bursts, closed blocks and forks, never this effort's", () => {
