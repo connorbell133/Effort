@@ -69,6 +69,11 @@ On a desktop installation `rex-effort serve --http` starts the packaged `@effort
 A browser on the gateway can open the Team Lead (`projectProvider`, `leadBinding`) and run the setup check (`setupStatus`: Rex, the engine link, GitHub and the default harness, on this host only). The Linear key, the setup terminal, dictation, file reads and live terminal control stay in the desktop app. `browserUnsupported` in `packages/gateway/src/browserRoutes.ts` lists every such method, and the shared UI says the operation is unavailable in this client instead of failing. The UI decides from the methods the client lists (`/bridge` for a browser): the renderer mounts once the client is known, and from then on `api` in `packages/ui/src/lib/bridge.ts` is the client itself, so `api.x` is undefined for a method it does not offer and every `api.x` check (and `supports()`) answers for this client. Each method the gateway leaves out is optional in the UI's `Bridge` type, which `apps/desktop/src/main/browserBridgeTypes.ts` checks at compile time, so TypeScript asks every caller to check. A caller that names what is missing uses `need("x")`, which rejects with `UnsupportedBridgeMethod`. In a browser the right panel has no Session or Changes tab and opens on Inbox, the terminal peek shows no key buttons, the composer has no attach button and refuses pasted or dropped files at once, Doctor is not offered, and Open in Rex says it works in the desktop app.
 
 Settings are checked per key as well. `rex-effort serve --http` answers `settingsWrites: "scoped"` in `/bridge/info`: its config writes take only the keys of the scoped settings policy (`packages/ui/src/shared/settingsPolicy.ts`, the same code as the engine's `engine/node/src/shared/settingsPolicy.ts`; `apps/desktop/src/main/policyParity.test.ts` keeps them equal). `canWriteSetting()` in `packages/ui/src/lib/settingWrites.ts` reads both, so in such a browser Settings → Agents shows harness commands, flags and dialogs read-only, without add, duplicate, remove or reset, and says they change on the host. Profiles, the default profile and the checkout policy stay editable. The desktop app's own bridge omits `settingsWrites` and writes every key.
+A write for an effort on another host is forwarded there and that host's policy applies, so the rule follows the
+effort's host, not the client: each connection keeps the `settingsWrites` its host's `/bridge/info` gives
+(`packages/gateway/src/peers.ts`, shown in its `hosts()` status), and Settings → Agents and the dashboard setup rows
+ask `useCanWriteSetting(effort)`. In the desktop app, an effort on a `serve --http` host shows its harness keys
+read-only; until the connections are known, nothing on another host is offered.
 
 While this host's engine is away, the bridge says why instead of leaving a browser waiting. For the first 5 seconds after the bridge starts or loses the engine, a Board or portfolio read answers 202 (loading) and other hosts' efforts still list. After that, reads and actions that need the engine answer 503 with `code` `engine_stopped` (no engine), `rex_unavailable` (an engine that can't reach Rex) or `engine_starting`, and a message the dashboard, the sidebar and the Team Lead page all show with Retry. The bridge sends a change event when the grace ends and when the engine returns, so open screens read again by themselves. The setup check's Rex link row says the engine is not running rather than pointing at Rex. `packages/gateway/src/engineAvailability.ts` holds the rule for the gateway and the desktop bridge.
 
@@ -100,7 +105,9 @@ burst request ID for receipt lookup on that host. The gateway does not replay it
 
 A direct block link can open recorded chat on a fresh standalone gateway. For a block-only read, the gateway asks
 the selected host to resolve the live block or find it in the archive. It refuses a block that matches more than
-one effort on that host.
+one effort on that host. A block no effort holds now, such as one in a plain Rex session, is read from the effort
+whose state recorded its transcript (the engine's `transcript.resolve`, as the desktop app reads it), and a block on
+the host that no effort recorded answers an empty chat, as in the desktop app.
 
 On the standalone gateway, `POST /bridge/transcriptSlice` accepts
 `[{"effort":"main@studio","block":"block:agent@studio"},{"limit":20}]` and `POST /bridge/capture`
