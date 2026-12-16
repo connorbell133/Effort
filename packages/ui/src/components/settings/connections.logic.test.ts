@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { connectionsAccess, lockedRemedy } from "./connections.logic.ts";
+import { canReadHostSetup, connectionsAccess, lockedRemedy } from "./connections.logic.ts";
 
 const call = async () => [];
 
@@ -32,4 +32,10 @@ test("a locked connection points to Edit connection only where the client has it
 
 test("a connection that is not locked has nothing to fix about its password", () => {
   for (const state of ["up", "outdated", "connecting", "down"] as const) assert.equal(lockedRemedy({ state, password: true }, "edit"), null);
+});
+
+test("a connection's Setup is offered only where the bridge answers setup for another host", () => {
+  assert.equal(canReadHostSetup({ localOnly: ["newEffort", "setupStatus"] }), false); // rex-effort serve --http
+  assert.equal(canReadHostSetup({ localOnly: ["newEffort"] }), true);
+  assert.equal(canReadHostSetup({}), true); // the desktop app's bridge forwards it
 });

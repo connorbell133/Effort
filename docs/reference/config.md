@@ -152,6 +152,8 @@ file changes, so no restart is needed. With one set (`apps/desktop/src/main/brid
   names the desktop app on the machine serving the page.
 - **In the browser.** A page served by `rex-effort serve --http` lists that bridge's connections and their state
   read-only: it has `hosts` but not `hostSet`, so connections and their passwords are changed in the desktop app there.
+  Its `/bridge/info` lists `localOnly`, the methods it answers for its own host only (`setupStatus` among them), so the
+  page offers no Setup for a connection.
 
 **Other names.** A bridge answers at localhost and `*.ts.net`. The global `bridgeNames` setting adds names
 (`effort.example.com`, or `*.pods.example.com` for every name under it) for a host behind your own HTTPS proxy,

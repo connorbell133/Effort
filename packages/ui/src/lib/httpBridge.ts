@@ -1,13 +1,17 @@
 import type { Bridge, Patch } from "../shared/effort.ts";
 
+/** /bridge/info's `localOnly`: method names, or nothing from a bridge that does not say. */
+export const localOnlyFrom = (value: unknown): readonly string[] | undefined =>
+  Array.isArray(value) ? value.filter((m): m is string => typeof m === "string") : undefined;
+
 /**
  * In a browser with no preload (another device, through `tailscale serve` and the dev server's /bridge proxy): the
  * main process's HTTP bridge, with the methods it lists. null when it does not answer.
  */
 export async function httpBridge(): Promise<Bridge | null> {
   try {
-    // /bridge/info says what the host's bridge does with what it lists (settingsWrites); an older host answers without it.
-    type Info = { settingsWrites?: unknown };
+    // /bridge/info says what the host's bridge does with what it lists (settingsWrites, localOnly); an older host answers without it.
+    type Info = { settingsWrites?: unknown; localOnly?: unknown };
     const info: Promise<Info> = fetch("/bridge/info", { signal: AbortSignal.timeout(3000) })
       .then(async (res) => (res.ok ? ((await res.json()) as Info) : {}))
       .catch(() => ({}));
@@ -15,6 +19,7 @@ export async function httpBridge(): Promise<Bridge | null> {
     if (!r.ok) return null;
     const names: string[] = await r.json(); // the SPA fallback's HTML throws here: no bridge
     const settingsWrites = (await info).settingsWrites === "scoped" ? ("scoped" as const) : undefined;
+    const localOnly = localOnlyFrom((await info).localOnly);
     const call = (name: string) => async (...args: unknown[]) => {
       const res = await fetch(`/bridge/${name}`, {
         method: "POST",
@@ -69,6 +74,7 @@ export async function httpBridge(): Promise<Bridge | null> {
     return {
       ...Object.fromEntries(names.map((n) => [n, call(n)])),
       ...(settingsWrites ? { settingsWrites } : {}),
+      ...(localOnly ? { localOnly } : {}),
       onChange: cb => subscribe(subs, cb),
       onPatch: cb => subscribe(patchSubs, cb),
     } as Bridge;

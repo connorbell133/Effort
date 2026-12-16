@@ -11,6 +11,9 @@ export function connectionsAccess(bridge: { hosts?: unknown; hostSet?: unknown }
   return typeof bridge.hostSet === "function" ? "edit" : "read";
 }
 
+/** Whether this client can read a connection's own setup checks (Settings → Connections ▸ Setup). */
+export const canReadHostSetup = (bridge: { localOnly?: readonly string[] }): boolean => !bridge.localOnly?.includes("setupStatus");
+
 /** Where connections are changed when this client cannot: the desktop app beside the bridge serving the page. */
 export const EDIT_ELSEWHERE = "Connections and their passwords are changed in the Effort desktop app on the machine serving this page.";
 

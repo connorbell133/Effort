@@ -344,6 +344,8 @@ On current hosts, the effort dashboard shows when that host last observed its Bo
 
 An effort or block on another host carries the connection’s name after its id, as in `main@studio`. While a host is unreachable, its last known efforts stay listed as not live, and actions on them say the host is not reachable. A host that runs another Effort version still connects; Settings → Connections says so.
 
+In a browser (`rex-effort serve --http`), Settings → Connections lists that bridge's connections and their state read-only. Connections and their passwords are added and changed in the desktop app on the machine serving the page, and a connection's Setup checks are shown there too.
+
 What stays on this machine: the native terminal view, **Open in Rex**, setup commands in Terminal, and Linear key management. A remote block’s terminal shows its screen with navigation keys, as in a browser. Dictation transcribes on the machine you speak into.
 
 ## Harness and model support

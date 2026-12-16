@@ -17,7 +17,7 @@ import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/men
 import { EnvironmentRow } from "./EnvironmentRow";
 import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
 import { SetupStatusRow } from "./SetupStatusRow";
-import { connectionsAccess, EDIT_ELSEWHERE, lockedRemedy, type ConnectionsAccess } from "./connections.logic";
+import { canReadHostSetup, connectionsAccess, EDIT_ELSEWHERE, lockedRemedy, type ConnectionsAccess } from "./connections.logic";
 
 const STATE: Record<HostStatus["state"], { label: string; color: string }> = {
   up: { label: "Connected", color: "" },
@@ -123,8 +123,10 @@ function HostRow({ host, access, onList, onEdit }: { host: HostStatus; access: C
   const [note, setNote] = useState("");
   const { label, color } = STATE[host.state];
   const reachable = host.state === "up" || host.state === "outdated";
+  // A bridge that answers setup for its own host only (the browser's) has none to show for a connection.
+  const setupHere = canReadHostSetup(api);
   // The host's own setup checks (Rex, GitHub, harnesses), read there; a command is copied, to run in its terminal.
-  const setup = useLiveState(showSetup && reachable ? `setup@${host.name}` : null, () => api.setupStatus(false, host.name), { onFocus: true });
+  const setup = useLiveState(setupHere && showSetup && reachable ? `setup@${host.name}` : null, () => api.setupStatus(false, host.name), { onFocus: true });
   const remedy = lockedRemedy(host, access);
   const efforts = host.efforts === 1 ? "1 effort or session" : `${host.efforts} efforts and sessions`;
   const remove = async () => {
@@ -156,7 +158,7 @@ function HostRow({ host, access, onList, onEdit }: { host: HostStatus; access: C
         {host.error || remedy ? <p className="whitespace-pre-wrap break-words pt-0.5 text-xs text-muted-foreground">{[host.error, remedy].filter(Boolean).join(" ")}</p> : null}
       </>}
       detail={<>
-        {showSetup && reachable && (
+        {setupHere && showSetup && reachable && (
           <div className="mt-2 border-t border-border/50 pt-1">
             {!setup.value && !setup.error && <p role="status" className="py-1 text-xs text-muted-foreground">Checking setup on {host.name}…</p>}
             {setup.error && <p role="alert" className="py-1 text-xs">Could not check setup on {host.name}: {message(setup.error)}</p>}
@@ -166,15 +168,15 @@ function HostRow({ host, access, onList, onEdit }: { host: HostStatus; access: C
         <p role="status" aria-live="polite" className={cn("whitespace-pre-wrap break-words text-xs text-destructive", note && "pt-2")}>{note}</p>
       </>}
     >
-      <Menu>
+      {setupHere || access === "edit" ? <Menu>
         <MenuTrigger render={<Button type="button" variant="ghost-muted" size="icon-xs" disabled={busy} aria-label={`More actions for ${host.name}`} />}>
           <EllipsisIcon className="size-3.5" />
         </MenuTrigger>
         <MenuPopup align="end">
-          <MenuItem disabled={!reachable} onClick={() => setShowSetup(!showSetup)}>
+          {setupHere ? <MenuItem disabled={!reachable} onClick={() => setShowSetup(!showSetup)}>
             <ListChecksIcon />
             {showSetup ? "Hide setup" : "Setup"}
-          </MenuItem>
+          </MenuItem> : null}
           {access === "edit" ? <>
             <MenuItem onClick={() => onEdit(host)}>
               <PencilIcon />
@@ -184,7 +186,7 @@ function HostRow({ host, access, onList, onEdit }: { host: HostStatus; access: C
             <MenuItem variant="destructive" onClick={() => void remove()}>Remove from this Effort</MenuItem>
           </> : null}
         </MenuPopup>
-      </Menu>
+      </Menu> : null}
     </EnvironmentRow>
   );
 }
