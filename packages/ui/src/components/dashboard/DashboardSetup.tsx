@@ -14,7 +14,7 @@ import { Input } from "../ui/input";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { toastManager } from "../ui/toast";
 import { errorText } from "../../lib/errorText";
-import { canWriteSetting } from "../../lib/settingWrites";
+import { useCanWriteSetting } from "../../hooks/useCanWriteSetting";
 import { has, NOT_IN_BRIDGE } from "./DashboardActions";
 import { burstDraftProblem, editText } from "./dashboard.logic";
 
@@ -68,9 +68,10 @@ export function EditableValue({
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const shown = display ?? settingValueText(target.value);
+  const canWriteKey = useCanWriteSetting(target.effort);
   const canEdit = target.project
     ? has("projectConfigUpdate")
-    : canWriteSetting(target.effortKey, false); // per key: a browser's host may refuse some (EFT-280)
+    : canWriteKey(target.effortKey, false); // per key, for the effort's host: it may refuse some (EFT-280, EFT-285)
   const scopeLabel = target.project ? "project" : "effort";
   // The engine's content rules for burst values (a prompt path, a relative folder, a repeated skill), said here first.
   const problem = burstDraftProblem(target.effortKey, text);

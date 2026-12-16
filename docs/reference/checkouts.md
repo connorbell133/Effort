@@ -27,7 +27,7 @@ configured; it is read from `git worktree list` and the blocks. Each row gives:
 - in a shared checkout, uncommitted files two blocks changed (`collisions`, `N changed twice`) and files a block
   changed outside its area (`outside`), as far as rex-effort saw (below);
 - uncommitted paths (`git status`), and the PR of its branch;
-- `orphan` for a worktree with no block and no PR, and `MISSING` for a block's checkout that is gone.
+- `orphan` for a worktree with no block in it at all and no PR (an effort's own worktree, and a burst's, is not an orphan while its block lives, whether its harness is starting, exited, or the burst runs a plain command), and `MISSING` for a block's checkout that is gone.
 
 `--json` gives `Checkout[]`, also the effort home's `checkouts`; each block carries its `checkout`, `checkout_role`
 and, for a writer with an area, `owns`.
