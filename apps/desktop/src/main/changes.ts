@@ -13,6 +13,8 @@ export function effortOf(label: string, portfolio: EffortSummary[] | undefined):
  */
 export function coalesce(changes: Change[]): Change[] {
   const out: Change[] = changes.some(c => c.dictation) ? [{ dictation: true }] : [];
+  // Views of settings and project setup read again only on a config save, not on {} (a Rex event), so it is kept.
+  if (changes.some(c => c.config)) out.push({ config: true });
   if (changes.some(everything)) return [...out, changes.some(c => c.setup) ? { setup: true } : {}];
   const efforts = new Map<string, Set<string | undefined>>();
   const blocks = new Set<string>();

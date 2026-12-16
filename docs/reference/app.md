@@ -26,8 +26,21 @@ and shared burst profiles/default through `projectConfig` / `projectConfigUpdate
 operate at project scope; Settings → Agents → Every effort retains global defaults. Folder prefixes provide context,
 not exclusive ticket ownership. Adding a folder or renaming the project keeps its route identity.
 Save stays disabled, with the reason under the field, while a value breaks the engine's rules: an empty name or one over
-128 characters, no context folder, a folder path that does not start with `/`, a repository not in `owner/repository`
-form, a prefix that is not a Linear key, or a Linear project ID with other than letters, digits, `-` and `_`. Leaving the
+128 characters, no context folder, a folder path that does not start with `/` or climbs with `..`, the same folder twice
+(`/work/app/` is `/work/app`), a repository not in `owner/repository` form or over 140 characters, a prefix that is not a
+Linear key, a Linear project ID with other than letters, digits, `-` and `_`, the same Linear project twice, or an ID or
+display name over 128 characters. The rules are one module, `engine/node/src/shared/projectSetupRules.ts`, which the
+engine applies on save and the form shows from its copy in `packages/ui/src/shared/` (`projectSetupParity.test.ts` keeps
+them equal). The engine stores the normalised setup (names, paths and IDs trimmed, trailing slashes gone, each prefix once,
+empty optional fields dropped) and the form shows what was stored. A new local folder must exist on the host; the engine
+refuses one that does not, and a saved folder that has since gone does not block other edits.
+A save carries the `setup_revision` the form loaded (a hash of name, folders and Linear projects). If another client saved
+the setup since, the engine refuses it, and the form keeps the edits and offers Load saved setup or Keep my edits (then
+Save replaces the newer setup knowingly). After every settings or project setup save the owner pushes an
+`effort.config_changed` event; desktop and the gateway pass it to every window as a `{config: true}` change, so a Project
+setup or Settings page with no edits shows the new values, and a Settings field being edited says the saved value
+changed (Enter saves the edit over it, Escape takes the saved value). `apps/desktop/scripts/config-sync.test.mjs` drives
+two windows against the engine code. Leaving the
 page with unsaved setup edits asks first (Keep editing / Discard edits). In the browser client, closing or reloading the
 tab gets the browser's own prompt; the desktop app doesn't hold its window open, because Electron shows no prompt for a
 cancelled unload. `apps/desktop/scripts/project-setup.test.mjs` checks both against the built renderer.
@@ -83,7 +96,7 @@ effort's host, not the client: each connection keeps the `settingsWrites` its ho
 ask `useCanWriteSetting(effort)`. In the desktop app, an effort on a `serve --http` host shows its harness keys
 read-only; until the connections are known, nothing on another host is offered.
 
-While this host's engine is away, the bridge says why instead of leaving a browser waiting. For the first 5 seconds after the bridge starts or loses the engine, a Board or portfolio read answers 202 (loading) and other hosts' efforts still list. After that, reads and actions that need the engine answer 503 with `code` `engine_stopped` (no engine), `rex_unavailable` (an engine that can't reach Rex) or `engine_starting`, and a message the dashboard, the sidebar and the Team Lead page all show with Retry. The bridge sends a change event when the grace ends and when the engine returns, so open screens read again by themselves. The setup check's Rex link row says the engine is not running rather than pointing at Rex. `packages/gateway/src/engineAvailability.ts` holds the rule for the gateway and the desktop bridge.
+While this host's engine is away, the bridge says why instead of leaving a browser waiting. For the first 5 seconds after the bridge starts or loses the engine, a Board or portfolio read answers 202 (loading) and other hosts' efforts still list. After that, reads and actions that need the engine answer 503 with `code` `engine_stopped` (no engine), `rex_unavailable` (an engine that can't reach Rex) or `engine_starting`, and a message the dashboard, the sidebar and the Team Lead page all show with Retry. The bridge sends a change event when the grace ends and when the engine returns, so open screens read again by themselves. An engine that took a call and gave no answer before the deadline (frozen, asleep, overloaded) answers 503 `engine_unresponsive`, and a call for an effort on another host that can't be reached answers 503 `host_unreachable` with that host's reason. The setup check's Rex link row says the engine is not running rather than pointing at Rex. `packages/gateway/src/engineAvailability.ts` holds the rule for the gateway and the desktop bridge.
 
 For a separate installation, set `REX_EFFORT_GATEWAY_ENTRY` to the mounted `rex-effort-gateway.mjs` executable.
 The desktop and standalone compatibility CLI resolve `rex-effort serve --http` and `serve --password` through
@@ -133,6 +146,9 @@ way home, and unknown pages, Settings sections and project links get their own n
 link opens only when its host segment is the host its ids name (`main@studio` is studio's, `main` This Mac's): an
 unconnected host shows "Host not found", and This Mac's effort under another host's name shows "Session not found",
 never that effort's page and actions.
+A malformed request answers 400 with `{"error", "code": "invalid_request"}`: a body that is not JSON or not an
+array of arguments, or input the engine refuses, such as a setting of the wrong type. A host that is away answers 503
+(below). 500 is left for a request that failed on a host that answered.
 Both bridges listen on loopback, validate Host and Origin, and require JSON for POST requests. Configure a bridge
 password with `rex-effort serve --password show` or `REX_EFFORT_BRIDGE_PASSWORD`. Browser sign-in uses a
 session cookie and named peers send a bearer password. The dev server proxies `/bridge` to the listening

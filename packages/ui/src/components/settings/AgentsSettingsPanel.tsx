@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { createContext, useContext, useRef, useState, type ReactNode } from "react";
 
-import type { Found, Profile, SettingRow } from "../../shared/effort";
+import { configChanged, type Found, type Profile, type SettingRow } from "../../shared/effort";
 import * as fixtures from "../../shared/fixtures";
 import { api, remoteHost, useEfforts, useLive } from "../../lib/api";
 import { cn } from "../../lib/utils";
@@ -91,7 +91,7 @@ function useSettingRowsAfter(effort: string, stamp: number) {
   const live = useLive<SettingRow[]>(
     `${effort}#${stamp}`,
     () => (api.settings ? api.settings(effort) : Promise.resolve(fixtures.settings)),
-    { onFocus: true },
+    { onFocus: true, onChange: configChanged },
   );
   if (live) last.current = live;
   return live ?? last.current;
@@ -137,6 +137,7 @@ function ValueRow({
   settingKey,
   control,
   problem: refused,
+  savedElsewhere,
 }: {
   id: string;
   title: string;
@@ -148,6 +149,8 @@ function ValueRow({
   control: ReactNode;
   /** Why the value just typed was not saved; shown in place of the saved value's problem. */
   problem?: string | null;
+  /** The value another client saved while this field held an unsaved edit (EFT-307). */
+  savedElsewhere?: string | null;
 }) {
   const source = valued?.source ?? "built-in";
   const problem = refused ?? valued?.problem;
@@ -173,6 +176,11 @@ function ValueRow({
           <span role={refused ? "alert" : undefined} className="flex items-start gap-1.5 text-destructive-foreground">
             <TriangleAlertIcon aria-hidden className="mt-px size-3.5 shrink-0" />
             {problem}
+          </span>
+        ) : savedElsewhere != null ? (
+          <span role="status" className="flex items-start gap-1.5 text-warning-foreground">
+            <TriangleAlertIcon aria-hidden className="mt-px size-3.5 shrink-0" />
+            {`Changed elsewhere to ${savedElsewhere || "not set"} while you were editing. Enter saves yours over it; Esc keeps it.`}
           </span>
         ) : null
       }
@@ -200,10 +208,12 @@ function TextValueRow(props: {
 }) {
   const text = settingValueText(props.valued?.value);
   const [refused, setRefused] = useState<string | null>(null);
+  const [savedElsewhere, setSavedElsewhere] = useState<string | null>(null);
   return (
     <ValueRow
       {...props}
       problem={refused}
+      savedElsewhere={savedElsewhere}
       control={
         // Typing again starts over: the last refusal no longer describes what is in the field.
         <div className="flex w-full min-w-0 items-center justify-end gap-1" onInput={() => refused && setRefused(null)}>
@@ -221,6 +231,7 @@ function TextValueRow(props: {
           placeholder={props.placeholder ?? "not set"}
           spellCheck={false}
           aria-invalid={refused ? true : undefined}
+          onSavedChange={setSavedElsewhere}
           onCommit={(next) => {
             const problem = props.validate?.(next) ?? null;
             setRefused(problem);
@@ -746,6 +757,7 @@ function ProfileEditor({
       ? "Built in: override its fields instead"
       : `Not set in ${scope === "global" ? "burst.json" : "this effort"}`;
   const common = { scope, write };
+  const [promptElsewhere, setPromptElsewhere] = useState<string | null>(null);
   return (
     <div className={EDITOR}>
       <DetailHeader
@@ -793,6 +805,7 @@ function ProfileEditor({
         description="The file that opens the first message: a file name in ~/.rex-effort/prompts (else the built-in one)."
         valued={fields.prompt}
         settingKey={key("prompt")}
+        savedElsewhere={promptElsewhere}
         problem={promptRefused}
         {...common}
         control={
@@ -805,6 +818,7 @@ function ProfileEditor({
               value={settingValueText(fields.prompt?.value)}
               placeholder="none"
               spellCheck={false}
+              onSavedChange={setPromptElsewhere}
               aria-invalid={promptRefused ? true : undefined}
               onInput={() => promptRefused && setPromptRefused(null)}
               onCommit={(next) => {

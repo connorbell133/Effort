@@ -53,8 +53,9 @@ export function checkoutLine(row: CheckoutTreeRow, includeAgents = true) {
   return prefix + parts.join("  ") + (row.finished ? "  (finished)" : "");
 }
 
-export function boardText(d: BoardDetails, now = Date.now()) {
-  const color = (s: string, c: string) => (c ? `\x1b[${c}m${s}\x1b[0m` : s);
+/** The plain-text board; `colored` adds terminal colour codes, so only output bound for a terminal asks for it. */
+export function boardText(d: BoardDetails, now = Date.now(), colored = false) {
+  const color = (s: string, c: string) => (c && colored ? `\x1b[${c}m${s}\x1b[0m` : s);
   const title = (s: string, c: string) => "\n" + color("▌ " + s, "1;" + c);
   const byId = new Map(d.blocks.map(b => [b.id, b]));
   const out = [

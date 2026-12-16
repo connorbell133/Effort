@@ -4,7 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { bridgeMethods } from "../shared/bridgeMethods.ts";
 import { api, configureBridge, sampleData, whenKnown } from "./bridge.ts";
-import { DISCOVERY_RETRY_MS, httpBridge, type BridgeStatus } from "./httpBridge.ts";
+import { DISCOVERY_RETRY_MS, httpBridge, wireArgs, type BridgeStatus } from "./httpBridge.ts";
 
 const every = Object.keys(bridgeMethods(async () => undefined));
 
@@ -52,4 +52,11 @@ test("only a page with no bridge at all (the SPA's HTML for /bridge) is told so,
   assert.equal(sampleData, false);
   // The late bridge holds calls rather than answering them from fixtures.
   assert.equal(await Promise.race([api.portfolio().then(() => "answered", () => "failed"), delay(50, "held")]), "held");
+});
+
+test("left-out optional arguments are not sent as null (a jj toggle sends no setup revision)", () => {
+  assert.equal(JSON.stringify(wireArgs(["Demo", { jj_enabled: "true" }, "local", undefined])), '["Demo",{"jj_enabled":"true"},"local"]');
+  assert.deepEqual(wireArgs([undefined, undefined]), []);
+  assert.deepEqual(wireArgs(["a", undefined, "c"]), ["a", undefined, "c"]);
+  assert.deepEqual(wireArgs(["a", null]), ["a", null], "an explicit null is a value");
 });

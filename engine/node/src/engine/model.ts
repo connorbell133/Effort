@@ -41,6 +41,7 @@ import { linearProjectWork, linearStates, progress } from "./tickets.ts";
 import { fill, loadBurst, settings, starter } from "./burst.ts";
 import { idle, recorderConf, recorderCell, requestProof } from "./recorder.ts";
 import { blockCheckout, checkoutsOf } from "./checkouts.ts";
+import { otherEffortClaims, otherSessionBlocks, type ElsewhereReaders } from "./checkoutClaims.ts";
 import { harnessExitedNotice } from "./supervisor.ts";
 import type { MapSource } from "../shared/checkoutMap.ts";
 import { accepted, blockStatus, liveStatus, STATUS_LABEL, statusIn, type StatusBlock } from "../shared/blockStatus.ts";
@@ -435,6 +436,8 @@ export interface CollectOptions {
   forcePoll?: boolean;
   retryWork?: boolean;
   panelErrors?: boolean;
+  /** Other efforts' records and other Rex sessions' blocks: what keeps another effort's checkout from being an orphan. */
+  elsewhere?: ElsewhereReaders;
 }
 export async function collect(cfg: Bag, opts: CollectOptions = {}): Promise<Bag> {
   return withProjectResolution(() => collectResolved(cfg,opts));
@@ -542,7 +545,10 @@ async function collectResolved(cfg: Bag, opts: CollectOptions): Promise<Bag> {
   }
   const own = cfg.own_checkout ? [{ ...cfg.own_checkout, name: cfg.orchestrator || "orchestrator" }] : [];
   const dirty = new Map<string, string[]>();
-  const checkoutRows = await checkoutsOf(bl, allprs, { forks: st.forks, spawned: st.spawned, made: own, policy: st.checkout_policy, touches: readTouches(cfg.state), dirty });
+  const checkoutRows = await checkoutsOf(bl, allprs, {
+    forks: st.forks, spawned: st.spawned, made: own, policy: st.checkout_policy, touches: readTouches(cfg.state), dirty,
+    elsewhere: opts.elsewhere ?? { claims: () => otherEffortClaims(cfg), blocks: () => otherSessionBlocks(sid) },
+  });
   if (opts.writeSignals) await keepCheckouts(cfg, checkoutRows, bl, dirty);
   for (const b of bl) Object.assign(b, blockCheckout(b, checkoutRows));
   const queue = queueRows(st, bl, true);
@@ -645,7 +651,9 @@ export function doctor(cfg: Bag, live?: Bag[], blocks?: Bag[], others = true): s
   const bl = blocks ?? (session ? roles(cfg, rawBlocks(session.session_id, cfg), st) : []);
   const ids = new Set(bl.map((b) => b.id));
   if (!session && cfg.session !== standing) {
-    if (!st.closed) out.push(`no Rex session named '${cfg.session}': rex-effort new, or fix "session" in ${cfg._path}`);
+    // With no effort file, the name is neither an effort nor a session: there is no file to fix.
+    if (!cfg._path) out.push(`no effort or Rex session named '${cfg.session}': rex-effort new ${JSON.stringify(cfg.session)} starts one`);
+    else if (!st.closed) out.push(`no Rex session named '${cfg.session}': rex-effort new, or fix "session" in ${cfg._path}`);
     return out;
   }
   if (cfg._path && !engineOf(cfg))

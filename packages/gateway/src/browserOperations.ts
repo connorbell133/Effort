@@ -169,8 +169,9 @@ export function browserSdkHandlers(client: Client, changed: () => void, setupAtt
     configUnset: (effort: string, key: string, global?: boolean) =>
       update(client.requestEngine("settings.unset", { scope: scope(effort, global), key })),
     projectConfig: (effort: string) => client.requestEngine("project.config", { effort }),
-    async projectConfigUpdate(effort: string, changes: Record<string, string | null>) {
-      const result = await client.requestEngine("project.config.update", { effort, changes });
+    async projectConfigUpdate(effort: string, changes: Record<string, string | null>, _host?: "local", setupRevision?: string) {
+      const result = await client.requestEngine("project.config.update",
+        { effort, changes, ...(setupRevision === undefined ? {} : { setup_revision: setupRevision }) });
       changed();
       return result;
     },

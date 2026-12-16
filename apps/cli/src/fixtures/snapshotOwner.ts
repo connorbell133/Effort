@@ -92,9 +92,9 @@ export async function assertSnapshotsThroughOwner(t: TestContext, entry: string,
     ]) + "\n" },
     { args: ["-e", "Alias", "board", "--json"], output: JSON.stringify(home) + "\n" },
     { args: ["-e", "Alias", "handoff"], output: handoff.text },
-    { args: ["-e", "Alias", "board", "--dry-run"], output: "\x1b[1;97;45m Fixture \x1b[0m \x1b[2m" +
-      new Date(revision.observedAt).toTimeString().slice(0, 8) + "\x1b[0m\n\n\x1b[1;93m▌ INBOX (0)\x1b[0m" +
-      "\n\n\x1b[1;94m▌ PROGRESS\x1b[0m\n\n\x1b[1;96m▌ BLOCKS\x1b[0m\n" },
+    // stdout here is a pipe: plain text, no colour codes (EFT-303).
+    { args: ["-e", "Alias", "board", "--dry-run"], output: " Fixture  " +
+      new Date(revision.observedAt).toTimeString().slice(0, 8) + "\n\n▌ INBOX (0)\n\n▌ PROGRESS\n\n▌ BLOCKS\n" },
     { args: ["-e", "Alias", "blocks"], output: "" },
     { args: ["-e", "Alias", "tickets", "EFT-193", "--json"], output: "[]\n" },
     { args: ["-e", "Alias", "archived"], output: "nothing archived\n" },

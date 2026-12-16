@@ -97,7 +97,8 @@
           "type": "object",
           "minProperties": 1,
           "additionalProperties": {"oneOf":[{"type":"string","pattern":"^[^\\u0000]*$"},{"type":"null"}]}
-        }
+        },
+        "setup_revision": {"type":"string","pattern":"^[0-9a-f]{16}$"}
       },
       "required": ["effort","changes"],
       "additionalProperties": false

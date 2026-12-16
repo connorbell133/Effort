@@ -1,8 +1,10 @@
-import { isWholeProfileSetting, profileFieldExample, scopedProfileObject, scopedSettingEditable } from "../shared/settingsPolicy.ts";
+import { isWholeProfileSetting, scopedProfileObject, scopedSettingEditable } from "../shared/settingsPolicy.ts";
+import { EngineError } from "../shared/engineProtocol.ts";
+import { decodeSetting } from "../shared/settingsSchema.ts";
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import type { EngineParams, EngineRequest } from "../shared/engineProtocol.ts";
-import { loadBurst, promptInfo, settings, writePrompt, starter } from "./burst.ts";
+import { loadBurst, promptInfo, settings, writePrompt } from "./burst.ts";
 import { defaults, effortHome, loadConfig, withLock } from "./core.ts";
 import { config, note } from "./localCommands.ts";
 import { projectConfigUpdate } from "./projectConfig.ts";
@@ -17,31 +19,19 @@ function configured(effort: string) {
   return cfg;
 }
 
-// Decode native scalar and array settings while preserving literal patch text for string fields.
-function decodeSettingValue(key: string, input: string, patch = false): unknown {
+// Decode a Settings field's text into the value the settings schema expects for its key; a patch keeps a text field's
+// literal text ("007" stays a model name). The schema's problem is the refusal, as on every other write route.
+function decodeSettingValue(key: string, input: string, global: boolean, patch = false): unknown {
   if (isWholeProfileSetting(key)) {
     const profile = scopedProfileObject(key, input);
-    if (!profile) throw Error("Invalid profile value.");
+    if (!profile) throw new EngineError("invalid_request", "Invalid profile value.");
     return profile;
   }
-  const parts = key.split(".");
-  let expected: unknown = key.startsWith("burst.") ? starter : defaults;
-  for (const field of key.startsWith("burst.") ? parts.slice(1) : parts) {
-    expected = expected && typeof expected === "object" && Object.hasOwn(expected, field)
-      ? (expected as Record<string, unknown>)[field] : undefined;
-  }
-  if (parts[1] === "profiles") {
-    if (parts.length !== 4) throw Error("Patch individual profile fields.");
-    expected = profileFieldExample(parts[3]!);
-  }
-  let value: unknown = input;
-  if (!patch || typeof expected !== "string") {
-    try { value = JSON.parse(input); } catch { /* A plain string is still a valid string input. */ }
-  }
-  if (Array.isArray(expected)) {
-    if (Array.isArray(value) && value.every(item => typeof item === "string")) return value;
-  } else if (expected !== undefined && typeof expected !== "object" && typeof value === typeof expected) return value;
-  throw Error("Invalid setting value.");
+  if (key.split(".")[1] === "profiles" && key.split(".").length !== 4) throw new EngineError("invalid_request", "Patch individual profile fields.");
+  const file = global ? "global" : "effort";
+  const { value, problem } = decodeSetting(file, global ? key.replace(/^burst\./, "") : key, input, patch);
+  if (problem) throw new EngineError("invalid_request", "Invalid setting value: " + problem);
+  return value;
 }
 
 function prompt(effort: string, name: string, text?: string | null) {
@@ -63,7 +53,7 @@ export function runWorkflowOperation(op: Edit, params: EngineParams<Edit>, signa
   const request = { op, params } as Extract<EngineRequest, { op: Edit }>;
   switch (request.op) {
     case "project.config.update":
-      return projectConfigUpdate(configured(request.params.effort), request.params.changes);
+      return projectConfigUpdate(configured(request.params.effort), request.params.changes, request.params.setup_revision);
     case "prompt.read":
       return prompt(request.params.effort, request.params.name);
     case "prompt.write":
@@ -100,11 +90,11 @@ export function runWorkflowOperation(op: Edit, params: EngineParams<Edit>, signa
         const fields = request.params.fields;
         if (Object.keys(fields).some(field => !/^[\w-]+$/.test(field) || !scopedSettingEditable(key + "." + field, glob)))
           throw Error("Unsupported patch field.");
-        const decoded = Object.fromEntries(Object.entries(fields).map(([field, entry]) => [field, decodeSettingValue(key + "." + field, entry, true)]));
+        const decoded = Object.fromEntries(Object.entries(fields).map(([field, entry]) => [field, decodeSettingValue(key + "." + field, entry, glob, true)]));
         value = JSON.stringify(decoded);
       } else if (request.op === "settings.set") {
         value = request.params.value;
-        decodeSettingValue(key, value);
+        decodeSettingValue(key, value, glob);
       }
       config(cfg, { glob, key, value, op: request.op.slice("settings.".length) }, true);
       return settings(read(), { initialize: false }).filter(row => row.key === key || row.key.startsWith(key + "."));

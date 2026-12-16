@@ -42,7 +42,7 @@ Every `rex-effort` command, the JSON it prints for the app, and how `burst` pick
     rex-effort reopen AGENT    # an agent whose block or session is gone: its harness resumes its recorded conversation
                                # (Claude session, Codex thread) in a new block; AGENT is its burst or orchestrator name
                                # or any block ID it ran in. Its state, chat and routes follow; a running one is left alone
-    rex-effort board           # plain text; also inbox (JSON), portfolio, retire [--yes], config
+    rex-effort board           # plain text, coloured only on a terminal without NO_COLOR; also inbox (JSON), portfolio, retire [--yes], config
     rex-effort doctor          # what is broken: settings, nothing acting (no serve, no Board), no orchestrator or its harness exited, stale state,
                                # efforts whose session is gone, any effort's damaged state file
     rex-effort doctor --repair # set this effort's damaged state.json aside (state.json.damaged-TIME) and restore the

@@ -28,6 +28,8 @@ const relayOptions: RelayOptions = {
   },
   onEvent: (e) => {
     if (e.event === "effort.terminal_live_changed" && e.block) liveChanged(e.block);
+    // Settings or a project's setup were saved, by this app or another client (EFT-290, EFT-307).
+    else if (e.event === "effort.config_changed") changed({ config: true });
     else rexEvent(e.session, e.block);
   },
   onPatch: patched,

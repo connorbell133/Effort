@@ -363,7 +363,12 @@ test("a host that is not reachable shows its last portfolio with nothing live, a
   const board = (effort: string) => fetch(web.url + "/bridge/board", {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify([effort]),
   });
-  assert.equal((await board("main@studio")).status, 500);
+  // A host that is down is the host being away, not a failed request: 503 with its code (EFT-302).
+  const away = await board("main@studio");
+  assert.equal(away.status, 503);
+  const reply = await away.json() as { error: string; code: string };
+  assert.equal(reply.code, "host_unreachable");
+  assert.match(reply.error, /studio is not reachable/);
   const local = await board("main");
   assert.equal(local.status, 200);
   assert.deepEqual(await local.json(), { name: "main" });

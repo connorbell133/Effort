@@ -1,6 +1,8 @@
 import { changePlacement } from "./terminalPlacement.ts";
 import { createHash } from "node:crypto";
-import { CHECKOUT_CAP_RULE, projectConfigUpdate, projectIdentity, projectOwnedKey, validCheckoutCap } from "./projectConfig.ts";
+import { projectConfigUpdate, projectIdentity, projectOwnedKey } from "./projectConfig.ts";
+import { EngineError } from "../shared/engineProtocol.ts";
+import { decodeSetting, settingProblem, unsetProblem, type SettingsFile } from "../shared/settingsSchema.ts";
 import { existsSync } from "node:fs";
 import { changeHold, holdLines, holdMessage, holdsIn, leasePort, startService } from "./checkoutRuntime.ts";
 import { dirname, join, resolve } from "node:path";
@@ -28,14 +30,8 @@ import type { Note } from "../shared/effort.ts";
 import { burstValueProblem, configNameProblem, UNSAFE_CONFIG_KEYS } from "../shared/configRules.ts";
 
 const object = (v: unknown): v is Bag => !!v && typeof v === "object" && !Array.isArray(v);
-/** Every client's write of checkout_policy.max_checkouts: a malformed cap is refused, never saved to read as "no cap". */
-function refuseBadCap(data: Bag, keys: string[], glob: boolean) {
-  const target = [...(glob ? [] : ["burst"]), "checkout_policy", "max_checkouts"];
-  if (keys.some((k, i) => k !== target[i])) return;
-  const cap = target.reduce<unknown>((node, k) => (node && typeof node === "object" ? (node as Bag)[k] : undefined), data);
-  if (cap !== undefined && !validCheckoutCap(cap))
-    throw Error(`checkout_policy.max_checkouts: ${CHECKOUT_CAP_RULE} (got ${JSON.stringify(cap)})`);
-}
+/** A value the settings schema refuses is the caller's mistake: every client hears it as an invalid request. */
+const refuse = (problem: string) => { if (problem) throw new EngineError("invalid_request", problem); };
 
 export function config(cfg: Bag, a: Bag, effortOnly = false) {
   if (!a.op) return JSON.stringify(cfg, null, 2);
@@ -58,6 +54,21 @@ export function config(cfg: Bag, a: Bag, effortOnly = false) {
   if (keys.some((k) => !k || UNSAFE_CONFIG_KEYS.includes(k))) throw Error("invalid config key");
   // The key path below burst: ["profiles", "ui", "dir"] for both burst.json and an effort's `burst`.
   const named = a.glob ? keys : keys[0] === "burst" ? keys.slice(1) : [];
+  // Every client's write comes through here: the schema refuses an unknown key, an engine-owned one and a bad value
+  // before the file is read, so nothing is written. Only the key written is judged: a bad value beside it stays put
+  // (settings and doctor report it) rather than blocking an unrelated edit.
+  const file: SettingsFile = a.glob ? "global" : "effort";
+  let decoded: unknown;
+  if (a.op === "unset") refuse(unsetProblem(file, key));
+  else if (a.op === "patch") {
+    try { decoded = JSON.parse(a.value); } catch { throw new EngineError("invalid_request", key + ": expected an object"); }
+    if (!object(decoded)) throw new EngineError("invalid_request", key + ": expected an object");
+    for (const [field, value] of Object.entries(decoded)) refuse(settingProblem(file, key + "." + field, value));
+  } else {
+    const { value, problem } = decodeSetting(file, key, a.value);
+    refuse(problem);
+    decoded = value;
+  }
   return withLock(path + ".lock", () => {
     const data = a.glob && !existsSync(path) ? {} : readJson(path);
     if (!object(data)) throw Error(path + ": expected an object");
@@ -84,22 +95,15 @@ export function config(cfg: Bag, a: Bag, effortOnly = false) {
       delete node[last];
       for (let i = chain.length - 1; i > 0 && !Object.keys(chain[i]!).length; i--) delete chain[i - 1]![keys[i - 1]!];
     } else {
-      let val = a.value;
-      try {
-        val = JSON.parse(val);
-      } catch {
-        /* Config accepts plain strings. */
-      }
+      let val = decoded;
       // Only what this write brings is judged: a value saved before the rule beside it is reported, not a reason to refuse.
       const problem = burstValueProblem(named, val);
-      if (problem) throw Error(problem);
+      if (problem) throw new EngineError("invalid_request", problem);
       if (a.op === "patch") {
-        if (!object(val) || (Object.hasOwn(node, last) && !object(node[last])))
-          throw Error(key + ": expected an object");
-        val = { ...node[last], ...val };
+        if (Object.hasOwn(node, last) && node[last] !== null && !object(node[last])) throw Error(key + ": expected an object");
+        val = { ...node[last], ...(val as Bag) };
       }
       node[last] = val;
-      refuseBadCap(data, keys, !!a.glob);
     }
     writeJson(path, data);
     return path + ": " + key + (a.op === "unset" ? " removed" : " = " + JSON.stringify(node[last]));
