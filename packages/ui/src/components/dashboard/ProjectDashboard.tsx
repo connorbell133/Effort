@@ -286,8 +286,9 @@ export function ProjectDashboard({ projectKey }: { projectKey: string }) {
   if (!members.length && !selection && !parsed)
     return <LinkNotFound heading="Project dashboard" title="Not a project link"
       description="This link does not name a project. It may be mistyped or cut off. Open a project from the project menu or Home." />;
-  // A project key that names no project this app knows: say so, not "no efforts belong" to it (EFT-322).
-  if (!members.length && !selection && parsed && portfolio.value) return <LinkNotFound {...projectNotFoundCopy(parsed)} />;
+  // A project key that names no project this app knows: say so, not "no efforts belong" to it (EFT-322). Only after
+  // a portfolio read that succeeded: a failed refresh keeps the last value, and its error with Retry shows instead.
+  if (!members.length && !selection && parsed && portfolio.value && !portfolio.error) return <LinkNotFound {...projectNotFoundCopy(parsed)} />;
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
