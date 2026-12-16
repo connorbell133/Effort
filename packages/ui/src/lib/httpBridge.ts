@@ -11,15 +11,15 @@ export const DISCOVERY_RETRY_MS = [1000, 2000, 4000, 8000, 15000];
 export const sampleRequested = (): boolean =>
   typeof location !== "undefined" && new URLSearchParams(location.search).has("sample");
 
-type Found = { names: string[]; settingsWrites?: "scoped" } | { absent: true } | { error: string };
+type Found = { names: string[]; settingsWrites?: "scoped"; localOnly?: readonly string[] } | { absent: true } | { error: string };
 
 /**
  * One look at the page's origin. Only an answer can say there is no bridge here (a 404, or the SPA fallback's HTML):
  * no answer, a slow one or a server error says only that the host is not answering yet.
  */
 async function discover(): Promise<Found> {
-  // /bridge/info says what the host's bridge does with what it lists (settingsWrites); an older host answers without it.
-  const info: Promise<{ settingsWrites?: unknown }> = fetch("/bridge/info")
+  // /bridge/info says what the host's bridge does with what it lists (settingsWrites, localOnly); an older host answers without it.
+  const info: Promise<{ settingsWrites?: unknown; localOnly?: unknown }> = fetch("/bridge/info")
     .then(async (res) => (res.ok ? await res.json() : {}))
     .catch(() => ({}));
   let res: Response;
@@ -38,8 +38,13 @@ async function discover(): Promise<Found> {
     return { absent: true };
   }
   if (!Array.isArray(names)) return { absent: true };
-  return { names, ...((await info).settingsWrites === "scoped" ? { settingsWrites: "scoped" as const } : {}) };
+  const localOnly = localOnlyFrom((await info).localOnly);
+  return { names, ...((await info).settingsWrites === "scoped" ? { settingsWrites: "scoped" as const } : {}), ...(localOnly ? { localOnly } : {}) };
 }
+
+/** /bridge/info's `localOnly`: method names, or nothing from a bridge that does not say. */
+export const localOnlyFrom = (value: unknown): readonly string[] | undefined =>
+  Array.isArray(value) ? value.filter((m): m is string => typeof m === "string") : undefined;
 
 /**
  * A call's arguments as JSON sends them. An optional argument left out is `undefined`, which JSON writes as null, and the
@@ -76,7 +81,7 @@ export async function httpBridge(onStatus: (status: BridgeStatus) => void = show
     return null;
   }
   onStatus({ state: "connected" });
-  const { names, settingsWrites } = found;
+  const { names, settingsWrites, localOnly } = found;
   const call = (name: string) => async (...args: unknown[]) => {
     const res = await fetch(`/bridge/${name}`, {
       method: "POST",
@@ -116,6 +121,7 @@ export async function httpBridge(onStatus: (status: BridgeStatus) => void = show
   return {
     ...Object.fromEntries(names.map((n) => [n, call(n)])),
     ...(settingsWrites ? { settingsWrites } : {}),
+    ...(localOnly ? { localOnly } : {}),
     onChange: cb => subscribe(subs, cb),
     onPatch: cb => subscribe(patchSubs, cb),
   } as Bridge;

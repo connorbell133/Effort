@@ -674,7 +674,11 @@ type OperationContracts = {
 export type EngineParams<K extends EngineOperation> = OperationContracts[K][0];
 export type EngineResult<K extends EngineOperation> = OperationContracts[K][1];
 
-export const rejections = ["invalid_request", "unsupported_version", "unsupported_operation", "operation_failed"] as const;
+/**
+ * `busy`: the owner refused the command before starting it, because every slot for its kind of work stayed taken while
+ * it waited. Nothing ran, so sending it again is safe.
+ */
+export const rejections = ["invalid_request", "unsupported_version", "unsupported_operation", "operation_failed", "busy"] as const;
 export type EngineErrorCode = typeof rejections[number] | "unavailable_before_dispatch" | "cancelled_before_dispatch"
   | "timeout_after_dispatch" | "disconnected_after_dispatch";
 

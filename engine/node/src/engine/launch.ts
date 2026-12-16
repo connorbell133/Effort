@@ -20,7 +20,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, wr
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { blockChain } from "../shared/blockChain.ts";
-import { clashes, describeArea, handOver, parseOwns, policyFor, type CheckoutRole } from "./ownership.ts";
+import { describeArea, handOver, parseOwns, policyFor, type CheckoutRole } from "./ownership.ts";
 import { syncGuard } from "./sharedCheckouts.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import {
@@ -760,7 +760,7 @@ async function startBlock(
     throw Error((st.spawned[a.replaces.id]?.name || a.replaces.id) + " is already gone: another burst --replace got there first");
   // Where it works, judged by the Checkout policy before anything is made or named.
   const layout = planCheckout({
-    c, p, a, src, useDir, blocks, elsewhere: otherBlocks(cfg, sid), spawned: st.spawned,
+    c, p, a, src, useDir, blocks, elsewhere: otherBlocks(cfg, sid), spawned: st.spawned, state: st,
     name: name || nextName(structuredClone(st), names),
     worktrees: expand(c.worktrees), fetch: true, warn: (s) => context.report?.("diagnostic", "warning: " + s),
   });
@@ -802,29 +802,11 @@ async function startBlock(
     key = top || path;
     if (lock.claimedCheckout !== key) lock.checkout = await claimCheckout(key);
     context.signal?.throwIfAborted();
-    owns = parseOwns(a.owns, key);
-    if (!owns.length && a.replaces?.owns?.length && role !== "helper") owns = a.replaces.owns;
+    // Writers split a shared checkout by file area; a second writer of the same area was refused by planCheckout.
+    owns = role === "helper" ? parseOwns(a.owns, key) : layout.owns;
     here = blocks.filter((b) => top && ["agent", "orchestrator"].includes(b.role) && topLevel(b.cwd) === top);
     sharing = here.map((b) => b.name);
     for (const b of here) b.chain = blockChain(st, b.id);
-    // Writers split a shared checkout by file area; a block that only edits joins as a helper.
-    if (sharing.length && role !== "helper") {
-      // A queued burst takes over the checkout of the accepted block it was queued after: that block hands the
-      // checkout over and is a helper there from now on.
-      const clash = clashes(handOver(policyFor(st.checkout_policy?.[key], here, st.spawned), a.takeover), owns);
-      if (clash.length)
-        throw Error(
-          path +
-            " is already the checkout of " +
-            sharing.join(", ") +
-            ", and " +
-            clash.map((m) => m.name + " writes " + describeArea(m.owns)).join("; ") +
-            (owns.length ? ", which overlaps " + describeArea(owns) : "") +
-            ". Join it with --as helper (edits, no commits), give --owns an area no writer has, " +
-            (jjOnly(path) ? "use --dir with another jj workspace" : "use --repo " + path + " for a worktree of its own") +
-            ", or hand the writer role over with rex-effort writer.",
-        );
-    }
     role ??= "writer";
     context.onResource?.({ session: sid, checkout: path });
     if (layout.pinned) {

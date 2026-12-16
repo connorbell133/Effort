@@ -2,6 +2,7 @@ import { isMainThread, parentPort, Worker, workerData } from "node:worker_thread
 import type { SkillCheck } from "../shared/effort.ts";
 import { checkDependentPlacement, EngineError, type EngineParams } from "../shared/engineProtocol.ts";
 import { burstCheck, type BurstCheckSnapshot } from "./burstCheck.ts";
+import { Admission, WAIT_SHARE } from "./admission.ts";
 import { withCommandDeadline } from "./commandDeadline.ts";
 import { loadConfig } from "./core.ts";
 import { loadBurstScope } from "./burstCliScope.ts";
@@ -11,21 +12,26 @@ type Params = EngineParams<"burst.check" | "burst.cli.check">;
 type Work = { params: Params; deadline: number; hosted: boolean; callerAware: boolean };
 type Reply = { result: SkillCheck } | { error: string; code?: "invalid_request" } | { session: string };
 
-// Each check can make blocking Git and Rex reads. Bound the workers so one client cannot occupy the daemon.
-let active = 0;
-export function checkBurstInWorker(params: Params, timeoutMs = 25_000,
+// Each check can make blocking Git and Rex reads. Bound the workers so one client cannot occupy the daemon; checks past
+// the bound wait their turn.
+const checks = new Admission("checking bursts", 4);
+export async function checkBurstInWorker(params: Params, timeoutMs = 25_000,
   capture?: (session: string) => Promise<BurstCheckSnapshot | undefined>, callerAware = false,
 ): Promise<SkillCheck> {
-  if (active >= 4) return Promise.reject(Error("The engine is busy checking bursts. Try again."));
+  const arrived = Date.now();
+  const slot = await checks.acquire({ waitUntil: arrived + timeoutMs * WAIT_SHARE });
+  // Time spent waiting counts against the check's deadline.
+  const left = arrived + timeoutMs - Date.now();
   return new Promise((resolve, reject) => {
-    const work: Work = { params, deadline: Date.now() + timeoutMs, hosted: !!capture, callerAware };
-    const worker = new Worker(new URL(import.meta.url), { workerData: work, execArgv: [] });
-    active++;
+    const work: Work = { params, deadline: Date.now() + left, hosted: !!capture, callerAware };
+    let worker: Worker;
+    try { worker = new Worker(new URL(import.meta.url), { workerData: work, execArgv: [] }); }
+    catch (error) { slot.release(); throw error; }
     // Subprocesses use the same deadline. Give the worker a moment to handle their termination cleanly.
     const timeout = setTimeout(() => {
       reject(Error("The engine's preflight deadline expired."));
       void worker.terminate().catch(() => {});
-    }, timeoutMs + 500);
+    }, left + 500);
     timeout.unref();
     worker.on("message", (reply: Reply) => {
       if ("session" in reply && capture) {
@@ -41,7 +47,7 @@ export function checkBurstInWorker(params: Params, timeoutMs = 25_000,
     worker.once("error", reject);
     worker.once("exit", () => {
       clearTimeout(timeout);
-      active--;
+      slot.release();
       reject(Error("The engine's burst check worker exited before replying."));
     });
     worker.unref();

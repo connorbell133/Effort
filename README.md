@@ -257,6 +257,8 @@ If a burst reply is interrupted, open the effort dashboard on the same app or br
 | `checkout_policy.protected` | Checkouts no burst may write in. Starter: `["main"]`, each repository's main checkout (its submodules with it); `[]` protects nothing |
 | `checkout_policy.pinned` | Checkouts a writing burst reuses, on a new branch from the base, before a new worktree is made: only when no block in any session works there, it is clean, and its HEAD is in the base. Sweep keeps it, detached at the base, once its PR merged, in every effort whose policy lists it (pin globally to cover them all). Starter: none. [Reference](docs/reference/checkouts.md#checkout-policy) |
 
+The **Start a burst** dialog asks the engine the same rules the launch enforces: a checkout it would refuse (a protected one, or one another writer already writes, such as the orchestrator's own) shows why in the dialog, and **Start burst** stays disabled. If a start still fails, the reason stays in the dialog until you dismiss it.
+
 Launches targeting the same checkout take turns preparing it. If another launch already holds the checkout, wait for it to finish and then retry. Launches into different worktrees can prepare them concurrently, even when pinned checkouts are configured. [Burst write locks](docs/burst-write-locks.md).
 
 Move a running burst with `rex-effort burst --replace BLOCK --move-to CHECKOUT`. To queue it after another burst and preserve its original checkout and edits, run `rex-effort queue defer BLOCK --after OTHER --preserve-work`.
@@ -345,6 +347,8 @@ On current hosts, the effort dashboard shows when that host last observed its Bo
 **Outside a tailnet.** A host on another private network (a VPN, a cloud network) works the same way with three things of your own: an HTTPS proxy in front of `127.0.0.1:5199` that keeps the request’s Host, that name in the host’s `bridgeNames`, and a bridge password. A connection’s address outside the tailnet must be `https`. Connections’ passwords are kept in `~/.rex-effort/host-passwords.json`, readable by you only, never in `burst.json`.
 
 An effort or block on another host carries the connection’s name after its id, as in `main@studio`. While a host is unreachable, its last known efforts stay listed as not live, and actions on them say the host is not reachable. A host that runs another Effort version still connects; Settings → Connections says so.
+
+In a browser (`rex-effort serve --http`), Settings → Connections lists that bridge's connections and their state read-only. Connections and their passwords are added and changed in the desktop app on the machine serving the page, and a connection's Setup checks are shown there too.
 
 What stays on this machine: the native terminal view, **Open in Rex**, setup commands in Terminal, and Linear key management. A remote block’s terminal shows its screen with navigation keys, as in a browser. Dictation transcribes on the machine you speak into.
 

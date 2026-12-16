@@ -14,7 +14,7 @@ import { runLabel, skillPlan } from "../skills/skillChoices.logic";
 import { upkeepInputs, upkeepPlan, type PlanSection } from "./dashboard.logic";
 import { archiveLines, archiveSummary } from "./archive.logic";
 import { CheckoutPlanRow, type CheckoutProposal } from "./CheckoutMap";
-import { BurstRecoveryNotice, useBurstRecovery } from "./BurstRecovery";
+import { BurstFailureNotice, BurstRecoveryNotice, useBurstRecovery } from "./BurstRecovery";
 import { cn, isMacPlatform } from "../../lib/utils";
 import { burstDrafts, checkoutOptions, isSubmitChord, RUN_NOW, runOptions, type PickerOption } from "./burstDialog.logic";
 import { Button } from "../ui/button";
@@ -147,14 +147,16 @@ function BurstDialogForEffort({
       setPath("");
       setAfter("");
       setBlockName("");
+      recovery.clearFailure();
     }
     onOpenChange(o);
   };
-  const recovery = useBurstRecovery(home.name, () => close(false, true));
+  const recovery = useBurstRecovery(home.name, () => close(false, true), { inline: true });
   const submit = async () => {
     const launch = api.burst;
     if (!launch || !task.trim() || !ready || submitting.current || recovery.requestId) return;
     submitting.current = true;
+    recovery.clearFailure();
     const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
     setBusy(true);
     try {
@@ -286,6 +288,7 @@ function BurstDialogForEffort({
                 onAdd={(path) => setAdded((a) => [...a, path])}
               />
             ) : null}
+            <BurstFailureNotice recovery={recovery} />
             <BurstRecoveryNotice recovery={recovery} busy={busy} />
           </DialogPanel>
           <DialogFooter>

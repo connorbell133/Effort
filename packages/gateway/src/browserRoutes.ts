@@ -92,6 +92,8 @@ export const isBrowserWrite = (name: BrowserMethod): boolean => Object.hasOwn(wr
 const localOnly = new Set<BrowserMethod>(["newEffort", "init", "projectConfig", "projectConfigUpdate", "inspectProject", "openProjectLead",
   "projectProvider", "leadBinding", "setupStatus"]);
 export const canForwardBrowserCall = (name: BrowserMethod): boolean => !localOnly.has(name);
+/** For /bridge/info: what a browser may call for this host only, so its UI offers no such action on a connection. */
+export const browserLocalOnly: readonly BrowserMethod[] = [...localOnly];
 
 export function isGlobalBrowserEdit(method: BrowserMethod, args: readonly unknown[]): boolean {
   if (method === "configUnset") return args[2] === true;
