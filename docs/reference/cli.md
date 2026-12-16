@@ -42,7 +42,7 @@ Every `rex-effort` command, the JSON it prints for the app, and how `burst` pick
     rex-effort reopen AGENT    # an agent whose block or session is gone: its harness resumes its recorded conversation
                                # (Claude session, Codex thread) in a new block; AGENT is its burst or orchestrator name
                                # or any block ID it ran in. Its state, chat and routes follow; a running one is left alone
-    rex-effort board           # plain text, coloured only on a terminal without NO_COLOR; also inbox (JSON), portfolio, retire [--yes], config
+    rex-effort board           # plain text, coloured only on a terminal without NO_COLOR; each block's status as the app shows it; also inbox (JSON), portfolio, retire [--yes], config
     rex-effort doctor          # what is broken: settings, nothing acting (no serve, no Board), no orchestrator or its harness exited, stale state,
                                # efforts whose session is gone, any effort's damaged state file
     rex-effort doctor --repair # set this effort's damaged state.json aside (state.json.damaged-TIME) and restore the
@@ -80,7 +80,7 @@ JSON for the Mac app (`apps/desktop/`; the shapes are `engine/node/src/shared/ef
     rex-effort -e NAME retire BLOCK --json     # closes the block, archives it: ["retired NAME → screen path"]
     rex-effort -e NAME archived --json         # ArchivedBlock[], newest first
     rex-effort -e NAME handoff --json          # Handoff: written fresh while live; once its session is gone, the last one (final)
-    rex-effort -e NAME note [TEXT] --json      # Note[], newest first, after adding TEXT
+    rex-effort -e NAME note [TEXT] --json      # Note[], newest first, after adding TEXT (4000 characters at most)
     rex-effort new NAME --repo DIR [--agent H --model M --effort-level L] --json   # NewEffort {name, session, path}; refuses a name that is not a plain
                                # label (a letter or digit, then letters, digits, spaces, _ . -; 64 at most), an existing effort or session, or a missing directory.
                                # Names that differ only in case, spaces or punctuation (qa-s3-a, QA-S3-A, "qa-s3 a") are one effort:
@@ -142,8 +142,8 @@ block identity for `ask` or `done`. The owner resolves successor blocks using th
 - If the connection drops during a send, inspect the recipient before repeating it. The client sends no automatic retry.
 - `doctor` uses the installed private executable even with the engine stopped. Use `-e NAME` or an explicit
   config path. Plain text exits 1 when diagnosis finds problems. `doctor --json` prints the problems array in a JSON object.
-- A damaged `state.json` (one that does not parse, or whose known keys have the wrong type, such as `queue` holding an
-  object instead of a list) is that effort's problem only: its portfolio row, its Board and
+- A damaged `state.json` (one that does not parse, or whose known keys or their entries have the wrong type, such as
+  `queue` holding an object instead of a list, or a `queue` item that is not an object) is that effort's problem only: its portfolio row, its Board and
   `doctor` from any effort name the file and `doctor --repair`. Chats, transcript lookups and other efforts keep working,
   and Sweep keeps every checkout it cannot clear while the file is unreadable. `doctor --repair --json` adds `repaired`
   (what it did, or null when the file was readable).
@@ -270,7 +270,7 @@ For agents (the orchestrator):
     rex-effort port [--for BLOCK] [--json]   # lease a free port to a block (held as port:N until it is retired)
     rex-effort service start NAME [--dir DIR] -- CMD   # a service block running CMD with a leased port in $PORT
     rex-effort handoff         # every block, open PRs, notes → also <state>/handoff.md; run it first after a compaction
-    rex-effort note "text"     # dated note in the handoff; note --clear N removes one
+    rex-effort note "text"     # dated note in the handoff (4000 characters at most); note --clear N removes one
 
 `burst` makes an agent block from three independent choices:
 

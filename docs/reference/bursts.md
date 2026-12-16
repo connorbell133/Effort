@@ -359,7 +359,9 @@ For project profile overrides, select the project in the sidebar and open Dashbo
 Project profiles choose from the available harnesses; project-local harness definitions are unsupported.
 Value source indicators show inheritance; resetting a field removes its override and restores inheritance.
 The URL keeps the scope: `/settings/agents?effort=NAME` edits that effort, and `&scope=global` edits `burst.json`
-while showing that effort's values. Harness commands and flags run on the host, so a browser on `serve --http` can't change
+while showing that effort's values. A NAME that is not an effort (a typo or a stale link) is not selected: Settings says
+"No effort named …", shows the default effort's values and edits `burst.json`, and Settings → Effort says the same.
+"This effort" is offered only for a listed effort. Harness commands and flags run on the host, so a browser on `serve --http` can't change
 them in either scope; change them in the Mac app or with `rex-effort config set`.
 
 Precedence for project profiles/default: built-in, global, compatible legacy member overrides, explicit project

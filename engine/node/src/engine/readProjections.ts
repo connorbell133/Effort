@@ -10,7 +10,7 @@ import { schema } from "./args.ts";
 import { mapLanes, mapRows, type Lane } from "../shared/checkoutMap.ts";
 import { ticketTable } from "./blockControl.ts";
 import type { Bag } from "./core.ts";
-import { boardQuestionKey, mapSource } from "./model.ts";
+import { boardQuestionKey, mapSource, statusOf } from "./model.ts";
 import { verdictMark } from "./verdicts.ts";
 
 function blockDetails(block: Bag): ProjectionBlock {
@@ -61,10 +61,10 @@ function prDetails(pr: Bag, compare: Bag): ProjectionPr {
 
 /** Copy the fields read by terminal clients before a later layout patch changes the live model in place. */
 export function boardDetails(data: Bag, home: EffortHome & { revision: BoardRevision }, lanes = boardCheckoutLanes(data)): BoardDetails {
-  const checkouts = home.checkouts ?? [];
+  const checkouts = home.checkouts ?? [], status = statusOf(data);
   return structuredClone({
     revision: home.revision, session: data.session, sessionId: data.sid, engine: home.engine ?? null,
-    blocks: data.blocks.map(blockDetails), agents: data.agent_blocks.map(({ id }: Bag) => id),
+    blocks: data.blocks.map((block: Bag) => ({ ...blockDetails(block), status: status(block) })), agents: data.agent_blocks.map(({ id }: Bag) => id),
     asks: data.asks.map(({ id }: Bag) => id), done: data.done.map(({ id }: Bag) => id),
     prs: data.prs.map((pr: Bag) => prDetails(pr, data.compare)),
     merge: data.merge.map(({ url, tickets }: Bag) => ({ url, tickets })),
@@ -84,6 +84,11 @@ export function boardDetails(data: Bag, home: EffortHome & { revision: BoardRevi
       idle: idle(data.recorders).map(b => b.id),
     },
   });
+}
+
+/** Keep the original closed block shape for v1 clients that did not ask for block status. */
+export function withoutBlockStatus(details: BoardDetails): BoardDetails {
+  return { ...details, blocks: details.blocks.map(({ status: _status, ...block }) => block) };
 }
 
 type RexReader = (op: string, params: Bag) => Promise<Bag>;

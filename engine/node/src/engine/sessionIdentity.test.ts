@@ -51,7 +51,10 @@ test("a config from before session ids records its session's id, then follows a 
   assert.equal(effortSessionId(renamed), "session:a", "the effort still finds its renamed session");
   assert.equal(renamed.session, "qa-b-renamed");
   assert.equal(saved("qa-b").session, "qa-b-renamed", "the config follows the new label");
-  assert.ok(!gone(doctor(renamed, [{ session_id: "session:a", label: "qa-b-renamed" }], [], false)));
+  const problems = doctor(renamed, [{ session_id: "session:a", label: "qa-b-renamed" }], [], false);
+  assert.ok(!gone(problems));
+  // EFT-345: the id the engine records is its own key, not a stray setting that gives every effort a problem.
+  assert.deepEqual(problems.filter((line) => line.startsWith("setting ")), []);
 });
 
 test("a session that takes over the old label is not the effort's", () => {
@@ -130,4 +133,10 @@ test("the portfolio lists a new session that took a gone effort's label as a pla
   rex(["session:p-new", "qa-p"]);
   const rows = (await portfolio()).filter((row: Bag) => row.session === "qa-p");
   assert.deepEqual(rows.map((row: Bag) => [row.effort, row.live]).sort(), [[false, true], [true, false]]);
+});
+
+test("session_id is the engine's key: settings know it, and config set refuses it (EFT-345)", async () => {
+  const { settingProblem, storedProblems } = await import("../shared/settingsSchema.ts");
+  assert.deepEqual(storedProblems("effort", { session: "qa", session_id: "session:a" }), {});
+  assert.match(settingProblem("effort", "session_id", "session:b"), /managed by Effort/);
 });

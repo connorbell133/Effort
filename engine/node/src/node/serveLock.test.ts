@@ -7,7 +7,7 @@ import type { ProcessProbe } from "./serveLock.ts";
 const dir = mkdtempSync("/tmp/effort-serve-lock-");
 process.env.REX_EFFORT_STATE = dir;
 after(() => rmSync(dir, { recursive: true, force: true }));
-const { isEngineOwnerCommand, readOwnerRecord, recordServeOwner, recoverStaleOwner, STALE_OWNER_MS } = await import("./serveLock.ts");
+const { awaitServeLease, isEngineOwnerCommand, readOwnerRecord, recordServeOwner, recoverStaleOwner, STALE_OWNER_MS, STANDBY_WAIT_MS } = await import("./serveLock.ts");
 const { serveLockPath } = await import("../engine/core.ts");
 
 type Fake = ProcessProbe & { signals: [number, string][] };
@@ -96,4 +96,43 @@ test("a holder that is not an engine owner, or cannot be found, is reported and 
   const hidden = { ...fake({}, { listed: false }), leaseFree: () => false };
   await assert.rejects(recoverStaleOwner({ ...stale, probe: hidden }), (error: any) =>
     error.exitCode === 75 && /lsof is unavailable/.test(error.message) && error.message.includes(join(dir, "serve.lock")));
+});
+
+test("a standby waits between tries while a healthy owner holds the lease, instead of spinning (EFT-338)", async () => {
+  const log: string[] = [];
+  const waits: number[] = [];
+  let tries = 0;
+  const release = () => {};
+  const owned = await awaitServeLease({
+    acquire: async () => (log.push("acquire"), ++tries > 8 ? release : null),
+    ownerAnswers: async () => (log.push("owner"), true),
+    recover: async () => assert.fail("a healthy owner is never recovered"),
+    wait: async ms => { log.push("wait"); waits.push(ms); },
+  });
+  assert.deepEqual(owned, { lease: release });
+  // Every failed try against an answering owner is followed by a wait: never two tries back to back.
+  assert.equal(log.join(" "), Array(8).fill("acquire owner wait").join(" ") + " acquire");
+  assert.deepEqual(waits, [100, 200, 400, 800, 1000, 1000, 1000, 1000]);
+  assert.equal(Math.max(...waits), STANDBY_WAIT_MS.max);
+});
+
+test("a standby recovers a holder that never answers, and a client takes the owner's connection instead", async () => {
+  const waits: number[] = [];
+  let tries = 0;
+  const recovered = await awaitServeLease({
+    acquire: async () => (++tries === 3 ? () => {} : null),
+    ownerAnswers: async () => false,
+    recover: async () => (tries === 1 ? "waiting" : "recovered"),
+    wait: async ms => void waits.push(ms),
+  });
+  assert.ok(recovered && "lease" in recovered);
+  assert.deepEqual(waits, [STANDBY_WAIT_MS.first]); // "recovered" retries at once; "waiting" pauses
+  const client = await awaitServeLease({
+    instead: async () => "connection",
+    acquire: async () => assert.fail("a client with a connection does not take the lease"),
+    ownerAnswers: async () => true,
+    recover: async () => "waiting",
+  });
+  assert.deepEqual(client, { instead: "connection" });
+  assert.equal(await awaitServeLease({ acquire: async () => null, giveUp: () => true, ownerAnswers: async () => true, recover: async () => "waiting" }), null);
 });

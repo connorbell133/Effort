@@ -130,12 +130,12 @@ function validate(op: EngineOperation, params: unknown) {
   if (!effortRead && (typeof params.requestId !== "string" || !/^[a-z0-9_-]{1,128}$/i.test(params.requestId))) throw invalid();
   if (createsBurst) {
     if (typeof params.task !== "string" || params.task.includes("\0")) throw invalid();
-  } else if (Object.keys(params).some(key => key !== "effort" && !(op === "operation.lookup" && key === "requestId") && !(op === "board.details" && key === "expanded"))) {
+  } else if (Object.keys(params).some(key => key !== "effort" && !(op === "operation.lookup" && key === "requestId") && !(op === "board.details" && (key === "expanded" || key === "includeBlockStatus")))) {
     throw invalid();
   }
 }
 
-type Negotiated = ({ version: typeof ENGINE_PROTOCOL_VERSION; operations: readonly unknown[]; traceContext: boolean; audiences: readonly string[] } | { version: 0 })
+type Negotiated = ({ version: typeof ENGINE_PROTOCOL_VERSION; operations: readonly unknown[]; traceContext: boolean; boardBlockStatus: boolean; audiences: readonly string[] } | { version: 0 })
   & { implementation: string | null };
 function negotiate(reply: unknown): Negotiated {
   if (!engineRecord(reply) || reply.runtime !== "typescript")
@@ -148,6 +148,7 @@ function negotiate(reply: unknown): Negotiated {
     || !Array.isArray(capability.operations) || !capability.operations.every(op => typeof op === "string"))
     throw new EngineError("unsupported_version", "Unsupported engine capabilities");
   return { version: ENGINE_PROTOCOL_VERSION, operations: capability.operations, traceContext: capability.traceContext === "w3c",
+    boardBlockStatus: capability.boardBlockStatus === true,
     audiences: Array.isArray(capability.audiences) ? capability.audiences.filter(a => typeof a === "string") : [], implementation };
 }
 
@@ -415,7 +416,12 @@ export function createClient(opts: ClientOptions): Client {
     if (!recovery) rememberReceiptInput(op, payload);
     let progress: LaunchProgress | undefined;
     try {
-      return await dispatch<EngineResult<K>>(op, payload, {
+      let params = payload;
+      if (op === "board.details") {
+        const { includeBlockStatus, ...base } = payload;
+        params = versioned && capability.boardBlockStatus ? { ...base, includeBlockStatus: includeBlockStatus ?? true } : base;
+      }
+      return await dispatch<EngineResult<K>>(op, params, {
         versioned, traceparent: versioned && capability.traceContext ? traceparent : undefined, needsRex,
         audience: versioned && opts.audience && capability.audiences.includes(opts.audience) ? opts.audience : undefined,
         timeoutMs: remaining ?? timeoutMs,

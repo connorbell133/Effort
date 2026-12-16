@@ -8,6 +8,7 @@ import { starter } from "./burst.ts";
 import { loadState, type Bag } from "./core.ts";
 import { ackKickoff, kickoffLine, kickoffPath, kickoffText, readKickoff, showKickoff, writeKickoff } from "./kickoff.ts";
 import { takeArgv } from "./supervisor.ts";
+import { storedProblems } from "../shared/settingsSchema.ts";
 
 const temp = () => mkdtempSync(join(tmpdir(), "rex-effort-kickoff-"));
 
@@ -181,6 +182,8 @@ test("new --kickoff in an effort's block records that block as the source, and k
     assert.deepEqual(st.kickoff.source, { host: "local", effort: "lead", session: "Lead", block: "block:lead-1", name: "Orchestrator" });
     assert.equal(JSON.parse(readFileSync(join(dir, "efforts", "Kid.json"), "utf8")).session_id, "session:kid",
       "new records the id of the session it made (EFT-299)");
+    assert.deepEqual(storedProblems("effort", JSON.parse(readFileSync(join(dir, "efforts", "Kid.json"), "utf8"))), {},
+      "every key new writes is one the settings know (EFT-345)");
 
     const out = runIn(
       dir,

@@ -4,7 +4,7 @@
 import { SendHorizontalIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
-import type { Handoff, Note } from "../../shared/effort";
+import { NOTE_MAX, type Handoff, type Note } from "../../shared/effort";
 import { api, useLive, useLiveState } from "../../lib/api";
 import ChatMarkdown from "../ChatMarkdown";
 import { MessageCopyButton } from "../chat/MessageCopyButton";
@@ -50,7 +50,7 @@ function AddNote({ effort, onAdded }: { effort: string; onAdded: (notes: Note[])
           onChange={(e) => setText(e.currentTarget.value)}
           placeholder="Add a note for the next orchestrator…"
           aria-label="Add a note"
-          maxLength={4000}
+          maxLength={NOTE_MAX}
         />
         <InputGroupAddon align="inline-end">
           <Button type="submit" size="icon-xs" variant="ghost" aria-label="Add note" disabled={!text.trim() || sending}>

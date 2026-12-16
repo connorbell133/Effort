@@ -1,5 +1,5 @@
 import { validSkillList } from "./requestPolicy.ts";
-import { NEW_EFFORT_NAME, NEW_EFFORT_RULE, type NewEffortRequest, type SwitchTarget } from "@effort/ui/bridge";
+import { NEW_EFFORT_NAME, NEW_EFFORT_RULE, noteProblem, type NewEffortRequest, type SwitchTarget } from "@effort/ui/bridge";
 
 /** Skill names or paths selected for only this run. */
 export function assertSkillList(list: unknown): asserts list is string[] | undefined {
@@ -11,12 +11,11 @@ export function effortArg(effort: unknown): string {
   return effort;
 }
 
-/** Validate the text that will be submitted to the engine. */
-const MAX_NOTE = 4000;
+/** Validate the text that will be submitted to the engine, by the engine's own rule (it refuses the same). */
 export function noteText(text: unknown): string {
-  if (typeof text !== "string" || !text.trim() || text.length > MAX_NOTE || text.includes("\0"))
-    throw new Error(`note: some text, ${MAX_NOTE} characters at most`);
-  return text.trim();
+  const problem = noteProblem(text);
+  if (problem) throw new Error(problem);
+  return (text as string).trim();
 }
 
 /** Resolve the ready harness for either a new orchestrator or a switch. */

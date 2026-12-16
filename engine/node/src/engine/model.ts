@@ -44,7 +44,7 @@ import { blockCheckout, checkoutsOf } from "./checkouts.ts";
 import { otherEffortClaims, otherSessionBlocks, type ElsewhereReaders } from "./checkoutClaims.ts";
 import { harnessExitedNotice } from "./supervisor.ts";
 import type { MapSource } from "../shared/checkoutMap.ts";
-import { accepted, blockStatus, liveStatus, STATUS_LABEL, statusIn, type StatusBlock } from "../shared/blockStatus.ts";
+import { accepted, blockStatus, liveStatus, STATUS_LABEL, statusIn, type BlockStatus, type StatusBlock } from "../shared/blockStatus.ts";
 import type { InboxItem } from "../shared/effort.ts";
 import { attachQueued, queueRows } from "./queue.ts";
 import { recordedFailure } from "./harnessFailure.ts";
@@ -748,8 +748,7 @@ export async function handoffText(cfg: Bag, d?: Bag): Promise<string> {
   const st = loadState(cfg),
     asks = new Set(d.asks.map((b: Bag) => b.id)),
     ready = new Set<Bag>(d.merge ?? []),
-    merging = new Set((d.prs_stale ? [] : [...ready]).map(chat).filter(Boolean)),
-    reported = new Set((d.done ?? []).map((b: Bag) => b.id)),
+    status = statusOf(d),
     tick = String.fromCharCode(96),
     texts = loadBurst(cfg).texts;
   const out = [
@@ -776,7 +775,7 @@ export async function handoffText(cfg: Bag, d?: Bag): Promise<string> {
     out.push(
       "",
       // Its status as every view shows it (shared/blockStatus), not Rex's raw state: an orchestrator with an ASK needs you.
-      `### ${b.name} (${b.role}, ${STATUS_LABEL[blockStatus(b as StatusBlock, { asks: asks.has(b.id) || merging.has(b.id), reported: reported.has(b.id) })].toLowerCase()}, ${b.placed ? "placed" : "detached"})`,
+      `### ${b.name} (${b.role}, ${STATUS_LABEL[status(b)].toLowerCase()}, ${b.placed ? "placed" : "detached"})`,
       `- id ${tick}${b.id}${tick}, dir ${tick}${b.cwd || "-"}${tick}, branch ${tick}${branch(b.cwd) || "-"}${tick}`,
     );
     if (st.predecessors?.[b.id]) out.push(`- previous block ${tick}${st.predecessors[b.id]}${tick}`);
@@ -855,6 +854,14 @@ export function mapSource(d: Bag): MapSource {
     asks: [...new Set([...d.asks.map((b: Bag) => b.id), ...(d.prs_stale ? [] : d.merge ?? []).flatMap((p: Bag) => (chat(p) ? [chat(p)] : []))])],
     reported: (d.done ?? []).map((b: Bag) => b.id),
   };
+}
+/**
+ * Each block's one status (shared/blockStatus), with the inbox flags the checkout map uses: the handoff, `board --json`
+ * and the text Board say what the app says, never Rex's raw state (which is "" for a plain command, EFT-344).
+ */
+export function statusOf(d: Bag): (b: Bag) => BlockStatus {
+  const source = mapSource(d), asks = new Set(source.asks), reported = new Set(source.reported);
+  return b => blockStatus(b as StatusBlock, { asks: asks.has(b.id), reported: reported.has(b.id) });
 }
 function prJson(p: Bag, ready: Set<Bag>): Bag {
   return {

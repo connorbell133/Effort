@@ -15,6 +15,25 @@ export const settingsEfforts = <T extends Pick<EffortSummary, "effort">>(efforts
 export const defaultSettingsEffort = (efforts: readonly Pick<EffortSummary, "name" | "effort" | "live">[]): string | null =>
   (efforts.find((e) => e.live && !plainSession(e)) ?? efforts.find((e) => e.live))?.name ?? null;
 
+/**
+ * The effort a Settings page shows for the URL's `?effort=`. A name the list does not hold (a typo, a removed effort, a
+ * stale link) is not an effort: reading it resolves the global values as if it were one, and every write to it is
+ * refused, so the page says it is missing and shows the default effort in its place (EFT-347). Until the list loads
+ * nothing is shown, so a missing name never stands in for an effort, even briefly.
+ */
+export function settingsEffortFor(
+  picked: string | null,
+  efforts: readonly Pick<EffortSummary, "name" | "effort" | "live">[] | null,
+): { effort: string | null; missing: string | null } {
+  if (!efforts) return { effort: null, missing: null };
+  if (picked !== null && efforts.some((e) => e.name === picked)) return { effort: picked, missing: null };
+  return { effort: defaultSettingsEffort(efforts), missing: picked };
+}
+
+/** What a Settings page says when the URL names no effort the list holds. */
+export const missingEffortText = (missing: string, shown: string | null): string =>
+  `No effort named “${missing}”.` + (shown ? ` Showing ${shown} instead.` : "");
+
 export type EffortSettingCopy = { label: string; description: string };
 
 export const effortSettingCopy: Readonly<Record<string, EffortSettingCopy>> = {

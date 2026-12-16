@@ -354,6 +354,10 @@
         "traceContext": {
           "const": "w3c"
         },
+        "boardBlockStatus": {
+          "const": true,
+          "description": "The owner accepts includeBlockStatus on board.details."
+        },
         "audiences": {
           "type": "array",
           "items": {

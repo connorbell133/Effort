@@ -163,7 +163,9 @@ socket and the holder. The desktop shows that line in place of its reads until a
   one model, one engine and one poller. `rex-effort serve --daemon` serves the socket with no stdin until it is
   killed, and `rex-effort serve --install` writes a launchd agent (`~/Library/LaunchAgents/com.rex-effort.serve.plist`,
   `KeepAlive`, log in `serve.log`, under `dev-env --` when `~/.rex-effort/.env.onepass` exists) that keeps one running
-  from login, so efforts are nudged and notified with the app closed; `--uninstall` removes it. The Mac app starts the daemon on demand with `--connect` and leaves it running after quit.
+  from login, so efforts are nudged and notified with the app closed; `--uninstall` removes it. A `serve --daemon` started
+  while another owner answers waits as a standby: it tries `serve.lock` again after 100 ms, doubling to once a second,
+  and takes over when the owner goes away. The Mac app starts the daemon on demand with `--connect` and leaves it running after quit.
 - **The Mac app keeps no cache of its own.** Its main process asks serve's model for the portfolio and each board
   and passes serve's `{"patch": …}` lines straight to every window (IPC `rexEffort:patch`, and the
   HTTP bridge's event stream as `{"patch": P}`). One renderer store applies them to the portfolio and the boards on
@@ -578,6 +580,8 @@ The effort state stores request and text hashes atomically with the note. Cleari
 its receipt, so recovery cannot restore it. Changing text under an existing ID fails. If the
 original state or ID is unavailable, inspect the notes before deciding whether to append again.
 The standalone CLI keeps its existing behavior and cannot recover a private request by ID.
+A note is at most 4000 characters (`NOTE_MAX`, shared/effort.ts). The engine's note command refuses a longer or blank
+one from every client as `invalid_request`, so the CLI fails and the HTTP bridge answers 400.
 
 ### CLI checkout and terminal routing
 
