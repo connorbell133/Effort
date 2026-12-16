@@ -339,9 +339,6 @@ test("daemon and credential-scoped CLI delivery share exact PR identity and seri
   const pushEnvironment = join(hooks, "push-environment");
   const monitorEnvironment = join(hooks, "monitor-environment");
   mkdirSync(hooks);
-  writeFileSync(join(f.dir, "file.txt"), "track an index entry for fsmonitor\n");
-  f.git(f.dir, "add", "file.txt");
-  f.git(f.dir, "commit", "-qm", "add an indexed file");
   const environmentCheck = (path: string) => `#!/bin/sh
 if [ "\${EFFORT_FIXTURE_ENV_ONLY_CANARY+x}" = x ]; then
   echo present >> "${path}"
@@ -350,11 +347,17 @@ else
 fi
 `;
   writeFileSync(join(hooks, "pre-push"), environmentCheck(pushEnvironment), { mode: 0o700 });
-  const fsmonitor = join(hooks, "fsmonitor");
-  writeFileSync(fsmonitor, environmentCheck(monitorEnvironment) + "printf 'fixture-token\\0'\n", { mode: 0o700 });
   f.git(f.dir, "config", "core.hooksPath", hooks);
-  f.git(f.dir, "config", "core.fsmonitorHookVersion", "2");
-  f.git(f.dir, "config", "core.fsmonitor", fsmonitor);
+  // The environment each `git status` gets, which every program it starts from the repository's config (an fsmonitor
+  // hook, a clean filter) inherits. Recorded at the command: whether `git status` starts such a program depends on
+  // the installed Git, and Git 2.43 (Ubuntu 24.04's) starts neither.
+  const realGit = execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  writeFileSync(join(bin, "git"), `#!/bin/sh
+case " $* " in *" status "*)
+  ${environmentCheck(monitorEnvironment).replace("#!/bin/sh\n", "")};;
+esac
+exec ${JSON.stringify(realGit)} "$@"
+`, { mode: 0o700 });
   const daemon = spawn(process.execPath, [fileURLToPath(new URL("../../bin/rex-effort-engine", import.meta.url)), "serve", "--daemon"], {
     env: { ...env, EFFORT_FIXTURE_ENV_ONLY_CANARY: "daemon-test-value" }, cwd: f.root, stdio: ["ignore", "ignore", "pipe"],
   });

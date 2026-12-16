@@ -77,6 +77,9 @@ class MacPreflightPaths(unittest.TestCase):
     def test_workflow_gate(self):
         workflow = (SELECT.parents[1] / "workflows/macos-preflight.yml").read_text()
         self.assertIn("types: [opened, reopened, synchronize, edited]", workflow)
+        # A newer push cancels the PR's earlier run instead of queueing behind it for a macOS runner.
+        self.assertIn("concurrency:\n  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}\n"
+                      "  cancel-in-progress: true\n", workflow)
         gate = workflow.split("\n  gate:\n", 1)[1]
         for binding in ("needs: [changes, package]", "if: always()",
                         "DETECTION: ${{ needs.changes.result }}",
