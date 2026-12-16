@@ -27,7 +27,7 @@
       "continue": "--resume {conversation}",
       "prompt": "-- {prompt}",
       "dialogs": {
-        "Allow external CLAUDE.md file imports?": "enter",
+        "Yes, allow external imports": "enter",
         "Yes, I trust this folder": "enter"
       }
     },
@@ -39,7 +39,7 @@
       "effort": "-c model_reasoning_effort={effort}",
       "prompt": "-- {prompt}",
       "dialogs": {
-        "Trust this folder?": "enter"
+        "Trust and continue": "enter"
       },
       "thread": {
         "approvalPolicy": "never",
@@ -173,6 +173,8 @@
     "follows": "- You continue after {after}, which the orchestrator accepted, in its checkout {checkout} on branch {branch}. Its report: {report}. Build on its commits; do not rewrite them.",
     "notice_done": "DONE {name}: {what}",
     "notice_ask": "ASK {name}: {what}",
+    "harness_failed": "{name}'s harness stopped on an error: {error}. Fix what it names, then send {name} its task again.",
+    "startup_question": "{name} is waiting at a startup question of its harness that Effort would not answer for you: {why}. Answer it in {name}'s terminal.",
     "move_checkout_brief": "You are continuing in {to}. Work already on disk or committed stays in {from}. Inspect the original checkout and bring over only the changes this task still needs. Do not reset or remove that checkout.",
     "move_checkout_notice": "{name} moved from {from} to {to}. Its previous work stays in {from}.",
     "defer_checkout_brief": "This burst was paused after work began. Its original files and commits remain in {checkout} (branch {branch}). The previous report is at {report}. Inspect that checkout and bring over any work you still need. Do not remove the original checkout.",

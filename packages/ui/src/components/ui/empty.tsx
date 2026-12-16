@@ -17,7 +17,9 @@ function Empty({
   return (
     <div
       className={cn(
-        "flex min-w-0 flex-1 flex-col items-center justify-center text-balance text-center",
+        // A name with no spaces (a long effort, host or Rex label) breaks anywhere rather than widening the page past
+        // its edges: centred, it would be cut at both (EFT-339).
+        "flex min-w-0 flex-1 flex-col items-center justify-center text-balance text-center wrap-anywhere",
         emptySizeClassName[size],
         className,
       )}

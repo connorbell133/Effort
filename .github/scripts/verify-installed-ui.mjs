@@ -69,7 +69,7 @@ try {
   assert.equal(await heading.evaluate(node => getComputedStyle(node).fontWeight), "500");
   assert.deepEqual(errors, []);
 
-  for (const name of ["manifest.webmanifest", "icon-192.png", "artifact-preview.html"]) {
+  for (const name of ["manifest.webmanifest", "icon-192.png", "favicon.ico", "artifact-preview.html"]) {
     const asset = await page.request.get(origin + "/" + name);
     assert.equal(asset.status(), 200, name);
     assert.deepEqual(await asset.body(), await readFile(join(publicDir, name)), name);

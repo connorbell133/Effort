@@ -180,7 +180,7 @@ function ValueRow({
         ) : savedElsewhere != null ? (
           <span role="status" className="flex items-start gap-1.5 text-warning-foreground">
             <TriangleAlertIcon aria-hidden className="mt-px size-3.5 shrink-0" />
-            {`Changed elsewhere to ${savedElsewhere || "not set"} while you were editing. Enter saves yours over it; Esc keeps it.`}
+            {`Changed elsewhere to ${savedElsewhere || "not set"} while you were editing. Your edit is not saved yet: Enter saves it over ${savedElsewhere || "that"}, Esc keeps ${savedElsewhere || "it unset"}.`}
           </span>
         ) : null
       }

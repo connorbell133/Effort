@@ -78,6 +78,8 @@ export interface CheckoutInput {
   /** Checkouts made other than by a burst: the effort's own (its config's own_checkout), made for its orchestrator. */
   made?: Bag[];
   spawned?: Bag;
+  /** This effort's closed blocks (state.archived): a burst forgotten by sweep, or closed by archive, still made its worktree. */
+  archived?: Bag;
 }
 
 const WORKERS = new Set(["orchestrator", "agent"]);
@@ -95,6 +97,21 @@ export function assemble(input: CheckoutInput): Bag[] {
     if (!sp?.dir || sp.base_commit == null) continue;
     made.set(sp.dir, { ...sp, id: b.id });
   }
+  // A closed burst's record: its worktree and branch. It names a checkout only while that checkout is still on the burst's
+  // branch: once the worktree is gone, another effort can make a new one at the same path (see row below). Older records
+  // kept only the folder the block worked in, so they prove nothing (inferred).
+  const closed = new Map<string, Bag[]>();
+  for (const a of Object.values<Bag>(input.archived ?? {})) {
+    const dir = a.dir || a.cwd;
+    if (!dir || !a.branch || made.has(dir)) continue;
+    closed.set(dir, [...(closed.get(dir) ?? []), a]);
+  }
+  // Of the closed entries at a path, those on the checkout's branch now (a burst name and path can be used again on another
+  // branch). The burst that made it (its entry names dir) wins over a --dir burst that only worked there, whatever the
+  // order; among the makers the latest closed.
+  const closedOn = (path: string, branch: string | null | undefined): Bag | undefined =>
+    (closed.get(path) ?? []).filter((a) => a.branch === branch)
+      .sort((a, b) => Number(!!b.dir) - Number(!!a.dir) || String(b.closed_at ?? "").localeCompare(String(a.closed_at ?? "")))[0];
   const own = new Set<string>(); // the effort's own checkout: no burst made it, so no burst's name removes it
   for (const m of input.made ?? [])
     if (m.path && !made.has(m.path)) {
@@ -125,7 +142,9 @@ export function assemble(input: CheckoutInput): Bag[] {
     const prs = br ? input.prs.filter((p) => p.branch === br && (!repo || p.repo === repo)) : [];
     const pr = prs.find((p) => String(p.state).toUpperCase() === "OPEN") ?? prs[0] ?? null;
     const fork = forkAt.get(path);
-    const rec = made.get(path) ?? (fork && { base: fork.base, base_commit: fork.base_commit, parent_checkout: fork.parent, name: fork.name });
+    const shut = closedOn(path, t?.branch);
+    const rec = made.get(path) ?? (fork && { base: fork.base, base_commit: fork.base_commit, parent_checkout: fork.parent, name: fork.name })
+      ?? (shut ? { ...shut, parent_checkout: shut.parent_checkout ?? null, inferred: !shut.dir, closed: !!shut.dir } : undefined);
     const merged = forks.filter((f) => f.merged && f.parent === path);
     const missing = !(input.exists ?? isDir)(path);
     return {
@@ -139,6 +158,10 @@ export function assemble(input: CheckoutInput): Bag[] {
       parent: rec?.parent_checkout ?? null,
       made_by: rec?.name ?? null,
       by_effort: !!rec, // false: a checkout made outside Effort (or the main checkout)
+      // Only an older closed record's folder and branch say this effort made it: no proof, so another effort's claim wins.
+      // A closed burst's record is history: whatever any effort's records name now wins over it.
+      ...(rec?.closed ? { closed: true } : {}),
+      ...(rec?.inferred ? { inferred: true } : {}),
       fork: fork?.name ?? null,
       ...(own.has(path) ? { own: true } : {}),
       merged_forks: merged.map((f) => ({ name: f.name, branch: f.branch, into: f.merged.into, commit: f.merged.commit, at: f.merged.at, files: f.merged.files ?? 0 })),
@@ -217,7 +240,7 @@ export async function checkoutsOf(
   blocks: Bag[],
   prs: Bag[],
   extra: {
-    forks?: Bag; made?: Bag[]; spawned?: Bag; policy?: Record<string, Policy>; touches?: Bag[]; dirty?: Map<string, string[]>;
+    forks?: Bag; made?: Bag[]; spawned?: Bag; archived?: Bag; policy?: Record<string, Policy>; touches?: Bag[]; dirty?: Map<string, string[]>;
     /**
      * Other efforts' claims and other Rex sessions' blocks. Without them nothing is called an orphan: an effort sees every
      * worktree of a repository, and only these tell its own leftovers from another effort's live checkouts.
@@ -238,6 +261,23 @@ export async function checkoutsOf(
   // A fork nobody works in yet still shows, and so does the parent a fork merged back into.
   for (const f of Object.values<Bag>(forks))
     if (f.main && !mains.has(f.main) && isDir(f.main)) mains.set(f.main, repoOf(f.main)[1]);
+  // The repositories this effort's records name, so its checkouts still show with no block live: after Archive, or
+  // with its Rex session gone, they are still its own to list and to abandon.
+  const recorded = [
+    ...Object.values<Bag>(extra.spawned ?? {}).map((sp) => sp.dir),
+    ...Object.values<Bag>(extra.archived ?? {}).filter((a) => a.branch).map((a) => a.dir || a.cwd),
+    ...(extra.made ?? []).map((m) => m.path),
+  ];
+  const known = new Set(blocks.map((b) => b.cwd));
+  for (const dir of new Set(recorded)) {
+    if (typeof dir !== "string" || !dir || known.has(dir) || !isDir(dir)) continue;
+    try {
+      const [main, repo] = repoOf(dir);
+      if (main && !mains.has(main)) mains.set(main, repo);
+    } catch {
+      /* not a repository any more */
+    }
+  }
   const trees = new Map<string, TreeEntry[]>();
   await Promise.all(
     [...mains.keys()].map(async (main) => {
@@ -291,7 +331,7 @@ export async function checkoutsOf(
       }
     }),
   );
-  const rows = assemble({ trees, changes, dirty, blocks, prs, repos: mains, forks, spawned: extra.spawned, made: extra.made, policy: extra.policy, touches: extra.touches, committed });
+  const rows = assemble({ trees, changes, dirty, blocks, prs, repos: mains, forks, spawned: extra.spawned, archived: extra.archived, made: extra.made, policy: extra.policy, touches: extra.touches, committed });
   return markElsewhere(rows, extra.elsewhere ?? { claims: () => { throw Error("not read"); }, blocks: () => [] });
 }
 

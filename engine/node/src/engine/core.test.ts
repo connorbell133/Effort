@@ -11,6 +11,8 @@ import {
   findRollout,
   loadConfig,
   loadState,
+  DamagedStateError,
+  repairState,
   codexHooksPrompt,
   terminalPrompt,
   projectBlocks,
@@ -360,4 +362,34 @@ test("a blocking lock inside an engine command gives up at the command's deadlin
     rmSync(dir, { recursive: true, force: true });
   }
   assert.equal(withLock(path, () => "locked"), "locked");
+});
+
+test("a state whose known keys have the wrong type is damaged, named by field, and repaired like any other (EFT-334)", (t) => {
+  const dir = mkdtempSync("/tmp/rex-core-shape-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cfg = { state: join(dir, "state.json"), name: "shape" };
+  for (const [text, field] of [
+    ['{"notes":"x"}', '"notes" holds a string, not a list'],
+    ['{"queue":{}}', '"queue" holds an object, not a list'],
+    ['{"spawned":"x"}', '"spawned" holds a string, not an object'],
+    ['{"holds":[]}', '"holds" holds a list, not an object'],
+    ['"x"', "it holds a string, not an object"],
+  ]) {
+    writeFileSync(cfg.state, text);
+    assert.throws(() => loadState(cfg), (e: unknown) =>
+      e instanceof DamagedStateError && e.message.includes(field) && e.message.endsWith("rex-effort -e shape doctor --repair"));
+  }
+  // null and absent keys are still filled in, and unknown keys are kept.
+  writeFileSync(cfg.state, '{"notes":null,"extra":"kept"}');
+  assert.deepEqual([loadState(cfg).notes, loadState(cfg).queue, loadState(cfg).extra], [[], [], "kept"]);
+
+  // --repair replaces it with the last good copy; a last copy of the wrong shape is not good, so it starts empty.
+  writeFileSync(cfg.state + ".prev", '{"notes":["kept"]}');
+  writeFileSync(cfg.state, '{"queue":{}}');
+  assert.match(repairState(cfg)!, /restored .* from the last good copy/);
+  assert.deepEqual(loadState(cfg).notes, ["kept"]);
+  writeFileSync(cfg.state + ".prev", '{"notes":"x"}');
+  writeFileSync(cfg.state, '{"queue":{}}');
+  assert.match(repairState(cfg)!, /no good copy/);
+  assert.deepEqual(loadState(cfg).notes, []);
 });

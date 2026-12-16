@@ -82,7 +82,9 @@ JSON for the Mac app (`apps/desktop/`; the shapes are `engine/node/src/shared/ef
     rex-effort -e NAME handoff --json          # Handoff: written fresh while live; once its session is gone, the last one (final)
     rex-effort -e NAME note [TEXT] --json      # Note[], newest first, after adding TEXT (4000 characters at most)
     rex-effort new NAME --repo DIR [--agent H --model M --effort-level L] --json   # NewEffort {name, session, path}; refuses a name that is not a plain
-                               # label (a letter or digit, then letters, digits, spaces, _ . -; 64 at most), an existing effort or session, or a missing directory
+                               # label (a letter or digit, then letters, digits, spaces, _ . -; 64 at most), an existing effort or session, or a missing directory.
+                               # Names that differ only in case, spaces or punctuation (qa-s3-a, QA-S3-A, "qa-s3 a") are one effort:
+                               # they share a config file on a Mac disk, a state folder and a branch, so the second is refused before Rex is asked
 
 ### Installed CLI setup
 
@@ -140,7 +142,8 @@ block identity for `ask` or `done`. The owner resolves successor blocks using th
 - If the connection drops during a send, inspect the recipient before repeating it. The client sends no automatic retry.
 - `doctor` uses the installed private executable even with the engine stopped. Use `-e NAME` or an explicit
   config path. Plain text exits 1 when diagnosis finds problems. `doctor --json` prints the problems array in a JSON object.
-- A damaged `state.json` (one that does not parse) is that effort's problem only: its portfolio row, its Board and
+- A damaged `state.json` (one that does not parse, or whose known keys have the wrong type, such as `queue` holding an
+  object instead of a list) is that effort's problem only: its portfolio row, its Board and
   `doctor` from any effort name the file and `doctor --repair`. Chats, transcript lookups and other efforts keep working,
   and Sweep keeps every checkout it cannot clear while the file is unreadable. `doctor --repair --json` adds `repaired`
   (what it did, or null when the file was readable).

@@ -169,6 +169,11 @@ export interface Checkout {
   made_by: string | null; // the burst that made it
   /** Effort made it (a burst --repo or a fork); false for the main checkout and one made outside Effort. */
   by_effort?: boolean;
+  /** Only an older closed burst's folder and branch say this effort made it: no proof, so another effort's claim wins. */
+  inferred?: boolean;
+  /** A closed burst of this effort made it (its record names the worktree and the branch it is still on). That is
+   * history: another effort's live records (a burst, fork, policy, queue, own or pinned checkout) win over it. */
+  closed?: boolean;
   /** The fork's name when `rex-effort fork` (or `burst --fork`) made it: what `merge-back` and `abandon` take. */
   fork?: string | null;
   /** The effort's own checkout, made for its orchestrator when the effort started: no burst's name removes it. */
@@ -917,6 +922,15 @@ export const BURST_NAME_MAX = 64;
  */
 export function burstSlug(name: string): string {
   return name.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+}
+
+/**
+ * What makes two effort names the same effort: its config file, state folder and own branch are named from the name,
+ * and a Mac disk does not tell case apart, so names that differ only in case, spaces or punctuation ("qa-s3-a",
+ * "QA-S3-A", "qa-s3 a") are one effort. The burst slug, or the name lower-cased when nothing is left of it.
+ */
+export function effortKey(name: string): string {
+  return burstSlug(name) || name.toLowerCase();
 }
 
 /** Why `name` can't name a burst, before the engine is asked (it checks again); null when it can. */

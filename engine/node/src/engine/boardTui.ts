@@ -538,7 +538,7 @@ export async function tuiCommand(initial: Bag): Promise<void> {
       const b = box.block;
       sendWork(cfg, b.id, value, b.app);
       updateState(cfg, (st) => {
-        st.answered[b.id] = b.signal?.at || b.question;
+        st.answered[b.id] = b.signal?.at || b.question_id || b.question;
       });
     }
     if (box.kind === "Kick off") {

@@ -47,6 +47,7 @@ import type { MapSource } from "../shared/checkoutMap.ts";
 import { accepted, blockStatus, liveStatus, STATUS_LABEL, statusIn, type BlockStatus, type StatusBlock } from "../shared/blockStatus.ts";
 import type { InboxItem } from "../shared/effort.ts";
 import { attachQueued, queueRows } from "./queue.ts";
+import { recordedFailure } from "./harnessFailure.ts";
 import { keepCheckouts, readTouches } from "./sharedCheckouts.ts";
 export { archived, archiveEntry, saveScreen } from "./upkeep.ts";
 export { modelCommand } from "./upkeep.ts";
@@ -362,9 +363,32 @@ function applyTriage(cfg: Bag, b: Bag, st: Bag, left: [string, string][]) {
   }
 }
 
+/**
+ * A burst whose harness stopped on an error asks you about it (EFT-323, EFT-324): Rex's "error" state, or the error its
+ * last turn ended on in the harness's own record. As a question it is in Needs you, `blocks` shows ASK, not LEFT, and
+ * nudges leave it alone, since typing the finish line again into a harness that cannot run a turn only hides the error.
+ */
+export function harnessFailures(bl: Bag[], st: Bag, texts: Bag) {
+  for (const b of bl) {
+    delete b.question_id; // a block a refresh reuses: last refresh's failure is not this one's
+    if (b.role !== "agent" || !Object.keys(b.spawn ?? {}).length || b.state === "working" || b.question) continue;
+    const t = st.transcripts?.[b.id];
+    const failure =
+      b.state === "error"
+        ? { text: b.now || b.msg || "its harness reported an error", occurrence: "rex:" + (b.since || "") }
+        : recordedFailure(t?.kind || b.spawn?.kind || "claude", t?.transcript_path);
+    if (!failure) continue;
+    b.failed = failure.text;
+    b.question = fill(texts.harness_failed, { name: b.name, error: failure.text });
+    // Answering or dismissing it answers this failure, not a later one with the same words.
+    b.question_id = "failure:" + failure.occurrence;
+    b.sure = true;
+  }
+}
+
 function triagedRows(bl: Bag[], st: Bag): [Bag[], Bag[]] {
   return [
-    bl.filter(b => b.question && ![b.question, b.signal?.at ?? b.question].includes(st.answered[b.id])),
+    bl.filter(b => b.question && ![b.question_id ?? b.question, b.signal?.at ?? b.question_id ?? b.question].includes(st.answered[b.id])),
     bl.filter(b => b.role === "agent" && b.done && !seen(st.done_seen[b.id], b.signal)
       && !(b.prs?.length && b.prs.every((p: Bag) => ["MERGED", "CLOSED"].includes(p.state)))),
   ];
@@ -376,7 +400,8 @@ export function triage(cfg: Bag, bl: Bag[], st: Bag, conf: Bag = {}): [Bag[], Ba
 }
 
 export function boardQuestionKey(block: Bag) {
-  const at = block.signal?.action === "ask" ? block.signal.at : null;
+  // A harness failure has no signal: its occurrence tells a retry's failure from the one a client still shows.
+  const at = block.signal?.action === "ask" ? block.signal.at : (block.question_id ?? null);
   return createHash("sha256").update(JSON.stringify([block.id, block.work_round, at, block.question])).digest("hex");
 }
 
@@ -389,6 +414,8 @@ export function currentBoardItem(cfg: Bag, b: Bag, prior: Bag, st: Bag, kind: Si
   if (b.work_round !== prior.work_round) return;
   const log = actions(cfg, null);
   signals(cfg, [b], st, false, log, screen);
+  // The same failure question the Board showed, or an answer to it is refused as stale.
+  harnessFailures([b], st, loadBurst(cfg).texts);
   // A non-owner can still observe a printed marker. Its temporary timestamp should remain stable for the same marker.
   const sig = b.signal, old = prior.signal;
   if (sig?.via && !log.includes(sig) && old?.via === sig.via && old.action === sig.action &&
@@ -546,7 +573,7 @@ async function collectResolved(cfg: Bag, opts: CollectOptions): Promise<Bag> {
   const own = cfg.own_checkout ? [{ ...cfg.own_checkout, name: cfg.orchestrator || "orchestrator" }] : [];
   const dirty = new Map<string, string[]>();
   const checkoutRows = await checkoutsOf(bl, allprs, {
-    forks: st.forks, spawned: st.spawned, made: own, policy: st.checkout_policy, touches: readTouches(cfg.state), dirty,
+    forks: st.forks, spawned: st.spawned, archived: st.archived, made: own, policy: st.checkout_policy, touches: readTouches(cfg.state), dirty,
     elsewhere: opts.elsewhere ?? { claims: () => otherEffortClaims(cfg), blocks: () => otherSessionBlocks(sid) },
   });
   if (opts.writeSignals) await keepCheckouts(cfg, checkoutRows, bl, dirty);
@@ -559,6 +586,7 @@ async function collectResolved(cfg: Bag, opts: CollectOptions): Promise<Bag> {
         ? agentBlocks.filter((o) => o !== b && o.top === b.top && !o.spawn?.handed_to).map((o) => o.name)
         : [];
   signals(cfg, agentBlocks, st, opts.writeSignals, undefined, opts.screenSignals);
+  harnessFailures(agentBlocks, st, conf.texts);
   const project = conf._projectKey ? projectConfig(cfg) : null,
     [asks, done] = triage(cfg, agentBlocks, st, conf);
   if (opts.writeSignals) {
@@ -624,6 +652,7 @@ export function patchBlocks(cfg: Bag, d: Bag, bl: Bag[], st = loadState(cfg), wr
   d.agent_blocks = agents(bl);
   d.recorders = bl.filter((b) => b.role === "recorder");
   signals(cfg, d.agent_blocks, st, write, undefined, screenSignals);
+  harnessFailures(d.agent_blocks, st, d.conf.texts);
   [d.asks, d.done] = triage(cfg, d.agent_blocks, st, d.conf);
   d.retire = retireCandidates(d.agent_blocks, d.prs);
   d.at = new Date().toISOString();
@@ -905,7 +934,7 @@ export function inbox(d: Bag): Bag[] {
     ...d.asks.map((b: Bag) => ({
       id: "ask:" + b.id,
       kind: "ask",
-      ...(b.signal?.action === "ask" && b.signal.at ? { generation: b.signal.at } : b.since ? { generation: b.since } : {}),
+      ...(b.signal?.action === "ask" && b.signal.at ? { generation: b.signal.at } : b.question_id ? { generation: b.question_id } : b.since ? { generation: b.since } : {}),
       block: b.id,
       title: "ASK " + b.name,
       text: b.question,

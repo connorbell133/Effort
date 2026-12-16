@@ -1,6 +1,7 @@
 // Two windows on the same project and settings, both talking to the real engine code (EFT-290, EFT-296, EFT-307):
 // a save in one shows in the other when it has no edits, a stale Project setup save is refused and says so, what is
-// stored is normalised and shown as stored, and a Settings field being edited says the saved value changed.
+// stored is normalised and shown as stored, and a Settings field being edited says the saved value changed and,
+// while it does, writes only on Enter (EFT-331).
 // Run against the built renderer with CHROMIUM_PATH pointing to an installed Chromium. Set CONFIG_SYNC_PROOF_DIR to
 // save screenshots of each state, and ENGINE_DIR to run the engine code of another checkout (its engine/node).
 import assert from "node:assert/strict";
@@ -29,6 +30,7 @@ const { projectConfig, projectConfigUpdate } = await import(pathToFileURL(join(e
 const edits = await import(pathToFileURL(join(engine, "src/engine/configEdits.ts")).href);
 const reads = await import(pathToFileURL(join(engine, "src/engine/configReads.ts")).href);
 const projectKey = projectConfig(loadConfig(demo.name)).key;
+const savedCap = () => JSON.parse(readFileSync(join(home, "efforts", demo.name + ".json"), "utf8")).burst?.checkout_policy?.max_checkouts;
 const stored = () => {
   const dir = join(home, "projects");
   return JSON.parse(readFileSync(join(dir, readdirSync(dir)[0]), "utf8"));
@@ -176,7 +178,7 @@ try {
   }
 
   // EFT-307. Settings → Agents in two windows: a clean field follows the other window's save; a field being edited
-  // keeps its edit and says the saved value changed.
+  // keeps its edit and says the saved value changed; leaving it then writes nothing, Enter writes it, Escape drops it.
   if (parts.includes("settings")) {
   const settings = `/settings/agents?effort=${demo.name}`;
   const s1 = await open(context, settings);
@@ -196,8 +198,38 @@ try {
   await snap(s2, "s2-editing-after-s1-saved.png", s2.locator("#checkout-policy"));
   await s2.getByText(/Changed elsewhere to 5 while you were editing/).waitFor();
   assert.equal(await cap(s2).inputValue(), "3", "the edit in progress is kept");
+  // EFT-331. Leaving the field while it says the value changed elsewhere writes nothing: the file keeps the newer value.
+  await cap(s2).press("Tab");
+  await s2.waitForTimeout(1000);
+  await snap(s2, "s2-after-tab.png", s2.locator("#checkout-policy"));
+  assert.equal(savedCap(), 5, "leaving the field does not write the stale draft");
+  assert.equal(await cap(s2).inputValue(), "3", "the draft is kept after leaving the field");
+  await s2.getByText(/Changed elsewhere to 5 while you were editing/).waitFor();
+  // Enter, back in the field, writes the draft over the newer value: the person chose to.
+  await cap(s2).focus();
+  await cap(s2).press("Enter");
+  await s1.waitForFunction(() => document.querySelector('[aria-label="Max parallel checkouts"]')?.value === "3");
+  assert.equal(savedCap(), 3, "Enter saves the edit over the newer value");
+  assert.equal(await s2.getByText(/Changed elsewhere/).count(), 0);
+  // Escape takes the newer value and writes nothing.
+  await cap(s2).fill("7");
+  await cap(s1).fill("6");
+  await cap(s1).press("Enter");
+  await s2.getByText(/Changed elsewhere to 6 while you were editing/).waitFor();
   await cap(s2).press("Escape");
-  assert.equal(await cap(s2).inputValue(), "5", "Escape takes the saved value");
+  assert.equal(await cap(s2).inputValue(), "6", "Escape takes the saved value");
+  await cap(s2).press("Tab");
+  await s2.waitForTimeout(500);
+  assert.equal(savedCap(), 6, "Escape writes nothing");
+  // A field focused but not edited follows the other window's save, says nothing, and Enter does not write it back.
+  await cap(s2).focus();
+  await cap(s1).fill("8");
+  await cap(s1).press("Enter");
+  await s2.waitForFunction(() => document.querySelector('[aria-label="Max parallel checkouts"]')?.value === "8");
+  assert.equal(await s2.getByText(/Changed elsewhere/).count(), 0, "no notice without an edit");
+  await cap(s2).press("Enter");
+  await s2.waitForTimeout(500);
+  assert.equal(savedCap(), 8, "Enter on an unedited field writes nothing back");
   }
   assert.deepEqual(errors, []);
   console.log("config sync between windows: ok");

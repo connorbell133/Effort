@@ -3,7 +3,8 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { Checkout } from "../shared/effort.ts";
 import type { CheckoutTouchResult, EngineOperation, EngineRequest } from "../shared/engineProtocol.ts";
 import { canonicalCheckoutPath, changeHold, HeldError, holdsIn } from "./checkoutRuntime.ts";
-import { configFiles, loadConfig, loadState, type Bag } from "./core.ts";
+import { configFiles, effortSession, loadConfig, loadState, sessions, type Bag } from "./core.ts";
+import { context } from "./forks.ts";
 import { collect } from "./model.ts";
 import { topLevel } from "./gitinfo.ts";
 import { guardDir, readRegistry } from "./ownership.ts";
@@ -17,7 +18,12 @@ export function checkoutOperation(request: EngineRequest): request is CheckoutRe
   return request.op.startsWith("checkout.");
 }
 
+/**
+ * Every checkout of the effort. With no Rex session (after Archive, or once it is gone) no block works anywhere, but
+ * the effort's records still name the worktrees it made: those are listed from the records, so they can be abandoned.
+ */
 export async function listCheckouts(cfg: Bag): Promise<Checkout[]> {
+  if (!effortSession(cfg, sessions())) return (await context(cfg, undefined, [])).rows as Checkout[];
   return (await collect(cfg)).checkouts;
 }
 

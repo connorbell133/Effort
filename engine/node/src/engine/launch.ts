@@ -15,7 +15,7 @@ import { projectContextText } from "./projectContext.ts";
 import { recordSentFor } from "../adapters/sentLedger.ts";
 import { bootstrapLine, bootstrapNewWorktree, bootstrapNotes, canonicalCheckoutPath, claim, claimCheckout, conflicts, withGitWorktreeAdd, type BootstrapResult } from "./checkoutRuntime.ts";
 import { createHash, randomUUID } from "node:crypto";
-import { burstNameProblem, burstSlug, NEW_EFFORT_NAME, NEW_EFFORT_RULE, type BurstCreateResult } from "../shared/effort.ts";
+import { burstNameProblem, burstSlug, effortKey, NEW_EFFORT_NAME, NEW_EFFORT_RULE, type BurstCreateResult } from "../shared/effort.ts";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -85,7 +85,7 @@ import { brief } from "./tickets.ts";
 import { burstFlagClash, effortStart, forkRefusal, makeEffortCheckout, newCheckoutTaken, ownCheckoutText, planCheckout, policyOf, policyText, removeEffortCheckout, type OwnCheckout } from "./checkoutPolicy.ts";
 import { checkExistingCodex, serverStart, interruptThread, threadHold, type FirstTurn } from "./codex.ts";
 import { burstCheck, burstLocation, otherBlocks, replacementTarget, resolveBurstRun, type BurstCheckOptions } from "./burstCheck.ts";
-import { settle, switchCheck, switchHarness } from "./switch.ts";
+import { screenTail, settle, switchCheck, switchHarness } from "./switch.ts";
 import { ownBrief, replacementBrief } from "./blockControl.ts";
 import { checkoutStart } from "./checkoutStart.ts";
 import { executable, harnessExitedNotice, running, runtimeCommand, supervise, supervisorCommand } from "./supervisor.ts";
@@ -124,7 +124,8 @@ export function standing() {
 type ProvisioningAttempt = { requestId: string; signal?: AbortSignal; onDispatch(): void; dispatched(): boolean };
 const effortSlug = (name: string) => name.replace(/[^A-Za-z0-9_.-]+/g, "-");
 export function holdEffortName(name: string, signal?: AbortSignal) {
-  return acquireLock(join(effortHome, "effort-creation", effortSlug(name) + ".lock"), false, signal);
+  // By effortKey, so "QA-S3-A" and "qa-s3-a" can't be made at once (EFT-343).
+  return acquireLock(join(effortHome, "effort-creation", effortSlug(effortKey(name)) + ".lock"), false, signal);
 }
 const identityFields = (requestId: string | undefined, session: string, block: string | null) =>
   requestId ? { _provisioning: { requestId, session, block } } : {};
@@ -190,8 +191,10 @@ export async function newEffort(name: string, a: Bag) {
 async function newEffortLocked(name: string, a: Bag) {
   const repo = resolve(expand(a.repo || process.cwd()));
   if (sessions().some((s) => s.label === name)) throw Error("a Rex session named " + name + " exists");
-  const slug = name.replace(/[^A-Za-z0-9_.-]+/g, "-");
-  const owner = configFiles().find((f) => basename(f, ".json") === slug || readJson(f).session === name);
+  const slug = name.replace(/[^A-Za-z0-9_.-]+/g, "-"), key = effortKey(name);
+  // Before anything is made: an effort whose name differs only in case, spaces or punctuation shares this one's config
+  // file (on a Mac disk), state folder and branch (EFT-343).
+  const owner = configFiles().find((f) => effortKey(basename(f, ".json")) === key || effortKey(String(readJson(f).session ?? "")) === key);
   if (owner) throw Error(effortNameTaken(name, owner));
   if (!directory(repo)) throw Error(repo + " is not a directory");
   const checkout = realpathSync(repo),
@@ -298,10 +301,22 @@ async function startEffort(name: string, slug: string, a: Bag, c: Bag, project: 
     made = persistLead(result);
     rmSync(a.journal, { force: true });
   } else {
-    const path = initConfig(name, slug, { orchestrator: "Orchestrator", project: project && { host: project.host, root: project.root },
-      ...(a.agent && { agent_cmd: a.agent }), ...(own && { own_checkout: own }),
-      ...(created.session_id && { session_id: created.session_id }), ...identityFields(provisioning?.requestId, created.session_id, orchestrator) });
-    made = loadConfig(path);
+    try {
+      const path = initConfig(name, slug, { orchestrator: "Orchestrator", project: project && { host: project.host, root: project.root },
+        ...(a.agent && { agent_cmd: a.agent }), ...(own && { own_checkout: own }),
+        ...(created.session_id && { session_id: created.session_id }), ...identityFields(provisioning?.requestId, created.session_id, orchestrator) });
+      made = loadConfig(path);
+    } catch (error) {
+      // No config names the session just made: an orchestrator left in it would run with no effort of its own, or read
+      // another's (EFT-343). A provisioned launch keeps it for its own recovery, which finds it by the request.
+      if (!provisioning) {
+        if (created.session_id)
+          try { rex("session", "kill", created.session_id); } catch { /* the config error is the one to report */ }
+        if (thread) await interruptThread(thread.session_id);
+        unwrite();
+      }
+      throw error;
+    }
     if (thread && orchestrator) updateState(made, st => putTranscript(st, orchestrator, thread, "codex"));
   }
   const config = made._path;
@@ -570,11 +585,11 @@ export async function openProjectLead(cfg: Bag, host: unknown, checkout?: string
     }
     const label = project.name.replace(/[^A-Za-z0-9_.-]+/g, "-").replace(/^[^A-Za-z0-9]+/, "").slice(0, 40) || "Project";
     const base = label + " lead-" + createHash("sha256").update(project.key).digest("hex").slice(0, 8);
-    const occupied = new Set([...configs.flatMap(c => [basename(c._path, ".json"), c.session]), ...live.map(s => s.label)]);
+    const occupied = new Set([...configs.flatMap(c => [basename(c._path, ".json"), c.session]), ...live.map(s => s.label)].map(n => effortKey(String(n ?? ""))));
     let name = base;
     for (let n = 2; ; n++) {
       const slug = name.replaceAll(" ", "-");
-      if (!occupied.has(name) && !occupied.has(slug) && !existsSync(join(stateDir, slug))) break;
+      if (!occupied.has(effortKey(name)) && !existsSync(join(stateDir, slug))) break;
       name = base + "-" + n;
     }
     checkLeadHarness(conf, agent, project.root);
@@ -948,14 +963,19 @@ async function startBlock(
     bid = block;
     context.queueLaunch?.created(bid);
     context.onBlockChange?.("created", bid, { session: sid, checkout: path });
-    if (!(await settle(sid, bid, h.dialogs || {})))
+    const settled = await settle(sid, bid, h.dialogs || {});
+    if (!settled.started) {
+      const said = screenTail(settled.screen);
       throw Error(
         name +
-          " exited right after starting; run it by hand to see why:\n  cd " +
+          " exited right after starting" +
+          (said ? "; its screen said:\n" + said + "\nRun it by hand to see more:" : "; run it by hand to see why:") +
+          "\n  cd " +
           shellJoin([path]) +
           " && " +
           shellJoin(cmd),
       );
+    }
     const fold = folder(cfg, { name, cwd: path, app: "agent", proc: "", wlabel: null });
     api(sid, "session.set_block_label", { block_id: bid, label: fold + "/" + name });
     api(sid, "session.detach_block", { block_id: bid });
@@ -1034,9 +1054,16 @@ async function startBlock(
       texts: c.texts, installOnly: true,
       onFailure: error => context.report?.("diagnostic", "warning: " + key + ": the checkout guard could not be written, so Git does not enforce the checkout policy there: " + error.message),
     });
+    if (settled.waiting) {
+      // Its harness stopped at a startup question Effort would not answer blind: it is the person's (EFT-312). As an
+      // ask it reaches Needs you, and nudges leave the block alone (they would type into the question) until it works.
+      const text = fill(c.texts.startup_question, { name, why: settled.waiting });
+      record(cfg, "ask", { by: bid, block: bid, name, text });
+      context.report?.("diagnostic", "warning: " + text);
+    }
     const firstTurn = turn;
     turn = null;
-    let readiness: "settled" | "waiting" = "settled";
+    let readiness: "settled" | "waiting" = settled.waiting ? "waiting" : "settled";
     if (firstTurn) {
       try {
         await firstTurn.start();

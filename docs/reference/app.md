@@ -39,7 +39,8 @@ the setup since, the engine refuses it, and the form keeps the edits and offers 
 Save replaces the newer setup knowingly). After every settings or project setup save the owner pushes an
 `effort.config_changed` event; desktop and the gateway pass it to every window as a `{config: true}` change, so a Project
 setup or Settings page with no edits shows the new values, and a Settings field being edited says the saved value
-changed (Enter saves the edit over it, Escape takes the saved value). `apps/desktop/scripts/config-sync.test.mjs` drives
+changed. While it says so, leaving the field writes nothing and keeps the edit: only Enter saves the edit over the
+newer value, and Escape takes the saved value. `apps/desktop/scripts/config-sync.test.mjs` drives
 two windows against the engine code. Leaving the
 page with unsaved setup edits asks first (Keep editing / Discard edits). In the browser client, closing or reloading the
 tab gets the browser's own prompt; the desktop app doesn't hold its window open, because Electron shows no prompt for a
@@ -393,12 +394,22 @@ rex-effort is listed at once. The sidebar's Bursts section folds what its Show p
 (Active) or Other (Needs you).
 
 The right panel docks beside the chat when the row they share (the window less the sidebar, at whatever width the sidebar
-is) holds the panel at its narrowest (320 px) and leaves the chat 440 px; otherwise it is a sheet over the chat
-(`packages/ui/src/rightPanelLayout.ts`). Docked, its open or closed state is remembered across reloads, as the
-sidebar's is. The sheet always starts closed, also when a wide window narrows into sheet mode, and opens from the
+is) holds the panel at its narrowest (20rem, 320 px at the default text size) and leaves the chat 27.5rem (440 px);
+otherwise it is a sheet over the chat (`packages/ui/src/rightPanelLayout.ts`). The widths are in rem, as the sidebar's
+and the sheet's are, so larger text (the browser's text zoom or Appearance's interface font size) moves the layout to
+the sheet as a narrower window would, rather than clipping the panel's tabs; the chat header keeps the block's name
+and lets the effort's name give way first. Docked, its open or closed state is remembered across reloads, as the
+sidebar's is, and follows the app's other tabs. The sheet always starts closed, also when a wide window narrows into sheet mode, and opens from the
 header toggle, a linked file or a Changes action. Its tabs are Base UI tabs (`components/ui/tabs.tsx`): each tab is
 its own focusable button with a focus ring, Left and Right (and Home, End) move between them, and Enter or Space opens
 one (`apps/desktop/scripts/right-panel.test.mjs` checks these at 1024 to 1440 px and at 375 px).
+
+Pages that scroll in their own region (dashboards, Settings, Projects, New effort) return to where they were on Back and
+Forward: the offset is kept per history entry (`hooks/useRestoredScroll.ts`). When a route change removes the focused
+element (opening a project from the Projects list), focus moves to the new page's main region rather than the top of
+the app (`lib/routeFocus.ts`). Every page names itself in the window title ("Projects", "New effort", "Agents ·
+Settings", "Team Lead · <project>"). `apps/desktop/scripts/navigation-followups.test.mjs` checks these, 200 % text and
+long names on the not-found page.
 
 The right panel opens on its Session tab: the open block's current harness session, read only from that harness's own
 records (the bridge's `session`, from the transcript the block's record names, read incrementally beside the chat).

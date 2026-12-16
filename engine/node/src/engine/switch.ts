@@ -4,6 +4,7 @@ import { join, dirname, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   acquireLock,
+  codexHooksPrompt,
   api,
   findBlock,
   loadState,
@@ -26,6 +27,7 @@ import { serverStart, interruptThread, threadHold } from "./codex.ts";
 import { replace, running, supervisorCommand } from "./supervisor.ts";
 import { withCommandDeadline } from "./commandDeadline.ts";
 import { recordSentFor } from "../adapters/sentLedger.ts";
+import { dialogStep, unmatchedPicker } from "./startupDialogs.ts";
 import type { SwitchResult } from "../shared/advancedWorkflow.ts";
 
 const harnessOf = (b: Bag) => (b.app || "").toLowerCase().replace(/^claude.*/, "claude") || null;
@@ -43,22 +45,63 @@ function call(sid: string, bid: string, method: string, args: Bag = {}) {
     return {};
   }
 }
-export async function settle(sid: string, bid: string, dialogs: Bag, signal?: AbortSignal) {
-  const answered = new Set<string>();
-  let quiet = 0;
-  for (let i = 0; i < 8; i++) {
+/** What `settle` saw: whether the harness is still running, its last screen, and a startup dialog left for the person. */
+export interface Settled {
+  started: boolean;
+  screen: string;
+  /** Why a known startup dialog was left unanswered (`startupDialogs.dialogStep`), or null. */
+  waiting: string | null;
+}
+/**
+ * Waits for a new harness to start, answering its known startup dialogs (`dialogs`, `{screen text: key}`) one at a time,
+ * each after it is seen on screen: a picker's cursor is moved onto the named row and seen there before its key goes
+ * (EFT-312). Done after three quiet seconds, or ten in all.
+ */
+export async function settle(sid: string, bid: string, dialogs: Bag, signal?: AbortSignal): Promise<Settled> {
+  const answered = new Set<string>(),
+    moves = new Map<string, number>();
+  let quiet = 0,
+    screen = "",
+    waiting: string | null = null;
+  for (let i = 0; i < 10; i++) {
     await sleep(1000, undefined, { signal });
-    if (!Object.keys(call(sid, bid, "process")).length || !(await running(bid))) return false;
-    const screen = call(sid, bid, "format", { scrollback: false }).content || "";
-    const hits = Object.keys(dialogs).filter((s) => screen.includes(s) && !answered.has(s));
-    for (const s of hits) {
-      rex("send-key", "-s", sid, "-b", bid, dialogs[s]);
-      answered.add(s);
+    const alive = !!Object.keys(call(sid, bid, "process")).length && (await running(bid));
+    // The last screen is what a harness that quit at once printed: keep it for the error.
+    screen = call(sid, bid, "format", { scrollback: false }).content || screen;
+    if (!alive) return { started: false, screen, waiting };
+    waiting = null;
+    // One dialog a look: a key changes the screen, so the next one is judged on the screen it leaves.
+    const text = Object.keys(dialogs).find((s) => !answered.has(s) && screen.includes(s));
+    if (text === undefined) {
+      // A picker no dialog names is a question too: left for the person, never taken for a quiet start. Codex's hooks
+      // review has its own ask, with its choices (codexHooksPrompt).
+      if (!codexHooksPrompt(screen)) waiting = unmatchedPicker(screen);
+      if (++quiet === 3) break;
+      continue;
     }
-    quiet = hits.length ? 0 : quiet + 1;
-    if (quiet === 3) break;
+    quiet = 0;
+    const step = dialogStep(screen, text, String(dialogs[text]));
+    const moved = moves.get(text) ?? 0;
+    if ("leave" in step) waiting = step.leave;
+    // A cursor that does not reach the row after two tries is not where this picker's rows say it is.
+    else if (!step.answered && moved >= 2) waiting = `the cursor did not reach "${text}"`;
+    else {
+      rex("send-key", "-s", sid, "-b", bid, ...step.press);
+      if (step.answered) answered.add(text);
+      else moves.set(text, moved + 1);
+    }
   }
-  return true;
+  return { started: true, screen, waiting };
+}
+/** The last lines a block's screen showed, to put in an error. */
+export function screenTail(screen: string, lines = 8): string {
+  return screen
+    .split(/\r?\n/)
+    .map((l) => l.trimEnd())
+    .filter((l) => l.trim())
+    .slice(-lines)
+    .map((l) => "  | " + l)
+    .join("\n");
 }
 export function move(st: Bag, old: string, next: string) {
   st.predecessors[next] = old;
@@ -222,7 +265,7 @@ export async function switchHarness(
     let candidate = bid,
       placement: "untouched" | "uncertain" | "swapped" = "untouched";
     const verify = async () => {
-      if (!(await settle(sid, candidate, c.agents[agent].dialogs || {}, signal))) return false;
+      if (!(await settle(sid, candidate, c.agents[agent].dialogs || {}, signal)).started) return false;
       for (let i = 0; i < 20; i++) {
         signal?.throwIfAborted();
         const records: Bag[] = call(sid, candidate, "program_status").records || [];
