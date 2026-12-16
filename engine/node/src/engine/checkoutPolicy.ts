@@ -294,16 +294,20 @@ export function newCheckoutTaken(
 ): string | null {
   const records = Object.values(o.spawned || {}) as Bag[];
   const sameDir = (d: unknown) => typeof d === "string" && (d === o.checkout || real(d) === real(o.checkout));
-  let what = "", owner: Bag | undefined;
+  let which: "worktree" | "branch", owner: Bag | undefined;
   if (!o.pinned && existsSync(o.checkout)) {
-    what = "the worktree " + o.checkout;
+    which = "worktree";
     owner = records.find((r) => sameDir(r.dir));
   } else if (o.branch && git(o.main, "show-ref", "-q", "--verify", "refs/heads/" + o.branch).status === 0) {
-    what = "the branch " + o.branch + " in " + o.main;
+    which = "branch";
     owner = records.find((r) => r.branch === o.branch && (!r.dir || !isDir(r.dir) || repoOf(r.dir)[0] === o.main));
   } else return null;
-  const t = c.texts;
-  return fill(t.checkout_taken, { name: o.name, what, owner: owner?.name ? fill(t.checkout_taken_by, { burst: owner.name }) : "" });
+  const t = c.texts, where = { checkout: o.checkout, branch: o.branch ?? "", main: o.main };
+  return fill(t.checkout_taken, {
+    name: o.name,
+    what: fill(t.checkout_taken_what[which], where),
+    owner: owner?.name ? fill(t.checkout_taken_by, { burst: owner.name }) : "",
+  });
 }
 
 /** The layout in plain words, from texts.checkout_layout. */
