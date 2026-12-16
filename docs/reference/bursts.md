@@ -36,7 +36,8 @@ made, if the agent exits within a few seconds; it prints the last lines the agen
 run by hand. Both Claude harnesses choose "Yes, I trust this folder" in Claude's folder-trust picker, and Codex
 "Trust and continue" in its own, so a `--dir` burst into a new folder starts working: you chose that folder when you
 started it. A dialog's key goes only once the cursor is seen on the row it names, whichever row the harness
-highlights first; a picker Effort can't read that way is left for you as an ask, and nudges leave the block alone.
+highlights first; a picker Effort can't read that way, or one no dialog names (a harness that reworded its choice),
+is left for you as an ask, and nudges leave the block alone.
 Once started, a burst whose harness stops on an error is an ask too (`texts.harness_failed`): Rex's `error` state, or
 the error its last turn ended on in the harness's own record (a Codex rollout's `error` event or failed turn, a Claude
 Code API error message), until a later turn starts. It is not nudged, since typing the finish line again into a harness

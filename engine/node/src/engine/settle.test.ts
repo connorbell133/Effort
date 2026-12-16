@@ -83,3 +83,11 @@ test("settle keeps the last screen of a harness that quit, for the launch error"
   assert.equal(settled.started, false);
   assert.match(settled.screen, /❯ Quit/);
 });
+
+test("settle leaves a picker no dialog names for the person, instead of calling the start quiet", async () => {
+  // A harness that reworded its trust choice: none of the configured texts is on screen.
+  const { settled, keys } = await settleOn(["Yes, proceed", "No, exit"], 1, "No, exit", { "Yes, I trust this folder": "enter" });
+  assert.deepEqual(keys, []);
+  assert.equal(settled.started, true);
+  assert.match(settled.waiting, /no answer for \(Yes, proceed · No, exit\)/);
+});

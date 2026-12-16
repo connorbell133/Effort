@@ -77,3 +77,12 @@ export function dialogStep(screen: string, text: string, key: string): DialogSte
   if (NUMBER.test(line.trim())) return { leave: `"${text}" is a numbered choice, and the screen does not show which choice is highlighted` };
   return { press: [key], answered: true };
 }
+
+/**
+ * A picker on screen that no dialog matched, as a reason for the person: a startup question Effort has no answer for
+ * (a harness that reworded its trust choice, or asks something new). Null when there is none.
+ */
+export function unmatchedPicker(screen: string): string | null {
+  const p = pickers(screen).at(-1);
+  return p ? `its harness asks a question with choices Effort has no answer for (${p.rows.join(" · ")})` : null;
+}

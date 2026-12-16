@@ -3,6 +3,7 @@ import { join, dirname, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   acquireLock,
+  codexHooksPrompt,
   api,
   findBlock,
   loadState,
@@ -25,7 +26,7 @@ import { serverStart, interruptThread, threadHold } from "./codex.ts";
 import { replace, running, supervisorCommand } from "./supervisor.ts";
 import { withCommandDeadline } from "./commandDeadline.ts";
 import { recordSentFor } from "../adapters/sentLedger.ts";
-import { dialogStep } from "./startupDialogs.ts";
+import { dialogStep, unmatchedPicker } from "./startupDialogs.ts";
 import type { SwitchResult } from "../shared/advancedWorkflow.ts";
 
 const harnessOf = (b: Bag) => (b.app || "").toLowerCase().replace(/^claude.*/, "claude") || null;
@@ -67,6 +68,9 @@ export async function settle(sid: string, bid: string, dialogs: Bag, signal?: Ab
     // One dialog a look: a key changes the screen, so the next one is judged on the screen it leaves.
     const text = Object.keys(dialogs).find((s) => !answered.has(s) && screen.includes(s));
     if (text === undefined) {
+      // A picker no dialog names is a question too: left for the person, never taken for a quiet start. Codex's hooks
+      // review has its own ask, with its choices (codexHooksPrompt).
+      if (!codexHooksPrompt(screen)) waiting = unmatchedPicker(screen);
       if (++quiet === 3) break;
       continue;
     }
