@@ -205,7 +205,9 @@ A refused burst fails with `texts.checkout_refused` (the mode and the reason fro
 `writer`, `manual`, `ask`, `cap`, each saying what is allowed). `writer` is a second writer of a checkout's area: a
 checkout's writers split it by file area (`--owns`), and the orchestrator and an unshared burst write the whole
 checkout (`checkout_writer`, `checkout_overlap` and `checkout_own` fill it in). `burst --check` and `burst` judge it by
-the same rule, so the check refuses whatever the launch would. Before the policy is asked, a burst that would make a new worktree, or a new branch in a
+the same rule, so the check refuses whatever the launch would. A request from the app (the desktop, or a browser
+through `serve --http`) gets `texts.checkout_refused_app` with `texts.checkout_reasons_app` instead, which name the
+Burst dialog's choices and Settings rather than flags (Engine, Who a refusal is worded for). Before the policy is asked, a burst that would make a new worktree, or a new branch in a
 pinned checkout, is refused when that worktree or branch already exists (`texts.checkout_taken`, naming the burst that
 made it when the effort's state has it). A branch and worktree are named from the burst's slug (lower-case ASCII
 letters and digits, every other run one `-`), so names that differ only in case, spaces or punctuation (`a.`, `-a`,

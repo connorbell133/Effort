@@ -31,6 +31,10 @@ The local Unix socket and the `rex-effort serve --connect` relay exchange UTF-8 
    list before sending a versioned request. A missing name yields
    `unsupported_operation`. Honor `needsRex` separately from discovery.
    Send a trace parent only when the peer advertises `traceContext: "w3c"`.
+   Send `audience: "app"` in the request envelope only when the peer lists
+   `app` in `audiences`. The engine then words refusals and errors for the
+   app's own choices instead of CLI flags and commands. The rules and results
+   are the same for every audience.
    Discover again on reconnect.
 4. For a versioned request check version first, then envelope shape
    (`invalid_request`), operation membership (`unsupported_operation`),

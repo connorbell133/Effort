@@ -1,4 +1,5 @@
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
+import { adoptAudience, audienceData } from "./audience.ts";
 import type { SkillCheck } from "../shared/effort.ts";
 import { checkDependentPlacement, EngineError, type EngineParams } from "../shared/engineProtocol.ts";
 import { burstCheck, type BurstCheckSnapshot } from "./burstCheck.ts";
@@ -9,7 +10,7 @@ import { loadBurstScope } from "./burstCliScope.ts";
 import { loadCallerBurstScope } from "./callerBurst.ts";
 
 type Params = EngineParams<"burst.check" | "burst.cli.check">;
-type Work = { params: Params; deadline: number; hosted: boolean; callerAware: boolean };
+type Work = { params: Params; deadline: number; hosted: boolean; callerAware: boolean; audience?: "app" };
 type Reply = { result: SkillCheck } | { error: string; code?: "invalid_request" } | { session: string };
 
 // Each check can make blocking Git and Rex reads. Bound the workers so one client cannot occupy the daemon; checks past
@@ -19,11 +20,13 @@ export async function checkBurstInWorker(params: Params, timeoutMs = 25_000,
   capture?: (session: string) => Promise<BurstCheckSnapshot | undefined>, callerAware = false,
 ): Promise<SkillCheck> {
   const arrived = Date.now();
+  // Read before waiting for a slot: the request's audience goes with its own check.
+  const who = audienceData();
   const slot = await checks.acquire({ waitUntil: arrived + timeoutMs * WAIT_SHARE });
   // Time spent waiting counts against the check's deadline.
   const left = arrived + timeoutMs - Date.now();
   return new Promise((resolve, reject) => {
-    const work: Work = { params, deadline: Date.now() + left, hosted: !!capture, callerAware };
+    const work: Work = { params, deadline: Date.now() + left, hosted: !!capture, callerAware, ...who };
     let worker: Worker;
     try { worker = new Worker(new URL(import.meta.url), { workerData: work, execArgv: [] }); }
     catch (error) { slot.release(); throw error; }
@@ -56,6 +59,7 @@ export async function checkBurstInWorker(params: Params, timeoutMs = 25_000,
 
 if (!isMainThread) {
   const { params, deadline, hosted, callerAware }: Work = workerData;
+  adoptAudience(workerData);
   try {
     const cli = "options" in params ? params : undefined;
     const { effort } = params;

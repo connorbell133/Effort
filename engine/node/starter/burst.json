@@ -218,6 +218,14 @@
       "ask": "it needs the human's approval. Proposed layout: {layout}. Show this to the human in plain words; once they approve, run the same burst again with --approved.",
       "cap": "{n} checkouts made by bursts are in use, the most this policy allows ({max}). Wait for one to finish, join an existing checkout as a helper (--dir CHECKOUT --shared), or ask the human to raise checkout_policy.max_checkouts."
     },
+    "checkout_refused_app": "{reason}",
+    "checkout_reasons_app": {
+      "protected": "{checkout} is protected: no burst may write there. Choose Automatic or New worktree from a repo to give this burst a worktree of its own.",
+      "writer": "{checkout} is already the checkout of {others}, and {writers}{overlap}. Choose Automatic or New worktree from a repo to give this burst a worktree of its own, or a shared profile to join it as a helper.",
+      "manual": "The Checkout policy is manual, so this burst must name its checkout. Choose New worktree from a repo, or a checkout to join.",
+      "ask": "The Checkout policy asks for approval of this layout: {layout}.",
+      "cap": "{n} checkouts made by bursts are in use, the most the Checkout policy allows ({max}). Wait for one to finish, choose a shared profile to join a checkout as a helper, or raise Max parallel checkouts in Settings."
+    },
     "checkout_writer": "{name} writes {area}",
     "checkout_overlap": ", which overlaps {area}",
     "checkout_own": {

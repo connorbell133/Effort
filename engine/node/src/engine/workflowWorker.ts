@@ -1,4 +1,5 @@
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
+import { adoptAudience, audienceData } from "./audience.ts";
 import { EngineError, engineRejection, type EngineOperation, type EngineParams, type EngineResult } from "../shared/engineProtocol.ts";
 import { Admission, busy, WAIT_SHARE, type Slot } from "./admission.ts";
 import { withCommandDeadline } from "./commandDeadline.ts";
@@ -31,7 +32,7 @@ const workflowModules = new Map<string, () => Promise<unknown>>([
 const kind = "effort-workflow";
 const capacity = { workflow: 4, fork: 4, delivery: 2, wait: 8, hook: 8, configuration: 4, provisioning: 2 };
 type Pool = keyof typeof capacity;
-type Job = { kind: typeof kind; entry: string; op: EngineOperation; params: object; deadline: number };
+type Job = { kind: typeof kind; entry: string; op: EngineOperation; params: object; deadline: number; audience?: "app" };
 type Reply = { result: unknown } | { error: string; code?: unknown };
 type Running = { stopped: Promise<void>; stop: () => void; end: () => Promise<number> };
 const running = new Set<Running>();
@@ -66,6 +67,8 @@ export function runWorkflowInWorker<K extends EngineOperation, Result = EngineRe
   // running after its caller has given up on it.
   const arrived = Date.now();
   const deadline = arrived + timeoutMs;
+  // Read now: a queued command starts from another command's completion, outside this request.
+  const who = audienceData();
   const waitUntil = arrived + timeoutMs * WAIT_SHARE;
   if (!workflowModules.has(entry.href)) return Promise.reject(new EngineError("operation_failed", "Unknown workflow worker entry."));
   if (signal?.aborted) return Promise.reject(new EngineError("operation_failed", "The command was cancelled before it started."));
@@ -73,9 +76,9 @@ export function runWorkflowInWorker<K extends EngineOperation, Result = EngineRe
     if (stopping) return Promise.reject(stopped());
     // A free slot starts the worker in this turn, so a host stopping right after it is called still waits for it.
     const slot = pools[pool].tryAcquire();
-    if (slot) return startWorker<Result>(slot, entry, op, params, deadline, options);
+    if (slot) return startWorker<Result>(slot, entry, op, params, deadline, who, options);
     if (options?.onBusy) return Promise.resolve(options.onBusy());
-    return pools[pool].acquire({ waitUntil, signal }).then(slot => startWorker<Result>(slot, entry, op, params, deadline, options));
+    return pools[pool].acquire({ waitUntil, signal }).then(slot => startWorker<Result>(slot, entry, op, params, deadline, who, options));
   };
   if (!lane) return start();
   const run = (lanes.get(lane) ?? Promise.resolve()).then(() => {
@@ -88,7 +91,7 @@ export function runWorkflowInWorker<K extends EngineOperation, Result = EngineRe
   return run;
 }
 
-function startWorker<Result>(slot: Slot, entry: URL, op: EngineOperation, params: object, deadline: number, options?: {
+function startWorker<Result>(slot: Slot, entry: URL, op: EngineOperation, params: object, deadline: number, who: { audience?: "app" }, options?: {
   signal?: AbortSignal; workerEntry?: URL; env?: NodeJS.ProcessEnv;
 }): Promise<Result> {
   const { signal, workerEntry = new URL(import.meta.url) } = options ?? {};
@@ -99,7 +102,7 @@ function startWorker<Result>(slot: Slot, entry: URL, op: EngineOperation, params
       ? new EngineError("operation_failed", "The command was cancelled before it started.")
       : busy("The engine is busy running commands: this command waited past its deadline. It did not start. Try again."));
   }
-  const job: Job = { kind, entry: entry.href, op, params, deadline };
+  const job: Job = { kind, entry: entry.href, op, params, deadline, ...who };
   let worker: Worker;
   try { worker = new Worker(workerEntry, { workerData: job, execArgv: [], env: options?.env ?? workflowEnvironment() }); }
   catch (error) { slot.release(); return Promise.reject(error); }
@@ -169,6 +172,7 @@ export async function stopWorkflowWorkers(drainMs = 10_000): Promise<boolean> {
 
 if (!isMainThread && workerData?.kind === kind) {
   const job = workerData as Job;
+  adoptAudience(job);
   const abort = new AbortController();
   const stop = () => abort.abort();
   parentPort!.once("message", stop);

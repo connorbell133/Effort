@@ -1,4 +1,5 @@
 import { burstResultLine } from "../shared/burstResult.ts";
+import { worded } from "./audience.ts";
 import { resolveBoardCli } from "./boardCli.ts";
 import { collapseInRex } from "./collapseInRex.ts";
 import { advancedWorkflowTimeout, type SwitchOperation } from "../shared/advancedWorkflow.ts";
@@ -1104,7 +1105,11 @@ async function ticketText(cfg: Bag, id: string) {
       /* same missing-source message as a direct lookup */
     }
   }
-  if (!result) throw Error("no ticket source has " + id + ": give --brief FILE, or set tickets_dir or LINEAR_API_KEY");
+  if (!result)
+    throw Error(worded({
+      cli: "no ticket source has " + id + ": give --brief FILE, or set tickets_dir or LINEAR_API_KEY",
+      app: "No ticket source has " + id + ". Write the task out instead, or add a Linear key in Settings, Setup.",
+    }));
   return result.text;
 }
 export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffort = false, queueLaunch?: QueueLaunch) {

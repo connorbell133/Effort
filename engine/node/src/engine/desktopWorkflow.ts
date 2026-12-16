@@ -1,4 +1,5 @@
 import { BURST_WORKER_TIMEOUT_MS, checkDependentPlacement, EngineError, ENGINE_PROTOCOL_VERSION, validateEngineRequest, type EngineRequest } from "../shared/engineProtocol.ts";
+import { adoptAudience } from "./audience.ts";
 import { advancedWorkflowTimeout } from "../shared/advancedWorkflow.ts";
 import { PROVISIONING_TIMEOUT_MS } from "../shared/provisioning.ts";
 import { withCommandDeadline } from "./commandDeadline.ts";
@@ -67,6 +68,8 @@ async function dispatch(request: EngineRequest) {
 }
 
 export async function desktopWorkflow(args: string[], probe: () => Promise<LiveOwner | null> = probeLiveOwner) {
+  // Only the desktop app runs this private command: it is the app's request, answered in the app's words.
+  adoptAudience({ audience: "app" });
   let request: EngineRequest;
   try {
     if (args.length !== 2) throw Error("The private desktop workflow requires an operation and its parameters.");

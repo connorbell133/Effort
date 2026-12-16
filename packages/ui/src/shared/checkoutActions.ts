@@ -31,7 +31,7 @@ export const CHECKOUT_ACTIONS: CheckoutAction[] = [
   {
     id: "fork",
     label: "Fork…",
-    description: "Make a new checkout and branch from this one's last commit. Start a burst there with burst --dir.",
+    description: "Make a new checkout and branch from this one's last commit, for a new burst to work in.",
     needsName: true,
     applies: (c) => !c.missing && c.kind !== "folder",
     request: (c, name) => (name && NAME.test(name) ? { command: "fork", name, from: c.path } : null),
