@@ -1,0 +1,14 @@
+[package]
+name = "effort-rune"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "0c088668f4ddad92ceab898561adced221d9dfbe", default-features = false, features = ["accessibility", "cpu-boot", "embedded-sans", "metal-backend", "tooling"] }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
