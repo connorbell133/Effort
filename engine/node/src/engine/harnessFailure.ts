@@ -57,7 +57,12 @@ export function lastTurnError(kind: string, lines: string[]): Failure | null {
 /** lastTurnError of the record at `path`, or null when there is none to read. Sync: Board refreshes patch blocks in place. */
 export function recordedFailure(kind: string | undefined, path: string | null | undefined): Failure | null {
   if (!path || (kind !== "codex" && kind !== "claude")) return null;
-  const info = statSync(path, { throwIfNoEntry: false });
+  let info: ReturnType<typeof statSync>;
+  try {
+    info = statSync(path, { throwIfNoEntry: false });
+  } catch {
+    return null; // a folder on its path can't be searched: this record is unreadable, other blocks go on
+  }
   if (!info) return null;
   const hit = cache.get(path);
   if (hit && hit.size === info.size && hit.mtimeMs === info.mtimeMs) return hit.error;

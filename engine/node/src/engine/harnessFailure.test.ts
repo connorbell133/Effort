@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -103,6 +103,20 @@ test("answering one harness failure does not hide a later failure with the same 
     // A reply chosen on the first failure is stale for the second: same words, another occurrence.
     assert.notEqual(boardQuestionKey(again), boardQuestionKey(first));
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an unreadable record is no failure and does not stop the refresh", { skip: process.getuid?.() === 0 }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "rex-effort-failure-"));
+  const locked = join(dir, "locked");
+  try {
+    mkdirSync(locked);
+    writeFileSync(join(locked, "rollout.jsonl"), codexEvent({ type: "error", message: rejected }) + "\n");
+    chmodSync(locked, 0o000);
+    assert.equal(recordedFailure("codex", join(locked, "rollout.jsonl")), null);
+  } finally {
+    chmodSync(locked, 0o700);
     rmSync(dir, { recursive: true, force: true });
   }
 });
