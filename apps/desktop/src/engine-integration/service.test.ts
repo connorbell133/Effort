@@ -933,7 +933,9 @@ sleep 1
     return names.every(name => calls.includes(name + " is being forked from your checkout"));
   }, daemon.errors);
   assert.deepEqual(git("branch", "--list", "waiting-*"), "");
-  await assert.rejects(forkViaCliRoute("Overflow"), /engine is busy running commands/i);
+  // A fifth fork waits for a slot instead of being refused. It starts once the checkpoint frees the pool.
+  const overflow = forkViaCliRoute("Overflow");
+  assert.equal(await Promise.race([overflow.then(() => "answered", () => "answered"), delay(300, "waiting")]), "waiting");
 
   const checkpoint = await client.requestEngine("checkout.run", {
     effort, caller: { cwd: path, block: "block:c" }, request: { command: "checkpoint", what: "safe point" },
@@ -947,6 +949,10 @@ sleep 1
     assert.equal(result.value.commit, checkpoint.commit);
     assert.ok(result.value.path && existsSync(result.value.path));
   }
+  // The checkout was clean by the time it started, so it forks from the checkpoint without asking again.
+  const late = await overflow;
+  assert.equal(late.commit, checkpoint.commit);
+  assert.ok(late.path && existsSync(late.path));
 });
 
 test("the terminal Board runs in a PTY, applies the theme, handles keyboard and right-click copy, and restores the terminal", async (t) => {
