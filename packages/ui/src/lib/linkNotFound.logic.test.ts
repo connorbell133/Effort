@@ -59,3 +59,21 @@ test("a link opens only when its host segment and its ids name the same host (EF
   assert.equal(linkHost("LOCAL", ["Effort App"], hosts), "host");
   assert.equal(linkHost("Other Host", ["x@studio"], hosts), "host");
 });
+
+test("EFT-322: a missing effort is named as an effort, with its host, never as a session", async () => {
+  const { sessionNotFoundCopy } = await import("./linkNotFound.logic.ts");
+  const copy = sessionNotFoundCopy("studio", "path");
+  assert.equal(copy.title, "No effort named “path”");
+  assert.match(copy.description, /on “studio”/);
+  assert.doesNotMatch(copy.title, /session/i);
+  assert.match(sessionNotFoundCopy("local", "path").description, /on this Mac/);
+  // /settings/nope is still a Settings section (EFT-263).
+  assert.equal(sessionNotFoundCopy("settings", "nope").title, "No such settings section");
+});
+
+test("EFT-322: a project link that parses but names no known project says the project is unknown", async () => {
+  const { projectNotFoundCopy } = await import("./linkNotFound.logic.ts");
+  const copy = projectNotFoundCopy({ host: "local", root: "/nope" });
+  assert.equal(copy.title, "Project not found");
+  assert.match(copy.description, /No project at \/nope is known on this Mac/);
+});

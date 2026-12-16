@@ -140,6 +140,8 @@ export async function main(args: string[], version: string) {
   };
   const client = createClient({
     connect: socketTransport(socket),
+    // Browser users act through the app's controls, so refusals are worded for them, not for the CLI.
+    audience: "app",
     onPatch: patch => emit({ patch } as unknown as RoutedEvent),
     onState: () => emit({ host: "local", setup: true, portfolio: true }),
     onEvent: event => {

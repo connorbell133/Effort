@@ -3,7 +3,8 @@ import { realpathSync, statSync } from "node:fs";
 import { burstNameProblem, type BurstLayout, type SkillCheck } from "../shared/effort.ts";
 import { burstChecks, expand, kind, loadBurst, modelChoice, nextName, resolveProfile } from "./burst.ts";
 import { burstFlagClash, planCheckout } from "./checkoutPolicy.ts";
-import { findBlock, loadState, projectBlocks, rawBlocks, effortSessionId, sessions, successor, type Bag } from "./core.ts";
+import { worded } from "./audience.ts";
+import { effortSessionId, findBlock, loadState, projectBlocks, rawBlocks, sessions, successor, type Bag } from "./core.ts";
 import { jjOnly, topLevel } from "./gitinfo.ts";
 import { noRemote, PR_CHECKS, roles } from "./model.ts";
 import { withProjectResolution } from "./projectConfig.ts";
@@ -91,7 +92,11 @@ export function burstLocation(p: Bag, a: Bag, blocks: () => Bag[], cwd = process
   } else {
     source = path ? resolve(cwd, path) : a.check ? null : cwd;
   }
-  if (source && !useDir && jjOnly(source)) throw Error("Use --dir for an existing non-colocated jj workspace.");
+  if (source && !useDir && jjOnly(source))
+    throw Error(worded({
+      cli: "Use --dir for an existing non-colocated jj workspace.",
+      app: source + " is a jj workspace with no Git checkout of its own. Choose Use another directory to work in it.",
+    }));
   return { source, useDir };
 }
 

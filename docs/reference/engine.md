@@ -15,6 +15,7 @@ The service (`serve`), its link to Rex, the action log, signals, and what the ho
   - Run windows
   - SDK request recovery
   - SDK inbound validation
+  - Who a refusal is worded for
 - Local work timing
 - Link requests
 - Closed blocks and archive
@@ -334,6 +335,17 @@ An optional `createClient({ onDiagnostic })` callback reports malformed incoming
 Rex events, Board patches and progress. The SDK drops those frames before they reach application
 state or subscribers. Diagnostics provide the frame category and a safe message.
 [SDK API](../../packages/client-ts/README.md)
+
+### Who a refusal is worded for
+
+The engine's rules are the same for every client, but a refusal tells its reader what to do next, and the app's user
+has no flags. The app's clients (the desktop relay and the gateway behind `serve --http`) create their SDK client with
+`audience: "app"`. The client sends `audience: "app"` in a versioned request only when the engine's ping lists `app` in
+`protocol.audiences`, so an older engine never sees the field. The engine holds the audience for that request's work,
+passes it into the worker that runs it, stores it with a burst queued with `--after` for when it starts, and the
+desktop's private workflow command always runs as the app. A refusal with app wording comes from `worded()`
+(`engine/node/src/engine/audience.ts`) or from the starter's `*_app` texts. Everything else, including the CLI and
+the legacy unversioned `burst.check` and `burst.create` that the app-compatible CLI also uses, keeps CLI wording.
 
 ### Terminal and service operations
 

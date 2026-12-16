@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { adoptAudience, audienceData } from "./audience.ts";
 import { realpathSync } from "node:fs";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import type { BurstCreateReceipt } from "../shared/effort.ts";
@@ -15,7 +16,7 @@ type Work = (
   | { kind: "burst"; params: BurstSubmission; callerAware: boolean }
   | { kind: "queue"; cfg: Bag; name: string; token: string }
   | { kind: "manualQueue"; cfg: Bag; params: ReviewParams<"queue.start">; owner: QueueOwner; token: string }
-) & { deadline: number };
+) & { deadline: number; audience?: "app" };
 type BurstReport = NonNullable<import("./launch.ts").BurstCreateContext["report"]>;
 type Reply = { result: BurstCreateReceipt | string } | { error: string; code?: string } | { schedule: Bag }
   | { progress: { kind: Parameters<BurstReport>[0]; text: string } };
@@ -82,6 +83,8 @@ export function hostBurstWorkers(onCapacity: () => void, log: (error: unknown) =
   /** Manual dispatch shares the automatic queue's capacity, ownership and restart rules. */
   async function manualQueue(params: ReviewParams<"queue.start">): Promise<string> {
     const arrived = Date.now();
+    // Read before waiting for a slot: the request's audience goes with its own launch.
+    const who = audienceData();
     const check = () => {
       const cfg = loadConfig(params.effort, { allowPath: false });
       if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
@@ -97,7 +100,7 @@ export function hostBurstWorkers(onCapacity: () => void, log: (error: unknown) =
       cfg = check();
     } catch (error) { slot.release(); throw error; }
     const token = randomUUID();
-    const job: Work = { kind: "manualQueue", cfg, params, owner, token, deadline: arrived + BURST_WORKER_TIMEOUT_MS };
+    const job: Work = { kind: "manualQueue", cfg, params, owner, token, deadline: arrived + BURST_WORKER_TIMEOUT_MS, ...who };
     let worker: Worker;
     try {
       worker = new Worker(new URL(import.meta.url), {
@@ -148,6 +151,7 @@ export function hostBurstWorkers(onCapacity: () => void, log: (error: unknown) =
     // time to launch and its caller, which waits a little longer than the deadline, still gets the receipt.
     const arrived = Date.now();
     const deadline = arrived + BURST_WORKER_TIMEOUT_MS;
+    const who = audienceData();
     let launch: RunningWorker | undefined;
     let admitted!: () => void;
     const waited = new Promise<void>(resolve => { admitted = resolve; });
@@ -174,7 +178,7 @@ export function hostBurstWorkers(onCapacity: () => void, log: (error: unknown) =
         slot.release();
         return admissionFailure(stoppingError().message);
       }
-      const work: Work = { kind: "burst", params, callerAware, deadline };
+      const work: Work = { kind: "burst", params, callerAware, deadline, ...who };
       let worker: Worker;
       try { worker = new Worker(new URL(import.meta.url), { workerData: work, execArgv: [] }); }
       catch (error) {
@@ -241,6 +245,7 @@ export function hostBurstWorkers(onCapacity: () => void, log: (error: unknown) =
 
 if (!isMainThread) {
   const work: Work = workerData;
+  adoptAudience(work);
   const port = parentPort!;
   const cancel = new AbortController();
   const stop = (command: Command) => { if (command === "stop") cancel.abort(); };

@@ -1,5 +1,6 @@
 // Queued bursts: `burst --after BLOCK` waits in state until that block is accepted, then starts in its checkout, on its
 // branch. The engine (serve, or a Board when no serve runs) starts them, as it drives nudges.
+import { audience, withAudience } from "./audience.ts";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -293,6 +294,8 @@ export function queueBurst(
     const args: Bag = {};
     for (const k of ["prompt", "task", "profile", "brief", "agent", "model", "level", "until", "skill", "without_skill", "holds", "owns", "approved"])
       if (a[k] != null && a[k] !== "" && a[k] !== false && !(Array.isArray(a[k]) && !a[k].length)) args[k] = a[k];
+    // A burst queued from the app is answered in the app's words when it starts, as it would have been now.
+    if (audience() === "app") args.audience = "app";
     if (briefText !== undefined) {
       // --brief -: stdin is gone by the time the burst starts.
       args.brief = join(dirname(cfg.state), "briefs", name + ".queued.md");
@@ -543,9 +546,11 @@ export async function startQueued(
       }
       const rec = st.spawned[id] ?? st.archived[id] ?? {};
       const currentBranch = branch(checkout);
+      // Who queued it is how its refusals are worded, not a launch option.
+      const { audience: queuedBy, ...queuedArgs } = e.args;
       const a: Bag = {
         ...parse("burst", []),
-        ...e.args,
+        ...queuedArgs,
         request_id: e.request_id,
         name: e.name,
         dir: checkout,
@@ -555,7 +560,7 @@ export async function startQueued(
       };
       if (a.parent && !blocks.some((b) => b.id === a.parent)) delete a.parent;
       const { launchCommand } = await import("./launch.ts");
-      const made = await launchCommand("burst", a, cfg, true, {
+      const made = await withAudience(queuedBy, () => launchCommand("burst", a, cfg, true, {
         signal,
         beforeCreate: (resources) => {
           const current = loadState(cfg);
@@ -594,7 +599,7 @@ export async function startQueued(
             if (entry.after === e.name || afterId(s, entry.after) === id)
               Object.assign(entry, { after: block, after_name: e.name });
         },
-      });
+      }));
       record(cfg, "queue_start", {
         name: e.name, block: (made as Bag | undefined)?.bid ?? null, after: id, dir: checkout,
         request_id: e.request_id, queued_at: e.at, started_at: (made as Bag | undefined)?.saved?.at,

@@ -1,3 +1,4 @@
+import { withAudience } from "./audience.ts";
 import { itemAction, jump, sendKickoff } from "./boardActions.ts";
 import type { BoardDetails } from "../shared/projectionProtocol.ts";
 import { blockInventory, boardCheckoutLanes, boardDetails, boardPrDetails, checkoutTree, portfolioPrograms, recordingHistory, sessionInventory } from "./readProjections.ts";
@@ -1137,7 +1138,7 @@ export async function serveCommand(args: string[]) {
           write({ version: ENGINE_PROTOCOL_VERSION, id: request.id, result } satisfies EngineReply);
           return;
         }
-        const result = await traceOperation("host", request.op, (): Promise<unknown> => {
+        const result = await withAudience(request.audience, () => traceOperation("host", request.op, (): Promise<unknown> => {
           switch (request.op) {
             case "effort.create":
             case "effort.init":
@@ -1322,7 +1323,7 @@ export async function serveCommand(args: string[]) {
                 return runWorkflowInWorker(new URL("./reviewCommands.ts", import.meta.url), request.op, request.params as ReviewRequest["params"]);
               return model.query({ ...request.params, op: request.op });
           }
-        }, request.traceparent);
+        }, request.traceparent));
         write({ version: ENGINE_PROTOCOL_VERSION, id: request.id, result: result ?? null } satisfies EngineReply);
       } catch (error) {
         write({

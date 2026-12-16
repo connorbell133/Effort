@@ -1,4 +1,5 @@
 import { requestLocalOperation } from "./operationClient.ts";
+import { worded } from "./audience.ts";
 import { hasCallerGitEnvironment } from "./workflowEnvironment.ts";
 import type { UpkeepAction } from "../shared/upkeep.ts";
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
@@ -95,7 +96,10 @@ export async function retirePlanned(
 ): Promise<boolean> {
   const key = "block:" + b.id;
   if (b.role === "orchestrator")
-    throw Error(b.name + " is the orchestrator: rex-effort close ends the whole effort");
+    throw Error(worded({
+      cli: b.name + " is the orchestrator: rex-effort close ends the whole effort",
+      app: b.name + " is the orchestrator. Archive effort ends the whole effort.",
+    }));
   const identity = (block: Bag) => cleanupBlockIdentity(block).slice(0, explicit ? 6 : undefined);
   const before = identity(b);
   const blocked = () => queueBlocks(loadState(cfg), b.id);

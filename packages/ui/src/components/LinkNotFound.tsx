@@ -3,7 +3,7 @@
 import { Link, type LinkProps } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useHosts } from "../hooks/useHosts";
-import { linkHost } from "../lib/linkNotFound.logic";
+import { linkHost, sessionNotFoundCopy } from "../lib/linkNotFound.logic";
 import { isElectron } from "../env";
 import { usePageTitle } from "../hooks/usePageTitle";
 import { Button } from "./ui/button";
@@ -64,28 +64,9 @@ export function PageNotFound() {
   );
 }
 
-/** A link to an effort or block whose Rex session is not on this host (EFT-262). */
+/** A link to an effort or block that is not on its host (EFT-262), named as the link names it (EFT-322). */
 export function SessionNotFound({ host, effort }: { host: string; effort: string }) {
-  // /settings/nope falls through to the effort routes (a connection may be named "settings", so no route claims
-  // the path): with no such host, it was a Settings section that does not exist (EFT-263).
-  if (host === "settings")
-    return (
-      <LinkNotFound
-        heading="Settings"
-        title="No such settings section"
-        description={`Settings has no section named “${effort}”.`}
-        back={{ label: "Open Settings", to: "/settings" }}
-      />
-    );
-  const where = host === "local" ? "this Mac" : host;
-  return (
-    <LinkNotFound
-      heading="Session not found"
-      title={`No session named ${effort}`}
-      description={`No effort or Rex session named ${effort} is on ${where}. The link may be old: the session may have been closed or renamed. An archived effort's blocks are in Settings → Archived.`}
-      action={{ label: "Archived blocks", to: "/settings/archived" }}
-    />
-  );
+  return <LinkNotFound {...sessionNotFoundCopy(host, effort)} />;
 }
 
 /** A link to a host this app has no connection to, or a host segment no host can have (EFT-317). */

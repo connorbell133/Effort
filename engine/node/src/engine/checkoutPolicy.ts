@@ -10,6 +10,7 @@ import { fill } from "./burst.ts";
 import { bootstrapNewWorktree, withGitWorktreeAdd, type Bootstrap, type BootstrapResult } from "./checkoutRuntime.ts";
 import { jjOnly, repoOf, topLevel } from "./gitinfo.ts";
 import { blockChain } from "../shared/blockChain.ts";
+import { audience } from "./audience.ts";
 import { clashes, describeArea, handOver, parseOwns, policyFor, type Member } from "./ownership.ts";
 import { validCheckoutCap } from "./projectConfig.ts";
 
@@ -362,13 +363,17 @@ export function layoutText(c: Bag, l: Layout, name: string): string {
   });
 }
 
-/** The refusal in the policy's words: `texts.checkout_reasons` inside `texts.checkout_refused`. */
+/**
+ * The refusal in its reader's words (audience.ts): `texts.checkout_reasons` inside `checkout_refused` for the CLI, and
+ * `checkout_reasons_app` inside `checkout_refused_app` for the app, whose dialog has no flags. One rule, two wordings.
+ */
 export function refusal(
   c: Bag, policy: Policy, why: Refusal, l: Layout, name: string, facts: { inUse: number; clash?: Member[]; owns?: string[] },
 ): string {
-  const t = c.texts;
+  const t = c.texts,
+    app = audience() === "app";
   const clash = facts.clash ?? [];
-  const reason = fill(t.checkout_reasons[why], {
+  const reason = fill((app ? t.checkout_reasons_app : t.checkout_reasons)[why], {
     layout: layoutText(c, l, name),
     checkout: l.checkout,
     others: l.others.join(", "),
@@ -378,7 +383,7 @@ export function refusal(
     n: facts.inUse,
     max: policy.max_checkouts,
   });
-  return fill(t.checkout_refused, { mode: policy.mode, reason });
+  return fill(app ? t.checkout_refused_app : t.checkout_refused, { mode: policy.mode, reason });
 }
 
 /** What the orchestrator is told about the policy when it starts. */

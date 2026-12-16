@@ -1,5 +1,6 @@
 // Forks: a checkout made from another one (its parent) at a known commit, and merged back into the parent's branch
 // locally. Also the checkpoint, catch-up and abandon commands for Git and native Jujutsu workspaces.
+import { worded } from "./audience.ts";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmdirSync, statSync } from "node:fs";
@@ -106,7 +107,11 @@ export function dropFork(f: Bag, into: string, dry = false): string | null {
 /** Why Git kept a worktree. One with submodules only goes with --force, which deletes what lives only inside them. */
 const keptBecause = (err: string, name: string) =>
   "git kept the worktree: " + err.split("\n")[0] +
-  (/submodule/.test(err) ? `; rex-effort abandon ${name} --force removes it and keeps its branch (push commits made inside its submodules first: they go with it)` : "");
+  (/submodule/.test(err) ? worded({
+    cli: `; rex-effort abandon ${name} --force removes it and keeps its branch (push commits made inside its submodules first: they go with it)`,
+    // The app has no force: removing what lives only inside the submodules stays a deliberate terminal step.
+    app: `. It has submodules, so the app leaves it in place. Push commits made inside its submodules, then remove it with rex-effort abandon ${name} --force in a terminal (its branch is kept)`,
+  }) : "");
 /** Commit everything. Changes inside a submodule are not ours to commit: with nothing else, say so. */
 function commitAll(path: string, dirty: string[], ...args: string[]) {
   git(path, "add", "-A");
@@ -402,12 +407,16 @@ async function createFork(cfg: Bag, o: ForkOptions, ctx: Context, name: string, 
         : writer.id === caller.block
           ? "you are its writer"
           : `its writer ${writer.name} is ${writer.state || "idle"}`;
-      throw Error(
-        `${parent} has ${dirty.length} uncommitted file${dirty.length === 1 ? "" : "s"} and ${who}. Choose: ` +
+      const files = `${parent} has ${dirty.length} uncommitted file${dirty.length === 1 ? "" : "s"} (${listPaths(dirty, 5)})`;
+      throw Error(worded({
+        cli: `${parent} has ${dirty.length} uncommitted file${dirty.length === 1 ? "" : "s"} and ${who}. Choose: ` +
           `run rex-effort checkpoint "what this state is" in it first, then fork again; ` +
           `--from-last-commit to fork from ${short(head)} and leave ${listPaths(dirty, 5)} out` +
           (writer && writer.id !== caller.block ? `; or --ask-writer to ask ${writer.name} to checkpoint and wait` : ""),
-      );
+        app: writer && writer.id !== caller.block
+          ? `${files}. Ask ${writer.name} to checkpoint them, then fork again. Nothing was changed.`
+          : `${files} and no block writes there to checkpoint them. Commit them in that checkout, then fork again. Nothing was changed.`,
+      }));
     } else if (plan === "ask") {
       const seconds = Number(ctx.conf.fork_checkpoint_seconds ?? 90),
         asked = new Date().toISOString();
@@ -439,7 +448,10 @@ async function createFork(cfg: Bag, o: ForkOptions, ctx: Context, name: string, 
   await o.claimDestination?.(path);
   if (statSync(path, { throwIfNoEntry: false })) throw Error(path + " exists");
   if (tryGit(main, "rev-parse", "--verify", "--quiet", "refs/heads/" + br).status === 0)
-    throw Error("branch " + br + " exists: give --branch for another");
+    throw Error(worded({
+      cli: "branch " + br + " exists: give --branch for another",
+      app: "A branch named " + br + " already exists. Fork again with another name.",
+    }));
   o.signal?.throwIfAborted();
   await withGitWorktreeAdd(main, () => git(main, "worktree", "add", "-q", "-b", br, path, commit), o.signal);
   // The project's bootstrap, as every new checkout gets: ignored files copied from the parent, then its setup.
@@ -582,7 +594,10 @@ export async function mergeBack(cfg: Bag, name: string, o: MergeBackOptions = {}
 async function merge(cfg: Bag, name: string, o: MergeBackOptions, ctx: Context, caller: ForkCaller): Promise<Bag> {
   const f = forkNamed(ctx, name);
   if (o.expectedPath && f.path !== o.expectedPath) throw Error(`${name} has moved to another checkout. Reload the Board before retrying.`);
-  if (f.abandoned) throw Error(`${name} was abandoned; its branch ${f.branch} keeps the work: rex-effort fork NAME --base ${f.branch}`);
+  if (f.abandoned) throw Error(worded({
+    cli: `${name} was abandoned; its branch ${f.branch} keeps the work: rex-effort fork NAME --base ${f.branch}`,
+    app: `${name} was abandoned, so there is nothing to merge back. Its branch ${f.branch} keeps the work.`,
+  }));
   if (f.removed) throw Error(`${name} already merged back into ${f.merged?.into ?? f.base} and its worktree is gone`);
   const parent: string | null = f.parent;
   if (!parent || !isDir(parent))
@@ -606,7 +621,10 @@ async function merge(cfg: Bag, name: string, o: MergeBackOptions, ctx: Context, 
   if (live) {
     const dirty = uncommitted(f.path);
     if (dirty.length)
-      throw Error(`${name} has uncommitted changes (${listPaths(dirty, 10)}): its writer runs rex-effort checkpoint first`);
+      throw Error(worded({
+        cli: `${name} has uncommitted changes (${listPaths(dirty, 10)}): its writer runs rex-effort checkpoint first`,
+        app: `${name} has uncommitted changes (${listPaths(dirty, 10)}). Ask its writer to checkpoint them, then merge back again. Nothing was changed.`,
+      }));
   }
   refuseMidMerge(parent);
   const tip = git(parent, "rev-parse", "--verify", "refs/heads/" + f.branch),

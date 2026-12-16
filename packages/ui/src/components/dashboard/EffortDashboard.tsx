@@ -169,7 +169,7 @@ function PrChip({ pr }: { pr: PR }) {
       aria-label={`PR #${pr.n} ${pr.title} · ${status.label}`}
       onClick={(e) => e.stopPropagation()}
       className={cn(
-        "inline-flex shrink-0 items-center gap-1 rounded-sm font-mono text-xs tabular-nums text-muted-foreground",
+        "inline-flex min-h-6 shrink-0 items-center gap-1 rounded-sm font-mono text-xs tabular-nums text-muted-foreground",
         status.color ?? "hover:text-foreground",
         "hover:underline focus-visible:underline",
       )}
@@ -379,7 +379,7 @@ function BlocksSection({ home }: { home: EffortHome }) {
                 to="/$host/$effort/$block"
                 params={blockParams(home, b.id)}
                 onClick={(e) => e.stopPropagation()}
-                className="min-w-0 truncate text-sm font-medium text-foreground outline-none focus-visible:underline"
+                className="min-w-0 truncate text-sm leading-6 font-medium text-foreground outline-none focus-visible:underline"
               >
                 {b.name}
               </Link>
@@ -449,7 +449,7 @@ function PrLine({ pr, home, indent = false }: { pr: PR; home: EffortHome; indent
   const status = prStatus(pr);
   return (
     <div className={cn("flex min-w-0 items-center gap-2 py-0.5 text-xs", indent && "ps-6")}>
-      <a href={pr.url} target="_blank" rel="noreferrer" title={status.label} className="flex min-w-0 flex-1 items-center gap-2 hover:text-foreground">
+      <a href={pr.url} target="_blank" rel="noreferrer" title={status.label} className="flex min-h-6 min-w-0 flex-1 items-center gap-2 hover:text-foreground">
         <PrStatusIcon status={status} className="size-3.5" />
         <span className={cn("shrink-0 font-mono text-muted-foreground tabular-nums", status.color)}>#{pr.n}</span>
         <span className="sr-only"> {status.label}</span>
@@ -466,7 +466,7 @@ function PrLine({ pr, home, indent = false }: { pr: PR; home: EffortHome; indent
           to="/$host/$effort/$block"
           params={blockParams(home, pr.block)}
           search={{ panel: "changes" }}
-          className="flex shrink-0 items-center gap-1 text-muted-foreground hover:text-foreground hover:underline"
+          className="flex min-h-6 shrink-0 items-center gap-1 text-muted-foreground hover:text-foreground hover:underline"
         >
           <FileDiffIcon className="size-3" />
           Changes

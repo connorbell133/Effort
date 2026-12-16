@@ -90,15 +90,15 @@ try {
 
   // A connected host, with This Mac's effort or block under its name: not that host's, so not found.
   await open("/studio/" + encodeURIComponent(demo.name));
-  await page.getByText(`No session named ${demo.name}`).waitFor();
+  await page.getByText(`No effort named “${demo.name}”`).waitFor();
   await noActions("/studio");
   assert.ok(!boards.includes(demo.name));
   await snap("host-mismatch.png");
   await open("/local/" + encodeURIComponent(remote.name));
-  await page.getByText(`No session named ${remote.name}`).waitFor();
+  await page.getByText(`No effort named “${remote.name}”`).waitFor();
   const [block] = (await fixtureBridge.board(demo.name)).blocks;
   await open(`/studio/${encodeURIComponent(remote.name)}/${encodeURIComponent(block.id)}`);
-  await page.getByText(`No session named ${remote.name}`).waitFor();
+  await page.getByText(`No effort named “${remote.name}”`).waitFor();
   assert.equal(await page.getByRole("textbox").count(), 0, "no composer for This Mac's block under studio");
 
   // The real links still open: This Mac's effort and a block in it.
