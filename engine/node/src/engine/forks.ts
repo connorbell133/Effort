@@ -901,7 +901,7 @@ export async function abandon(cfg: Bag, name: string, o: { force?: boolean; expe
     } else {
       // A burst that sweep forgot or Archive closed: its row says this effort made the worktree (EFT-335, EFT-336).
       const row = ctx.rows.find((r) => r.made_by === name && r.by_effort && !r.own && !r.fork && r.path !== r.main);
-      if (row) f = { name, path: row.path, branch: row.branch, main: row.main, burst: true };
+      if (row) f = { name, path: row.path, branch: row.branch, main: row.main, burst: true, inferred: !!row.inferred };
     }
   }
   // Whether this effort's records made it. A checkout named by path that they did not make may be another effort's.
@@ -913,10 +913,11 @@ export async function abandon(cfg: Bag, name: string, o: { force?: boolean; expe
       throw Error(`${name} is not an orphan checkout of this effort` + (why ? ": " + why + ". Nothing was changed" : ""));
     }
     f = { name: basename(name), path: row.path, main: row.main, backend: row.kind === "jj" ? "jj" : "git" };
-    madeHere = !!row.by_effort;
+    madeHere = !!row.by_effort && !row.inferred;
   }
   if (!f) forkNamed(ctx, name);
   f = f!;
+  if (f.inferred) madeHere = false; // an older closed record is no proof: check other efforts' claims again below
   if (o.expectedPath && f.path !== o.expectedPath) throw Error(`${name} has moved to another checkout. Reload the Board before retrying.`);
   if (f.abandoned || f.removed || !isDir(f.path)) throw Error(name + "'s worktree is already gone" + (f.branch ? "; its branch is " + f.branch : ""));
   if (resolve(f.path) === resolve(f.main)) throw Error(f.path + " is the repository's main checkout: never abandoned");

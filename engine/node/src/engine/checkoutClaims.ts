@@ -119,7 +119,8 @@ export function markElsewhere(
   rows: Bag[],
   read: { claims: () => Claim[]; blocks: () => Bag[] },
 ): Bag[] {
-  const foreign = rows.filter((r) => r.kind !== "main" && r.path !== r.main && !r.by_effort);
+  const proven = (r: Bag) => r.by_effort && !r.inferred;
+  const foreign = rows.filter((r) => r.kind !== "main" && r.path !== r.main && !proven(r));
   if (!foreign.length && !rows.some((r) => r.orphan)) return rows;
   let claims: Claim[] | null = null,
     blocks: Bag[] | null | undefined; // undefined: not read yet; null: unreadable
@@ -130,13 +131,14 @@ export function markElsewhere(
   }
   for (const r of rows) {
     if (r.kind === "main" || r.path === r.main) continue;
-    if (!r.by_effort && claims) {
+    if (!proven(r) && claims) {
       const e = elsewhereOf(r.path, claims, []);
       if (e) {
         r.elsewhere = e;
         r.orphan = false;
+        if (r.inferred) Object.assign(r, { by_effort: false, made_by: null, base: null, base_commit: null, parent: null, inferred: undefined });
       }
-    }
+    } else if (r.inferred && !claims) r.orphan = false; // unproven, and nobody else's records could be read
     if (!r.orphan) continue;
     if (!claims) {
       r.orphan = false;

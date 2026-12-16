@@ -206,3 +206,21 @@ test("after Archive, with no block and no Rex session, the effort lists and aban
   assert.equal(r.branch, "b");
   assert.ok(!existsSync(theirs));
 });
+
+test("a closed --dir burst in another effort's worktree does not make it this effort's: abandon by name refuses it", async (t) => {
+  const { dir, cfg, conf, theirs, orchestrator } = setup();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // The helper worked in B's worktree with --dir: its closed entry names the folder and branch, never that it made it.
+  updateState(cfg, (s) => { s.archived["block:h"] = { name: "helper", role: "agent", cwd: theirs, branch: "b", closed_at: "x" }; });
+  const claimed = { claims: () => [{ path: theirs, effort: "b", what: "its burst two" }], blocks: () => [] };
+  const ctx = await context(cfg, conf, [orchestrator], claimed);
+  const row = ctx.rows.find((r) => r.path === theirs)!;
+  assert.deepEqual([row.by_effort, row.made_by, row.orphan, row.elsewhere?.effort], [false, null, false, "b"]);
+  await assert.rejects(abandon(cfg, "helper", { force: true }, ctx), /no fork|helper/);
+  // Even when the row still says so (read before B's claim appeared), the removal checks B's claim again.
+  const stale = await context(cfg, conf, [orchestrator], nobody);
+  assert.equal(stale.rows.find((r) => r.path === theirs)!.inferred, true);
+  stale.elsewhere = claimed;
+  await assert.rejects(abandon(cfg, "helper", { force: true }, stale), /belongs to effort b \(its burst two\)/);
+  assert.ok(existsSync(join(theirs, "wip.txt")));
+});

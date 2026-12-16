@@ -136,7 +136,7 @@ export function assemble(input: CheckoutInput): Bag[] {
     const fork = forkAt.get(path);
     const shut = closed.get(path);
     const rec = made.get(path) ?? (fork && { base: fork.base, base_commit: fork.base_commit, parent_checkout: fork.parent, name: fork.name })
-      ?? (shut && (shut.dir || t?.branch === shut.branch) ? { ...shut, parent_checkout: shut.parent_checkout ?? null } : undefined);
+      ?? (shut && (shut.dir || t?.branch === shut.branch) ? { ...shut, parent_checkout: shut.parent_checkout ?? null, inferred: !shut.dir } : undefined);
     const merged = forks.filter((f) => f.merged && f.parent === path);
     const missing = !(input.exists ?? isDir)(path);
     return {
@@ -150,6 +150,8 @@ export function assemble(input: CheckoutInput): Bag[] {
       parent: rec?.parent_checkout ?? null,
       made_by: rec?.name ?? null,
       by_effort: !!rec, // false: a checkout made outside Effort (or the main checkout)
+      // Only an older closed record's folder and branch say this effort made it: no proof, so another effort's claim wins.
+      ...(rec?.inferred ? { inferred: true } : {}),
       fork: fork?.name ?? null,
       ...(own.has(path) ? { own: true } : {}),
       merged_forks: merged.map((f) => ({ name: f.name, branch: f.branch, into: f.merged.into, commit: f.merged.commit, at: f.merged.at, files: f.merged.files ?? 0 })),

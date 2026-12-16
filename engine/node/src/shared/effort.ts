@@ -169,6 +169,8 @@ export interface Checkout {
   made_by: string | null; // the burst that made it
   /** Effort made it (a burst --repo or a fork); false for the main checkout and one made outside Effort. */
   by_effort?: boolean;
+  /** Only an older closed burst's folder and branch say this effort made it: no proof, so another effort's claim wins. */
+  inferred?: boolean;
   /** The fork's name when `rex-effort fork` (or `burst --fork`) made it: what `merge-back` and `abandon` take. */
   fork?: string | null;
   /** The effort's own checkout, made for its orchestrator when the effort started: no burst's name removes it. */
