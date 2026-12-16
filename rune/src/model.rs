@@ -1,0 +1,347 @@
+//! Sidebar and conversation state: which host, session and worker the window shows.
+//!
+//! Pure and toolkit-free. The engine owns identity; this module only resolves a
+//! host-qualified [`Target`] against what the board reported and never matches by name.
+
+use std::fmt;
+
+/// A session (`worker: None`) or a worker on one host. Names never identify anything.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Target {
+    pub host: String,
+    pub session: String,
+    pub worker: Option<String>,
+}
+
+impl Target {
+    pub fn session(host: &str, session: &str) -> Self {
+        Self {
+            host: host.into(),
+            session: session.into(),
+            worker: None,
+        }
+    }
+
+    pub fn worker(host: &str, session: &str, worker: &str) -> Self {
+        Self {
+            worker: Some(worker.into()),
+            ..Self::session(host, session)
+        }
+    }
+
+    /// A window-unique accessibility key for the control or region `purpose` that acts on or
+    /// shows this target. Derived from the stable IDs only, so it survives reordering and renames.
+    /// Each ID is percent-encoded, so a `:` inside an engine ID can't shift the tuple and two
+    /// different targets never share a key. `/` is encoded too: Rune reads it as a key path.
+    pub fn key(&self, purpose: &str) -> String {
+        let mut key = purpose.to_owned();
+        for id in [Some(&self.host), Some(&self.session), self.worker.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            key.push(':');
+            for c in id.chars() {
+                match c {
+                    '%' => key.push_str("%25"),
+                    ':' => key.push_str("%3A"),
+                    '/' => key.push_str("%2F"),
+                    c => key.push(c),
+                }
+            }
+        }
+        key
+    }
+
+    pub fn session_target(&self) -> Self {
+        Self::session(&self.host, &self.session)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostState {
+    Available,
+    /// Configured, but its connection cannot answer.
+    Unavailable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionKind {
+    Effort,
+    /// A plain Rex session: no effort upkeep, but it can become an effort.
+    Plain,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Worker {
+    pub id: String,
+    pub name: String,
+    pub state: String,
+    pub output: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Session {
+    pub host: String,
+    pub id: String,
+    pub name: String,
+    pub kind: SessionKind,
+    pub workers: Vec<Worker>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkError {
+    HostUnavailable,
+    HostNotFound,
+    SessionNotFound,
+    WorkerNotFound,
+}
+
+impl LinkError {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::HostUnavailable => "host-unavailable",
+            Self::HostNotFound => "host-not-found",
+            Self::SessionNotFound => "session-not-found",
+            Self::WorkerNotFound => "worker-not-found",
+        }
+    }
+}
+
+impl fmt::Display for LinkError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::HostUnavailable => "This host is configured but not answering.",
+            Self::HostNotFound => "No connection with this host name is configured.",
+            Self::SessionNotFound => "No session with this ID is on the host.",
+            Self::WorkerNotFound => "No worker with this ID is in the session.",
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Selection {
+    None,
+    Open(Target),
+    /// A link that named something the window cannot show. Nothing on any host is selected.
+    Unresolved(Target, LinkError),
+}
+
+/// The configured hosts, the sessions in sidebar order and what the window has open.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Navigator {
+    pub hosts: Vec<(String, HostState)>,
+    pub sessions: Vec<Session>,
+    pub selection: Selection,
+}
+
+impl Navigator {
+    pub fn new(hosts: Vec<(String, HostState)>, sessions: Vec<Session>) -> Self {
+        Self {
+            hosts,
+            sessions,
+            selection: Selection::None,
+        }
+    }
+
+    pub fn session(&self, host: &str, id: &str) -> Option<&Session> {
+        self.sessions.iter().find(|s| s.host == host && s.id == id)
+    }
+
+    fn session_mut(&mut self, host: &str, id: &str) -> Option<&mut Session> {
+        self.sessions
+            .iter_mut()
+            .find(|s| s.host == host && s.id == id)
+    }
+
+    pub fn worker(&self, target: &Target) -> Option<&Worker> {
+        let id = target.worker.as_deref()?;
+        self.session(&target.host, &target.session)?
+            .workers
+            .iter()
+            .find(|w| w.id == id)
+    }
+
+    /// Checks a target against the host inventory first, so an unreachable host is never
+    /// reported as a missing session.
+    pub fn resolve(&self, target: &Target) -> Result<(), LinkError> {
+        match self.hosts.iter().find(|(id, _)| *id == target.host) {
+            None => return Err(LinkError::HostNotFound),
+            Some((_, HostState::Unavailable)) => return Err(LinkError::HostUnavailable),
+            Some((_, HostState::Available)) => {}
+        }
+        if self.session(&target.host, &target.session).is_none() {
+            return Err(LinkError::SessionNotFound);
+        }
+        if target.worker.is_some() && self.worker(target).is_none() {
+            return Err(LinkError::WorkerNotFound);
+        }
+        Ok(())
+    }
+
+    pub fn open(&mut self, target: Target) {
+        self.selection = match self.resolve(&target) {
+            Ok(()) => Selection::Open(target),
+            Err(error) => Selection::Unresolved(target, error),
+        };
+    }
+
+    pub fn open_target(&self) -> Option<&Target> {
+        match &self.selection {
+            Selection::Open(target) => Some(target),
+            _ => None,
+        }
+    }
+
+    /// The selected worker's state, or the link error. A session alone has none.
+    pub fn status(&self) -> Option<&str> {
+        match &self.selection {
+            Selection::None => None,
+            Selection::Open(target) => self.worker(target).map(|w| w.state.as_str()),
+            Selection::Unresolved(_, error) => Some(error.code()),
+        }
+    }
+
+    pub fn open_session(&self) -> Option<&Session> {
+        let target = self.open_target()?;
+        self.session(&target.host, &target.session)
+    }
+
+    /// A new board observation: `worker` is inserted before `before`, or appended. Selection
+    /// is by identity, so it is untouched.
+    pub fn insert_worker(
+        &mut self,
+        host: &str,
+        session: &str,
+        before: Option<&str>,
+        worker: Worker,
+    ) {
+        let Some(session) = self.session_mut(host, session) else {
+            return;
+        };
+        let at = before
+            .and_then(|id| session.workers.iter().position(|w| w.id == id))
+            .unwrap_or(session.workers.len());
+        session.workers.insert(at, worker);
+    }
+
+    pub fn append_output(&mut self, target: &Target, text: impl Into<String>) {
+        let Some(id) = target.worker.as_deref() else {
+            return;
+        };
+        let Some(session) = self.session_mut(&target.host, &target.session) else {
+            return;
+        };
+        if let Some(worker) = session.workers.iter_mut().find(|w| w.id == id) {
+            worker.output.push(text.into());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn worker(id: &str) -> Worker {
+        Worker {
+            id: id.into(),
+            name: format!("Worker {id}"),
+            state: "working".into(),
+            output: vec![],
+        }
+    }
+
+    fn navigator() -> Navigator {
+        let session = |host: &str, ids: &[&str]| Session {
+            host: host.into(),
+            id: "atlas".into(),
+            name: "Atlas".into(),
+            kind: SessionKind::Effort,
+            workers: ids.iter().map(|id| worker(id)).collect(),
+        };
+        Navigator::new(
+            vec![
+                ("local".into(), HostState::Available),
+                ("studio".into(), HostState::Available),
+                ("offline".into(), HostState::Unavailable),
+            ],
+            vec![session("local", &["a", "b"]), session("studio", &["b"])],
+        )
+    }
+
+    #[test]
+    fn keys_qualify_namesakes_by_host() {
+        let local = Target::worker("local", "atlas", "b");
+        let studio = Target::worker("studio", "atlas", "b");
+        assert_eq!(local.key("worker"), "worker:local:atlas:b");
+        assert_ne!(local.key("worker"), studio.key("worker"));
+        assert_eq!(local.session_target().key("session"), "session:local:atlas");
+    }
+
+    #[test]
+    fn keys_stay_unique_when_ids_contain_separators() {
+        let keys = [
+            Target::worker("a:b", "c", "d"),
+            Target::worker("a", "b:c", "d"),
+            Target::worker("a", "b", "c:d"),
+            Target::session("a:b:c", "d"),
+            Target::worker("a%3Ab", "c", "d"),
+            Target::worker("main@studio", "x/y", "d"),
+        ]
+        .map(|t| t.key("worker"));
+        assert_eq!(keys[0], "worker:a%3Ab:c:d");
+        assert_eq!(keys[4], "worker:a%253Ab:c:d");
+        assert_eq!(keys[5], "worker:main@studio:x%2Fy:d");
+        for (i, key) in keys.iter().enumerate() {
+            assert!(
+                keys[i + 1..].iter().all(|other| other != key),
+                "{key} collides"
+            );
+        }
+    }
+
+    #[test]
+    fn links_resolve_host_before_session() {
+        let mut nav = navigator();
+        for (host, error) in [
+            ("offline", LinkError::HostUnavailable),
+            ("unknown", LinkError::HostNotFound),
+        ] {
+            nav.open(Target::worker(host, "atlas", "b"));
+            assert_eq!(
+                nav.selection,
+                Selection::Unresolved(Target::worker(host, "atlas", "b"), error)
+            );
+            assert_eq!(nav.status(), Some(error.code()));
+            assert!(nav.open_session().is_none());
+        }
+        nav.open(Target::worker("studio", "atlas", "a"));
+        assert_eq!(nav.status(), Some("worker-not-found"));
+        nav.open(Target::session("studio", "scratch"));
+        assert_eq!(nav.status(), Some("session-not-found"));
+    }
+
+    #[test]
+    fn insertion_and_output_keep_selection_on_identity() {
+        let mut nav = navigator();
+        let b = Target::worker("local", "atlas", "b");
+        nav.open(b.clone());
+        nav.insert_worker("local", "atlas", Some("b"), worker("inserted"));
+        nav.append_output(&b, "more");
+        assert_eq!(nav.open_target(), Some(&b));
+        let ids: Vec<_> = nav
+            .session("local", "atlas")
+            .unwrap()
+            .workers
+            .iter()
+            .map(|w| w.id.as_str())
+            .collect();
+        assert_eq!(ids, ["a", "inserted", "b"]);
+        assert_eq!(nav.worker(&b).unwrap().output, ["more"]);
+        assert!(
+            nav.worker(&Target::worker("studio", "atlas", "b"))
+                .unwrap()
+                .output
+                .is_empty()
+        );
+    }
+}

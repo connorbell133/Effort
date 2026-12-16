@@ -1,63 +1,65 @@
 #![forbid(unsafe_code)]
 
-use rune::tok::{self, type_};
-use rune::{AppSpec, Cx, El, col, row, text};
+mod fixture;
+mod model;
+mod view;
 
-#[derive(Default)]
-struct Shell {
-    details_open: bool,
+use std::collections::HashMap;
+
+use rune::{AppSpec, TextEdit, Tx};
+
+use model::{Navigator, Target};
+
+/// The window's state: the navigator plus what the view keeps per host-qualified worker.
+pub struct Shell {
+    nav: Navigator,
+    drafts: HashMap<Target, TextEdit>,
+    /// Where each transcript was left above its end, restored when it mounts again.
+    scroll: HashMap<Target, f32>,
+}
+
+impl Shell {
+    fn from_fixture() -> Self {
+        Self {
+            nav: fixture::navigator(&fixture::trace()),
+            drafts: HashMap::new(),
+            scroll: HashMap::new(),
+        }
+    }
+
+    /// Opens a target, first saving where the open transcript is scrolled to.
+    fn open(&mut self, target: Target, tx: &mut Tx) {
+        if let Some(left) = self
+            .nav
+            .open_target()
+            .filter(|t| t.worker.is_some() && **t != target)
+            .cloned()
+        {
+            tx.read_scroll_offset(left.key("transcript"), move |s: &mut Shell, at, _| {
+                // A transcript left at its end reopens there and keeps following new output.
+                match at.filter(|at| at.offset[1] < at.max[1] - 1.0) {
+                    Some(at) => s.scroll.insert(left, at.offset[1]),
+                    None => s.scroll.remove(&left),
+                };
+            });
+        }
+        self.nav.open(target);
+        if let Some(open) = self.nav.open_target().filter(|t| t.worker.is_some()) {
+            self.drafts.entry(open.clone()).or_default();
+        }
+    }
 }
 
 fn shell() -> AppSpec<Shell> {
-    AppSpec::new("Effort", (720.0, 480.0), Shell::default, view)
-}
-
-fn view(state: &Shell, cx: &mut Cx<Shell>) -> El {
-    let dark = cx.system_dark();
-    let theme = tok::theme(dark);
-    let details_button = row()
-        .key("build-details-button")
-        .role("button")
-        .label("Build details")
-        .description_static("Show or hide the Rune build version.")
-        .expanded(state.details_open)
-        .focusable(true)
-        .press_on_return()
-        .focus_ring(2.0, 2.0, tok::accent(0, dark))
-        .padding(10.0)
-        .radius(6.0)
-        .fill(theme.control_off)
-        .on_press(|state: &mut Shell| state.details_open = !state.details_open)
-        .child(text("Build details").font(type_::BODY).color(theme.text));
-
-    let mut shell = col()
-        .key("effort-shell")
-        .w_full()
-        .h_full()
-        .center()
-        .gap(16.0)
-        .fill(theme.bg)
-        .child(
-            text("Effort")
-                .key("shell-title")
-                .font(tok::TextStyle::new(22.0, 600.0))
-                .color(theme.text),
-        )
-        .child(details_button);
-
-    if state.details_open {
-        shell = shell.child(
-            text(concat!(
-                "Rune development build ",
-                env!("CARGO_PKG_VERSION")
-            ))
-            .key("build-details")
-            .font(type_::BODY)
-            .color(theme.text),
-        );
+    AppSpec {
+        // `--scene observed` starts from the trace's board observations, for scripted checks.
+        scenes: &[("observed", |s| {
+            for step in fixture::array(&fixture::trace()["steps"]) {
+                fixture::observe(&mut s.nav, &step["action"]);
+            }
+        })],
+        ..AppSpec::new("Effort", (960.0, 600.0), Shell::from_fixture, view::view)
     }
-
-    shell
 }
 
 fn main() {
@@ -66,29 +68,4 @@ fn main() {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use rune::{Env, Key, KeyEvent, Runtime};
-
-    #[test]
-    fn keyboard_opens_and_closes_build_details() {
-        let spec = shell();
-        let mut runtime = Runtime::new((spec.init)(), spec.view, spec.size, Env::new(false, 1.0));
-        runtime.frame(0.0);
-        assert!(runtime.find("build-details").is_none());
-
-        runtime.key(KeyEvent {
-            key: Key::Tab,
-            mods: Default::default(),
-        });
-        runtime.frame(0.0);
-        for open in [true, false] {
-            runtime.key(KeyEvent {
-                key: Key::Enter,
-                mods: Default::default(),
-            });
-            runtime.frame(0.0);
-            assert_eq!(runtime.find("build-details").is_some(), open);
-        }
-    }
-}
+mod tests;

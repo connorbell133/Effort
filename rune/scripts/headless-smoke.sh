@@ -6,44 +6,63 @@ output="$(mktemp -d)"
 trap 'rm -rf -- "$output"' EXIT
 
 export RUNE_CPU_FIRST=only
-cargo run --locked -- --scale 1 --tree "$output/initial.json"
-cargo run --locked -- --scale 1 --script scripts/open-build-details.json \
-    --at 0.2 --tree "$output/replayed.json"
+run() { cargo run --locked -- --scale 1 --scene observed "$@"; }
+run --tree "$output/initial.json"
+run --script scripts/navigate-workers.json --at 0.8 --tree "$output/studio.json"
+run --script scripts/navigate-workers.json --at 1.2 --tree "$output/local.json"
 
-python3 -I - "$output/initial.json" "$output/replayed.json" <<'PY'
+python3 -I - "$output" <<'PY'
 import json
 import sys
 from pathlib import Path
 
 
-def keyed_nodes(node, key):
-    if node.get("key") == key:
-        yield node
+def nodes(node):
+    yield node
     for child in node.get("children", []):
-        yield from keyed_nodes(child, key)
+        yield from nodes(child)
 
 
-def read_tree(path, expected_state):
-    tree = json.loads(Path(path).read_text(encoding="utf-8"))
-    buttons = list(keyed_nodes(tree["accessibility"], "build-details-button"))
-    assert len(buttons) == 1, buttons
-    button, = buttons
-    assert button["role"] == "button" and button["name"] == "Build details", button
-    assert button.get("description") == "Show or hide the Rune build version.", button
-    assert "click" in button["actions"] and "focus" in button["actions"], button
-    assert expected_state in button["states"], button
-    return {element.get("key"): element for element in tree["elements"]}
+def read(name):
+    tree = json.loads((Path(sys.argv[1]) / name).read_text(encoding="utf-8"))
+    by_key = {}
+    for node in nodes(tree["accessibility"]):
+        if "key" in node:
+            assert node["key"] not in by_key, f"duplicate key {node['key']}"
+            by_key[node["key"]] = node
+    return by_key
 
 
-initial = read_tree(sys.argv[1], "collapsed")
-replayed = read_tree(sys.argv[2], "expanded")
-assert initial["shell-title"]["text"] == "Effort", initial["shell-title"]
-assert "build-details" not in initial, "Build details should start closed"
-assert initial["build-details-button"]["expanded"] is False, initial["build-details-button"]
-button = replayed["build-details-button"]
-assert button["role"] == "button" and button["expanded"] is True, button
-assert button["focused"] is True, button
-assert button["focusVisible"] is True, button
-assert replayed["build-details"]["text"].startswith("Rune development build "), replayed["build-details"]
-print("Headless smoke passed: Tab focused Build details and Enter opened it.")
+def states(node):
+    return node.get("states", [])
+
+
+def opened(tree, host, other):
+    row = tree[f"worker:{host}:atlas:b"]
+    assert "selected" in states(row) and "focused" in states(row), row
+    assert "selected" not in states(tree[f"worker:{other}:atlas:b"])
+    assert tree["conversation-subtitle"]["name"] == f"Atlas · {host}", tree["conversation-subtitle"]
+    assert tree["conversation-status"]["name"] == "working"
+    send = tree[f"send:{host}:atlas:b"]
+    assert send["role"] == "button" and "disabled" in states(send) and send["actions"] == ["focus"], send
+    assert send["description"].startswith(f"Send the draft to Worker B in Atlas on host {host}."), send
+    assert f"send:{other}:atlas:b" not in tree and f"transcript:{other}:atlas:b" not in tree
+    return [line["name"] for line in tree[f"transcript:{host}:atlas:b"]["children"]], tree[f"composer:{host}:atlas:b"].get("value", "")
+
+
+initial = read("initial.json")
+namesakes = [n for n in initial.values() if n.get("name") == "Worker B" and n["role"] == "list-box-option"]
+assert sorted(n["key"] for n in namesakes) == ["worker:local:atlas:b", "worker:studio:atlas:b"], namesakes
+for row in namesakes:
+    host = row["key"].split(":")[1]
+    assert row["description"] == f"Open the conversation with Worker B (worker b) in Atlas on host {host}. Status: working.", row
+    assert "click" in row["actions"] and "focus" in row["actions"], row
+assert initial["conversation-empty"]["name"] == "Select a session or worker in the sidebar."
+
+assert opened(read("studio.json"), "studio", "local") == (["Studio B started."], "")
+assert opened(read("local.json"), "local", "studio") == (
+    ["Local B started.", "Local B is still streaming."],
+    "Local B's unsent draft.",
+)
+print("Headless smoke passed: keyboard opened each Worker B by host-qualified ID; the local draft and transcript came back.")
 PY
