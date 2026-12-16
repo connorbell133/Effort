@@ -16,7 +16,7 @@ import { toastManager } from "../ui/toast";
 import { errorText } from "../../lib/errorText";
 import { useCanWriteSetting } from "../../hooks/useCanWriteSetting";
 import { has, NOT_IN_BRIDGE } from "./DashboardActions";
-import { editText } from "./dashboard.logic";
+import { burstDraftProblem, editText } from "./dashboard.logic";
 
 type Source = "project" | "effort" | "global" | "built-in";
 
@@ -73,6 +73,8 @@ export function EditableValue({
     ? has("projectConfigUpdate")
     : canWriteKey(target.effortKey, false); // per key, for the effort's host: it may refuse some (EFT-280, EFT-285)
   const scopeLabel = target.project ? "project" : "effort";
+  // The engine's content rules for burst values (a prompt path, a relative folder, a repeated skill), said here first.
+  const problem = burstDraftProblem(target.effortKey, text);
 
   const apply = async (what: () => Promise<unknown>, done: string) => {
     setBusy(true);
@@ -140,7 +142,7 @@ export function EditableValue({
           className="space-y-2.5"
           onSubmit={(e) => {
             e.preventDefault();
-            if (canEdit) void write(text);
+            if (canEdit && !problem) void write(text);
           }}
         >
           <div className="flex items-center justify-between gap-2">
@@ -154,11 +156,14 @@ export function EditableValue({
             disabled={!canEdit || busy}
             onChange={(e) => setText(e.currentTarget.value)}
             aria-label={target.label}
+            aria-invalid={problem ? true : undefined}
+            aria-describedby={problem ? `${target.effortKey}-problem` : undefined}
           />
+          {problem && <p id={`${target.effortKey}-problem`} className="text-xs text-destructive-foreground">{problem}</p>}
           {canEdit ? (
             <>
               <div className="flex flex-wrap items-center gap-1.5">
-                <Button type="submit" size="xs" disabled={busy}>
+                <Button type="submit" size="xs" disabled={busy || Boolean(problem)}>
                   Save for this {scopeLabel}
                 </Button>
               </div>

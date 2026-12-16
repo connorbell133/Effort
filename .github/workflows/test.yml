@@ -64,12 +64,15 @@ jobs:
       - run: pnpm --dir packages/ui typecheck
       - run: pnpm --dir packages/ui test
       - run: pnpm --dir apps/web build
+      - name: Verify browser tabs share one event stream and never fall back to sample data
+        run: CHROMIUM_PATH="$(command -v google-chrome)" node --test apps/web/scripts/browser-tabs.test.mjs
       - run: pnpm --dir apps/desktop typecheck
       - run: pnpm --dir apps/desktop build
       - run: node --test apps/desktop/scripts/renderer-assets.test.mjs
       - run: CHROMIUM_PATH="$(command -v google-chrome)" node apps/desktop/scripts/project-onboarding.test.mjs
       - run: CHROMIUM_PATH="$(command -v google-chrome)" node apps/desktop/scripts/project-setup.test.mjs
       - run: CHROMIUM_PATH="$(command -v google-chrome)" node apps/desktop/scripts/host-links.test.mjs
+      - run: CHROMIUM_PATH="$(command -v google-chrome)" node apps/desktop/scripts/right-panel.test.mjs
       - name: Verify pending burst recovery across browser reload
         run: CHROMIUM_PATH="$(command -v google-chrome)" node apps/desktop/scripts/burst-launch.test.mjs --client-recovery
       - name: Verify send and receive navigation in the built renderer
