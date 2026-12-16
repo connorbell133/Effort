@@ -11,6 +11,8 @@ description: Check that the current rex-effort session is healthy and fix what i
      it adds a launchd agent); `rex-effort open` (a Board) covers it meanwhile.
    - `no Board window` (only with `board_window`) → `rex-effort open`.
    - bursts or holds with no block → `rex-effort sweep`, read it, then `rex-effort sweep --yes`.
+   - `effort NAME: its state file … is damaged` → `rex-effort -e NAME doctor --repair`. It keeps the damaged file beside
+     the state and restores the last good copy; report what it printed, since starting empty forgets bursts and chats.
    - `setting …` → `rex-effort settings <key>` shows where the value comes from; fix it with `rex-effort config set`
      only if the right value is plain from the error. Otherwise ask.
 3. Leave these to the human, with what you found: a missing orchestrator, an effort whose session is gone

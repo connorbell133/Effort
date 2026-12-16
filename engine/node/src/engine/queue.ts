@@ -13,6 +13,7 @@ import {
   engineOf,
   findBlock,
   loadConfig,
+  DamagedFileError,
   loadState,
   rawBlocks,
   record,
@@ -767,8 +768,8 @@ async function deferClaimed(cfg: Bag, current: ReturnType<typeof observeDefer>, 
       });
       kept = occupants.length ? occupants.join(", ") + " still works in it" : occupied ? "a queue launch uses it"
         : deferFiles(dir).fingerprint !== files ? "its checkout or files changed during defer" : "";
-    } catch {
-      kept = "its checkout or live usage could not be rechecked";
+    } catch (e) {
+      kept = "its checkout or live usage could not be rechecked" + (e instanceof DamagedFileError ? ": " + e.message : "");
     }
   }
   if (files !== undefined && !kept) {
