@@ -120,8 +120,10 @@ and method names, and `POST /bridge/NAME` takes arguments as a JSON array. `GET 
 as Server-Sent Events. The independent gateway also reports its package version as `artifactVersion`.
 A call about a Rex session, effort or block the host does not have answers 404 with `{"error", "code": "not_found"}`,
 not 500, so a stale link reads differently from a failing engine. Asking a plain Rex session for its project
-(`inspectProject`) is the same case: the session has no effort config, so it answers 404. The app then shows "Session not found" with a
-way home, and unknown pages, Settings sections and project links get their own not-found pages.
+(`inspectProject`) is the same case: the session has no effort config, so it answers 404. A block id no Rex session
+has reads "no Rex session has block ID", never as a session's name. The app then shows "Effort not found" with a
+way home, or "No host named …" when the link's host is not one of its connections; unknown pages, Settings sections
+and project links ("Project not found" for a key that names no known project) get their own not-found pages.
 Both bridges listen on loopback, validate Host and Origin, and require JSON for POST requests. Configure a bridge
 password with `rex-effort serve --password show` or `REX_EFFORT_BRIDGE_PASSWORD`. Browser sign-in uses a
 session cookie and named peers send a bearer password. The dev server proxies `/bridge` to the listening
@@ -329,7 +331,9 @@ harness name give way; each segment keeps its full name in its tooltip and acces
 Selecting a project opens its team lead. Search narrows the chosen scope to the rows whose names contain the text,
 part of a word included and case ignored: Team lead, Dashboard, efforts (by name, session or orchestrator name, so
 "orch" finds an effort's Orchestrator) and bursts. It opens an effort only to show block rows that match, and shows
-"No matches" when nothing does. Ordering stays stable as activity changes, and following an effort link,
+"No matches" when nothing does. From the search field, Enter opens the first row shown and ArrowDown moves into the
+rows; ArrowDown and ArrowUp move between them, and ArrowUp from the first returns to the field
+(`packages/ui/src/lib/sidebarResults.ts`). Ordering stays stable as activity changes, and following an effort link,
 reloading or using Back selects its project. Sidebar shortcuts, row actions and the mobile
 drawer work the same way. While the team lead opens, its page shows the Effort mark with a progress line over the
 conversation. A lead Rex reports as still starting is checked again every 1.5 seconds, for up to two minutes, with

@@ -30,3 +30,27 @@ test("a project link's key is the engine's [host, root] pair, anything else is n
   for (const key of ["garbage", "", "[]", '["local"]', '["local","/a","b"]', '[1,"/a"]', '["local",""]', '{"host":"local"}', "null"])
     assert.equal(parseProjectKey(key), null, key);
 });
+
+test("EFT-322: a link to a host this app has no connection to says the host is unknown, not a session", async () => {
+  const { sessionNotFoundCopy } = await import("./linkNotFound.logic.ts");
+  // /nonexistent/path/zzz: host "nonexistent", effort "path", block "zzz".
+  const copy = sessionNotFoundCopy("nonexistent", "path", ["studio"]);
+  assert.equal(copy.title, "No host named “nonexistent”");
+  assert.doesNotMatch(copy.description, /session named path/);
+  assert.equal(copy.action?.to, "/settings/connections");
+  // While the connections load, the host is not judged unknown yet.
+  assert.equal(sessionNotFoundCopy("nonexistent", "path", null).title, "No effort named “path”");
+  // A known host, or this Mac: the effort is what's missing, named as an effort.
+  assert.equal(sessionNotFoundCopy("studio", "path", ["studio"]).title, "No effort named “path”");
+  assert.match(sessionNotFoundCopy("local", "path", []).description, /on this Mac/);
+  // /settings/nope is still a Settings section, unless a connection is named "settings".
+  assert.equal(sessionNotFoundCopy("settings", "nope", []).title, "No such settings section");
+  assert.equal(sessionNotFoundCopy("settings", "nope", ["settings"]).title, "No effort named “nope”");
+});
+
+test("EFT-322: a project link that parses but names no known project says the project is unknown", async () => {
+  const { projectNotFoundCopy } = await import("./linkNotFound.logic.ts");
+  const copy = projectNotFoundCopy({ host: "local", root: "/nope" });
+  assert.equal(copy.title, "Project not found");
+  assert.match(copy.description, /No project at \/nope is known on this Mac/);
+});

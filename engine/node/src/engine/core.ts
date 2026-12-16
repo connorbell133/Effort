@@ -110,6 +110,8 @@ export function sessionId(name = ""): string {
   if (name.startsWith("session:")) return name;
   const { sid } = locate(name);
   if (sid) return sid;
+  // A block id names a block, not a session: say which is missing (EFT-322 showed "no Rex session named block:…").
+  if (name.startsWith("block:")) throw new Error(`no Rex session has block ${name}`);
   throw new Error(name ? `no Rex session named ${name}` : "not in a Rex session; name one with -e");
 }
 export const sessionLabel = (id: string): string => sessions().find((s) => s.session_id === id)?.label ?? id;

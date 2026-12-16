@@ -75,6 +75,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
       <button
         type="button"
         data-sidebar-row={rowId}
+        data-sidebar-result
         data-sidebar-parent={props.parentRowId}
         disabled={props.disabled}
         aria-current={props.active ? "page" : undefined}

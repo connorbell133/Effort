@@ -1,6 +1,7 @@
 import { effortState, emptyEffortLine, goneReason } from "../lib/effortState.logic";
 import { RexIcon } from "./RexIcon";
 import { openInRex } from "../lib/openInRex";
+import { SIDEBAR_RESULT_ATTRIBUTE, sidebarResultRows, stepSidebarResult } from "../lib/sidebarResults";
 import { useSeenVersion, visitedAt } from "../lib/blockSeen";
 import { doneReport, unreadCompletion } from "../lib/blockSeen.logic";
 import { attentionStatus, effortAttentionSummary } from "../lib/notifications.logic";
@@ -210,7 +211,7 @@ function EffortFolderRows({
       <li key="init" className="list-none px-2.5 ps-9 py-1">
         <button
           type="button"
-          className="text-xs text-sidebar-muted-foreground underline-offset-2 hover:text-sidebar-foreground hover:underline disabled:opacity-50"
+          className="min-h-6 text-xs text-sidebar-muted-foreground underline-offset-2 hover:text-sidebar-foreground hover:underline disabled:opacity-50"
           disabled={making}
           onClick={() => {
             setMaking(true);
@@ -519,6 +520,28 @@ export default function Sidebar() {
     ];
   };
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const rowsRef = useRef<HTMLUListElement>(null);
+  // The search field and the rows it finds work from the keyboard (EFT-322): Enter opens the first, arrows move.
+  const moveFocus = (index: number, key: string, event: { preventDefault(): void }) => {
+    const rows = sidebarResultRows(rowsRef.current);
+    const next = stepSidebarResult(rows.length, index, key);
+    if (next === null) return;
+    event.preventDefault();
+    if (next === "field") searchInputRef.current?.focus();
+    else rows[next]?.focus();
+  };
+  const onSearchKey = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Enter" && query) {
+      event.preventDefault();
+      sidebarResultRows(rowsRef.current)[0]?.click();
+    } else if (event.key === "ArrowDown") moveFocus(-1, event.key, event);
+  };
+  const onRowsKey = (event: KeyboardEvent<HTMLUListElement>) => {
+    // Only from a row itself: a row's menu, portalled, bubbles here too.
+    const target = event.target as HTMLElement;
+    if (!target.hasAttribute(SIDEBAR_RESULT_ATTRIBUTE)) return;
+    moveFocus(sidebarResultRows(rowsRef.current).indexOf(target), event.key, event);
+  };
   const query = searchQuery.trim().toLowerCase();
 
   // The open effort's folder starts open; every other folder opens on a click, since its board is a CLI run.
@@ -761,6 +784,7 @@ export default function Sidebar() {
               onSearchQueryChange={setSearchQuery}
               isSearching={query.length > 0}
               onClearSearch={() => setSearchQuery("")}
+              onSearchKey={onSearchKey}
               {...(api.newEffort ? {
                 onNewEffort: () => {
                   setOpenMobile(false);
@@ -792,7 +816,7 @@ export default function Sidebar() {
               ))}
             </ul>
           ) : null}
-          <ul role="presentation" className="relative flex flex-1 flex-col gap-px">
+          <ul ref={rowsRef} role="presentation" className="relative flex flex-1 flex-col gap-px" onKeyDown={onRowsKey}>
             {selectedProject ? projectRows(selectedProject) : null}
             {selectedScope === "*sessions" ? hosts.map((host) => {
               const hostEfforts = ungrouped.filter((e) => e.host === host && shownInSearch(e));
