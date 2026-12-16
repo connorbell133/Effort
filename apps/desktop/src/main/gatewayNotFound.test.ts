@@ -28,9 +28,14 @@ test("the gateway answers a missing session 404 on board, inspectProject and tra
   const client = {
     ready: () => true,
     requestEngine: async (operation: string, params: any) => {
-      if (operation === "portfolio") return [{ name: known, session: "Known session", effort: true, live: true }];
+      if (operation === "portfolio") return [{ name: known, session: "Known session", effort: true, live: true },
+        { name: "Effort App", session: "Effort App", effort: false, live: true }];
       if (operation === "board") throw new EngineError("operation_failed", "no Rex session named " + params.effort);
-      if (operation === "project.inspect") throw new EngineError("operation_failed", "Project leads require a configured effort");
+      if (operation === "project.inspect") {
+        // A plain Rex session has no effort config: the engine says so as "not found" (EFT-276).
+        if (params.effort === "Effort App") throw new EngineError("operation_failed", "no configured effort named Effort App");
+        throw new EngineError("operation_failed", "Project leads require a configured effort");
+      }
       if (operation === "terminal.history") throw new EngineError("operation_failed", "Could not read this effort's terminal history.");
       if (operation === "caller.resolve") throw new EngineError("operation_failed", "no Rex session named " + params.block);
       if (operation === "archived") return [];
@@ -54,6 +59,12 @@ test("the gateway answers a missing session 404 on board, inspectProject and tra
     assert.equal(answer.body.code, "not_found", name);
   }
   assert.match((await post(port, "inspectProject", ["NoSuchEffort"])).body.error, /No effort or Rex session named NoSuchEffort/);
+
+  // A plain Rex session is on this host, but owns no project: an expected answer, not a server fault (EFT-276).
+  const plain = await post(port, "inspectProject", ["Effort App"]);
+  assert.equal(plain.status, 404, plain.body.error);
+  assert.equal(plain.body.code, "not_found");
+  assert.match(plain.body.error, /no configured effort named Effort App/);
 
   // An effort the host has keeps its real failure: a broken read is still a 500, never hidden as "not found".
   for (const [name, args] of [["inspectProject", [known]], ["transcriptSlice", [{ effort: known, block: "block:a" }]]] as const) {
