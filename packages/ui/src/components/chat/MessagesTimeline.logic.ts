@@ -9,7 +9,9 @@ export type TimelineRow =
   | { kind: "raw"; id: string; message: ChatMessage }
   | { kind: "thinking"; id: string; message: ChatMessage }
   | { kind: "output"; id: string; message: ChatMessage }
-  | { kind: "actions"; id: string; message: ChatMessage };
+  | { kind: "actions"; id: string; message: ChatMessage }
+  /** A user turn Effort or another block typed (its message.sender): never the person's bubble. */
+  | { kind: "sent"; id: string; message: ChatMessage };
 
 /**
  * Consecutive tool calls form one work group, as t3code groups a run's tool activity. Every group but the
@@ -24,6 +26,8 @@ export function deriveTimelineRows(messages: ReadonlyArray<ChatMessage>): Timeli
     } else if (message.role === "tool") {
       if (last?.kind === "work") last.entries.push(message);
       else rows.push({ kind: "work", id: `work:${message.id}`, entries: [message], createdAt: message.at, collapsible: false });
+    } else if (message.role === "user" && message.sender) {
+      rows.push({ kind: "sent", id: message.id, message });
     } else if (message.role === "user" || message.role === "assistant") {
       const grouped = last?.kind === "message" && last.message.role === message.role;
       if (grouped) last.groupedWithNext = true;

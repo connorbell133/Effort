@@ -37,6 +37,7 @@ import { linearProjectWork, linearStates, progress } from "./tickets.ts";
 import { fill, loadBurst, settings, starter } from "./burst.ts";
 import { idle, recorderConf, recorderCell, requestProof } from "./recorder.ts";
 import { blockCheckout, checkoutsOf } from "./checkouts.ts";
+import { harnessExitedNotice } from "./supervisor.ts";
 import type { MapSource } from "../shared/checkoutMap.ts";
 import { accepted, blockStatus, liveStatus, STATUS_LABEL, statusIn, type StatusBlock } from "../shared/blockStatus.ts";
 import type { InboxItem } from "../shared/effort.ts";
@@ -46,38 +47,54 @@ export { archived, archiveEntry, saveScreen } from "./upkeep.ts";
 export { modelCommand } from "./upkeep.ts";
 
 const agents = (bl: Bag[]) => bl.filter((b) => b.role === "agent" || b.role === "orchestrator");
-export function role(cfg: Bag, b: Bag, leadBlock?: string): string {
+/** What rex-effort itself recorded about the blocks it started: the project lead's block and each burst's record. */
+export interface Started {
+  lead?: string;
+  spawned?: Bag;
+}
+/**
+ * A block's role. Effort's own blocks are known by what Effort recorded when it started them, never by what their
+ * harness has told Rex yet: a harness reports its status to Rex only once it is up (and stops when it exits), so an
+ * orchestrator or burst that is still starting, signing in or restarting is still that orchestrator or burst.
+ */
+export function role(cfg: Bag, b: Bag, started: Started = {}): string {
   if (b.name === "Block" || b.wlabel?.startsWith("Board")) return "cockpit";
   // A legacy project lead uses its full Rex label. A worker in another folder can share its short name.
   const orchestratorLabel = cfg.project_lead ? b.label : b.name;
-  if (leadBlock ? b.id === leadBlock : cfg.orchestrator && orchestratorLabel === cfg.orchestrator && b.app) return "orchestrator";
+  // A project lead is its recorded block. An effort's orchestrator is the block Effort labeled with its name in the
+  // effort's own session. An unlabeled shell split beside it takes the window's name, so a name alone still needs a
+  // harness; so does a legacy lead with no recorded block, which the opener verifies before adopting.
+  const labeled = !!b.label && b.label !== "shell";
+  if (started.lead ? b.id === started.lead : cfg.orchestrator && orchestratorLabel === cfg.orchestrator && (b.app || (labeled && !cfg.project_lead)))
+    return "orchestrator";
   const r = cfg.roles?.find((r: Bag) => new RegExp(r.match, "i").test(b.name));
   if (r) return r.role;
   const rc = recorderConf(cfg);
   if (rc && new RegExp(rc.match, "i").test(b.name)) return "recorder";
-  if (b.app) return "agent";
+  // A burst started with a harness (its record names the harness kind) is an agent; a burst of plain commands is not.
+  if (b.app || started.spawned?.[b.id]?.kind) return "agent";
   return b.proc && !["zsh", "bash", "fish", "sh", "login"].includes(b.proc) ? "service" : "shell";
 }
-export function folder(cfg: Bag, b: Bag): string {
+export function folder(cfg: Bag, b: Bag, started: Started = {}): string {
   const override = cfg.folders?.find((f: Bag) => new RegExp(f.match, "i").test(b.name));
-  return override?.name ?? cfg.role_folders?.[role(cfg, b)] ?? basename(repoOf(b.cwd)[0] || "Other");
+  return override?.name ?? cfg.role_folders?.[b.role ?? role(cfg, b, started)] ?? basename(repoOf(b.cwd)[0] || "Other");
 }
 export function roles(cfg: Bag, bl: Bag[], st?: Bag): Bag[] {
-  const state = cfg.project_lead && cfg.state ? st ?? loadState(cfg) : null;
-  const leadBlock = state?.project_lead?.block;
+  const state = st ?? (cfg.state ? loadState(cfg) : null);
+  const started: Started = { lead: cfg.project_lead ? state?.project_lead?.block : undefined, spawned: state?.spawned };
   // The opener verifies the live Rex session and account before adopting a pre-upgrade lead.
   // This hint exposes that check only on the original block with its own registered rollout.
-  const recorded = state && !state.project_lead && !state.closed && cfg.orchestrator
+  const recorded = cfg.project_lead && state && !state.project_lead && !state.closed && cfg.orchestrator
     ? bl.filter(b => b.label === cfg.orchestrator && b.state !== "exited" && !state.spawned[b.id] && !state.archived[b.id]
         && state.transcripts[b.id])
     : [];
   const candidate = recorded.length === 1 ? recorded[0] : null;
   const transcript = candidate && state?.transcripts[candidate.id];
   for (const b of bl) {
-    b.role = role(cfg, b, leadBlock);
+    b.role = role(cfg, b, started);
     b.needsLeadCheck = b.role === "service" && b === candidate && transcript?.kind === "codex"
       && !!transcript.session_id && !!transcript.transcript_path;
-    b.folder ||= folder(cfg, b);
+    b.folder ||= folder(cfg, b, started);
   }
   return bl;
 }
@@ -360,7 +377,7 @@ export function boardQuestionKey(block: Bag) {
 
 /** Observe the selected block again under its work lock without rerunning unrelated project checks. */
 export function currentBoardItem(cfg: Bag, b: Bag, prior: Bag, st: Bag, kind: SignalKind, screen: ScreenSignals): Bag | undefined {
-  b.role = role(cfg, b, st.project_lead?.block);
+  b.role = role(cfg, b, { lead: cfg.project_lead ? st.project_lead?.block : undefined, spawned: st.spawned });
   if (!agents([b]).length) return;
   b.prs = prior.prs;
   annotateState([b], st);
@@ -630,7 +647,11 @@ export function doctor(cfg: Bag, live?: Set<string>, blocks?: Bag[], others = tr
       "nothing acts for this effort (no rex-effort serve, no Board): DONE lines go unnoticed and nothing is nudged; start the Mac app, run rex-effort serve --install, or rex-effort open",
     );
   if (cfg.board_window && !bl.some((b) => b.role === "cockpit")) out.push("no Board window: rex-effort open");
-  if (!bl.some((b) => b.role === "orchestrator"))
+  const orchestrator = bl.find((b) => b.role === "orchestrator");
+  // Its block is still the orchestrator after its harness exits; what is wrong is the harness, and how to restart it.
+  if (orchestrator && !orchestrator.app && orchestrator.screen?.trimEnd().replace(/\s+/g, " ").endsWith(harnessExitedNotice))
+    out.push(`the orchestrator's harness exited: press Enter in its block (${orchestrator.name}) to restart it, or rex-effort switch`);
+  if (!orchestrator)
     out.push(
       cfg.orchestrator
         ? "no orchestrator block labeled " + cfg.orchestrator

@@ -14,7 +14,7 @@ Every config key, project settings and dedicated leads, remote hosts, and where 
 | key | meaning |
 | --- | --- |
 | `session` | Rex session label |
-| `orchestrator` | label of the effort's one orchestrator block: it stays placed and receives kickoffs and DONE / NEEDS YOU notices. An old `orchestrators` list still loads (its first entry) |
+| `orchestrator` | label of the effort's one orchestrator block, its orchestrator from the moment Effort starts it, whether or not its harness is up yet: it stays placed and receives kickoffs and DONE / NEEDS YOU notices. An old `orchestrators` list still loads (its first entry) |
 | `kickoff` | message for `k`, default `Work through {ticket} and all its subtickets.` |
 | `ask_marker` | the printed line read off a screen as the fallback for `rex-effort ask` (Signals), default `NEEDS YOU:` |
 | `ticket` | ticket id regex, default `[A-Z][A-Z0-9]+-\d+` |
@@ -25,7 +25,7 @@ Every config key, project settings and dedicated leads, remote hosts, and where 
 | `recorder` | proof-recording plugin, see `engine/node/src/engine/recorder.ts` |
 | `theme` | terminal Board theme |
 | `proof_marker` | a PR comment is proof when it contains this and its first line names a commit; default `user-attachments/assets` (a GitHub upload) |
-| `roles` | optional `[{"match", "role"}]` by block name (`agent`, `service`, `recorder`, `shell`, `orchestrator`), before the role is guessed from the block's process |
+| `roles` | optional `[{"match", "role"}]` by block name (`agent`, `service`, `recorder`, `shell`, `orchestrator`), before the role is guessed. A burst Effort started with a harness is an `agent` from its start; any other block is an agent once its harness reports to Rex, else a `service` or `shell` by its process |
 | `role_folders` | the folder for blocks that are not agents, default `{"recorder": "Recorders", "service": "Services", "shell": "Shells"}` |
 | `merge_ready` | what makes an open PR merge-ready, default `["ready", "green", "approved", "proof"]` (not a draft, checks pass, review approved, proof current). Drop one, or add a `check_commands` name: it runs in the PR's worktree and is unmet without one |
 | `nudge_max`, `nudge_after` | how often and after how long the engine (serve, or a Board) tells an idle, unfinished burst what is left, see Finishing |
@@ -75,9 +75,13 @@ with no recorded conversation gets a replacement, as below. If its block disappe
 session, its harness exited, it was archived, or the effort was closed, Effort creates a replacement with its own
 config and state. The old block keeps its original route. **Settings → Archived** lists closed blocks with recorded history.
 
-A first lead uses the default burst profile’s harness. An explicit effort’s configured `agent_cmd` takes precedence.
-Either command accepts `--agent codex` or `--agent claude` when creating a replacement or a first lead. A running
-lead keeps its harness. A verified Codex lead uses its own persistent daemon thread and rollout for structured chat.
+A project's lead harness belongs to the project. A first lead uses the default burst profile’s harness (global
+`burst.json` under the project's own settings), else claude. A replacement keeps the harness its previous lead started
+with. The effort that asks never decides it: opening a project from an effort, or with `-e NAME`, ignores that
+effort’s `agent_cmd`. Either command accepts `--agent codex` or `--agent claude` when creating a replacement or a
+first lead. A running lead keeps its harness. A lead whose harness exited while starting stays failed while the
+project would start the same harness again (restart it in Rex, or choose another). When the project's harness has
+changed since, the next open, **Retry** included, starts a replacement with it. A verified Codex lead uses its own persistent daemon thread and rollout for structured chat.
 Claude’s built-in harness loads the bundled transcript hook for a new team lead. When a provider requires sign-in,
 use **Sign in to Codex** or **Sign in to Claude**, finish in Terminal, then choose **Retry**. Known launch failures with `--json` return a nonzero
 exit status and write a JSON object on stderr with `code`, `message` and, when known, `agent` or `session`. A missing built-in executable also identifies its installer in `installAgent`. Project lead creation supports local hosts.

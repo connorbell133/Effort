@@ -6,6 +6,7 @@ import { blockChain } from "../shared/blockChain.ts";
 import { parseJsonFile } from "../shared/damagedFile.ts";
 import { harnessName, type ChatMessage, type TranscriptQuery, type TranscriptSlice } from "../shared/effort.ts";
 import { harnessFor } from "./harness/index.ts";
+import { assignSenders, readSent } from "./sentLedger.ts";
 import { pageRange, readTranscript, sliceOf } from "./transcript.ts";
 
 type Json = Record<string, any>;
@@ -33,7 +34,7 @@ const readHistory = (stateDir: string, blockId: string, effortState?: string) =>
           switchModel: typeof r?.switch_model === "string" ? r.switch_model : null });
       }
     }
-    return sessions.length ? { sessions, dir, current: chain.at(-1)! } : null;
+    return sessions.length ? { sessions, dir, chain, current: chain.at(-1)! } : null;
   };
   if (effortState) return readFile(effortState, "utf8").then(data => read(parseJsonFile(effortState, data), dirname(effortState)), error => {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
@@ -146,7 +147,12 @@ export async function chatSlice(stateDir: string, blockId: string, query: Transc
     offset: last.offset,
     digest: last.digest,
   } : undefined;
-  const qualify = (m: ChatMessage, i: number): ChatMessage => {
+  // Who typed each user turn: the transcript records Effort's and other blocks' messages as the person's.
+  // Each send claims one turn, in order, so the whole chat is read here; only the rows sent are copied.
+  const senders = history ? assignSenders(parts.flatMap(p => p.log?.parser.out ?? []), readSent(history.dir), new Set(history.chain)) : null;
+  const qualify = (raw: ChatMessage, i: number): ChatMessage => {
+    const sender = senders?.get(raw);
+    const m = sender ? { ...raw, sender } : raw;
     if (sessions.length === 1) return m;
     const images = m.tool?.images?.map(img => ({ ...img, tool: `${i}:${img.tool}` }));
     return { ...m, id: `${i}:${m.id}`, ...(images && { tool: { ...m.tool!, images } }) };

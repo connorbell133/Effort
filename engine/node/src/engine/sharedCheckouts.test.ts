@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -478,14 +478,18 @@ test("the Codex edit hook rex-effort passes runs `touched` for real, without $RE
   updateState(cfg, (st) => void (st.transcripts.C = { session_id: "thread-c", kind: "codex" }));
   const command = editHooks(starter.agents.codex)!.PreToolUse[0].hooks[0].command as string;
   const { REX_BLOCK: _, ...env } = process.env;
-  const run = (cwd: string) =>
-    execFileSync("sh", ["-c", command], {
-      cwd,
-      env,
-      encoding: "utf8",
-      input: JSON.stringify({ session_id: "thread-c", cwd, tool_name: "apply_patch", tool_use_id: "p", hook_event_name: "PreToolUse",
-        tool_input: { command: "*** Begin Patch\n*** Add File: docs/x.md\n+x\n*** End Patch" } }),
-    });
+  // The hook's input comes from a file, as a pipe would break (EPIPE) when the unguarded hook exits before reading it.
+  const run = (cwd: string) => {
+    const input = join(tmp, "hook-input.json");
+    writeFileSync(input, JSON.stringify({ session_id: "thread-c", cwd, tool_name: "apply_patch", tool_use_id: "p", hook_event_name: "PreToolUse",
+      tool_input: { command: "*** Begin Patch\n*** Add File: docs/x.md\n+x\n*** End Patch" } }));
+    const fd = openSync(input, "r");
+    try {
+      return execFileSync("sh", ["-c", command], { cwd, env, encoding: "utf8", stdio: [fd, "pipe", "pipe"] });
+    } finally {
+      closeSync(fd);
+    }
+  };
   assert.equal(run(plain), "", "an unguarded checkout never starts Node");
   const out = JSON.parse(run(guarded));
   assert.equal(out.hookSpecificOutput.permissionDecision, "deny");
