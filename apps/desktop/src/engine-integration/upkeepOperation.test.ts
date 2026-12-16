@@ -135,7 +135,7 @@ for (const mode of ["engine", "engine without Rex events"]) {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(args), signal,
       });
       const value = await response.json();
-      if (!response.ok) throw Error(value.error || "Bridge request failed");
+      if (!response.ok) throw Object.assign(Error(value.error || "Bridge request failed"), { code: value.code });
       return value as T;
     };
     const ask = <T,>(method: string, ...args: unknown[]) => call<T>(method, args);
@@ -148,7 +148,10 @@ for (const mode of ["engine", "engine without Rex events"]) {
         break;
       } catch (error) {
         if (ownerReady.aborted) throw Error("The gateway did not connect to the upkeep fixture engine", { cause: error });
-        if (!(error instanceof Error) || error.message !== "Engine unavailable") throw error;
+        // Until the greeting the bridge answers that the engine is starting (503 engine_starting, EFT-277); older
+        // gateways answered "Engine unavailable". Anything else is a real failure.
+        const starting = error instanceof Error && ((error as Error & { code?: string }).code === "engine_starting" || error.message === "Engine unavailable");
+        if (!starting) throw error;
         await delay(25);
       }
     }
