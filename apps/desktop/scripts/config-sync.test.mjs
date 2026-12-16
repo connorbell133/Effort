@@ -221,6 +221,15 @@ try {
   await cap(s2).press("Tab");
   await s2.waitForTimeout(500);
   assert.equal(savedCap(), 6, "Escape writes nothing");
+  // A field focused but not edited follows the other window's save, says nothing, and Enter does not write it back.
+  await cap(s2).focus();
+  await cap(s1).fill("8");
+  await cap(s1).press("Enter");
+  await s2.waitForFunction(() => document.querySelector('[aria-label="Max parallel checkouts"]')?.value === "8");
+  assert.equal(await s2.getByText(/Changed elsewhere/).count(), 0, "no notice without an edit");
+  await cap(s2).press("Enter");
+  await s2.waitForTimeout(500);
+  assert.equal(savedCap(), 8, "Enter on an unedited field writes nothing back");
   }
   assert.deepEqual(errors, []);
   console.log("config sync between windows: ok");

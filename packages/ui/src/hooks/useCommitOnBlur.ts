@@ -5,7 +5,8 @@ import { type ChangeEvent, type KeyboardEvent, useEffect, useRef, useState } fro
  * saves the same setting to something other than the draft, `onSavedChange` is told the new saved value (null once
  * that is no longer so), so the field can say so (EFT-307).
  *
- * While the saved value has changed elsewhere, only an explicit choice settles the draft (EFT-331): Enter writes it
+ * A focused field with no edit follows a value saved elsewhere and never writes it back. While the saved value has
+ * changed elsewhere under an edit, only an explicit choice settles the draft (EFT-331): Enter writes it
  * over the newer value, Escape takes the newer value. Leaving the field writes nothing and keeps the draft and the
  * notice, so a Tab or a click elsewhere can never overwrite a value the person has not chosen to replace. Should the
  * conflict clear while the field is not focused (the saved value goes back to the one the draft was based on), the
@@ -20,8 +21,15 @@ export function useCommitOnBlur(
   const [draft, setDraft] = useState<string | null>(null);
   const valueOnFocus = useRef(value);
   const focused = useRef(false);
-  const elsewhere = draft !== null && draft !== value && value !== valueOnFocus.current ? value : null;
+  // Only an edit can conflict: a field focused but not changed simply follows a value saved elsewhere.
+  const edited = draft !== null && draft !== valueOnFocus.current;
+  const elsewhere = edited && draft !== value && value !== valueOnFocus.current ? value : null;
   useEffect(() => { onSavedChange?.(elsewhere); }, [elsewhere]);
+  useEffect(() => {
+    if (draft === null || edited || value === valueOnFocus.current) return;
+    valueOnFocus.current = value;
+    setDraft(value);
+  }, [value, draft, edited]);
 
   // A draft left behind during a conflict, whose conflict has since cleared.
   const settle = draft !== null && elsewhere === null && !focused.current;
