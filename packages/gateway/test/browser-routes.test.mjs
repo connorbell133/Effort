@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { browserCall, browserResult, browserUnsupported, canForwardBrowserCall, isBrowserMethod, isBrowserWrite, isGlobalBrowserEdit } from "../src/browserRoutes.ts";
+import { browserCall, browserLocalOnly, browserResult, browserUnsupported, canForwardBrowserCall, isBrowserMethod, isBrowserWrite, isGlobalBrowserEdit } from "../src/browserRoutes.ts";
 import { isBridgeMethod } from "../src/namedMethods.ts";
 import { readFileSync } from "node:fs";
 
@@ -171,4 +171,12 @@ test("browser cleanup preserves confirmation tokens and requires exact selection
   assert.equal(isBrowserWrite("upkeepPreview"), false);
   assert.equal(isBrowserWrite("upkeepApply"), true);
   assert.equal(isBrowserWrite("closeBlock"), true);
+});
+
+test("/bridge/info's localOnly is exactly what a browser cannot call for a connection (EFT-326)", () => {
+  // The UI hides a connection's Setup from this list, so it must be the list routing refuses.
+  assert.ok(browserLocalOnly.includes("setupStatus"));
+  for (const name of namedMethods.filter(isBrowserMethod))
+    assert.equal(browserLocalOnly.includes(name), !canForwardBrowserCall(name), name);
+  assert.match(readFileSync(new URL("../src/standalone.ts", import.meta.url), "utf8"), /info: \{[^}]*localOnly: browserLocalOnly/);
 });

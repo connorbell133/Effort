@@ -213,6 +213,15 @@ the client writes the request reports `timeout_after_dispatch` or `disconnected_
 The operation may already have run. Reconnecting negotiates compatibility again and leaves recovery to the caller.
 Use the original error for [SDK request recovery](#sdk-request-recovery).
 
+The engine runs commands in bounded groups of workers: workflow commands, settings, delivery, waits, hooks,
+provisioning, burst checks, pull request diffs, and burst launches with queue starts. A command that finds its group
+full waits its turn, oldest first, and a freed slot goes to the oldest waiting command. It may spend at most half of
+its deadline waiting, so it always starts with at least half left. The engine refuses it with `busy` when that wait
+ends, or at once when 16 commands per slot are already waiting. A `busy` command never started, so the SDK reports it
+as not dispatched and it is safe to send again. Burst launches report the same refusal in a `failed` receipt. The
+`checkout.touched` hook does not wait: a full group answers `use-local` at once. Clients older than `busy` reject it
+as a contract error.
+
 Desktop and browser preflight use the `burst.check` query when the selected host advertises it. The host runs
 the read-only check in a worker, leaving the service free to answer other requests. Hosts without support use
 the existing CLI preflight. An error from a supported host is shown by the client.
@@ -417,7 +426,9 @@ went: the whole EffortHome) and `{summary}` (an EffortSummary). The service drop
 
 The service requests session snapshots over the link and passes them to the same `collect()` the CLI runs. A `rex do` script can't read its stdin while it listens for events, so the link
 reads requests from a FIFO through `rex.exec.start({"cat", FIFO})`; when serve goes, the FIFO closes, `cat` ends and
-the link stops itself. State writes stay under `state.json.lock` from every process (CLI, Board, serve), and a write
+the link stops itself. State writes stay under `state.json.lock` from every process (CLI, Board, serve). Each write is flushed to a temporary
+file and renamed over `state.json`, and the replaced file is kept as `state.json.prev`, so a crash leaves the old or new
+state, never part of one. A write
 that changes nothing is not made, so serve's file watch wakes only for real changes.
 
 ## Closed blocks and archive

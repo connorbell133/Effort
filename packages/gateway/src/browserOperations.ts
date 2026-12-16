@@ -36,17 +36,26 @@ export function browserSdkHandlers(client: Client, changed: () => void, setupAtt
     const entries = [...efforts];
     // Bound reads and share overlapping scans without keeping an ownership decision across requests.
     for (let from = 0; from < entries.length; from += 4) {
-      const batch = await Promise.all(entries.slice(from, from + 4).map(async ([effort, live]) => {
-        const rows = await client.requestEngine("archived", { effort });
-        const board = includeLive && live ? await client.requestEngine("board", { effort }) : null;
-        return {
-          effort,
-          archived: new Set(rows.flatMap(row => typeof row.predecessor === "string" ? [row.id, row.predecessor] : [row.id])),
-          live: new Set(board?.blocks.flatMap(row => [row.id, row.predecessor, ...(Array.isArray(row.previous) ? row.previous : [])]
-            .filter((id): id is string => typeof id === "string"))),
-        };
+      const batch = await Promise.all(entries.slice(from, from + 4).map(async ([effort, live]): Promise<Inventory | null> => {
+        try {
+          const rows = await client.requestEngine("archived", { effort });
+          const board = includeLive && live ? await client.requestEngine("board", { effort }) : null;
+          return {
+            effort,
+            archived: new Set(rows.flatMap(row => typeof row.predecessor === "string" ? [row.id, row.predecessor] : [row.id])),
+            live: new Set(board?.blocks.flatMap(row => [row.id, row.predecessor, ...(Array.isArray(row.previous) ? row.previous : [])]
+              .filter((id): id is string => typeof id === "string"))),
+          };
+        } catch (error) {
+          // One effort the engine cannot read (a damaged state file, EFT-314) holds none of the blocks this lookup can
+          // see; the other efforts and plain sessions still resolve. Its own row names the file. The engine being
+          // unavailable is not one effort's failure and still ends the lookup.
+          if (!(error instanceof EngineError) || error.code !== "operation_failed") throw error;
+          console.warn("Block lookup skipped effort " + effort + ": " + error.message);
+          return null;
+        }
       }));
-      result.push(...batch);
+      for (const row of batch) if (row) result.push(row);
     }
     return result;
   }

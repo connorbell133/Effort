@@ -516,9 +516,11 @@ test("a host with a password is locked until the connection has it, and a wrong 
   const r = router(t, { board: async () => null }, { studio: studio.url }, { passwords });
 
   await until(async () => (await r.status("studio"))?.state === "locked", "studio locked");
-  assert.match((await r.status("studio"))!.error!, /asks for its bridge password/);
+  // The status is the host's answer only: each client's Connections page names its own control (EFT-326).
+  assert.equal((await r.status("studio"))!.error, "studio asks for its bridge password.");
   assert.equal((await r.status("studio"))!.password, false);
-  await assert.rejects(() => r.handlers.board("main@studio"), /asks for its bridge password/);
+  // A failed call has no page around it, so it says where the password is set.
+  await assert.rejects(() => r.handlers.board("main@studio"), /^Error: studio asks for its bridge password\. .*desktop app, in Settings → Connections\.$/);
 
   // Saving checks with the host first: nothing wrong is kept, and none given is said.
   await assert.rejects(() => r.handlers.hostSet("studio", studio.url, "wrong"), /studio did not accept that password/);
@@ -536,9 +538,9 @@ test("a host with a password is locked until the connection has it, and a wrong 
 
   // The host's password changes: the connection says so, and the new one brings it back.
   password = "another";
-  await assert.rejects(() => r.handlers.board("main@studio"), /did not accept the saved password/); // the open connection learns it from a call
+  await assert.rejects(() => r.handlers.board("main@studio"), /did not accept the saved password\. .*Settings → Connections/); // the open connection learns it from a call
   await until(async () => (await r.status("studio"))?.state === "locked", "studio locked again");
-  assert.match((await r.status("studio"))!.error!, /did not accept the saved password/);
+  assert.equal((await r.status("studio"))!.error, "studio did not accept the saved password.");
   assert.equal(((await r.handlers.portfolio()) as EffortSummary[])[0]!.live, false);
   await r.handlers.hostSet("studio", studio.url, "another");
   await r.up("studio");

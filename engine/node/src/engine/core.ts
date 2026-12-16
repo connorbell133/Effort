@@ -9,6 +9,8 @@ import {
   createReadStream,
   closeSync,
   existsSync,
+  fsyncSync,
+  linkSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -18,12 +20,14 @@ import {
   renameSync,
   rmSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { STATE_DIR, effortHome as homePath } from "../adapters/effortPaths.ts";
 import { blockChain } from "../shared/blockChain.ts";
+import { DamagedFileError, parseJsonFile } from "../shared/damagedFile.ts";
 import type { MessageSender, TerminalPrompt, TerminalKey } from "../shared/effort.ts";
 import { recordSentFor } from "../adapters/sentLedger.ts";
 
@@ -124,18 +128,56 @@ export function scope(cfg: Bag) {
   return null;
 }
 const absent = (e: unknown) => (e as NodeJS.ErrnoException).code === "ENOENT";
-export function readJson(path: string): Bag {
-  return JSON.parse(readFileSync(path, "utf8"));
+export { DamagedFileError };
+/** One effort's state file is damaged. Every reader over all efforts reports it and carries on with the others. */
+export class DamagedStateError extends DamagedFileError {
+  readonly effort: string;
+  constructor(effort: string, path: string, reason: string) {
+    super(path, reason, `effort ${effort}: its state file ${path} is damaged (${reason}). ` +
+      `Repair it with: rex-effort -e ${effort} doctor --repair`);
+    this.name = "DamagedStateError";
+    this.effort = effort;
+  }
 }
-export function writeJson(path: string, data: unknown) {
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = join(dirname(path), "." + basename(path) + "." + randomUUID());
+export function readJson(path: string): Bag {
+  return parseJsonFile(path, readFileSync(path, "utf8"));
+}
+function syncPath(path: string) {
+  const fd = openSync(path, "r");
+  try { fsyncSync(fd); } finally { closeSync(fd); }
+}
+/**
+ * Replace `path` with `data` so that a reader or a crash sees the old file or the new one, never part of either: the new
+ * file is written and flushed beside it, then renamed over it, and the directory is flushed so the rename lasts.
+ * `previous` keeps the replaced file under that name (a hard link, so it costs no copy).
+ */
+export function writeJson(path: string, data: unknown, { previous }: { previous?: string } = {}) {
+  const dir = dirname(path);
+  mkdirSync(dir, { recursive: true });
+  const tmp = join(dir, "." + basename(path) + "." + randomUUID());
   try {
-    writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+    const fd = openSync(tmp, "wx", 0o600);
+    try {
+      writeFileSync(fd, JSON.stringify(data, null, 2) + "\n");
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    if (previous) {
+      rmSync(previous, { force: true });
+      try { linkSync(path, previous); } catch (e) { if (!absent(e)) throw e; }
+    }
     renameSync(tmp, path);
+    syncPath(dir);
   } finally {
     rmSync(tmp, { force: true });
   }
+}
+/** The last state an effort wrote before its current one: what `doctor --repair` restores. */
+export const previousState = (cfg: Bag) => cfg.state + ".prev";
+/** Every write of an effort's state. The caller holds the state lock. */
+export function writeState(cfg: Bag, st: Bag) {
+  writeJson(cfg.state, st, { previous: previousState(cfg) });
 }
 export function configFiles(): string[] {
   const dir = join(effortHome, "efforts");
@@ -148,6 +190,23 @@ export function configFiles(): string[] {
     throw e;
   }
 }
+/**
+ * The config of the effort that runs in the Rex session `label`. Another effort's damaged config does not stop the
+ * lookup; it is named only when no readable config matches, since that one might have been the match.
+ */
+function configForSession(label: string): string | undefined {
+  let damaged: DamagedFileError | undefined;
+  for (const file of configFiles()) {
+    try {
+      if (readJson(file).session === label) return file;
+    } catch (e) {
+      if (!(e instanceof DamagedFileError)) throw e;
+      damaged ??= e;
+    }
+  }
+  if (damaged) throw new DamagedFileError(damaged.path, damaged.reason,
+    `cannot tell whether an effort runs in ${label}: the effort config ${damaged.path} is damaged (${damaged.reason})`);
+}
 export function loadConfig(spec = "", { allowPath = true }: { allowPath?: boolean } = {}): Bag {
   const named = join(effortHome, "efforts", spec + ".json");
   let path: string | undefined;
@@ -157,7 +216,7 @@ export function loadConfig(spec = "", { allowPath = true }: { allowPath?: boolea
   let label = spec;
   if (!path) {
     if (!spec || /^(session|block):/.test(spec)) label = sessionLabel(sessionId(spec));
-    path = configFiles().find((f) => readJson(f).session === label);
+    path = configForSession(label);
   }
   const raw = path ? readJson(path) : {};
   if ("orchestrators" in raw) {
@@ -183,11 +242,15 @@ export function initConfig(label: string, name = label.replace(/[^A-Za-z0-9_.-]+
   const dir = join(effortHome, "efforts");
   mkdirSync(dir, { recursive: true });
   const path = join(dir, name + ".json");
-  writeFileSync(
-    path,
-    JSON.stringify({ session: label, orchestrator: null, tickets_dir: null, recorder: null, ...fields }, null, 2) + "\n",
-    { flag: "wx", mode: 0o600 },
-  );
+  // Written whole beside it, then linked into place: link refuses an existing name, as "wx" did, and never shows a part.
+  const tmp = join(dir, "." + name + ".json." + randomUUID());
+  try {
+    writeJson(tmp, { session: label, orchestrator: null, tickets_dir: null, recorder: null, ...fields });
+    linkSync(tmp, path);
+    syncPath(dir);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
   return path;
 }
 
@@ -246,10 +309,17 @@ export function loadState(cfg: Bag): Bag {
   try {
     st = readJson(cfg.state);
   } catch (e) {
+    if (e instanceof DamagedFileError) throw new DamagedStateError(cfg.name, cfg.state, e.reason);
     if (!absent(e)) throw e;
     st = {};
   }
-  if (!st || typeof st !== "object" || Array.isArray(st)) throw new Error(`invalid state in ${cfg.state}`);
+  if (!st || typeof st !== "object" || Array.isArray(st))
+    throw new DamagedStateError(cfg.name, cfg.state, "it holds " + (Array.isArray(st) ? "a list" : JSON.stringify(st)) + ", not an object");
+  return withStateDefaults(st);
+}
+/** The state of an effort that has none yet. */
+export const emptyState = (): Bag => withStateDefaults({});
+function withStateDefaults(st: Bag): Bag {
   for (const k of [
     "requested",
     "compare",
@@ -287,12 +357,37 @@ export async function updateStateWhenUnlocked<T>(cfg: Bag, fn: (st: Bag) => T, s
   }
   finally { release(); }
 }
+/**
+ * Make a damaged state file readable again: set it aside beside itself (state.json.damaged-TIME, never deleted) and put
+ * back the last good state this effort wrote, or start empty when there is none. A readable state is left alone.
+ */
+export function repairState(cfg: Bag): string | null {
+  return withLock(cfg.state + ".lock", () => {
+    try {
+      loadState(cfg);
+      return null;
+    } catch (e) {
+      if (!(e instanceof DamagedStateError)) throw e;
+    }
+    let last: Bag | null = null;
+    try {
+      const prev = readJson(previousState(cfg));
+      if (prev && typeof prev === "object" && !Array.isArray(prev)) last = prev;
+    } catch { /* no good copy: start empty */ }
+    const aside = cfg.state + ".damaged-" + new Date().toISOString().replace(/[:.]/g, "-");
+    renameSync(cfg.state, aside);
+    writeJson(cfg.state, last ?? {});
+    return last
+      ? `restored ${cfg.state} from the last good copy; the damaged file is now ${aside}`
+      : `no good copy of ${cfg.state} was kept, so it starts empty (this effort forgets its bursts, holds and chats); the damaged file is now ${aside}`;
+  });
+}
 function editState<T>(cfg: Bag, fn: (st: Bag) => T): T {
   const st = loadState(cfg);
   const before = JSON.stringify(st);
   const result = fn(st);
   if (result instanceof Promise) throw new Error("state updates must be synchronous");
-  if (JSON.stringify(st) !== before) writeJson(cfg.state, st);
+  if (JSON.stringify(st) !== before) writeState(cfg, st);
   return result;
 }
 /** The current block for any block an agent once ran in (a full id, or its last 6+ characters), across switches and reopens. */

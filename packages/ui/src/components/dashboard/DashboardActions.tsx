@@ -14,7 +14,7 @@ import { runLabel, skillPlan } from "../skills/skillChoices.logic";
 import { upkeepInputs, upkeepPlan, type PlanSection } from "./dashboard.logic";
 import { archiveLines, archiveSummary } from "./archive.logic";
 import { CheckoutPlanRow, type CheckoutProposal } from "./CheckoutMap";
-import { BurstRecoveryNotice, useBurstRecovery } from "./BurstRecovery";
+import { BurstFailureNotice, BurstRecoveryNotice, useBurstRecovery } from "./BurstRecovery";
 import { cn, isMacPlatform } from "../../lib/utils";
 import { burstDrafts, checkoutOptions, isSubmitChord, RUN_NOW, runOptions, type PickerOption } from "./burstDialog.logic";
 import { Button } from "../ui/button";
@@ -147,14 +147,16 @@ function BurstDialogForEffort({
       setPath("");
       setAfter("");
       setBlockName("");
+      recovery.clearFailure();
     }
     onOpenChange(o);
   };
-  const recovery = useBurstRecovery(home.name, () => close(false, true));
+  const recovery = useBurstRecovery(home.name, () => close(false, true), { inline: true });
   const submit = async () => {
     const launch = api.burst;
     if (!launch || !task.trim() || !ready || submitting.current || recovery.requestId) return;
     submitting.current = true;
+    recovery.clearFailure();
     const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
     setBusy(true);
     try {
@@ -286,6 +288,7 @@ function BurstDialogForEffort({
                 onAdd={(path) => setAdded((a) => [...a, path])}
               />
             ) : null}
+            <BurstFailureNotice recovery={recovery} />
             <BurstRecoveryNotice recovery={recovery} busy={busy} />
           </DialogPanel>
           <DialogFooter>
@@ -373,7 +376,7 @@ function PlanView({ sections, skip, onSkip }: { sections: PlanSection[]; skip?: 
           <ul className="divide-y divide-border/60 rounded-lg border border-border/70">
             {s.items.map((i) => (
               <li key={`${i.name} ${i.detail ?? ""}`} title={i.title}>
-                <label className={cn("flex min-w-0 items-center gap-3 px-3 py-1.5 text-sm", i.id && onSkip && "cursor-pointer hover:bg-accent/50")}>
+                <label className={cn("flex min-w-0 items-start gap-3 px-3 py-1.5 text-sm", i.id && onSkip && "cursor-pointer hover:bg-accent/50")}>
                   {onSkip ? (
                     <Checkbox
                       checked={!!i.id && !skip?.has(i.id)}
@@ -382,8 +385,12 @@ function PlanView({ sections, skip, onSkip }: { sections: PlanSection[]; skip?: 
                       aria-label={`${s.label}: ${i.name}`}
                     />
                   ) : null}
-                  <span className={cn("shrink-0 font-medium", s.key !== "kept" && !(i.id && skip?.has(i.id)) && "text-foreground")}>{i.name}</span>
-                  {i.detail ? <span className="min-w-0 truncate text-xs text-muted-foreground">{i.detail}</span> : null}
+                  {/* Name, then what happens or why it is kept: each wraps (a 64-character name, a path), the detail on
+                      the next line when the name leaves no room, so neither leaves the row nor is cut off. */}
+                  <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 wrap-anywhere">
+                    <span className={cn("min-w-0 font-medium", s.key !== "kept" && !(i.id && skip?.has(i.id)) && "text-foreground")}>{i.name}</span>
+                    {i.detail ? <span className="min-w-0 text-xs text-muted-foreground">{i.detail}</span> : null}
+                  </span>
                 </label>
               </li>
             ))}

@@ -9,6 +9,7 @@ import {
   configFiles,
   loadConfig,
   rawBlocks,
+  DamagedStateError,
   loadState,
   record,
   rex,
@@ -61,7 +62,14 @@ function checkoutUse(cfg: Bag, sid: string | null, path: string, retired = new S
   const inCheckout = (cwd?: string) => !!cwd && inside(top, canonicalCheckoutPath(cwd));
   const blocks = live.filter(b => inCheckout(b.cwd)).sort((a, b) => String(a.id).localeCompare(String(b.id)));
   const queued = [cfg, ...configFiles().map(path => loadConfig(path))].some(config => {
-    const state = loadState(config);
+    let state: Bag;
+    try {
+      state = loadState(config);
+    } catch (e) {
+      // Unknown is not unused: the checkout is kept, and the reason names the file to repair (EFT-313).
+      if (e instanceof DamagedStateError) throw Error("cannot tell whether a queue launch uses it: " + e.message);
+      throw e;
+    }
     return queueOf(state).some(({ claim }) => (claim?.running || claim?.dispatching)
       && inCheckout(claim.resources?.checkout || state.spawned[claim.predecessor]?.dir));
   });

@@ -88,6 +88,18 @@ test("inventory, capability flags and examples agree with the portable contracts
   }
 });
 
+test("a busy owner's refusal says the command never started, and an execution failure says it may have", async t => {
+  const { client, sent, ping, receive } = fixture(t);
+  const busy = client.requestEngine("board", params);
+  await ping({ ...current, protocol: { ...current.protocol, operations } });
+  receive({ version: 1, id: sent[1].id, code: "busy", error: "The engine is busy running commands." });
+  await assert.rejects(busy, failure("busy", false));
+  const failed = client.requestEngine("board", params);
+  await tick();
+  receive({ version: 1, id: sent[2].id, code: "operation_failed", error: "Rex refused." });
+  await assert.rejects(failed, failure("operation_failed", true));
+});
+
 test("an older capability list leaves the catalog request off the wire", async t => {
   const { client, sent, ping, receive } = fixture(t);
   const params = { kind: "claude" };
