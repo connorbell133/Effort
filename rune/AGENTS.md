@@ -46,6 +46,23 @@ permission to expand a port ticket into a cross-client refactor.
 - Share construction between native execution and headless smoke. Keep render I/O-free and
   bounded; instrument only meaningful performance and lifecycle behavior.
 
+## Make each screen operable by agents
+
+- Give every interactive control and meaningful region, row, and status a stable Rune
+  key. Rune exposes keyed semantic nodes to its accessibility tree and maps their keys
+  to macOS accessibility identifiers. Derive repeated target IDs from the control's
+  purpose and the authoritative host and resource IDs. Preserve IDs across rerenders,
+  reordering, renames, and localization, and keep them unique within the window.
+- Use the correct accessibility role, action, name, and states. Keep the visible name
+  concise and add a description for context an operator needs before acting. For example,
+  **Send** can describe its effect as “Send the current draft to the selected worker on
+  this host.” For consequential actions, expose the recipient and effect in the
+  confirmation. Keep secrets and transcript content out of identifiers and descriptions.
+- Exercise the workflow by inspecting the accessibility tree and targeting named IDs.
+  Assert the role, name, relevant description, available actions, and state after acting.
+  For repeated controls, verify an agent selects the correct host and resource even when
+  labels match or the rows reorder. Verify native macOS accessibility on a live window.
+
 ## Review gate
 
 For every PR, identify the concrete behavior and affected domain, check the dependency
