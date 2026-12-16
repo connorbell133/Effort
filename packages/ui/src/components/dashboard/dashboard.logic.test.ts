@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Block, EffortHome, InboxItem, PR, Ticket } from "../../shared/effort";
-import { agentRows, editText, effortKpis, engineMetric, needsYou, otherBlocks, pageOf, profileKey, upkeepPlan, GONE_HOLDS } from "./dashboard.logic.ts";
+import { agentRows, editText, effortKpis, engineMetric, needsYou, otherBlocks, pageOf, profileKey, upkeepInputs, upkeepPlan, GONE_HOLDS } from "./dashboard.logic.ts";
 import { ticketStage, workTree } from "../../lib/effortWork.ts";
 
 const b = (id: string, role: Block["role"], state = "idle", parent: string | null = null) =>
@@ -132,4 +132,15 @@ test("engineMetric warns that the engine is stopped only for an effort, not for 
   assert.equal(plain.warn, false);
   assert.ok(plain.title);
   assert.deepEqual(engineMetric(null, undefined), { value: "Stopped", warn: true }, "no portfolio row yet keeps the old reading");
+});
+
+test("a cleanup preview reloads when the effort's blocks, queue or checkouts change, not when a block's status flips", () => {
+  const block = (id: string, status: string) => ({ id, role: "agent", name: id, status }) as unknown as EffortHome["blocks"][number];
+  const home = (blocks: EffortHome["blocks"], changes = 0) =>
+    ({ blocks, queue: [], checkouts: [{ path: "/w", branch: "main", head: "a", changes, blocks: blocks.map((b) => b.id) }] }) as unknown as EffortHome;
+  const before = upkeepInputs(home([block("block:lead", "working"), block("block:qa", "idle")]));
+  assert.equal(upkeepInputs(home([block("block:qa", "working"), block("block:lead", "idle")])), before);
+  assert.notEqual(upkeepInputs(home([block("block:lead", "idle")])), before);
+  assert.notEqual(upkeepInputs(home([block("block:lead", "working"), block("block:qa", "idle")], 1)), before);
+  assert.equal(upkeepInputs(null), null);
 });
