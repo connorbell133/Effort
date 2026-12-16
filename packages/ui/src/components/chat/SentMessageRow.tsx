@@ -6,7 +6,7 @@ import { ChevronRightIcon, SendIcon } from "lucide-react";
 import { useContext, useId, useState } from "react";
 
 import effortMark from "../../assets/effort-mark.svg";
-import { useEfforts } from "../../lib/api";
+import { useEffortHome, useEfforts } from "../../lib/api";
 import { cn } from "../../lib/utils";
 import ChatMarkdown from "../ChatMarkdown";
 import type { ChatMessage, MessageSender } from "../../shared/effort";
@@ -17,15 +17,24 @@ import { MessageCopyButton } from "./MessageCopyButton";
 import { sentFolded, sentLabel, sentPreview } from "./SentMessageRow.logic";
 import { formatTimestamp, formatTimestampTooltip } from "./TimelineRowParts";
 
-/** The sending block as this chat names it now ("Team Lead"), with a link to its conversation when it is live. */
+/**
+ * The sending block as this chat names it now ("Team Lead"), with a link to its conversation when it is live. A sender
+ * in another effort on this host is read from that effort's board, as the action cards' SentCard does.
+ */
 function useSenderBlock(sender: MessageSender) {
-  const home = useContext(CardsHomeContext);
-  const summaries = useEfforts();
-  if (sender.kind !== "block" || !home) return null;
-  const endpoint = { host: home.host, effort: sender.effort, block: sender.block, name: sender.name };
-  const summary = summaries?.find((e) => e.host === home.host && e.name === sender.effort);
-  const block = home.name === sender.effort ? recipientBlock(home.blocks, sender.block) : undefined;
-  return conversationDestination(endpoint, home, summary, block);
+  const current = useContext(CardsHomeContext);
+  const fromBlock = sender.kind === "block" ? sender : null;
+  const host = current?.host ?? null;
+  const summary = useEfforts()?.find((e) => e.host === host && e.name === fromBlock?.effort);
+  const local = !!current && current.name === fromBlock?.effort;
+  const other = useEffortHome(!local && fromBlock && summary ? summary.name : null);
+  if (!fromBlock || !current) return null;
+  const home = local ? current : other?.host === host ? other : null;
+  const endpoint = { host: current.host, effort: fromBlock.effort, block: fromBlock.block, name: fromBlock.name };
+  const block = recipientBlock(home?.blocks, fromBlock.block);
+  const { label, route } = conversationDestination(endpoint, home, summary, block);
+  // Without the block on a board, the recorded name (sentLabel) beats the generic "Sender".
+  return { label: block ? label : null, route };
 }
 
 export function SentMessageRow({ message, sender }: { message: ChatMessage; sender: MessageSender }) {

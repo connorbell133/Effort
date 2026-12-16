@@ -5,7 +5,9 @@ import { join } from "node:path";
 import test from "node:test";
 
 import type { ChatMessage } from "../shared/effort.ts";
-import { readSent, recordSent, senderOf } from "./sentLedger.ts";
+import { assignSenders, readSent, recordSent, type SentLedger } from "./sentLedger.ts";
+
+const senderOf = (m: ChatMessage, ledger: SentLedger, chain: ReadonlySet<string>) => assignSenders([m], ledger, chain).get(m);
 import { chatSlice } from "./transcriptHistory.ts";
 
 const temp = (t: { after(fn: () => void): void }) => {
@@ -49,6 +51,26 @@ test("a long send matches a transcript line that ends differently (attachments a
   const got = senderOf(user(brief + "\n/Users/connor/uploads/shot.png"), readSent(dir), new Set(["block:a"]));
   assert.deepEqual(got, { kind: "block", effort: "core", block: "block:lead", name: "Orchestrator" });
   assert.equal(senderOf(user("Read the brief and do the work."), readSent(dir), new Set(["block:a"])), undefined);
+});
+
+test("each send names one turn: the person typing the same words later is still the person", t => {
+  const dir = temp(t);
+  const from = { kind: "block", effort: "core", block: "block:lead", name: "Team Lead" } as const;
+  recordSent(dir, "block:a", "continue", from, new Date("2026-12-16T05:00:00Z"));
+  const turns = [user("continue", "2026-12-16T05:00:01.000Z"), user("continue", "2026-12-16T08:00:00.000Z")];
+  const senders = assignSenders(turns, readSent(dir), new Set(["block:a"]));
+  assert.deepEqual(senders.get(turns[0]!), from);
+  assert.equal(senders.get(turns[1]!), undefined);
+});
+
+test("repeated nudges with the same text claim their turns in order", t => {
+  const dir = temp(t);
+  const nudge = "You are not finished (report). Next: commit.";
+  for (const at of ["05:00:00", "05:10:00"]) recordSent(dir, "block:a", nudge, { kind: "effort", purpose: "nudge" }, new Date(`2026-12-16T${at}Z`));
+  const turns = ["05:00:01", "05:05:00", "05:10:01"].map((at, i) => ({ ...user(nudge, `2026-12-16T${at}.000Z`), id: "t" + i }));
+  const senders = assignSenders(turns, readSent(dir), new Set(["block:a"]));
+  // The second turn came before the second nudge was sent: the person typed it.
+  assert.deepEqual(turns.map((m) => senders.get(m)?.kind ?? null), ["effort", null, "effort"]);
 });
 
 test("the ledger survives a torn line and is read again when it changes", t => {

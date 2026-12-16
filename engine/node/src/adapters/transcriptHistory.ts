@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { blockChain } from "../shared/blockChain.ts";
 import { harnessName, type ChatMessage, type TranscriptQuery, type TranscriptSlice } from "../shared/effort.ts";
 import { harnessFor } from "./harness/index.ts";
-import { readSent, senderOf } from "./sentLedger.ts";
+import { assignSenders, readSent } from "./sentLedger.ts";
 import { pageRange, readTranscript, sliceOf } from "./transcript.ts";
 
 type Json = Record<string, any>;
@@ -147,10 +147,10 @@ export async function chatSlice(stateDir: string, blockId: string, query: Transc
     digest: last.digest,
   } : undefined;
   // Who typed each user turn: the transcript records Effort's and other blocks' messages as the person's.
-  const ledger = history ? readSent(history.dir) : null;
-  const chain = new Set(history?.chain ?? []);
+  // Each send claims one turn, in order, so the whole chat is read here; only the rows sent are copied.
+  const senders = history ? assignSenders(parts.flatMap(p => p.log?.parser.out ?? []), readSent(history.dir), new Set(history.chain)) : null;
   const qualify = (raw: ChatMessage, i: number): ChatMessage => {
-    const sender = ledger && senderOf(raw, ledger, chain);
+    const sender = senders?.get(raw);
     const m = sender ? { ...raw, sender } : raw;
     if (sessions.length === 1) return m;
     const images = m.tool?.images?.map(img => ({ ...img, tool: `${i}:${img.tool}` }));

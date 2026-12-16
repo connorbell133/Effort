@@ -78,7 +78,11 @@ function recordDelivery(cfg: Bag, block: Bag, text: string, actor: Awaited<Retur
 /** Who the recipient's chat names as the sender: the calling block, Effort itself, or no one (the person, from the app). */
 function sentBy(actor: Awaited<ReturnType<typeof sender>>, live: Bag[], by?: string): MessageSender | undefined {
   if (actor) {
-    const name = live.find(row => row.id === actor.block)?.name;
+    // `live` is the recipient's effort: a sender in another effort is named from its own state.
+    let name = live.find(row => row.id === actor.block)?.name;
+    if (typeof name !== "string") {
+      try { name = loadState(actor.cfg).spawned?.[actor.block]?.name; } catch { /* named by the chat instead */ }
+    }
     return { kind: "block", effort: actor.cfg.name, block: actor.block, ...(typeof name === "string" && { name }) };
   }
   return by === "engine" ? { kind: "effort", purpose: "notice" } : undefined;

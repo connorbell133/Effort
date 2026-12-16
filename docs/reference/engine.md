@@ -478,8 +478,10 @@ runs collapsed (`digest`, and `head` for the first 160 characters of a longer te
 rejection) or `{"kind":"block","effort","block","name"}` (`rex-effort send` from another block; `REX_EFFORT_BY=engine`
 counts as Effort). Messages the person sends (the app's composer, the Board's reply) are not recorded.
 
-The transcript read (`transcript.slice`) sets `sender` on a user turn whose digest matches a ledger line for that block
-or one it ran in before (any block, for a null `block`), recorded no more than 5 s after the turn. The chat shows such a
+The transcript read (`transcript.slice`) sets `sender` on user turns from the ledger lines for that block or one it ran in
+before (any block, for a null `block`). Each line names one turn: the first one, in order, with a matching digest that
+was recorded at or after the line (5 s of slack) and that no earlier line named. So repeated nudges with the same text
+name their turns in order, and the person typing the same words as an earlier send is still the person. The chat shows such a
 turn as a labelled row ("Kickoff from Effort", "Message from Team Lead"), a kickoff or handoff folded to its first line,
 never as the person's bubble. The ledger is written before the text is typed, so the delta that brings the turn already
 names its sender. At 1 MB `sent.jsonl` becomes `sent.1.jsonl`; both are read. A turn whose ledger line has rotated out of

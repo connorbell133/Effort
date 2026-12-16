@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { readSent, senderOf } from "../adapters/sentLedger.ts";
+import { assignSenders, readSent } from "../adapters/sentLedger.ts";
 import { deliverText } from "./core.ts";
 
 test("Effort's messages to a block name their sender in the ledger before they are typed (EFT-68)", t => {
@@ -21,7 +21,8 @@ test("Effort's messages to a block name their sender in the ledger before they a
   const nudge = "You are not finished (report). Next: commit.";
   deliverText({ state }, "block:a", nudge, "claude", { kind: "effort", purpose: "nudge" });
   assert.deepEqual(readFileSync(calls, "utf8").trim().split("\n"), ["ledger", "send", "ledger", "send-key"]);
-  const sent = senderOf({ id: "1", role: "user", text: nudge, at: new Date().toISOString() }, readSent(join(dir, "core")), new Set(["block:a"]));
+  const turn = { id: "1", role: "user" as const, text: nudge, at: new Date().toISOString() };
+  const sent = assignSenders([turn], readSent(join(dir, "core")), new Set(["block:a"])).get(turn);
   assert.deepEqual(sent, { kind: "effort", purpose: "nudge" });
   assert.ok(existsSync(join(dir, "core", "sent.jsonl")));
 });
