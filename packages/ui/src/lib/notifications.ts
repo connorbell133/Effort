@@ -66,6 +66,9 @@ export function startNotifications(router: AppRouter) {
       onScreen: onScreen(),
     });
     seen = out.seen;
+    // A browser that hasn't allowed notifications is a setting, not a failure: Settings → Notifications says so and
+    // asks. Only an attempt that could show and didn't is worth a warning (EFT-322: one per item was console noise).
+    if (!window.desktopBridge && notificationPermission() !== "granted") return;
     for (const n of out.show)
       void showNotification(n.title, n.body, () => go(n)).then((why) => why && console.warn(`notification not shown: ${why}`));
   };

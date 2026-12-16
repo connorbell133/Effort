@@ -31,9 +31,9 @@ import { editText } from "./dashboard.logic";
 import { CONFIG_NAME_MAX, configNameProblem } from "../../shared/configRules";
 import {
   hasProjectSetupProblems,
-  projectSetupProblems,
+  projectSetup,
   type ProjectSetupProblems,
-} from "./projectSetup.logic";
+} from "../../shared/projectSetupRules";
 
 /** The reason an input's value can't be saved, shown under it and announced with it. */
 function FieldProblem({ id, text }: { id: string; text?: string }) {
@@ -261,11 +261,16 @@ export function ProjectSetup({
   // A refused new profile is reported at its name field, never in the project setup form above it (EFT-291).
   const [profileError, setProfileError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const save = async (changes: Record<string, string | null>, report: (message: string | null) => void = setError) => {
+  // setupRevision: the setup this form loaded, sent with a save of its fields so the engine refuses it if another
+  // client saved the setup since (EFT-290). Single-key saves (jj, a new profile) send none. report: where a refusal shows.
+  const save = async (
+    changes: Record<string, string | null>,
+    { setupRevision, report = setError }: { setupRevision?: string; report?: (message: string | null) => void } = {},
+  ) => {
     setBusy(true);
     report(null);
     try {
-      const saved = await api.projectConfigUpdate!(effort, changes, config.host);
+      const saved = await api.projectConfigUpdate!(effort, changes, config.host, setupRevision);
       if (
         changes.name !== undefined ||
         changes.folders !== undefined ||
@@ -281,6 +286,8 @@ export function ProjectSetup({
       return true;
     } catch (e) {
       report(errorText(e));
+      // Read the setup again: if the refusal was a newer save, the notice below says so and offers both ways on.
+      onEdited();
       return false;
     } finally {
       setBusy(false);
@@ -290,12 +297,18 @@ export function ProjectSetup({
     name !== baseline.name ||
     JSON.stringify(folders) !== JSON.stringify(baseline.folders) ||
     JSON.stringify(linear) !== JSON.stringify(baseline.linear_projects);
-  const problems = projectSetupProblems({ name, folders, linear });
+  // The engine's own rules (shared/projectSetupRules.ts): the problems shown here are the ones a save would be refused
+  // for, and `normalized` is what the engine stores, so the form shows the stored value after a save.
+  const { value: normalized, problems } = projectSetup({ name, folders, linear_projects: linear });
   // The engine's own rule for a project profile name (shared/configNames.ts), so Add is never offered for a name it refuses.
   const newProfileProblem = configNameProblem(profileName, { project: true, taken: profiles?.map((p) => p.name) ?? [] });
   // An empty field disables Add without a message; anything typed that can't be added says why.
   const profileProblem = profileName ? (newProfileProblem ?? profileError) : null;
   const invalid = hasProjectSetupProblems(problems);
+  // Another client saved this project's setup after this form loaded it, while it has unsaved edits. Engines from
+  // before EFT-290 send no revision; their saves are not checked.
+  const changedElsewhere = dirty && config.setup_revision !== undefined && baseline.setup_revision !== undefined
+    && config.setup_revision !== baseline.setup_revision;
   // Leaving with unsaved edits asks first: in-app navigation shows the dialog below, and in a browser closing the tab gets
   // the browser's own prompt. Electron shows no prompt for a cancelled unload, so the desktop window is never held open.
   const leave = useBlocker({
@@ -316,24 +329,16 @@ export function ProjectSetup({
       <form
         onSubmit={(e) => {
           e.preventDefault();
+          if (changedElsewhere) return;
           void save({
-            ...(name !== baseline.name ? { name } : {}),
+            ...(name !== baseline.name ? { name: normalized.name } : {}),
             ...(JSON.stringify(folders) !== JSON.stringify(baseline.folders)
-              ? {
-                  folders: JSON.stringify(
-                    folders.map((f) => ({
-                      path: f.path.trim(),
-                      ...(f.repo?.trim() ? { repo: f.repo.trim() } : {}),
-                      ...(f.prefixes?.length ? { prefixes: f.prefixes } : {}),
-                    })),
-                  ),
-                }
+              ? { folders: JSON.stringify(normalized.folders) }
               : {}),
-            ...(JSON.stringify(linear) !==
-            JSON.stringify(baseline.linear_projects)
-              ? { linear_projects: JSON.stringify(linear) }
+            ...(JSON.stringify(linear) !== JSON.stringify(baseline.linear_projects)
+              ? { linear_projects: JSON.stringify(normalized.linear_projects) }
               : {}),
-          });
+          }, { setupRevision: baseline.setup_revision });
         }}
         className="space-y-8"
       >
@@ -438,8 +443,8 @@ export function ProjectSetup({
                       aria-label={`Linear project ${i + 1} ID`}
                       required
                       value={project.id}
-                      aria-invalid={problems.linear[i] ? true : undefined}
-                      aria-describedby={problems.linear[i] ? `linear-${i}-problem` : undefined}
+                      aria-invalid={problems.linear[i]?.id ? true : undefined}
+                      aria-describedby={problems.linear[i]?.id ? `linear-${i}-problem` : undefined}
                       onChange={(e) =>
                         setLinear(
                           linear.map((p, n) =>
@@ -452,6 +457,8 @@ export function ProjectSetup({
                     <Input
                       aria-label={`Linear project ${i + 1} name`}
                       value={project.name ?? ""}
+                      aria-invalid={problems.linear[i]?.name ? true : undefined}
+                      aria-describedby={problems.linear[i]?.name ? `linear-${i}-name-problem` : undefined}
                       onChange={(e) =>
                         setLinear(
                           linear.map((p, n) =>
@@ -472,7 +479,8 @@ export function ProjectSetup({
                     >
                       <Trash2Icon />
                     </Button>
-                    <FieldProblem id={`linear-${i}-problem`} text={problems.linear[i]} />
+                    <FieldProblem id={`linear-${i}-problem`} text={problems.linear[i]?.id} />
+                    <FieldProblem id={`linear-${i}-name-problem`} text={problems.linear[i]?.name} />
                   </div>
                 }
               />
@@ -483,10 +491,31 @@ export function ProjectSetup({
               </p>
             )}
           </SettingsSection>
-          {error && (
+          {changedElsewhere ? (
+            <div role="alert" className="mx-3 space-y-2 rounded-md border border-warning/40 bg-warning/8 px-3 py-2 text-sm sm:mx-4">
+              <p>
+                {config.name === baseline.name ? "This project's setup" : `This project's setup (now named ${config.name})`} was
+                saved somewhere else after you started editing. Saving now would replace it.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" size="xs" variant="outline" onClick={() => {
+                  setError(null);
+                  setName(config.name);
+                  setFolders(config.folders);
+                  setLinear(config.linear_projects);
+                  setBaseline(config);
+                }}>
+                  Load saved setup
+                </Button>
+                <Button type="button" size="xs" variant="ghost" onClick={() => { setError(null); setBaseline(config); }}>
+                  Keep my edits
+                </Button>
+              </div>
+            </div>
+          ) : error && (
             <p
               role="alert"
-              className="px-4 text-sm text-destructive-foreground"
+              className="px-4 text-sm text-destructive-foreground whitespace-pre-line"
             >
               {error}
             </p>
@@ -514,7 +543,7 @@ export function ProjectSetup({
             <Button
               type="submit"
               size="sm"
-              disabled={busy || !dirty || invalid || !api.projectConfigUpdate}
+              disabled={busy || !dirty || invalid || changedElsewhere || !api.projectConfigUpdate}
               aria-describedby={dirty && invalid ? "project-setup-blocked" : undefined}
             >
               {busy ? "Saving…" : "Save project setup"}
@@ -578,7 +607,7 @@ export function ProjectSetup({
                   until: "report",
                   place: "worktree",
                 }),
-              }, setProfileError).then((saved) => {
+              }, { report: setProfileError }).then((saved) => {
                 if (saved) setProfileName("");
               });
           }}

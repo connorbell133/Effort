@@ -96,7 +96,7 @@ type Operations = DiagnosticsRequests & TranscriptRequests & FinishOperations & 
   "setup.skills": [{ kind: "claude" | "codex" }, boolean];
   "effort.diagnosis": [Effort, { session: string; problems: string[] }];
   "hosts.routes.set": [{ routes: { name: string; url: string }[] }, { ok: true }];
-  "project.config.update": [{ effort: string; changes: Record<string, string | null> }, ProjectConfig];
+  "project.config.update": [{ effort: string; changes: Record<string, string | null>; setup_revision?: string }, ProjectConfig];
   "prompt.read": [PromptTarget, PromptFile];
   "prompt.write": [PromptTarget & { text: string | null }, PromptFile];
   "notes.append": [{ effort: string; requestId: string; text: string }, Note[]];
@@ -153,10 +153,11 @@ export type EngineParams<K extends EngineOperation> = Operations[K][0];
 export type EngineResult<K extends EngineOperation> = Operations[K][1];
 
 export type EngineRequest = {
-  [K in EngineOperation]: { version: typeof ENGINE_PROTOCOL_VERSION; id: number; op: K; params: EngineParams<K>; traceparent?: unknown }
+  [K in EngineOperation]: { version: typeof ENGINE_PROTOCOL_VERSION; id: number; op: K; params: EngineParams<K>; traceparent?: unknown; audience?: "app" }
 }[EngineOperation];
 
-const rejected = ["invalid_request", "unsupported_version", "unsupported_operation", "operation_failed"] as const;
+/** `busy`: the engine refused the command before starting it because every slot for it stayed taken. Safe to resend. */
+const rejected = ["invalid_request", "unsupported_version", "unsupported_operation", "operation_failed", "busy"] as const;
 export type EngineRejection = (typeof rejected)[number];
 export type EngineErrorCode = EngineRejection | "unavailable_before_dispatch" | "cancelled_before_dispatch"
   | "timeout_after_dispatch" | "disconnected_after_dispatch";
@@ -493,7 +494,10 @@ const validators: Validators = {
   "settings.set": { ...settingTarget, value: finishText },
   "settings.patch": { ...settingTarget, fields: value => editFields(value, false) },
   "settings.unset": settingTarget,
-  "project.config.update": { effort: validEffort, changes: value => editFields(value, true) },
+  "project.config.update": {
+    effort: validEffort, changes: value => editFields(value, true),
+    setup_revision: optional(value => typeof value === "string" && /^[0-9a-f]{16}$/.test(value)),
+  },
   "prompt.read": promptTarget,
   "prompt.write": { ...promptTarget, text: value => value === null || finishText(value) },
   "notes.append": { effort: validEffort, requestId: validOperationId, text: value => finishText(value) && value !== "" },
@@ -524,6 +528,8 @@ export const engineCapabilities = {
   version: ENGINE_PROTOCOL_VERSION,
   operations: Object.keys(validators) as EngineOperation[],
   traceContext: "w3c",
+  // A request may say it is the app's (`audience: "app"`): its refusals then name the app's choices, not CLI flags.
+  audiences: ["app"],
 };
 
 export const engineRequestId = (value: unknown): value is number =>
@@ -533,7 +539,8 @@ export function validateEngineRequest(value: Record<string, unknown>): EngineReq
   if (value.version !== ENGINE_PROTOCOL_VERSION)
     throw new EngineError("unsupported_version", "Unsupported engine protocol version");
   if (!engineRequestId(value.id) || typeof value.op !== "string" || !engineRecord(value.params)
-    || Object.keys(value).some(key => !["id", "op", "version", "params", "traceparent"].includes(key)))
+    || Object.keys(value).some(key => !["id", "op", "version", "params", "traceparent", "audience"].includes(key))
+    || (value.audience !== undefined && value.audience !== "app"))
     throw new EngineError("invalid_request", "Expected an engine request ID, operation and parameter object");
   if (!Object.hasOwn(validators, value.op))
     throw new EngineError("unsupported_operation", "Unsupported engine operation");

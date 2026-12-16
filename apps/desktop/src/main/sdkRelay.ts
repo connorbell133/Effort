@@ -13,6 +13,8 @@ export const sdkRelay = {
   error: EngineError,
   connect({ start, onEvent, onPatch, onState }: RelayOptions) {
     return createClient({
+      // The desktop's users act through the app's controls, so refusals are worded for them, not for the CLI.
+      audience: "app",
       onEvent,
       onPatch: patch => onPatch?.(patch as Parameters<NonNullable<typeof onPatch>>[0]),
       onState,

@@ -17,16 +17,29 @@ import {
 import { topLevel } from "./gitinfo.ts";
 import { projectOf, projectPath } from "./project.ts";
 import type { ProjectConfig } from "../shared/effort.ts";
+import { PROFILE_FIELDS, settingProblem } from "../shared/settingsSchema.ts";
 import { burstValueProblem, configNameProblem, UNSAFE_CONFIG_KEYS } from "../shared/configRules.ts";
 import { safePattern, type Bootstrap } from "./checkoutRuntime.ts";
+import { folderPath, hasProjectSetupProblems, projectSetup, projectSetupProblemText } from "../shared/projectSetupRules.ts";
+
+/** The keys the Project setup form saves together, and that setup_revision covers. */
+const setupKeys = ["name", "folders", "linear_projects"] as const;
+/**
+ * A save based on an older setup than the one stored. The client sent the setup_revision its form loaded, and another
+ * save has replaced that setup since: storing this one would silently undo the other (EFT-290).
+ */
+export const STALE_SETUP =
+  "Project setup was changed elsewhere after this form loaded. Load the saved setup, then make your change again.";
+/** Which saved setup a form was based on: name, folders and Linear projects, nothing else the project file holds. */
+export const setupRevision = (config: Pick<ProjectConfig, (typeof setupKeys)[number]>) =>
+  createHash("sha256").update(JSON.stringify(setupKeys.map(key => config[key]))).digest("hex").slice(0, 16);
 
 const object = (v: unknown): v is Bag => !!v && typeof v === "object" && !Array.isArray(v);
 const directory = join(effortHome, "projects");
 const pathOf = (key: string) => join(directory, createHash("sha256").update(key).digest("hex") + ".json");
 const unsafeKeys = UNSAFE_CONFIG_KEYS;
-const profileFields = new Set([
-  "agent", "model", "effort", "until", "place", "dir", "shared", "skills", "prompt", "proof", "plugin", "tools", "readonly",
-]);
+// A project profile takes the typed fields only: a harness flag of your own stays in global or effort settings.
+const profileFields = new Set(Object.keys(PROFILE_FIELDS));
 type Resolution = {
   records?: Bag[];
   members?: Bag[];
@@ -159,18 +172,8 @@ export const projectOwnedKey = (key: string) =>
 /** The project's Checkout policy: set on the project itself, never promoted from a member effort. */
 export const projectPolicyKey = (key: string) => key === "burst.checkout_policy" || key.startsWith("burst.checkout_policy.");
 /** checkout_policy.max_checkouts: a whole number 0 or more, 0 for no cap. -1, 1.5 and 1e20 are refused, not read as "no cap". */
-/**
- * What a refused max_checkouts is told, on every route that refuses one. It names both halves of the rule: "a whole
- * number" alone reads as if -1 passes it (EFT-275).
- */
-export const CHECKOUT_CAP_RULE = "expected a whole number 0 or more, 0 for no cap";
-export const validCheckoutCap = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
-const policyFields: Record<string, (v: unknown) => boolean> = {
-  mode: v => ["automatic", "ask", "manual"].includes(v as string),
-  max_checkouts: validCheckoutCap,
-  protected: v => Array.isArray(v) && v.every(p => typeof p === "string"),
-  pinned: v => Array.isArray(v) && v.every(p => typeof p === "string"),
-};
+// The max_checkouts rule lives in the settings schema with every other key's; these names stay for their importers.
+export { CHECKOUT_CAP_RULE, validCheckoutCap } from "../shared/settingsSchema.ts";
 
 export function projectConfig(cfg: Bag, identity = projectIdentity(cfg), includeLegacyFields = false): ProjectConfig {
   if (!identity) throw Error("This effort has no known project checkout");
@@ -189,6 +192,7 @@ export function projectConfig(cfg: Bag, identity = projectIdentity(cfg), include
     conflicts: [],
     ...(saved.bootstrap ? { bootstrap: saved.bootstrap } : {}),
   };
+  result.setup_revision = setupRevision(result);
   const candidates = new Map<string, Bag[]>();
   const members = [...(cache?.members ?? configFiles().sort().map(file => loadConfig(file)))];
   if (cache) cache.members = [...members];
@@ -272,8 +276,10 @@ function validate(data: Bag) {
   }
   if (data.burst.checkout_policy !== undefined) {
     if (!object(data.burst.checkout_policy)) throw Error("checkout_policy: expected an object");
-    for (const [key, value] of Object.entries(data.burst.checkout_policy))
-      if (!Object.hasOwn(policyFields, key) || !policyFields[key]!(value)) throw Error("invalid checkout_policy field: " + key);
+    for (const [key, value] of Object.entries(data.burst.checkout_policy)) {
+      const problem = settingProblem("global", "checkout_policy." + key, value);
+      if (problem) throw Error("invalid checkout_policy field: " + problem);
+    }
   }
   if (data.burst.default !== undefined && typeof data.burst.default !== "string") throw Error("default: expected profile name");
   if (data.burst.profiles !== undefined && !object(data.burst.profiles)) throw Error("profiles: expected an object");
@@ -282,11 +288,8 @@ function validate(data: Bag) {
     if (!/^[\w-]+$/.test(name) || reserved || !object(profile)) throw Error("invalid burst profile: " + name);
     for (const [key, value] of Object.entries(profile)) {
       if (!profileFields.has(key)) throw Error("unsupported profile field: " + key);
-      let valid = typeof value === "string";
-      if (key === "skills") valid = Array.isArray(value) && value.every(skill => typeof skill === "string");
-      if (["shared", "proof", "readonly"].includes(key)) valid = typeof value === "boolean";
-      if (!valid) throw Error("invalid profile field: " + key);
-      if (key === "place" && !["dir", "worktree"].includes(value as string)) throw Error("place: expected dir or worktree");
+      const problem = settingProblem("global", `profiles.${name}.${key}`, value);
+      if (problem) throw Error("invalid profile field: " + problem);
     }
   }
 }
@@ -302,15 +305,23 @@ function knownProfile(name: string, data: Bag, cfg: Bag): boolean {
     || has(file(join(engineResources, "starter", "burst.json")));
 }
 
-export function projectConfigUpdate(cfg: Bag, changes: Record<string, string | null>): ProjectConfig {
+/**
+ * Applies dotted-key changes to the project file under the projects lock. `setupRevision`, when given, is the
+ * setup_revision the caller's form loaded: a different stored setup refuses the save rather than overwrite it. Name,
+ * folders and Linear projects, when changed, are normalised and checked by the shared projectSetupRules, so the file
+ * holds what the form shows, and new local folders must exist.
+ */
+export function projectConfigUpdate(cfg: Bag, changes: Record<string, string | null>, setupRevisionSeen?: string): ProjectConfig {
   if (!object(changes) || !Object.keys(changes).length) throw Error("expected project changes");
   return withLock(join(effortHome, "projects.lock"), () => {
     // Another writer may have changed folder ownership before this lock was acquired.
     invalidateResolution();
     const current = projectConfig(cfg);
+    if (setupRevisionSeen !== undefined && setupRevisionSeen !== current.setup_revision) throw Error(STALE_SETUP);
     const path = pathOf(current.key);
     const data: Bag = existsSync(path) ? readJson(path) : { ...current, burst: {} };
     delete data.conflicts;
+    delete data.setup_revision;
     for (const [key, raw] of Object.entries(changes)) {
       if (!["name", "folders", "linear_projects", "jj_enabled", "bootstrap", "bootstrap.copy", "bootstrap.setup"].includes(key) && !projectOwnedKey(key) && !projectPolicyKey(key)) {
         throw Error("unsupported project key: " + key);
@@ -327,6 +338,8 @@ export function projectConfigUpdate(cfg: Bag, changes: Record<string, string | n
       if (raw === null) value = undefined;
       else {
         try { value = JSON.parse(raw); } catch { /* plain config string */ }
+        // A name is text: "2027" or "true" is that name, not a number or a boolean the name check then refuses.
+        if (key === "name" && typeof value !== "string") value = raw;
       }
       // The content rules judge only what this change brings; a value saved before them is reported in settings.
       const contentProblem = key.startsWith("burst.") ? burstValueProblem(key.split(".").slice(1), value) : null;
@@ -338,6 +351,20 @@ export function projectConfigUpdate(cfg: Bag, changes: Record<string, string | n
     data.folders ??= [{ path: current.root }];
     data.linear_projects ??= [];
     data.burst ??= {};
+    if (setupKeys.some(key => Object.hasOwn(changes, key))) {
+      const { value, problems } = projectSetup(data as Parameters<typeof projectSetup>[0]);
+      if (hasProjectSetupProblems(problems)) throw Error(projectSetupProblemText(problems));
+      if (Object.hasOwn(changes, "folders") && current.host === "local") {
+        const before = new Set(current.folders.map(folder => folderPath(folder.path) ?? folder.path));
+        value.folders.forEach((folder, i) => {
+          if (before.has(folder.path)) return; // a saved folder that has since gone does not block other edits
+          let isDirectory = false;
+          try { isDirectory = statSync(folder.path).isDirectory(); } catch { /* missing or unreadable */ }
+          if (!isDirectory) throw Error(`Context folder ${i + 1} path: No folder exists at ${folder.path}.`);
+        });
+      }
+      Object.assign(data, value);
+    }
     validate(data);
     for (const folder of data.folders) {
       const owner = projectIdentity({ project: { host: data.host, root: folder.path } });

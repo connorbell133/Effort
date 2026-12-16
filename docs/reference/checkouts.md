@@ -28,6 +28,7 @@ configured; it is read from `git worktree list` and the blocks. Each row gives:
   changed outside its area (`outside`), as far as rex-effort saw (below);
 - uncommitted paths (`git status`), and the PR of its branch;
 - `orphan` for a worktree with no block in it at all and no PR (an effort's own worktree, and a burst's, is not an orphan while its block lives, whether its harness is starting, exited, or the burst runs a plain command), and `MISSING` for a block's checkout that is gone.
+- Another effort's checkout is never an orphan here. A worktree this effort did not make is named as that effort's (`effort NAME's: its burst X`) when another effort's records name it: its own checkout, a burst's or closed block's folder, a fork, a shared or pinned checkout, or a queued launch. A worktree where a block of any other Rex session works is named the same way. When those records or sessions cannot be read, nothing is called an orphan.
 
 `--json` gives `Checkout[]`, also the effort home's `checkouts`; each block carries its `checkout`, `checkout_role`
 and, for a writer with an area, `owns`.
@@ -186,7 +187,7 @@ The same commands use Jujutsu for non-colocated workspaces. Colocated checkouts 
 - `merge-back NAME` previews a squash into the parent. If it would conflict, the parent files stay as they were. Choose `--resolve fork` to rebase the fork onto the parent or `--resolve parent` to leave the squash conflicts in the parent, then resolve them with `jj resolve`.
 - `abandon NAME` snapshots the work, bookmarks that change and forgets the workspace registration. Effort parks the directory next to its old location and prints where the files were saved. Use the bookmark with `fork NEW --base BOOKMARK` to bring the change back. The restored fork follows the original parent and includes the recovered changes in catch-up and merge-back.
 
-Sweep lists orphan checkouts with their revision and known uncommitted changes. Leave a checkout where it is to keep it, or use its checkout map action or `rex-effort abandon ABSOLUTE_PATH`. An unused, unpinned native fork that has merged back is forgotten after Effort saves a recovery bookmark. The archive includes ignored files. If the move fails, the output names the original location. If Jujutsu cannot snapshot a stale workspace, Effort keeps it for review.
+Sweep lists orphan checkouts with their revision and known uncommitted changes. Leave a checkout where it is to keep it, or use its checkout map action or `rex-effort abandon ABSOLUTE_PATH`. `abandon`, and `merge-back` removing a fork's worktree, read the other efforts' records and every Rex session again at that moment and refuse a checkout another effort has or another session's block works in, `--force` included; nothing is changed. Sweep never removes another effort's worktree or branch, even when its PR merged. An unused, unpinned native fork that has merged back is forgotten after Effort saves a recovery bookmark. The archive includes ignored files. If the move fails, the output names the original location. If Jujutsu cannot snapshot a stale workspace, Effort keeps it for review.
 
 ## Checkout policy
 
@@ -205,7 +206,9 @@ A refused burst fails with `texts.checkout_refused` (the mode and the reason fro
 `writer`, `manual`, `ask`, `cap`, each saying what is allowed). `writer` is a second writer of a checkout's area: a
 checkout's writers split it by file area (`--owns`), and the orchestrator and an unshared burst write the whole
 checkout (`checkout_writer`, `checkout_overlap` and `checkout_own` fill it in). `burst --check` and `burst` judge it by
-the same rule, so the check refuses whatever the launch would. Before the policy is asked, a burst that would make a new worktree, or a new branch in a
+the same rule, so the check refuses whatever the launch would. A request from the app (the desktop, or a browser
+through `serve --http`) gets `texts.checkout_refused_app` with `texts.checkout_reasons_app` instead, which name the
+Burst dialog's choices and Settings rather than flags (Engine, Who a refusal is worded for). Before the policy is asked, a burst that would make a new worktree, or a new branch in a
 pinned checkout, is refused when that worktree or branch already exists (`texts.checkout_taken`, naming the burst that
 made it when the effort's state has it). A branch and worktree are named from the burst's slug (lower-case ASCII
 letters and digits, every other run one `-`), so names that differ only in case, spaces or punctuation (`a.`, `-a`,

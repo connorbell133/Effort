@@ -1,4 +1,5 @@
 import { requestLocalOperation } from "./operationClient.ts";
+import { worded } from "./audience.ts";
 import { hasCallerGitEnvironment } from "./workflowEnvironment.ts";
 import type { UpkeepAction } from "../shared/upkeep.ts";
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
@@ -24,6 +25,7 @@ import { loadBurst } from "./burst.ts";
 import { checkoutLines } from "./checkouts.ts";
 import { mapLanes, mapLines } from "../shared/checkoutMap.ts";
 import { canonicalCheckoutPath, claimCheckout } from "./checkoutRuntime.ts";
+import { elsewhereOf, elsewhereText, otherEffortClaims } from "./checkoutClaims.ts";
 import { freePinned, policyOf } from "./checkoutPolicy.ts";
 import { guardDir, readRegistry, removeGuard } from "./ownership.ts";
 import { guardPublicationLock } from "./sharedCheckouts.ts";
@@ -94,7 +96,10 @@ export async function retirePlanned(
 ): Promise<boolean> {
   const key = "block:" + b.id;
   if (b.role === "orchestrator")
-    throw Error(b.name + " is the orchestrator: rex-effort close ends the whole effort");
+    throw Error(worded({
+      cli: b.name + " is the orchestrator: rex-effort close ends the whole effort",
+      app: b.name + " is the orchestrator. Archive effort ends the whole effort.",
+    }));
   const identity = (block: Bag) => cleanupBlockIdentity(block).slice(0, explicit ? 6 : undefined);
   const before = identity(b);
   const blocked = () => queueBlocks(loadState(cfg), b.id);
@@ -475,6 +480,13 @@ export async function sweep(
   const tops = new Set(dirs.map(checkoutTop).filter((top): top is string => !!top));
   const ownBlocks = new Set(d.blocks.map((b: Bag) => b.id));
   const pc = { dir: join(stateDir, ".pr-cache"), ttl: cfg.pr_poll_seconds };
+  // A worktree this effort's records made. Any other one may be another effort's: its records decide (EFT-309).
+  const madeHere = (path: string) => {
+    const top = canonicalCheckoutPath(path), cur = loadState(cfg);
+    const same = (p: unknown) => typeof p === "string" && !!p && canonicalCheckoutPath(p) === top;
+    return same(cfg.own_checkout?.path) || Object.values<Bag>(cur.spawned ?? {}).some(sp => sp.base_commit && same(sp.dir))
+      || Object.values<Bag>(cur.forks ?? {}).some(f => !f.removed && !f.abandoned && same(f.path));
+  };
   for (const main of [...mains].sort()) {
     if (jjOnly(main)) continue;
     const [, repo] = repoOf(main),
@@ -519,9 +531,10 @@ export async function sweep(
         const checkout = gitCleanupState(real(path));
         const tip = checkout.head;
         const policy = checkoutPolicyForCleanup(cfg, path);
-        const why = policy === "owned" ? "it is an effort's own checkout" : branch(path) !== br || !tip
+        const theirs = madeHere(path) ? null : elsewhereText(elsewhereOf(path, otherEffortClaims(cfg), []));
+        const why = theirs ?? (policy === "owned" ? "it is an effort's own checkout" : branch(path) !== br || !tip
           ? "its branch changed during sweep"
-          : sweepable(group.some((p) => within(path, tip, p.head)), checkout.dirty, users);
+          : sweepable(group.some((p) => within(path, tip, p.head)), checkout.dirty, users));
         if (why) {
           plan.keep(key, path, why);
           got.kept.push({ path, reason: why });
@@ -551,6 +564,8 @@ export async function sweep(
               const users = checkoutUsers(readCheckoutUse(cfg, d.sid, path));
               const current = gitCleanupState(real(path));
               if (users.length) throw new StaleUpkeep(users.join(", ") + " still works in it");
+              const theirs = madeHere(path) ? null : elsewhereText(elsewhereOf(path, otherEffortClaims(cfg), []));
+              if (theirs) throw new StaleUpkeep(theirs);
               if (checkoutPolicyForCleanup(cfg, path) !== policy || worktrees(main)[br] !== path
                 || current.fingerprint !== checkout.fingerprint || !group.some(p => within(path, current.head, p.head)))
                 throw new StaleUpkeep("its identity, branch, uncommitted or ignored files changed");
@@ -662,8 +677,12 @@ export async function sweep(
   return out;
 }
 
-export function boardText(d: Bag) {
-  const color = (s: string, c: string) => (c ? `\x1b[${c}m${s}\x1b[0m` : s);
+/** Colour only for a terminal that wants it: never into a pipe or a file, never with NO_COLOR set (no-color.org). */
+export const wantsColor = (stream: { isTTY?: boolean }, env: NodeJS.ProcessEnv = process.env) => !!stream.isTTY && !env.NO_COLOR;
+
+/** The plain-text board; `colored` adds terminal colour codes, so only a caller writing to a terminal passes it. */
+export function boardText(d: Bag, colored = false) {
+  const color = (s: string, c: string) => (c && colored ? `\x1b[${c}m${s}\x1b[0m` : s);
   const title = (s: string, c: string) => "\n" + color("▌ " + s, "1;" + c);
   const out = [
     color(" " + d.session + " ", "1;97;45") + " " + color(new Date(d.at).toTimeString().slice(0, 8), "2"),
@@ -798,7 +817,7 @@ export async function modelCommand(cmd: string, _args: string[], cfg: Bag, value
       const d = await collect(cfg, { writeSignals: !!release });
       if (release) await autoAct(cfg, d, detachMemo(), true, startStandaloneQueueWhenReady);
       else if (!values.dry_run) await startDue(cfg, d.blocks, startStandaloneQueueWhenReady);
-      console.log(boardText(d));
+      console.log(boardText(d, wantsColor(process.stdout)));
     } finally {
       release?.();
     }

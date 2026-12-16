@@ -173,14 +173,14 @@ test("a stalled launch leaves the daemon responsive and an uncertain request is 
   const second = first.link.requestEngine("burst.create", { ...params, requestId: "fixture-second", profile: "does-not-exist" });
   const replayed = first.link.requestEngine("burst.create", replay);
   const wrong = assert.rejects(first.link.requestEngine("burst.create", { ...replay, task: "new settings" }), { code: "invalid_request" });
-  const refused = await first.link.requestEngine("burst.create", { ...params, requestId: "fixture-busy" });
+  // With both slots held, a third burst waits its turn instead of being refused, and starts once the second fails.
+  const queued = first.link.requestEngine("burst.create", { ...params, requestId: "fixture-queued", profile: "does-not-exist" });
   assert.deepEqual(await replayed, previous);
   await wrong;
-  assert.deepEqual(refused, {
-    phase: "failed", effort: "Fixture", requestId: "fixture-busy", message: "The engine is busy starting bursts. Try again.",
-  });
-  assert.equal(await first.link.requestEngine("operation.lookup", { effort: "Fixture", requestId: "fixture-busy" }), null);
   assert.equal((await second).phase, "failed");
+  const waited = await queued;
+  assert.equal(waited.phase, "failed");
+  assert.doesNotMatch(waited.message, /busy/, "the queued burst ran and failed on its own settings");
   writeFileSync(gitRelease, "");
   const one = await pending;
   assert.equal(one.phase, "uncertain");

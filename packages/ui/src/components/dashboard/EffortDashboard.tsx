@@ -25,7 +25,8 @@ import { useLayoutEffect, useRef, useState, type ComponentType, type CSSProperti
 import { usePageTitleUnless } from "../../hooks/usePageTitle";
 
 import type { Block, EffortHome, InboxItem, PR, TerminalPrompt } from "../../shared/effort";
-import { api, useEffortHomeState, useEfforts } from "../../lib/api";
+import { api, refreshEfforts, useEffortHomeState, useEfforts } from "../../lib/api";
+import { sessionKind, type SessionKind } from "../../lib/effortState.logic";
 import { burstConfirmationRow, watchBurstDashboard } from "../../lib/burstConfirmation";
 import { actionable, staleLabel } from "../../lib/notifications.logic";
 import { FileLinksContext, FilePathText } from "../../lib/fileLinks";
@@ -64,7 +65,7 @@ import { ClosedEffortPage } from "./ClosedEffortPage";
 import { BoardObservationAge } from "./BoardObservationAge";
 import { CheckoutMapSection, type CheckoutProposal } from "./CheckoutMap";
 import { CheckoutChip } from "../CheckoutChip";
-import { agentRows, effortKpis, engineMetric, listed, needsYou, otherBlocks, pageOf } from "./dashboard.logic";
+import { agentRows, dashboardIntro, effortKpis, engineMetric, listed, needsYou, otherBlocks, pageOf } from "./dashboard.logic";
 import { STATUS_LABEL, statusIn, statusLine } from "../../shared/blockStatus";
 import { needsYou as needsYouIn } from "../Sidebar.logic";
 import { rowPr } from "../../lib/blocks";
@@ -102,9 +103,9 @@ function Metric({ label, value, tone, title }: { label: string; value: ReactNode
   );
 }
 
-function Kpis({ home, lastActivity, adopted }: { home: EffortHome; lastActivity: string | null; adopted?: boolean }) {
+function Kpis({ home, lastActivity, kind }: { home: EffortHome; lastActivity: string | null; kind: SessionKind | null }) {
   const k = effortKpis(home);
-  const engine = home.engine === undefined ? null : engineMetric(home.engine, adopted);
+  const engine = home.engine === undefined ? null : engineMetric(home.engine, kind);
   return (
     <section aria-label="At a glance">
       <dl className="grid grid-cols-3 gap-x-6 gap-y-4 px-3 py-1 sm:px-4 md:grid-cols-4 xl:grid-cols-8">
@@ -168,7 +169,7 @@ function PrChip({ pr }: { pr: PR }) {
       aria-label={`PR #${pr.n} ${pr.title} · ${status.label}`}
       onClick={(e) => e.stopPropagation()}
       className={cn(
-        "inline-flex shrink-0 items-center gap-1 rounded-sm font-mono text-xs tabular-nums text-muted-foreground",
+        "inline-flex min-h-6 shrink-0 items-center gap-1 rounded-sm font-mono text-xs tabular-nums text-muted-foreground",
         status.color ?? "hover:text-foreground",
         "hover:underline focus-visible:underline",
       )}
@@ -378,7 +379,7 @@ function BlocksSection({ home }: { home: EffortHome }) {
                 to="/$host/$effort/$block"
                 params={blockParams(home, b.id)}
                 onClick={(e) => e.stopPropagation()}
-                className="min-w-0 truncate text-sm font-medium text-foreground outline-none focus-visible:underline"
+                className="min-w-0 truncate text-sm leading-6 font-medium text-foreground outline-none focus-visible:underline"
               >
                 {b.name}
               </Link>
@@ -448,7 +449,7 @@ function PrLine({ pr, home, indent = false }: { pr: PR; home: EffortHome; indent
   const status = prStatus(pr);
   return (
     <div className={cn("flex min-w-0 items-center gap-2 py-0.5 text-xs", indent && "ps-6")}>
-      <a href={pr.url} target="_blank" rel="noreferrer" title={status.label} className="flex min-w-0 flex-1 items-center gap-2 hover:text-foreground">
+      <a href={pr.url} target="_blank" rel="noreferrer" title={status.label} className="flex min-h-6 min-w-0 flex-1 items-center gap-2 hover:text-foreground">
         <PrStatusIcon status={status} className="size-3.5" />
         <span className={cn("shrink-0 font-mono text-muted-foreground tabular-nums", status.color)}>#{pr.n}</span>
         <span className="sr-only"> {status.label}</span>
@@ -465,7 +466,7 @@ function PrLine({ pr, home, indent = false }: { pr: PR; home: EffortHome; indent
           to="/$host/$effort/$block"
           params={blockParams(home, pr.block)}
           search={{ panel: "changes" }}
-          className="flex shrink-0 items-center gap-1 text-muted-foreground hover:text-foreground hover:underline"
+          className="flex min-h-6 shrink-0 items-center gap-1 text-muted-foreground hover:text-foreground hover:underline"
         >
           <FileDiffIcon className="size-3" />
           Changes
@@ -617,12 +618,44 @@ function ServicesSection({ home }: { home: EffortHome }) {
   );
 }
 
+/** A plain Rex session's way to become an effort (`init`), as the sidebar offers it. */
+function MakeEffortRow({ name, live }: { name: string; live: boolean }) {
+  const [making, setMaking] = useState(false);
+  return (
+    <SettingsRow
+      title="Make this an effort"
+      description="Effort then keeps its blocks, bursts and PRs, and offers Sweep, Retire and Archive."
+      control={
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={!api.init || !live || making}
+          onClick={() => {
+            setMaking(true);
+            api
+              .init!(name)
+              .then(refreshEfforts, (err: unknown) => toastManager.add({ type: "error", title: "Could not make it an effort", description: errorText(err) }))
+              .finally(() => setMaking(false));
+          }}
+        >
+          {making ? "Making it an effort…" : "Make this an effort"}
+        </Button>
+      }
+    />
+  );
+}
+
 // ---------- Page ----------
 
 export function EffortDashboard({ host, effort }: { host: string; effort: string }) {
   const { value: home, error, errorCode, retry } = useEffortHomeState(effort);
   const portfolio = useEfforts();
-  const summary = portfolio?.find((e) => e.name === effort && e.host === host);
+  // Its portfolio row, by config name, else by session label: `init` names a made effort's config after its session.
+  const summary = portfolio?.find((e) => e.name === effort && e.host === host) ??
+    portfolio?.find((e) => e.session === effort && e.host === host);
+  // Effort or plain Rex session: the engine's one answer on the portfolio row, the same one the sidebar and chat read.
+  const kind = sessionKind(summary);
+  const intro = dashboardIntro(kind);
   const dashboard = useRef<HTMLElement>(null);
   const committed = useRef<EffortHome | null>(null);
   const closed = summary?.archived || (summary && !summary.live) || (home && home.blocks.length === 0 && !summary?.live);
@@ -671,7 +704,7 @@ export function EffortDashboard({ host, effort }: { host: string; effort: string
               </>
             )}
           </WorkspaceBreadcrumb>
-          {home ? <HeaderActions home={home} profiles={profiles} onProposal={setProposal} /> : null}
+          {home ? <HeaderActions home={home} kind={kind} profiles={profiles} onProposal={setProposal} /> : null}
         </WorkspacePageHeader>
         {home ? (
           <SettingsPageContainer width="expanded">
@@ -680,11 +713,12 @@ export function EffortDashboard({ host, effort }: { host: string; effort: string
             {error && hostUnavailableCode(errorCode) ? (
               <LoadError className="mx-3 sm:mx-4" title={`Showing the last Board of ${label}`} error={error} retry={retry} />
             ) : null}
-            <SettingsSection title={label} description="Effort dashboard · Current work toward this outcome." variant="plain">
+            <SettingsSection title={label} description={intro.description} variant="plain">
+              {intro.makeEffort && summary && <MakeEffortRow name={summary.name} live={summary.live} />}
               {summary?.projectKey && <SettingsRow title={summary.projectName ?? "Project"} description="Shared context folders and burst profiles" control={<Button size="xs" variant="outline" render={<Link to="/projects/$projectKey" params={{ projectKey: summary.projectKey }} />}>Project dashboard</Button>} />}
               {orchestrator?.task && <p className="whitespace-pre-wrap px-3 py-3 text-sm sm:px-4">{orchestrator.task}</p>}
             </SettingsSection>
-            <Kpis home={home} lastActivity={summary?.last_activity ?? home.at} adopted={summary?.effort} />
+            <Kpis home={home} lastActivity={summary?.last_activity ?? home.at} kind={kind} />
             <BoardObservationAge revision={home.revision} />
             <InboxSection home={home} />
             <InboxSection home={home} reports />
@@ -695,7 +729,7 @@ export function EffortDashboard({ host, effort }: { host: string; effort: string
               <WorkSection key={`${home.host}/${home.name}`} home={home} />
               <ServicesSection home={home} />
             </div>
-            {host === "local" && <DashboardSetup home={home} onEdited={() => setStamp((n) => n + 1)} />}
+            {host === "local" && kind === "effort" && <DashboardSetup home={home} onEdited={() => setStamp((n) => n + 1)} />}
             <HandoffSection effort={effort} />
           </SettingsPageContainer>
         ) : (

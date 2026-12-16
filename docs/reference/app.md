@@ -26,8 +26,21 @@ and shared burst profiles/default through `projectConfig` / `projectConfigUpdate
 operate at project scope; Settings → Agents → Every effort retains global defaults. Folder prefixes provide context,
 not exclusive ticket ownership. Adding a folder or renaming the project keeps its route identity.
 Save stays disabled, with the reason under the field, while a value breaks the engine's rules: an empty name or one over
-128 characters, no context folder, a folder path that does not start with `/`, a repository not in `owner/repository`
-form, a prefix that is not a Linear key, or a Linear project ID with other than letters, digits, `-` and `_`. Leaving the
+128 characters, no context folder, a folder path that does not start with `/` or climbs with `..`, the same folder twice
+(`/work/app/` is `/work/app`), a repository not in `owner/repository` form or over 140 characters, a prefix that is not a
+Linear key, a Linear project ID with other than letters, digits, `-` and `_`, the same Linear project twice, or an ID or
+display name over 128 characters. The rules are one module, `engine/node/src/shared/projectSetupRules.ts`, which the
+engine applies on save and the form shows from its copy in `packages/ui/src/shared/` (`projectSetupParity.test.ts` keeps
+them equal). The engine stores the normalised setup (names, paths and IDs trimmed, trailing slashes gone, each prefix once,
+empty optional fields dropped) and the form shows what was stored. A new local folder must exist on the host; the engine
+refuses one that does not, and a saved folder that has since gone does not block other edits.
+A save carries the `setup_revision` the form loaded (a hash of name, folders and Linear projects). If another client saved
+the setup since, the engine refuses it, and the form keeps the edits and offers Load saved setup or Keep my edits (then
+Save replaces the newer setup knowingly). After every settings or project setup save the owner pushes an
+`effort.config_changed` event; desktop and the gateway pass it to every window as a `{config: true}` change, so a Project
+setup or Settings page with no edits shows the new values, and a Settings field being edited says the saved value
+changed (Enter saves the edit over it, Escape takes the saved value). `apps/desktop/scripts/config-sync.test.mjs` drives
+two windows against the engine code. Leaving the
 page with unsaved setup edits asks first (Keep editing / Discard edits). In the browser client, closing or reloading the
 tab gets the browser's own prompt; the desktop app doesn't hold its window open, because Electron shows no prompt for a
 cancelled unload. `apps/desktop/scripts/project-setup.test.mjs` checks both against the built renderer.
@@ -83,7 +96,7 @@ effort's host, not the client: each connection keeps the `settingsWrites` its ho
 ask `useCanWriteSetting(effort)`. In the desktop app, an effort on a `serve --http` host shows its harness keys
 read-only; until the connections are known, nothing on another host is offered.
 
-While this host's engine is away, the bridge says why instead of leaving a browser waiting. For the first 5 seconds after the bridge starts or loses the engine, a Board or portfolio read answers 202 (loading) and other hosts' efforts still list. After that, reads and actions that need the engine answer 503 with `code` `engine_stopped` (no engine), `rex_unavailable` (an engine that can't reach Rex) or `engine_starting`, and a message the dashboard, the sidebar and the Team Lead page all show with Retry. The bridge sends a change event when the grace ends and when the engine returns, so open screens read again by themselves. The setup check's Rex link row says the engine is not running rather than pointing at Rex. `packages/gateway/src/engineAvailability.ts` holds the rule for the gateway and the desktop bridge.
+While this host's engine is away, the bridge says why instead of leaving a browser waiting. For the first 5 seconds after the bridge starts or loses the engine, a Board or portfolio read answers 202 (loading) and other hosts' efforts still list. After that, reads and actions that need the engine answer 503 with `code` `engine_stopped` (no engine), `rex_unavailable` (an engine that can't reach Rex) or `engine_starting`, and a message the dashboard, the sidebar and the Team Lead page all show with Retry. The bridge sends a change event when the grace ends and when the engine returns, so open screens read again by themselves. An engine that took a call and gave no answer before the deadline (frozen, asleep, overloaded) answers 503 `engine_unresponsive`, and a call for an effort on another host that can't be reached answers 503 `host_unreachable` with that host's reason. The setup check's Rex link row says the engine is not running rather than pointing at Rex. `packages/gateway/src/engineAvailability.ts` holds the rule for the gateway and the desktop bridge.
 
 For a separate installation, set `REX_EFFORT_GATEWAY_ENTRY` to the mounted `rex-effort-gateway.mjs` executable.
 The desktop and standalone compatibility CLI resolve `rex-effort serve --http` and `serve --password` through
@@ -128,8 +141,16 @@ and method names, and `POST /bridge/NAME` takes arguments as a JSON array. `GET 
 as Server-Sent Events. The independent gateway also reports its package version as `artifactVersion`.
 A call about a Rex session, effort or block the host does not have answers 404 with `{"error", "code": "not_found"}`,
 not 500, so a stale link reads differently from a failing engine. Asking a plain Rex session for its project
-(`inspectProject`) is the same case: the session has no effort config, so it answers 404. The app then shows "Session not found" with a
-way home, and unknown pages, Settings sections and project links get their own not-found pages.
+(`inspectProject`) is the same case: the session has no effort config, so it answers 404. A block id no Rex session
+has reads "no Rex session has block ID", never as a session's name. The app then shows "No effort named …" with a
+way home, and unknown pages, Settings sections and project links ("Project not found" for a key that names no known
+project) get their own not-found pages. A `/<host>/<effort>`
+link opens only when its host segment is the host its ids name (`main@studio` is studio's, `main` This Mac's): an
+unconnected host shows "Host not found", and This Mac's effort under another host's name shows "Effort not found",
+never that effort's page and actions.
+A malformed request answers 400 with `{"error", "code": "invalid_request"}`: a body that is not JSON or not an
+array of arguments, or input the engine refuses, such as a setting of the wrong type. A host that is away answers 503
+(below). 500 is left for a request that failed on a host that answered.
 Both bridges listen on loopback, validate Host and Origin, and require JSON for POST requests. Configure a bridge
 password with `rex-effort serve --password show` or `REX_EFFORT_BRIDGE_PASSWORD`. Browser sign-in uses a
 session cookie and named peers send a bearer password. The dev server proxies `/bridge` to the listening
@@ -152,7 +173,9 @@ Linear key and setup commands in Terminal.
 
 The bridge serves the built renderer (the supplied web root or the desktop's `apps/desktop/out/renderer`; its own page's Origin
 `http://localhost:5199` passes too): any GET outside `/bridge` is a file from it, or `index.html` for an app route like
-`/local/<Effort>/<block>`; `..` and dotfiles are refused, hashed `assets/` are cached for a year, `index.html` is
+`/local/<Effort>/<block>`. What is a file comes from the build, not from the path: a missing file is a 404 only under one
+of the build's folders (`assets/`, unless the browser is opening a page there) or when the browser fetches a subresource
+(`Sec-Fetch-Dest`), so `/local/v1.2` and a link with broken percent-encoding open the app. `..` and dotfiles are refused, hashed `assets/` are cached for a year, `index.html` is
 revalidated. Responses over 1 KB are compressed (brotli, else gzip, when the browser accepts it); the event stream is
 not. For another device, prefer it to the dev server (about 16 requests and 420 KB on first load, not 290 and 18.5 MB):
 run `pnpm live` in `apps/desktop` instead of `pnpm dev`: the built app, rebuilt on every change and pull (about 1.5 s; reload
@@ -330,14 +353,20 @@ blocks without navigating or folding siblings. Expanded, a named effort lists it
 does, so a new effort with only its Orchestrator never reads "No blocks"; on the Orchestrator's page that row, not the
 effort's, is the current one. A newly created lead opens its orchestrator conversation directly.
 A block page in a plain Rex session names the session in its header with a muted "Not an effort" note (Effort doesn't
-manage it); the same goes for a block that has left such a session. The block breadcrumb (effort / parent / block)
+manage it); the same goes for a block that has left such a session. Its dashboard says the same under the session's name, offers Make this an
+effort, and has no Sweep, Retire, Archive effort or Effort settings. Every view takes "effort or plain session" from the
+one answer the engine puts on the session's portfolio row (`effort`, read through `sessionKind` in
+`packages/ui/src/lib/effortState.logic.ts`), and offers neither the effort actions nor Make this an effort until the row
+is listed. The block breadcrumb (effort / parent / block)
 keeps the current block whole: the effort and parent shrink first, to a few letters each, then the checkout chip and
 harness name give way; each segment keeps its full name in its tooltip and accessible label
 (`apps/desktop/scripts/sidebar-header.test.mjs` checks these at 1200 and 1440 px with the right panel open).
 Selecting a project opens its team lead. Search narrows the chosen scope to the rows whose names contain the text,
 part of a word included and case ignored: Team lead, Dashboard, efforts (by name, session or orchestrator name, so
 "orch" finds an effort's Orchestrator) and bursts. It opens an effort only to show block rows that match, and shows
-"No matches" when nothing does. Ordering stays stable as activity changes, and following an effort link,
+"No matches" when nothing does. From the search field, Enter opens the first row shown and ArrowDown moves into the
+rows; ArrowDown and ArrowUp move between them, and ArrowUp from the first returns to the field
+(`packages/ui/src/lib/sidebarResults.ts`). Ordering stays stable as activity changes, and following an effort link,
 reloading or using Back selects its project. Sidebar shortcuts, row actions and the mobile
 drawer work the same way. While the team lead opens, its page shows the Effort mark with a progress line over the
 conversation. A lead Rex reports as still starting is checked again every 1.5 seconds, for up to two minutes, with

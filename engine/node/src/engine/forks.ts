@@ -1,5 +1,6 @@
 // Forks: a checkout made from another one (its parent) at a known commit, and merged back into the parent's branch
 // locally. Also the checkpoint, catch-up and abandon commands for Git and native Jujutsu workspaces.
+import { worded } from "./audience.ts";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmdirSync, statSync } from "node:fs";
@@ -13,10 +14,11 @@ import { checkoutActionRequest } from "../shared/checkoutActions.ts";
 import { burstSlug, type Checkout } from "../shared/effort.ts";
 import { requestLocalOperation } from "./operationClient.ts";
 import { checkoutsOf } from "./checkouts.ts";
+import { elsewhereReaders, elsewhereText, refusalElsewhere, type ElsewhereReaders } from "./checkoutClaims.ts";
 import { policyOf } from "./checkoutPolicy.ts";
 import { inArea } from "./ownership.ts";
 import { bootstrapSettings } from "./projectConfig.ts";
-import { acquireLock, loadState, rawBlocks, record, run, sendWork, sessionId, updateState, withLock, type Bag } from "./core.ts";
+import { acquireLock, loadState, requireEffort, rawBlocks, record, run, sendWork, sessionId, updateState, withLock, type Bag } from "./core.ts";
 import { branch, jjOnly, repoOf, topLevel, worktrees } from "./gitinfo.ts";
 import { jj, jjApply, jjChangePaths, jjExactFile, jjPaths, refreshJjWorkspace, revision, revisions, snapshot, workspaceName } from "./jjCheckouts.ts";
 
@@ -105,7 +107,11 @@ export function dropFork(f: Bag, into: string, dry = false): string | null {
 /** Why Git kept a worktree. One with submodules only goes with --force, which deletes what lives only inside them. */
 const keptBecause = (err: string, name: string) =>
   "git kept the worktree: " + err.split("\n")[0] +
-  (/submodule/.test(err) ? `; rex-effort abandon ${name} --force removes it and keeps its branch (push commits made inside its submodules first: they go with it)` : "");
+  (/submodule/.test(err) ? worded({
+    cli: `; rex-effort abandon ${name} --force removes it and keeps its branch (push commits made inside its submodules first: they go with it)`,
+    // The app has no force: removing what lives only inside the submodules stays a deliberate terminal step.
+    app: `. It has submodules, so the app leaves it in place. Push commits made inside its submodules, then remove it with rex-effort abandon ${name} --force in a terminal (its branch is kept)`,
+  }) : "");
 /** Commit everything. Changes inside a submodule are not ours to commit: with nothing else, say so. */
 function commitAll(path: string, dirty: string[], ...args: string[]) {
   git(path, "add", "-A");
@@ -177,10 +183,12 @@ export interface Context {
   blocks: Bag[];
   rows: Bag[];
   conf: Bag;
+  /** What lies outside this effort: other efforts' records and other Rex sessions' blocks, read when asked. */
+  elsewhere: ElsewhereReaders;
 }
 /** State, the effort's live blocks and every checkout. Outside Rex there are no blocks: nobody writes anywhere. */
-export async function context(cfg: Bag, conf?: Bag, blocks?: Bag[]): Promise<Context> {
-  if (!cfg._path) throw Error((cfg.session || "this session") + " is not a configured effort");
+export async function context(cfg: Bag, conf?: Bag, blocks?: Bag[], elsewhere = elsewhereReaders(cfg)): Promise<Context> {
+  requireEffort(cfg);
   const st = loadState(cfg),
     forks = (st.forks ??= {});
   if (!blocks) {
@@ -195,8 +203,8 @@ export async function context(cfg: Bag, conf?: Bag, blocks?: Bag[]): Promise<Con
   }
   for (const b of blocks) b.spawn ??= st.spawned[b.id] || {};
   const made = cfg.own_checkout ? [{ ...cfg.own_checkout, name: cfg.orchestrator || "orchestrator" }] : [];
-  const rows = await checkoutsOf(blocks, [], { forks, policy: st.checkout_policy, spawned: st.spawned, made });
-  return { st, forks, blocks, rows, conf: conf ?? loadBurst(cfg) };
+  const rows = await checkoutsOf(blocks, [], { forks, policy: st.checkout_policy, spawned: st.spawned, made, elsewhere });
+  return { st, forks, blocks, rows, conf: conf ?? loadBurst(cfg), elsewhere };
 }
 type ForkCaller = CheckoutCaller;
 export const currentCheckoutCaller = (): ForkCaller => ({ cwd: process.cwd(), block: process.env.REX_BLOCK || undefined, actor: process.env.REX_EFFORT_BY });
@@ -335,7 +343,7 @@ export async function makeFork(cfg: Bag, o: ForkOptions, ctx?: Context): Promise
   const release = await acquireLock(join(dirname(cfg.state), "fork-locks", key + ".lock"), false, admissionSignal);
   try {
     if (o.expectedParent) {
-      Object.assign(ctx, await context(cfg));
+      Object.assign(ctx, await context(cfg, undefined, undefined, ctx.elsewhere));
       checkoutActionRequest("fork", o.from, ctx.rows as Checkout[], ["fork"], name, o.expectedParent);
     } else ctx.forks = loadState(cfg).forks ?? {};
     o.signal?.throwIfAborted();
@@ -399,12 +407,16 @@ async function createFork(cfg: Bag, o: ForkOptions, ctx: Context, name: string, 
         : writer.id === caller.block
           ? "you are its writer"
           : `its writer ${writer.name} is ${writer.state || "idle"}`;
-      throw Error(
-        `${parent} has ${dirty.length} uncommitted file${dirty.length === 1 ? "" : "s"} and ${who}. Choose: ` +
+      const files = `${parent} has ${dirty.length} uncommitted file${dirty.length === 1 ? "" : "s"} (${listPaths(dirty, 5)})`;
+      throw Error(worded({
+        cli: `${parent} has ${dirty.length} uncommitted file${dirty.length === 1 ? "" : "s"} and ${who}. Choose: ` +
           `run rex-effort checkpoint "what this state is" in it first, then fork again; ` +
           `--from-last-commit to fork from ${short(head)} and leave ${listPaths(dirty, 5)} out` +
           (writer && writer.id !== caller.block ? `; or --ask-writer to ask ${writer.name} to checkpoint and wait` : ""),
-      );
+        app: writer && writer.id !== caller.block
+          ? `${files}. Ask ${writer.name} to checkpoint them, then fork again. Nothing was changed.`
+          : `${files} and no block writes there to checkpoint them. Commit them in that checkout, then fork again. Nothing was changed.`,
+      }));
     } else if (plan === "ask") {
       const seconds = Number(ctx.conf.fork_checkpoint_seconds ?? 90),
         asked = new Date().toISOString();
@@ -436,7 +448,10 @@ async function createFork(cfg: Bag, o: ForkOptions, ctx: Context, name: string, 
   await o.claimDestination?.(path);
   if (statSync(path, { throwIfNoEntry: false })) throw Error(path + " exists");
   if (tryGit(main, "rev-parse", "--verify", "--quiet", "refs/heads/" + br).status === 0)
-    throw Error("branch " + br + " exists: give --branch for another");
+    throw Error(worded({
+      cli: "branch " + br + " exists: give --branch for another",
+      app: "A branch named " + br + " already exists. Fork again with another name.",
+    }));
   o.signal?.throwIfAborted();
   await withGitWorktreeAdd(main, () => git(main, "worktree", "add", "-q", "-b", br, path, commit), o.signal);
   // The project's bootstrap, as every new checkout gets: ignored files copied from the parent, then its setup.
@@ -569,17 +584,20 @@ export async function mergeBack(cfg: Bag, name: string, o: MergeBackOptions = {}
   try {
     // An earlier merge could have changed the selected branch, tip or parent while this call waited.
     if (o.expected) {
-      Object.assign(c, await context(cfg));
+      Object.assign(c, await context(cfg, undefined, undefined, c.elsewhere));
       checkoutActionRequest("merge-back", o.expectedPath, c.rows as Checkout[], ["merge-back"], undefined, o.expected);
     } else c.forks = loadState(cfg).forks ?? {};
     o.signal?.throwIfAborted();
-    return merge(cfg, name, o, c, caller);
+    return await merge(cfg, name, o, c, caller);
   } finally { release?.(); }
 }
-function merge(cfg: Bag, name: string, o: MergeBackOptions, ctx: Context, caller: ForkCaller): Bag {
+async function merge(cfg: Bag, name: string, o: MergeBackOptions, ctx: Context, caller: ForkCaller): Promise<Bag> {
   const f = forkNamed(ctx, name);
   if (o.expectedPath && f.path !== o.expectedPath) throw Error(`${name} has moved to another checkout. Reload the Board before retrying.`);
-  if (f.abandoned) throw Error(`${name} was abandoned; its branch ${f.branch} keeps the work: rex-effort fork NAME --base ${f.branch}`);
+  if (f.abandoned) throw Error(worded({
+    cli: `${name} was abandoned; its branch ${f.branch} keeps the work: rex-effort fork NAME --base ${f.branch}`,
+    app: `${name} was abandoned, so there is nothing to merge back. Its branch ${f.branch} keeps the work.`,
+  }));
   if (f.removed) throw Error(`${name} already merged back into ${f.merged?.into ?? f.base} and its worktree is gone`);
   const parent: string | null = f.parent;
   if (!parent || !isDir(parent))
@@ -603,7 +621,10 @@ function merge(cfg: Bag, name: string, o: MergeBackOptions, ctx: Context, caller
   if (live) {
     const dirty = uncommitted(f.path);
     if (dirty.length)
-      throw Error(`${name} has uncommitted changes (${listPaths(dirty, 10)}): its writer runs rex-effort checkpoint first`);
+      throw Error(worded({
+        cli: `${name} has uncommitted changes (${listPaths(dirty, 10)}): its writer runs rex-effort checkpoint first`,
+        app: `${name} has uncommitted changes (${listPaths(dirty, 10)}). Ask its writer to checkpoint them, then merge back again. Nothing was changed.`,
+      }));
   }
   refuseMidMerge(parent);
   const tip = git(parent, "rev-parse", "--verify", "refs/heads/" + f.branch),
@@ -660,10 +681,31 @@ function merge(cfg: Bag, name: string, o: MergeBackOptions, ctx: Context, caller
     if (users.length) out.kept = users.join(", ") + " still works there; sweep removes it later";
     else if (uncommitted(f.path).length) out.kept = "it has uncommitted changes";
     else {
-      const ignored = ignoredIn(f.path);
-      out.kept = dropFork(f, after);
-      out.removed = !out.kept;
-      if (out.removed) out.ignored = ignored;
+      // Another Rex session's block can work in a fork too: its folder must not vanish under it. The merge is done
+      // already, so a launch holding the checkout only keeps the worktree; the merge is still recorded below.
+      let release: (() => void) | null = null;
+      try {
+        release = await claimCheckout(f.path);
+      } catch (e) {
+        out.kept = (e as Error).message + "; sweep removes it later";
+      }
+      if (release) try {
+        let elsewhere: string | null;
+        try {
+          elsewhere = refusalElsewhere(f.path, ctx.elsewhere, true);
+        } catch (e) {
+          elsewhere = (e as Error).message;
+        }
+        if (elsewhere) out.kept = elsewhere + "; sweep removes it later";
+        else {
+          const ignored = ignoredIn(f.path);
+          out.kept = dropFork(f, after);
+          out.removed = !out.kept;
+          if (out.removed) out.ignored = ignored;
+        }
+      } finally {
+        release();
+      }
     }
   } else if (tryGit(parent, "rev-parse", "-q", "--verify", "refs/heads/" + f.branch).status === 0 && ancestor(parent, tip, after)) {
     git(f.main, "update-ref", "-d", "refs/heads/" + f.branch, tip);
@@ -858,10 +900,16 @@ export async function abandon(cfg: Bag, name: string, o: { force?: boolean; expe
       f = { name, path: sp.dir, branch: sp.branch, main, burst: true };
     }
   }
+  // Whether this effort's records made it. A checkout named by path that they did not make may be another effort's.
+  let madeHere = !!f;
   if (!f && isAbsolute(name)) {
-    const row = ctx.rows.find((r) => r.path === name && r.path !== r.main && r.orphan && !r.own);
-    if (!row) throw Error(`${name} is not an orphan checkout of this effort`);
+    const row = ctx.rows.find((r) => r.path === name && r.path !== r.main);
+    if (!row?.orphan || row.own) {
+      const why = row?.elsewhere ? elsewhereText(row.elsewhere) : null;
+      throw Error(`${name} is not an orphan checkout of this effort` + (why ? ": " + why + ". Nothing was changed" : ""));
+    }
     f = { name: basename(name), path: row.path, main: row.main, backend: row.kind === "jj" ? "jj" : "git" };
+    madeHere = !!row.by_effort;
   }
   if (!f) forkNamed(ctx, name);
   f = f!;
@@ -876,6 +924,19 @@ export async function abandon(cfg: Bag, name: string, o: { force?: boolean; expe
     throw Error(f.path + " is a pinned checkout: it is never removed. Sweep frees it for the next burst once its PR merged");
   const users = ctx.blocks.filter((b) => inside(f!.path, b.cwd) && b.state !== "exited").map((b) => b.name);
   if (users.length && !o.force) throw Error(`${users.join(", ")} still works in ${f.path}: retire it first, or --force`);
+  // A launch claims its checkout while it prepares it; hold that claim so none starts there while this removes it.
+  const release = await claimCheckout(f.path);
+  try {
+    // Read now, not from the rows: another effort can have started a block there since. --force never overrides it.
+    const elsewhere = refusalElsewhere(f.path, ctx.elsewhere, madeHere);
+    if (elsewhere) throw Error(`${f.path}: ${elsewhere}. This effort never removes it. Nothing was changed`);
+    return await removeAbandoned(cfg, name, f, users, o, ctx);
+  } finally {
+    release();
+  }
+}
+
+async function removeAbandoned(cfg: Bag, name: string, f: Bag, users: string[], o: { force?: boolean }, ctx: Context): Promise<Bag> {
   if (f.backend === "jj") {
     const abandoned = archiveJjWorkspace(f);
     updateState(cfg, (s) => {

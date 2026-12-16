@@ -293,6 +293,55 @@ test("archive flags unchecked live jj edits and sweep leaves the surrounding Git
   assert.deepEqual(await sweep(fixture, board, false), []);
 });
 
+test("sweep never removes another effort's merged worktree or its branch: that effort's records claim it (EFT-309)", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { chmodSync, existsSync, realpathSync } = await import("node:fs");
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), "sweep-theirs-"))),
+    repo = join(tmp, "app"), theirs = join(tmp, "theirs"), bin = join(tmp, "bin");
+  const git = (dir: string, ...args: string[]) =>
+    execFileSync("git", ["-C", dir, "-c", "user.name=Fixture", "-c", "user.email=test@example.com", ...args], { encoding: "utf8", stdio: "pipe" }).trim();
+  const env = { PATH: process.env.PATH, GIT_ALLOW_PROTOCOL: process.env.GIT_ALLOW_PROTOCOL };
+  const other = join(process.env.REX_EFFORT_HOME!, "efforts", "other.json");
+  try {
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", join(tmp, "origin.git")]);
+    execFileSync("git", ["clone", "-q", join(tmp, "origin.git"), repo], { stdio: "pipe" });
+    git(repo, "commit", "--allow-empty", "-qm", "one");
+    git(repo, "push", "-q", "origin", "HEAD:main");
+    git(repo, "worktree", "add", "-q", "-b", "feat", theirs);
+    const tip = git(theirs, "rev-parse", "HEAD");
+    git(repo, "remote", "set-url", "origin", "https://github.com/owner/theirs.git");
+    process.env.GIT_ALLOW_PROTOCOL = "file";
+    mkdirSync(bin);
+    const node = { id: "P1", number: 7, url: "https://github.com/owner/theirs/pull/7", title: "feat", headRefName: "feat", state: "MERGED", isDraft: false, closedAt: null, updatedAt: "2026-12-09T01:00:00Z", headRefOid: tip, repository: { nameWithOwner: "owner/theirs" } };
+    writeFileSync(
+      join(bin, "gh"),
+      `#!${process.execPath}
+const open=process.argv.some(a=>a.startsWith('query=')&&a.includes('reviewDecision'))
+console.log(JSON.stringify([{data:{search:{nodes:open?[]:[${JSON.stringify(node)}]}}}]))`,
+    );
+    chmodSync(join(bin, "gh"), 0o755);
+    process.env.PATH = bin + ":" + env.PATH;
+    // Another effort's burst made the worktree; its block closed, so no Rex session shows anyone in it.
+    const otherState = join(scratch, "sweep-theirs/other-state.json");
+    mkdirSync(join(scratch, "sweep-theirs"), { recursive: true });
+    writeFileSync(otherState, JSON.stringify({ spawned: { "block:b": { name: "qa", dir: theirs, branch: "feat", base_commit: tip } } }));
+    mkdirSync(join(process.env.REX_EFFORT_HOME!, "efforts"), { recursive: true });
+    writeFileSync(other, JSON.stringify({ session: "other", state: otherState }));
+    const fixture = { ...cfg, state: join(scratch, "sweep-theirs/state.json") };
+    const got: Bag = {};
+    await sweep(fixture, { sid: null, retire: [], blocks: [{ id: "lead", name: "Lead", cwd: repo }] }, false, new Set(), got);
+    assert.deepEqual(got.removed ?? [], []);
+    assert.match(got.kept.find((k: Bag) => k.path === theirs).reason, /it belongs to effort other \(its burst qa\)/);
+    assert.ok(existsSync(theirs));
+    assert.equal(git(repo, "rev-parse", "refs/heads/feat"), tip);
+  } finally {
+    Object.assign(process.env, env);
+    if (env.GIT_ALLOW_PROTOCOL === undefined) delete process.env.GIT_ALLOW_PROTOCOL;
+    rmSync(other, { force: true });
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test("sweep keeps a pinned checkout, named by a folder inside it: detached at the base, its merged branch deleted", async () => {
   const { execFileSync } = await import("node:child_process");
   const { chmodSync, existsSync, realpathSync } = await import("node:fs");
@@ -692,7 +741,10 @@ test("mapSource and the board's CHECKOUTS section: the checkout map from one col
   };
   assert.deepEqual(mapSource(d).prs, [{ url: "u1", state: "open", ci: "pass", merge_ready: true }]);
   assert.deepEqual(mapSource(d).asks, ["b:w"]);
-  const text = boardText(d).replace(/\x1b\[[0-9;]*m/g, "");
+  const text = boardText(d);
+  // Plain unless the caller writes to a terminal that takes colour (EFT-303).
+  assert.doesNotMatch(text, /\x1b\[/);
+  assert.match(boardText(d, true), /\x1b\[1;97;45m fx \x1b\[0m/);
   assert.match(text, /CHECKOUTS\n  r  main checkout  main, 2 uncommitted, #1 open · checks pass · ready  ▲ worker needs you/);
   assert.doesNotMatch(boardText({ ...d, checkouts: [] }), /CHECKOUTS/);
 });

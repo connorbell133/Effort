@@ -33,6 +33,11 @@ export interface ClientOptions {
   onDiagnostic?(diagnostic: EngineDiagnostic): void;
   retryMs?: number;
   timeoutMs?: number;
+  /**
+   * Who reads the engine's refusals. "app" asks for wording that names the app's controls instead of CLI flags.
+   * It is sent only to an owner that advertises the audience, so older owners never see the field.
+   */
+  audience?: "app";
 }
 export type ConnectionState = "disconnected" | "rex-down" | "ready";
 export interface Subscription {
@@ -130,7 +135,7 @@ function validate(op: EngineOperation, params: unknown) {
   }
 }
 
-type Negotiated = ({ version: typeof ENGINE_PROTOCOL_VERSION; operations: readonly unknown[]; traceContext: boolean } | { version: 0 })
+type Negotiated = ({ version: typeof ENGINE_PROTOCOL_VERSION; operations: readonly unknown[]; traceContext: boolean; audiences: readonly string[] } | { version: 0 })
   & { implementation: string | null };
 function negotiate(reply: unknown): Negotiated {
   if (!engineRecord(reply) || reply.runtime !== "typescript")
@@ -142,7 +147,8 @@ function negotiate(reply: unknown): Negotiated {
   if (!engineRecord(capability) || capability.version !== ENGINE_PROTOCOL_VERSION
     || !Array.isArray(capability.operations) || !capability.operations.every(op => typeof op === "string"))
     throw new EngineError("unsupported_version", "Unsupported engine capabilities");
-  return { version: ENGINE_PROTOCOL_VERSION, operations: capability.operations, traceContext: capability.traceContext === "w3c", implementation };
+  return { version: ENGINE_PROTOCOL_VERSION, operations: capability.operations, traceContext: capability.traceContext === "w3c",
+    audiences: Array.isArray(capability.audiences) ? capability.audiences.filter(a => typeof a === "string") : [], implementation };
 }
 
 const cancelled = () => new EngineError("cancelled_before_dispatch", "Engine request cancelled before dispatch");
@@ -248,7 +254,8 @@ export function createClient(opts: ClientOptions): Client {
         return;
       }
       const code = rejections.find(c => c === reply.code) ?? "operation_failed";
-      p.reject(new EngineError(code, String(reply.error), { afterDispatch: true }));
+      // A busy owner never started the command.
+      p.reject(new EngineError(code, String(reply.error), { afterDispatch: code !== "busy" }));
       return;
     }
     if (!matchesFrame("result", reply) || operation === "ping") {
@@ -325,12 +332,12 @@ export function createClient(opts: ClientOptions): Client {
   }
 
   function dispatch<T>(op: EngineOperation | "ping", params: object = {}, {
-    versioned = false, traceparent, needsRex = true, timeoutMs, onProgress,
-  }: RequestOptions & { versioned?: boolean; needsRex?: boolean } = {}): Promise<T> {
+    versioned = false, traceparent, audience, needsRex = true, timeoutMs, onProgress,
+  }: RequestOptions & { versioned?: boolean; needsRex?: boolean; audience?: "app" } = {}): Promise<T> {
     const input = peer;
     if (!(needsRex ? up : identified) || !input) return Promise.reject(unavailable());
     const id = next++;
-    const message = versioned ? { id, op, version: ENGINE_PROTOCOL_VERSION, params, traceparent } : { ...params, id, op };
+    const message = versioned ? { id, op, version: ENGINE_PROTOCOL_VERSION, params, traceparent, audience } : { ...params, id, op };
     const line = JSON.stringify(message) + "\n";
     // The launch worker reports its outcome just after its execution deadline.
     const provisioning = op === "effort.create" || op === "effort.init" || op === "project.lead.open";
@@ -410,6 +417,7 @@ export function createClient(opts: ClientOptions): Client {
     try {
       return await dispatch<EngineResult<K>>(op, payload, {
         versioned, traceparent: versioned && capability.traceContext ? traceparent : undefined, needsRex,
+        audience: versioned && opts.audience && capability.audiences.includes(opts.audience) ? opts.audience : undefined,
         timeoutMs: remaining ?? timeoutMs,
         onProgress(update) {
           progress = { ...update };

@@ -5,3 +5,4 @@ __pycache__/
 state/
 .DS_Store
 efforts/
+node_modules/

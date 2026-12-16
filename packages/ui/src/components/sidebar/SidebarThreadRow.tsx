@@ -145,6 +145,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         role="button"
         tabIndex={0}
         data-sidebar-row={block.id}
+        data-sidebar-result
         data-sidebar-parent={props.navigationParent}
         aria-current={props.isActive ? "page" : undefined}
         aria-selected={props.selected || undefined}

@@ -1,4 +1,5 @@
 import { burstResultLine } from "../shared/burstResult.ts";
+import { worded } from "./audience.ts";
 import { resolveBoardCli } from "./boardCli.ts";
 import { collapseInRex } from "./collapseInRex.ts";
 import { advancedWorkflowTimeout, type SwitchOperation } from "../shared/advancedWorkflow.ts";
@@ -24,6 +25,7 @@ import { describeArea, handOver, parseOwns, policyFor, type CheckoutRole } from 
 import { syncGuard } from "./sharedCheckouts.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  requireEffort,
   acquireLock,
   api,
   configFiles,
@@ -1115,7 +1117,11 @@ async function ticketText(cfg: Bag, id: string) {
       /* same missing-source message as a direct lookup */
     }
   }
-  if (!result) throw Error("no ticket source has " + id + ": give --brief FILE, or set tickets_dir or LINEAR_API_KEY");
+  if (!result)
+    throw Error(worded({
+      cli: "no ticket source has " + id + ": give --brief FILE, or set tickets_dir or LINEAR_API_KEY",
+      app: "No ticket source has " + id + ". Write the task out instead, or add a Linear key in Settings, Setup.",
+    }));
   return result.text;
 }
 export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffort = false, queueLaunch?: QueueLaunch) {
@@ -1136,7 +1142,7 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
     return;
   }
   if (cmd === "switch") {
-    if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
+    requireEffort(cfg);
     if (!a.agent) throw Error("--agent is required");
     const request: SwitchOperation = { effort: cfg.name, target: name!, agent: a.agent, model: a.model, level: a.level,
       without: a.without_skill, interrupt: !!a.interrupt, caller: currentCheckoutCaller() };

@@ -66,3 +66,10 @@ test("coalesce preserves a dictation model change with other refreshes", () => {
   assert.deepEqual(coalesce([dictation, { setup: true }]), [dictation, { setup: true }]);
   assert.deepEqual(coalesce([dictation, {}]), [dictation, {}]);
 });
+
+test("coalesce: a config save survives with other changes so Settings and Project setup read again (EFT-307)", () => {
+  assert.deepEqual(coalesce([{ config: true }, { config: true }]), [{ config: true }]);
+  assert.deepEqual(coalesce([{ effort: "e", block: "b" }, { config: true }]), [{ config: true }, { effort: "e", block: "b" }]);
+  // {} (a Rex event) does not reload config views, so the config save is kept beside it.
+  assert.deepEqual(coalesce([{}, { config: true }]), [{ config: true }, {}]);
+});

@@ -30,10 +30,10 @@ export async function verifyOfflineInstall({ entry, temp, home, state, env }) {
   const diagnosis = JSON.parse(verify(invoke(entry, ["doctor", "Offline"]), 0).stdout);
   assert.ok(diagnosis.problems.some(problem => problem.includes("no Rex session named 'Missing Rex session'")));
   const callers = ["first", "second"].map(value => call(process.execPath, [
-    entry, "config", "--effort", ghost, "set", "fixture." + value, value,
+    entry, "config", "--effort", ghost, "set", "role_folders." + value, value,
   ], { env, cwd: temp, encoding: "utf8", timeout: 10_000 }));
   for (const result of await Promise.all(callers)) assert.equal(result.stderr, "");
-  assert.deepEqual(decode(ghost).fixture, { first: "first", second: "second" });
+  assert.deepEqual(decode(ghost).role_folders, { first: "first", second: "second" });
 
   const week = ["--week", "2026-01-05", "--as-of", "2026-01-12T00:00:00Z"];
   const scorecard = verify(invoke(entry, ["scorecard", ...week, "--json"]), 0);

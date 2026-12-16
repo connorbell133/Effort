@@ -107,7 +107,7 @@ function AgentDot({ agent, open }: { agent: MapAgent; open: () => void }) {
       data-agent-state={agent.state}
       aria-label={`${agent.name} (${agent.effort}): ${d.label}. Open its chat`}
       title={`${agentText(agent)} · ${agent.effort}`}
-      className="inline-flex min-w-0 items-center gap-1 rounded-sm px-0.5 text-xs outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+      className="inline-flex min-h-6 min-w-0 items-center gap-1 rounded-sm px-0.5 text-xs outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
     >
       <svg
         viewBox="0 0 12 12"
@@ -221,7 +221,7 @@ function LaneMenu({ lane, home, available, openChat, act }: {
           <button
             type="button"
             data-lane-name={lane.name}
-            className="inline-flex min-w-0 items-center gap-1 rounded-sm text-sm font-medium text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex min-h-6 min-w-0 items-center gap-1 rounded-sm text-sm font-medium text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
           />
         }
       >

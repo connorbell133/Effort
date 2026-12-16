@@ -181,7 +181,9 @@ export interface Checkout {
   blocks: string[]; // ids of every block working there
   changes: number | null; // uncommitted paths; null when unknown
   pr: { repo: string; n: number; state: string; url: string } | null; // its branch's open PR, else its latest
-  orphan: boolean; // a worktree with no block and no PR
+  orphan: boolean; // a worktree of this effort with no block in any Rex session, no PR, and no other effort's claim
+  /** Another effort whose records name it, or another Rex session whose block works in it: never this effort's to remove. */
+  elsewhere?: { effort: string; what: string };
   missing: boolean; // the folder is gone
   queued?: string[]; // names of the bursts queued to start here (`burst --after`); absent from an older CLI
   /** Checkout policy (absent from an older CLI): each writer's file area by block name; [] is the whole checkout. */
@@ -535,11 +537,16 @@ export type Change = {
   effort?: string; block?: string; host?: Host; portfolio?: boolean; setup?: boolean; dictation?: boolean; hosts?: boolean;
   /** On reconnect, whether this host's bridge predates Board revisions. */
   legacyBoards?: boolean;
+  /** Settings or a project's setup were saved on this host, by any client: views showing them read them again. */
+  config?: boolean;
 };
 export type BridgeEvent = Change | { patch: Patch };
 
 /** A change naming nothing asks every visible view to refetch. */
-export const everything = (change: Change) => !change.effort && !change.block && !change.portfolio && !change.dictation;
+export const everything = (change: Change) =>
+  !change.effort && !change.block && !change.portfolio && !change.dictation && !change.config;
+/** Settings and project setup were saved: views of them read again, whichever client saved. Rex events do not count. */
+export const configChanged = (change: Change) => change.config === true;
 
 /** What preload exposes as `window.rexEffort`. Absent in a plain browser: the renderer then uses fixtures. */
 export interface Found {
@@ -716,6 +723,11 @@ export interface ProjectConfig {
   burst: { default?: string; profiles?: Record<string, Record<string, unknown>> };
   linear_projects: { id: string; name?: string }[];
   conflicts: { key: string; efforts: string[] }[];
+  /**
+   * Which saved name, folders and Linear projects this is. Sent back with a Project setup save so the engine refuses a
+   * form loaded before another save. Absent from engines before EFT-290.
+   */
+  setup_revision?: string;
   /** What a new checkout gets: `copy` globs (ignored files such as .env) from the checkout it is made from, then `setup` run in it. */
   bootstrap?: { copy?: string[]; setup?: string };
 }
@@ -920,8 +932,13 @@ export function burstNameProblem(name: string): string | null {
 export interface EffortActions {
   reviewAction?(effort: string, action: ReviewAction): Promise<string>;
   projectConfig?(effort: string, host?: Host): Promise<ProjectConfig>;
-  /** Dotted config keys; JSON/plain string values, null removes an override. Atomic and project scoped. */
-  projectConfigUpdate?(effort: string, changes: Record<string, string | null>, host?: Host): Promise<ProjectConfig>;
+  /**
+   * Dotted config keys; JSON/plain string values, null removes an override. Atomic and project scoped. setupRevision is
+   * the setup_revision the form loaded: the engine refuses the save if the stored setup has changed since.
+   */
+  projectConfigUpdate?(
+    effort: string, changes: Record<string, string | null>, host?: Host, setupRevision?: string,
+  ): Promise<ProjectConfig>;
   profiles?(effort: string): Promise<Profile[]>;
   /** `rex-effort -e EFFORT config set KEY VALUE` (global: `--global`, every effort). value is JSON or a plain string. */
   configPatch?(effort: string, key: string, fields: Record<string, string>, global: boolean): Promise<void>;

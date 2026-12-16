@@ -171,7 +171,11 @@
         "params": {
           "type": "object"
         },
-        "traceparent": {}
+        "traceparent": {},
+        "audience": {
+          "const": "app",
+          "description": "The request is the app's: refusals name the app's choices, not CLI flags. Send it only to a peer whose capabilities list app in audiences."
+        }
       },
       "required": [
         "version",
@@ -220,7 +224,8 @@
             "invalid_request",
             "unsupported_version",
             "unsupported_operation",
-            "operation_failed"
+            "operation_failed",
+            "busy"
           ]
         },
         "error": {
@@ -348,6 +353,13 @@
         },
         "traceContext": {
           "const": "w3c"
+        },
+        "audiences": {
+          "type": "array",
+          "items": {
+            "const": "app"
+          },
+          "description": "Request audiences the peer words its replies for. With app, a request may carry audience: app."
         }
       },
       "required": [

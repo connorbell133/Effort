@@ -1,7 +1,7 @@
 // Both profile editors save only the changed fields at the selected scope.
 import { ChevronDownIcon, TriangleAlertIcon } from "lucide-react";
 import { useRef, useState } from "react";
-import type { Profile, SettingRow } from "../../shared/effort";
+import { configChanged, type Profile, type SettingRow } from "../../shared/effort";
 import { takesProfileModel } from "../../shared/harnessSettings";
 import { api, remoteHost, useLiveState } from "../../lib/api";
 import { ModelList } from "../chat/ModelList";
@@ -27,7 +27,7 @@ type Props = {
 export function ProfileHarnessEditor(props: Props) {
   const global = props.scope === "global";
   const globalRows = useLiveState(global ? `global-profiles#${props.stamp}` : null,
-    () => api.settings!(props.effort, true), { onFocus: true });
+    () => api.settings!(props.effort, true), { onFocus: true, onChange: configChanged });
   const rows = global ? globalRows.value : props.rows;
   if (global && globalRows.error) return (
     <p role="status" className="px-4 py-2 text-xs text-muted-foreground">

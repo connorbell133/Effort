@@ -85,7 +85,8 @@ function liveEffort(t: test.TestContext) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "effort-archive-live-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const state = join(dir, "state", "state.json");
-  const cfg = { name: "fixture", session: "fixture", state, archive: join(dir, "archive") };
+  // An effort: it has a config (its path; the file itself is not read here).
+  const cfg = { name: "fixture", session: "fixture", state, archive: join(dir, "archive"), _path: join(dir, "fixture.json") };
   const lead = { id: "block:lead", name: "lead", role: "orchestrator", cwd: dir, state: "working", since: "2026-12-16T05:00:00Z", pid: 1 };
   const burst = { id: "block:qa", name: "qa-s2-b1", role: "agent", cwd: dir, state: "idle", since: "2026-12-16T05:01:00Z", pid: 2 };
   updateState(cfg, st => { st.spawned["block:qa"] = { name: "qa-s2-b1", dir, at: "2026-12-16T05:01:00Z", parent: "block:lead" }; });

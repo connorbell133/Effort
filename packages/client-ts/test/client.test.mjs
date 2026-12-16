@@ -88,6 +88,18 @@ test("inventory, capability flags and examples agree with the portable contracts
   }
 });
 
+test("a busy owner's refusal says the command never started, and an execution failure says it may have", async t => {
+  const { client, sent, ping, receive } = fixture(t);
+  const busy = client.requestEngine("board", params);
+  await ping({ ...current, protocol: { ...current.protocol, operations } });
+  receive({ version: 1, id: sent[1].id, code: "busy", error: "The engine is busy running commands." });
+  await assert.rejects(busy, failure("busy", false));
+  const failed = client.requestEngine("board", params);
+  await tick();
+  receive({ version: 1, id: sent[2].id, code: "operation_failed", error: "Rex refused." });
+  await assert.rejects(failed, failure("operation_failed", true));
+});
+
 test("an older capability list leaves the catalog request off the wire", async t => {
   const { client, sent, ping, receive } = fixture(t);
   const params = { kind: "claude" };
@@ -163,6 +175,30 @@ test("one discovery, reordered answers, invalid IDs, interleaved pushes and snap
   assert.deepEqual(await Promise.all([first, second]), [firstResult, secondResult]);
   assert.deepEqual(events, [wire.pushes[1].event]);
   assert.deepEqual(patches, [wire.pushes[2].patch]);
+});
+
+test("the app audience reaches only owners that advertise it", async t => {
+  const { client, sent, ping, receive } = fixture(t, { audience: "app" });
+  const result = json(manifest.board.fixtures).accepted[0].reply.result;
+  const older = client.requestEngine("board", params);
+  await ping({ ...current, protocol: { ...current.protocol, audiences: undefined } });
+  assert.equal(Object.hasOwn(sent[1], "audience"), false);
+  receive({ version: 1, id: sent[1].id, result });
+  await older;
+
+  const fresh = fixture(t, { audience: "app" });
+  const asked = fresh.client.requestEngine("board", params);
+  await fresh.ping({ ...current, protocol: { ...current.protocol, audiences: ["app"] } });
+  assert.equal(fresh.sent[1].audience, "app");
+  fresh.receive({ version: 1, id: fresh.sent[1].id, result });
+  await asked;
+
+  const cli = fixture(t);
+  const plain = cli.client.requestEngine("board", params);
+  await cli.ping({ ...current, protocol: { ...current.protocol, audiences: ["app"] } });
+  assert.equal(Object.hasOwn(cli.sent[1], "audience"), false);
+  cli.receive({ version: 1, id: cli.sent[1].id, result });
+  await plain;
 });
 
 test("launch progress is scoped to its in-flight request and cannot complete a launch", async t => {

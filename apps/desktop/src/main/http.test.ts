@@ -73,6 +73,13 @@ test("serves the method table: list, call with JSON args, errors, unknown names,
       fail: async () => {
         throw new Error("rex-effort -e x: no Rex session named x");
       },
+      refused: async () => {
+        // What the SDK throws when the engine refuses a request's input, such as a setting of the wrong type.
+        throw Object.assign(new Error("Engine operation failed"), { cause: Object.assign(new Error("nudge_after: expected a whole number"), { name: "EngineError", code: "invalid_request" }) });
+      },
+      broken: async () => {
+        throw Object.assign(new Error("engine fault"), { name: "EngineError", code: "operation_failed" });
+      },
     },
     (cb) => {
       subs.add(cb);
@@ -83,7 +90,7 @@ test("serves the method table: list, call with JSON args, errors, unknown names,
   t.after(() => server.close());
   const port = (server.address() as AddressInfo).port;
 
-  assert.deepEqual(JSON.parse((await call(port, "GET", "/bridge")).body), ["board", "send", "fail"]);
+  assert.deepEqual(JSON.parse((await call(port, "GET", "/bridge")).body), ["board", "send", "fail", "refused", "broken"]);
   assert.deepEqual(await call(port, "POST", "/bridge/board", { body: '["Mac app"]' }), { status: 200, body: '{"name":"Mac app"}' });
   // Nothing loaded yet: answered at once, never held open for the slow CLI run (a change event follows).
   assert.deepEqual(await call(port, "POST", "/bridge/board", { body: '["cold"]' }), { status: 202, body: "null" });
@@ -92,9 +99,17 @@ test("serves the method table: list, call with JSON args, errors, unknown names,
   const failed = await call(port, "POST", "/bridge/fail");
   assert.equal(failed.status, 404);
   assert.deepEqual(JSON.parse(failed.body), { error: "rex-effort -e x: no Rex session named x", code: "not_found" });
+  // Input the engine refused is a client error too; a fault inside it is still a server failure.
+  assert.deepEqual(await call(port, "POST", "/bridge/refused"), { status: 400, body: '{"error":"Engine operation failed","code":"invalid_request"}' });
+  assert.equal((await call(port, "POST", "/bridge/broken")).status, 500);
   assert.equal((await call(port, "POST", "/bridge/toString")).status, 404); // own methods only, not the prototype's
   assert.equal((await call(port, "GET", "/bridge/board")).status, 404);
-  assert.equal((await call(port, "POST", "/bridge/board", { body: '{"a":1}' })).status, 500);
+  // A malformed body is the caller's mistake, answered 400 with the reason, never a server failure (EFT-302).
+  assert.deepEqual(await call(port, "POST", "/bridge/board", { body: '{"a":1}' }),
+    { status: 400, body: '{"error":"body must be a JSON array of arguments","code":"invalid_request"}' });
+  const truncated = await call(port, "POST", "/bridge/board", { body: "[" });
+  assert.equal(truncated.status, 400);
+  assert.match(JSON.parse(truncated.body).error, /^body is not JSON: /);
   assert.equal((await call(port, "POST", "/bridge/board", { body: "[]", host: "evil.com" })).status, 403);
   assert.equal((await call(port, "GET", "/bridge/events", { host: "evil.com" })).status, 403);
 
@@ -197,8 +212,27 @@ test("staticFile: files, app routes to index.html, traversal and dotfiles refuse
   assert.equal(await staticFile(root, "/"), join(root, "index.html"));
   assert.equal(await staticFile(root, "/local/Demo/block:0001"), join(root, "index.html"));
   assert.equal(await staticFile(root, "/assets/gone-123.js"), null); // a missing asset is a 404, not the HTML
-  for (const p of ["/../etc/passwd", "/assets/../../x", "/%2e%2e/%2e%2e/etc/passwd", "/..%2fpackage.json", "/assets/..%5c..%5cx", "/.secret", "/%00", "/%E0%A4%A"])
+  for (const p of ["/../etc/passwd", "/assets/../../x", "/%2e%2e/%2e%2e/etc/passwd", "/..%2fpackage.json", "/assets/..%5c..%5cx", "/.secret", "/%00", "/assets/%E0%A4%A", "/.%E0"])
     assert.equal(await staticFile(root, p), null, p);
+});
+
+test("staticFile: what is a file comes from the build, not from a dot in the path (EFT-315, EFT-316)", async () => {
+  const root = renderer();
+  const page = join(root, "index.html");
+  // Effort names may have dots (checkEffort allows them): a page, not a missing file.
+  for (const p of ["/local/v1.2", "/local/qa-s2-x.lock", "/local/a.b/block%3Ax", "/studio/v1.2%40studio", "/local/v1.2/"])
+    assert.equal(await staticFile(root, p), page, p);
+  // A link with broken percent-encoding is the router's to answer: its Page not found, with a way home.
+  for (const p of ["/local/%E0%A4%A", "/local/%ZZ", "/%E0%A4%A"]) assert.equal(await staticFile(root, p), page, p);
+  // A browser fetching a subresource never gets the HTML for a file that is not there; a navigation does.
+  assert.equal(await staticFile(root, "/icon-1024.png", "image"), null);
+  assert.equal(await staticFile(root, "/local/v1.2", "script"), null);
+  assert.equal(await staticFile(root, "/local/v1.2", "document"), page);
+  assert.equal(await staticFile(root, "/apple-touch-icon.png", "image"), join(root, "apple-touch-icon.png"));
+  // A navigation is a page even under the build's folder: a connection may be named "assets".
+  assert.equal(await staticFile(root, "/assets/v1.2%40assets", "document"), page);
+  assert.equal(await staticFile(root, "/assets/gone-123.js", "script"), null);
+  assert.equal(await staticFile(root, "/assets/index-abc.js", "document"), join(root, "assets/index-abc.js"));
 });
 
 test("serves the built renderer: types, cache headers, SPA fallback, compression, same checks as /bridge", async (t) => {
@@ -233,8 +267,14 @@ test("serves the built renderer: types, cache headers, SPA fallback, compression
   assert.equal(manifest.headers["content-type"], "application/manifest+json");
   assert.equal(manifest.headers["cache-control"], "no-cache");
   assert.equal((await callRaw(port, "GET", "/apple-touch-icon.png")).headers["content-type"], "image/png");
-  assert.equal((await call(port, "GET", "/icon-1024.png")).status, 404);
+  assert.equal((await call(port, "GET", "/icon-1024.png", { headers: { "sec-fetch-dest": "image" } })).status, 404);
   assert.equal((await call(port, "GET", "/assets/gone-1.js")).status, 404);
+  // A reload or deep link of an effort with a dot in its name, or of a link with broken encoding: the app (EFT-315/316).
+  for (const p of ["/local/v1.2", "/local/a.b/block%3Ax", "/local/%E0%A4%A"]) {
+    const res = await callRaw(port, "GET", p, { headers: { "sec-fetch-dest": "document" } });
+    assert.equal(res.status, 200, p);
+    assert.match(res.headers["content-type"], /^text\/html/, p);
+  }
   assert.equal((await call(port, "GET", "/.secret")).status, 404);
   assert.equal((await call(port, "GET", "/%2e%2e/%2e%2e/etc/passwd")).status, 404);
   assert.equal((await call(port, "GET", "/", { host: "evil.com" })).status, 403);
@@ -382,7 +422,8 @@ test("remote callers cannot dispatch engine protocol requests or bypass bridge a
   const forwarded = { "x-effort-via": "fixture" };
   assert.equal((await call(port, "POST", "/bridge/poll", { host, body, headers: forwarded })).status, 401);
   const authorized = { ...forwarded, authorization: "Bearer fixture" };
-  assert.equal((await call(port, "POST", "/bridge/poll", { host, body, headers: authorized })).status, 500);
+  // An engine protocol envelope is no argument list: refused as a malformed request, never dispatched.
+  assert.equal((await call(port, "POST", "/bridge/poll", { host, body, headers: authorized })).status, 400);
   const discovered = JSON.parse((await call(port, "GET", "/bridge/info", { host, headers: authorized })).body);
   for (const name of denied) {
     assert.equal(discovered.methods.includes(name), false);

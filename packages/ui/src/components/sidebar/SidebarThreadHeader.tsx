@@ -2,7 +2,7 @@
 // scope are dropped; the search field filters efforts and blocks by name, and the new-thread button starts a
 // new effort.
 import { PlusIcon, SearchIcon, XIcon } from "lucide-react";
-import { type ComponentProps, type ReactNode, type RefObject } from "react";
+import { type ComponentProps, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 
 import { useGT } from "../../lib/i18n";
 import { cn } from "../../lib/utils";
@@ -16,6 +16,8 @@ export interface SidebarThreadHeaderProps {
   onSearchQueryChange: (value: string) => void;
   isSearching: boolean;
   onClearSearch: () => void;
+  /** Keys the field passes on to the rows (Enter, ArrowDown, ArrowUp). */
+  onSearchKey?: (event: KeyboardEvent<HTMLInputElement>) => void;
   /** Absent: the bridge cannot make an effort, no button. */
   onNewEffort?: () => void;
 }
@@ -26,6 +28,7 @@ export function SidebarThreadHeader({
   onSearchQueryChange,
   isSearching,
   onClearSearch,
+  onSearchKey,
   onNewEffort,
 }: SidebarThreadHeaderProps) {
   const gt = useGT();
@@ -41,6 +44,7 @@ export function SidebarThreadHeader({
           onChange={(event) => onSearchQueryChange(event.currentTarget.value)}
           onKeyDown={(event) => {
             if (event.key === "Escape") onClearSearch();
+            else onSearchKey?.(event);
           }}
           placeholder={gt({ context: "search field placeholder" })`Search`}
           aria-label={gt`Search efforts and blocks`}

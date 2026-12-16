@@ -31,11 +31,17 @@ The local Unix socket and the `rex-effort serve --connect` relay exchange UTF-8 
    list before sending a versioned request. A missing name yields
    `unsupported_operation`. Honor `needsRex` separately from discovery.
    Send a trace parent only when the peer advertises `traceContext: "w3c"`.
+   Send `audience: "app"` in the request envelope only when the peer lists
+   `app` in `audiences`. The engine then words refusals and errors for the
+   app's own choices instead of CLI flags and commands. The rules and results
+   are the same for every audience.
    Discover again on reconnect.
 4. For a versioned request check version first, then envelope shape
    (`invalid_request`), operation membership (`unsupported_operation`),
    then parameters (`invalid_request`). Execution failures use
-   `operation_failed`. Treat diagnostic text as opaque.
+   `operation_failed`. A command refused before it started because the
+   engine had no free slot for it uses `busy`; it is safe to send again.
+   Treat diagnostic text as opaque.
 
 Version 1 uses positive safe-integer request IDs. Use a unique ID for each in-flight request on the connection. The response carries the same ID and either a result or a rejection code and message. A rejected request with an invalid ID can have a null response ID. The optional W3C trace parent travels in the request envelope. The engine rejects unknown envelope keys and unexpected operation parameters.
 

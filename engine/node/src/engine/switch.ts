@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { worded } from "./audience.ts";
 import { join, dirname, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
@@ -31,7 +32,11 @@ import type { SwitchResult } from "../shared/advancedWorkflow.ts";
 
 const harnessOf = (b: Bag) => (b.app || "").toLowerCase().replace(/^claude.*/, "claude") || null;
 function idle(b: Bag, interrupt: boolean) {
-  if (b.state === "working" && !interrupt) throw Error(b.name + " is working; pass --interrupt to switch");
+  if (b.state === "working" && !interrupt)
+    throw Error(worded({
+      cli: b.name + " is working; pass --interrupt to switch",
+      app: b.name + " is working. Switch once it has finished its turn.",
+    }));
 }
 function call(sid: string, bid: string, method: string, args: Bag = {}) {
   try {

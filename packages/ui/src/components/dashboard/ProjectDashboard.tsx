@@ -23,9 +23,9 @@ import { useLeadRecovery } from "../LeadRecovery";
 import { ProjectSetup } from "./ProjectSetup";
 import { needLine, projectMembers, projectNeeds } from "./projectDashboard.logic";
 import { goneReason } from "../../lib/effortState.logic";
-import { parseProjectKey } from "../../lib/linkNotFound.logic";
+import { parseProjectKey, projectNotFoundCopy } from "../../lib/linkNotFound.logic";
 import { LinkNotFound } from "../LinkNotFound";
-import type { EffortSummary } from "../../shared/effort";
+import { configChanged, type EffortSummary } from "../../shared/effort";
 import { useSeenVersion, visitedAt } from "../../lib/blockSeen";
 import {
   attentionCount,
@@ -51,12 +51,12 @@ function ProjectContent({
         throw new Error("Project setup requires an updated app bridge.");
       return api.projectConfig(representative.name, representative.host);
     },
-    { onFocus: true, keep: `projectConfig\n${projectKey}` },
+    { onFocus: true, onChange: configChanged, keep: `projectConfig\n${projectKey}` },
   );
   const settings = useLiveState(
     local ? representative.name : null,
     () => api.settings!(representative.name),
-    { onFocus: true, keep: `settings\n${representative.name}` },
+    { onFocus: true, onChange: configChanged, keep: `settings\n${representative.name}` },
   );
   const profiles = useProfiles(local ? representative.name : null, stamp);
   const name = config.value?.name ?? representative.projectName ?? "Project";
@@ -282,9 +282,13 @@ export function ProjectDashboard({ projectKey }: { projectKey: string }) {
   const portfolio = useEffortsState();
   const members = projectMembers(portfolio.value ?? [], projectKey);
   // Not a project key at all (a mistyped or cut-off link): say so, rather than "no efforts belong" (EFT-263).
-  if (!members.length && !selection && !parseProjectKey(projectKey))
+  const parsed = parseProjectKey(projectKey);
+  if (!members.length && !selection && !parsed)
     return <LinkNotFound heading="Project dashboard" title="Not a project link"
       description="This link does not name a project. It may be mistyped or cut off. Open a project from the project menu or Home." />;
+  // A project key that names no project this app knows: say so, not "no efforts belong" to it (EFT-322). Only after
+  // a portfolio read that succeeded: a failed refresh keeps the last value, and its error with Retry shows instead.
+  if (!members.length && !selection && parsed && portfolio.value && !portfolio.error) return <LinkNotFound {...projectNotFoundCopy(parsed)} />;
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
@@ -306,12 +310,8 @@ export function ProjectDashboard({ projectKey }: { projectKey: string }) {
                   error={portfolio.error}
                   retry={portfolio.retry}
                 />
-              ) : (
-                <p className="px-4 text-sm text-muted-foreground">
-                  {portfolio.value
-                    ? "No known efforts belong to this project."
-                    : "Loading project…"}
-                </p>
+              ) : portfolio.value ? null : (
+                <p className="px-4 text-sm text-muted-foreground">Loading project…</p>
               )}
             </SettingsPageContainer>
           </>

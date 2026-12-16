@@ -140,10 +140,14 @@ export async function main(args: string[], version: string) {
   };
   const client = createClient({
     connect: socketTransport(socket),
+    // Browser users act through the app's controls, so refusals are worded for them, not for the CLI.
+    audience: "app",
     onPatch: patch => emit({ patch } as unknown as RoutedEvent),
     onState: () => emit({ host: "local", setup: true, portfolio: true }),
     onEvent: event => {
-      if (event.block) emit({ block: event.block });
+      // Settings or a project's setup were saved by some client: open Settings and Project setup pages read them again.
+      if (event.event === "effort.config_changed") emit({ host: "local", config: true });
+      else if (event.block) emit({ block: event.block });
       else emit({ host: "local" });
     },
   });

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Block, EffortHome, InboxItem, PR, Ticket } from "../../shared/effort";
-import { agentRows, burstDraftProblem, editText, effortKpis, engineMetric, needsYou, otherBlocks, pageOf, profileKey, upkeepInputs, upkeepPlan, GONE_HOLDS } from "./dashboard.logic.ts";
+import { agentRows, burstDraftProblem, dashboardIntro, dashboardUpkeeps, editText, effortKpis, engineMetric, needsYou, otherBlocks, pageOf, profileKey, upkeepInputs, upkeepPlan, GONE_HOLDS } from "./dashboard.logic.ts";
 import { ticketStage, workTree } from "../../lib/effortWork.ts";
+import { sessionKind, UNMANAGED_SESSION_NOTE } from "../../lib/effortState.logic.ts";
 
 const b = (id: string, role: Block["role"], state = "idle", parent: string | null = null) =>
   ({ id, name: id, role, state, parent }) as Block;
@@ -124,14 +125,28 @@ test("pageOf slices pages in order, clamps a page past a shrunk list and keeps o
 });
 
 test("engineMetric warns that the engine is stopped only for an effort, not for a plain session the engine watches", () => {
-  assert.deepEqual(engineMetric("serve", true), { value: "Running", warn: false });
-  assert.deepEqual(engineMetric("board", true), { value: "Board", warn: false });
-  assert.deepEqual(engineMetric(null, true), { value: "Stopped", warn: true }, "an adopted effort with no one acting");
-  const plain = engineMetric(null, false);
+  assert.deepEqual(engineMetric("serve", "effort"), { value: "Running", warn: false });
+  assert.deepEqual(engineMetric("board", "effort"), { value: "Board", warn: false });
+  assert.deepEqual(engineMetric(null, "effort"), { value: "Stopped", warn: true }, "an adopted effort with no one acting");
+  const plain = engineMetric(null, "session");
   assert.equal(plain.value, "Watching", "an un-adopted session served by the running engine");
   assert.equal(plain.warn, false);
   assert.ok(plain.title);
-  assert.deepEqual(engineMetric(null, undefined), { value: "Stopped", warn: true }, "no portfolio row yet keeps the old reading");
+  assert.deepEqual(engineMetric(null, null), { value: "Stopped", warn: true }, "no portfolio row yet keeps the old reading");
+});
+
+test("a plain session's dashboard says it is not an effort and offers no effort upkeep (EFT-318)", () => {
+  const plain = sessionKind({ effort: false });
+  assert.deepEqual(dashboardUpkeeps(plain, true), ["doctor"]);
+  assert.deepEqual(dashboardUpkeeps(plain, false), []);
+  assert.deepEqual(dashboardIntro(plain), { description: UNMANAGED_SESSION_NOTE, makeEffort: true });
+  const effort = sessionKind({ effort: true });
+  assert.deepEqual(dashboardUpkeeps(effort, true), ["doctor", "sweep", "retire", "close"]);
+  assert.deepEqual(dashboardUpkeeps(effort, false), ["sweep", "retire", "close"]);
+  assert.equal(dashboardIntro(effort).makeEffort, false);
+  // Not listed yet: neither the effort actions nor Make this an effort until the portfolio answers.
+  assert.deepEqual(dashboardUpkeeps(sessionKind(undefined), true), ["doctor"]);
+  assert.equal(dashboardIntro(sessionKind(undefined)).makeEffort, false);
 });
 
 test("a project profile's edit box says why the engine would refuse its text (EFT-308)", () => {
