@@ -35,6 +35,7 @@ import { linearProjectWork, linearStates, progress } from "./tickets.ts";
 import { fill, loadBurst, settings, starter } from "./burst.ts";
 import { idle, recorderConf, recorderCell, requestProof } from "./recorder.ts";
 import { blockCheckout, checkoutsOf } from "./checkouts.ts";
+import { harnessExitedNotice } from "./supervisor.ts";
 import type { MapSource } from "../shared/checkoutMap.ts";
 import { accepted, blockStatus, liveStatus, STATUS_LABEL, statusIn, type StatusBlock } from "../shared/blockStatus.ts";
 import type { InboxItem } from "../shared/effort.ts";
@@ -637,7 +638,11 @@ export function doctor(cfg: Bag, live?: Set<string>, blocks?: Bag[], others = tr
       "nothing acts for this effort (no rex-effort serve, no Board): DONE lines go unnoticed and nothing is nudged; start the Mac app, run rex-effort serve --install, or rex-effort open",
     );
   if (cfg.board_window && !bl.some((b) => b.role === "cockpit")) out.push("no Board window: rex-effort open");
-  if (!bl.some((b) => b.role === "orchestrator"))
+  const orchestrator = bl.find((b) => b.role === "orchestrator");
+  // Its block is still the orchestrator after its harness exits; what is wrong is the harness, and how to restart it.
+  if (orchestrator && !orchestrator.app && orchestrator.screen?.trimEnd().replace(/\s+/g, " ").endsWith(harnessExitedNotice))
+    out.push(`the orchestrator's harness exited: press Enter in its block (${orchestrator.name}) to restart it, or rex-effort switch`);
+  if (!orchestrator)
     out.push(
       cfg.orchestrator
         ? "no orchestrator block labeled " + cfg.orchestrator

@@ -325,6 +325,20 @@ test("a new effort's checkout and a new burst's are no orphans while their harne
   assert.equal(by["/r/wt-left"].orphan, true, "a worktree no block works in is still an orphan");
 });
 
+test("a burst running a plain command keeps its worktree from being an orphan, so sweep never offers to abandon it (EFT-300)", () => {
+  const cfg = { orchestrator: "Orchestrator" };
+  const st = { spawned: { c: { name: "qa-x", kind: null, dir: "/r/wt-x", branch: "x", base: "origin/main", base_commit: "abc" } }, archived: {}, transcripts: {} };
+  const blocks = roles(cfg, [{ id: "c", label: "qa-x", name: "qa-x", wlabel: "qa-x", app: "", proc: "sleep", cwd: "/r/wt-x", top: "/r/wt-x" }], st);
+  assert.equal(blocks[0]!.role, "service", "a command burst keeps the role of what it runs");
+  for (const b of blocks) b.spawn = (st.spawned as Bag)[b.id];
+  const rows = assemble({
+    trees: new Map([["/r/main", [{ path: "/r/main", head: "a", branch: "main" }, { path: "/r/wt-x", head: "a", branch: "x" }]]]),
+    changes: new Map(), blocks, prs: [], repos: new Map([["/r/main", null]]), exists: () => true, spawned: st.spawned,
+  });
+  const x = rows.find((r) => r.path === "/r/wt-x")!;
+  assert.deepEqual([x.orphan, x.writer, x.made_by], [false, null, "qa-x"]);
+});
+
 test("a project lead is its recorded block; a legacy lead with none still waits for its harness", () => {
   const lead = { id: "l", label: "Lead", name: "Lead", wlabel: "Lead", app: "", proc: "node", cwd: "/r" };
   const cfg = { orchestrator: "Lead", project_lead: "p" };
