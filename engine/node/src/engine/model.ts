@@ -40,6 +40,7 @@ import type { MapSource } from "../shared/checkoutMap.ts";
 import { accepted, blockStatus, liveStatus, STATUS_LABEL, statusIn, type StatusBlock } from "../shared/blockStatus.ts";
 import type { InboxItem } from "../shared/effort.ts";
 import { attachQueued, queueRows } from "./queue.ts";
+import { recordedFailure } from "./harnessFailure.ts";
 import { keepCheckouts, readTouches } from "./sharedCheckouts.ts";
 export { archived, archiveEntry, saveScreen } from "./upkeep.ts";
 export { modelCommand } from "./upkeep.ts";
@@ -355,6 +356,26 @@ function applyTriage(cfg: Bag, b: Bag, st: Bag, left: [string, string][]) {
   }
 }
 
+/**
+ * A burst whose harness stopped on an error asks you about it (EFT-323, EFT-324): Rex's "error" state, or the error its
+ * last turn ended on in the harness's own record. As a question it is in Needs you, `blocks` shows ASK, not LEFT, and
+ * nudges leave it alone, since typing the finish line again into a harness that cannot run a turn only hides the error.
+ */
+export function harnessFailures(bl: Bag[], st: Bag, texts: Bag) {
+  for (const b of bl) {
+    if (b.role !== "agent" || !Object.keys(b.spawn ?? {}).length || b.state === "working" || b.question) continue;
+    const t = st.transcripts?.[b.id];
+    const error =
+      b.state === "error"
+        ? b.now || b.msg || "its harness reported an error"
+        : recordedFailure(t?.kind || b.spawn?.kind || "claude", t?.transcript_path);
+    if (!error) continue;
+    b.failed = error;
+    b.question = fill(texts.harness_failed, { name: b.name, error });
+    b.sure = true;
+  }
+}
+
 function triagedRows(bl: Bag[], st: Bag): [Bag[], Bag[]] {
   return [
     bl.filter(b => b.question && ![b.question, b.signal?.at ?? b.question].includes(st.answered[b.id])),
@@ -547,6 +568,7 @@ async function collectResolved(cfg: Bag, opts: CollectOptions): Promise<Bag> {
         ? agentBlocks.filter((o) => o !== b && o.top === b.top && !o.spawn?.handed_to).map((o) => o.name)
         : [];
   signals(cfg, agentBlocks, st, opts.writeSignals, undefined, opts.screenSignals);
+  harnessFailures(agentBlocks, st, conf.texts);
   const project = conf._projectKey ? projectConfig(cfg) : null,
     [asks, done] = triage(cfg, agentBlocks, st, conf);
   if (opts.writeSignals) {
@@ -612,6 +634,7 @@ export function patchBlocks(cfg: Bag, d: Bag, bl: Bag[], st = loadState(cfg), wr
   d.agent_blocks = agents(bl);
   d.recorders = bl.filter((b) => b.role === "recorder");
   signals(cfg, d.agent_blocks, st, write, undefined, screenSignals);
+  harnessFailures(d.agent_blocks, st, d.conf.texts);
   [d.asks, d.done] = triage(cfg, d.agent_blocks, st, d.conf);
   d.retire = retireCandidates(d.agent_blocks, d.prs);
   d.at = new Date().toISOString();
