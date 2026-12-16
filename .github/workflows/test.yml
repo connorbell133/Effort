@@ -75,6 +75,7 @@ jobs:
       - run: CHROMIUM_PATH="$(command -v google-chrome)" node apps/desktop/scripts/host-links.test.mjs
       - run: CHROMIUM_PATH="$(command -v google-chrome)" node apps/desktop/scripts/right-panel.test.mjs
       - run: CHROMIUM_PATH="$(command -v google-chrome)" node apps/desktop/scripts/navigation.test.mjs
+      - run: CHROMIUM_PATH="$(command -v google-chrome)" node apps/desktop/scripts/navigation-followups.test.mjs
       - name: Verify pending burst recovery across browser reload
         run: CHROMIUM_PATH="$(command -v google-chrome)" node apps/desktop/scripts/burst-launch.test.mjs --client-recovery
       - name: Verify send and receive navigation in the built renderer

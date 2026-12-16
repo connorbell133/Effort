@@ -21,8 +21,16 @@ import {
 
 /** An effort or parent segment: shrinks long before the current block does, but never below a few letters. */
 const EARLIER_SEGMENT = "min-w-10 shrink-[1000]";
-/** The current block: as wide as its name, but never past the room the earlier segments need at their narrowest. */
-const CURRENT_SEGMENT = "min-w-0 shrink-0 max-w-[calc(100%_-_9rem)]";
+/**
+ * The current block: as wide as its name, but never past the room the earlier segments need at their narrowest (each
+ * takes 2.5rem, a separator and two gaps: 4.5rem). It never goes under 6rem either: when even that leaves the earlier
+ * segments too little, the breadcrumb overflows at its start (it is end-aligned), so the effort is what gets cut, never
+ * the block (EFT-340: at 200 % text a fixed 9rem reserve took the block title's whole width).
+ */
+const currentSegment = (earlier: 1 | 2) =>
+  earlier === 1
+    ? "min-w-0 shrink-0 max-w-[max(calc(100%_-_4.5rem),min(100%,6rem))]"
+    : "min-w-0 shrink-0 max-w-[max(calc(100%_-_9rem),min(100%,6rem))]";
 
 interface ChatHeaderProps {
   effortName: string;
@@ -97,7 +105,7 @@ export const ChatHeader = memo(function ChatHeader({
       // The breadcrumb takes the room it needs before the trailing chips (they shrink with weights so large that the
       // breadcrumb loses no sliver, and no ellipsis); inside it, the effort and parent give way first (to a few
       // letters each) so the current block reads whole. Each keeps its full name in its tooltip and label.
-      <WorkspaceBreadcrumb ariaLabel={gt`Block breadcrumb`} className="flex-auto overflow-clip [overflow-clip-margin:2px]">
+      <WorkspaceBreadcrumb ariaLabel={gt`Block breadcrumb`} className="flex-auto overflow-clip [overflow-clip-margin:2px] [&>ol]:justify-end">
         {/* Phones keep the page toggle whole: the effort's name is in the sidebar. */}
         <WorkspaceBreadcrumbItem className={cn(EARLIER_SEGMENT, pageToggle && "max-sm:hidden")}>
           <SharedTooltipTrigger
@@ -150,7 +158,7 @@ export const ChatHeader = memo(function ChatHeader({
         ) : (
           // Shrink weights alone still take a sliver off the title (and an ellipsis with it), so it does not shrink:
           // it is as wide as its name, capped to leave the earlier segments (and the harness mark) their few letters.
-          <WorkspaceBreadcrumbItem current className={cn("grow gap-1.5", CURRENT_SEGMENT)}>
+          <WorkspaceBreadcrumbItem current className={cn("grow gap-1.5", currentSegment(parentLink ? 2 : 1))}>
             <SharedTooltipTrigger render={<h2 aria-label={blockTitle} className={cn("min-w-0 shrink-0", harnessLabel ? "max-w-[calc(100%_-_2rem)]" : "max-w-full")} dir="auto" />} label={blockTitle}>
               <WorkspaceBreadcrumbText>{blockTitle}</WorkspaceBreadcrumbText>
             </SharedTooltipTrigger>

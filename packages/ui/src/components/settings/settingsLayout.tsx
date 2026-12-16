@@ -6,6 +6,7 @@ import { SettingsGroup } from "./SettingsGroup";
 import { Undo2Icon } from "lucide-react";
 import { type ComponentPropsWithoutRef, type ReactNode } from "react";
 
+import { useRestoredScroll } from "../../hooks/useRestoredScroll";
 import { useGT } from "../../lib/i18n";
 import { cn } from "../../lib/utils";
 import { WorkspacePageContainer, type WorkspacePageWidth } from "../WorkspacePageContainer";
@@ -191,8 +192,10 @@ export function SettingsPageContainer({
   className?: string;
   width?: WorkspacePageWidth;
 }) {
+  const scroller = useRestoredScroll();
   return (
     <div
+      ref={scroller}
       className="topbar-scroll-fade scrollbar-gutter-both flex-1 overflow-y-auto"
       data-settings-page-scroll
     >

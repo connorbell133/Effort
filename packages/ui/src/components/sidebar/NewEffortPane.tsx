@@ -2,6 +2,9 @@ import { useNavigate } from "@tanstack/react-router";
 import { PlusIcon } from "lucide-react";
 import { useState } from "react";
 
+import { usePageTitle } from "../../hooks/usePageTitle";
+import { useRestoredScroll } from "../../hooks/useRestoredScroll";
+
 import { NEW_EFFORT_RULE, type EffortHome, type SwitchTarget } from "../../shared/effort";
 import { api, refreshEfforts, useEfforts, useLive } from "../../lib/api";
 import { isEffort } from "../../lib/effortState.logic";
@@ -24,6 +27,8 @@ const DEFAULT = "__default__"; // the effort Select's value for "the harness's o
 
 export function NewEffortPane({ projectKey }: { projectKey?: string } = {}) {
   const navigate = useNavigate();
+  usePageTitle("New effort");
+  const scroller = useRestoredScroll();
   const efforts = useEfforts() ?? [];
   const live = efforts.filter((e) => e.live && isEffort(e));
   const liveKey = live.map((e) => e.name).join("\n");
@@ -86,7 +91,7 @@ export function NewEffortPane({ projectKey }: { projectKey?: string } = {}) {
       <WorkspacePageHeader electron={isElectron} className="border-b border-border">
         <h1 className="text-sm font-medium">New effort</h1>
       </WorkspacePageHeader>
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-6 sm:px-8 sm:py-8">
+      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-5 py-6 sm:px-8 sm:py-8">
         <form
           onSubmit={(e) => {
             e.preventDefault();

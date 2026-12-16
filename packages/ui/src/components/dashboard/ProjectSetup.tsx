@@ -166,7 +166,7 @@ function ProjectProfile({
     <div className="px-3 py-3 sm:px-4">
       <button
         type="button"
-        className="flex w-full cursor-pointer items-center gap-2 rounded-md text-left text-sm focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex min-h-6 w-full cursor-pointer items-center gap-2 rounded-md text-left text-sm focus-visible:ring-2 focus-visible:ring-ring"
         aria-label={`Edit ${profile.name} profile`}
         aria-description={`${profile.agent}, ${profile.model || "Harness default"}`}
         aria-expanded={open}
