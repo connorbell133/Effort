@@ -2,7 +2,7 @@
 import { PencilIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
-import type { EffortHome, SettingRow } from "../../shared/effort";
+import { configChanged, type EffortHome, type SettingRow } from "../../shared/effort";
 import * as fixtures from "../../shared/fixtures";
 import { api, useLive } from "../../lib/api";
 import { cn } from "../../lib/utils";
@@ -237,8 +237,8 @@ function useSettingsKept(effort: string, stamp: number) {
       api.settings
         ? api.settings(effort)
         : Promise.resolve(fixtures.settings.map((r) => ({ ...r }))),
-    // config changes by our own edit (stamp) or by hand (focus), not with Rex events
-    { onFocus: true, keep: `settings\n${effort}` },
+    // config changes by our own edit (stamp), a save from any client (config) or by hand (focus); not with Rex events
+    { onFocus: true, onChange: configChanged, keep: `settings\n${effort}` },
   );
   if (live) last.current = live;
   return live ?? last.current;

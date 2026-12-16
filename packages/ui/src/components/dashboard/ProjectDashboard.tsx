@@ -25,7 +25,7 @@ import { needLine, projectMembers, projectNeeds } from "./projectDashboard.logic
 import { goneReason } from "../../lib/effortState.logic";
 import { parseProjectKey } from "../../lib/linkNotFound.logic";
 import { LinkNotFound } from "../LinkNotFound";
-import type { EffortSummary } from "../../shared/effort";
+import { configChanged, type EffortSummary } from "../../shared/effort";
 import { useSeenVersion, visitedAt } from "../../lib/blockSeen";
 import {
   attentionCount,
@@ -51,12 +51,12 @@ function ProjectContent({
         throw new Error("Project setup requires an updated app bridge.");
       return api.projectConfig(representative.name, representative.host);
     },
-    { onFocus: true, keep: `projectConfig\n${projectKey}` },
+    { onFocus: true, onChange: configChanged, keep: `projectConfig\n${projectKey}` },
   );
   const settings = useLiveState(
     local ? representative.name : null,
     () => api.settings!(representative.name),
-    { onFocus: true, keep: `settings\n${representative.name}` },
+    { onFocus: true, onChange: configChanged, keep: `settings\n${representative.name}` },
   );
   const profiles = useProfiles(local ? representative.name : null, stamp);
   const name = config.value?.name ?? representative.projectName ?? "Project";

@@ -16,6 +16,7 @@ export type RoutedEvent = { patch: RoutedPatch } | {
   dictation?: boolean;
   hosts?: boolean;
   legacyBoards?: boolean;
+  config?: boolean;
 };
 
 export interface HostStatus {

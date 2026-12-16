@@ -367,9 +367,9 @@ export const handlers = {
     return rex.viaServe("project.config", { effort: name },
       () => legacyDesktopRead("project.config", { effort: name }), "compatibility");
   },
-  projectConfigUpdate: async (effort: string, changes: Record<string, string | null>, host?: string) => {
+  projectConfigUpdate: async (effort: string, changes: Record<string, string | null>, host?: string, setupRevision?: string) => {
     if (host !== undefined && host !== "local") throw Error("Project configuration on remote hosts is not supported yet");
-    const params = { effort: effortArg(effort), changes };
+    const params = { effort: effortArg(effort), changes, ...(setupRevision === undefined ? {} : { setup_revision: setupRevision }) };
     const result = await rex.viaEngineMutation("project.config.update", params,
       () => legacyDesktopConfig<"project.config.update", EngineResult<"project.config.update">>("project.config.update", params));
     rex.changed({});

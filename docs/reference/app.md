@@ -26,8 +26,21 @@ and shared burst profiles/default through `projectConfig` / `projectConfigUpdate
 operate at project scope; Settings → Agents → Every effort retains global defaults. Folder prefixes provide context,
 not exclusive ticket ownership. Adding a folder or renaming the project keeps its route identity.
 Save stays disabled, with the reason under the field, while a value breaks the engine's rules: an empty name or one over
-128 characters, no context folder, a folder path that does not start with `/`, a repository not in `owner/repository`
-form, a prefix that is not a Linear key, or a Linear project ID with other than letters, digits, `-` and `_`. Leaving the
+128 characters, no context folder, a folder path that does not start with `/` or climbs with `..`, the same folder twice
+(`/work/app/` is `/work/app`), a repository not in `owner/repository` form or over 140 characters, a prefix that is not a
+Linear key, a Linear project ID with other than letters, digits, `-` and `_`, the same Linear project twice, or an ID or
+display name over 128 characters. The rules are one module, `engine/node/src/shared/projectSetupRules.ts`, which the
+engine applies on save and the form shows from its copy in `packages/ui/src/shared/` (`projectSetupParity.test.ts` keeps
+them equal). The engine stores the normalised setup (names, paths and IDs trimmed, trailing slashes gone, each prefix once,
+empty optional fields dropped) and the form shows what was stored. A new local folder must exist on the host; the engine
+refuses one that does not, and a saved folder that has since gone does not block other edits.
+A save carries the `setup_revision` the form loaded (a hash of name, folders and Linear projects). If another client saved
+the setup since, the engine refuses it, and the form keeps the edits and offers Load saved setup or Keep my edits (then
+Save replaces the newer setup knowingly). After every settings or project setup save the owner pushes an
+`effort.config_changed` event; desktop and the gateway pass it to every window as a `{config: true}` change, so a Project
+setup or Settings page with no edits shows the new values, and a Settings field being edited says the saved value
+changed (Enter saves the edit over it, Escape takes the saved value). `apps/desktop/scripts/config-sync.test.mjs` drives
+two windows against the engine code. Leaving the
 page with unsaved setup edits asks first (Keep editing / Discard edits). In the browser client, closing or reloading the
 tab gets the browser's own prompt; the desktop app doesn't hold its window open, because Electron shows no prompt for a
 cancelled unload. `apps/desktop/scripts/project-setup.test.mjs` checks both against the built renderer.

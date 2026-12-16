@@ -17,6 +17,19 @@ import { topLevel } from "./gitinfo.ts";
 import { projectOf, projectPath } from "./project.ts";
 import type { ProjectConfig } from "../shared/effort.ts";
 import { safePattern, type Bootstrap } from "./checkoutRuntime.ts";
+import { folderPath, hasProjectSetupProblems, projectSetup, projectSetupProblemText } from "../shared/projectSetupRules.ts";
+
+/** The keys the Project setup form saves together, and that setup_revision covers. */
+const setupKeys = ["name", "folders", "linear_projects"] as const;
+/**
+ * A save based on an older setup than the one stored. The client sent the setup_revision its form loaded, and another
+ * save has replaced that setup since: storing this one would silently undo the other (EFT-290).
+ */
+export const STALE_SETUP =
+  "Project setup was changed elsewhere after this form loaded. Load the saved setup, then make your change again.";
+/** Which saved setup a form was based on: name, folders and Linear projects, nothing else the project file holds. */
+export const setupRevision = (config: Pick<ProjectConfig, (typeof setupKeys)[number]>) =>
+  createHash("sha256").update(JSON.stringify(setupKeys.map(key => config[key]))).digest("hex").slice(0, 16);
 
 const object = (v: unknown): v is Bag => !!v && typeof v === "object" && !Array.isArray(v);
 const directory = join(effortHome, "projects");
@@ -187,6 +200,7 @@ export function projectConfig(cfg: Bag, identity = projectIdentity(cfg), include
     conflicts: [],
     ...(saved.bootstrap ? { bootstrap: saved.bootstrap } : {}),
   };
+  result.setup_revision = setupRevision(result);
   const candidates = new Map<string, Bag[]>();
   const members = [...(cache?.members ?? configFiles().sort().map(file => loadConfig(file)))];
   if (cache) cache.members = [...members];
@@ -289,15 +303,23 @@ function validate(data: Bag) {
   }
 }
 
-export function projectConfigUpdate(cfg: Bag, changes: Record<string, string | null>): ProjectConfig {
+/**
+ * Applies dotted-key changes to the project file under the projects lock. `setupRevision`, when given, is the
+ * setup_revision the caller's form loaded: a different stored setup refuses the save rather than overwrite it. Name,
+ * folders and Linear projects, when changed, are normalised and checked by the shared projectSetupRules, so the file
+ * holds what the form shows, and new local folders must exist.
+ */
+export function projectConfigUpdate(cfg: Bag, changes: Record<string, string | null>, setupRevisionSeen?: string): ProjectConfig {
   if (!object(changes) || !Object.keys(changes).length) throw Error("expected project changes");
   return withLock(join(effortHome, "projects.lock"), () => {
     // Another writer may have changed folder ownership before this lock was acquired.
     invalidateResolution();
     const current = projectConfig(cfg);
+    if (setupRevisionSeen !== undefined && setupRevisionSeen !== current.setup_revision) throw Error(STALE_SETUP);
     const path = pathOf(current.key);
     const data: Bag = existsSync(path) ? readJson(path) : { ...current, burst: {} };
     delete data.conflicts;
+    delete data.setup_revision;
     for (const [key, raw] of Object.entries(changes)) {
       if (!["name", "folders", "linear_projects", "jj_enabled", "bootstrap", "bootstrap.copy", "bootstrap.setup"].includes(key) && !projectOwnedKey(key) && !projectPolicyKey(key)) {
         throw Error("unsupported project key: " + key);
@@ -308,6 +330,8 @@ export function projectConfigUpdate(cfg: Bag, changes: Record<string, string | n
       if (raw === null) value = undefined;
       else {
         try { value = JSON.parse(raw); } catch { /* plain config string */ }
+        // A name is text: "2027" or "true" is that name, not a number or a boolean the name check then refuses.
+        if (key === "name" && typeof value !== "string") value = raw;
       }
       put(data, key, value);
       if (projectOwnedKey(key)) data.legacy_resolved = [...new Set([...(data.legacy_resolved ?? []), key])];
@@ -316,6 +340,20 @@ export function projectConfigUpdate(cfg: Bag, changes: Record<string, string | n
     data.folders ??= [{ path: current.root }];
     data.linear_projects ??= [];
     data.burst ??= {};
+    if (setupKeys.some(key => Object.hasOwn(changes, key))) {
+      const { value, problems } = projectSetup(data as Parameters<typeof projectSetup>[0]);
+      if (hasProjectSetupProblems(problems)) throw Error(projectSetupProblemText(problems));
+      if (Object.hasOwn(changes, "folders") && current.host === "local") {
+        const before = new Set(current.folders.map(folder => folderPath(folder.path) ?? folder.path));
+        value.folders.forEach((folder, i) => {
+          if (before.has(folder.path)) return; // a saved folder that has since gone does not block other edits
+          let isDirectory = false;
+          try { isDirectory = statSync(folder.path).isDirectory(); } catch { /* missing or unreadable */ }
+          if (!isDirectory) throw Error(`Context folder ${i + 1} path: No folder exists at ${folder.path}.`);
+        });
+      }
+      Object.assign(data, value);
+    }
     validate(data);
     for (const folder of data.folders) {
       const owner = projectIdentity({ project: { host: data.host, root: folder.path } });

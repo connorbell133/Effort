@@ -21,7 +21,7 @@ const writes = {
   configSet: { min: 3, max: 4, first: "effort" },
   configPatch: { min: 3, max: 4, first: "effort" },
   configUnset: { min: 2, max: 3, first: "effort" },
-  projectConfigUpdate: { min: 2, max: 3, first: "effort", host: 2 },
+  projectConfigUpdate: { min: 2, max: 4, first: "effort", host: 2 },
   promptSet: { min: 3, max: 3, first: "effort" },
   init: effortRead,
   newEffort: { min: 1, max: 1, extra: "newEffort" },
@@ -287,6 +287,7 @@ export function browserCall(method: BrowserMethod, raw: readonly unknown[], host
       break;
     case "projectConfigUpdate":
       for (const value of Object.values(record(args[1], method))) if (value !== null) text(value, method);
+      if (args[3] !== undefined) text(args[3], method);
       break;
     case "prompt":
     case "promptSet":

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ArchivedBlock, BlockDiff, BlockLive, BlockModels, BlockSession, Change, EffortHome, EffortSummary, SettingRow, SlashCommand } from "../shared/effort";
-import { everything, patchSummaries } from "../shared/effort";
+import { configChanged, everything, patchSummaries } from "../shared/effort";
 import { applyBoardPatch, checkBoardWatermark, reconcileBoard, type BoardObservation } from "../shared/boardRevisions";
 import * as fixtures from "../shared/fixtures";
 import { serial } from "../shared/serial";
@@ -251,7 +251,7 @@ export const useDiffState = (effort: string, blockId: string | null, recorded = 
 
 export const useSettingRows = (effort: string | null) =>
   useLive<SettingRow[]>(effort, () => (api.settings ? api.settings(effort!) : Promise.resolve(fixtures.settings)), {
-    onFocus: true,
+    onFocus: true, onChange: configChanged,
   });
 
 /**
