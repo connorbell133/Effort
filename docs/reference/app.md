@@ -355,6 +355,14 @@ saved chat and screen). Settings → Archived lists every effort's closed blocks
 rex-effort is listed at once. The sidebar's Bursts section folds what its Show preset leaves out under Completed
 (Active) or Other (Needs you).
 
+The right panel docks beside the chat when the row they share (the window less the sidebar, at whatever width the sidebar
+is) holds the panel at its narrowest (320 px) and leaves the chat 440 px; otherwise it is a sheet over the chat
+(`packages/ui/src/rightPanelLayout.ts`). Docked, its open or closed state is remembered across reloads, as the
+sidebar's is. The sheet always starts closed, also when a wide window narrows into sheet mode, and opens from the
+header toggle, a linked file or a Changes action. Its tabs are Base UI tabs (`components/ui/tabs.tsx`): each tab is
+its own focusable button with a focus ring, Left and Right (and Home, End) move between them, and Enter or Space opens
+one (`apps/desktop/scripts/right-panel.test.mjs` checks these at 1024 to 1440 px and at 375 px).
+
 The right panel opens on its Session tab: the open block's current harness session, read only from that harness's own
 records (the bridge's `session`, from the transcript the block's record names, read incrementally beside the chat).
 It shows the model, the context in use (with the window when the harness gives it: Codex always, Claude Code once
