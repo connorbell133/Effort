@@ -40,7 +40,7 @@ import { branch, changedSince, fetchPrs, repoOf, ticketIds, topLevel, worktrees 
 import { linearProjectWork, linearStates, progress } from "./tickets.ts";
 import { fill, loadBurst, settings, starter } from "./burst.ts";
 import { idle, recorderConf, recorderCell, requestProof } from "./recorder.ts";
-import { blockCheckout, checkoutsOf } from "./checkouts.ts";
+import { blockCheckout, checkoutsOf, ownCheckoutRecords } from "./checkouts.ts";
 import { otherEffortClaims, otherSessionBlocks, type ElsewhereReaders } from "./checkoutClaims.ts";
 import { harnessExitedNotice } from "./supervisor.ts";
 import type { MapSource } from "../shared/checkoutMap.ts";
@@ -570,7 +570,7 @@ async function collectResolved(cfg: Bag, opts: CollectOptions): Promise<Bag> {
     ].sort();
     b.top = topLevel(b.cwd);
   }
-  const own = cfg.own_checkout ? [{ ...cfg.own_checkout, name: cfg.orchestrator || "orchestrator" }] : [];
+  const own = ownCheckoutRecords(cfg, st);
   const dirty = new Map<string, string[]>();
   const checkoutRows = await checkoutsOf(bl, allprs, {
     forks: st.forks, spawned: st.spawned, archived: st.archived, made: own, policy: st.checkout_policy, touches: readTouches(cfg.state), dirty,

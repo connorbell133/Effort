@@ -75,7 +75,8 @@ export interface CheckoutInput {
   exists?: (path: string) => boolean;
   /** Forks by name, as `rex-effort fork` recorded them in state. */
   forks?: Bag;
-  /** Checkouts made other than by a burst: the effort's own (its config's own_checkout), made for its orchestrator. */
+  /** Checkouts made other than by a burst: the effort's own (its config's own_checkout), made for its orchestrator
+   * (ownCheckoutRecords). */
   made?: Bag[];
   spawned?: Bag;
   /** This effort's closed blocks (state.archived): a burst forgotten by sweep, or closed by archive, still made its worktree. */
@@ -85,6 +86,16 @@ export interface CheckoutInput {
 const WORKERS = new Set(["orchestrator", "agent"]);
 
 /** Pure assembly: which blocks work in each checkout, its writer and helpers, its PR, and what is left over. */
+/**
+ * The effort's own checkout, made for its orchestrator, as a made record. While the effort lives no burst's name removes
+ * it. Once Archive has closed the effort its orchestrator is gone for good (a closed effort never starts again), so it is
+ * a worktree the effort made, removed like a closed burst's (EFT-335); as history, other efforts' records win over it.
+ */
+export function ownCheckoutRecords(cfg: Bag, st: Bag | null | undefined): Bag[] {
+  if (!cfg.own_checkout?.path) return [];
+  return [{ ...cfg.own_checkout, name: cfg.orchestrator || "orchestrator", ...(st?.closed ? { closed: true } : {}) }];
+}
+
 export function assemble(input: CheckoutInput): Bag[] {
   const out: Bag[] = [];
   const seen = new Set<string>();
@@ -116,7 +127,7 @@ export function assemble(input: CheckoutInput): Bag[] {
   for (const m of input.made ?? [])
     if (m.path && !made.has(m.path)) {
       made.set(m.path, { ...m, dir: m.path });
-      own.add(m.path);
+      if (!m.closed) own.add(m.path); // an archived effort's: removable (ownCheckoutRecords)
     }
   const forks = Object.values<Bag>(input.forks ?? {});
   const forkAt = new Map<string, Bag>(); // checkout path → the fork living there
