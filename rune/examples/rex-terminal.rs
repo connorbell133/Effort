@@ -321,9 +321,11 @@ fn integer(object: &Value, key: &str) -> u64 {
 fn control(label: &str, id: String, description: &str, pressed: bool) -> El {
     row()
         .key(id)
-        .role("button")
+        .role("tab")
         .label(label)
         .description(description)
+        .checked(pressed)
+        .focusable(true)
         .h(28.0)
         .px(10.0)
         .center()
@@ -346,7 +348,7 @@ fn grid(s: &Terminal, frame: &Value) -> El {
         .min(h / (rows * CELL[1]))
         .clamp(0.1, 1.0);
     let [cw, ch] = CELL.map(|v| v * scale);
-    let mut tile = col().key(s.key("terminal-input")).role("group").label("Terminal input")
+    let mut tile = col().key(s.key("terminal-input")).role("terminal").label("Terminal input")
         .description("Type to the verified Rex worker. Drag to select terminal text. Shift+Tab returns to controls.")
         .size(columns * cw, rows * ch).fill(rgb(integer(frame, "background")))
         .focusable(true).focus_ring(2.0, 0.0, rgb(0x7fafff))
@@ -378,7 +380,7 @@ fn grid(s: &Terminal, frame: &Value) -> El {
             let mut strip = row()
                 .w(columns * cw)
                 .h(ch)
-                .pin(Some(y as f32 * ch), None, None, Some(0.0))
+                .pin(Some(0.0), Some(y as f32 * ch), None, None)
                 .key(s.key(&format!("terminal-row-{y}")))
                 .role("text")
                 .label(line["text"].as_str().unwrap_or(""));
@@ -389,7 +391,7 @@ fn grid(s: &Terminal, frame: &Value) -> El {
                     strip = strip.child(
                         row()
                             .size(width, ch)
-                            .pin(Some(0.0), None, None, Some(x))
+                            .pin(Some(x), Some(0.0), None, None)
                             .fill(rgb(integer(run, "bg")))
                             .a11y_hidden()
                             .child(
@@ -411,7 +413,7 @@ fn grid(s: &Terminal, frame: &Value) -> El {
         tile = tile.child(
             row()
                 .size(1.0, ch)
-                .pin(Some(y), None, None, Some(x))
+                .pin(Some(x), Some(y), None, None)
                 .fill(rgb(cursor[2].as_u64().unwrap_or_default()))
                 .a11y_hidden(),
         );
@@ -421,6 +423,11 @@ fn grid(s: &Terminal, frame: &Value) -> El {
 
 fn view(s: &Terminal, _: &mut Cx<Terminal>) -> El {
     let bar = row()
+        .key(s.key("conversation-view"))
+        .role("tablist")
+        .label("Conversation view")
+        .focus_group()
+        .no_focus_follows()
         .h(44.0)
         .px(8.0)
         .gap(4.0)
@@ -543,13 +550,55 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rune::{Env, Runtime, a11y::Action};
+    use rune::{Env, Runtime};
 
     #[test]
     fn fitted_grid_does_not_round_into_a_partial_cell() {
         assert_eq!(fit_cells(CELL[0] * 79.99, CELL[0]), 79);
         assert_eq!(fit_cells(CELL[1] * 24.0, CELL[1]), 24);
         assert_eq!(fit_cells(0.0, CELL[0]), 1);
+    }
+
+    #[test]
+    fn restored_cells_start_at_the_top_left_and_advance_down_the_grid() {
+        let mut state = Terminal::new();
+        state.bounds = [546.0, 498.0];
+        state.frame = Some(json!({
+            "cols": 68, "rows": 30, "background": 0x1d1f21,
+            "lines": [
+                {"y": 0, "text": "Rex full-screen fixture", "runs": []},
+                {"y": 1, "text": "Copy target: Rune 雪", "runs": [
+                    {"x": 18, "width": 2, "text": "雪", "fg": 0xffffff, "bg": 0x1d1f21}
+                ]},
+                {"y": 29, "text": "BOTTOM", "runs": []}
+            ]
+        }));
+        let mut runtime = Runtime::new(
+            state,
+            |s, _| grid(s, s.frame.as_ref().unwrap()),
+            (546.0, 498.0),
+            Env::new(true, 2.0),
+        );
+        runtime.frame(0.0);
+        let elements = runtime.elements();
+        for index in [0, 1, 29] {
+            let key = format!("terminal-row-{index}");
+            let row = elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some(&key))
+                .unwrap();
+            assert_eq!(
+                [row.rect[0], row.rect[1], row.rect[3]],
+                [0.0, index as f32 * CELL[1], CELL[1]],
+                "{key}"
+            );
+        }
+        let wide = elements
+            .iter()
+            .find(|e| e.text.as_deref() == Some("雪"))
+            .unwrap();
+        assert!((wide.rect[0] - 18.0 * CELL[0]).abs() < 0.1, "{wide:?}");
+        assert_eq!(wide.rect[1], CELL[1]);
     }
 
     #[test]
@@ -562,26 +611,19 @@ mod tests {
             name: "Fixture".into(),
         };
         let toggle = target.key("terminal-toggle");
+        let chat = target.key("terminal-chat");
         let input = target.key("terminal-input");
         let mut state = Terminal::new();
         state.target = Some(target);
         state.open(false);
-        state.frame = Some(json!({
+        let restored_frame = json!({
             "cols": 80, "rows": 24, "background": 0x1d1f21,
             "lines": [{"y": 0, "text": "雪 READY", "runs": []}]
-        }));
+        });
+        state.frame = Some(restored_frame.clone());
         let size = (960.0, 600.0);
         let mut runtime = Runtime::new(state, view, size, Env::new(true, 1.0));
         runtime.frame(0.0);
-        assert!(
-            !runtime
-                .accessibility_json()
-                .to_string()
-                .contains("\"focused\"")
-        );
-        assert!(runtime.accessibility_action(&toggle, Action::Click, None));
-        runtime.frame(0.0);
-        let tree = runtime.accessibility_json();
         fn find<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
             if node["key"] == key {
                 return Some(node);
@@ -591,14 +633,78 @@ mod tests {
                 .iter()
                 .find_map(|node| find(node, key))
         }
+        fn has(node: &Value, field: &str, value: &str) -> bool {
+            node[field]
+                .as_array()
+                .is_some_and(|items| items.contains(&json!(value)))
+        }
+        fn key(runtime: &mut Runtime<Terminal>, key: Key, mods: rune::Mods) {
+            runtime.key(KeyEvent { key, mods });
+            runtime.frame(0.0);
+        }
+        fn assert_focused(runtime: &Runtime<Terminal>, key: &str) {
+            assert!(
+                has(
+                    find(&runtime.accessibility_json(), key).unwrap(),
+                    "states",
+                    "focused"
+                ),
+                "{key} should have keyboard focus"
+            );
+        }
+        let tree = runtime.accessibility_json();
+        let chat_tab = find(&tree, &chat).unwrap();
+        let terminal_tab = find(&tree, &toggle).unwrap();
+        for tab in [chat_tab, terminal_tab] {
+            assert_eq!(tab["role"], "tab");
+            assert!(tab["description"].as_str().is_some_and(|s| !s.is_empty()));
+            assert!(
+                has(tab, "actions", "click") && has(tab, "actions", "focus"),
+                "{tab}"
+            );
+            assert!(!has(tab, "states", "focused"));
+        }
+        assert!(!has(chat_tab, "states", "selected"));
+        assert!(has(terminal_tab, "states", "selected"));
         let grid = find(&tree, &input).expect("semantic terminal input");
+        assert_eq!(grid["role"], "terminal");
         assert_eq!(grid["name"], "Terminal input");
         assert!(grid["description"].as_str().unwrap().contains("Shift+Tab"));
-        assert!(
-            grid["states"]
-                .as_array()
-                .unwrap()
-                .contains(&json!("focused"))
-        );
+        assert_eq!(grid["actions"], json!(["focus"]));
+        assert!(!has(grid, "states", "focused"));
+
+        key(&mut runtime, Key::Tab, rune::Mods::NONE);
+        assert_focused(&runtime, &chat);
+        assert!(has(
+            find(&runtime.accessibility_json(), &toggle).unwrap(),
+            "states",
+            "selected"
+        ));
+        key(&mut runtime, Key::Right, rune::Mods::NONE);
+        assert_focused(&runtime, &toggle);
+        key(&mut runtime, Key::Enter, rune::Mods::NONE);
+        assert_focused(&runtime, &input);
+        key(&mut runtime, Key::Tab, rune::Mods::SHIFT);
+        assert_focused(&runtime, &toggle);
+
+        key(&mut runtime, Key::Left, rune::Mods::NONE);
+        key(&mut runtime, Key::Enter, rune::Mods::NONE);
+        let tree = runtime.accessibility_json();
+        let chat_tab = find(&tree, &chat).unwrap();
+        assert!(has(chat_tab, "states", "selected") && has(chat_tab, "states", "focused"));
+        assert!(!has(find(&tree, &toggle).unwrap(), "states", "selected"));
+        assert!(find(&tree, &input).is_none());
+
+        runtime.update(|state, _| {
+            state.open(false);
+            state.frame = Some(restored_frame);
+        });
+        runtime.frame(0.0);
+        assert_focused(&runtime, &chat);
+        assert!(has(
+            find(&runtime.accessibility_json(), &toggle).unwrap(),
+            "states",
+            "selected"
+        ));
     }
 }

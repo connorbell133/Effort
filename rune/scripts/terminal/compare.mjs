@@ -39,7 +39,7 @@ async function idle(pid) {
 
 async function rune() {
   const app = spawn(process.env.RUNE_TERMINAL_BINARY ?? join(root, "rune/target/debug/examples/rex-terminal"),
-    ["--inspect-socket", "stdin"], { env: { ...process.env, RUNE_TERMINAL_RESTORE: "1" }, stdio: ["pipe", "pipe", "inherit"] });
+    ["--inspect-socket", "stdin"], { cwd: out, env: { ...process.env, RUNE_TERMINAL_RESTORE: "1" }, stdio: ["pipe", "pipe", "inherit"] });
   const lines = createInterface({ input: app.stdout });
   const requests = new Map();
   let next = 0;
@@ -154,7 +154,9 @@ async function electron() {
     await page.emulateMedia({ colorScheme: "dark" });
     const window = await app.browserWindow(page);
     await window.evaluate(win => win.setContentSize(1216, 600));
-    await page.evaluate(hash => { location.hash = hash; }, `#/local/${effort}/${encodeURIComponent(block)}`);
+    const route = `#/local/${effort}/${encodeURIComponent(block)}`;
+    const navigate = hash => page.evaluate(hash => { location.hash = hash; }, hash);
+    await navigate(route);
     const toggle = page.locator("[data-terminal-toggle]");
     const chat = page.locator('[aria-label="Conversation view"]').getByRole("button", { name: "Chat", exact: true });
     await toggle.waitFor({ timeout: 7000 });
@@ -169,7 +171,10 @@ async function electron() {
     assert.equal(await pane.getAttribute("data-attached-block"), block);
     assert.equal(await pane.getAttribute("data-session"), session);
     assert.ok(await page.evaluate(() => document.activeElement.tagName === "IFRAME"));
-    await page.reload();
+    // Effort remembers the Terminal view within this renderer. Revisiting the worker is a warm restore.
+    await navigate("#/");
+    await pane.waitFor({ state: "detached", timeout: 5000 });
+    await navigate(route);
     await ready();
     assert.ok(await page.evaluate(() => document.activeElement.tagName !== "IFRAME"));
     log("restored-without-focus");
