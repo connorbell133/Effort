@@ -336,6 +336,11 @@ test("an archived effort's own checkout is a worktree it made: listed as an orph
   const ctx = await context(cfg, conf, [], nobody);
   row = ctx.rows.find((r) => r.path === theirs)!;
   assert.deepEqual([row.own, row.orphan, row.made_by, row.by_effort, row.closed], [undefined, true, "Orchestrator", true, true]);
+  // Only while the worktree is still on its branch: a path used again on another branch is not the orchestrator's.
+  const moved = { ...cfg, own_checkout: { ...cfg.own_checkout, branch: "gone" } };
+  const other = (await context(moved, conf, [], nobody)).rows.find((r) => r.path === theirs)!;
+  assert.deepEqual([other.made_by, other.by_effort, other.closed], [null, false, undefined]);
+  await assert.rejects(abandon(moved, "Orchestrator", {}, await context(moved, conf, [], nobody)), /Orchestrator/);
   // As history, another effort's live record there still wins, read again at removal.
   const stale = await context(cfg, conf, [], nobody);
   stale.elsewhere = { claims: () => [{ path: theirs, effort: "c", what: "its burst x" }], blocks: () => [] };

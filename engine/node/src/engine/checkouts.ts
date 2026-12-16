@@ -126,8 +126,14 @@ export function assemble(input: CheckoutInput): Bag[] {
   const own = new Set<string>(); // the effort's own checkout: no burst made it, so no burst's name removes it
   for (const m of input.made ?? [])
     if (m.path && !made.has(m.path)) {
+      // An archived effort's is history like a closed burst's: it names the checkout only while that is still on its
+      // branch (closedOn), since the path can be used again once the worktree is gone (ownCheckoutRecords).
+      if (m.closed) {
+        if (m.branch) closed.set(m.path, [...(closed.get(m.path) ?? []), { ...m, dir: m.path }]);
+        continue;
+      }
       made.set(m.path, { ...m, dir: m.path });
-      if (!m.closed) own.add(m.path); // an archived effort's: removable (ownCheckoutRecords)
+      own.add(m.path);
     }
   const forks = Object.values<Bag>(input.forks ?? {});
   const forkAt = new Map<string, Bag>(); // checkout path → the fork living there
