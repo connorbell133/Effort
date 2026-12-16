@@ -5,13 +5,13 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import type { UpkeepAction, UpkeepOutcome, UpkeepPreview, UpkeepSelection } from "../../shared/upkeep";
 import { BURST_NAME_MAX, burstNameProblem, type EffortActions, type EffortHome, type Profile } from "../../shared/effort";
-import { api, useLive, useLiveState } from "../../lib/api";
+import { api, everything, useEffortHome, useLive, useLiveState } from "../../lib/api";
 import { supports, useSupports } from "../../lib/bridge";
 import { burstRequests, withBurstRequestLock } from "../../lib/burstRecovery";
 import { watchBurstSubmission } from "../../lib/burstConfirmation";
 import { SkillChoices } from "../skills/SkillChoices";
 import { runLabel, skillPlan } from "../skills/skillChoices.logic";
-import { upkeepPlan, type PlanSection } from "./dashboard.logic";
+import { upkeepInputs, upkeepPlan, type PlanSection } from "./dashboard.logic";
 import { archiveLines, archiveSummary } from "./archive.logic";
 import { CheckoutPlanRow, type CheckoutProposal } from "./CheckoutMap";
 import { BurstFailureNotice, BurstRecoveryNotice, useBurstRecovery } from "./BurstRecovery";
@@ -448,7 +448,20 @@ export function UpkeepDialog({ kind, effort, onClose }: { kind: Upkeep; effort: 
   const u = UPKEEP[kind];
   const [revision, setRevision] = useState(0);
   const [outcomes, setOutcomes] = useState<UpkeepOutcome[]>([]);
-  const preview = useLiveState<UpkeepPreview>(`${kind}:${effort}:${revision}`, () => upkeepPreview(kind, effort), {});
+  const [failure, setFailure] = useState<string | null>(null);
+  // The preview is what the person confirms, so it follows the effort: an orchestrator retiring a burst, or a burst
+  // writing files, shows here before the next press instead of making it stale.
+  const preview = useLiveState<UpkeepPreview>(`${kind}:${effort}:${revision}`, () => upkeepPreview(kind, effort), {
+    onChange: (c) => c.effort === effort || everything(c),
+  });
+  const inputs = upkeepInputs(useEffortHome(effort));
+  const shownInputs = useRef(inputs);
+  useEffect(() => {
+    if (inputs === shownInputs.current) return;
+    const first = shownInputs.current === null;
+    shownInputs.current = inputs;
+    if (!first) preview.retry();
+  }, [inputs]);
   const [busy, setBusy] = useState(false);
   const [skip, setSkip] = useState<ReadonlySet<string>>(new Set());
   const pick = kind === "sweep";
@@ -464,6 +477,7 @@ export function UpkeepDialog({ kind, effort, onClose }: { kind: Upkeep; effort: 
     const resources = preview.value.resources;
     const expected: UpkeepSelection[] = resources.filter(item => !item.skipKey || !skip.has(item.skipKey)).map(({ id, fingerprint }) => ({ id, fingerprint }));
     setBusy(true);
+    setFailure(null);
     try {
       const done = await api.upkeepApply(effort, kind, expected, [...skip]);
       const issues = done.resources.filter(resource => resource.status === "failed" || resource.status === "stale")
@@ -480,7 +494,8 @@ export function UpkeepDialog({ kind, effort, onClose }: { kind: Upkeep; effort: 
       toastManager.add({ type: "success", title: `${u.title} done`, description });
       onClose();
     } catch (e) {
-      toastManager.add({ type: "error", title: `${u.title} failed`, description: errorText(e) });
+      // The dialog stays open on its preview, so the failure is said there, beside the button that failed.
+      setFailure(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -494,6 +509,11 @@ export function UpkeepDialog({ kind, effort, onClose }: { kind: Upkeep; effort: 
           <DialogDescription>{u.description}</DialogDescription>
         </DialogHeader>
         <DialogPanel>
+          {failure ? (
+            <p role="alert" className="mb-4 text-sm text-destructive-foreground">
+              {u.title} failed: {failure}
+            </p>
+          ) : null}
           {outcomes.length > 0 ? (
             <ul className="mb-4 space-y-1 text-sm" aria-label="Cleanup results">
               {outcomes.map(item => (

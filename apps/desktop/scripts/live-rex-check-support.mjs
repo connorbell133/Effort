@@ -1,5 +1,7 @@
-// Pure parts of live-rex-check.mjs: the wrapper and shim it writes, how it reads their logs, and how it judges what
-// the desktop and browser answered while the engine was down. Kept apart so `node --test` covers them without Rex.
+// The testable parts of live-rex-check.mjs: the wrapper and shim it writes, how it reads their logs and the desktop's
+// output, and how it judges what the desktop and browser answered while the engine was down. Kept apart so `node --test` covers them without Rex.
+
+import { appendFileSync } from "node:fs";
 
 const quote = value => "'" + String(value).replaceAll("'", "'\\''") + "'";
 
@@ -85,11 +87,50 @@ export function forbiddenProcesses(psText, roots = []) {
 }
 
 /**
+ * Errors that mean the client itself is gone (the desktop's window or process, or the HTTP server behind a bridge), not
+ * that it refused. Playwright says "Target page, context or browser has been closed" for a closed Electron app, and
+ * fetch says "fetch failed" when nothing listens on the bridge's port. Neither is the engine's answer. An engine socket
+ * error (serve.sock) is the engine's, so only a refused TCP port on 127.0.0.1 counts.
+ */
+export function clientGone(error) {
+  return /\bthe desktop closed\b|Target (page, context or browser has been closed|closed)|browser has been closed|fetch failed|ECONNREFUSED 127\.0\.0\.1:/i
+    .test(String(error?.message ?? error ?? ""));
+}
+
+/** How the desktop's process ended, from its `exit` event: "exit code 1" or "signal SIGTERM". */
+export function describeExit({ code, signal }) {
+  return signal ? `signal ${signal}` : `exit code ${code}`;
+}
+
+/**
+ * Why a desktop that closed by itself went away, as far as its exit says. A Quit (Cmd+Q, the app switcher, the Dock or a
+ * Quit AppleEvent) ends Electron with exit code 0, so code 0 means something quit it, not that it crashed.
+ */
+export function explainExit({ code, signal }) {
+  if (signal) return `it was killed by ${signal}`;
+  if (code === 0) return "it was quit (exit code 0: Cmd+Q, the app switcher, the Dock or a Quit AppleEvent), not a crash";
+  return `it failed with exit code ${code}`;
+}
+
+/**
+ * Lines for desktop.log from one chunk of the desktop's output: each line with the time and the stream it came from.
+ * `partial` carries an unfinished last line to the next chunk.
+ */
+export function stampOutput(stream, chunk, partial = "", at = new Date()) {
+  const text = partial + String(chunk);
+  const lines = text.split("\n");
+  const rest = lines.pop();
+  const time = at.toISOString();
+  return { lines: lines.map(line => `${time} ${stream} ${line}\n`).join(""), partial: rest };
+}
+
+/**
  * What happened to one action while the engine was down. `ok` means it failed cleanly: an error that names the engine,
  * or a burst receipt that says it was not sent. Anything that succeeded, or a burst whose fate is uncertain, is not ok.
  */
 export function judgeRefusal(kind, outcome) {
   if (outcome.timedOut) return { ok: false, why: "no answer within the time limit" };
+  if (outcome.error && clientGone(outcome.error)) return { ok: false, why: "the client did not answer: " + outcome.error };
   if (kind === "burst") {
     const receipt = outcome.value;
     if (outcome.error) return { ok: true, why: "refused: " + outcome.error };
@@ -120,12 +161,16 @@ export function downFindings({ engineCalls, rexCalls, processes, desktopPid }) {
 }
 
 /**
- * Effort app windows still open, from `ps` lines. The same executable also runs as Node for block supervisors and
- * engine helpers (`Effort <entry> ...`); those stay running after the app quits and start no engine, so they do not count.
+ * Effort app windows still open, from `ps` lines: the installed app, and a desktop run from a checkout (`electron-vite
+ * preview` or `dev`), which is Electron from apps/desktop's node_modules. A checkout's desktop is called "Electron" in
+ * the app switcher and the Dock, as the check's own desktop is, so with one open, quitting "Electron" can quit the
+ * check's desktop instead. The same executables also run as Node for block supervisors and engine helpers
+ * (`Effort <entry> ...`); those stay running after the app quits and start no engine, so they do not count.
  */
 export function openEffortApps(psText) {
   return psText.split("\n").filter(line => {
-    const match = /\/Effort\.app\/Contents\/MacOS\/Effort(?:\s+(\S+))?\s*/.exec(line);
+    const match = /\/Effort\.app\/Contents\/MacOS\/Effort(?:\s+(\S+))?\s*/.exec(line)
+      ?? (/\/apps\/desktop\//.test(line) ? /\/Electron\.app\/Contents\/MacOS\/Electron(?:\s+(\S+))?\s*$/.exec(line.trimEnd()) ?? /\/Electron\.app\/Contents\/MacOS\/Electron(?:\s+(\S+))?\s/.exec(line) : null);
     if (!match) return false;
     const first = match[1];
     return !first || !/(\.(ts|js|mjs|cjs)|\/rex-effort(-engine)?)$/.test(first);
@@ -158,4 +203,34 @@ export function parseArgs(argv) {
     else throw Error(`Unknown option ${arg}`);
   }
   return options;
+}
+
+/**
+ * Write the desktop's stdout and stderr to desktop.log, one stamped line each, and its exit. `gone()` answers why the
+ * desktop is gone once its process has exited before the check closed it, else null.
+ */
+export function watchDesktop(child, file) {
+  const state = { exit: null, closing: false };
+  const partial = { stdout: "", stderr: "" };
+  const write = text => { try { appendFileSync(file, text); } catch {} };
+  write(`${new Date().toISOString()} START pid ${child.pid}\n`);
+  for (const stream of ["stdout", "stderr"]) {
+    child[stream]?.on("data", chunk => {
+      const out = stampOutput(stream, chunk, partial[stream]);
+      partial[stream] = out.partial;
+      write(out.lines);
+    });
+  }
+  const exited = new Promise(done => child.once("exit", (code, signal) => {
+    for (const stream of ["stdout", "stderr"]) if (partial[stream]) write(stampOutput(stream, "\n", partial[stream]).lines);
+    state.exit = { code, signal, at: new Date().toISOString(), byCheck: state.closing };
+    write(`${state.exit.at} EXIT ${describeExit(state.exit)}${state.closing ? " (the check closed it)" : ""}\n`);
+    done(state.exit);
+  }));
+  return {
+    state,
+    exited,
+    gone: () => state.exit && !state.exit.byCheck
+      ? `the desktop closed at ${state.exit.at.slice(11, 19)}: ${explainExit(state.exit)}; see desktop.log` : null,
+  };
 }

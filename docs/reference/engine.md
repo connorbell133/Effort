@@ -542,6 +542,8 @@ Run `node apps/cli/scripts/build.mjs --commands /absolute/commands.json --sdk /a
 
 The CLI previews upkeep against the selected effort and sends the exact resource IDs and fingerprints when applying a change. An explicit `retire BLOCK` still retires that block without `--yes`. `archive` and `close` show the same plan when run without confirmation. If the engine connection is lost during apply, preview the effort again before trying another change.
 
+Archive holds to what its preview showed. The host keeps each archive preview's observation for an hour in the effort's state folder (`previews/`), named by its fingerprint. On apply it reads that record back. A block or burst in the preview that has gone since, for example a burst the orchestrator retired, does not stop the archive. A new block, a new burst, a change to a burst's own uncommitted files, the checkout guards or a running queue launch does. A block's status, a burst's verdict and what Archive leaves on disk are not part of it. Without the record, apply needs the exact observation again. Apply waits up to 30 seconds for another cleanup of the same effort, such as an orchestrator's `retire`, to finish. If it still runs, apply reports every confirmed resource as stale with that reason instead of failing the request.
+
 `reopen` resolves a saved agent name or block on the host. The engine follows that agent's recorded successor and returns an uncertainty receipt if it loses confirmation of the Rex replacement. Explicit offline administration still uses the invoking configuration and environment.
 
 ### Supply engine and CLI packages to the desktop
