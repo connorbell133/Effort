@@ -90,6 +90,9 @@ export function mapLanes(sources: MapSource[]): Lane[] {
     const reported = new Set(s.reported ?? []);
     const prs = new Map(s.prs.map((p) => [p.url, p]));
     for (const c of s.checkouts) {
+      // Another effort's checkout (its records name it, or another Rex session's block works there) is that effort's
+      // lane, from its own source when it is on screen; this effort neither shows nor acts on it (EFT-337).
+      if (c.elsewhere) continue;
       const key = `${host}:${c.path}`;
       let lane = lanes.get(key);
       if (!lane) {

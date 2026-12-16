@@ -28,6 +28,7 @@ configured; it is read from `git worktree list` and the blocks. Each row gives:
   changed outside its area (`outside`), as far as rex-effort saw (below);
 - uncommitted paths (`git status`), and the PR of its branch;
 - `orphan` for a worktree with no block in it at all and no PR (an effort's own worktree, and a burst's, is not an orphan while its block lives, whether its harness is starting, exited, or the burst runs a plain command), and `MISSING` for a block's checkout that is gone.
+- A worktree a burst of this effort made stays this effort's after the burst closes: Sweep forgetting the burst, or Archive, keeps its record (folder, branch, base), so `checkouts` still names the burst and `abandon BURST` removes it. With no Rex session (after Archive), `checkouts` and `abandon` work from the effort's records alone.
 - Another effort's checkout is never an orphan here. A worktree this effort did not make is named as that effort's (`effort NAME's: its burst X`) when another effort's records name it: its own checkout, a burst's or closed block's folder, a fork, a shared or pinned checkout, or a queued launch. A worktree where a block of any other Rex session works is named the same way. When those records or sessions cannot be read, nothing is called an orphan.
 
 `--json` gives `Checkout[]`, also the effort home's `checkouts`; each block carries its `checkout`, `checkout_role`
@@ -152,7 +153,7 @@ The same checkouts drawn as a tree, one line per checkout (`engine/node/src/shar
 views):
 
 - **The effort dashboard** (Checkouts) shows every checkout of every live effort of the project on that host, with
-  **This effort** to show one effort's checkouts (and the checkouts above them). A fork made from another checkout (a burst started from what that checkout has checked out, not from a named `--base`) hangs under
+  **This effort** to show one effort's checkouts (and the checkouts above them). A checkout another effort has (its records name it, or a block of another Rex session works there) is never a lane of this effort's: it shows only from the effort that has it, when that effort is on the map. A fork made from another checkout (a burst started from what that checkout has checked out, not from a named `--base`) hangs under
   it on a solid line; any other checkout hangs under its repository's main checkout on a dashed line (off its base).
   Each checkout's tip gives its branch, uncommitted paths, PR and checks; agents sit there as dots, in the status every
   view shows: a filled dot working (it pulses unless the system reduces motion), an amber triangle needing you or

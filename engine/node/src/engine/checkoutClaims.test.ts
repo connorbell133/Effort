@@ -16,7 +16,8 @@ const { checkoutLines } = await import("./checkouts.ts");
 const { abandon, context, makeFork, mergeBack } = await import("./forks.ts");
 const { markElsewhere, otherEffortClaims } = await import("./checkoutClaims.ts");
 const { claimCheckout } = await import("./checkoutRuntime.ts");
-const { loadState } = await import("./core.ts");
+const { loadState, updateState } = await import("./core.ts");
+const { archiveEntry } = await import("./upkeep.ts");
 test.after(() => rmSync(home, { recursive: true, force: true }));
 
 const git = (cwd: string, ...args: string[]) =>
@@ -164,4 +165,44 @@ test("other efforts' records claim their own checkout, bursts, closed blocks and
   const pin: any[] = [{ path: "/w/repo-pin", main: "/w/repo", kind: "worktree", by_effort: false, orphan: true }];
   markElsewhere(pin, { claims: () => pinned, blocks: () => [] });
   assert.deepEqual([pin[0].orphan, pin[0].elsewhere?.what], [false, "its pinned checkouts"]);
+});
+
+test("an effort still knows its own closed burst's worktree: listed as made by it, an orphan, abandoned by name (EFT-336)", async (t) => {
+  const { dir, repo, cfg, conf, theirs, orchestrator } = setup();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // Sweep forgot the finished burst: only its archived entry remains. Older entries keep its folder and branch.
+  updateState(cfg, (s) => { s.archived["block:b"] = { name: "two", role: "agent", cwd: theirs, branch: "b", closed_at: "x" }; });
+  const ctx = await context(cfg, conf, [orchestrator], nobody);
+  const row = ctx.rows.find((r) => r.path === theirs)!;
+  assert.deepEqual([row.made_by, row.by_effort, row.orphan], ["two", true, true]);
+  assert.doesNotMatch(checkoutLines([row]).join("\n"), /not made by Effort/);
+  const r = await abandon(cfg, "two", {}, ctx);
+  assert.equal(r.saved, 1);
+  assert.ok(!existsSync(theirs));
+  assert.equal(git(repo, "show", "b:wip.txt"), "their uncommitted work");
+});
+
+test("a closed folder or branch that moved on is not taken for the closed burst's worktree", async (t) => {
+  const { dir, cfg, conf, theirs, orchestrator } = setup();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  updateState(cfg, (s) => { s.archived["block:b"] = { name: "two", role: "agent", cwd: theirs, branch: "elsewhere", closed_at: "x" }; });
+  const row = (await context(cfg, conf, [orchestrator], nobody)).rows.find((r) => r.path === theirs)!;
+  assert.deepEqual([row.made_by, row.by_effort], [null, false]);
+});
+
+test("after Archive, with no block and no Rex session, the effort lists and abandons the worktrees it made (EFT-335)", async (t) => {
+  const { dir, repo, cfg, conf, theirs } = setup();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const base_commit = git(repo, "rev-parse", "HEAD");
+  // Archive keeps the burst's record; the entry it writes now names the worktree the burst made.
+  const entry = archiveEntry({ id: "block:b", name: "two", role: "agent" },
+    { spawned: { "block:b": { name: "two", dir: theirs, branch: "b", base: "main", base_commit, parent_checkout: repo } }, transcripts: {} });
+  assert.deepEqual([entry.dir, entry.base_commit, entry.base], [theirs, base_commit, "main"]);
+  updateState(cfg, (s) => { s.archived["block:b"] = entry; s.closed = "2026-12-16T00:00:00Z"; });
+  const ctx = await context(cfg, conf, [], nobody);
+  const row = ctx.rows.find((r) => r.path === theirs)!;
+  assert.deepEqual([row.made_by, row.by_effort, row.orphan, row.base], ["two", true, true, "main"]);
+  const r = await abandon(cfg, "two", {}, ctx);
+  assert.equal(r.branch, "b");
+  assert.ok(!existsSync(theirs));
 });

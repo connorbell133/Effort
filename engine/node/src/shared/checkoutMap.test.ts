@@ -196,3 +196,12 @@ test("one effort's map folds a finished checkout whose only unfinished fork is a
   assert.deepEqual(names("beta"), ["app", "a", "b"]);
   assert.equal(lanes.find((l) => l.name === "a")!.finished, false, "the lanes themselves are not changed");
 });
+
+test("another effort's checkout is not a lane of this effort's map; its owner's source shows it as theirs (EFT-337)", () => {
+  const theirs = co("/w/two", { branch: "two", elsewhere: { effort: "beta", what: "its burst two" } });
+  const alone = mapLanes([source({ checkouts: [...source().checkouts, theirs] })]);
+  assert.equal(alone.find((l) => l.checkout.path === "/w/two"), undefined, "alpha's dashboard leaves beta's worktree out");
+  const beta: MapSource = { effort: "beta", checkouts: [co("/w/two", { branch: "two", made_by: "two" })], blocks: [], prs: [], asks: [] };
+  const both = mapLanes([source({ checkouts: [...source().checkouts, theirs] }), beta]).find((l) => l.checkout.path === "/w/two")!;
+  assert.deepEqual([both.efforts, both.madeIn], [["beta"], "beta"]);
+});

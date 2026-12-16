@@ -203,7 +203,7 @@ export async function context(cfg: Bag, conf?: Bag, blocks?: Bag[], elsewhere = 
   }
   for (const b of blocks) b.spawn ??= st.spawned[b.id] || {};
   const made = cfg.own_checkout ? [{ ...cfg.own_checkout, name: cfg.orchestrator || "orchestrator" }] : [];
-  const rows = await checkoutsOf(blocks, [], { forks, policy: st.checkout_policy, spawned: st.spawned, made, elsewhere });
+  const rows = await checkoutsOf(blocks, [], { forks, policy: st.checkout_policy, spawned: st.spawned, archived: st.archived, made, elsewhere });
   return { st, forks, blocks, rows, conf: conf ?? loadBurst(cfg), elsewhere };
 }
 type ForkCaller = CheckoutCaller;
@@ -898,6 +898,10 @@ export async function abandon(cfg: Bag, name: string, o: { force?: boolean; expe
     if (sp) {
       const [main] = repoOf(sp.dir);
       f = { name, path: sp.dir, branch: sp.branch, main, burst: true };
+    } else {
+      // A burst that sweep forgot or Archive closed: its row says this effort made the worktree (EFT-335, EFT-336).
+      const row = ctx.rows.find((r) => r.made_by === name && r.by_effort && !r.own && !r.fork && r.path !== r.main);
+      if (row) f = { name, path: row.path, branch: row.branch, main: row.main, burst: true };
     }
   }
   // Whether this effort's records made it. A checkout named by path that they did not make may be another effort's.
