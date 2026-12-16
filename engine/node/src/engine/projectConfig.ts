@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import {
   configFiles,
   effortHome,
+  engineResources,
   loadConfig,
   rawBlocks,
   readJson,
@@ -290,6 +291,17 @@ function validate(data: Bag) {
   }
 }
 
+/**
+ * Whether a profile of this name already exists at a layer a project profile overrides: the project itself, the member
+ * effort, burst.json or the built-in starter. A name saved before the name rule is not a new name (PR 280 review).
+ */
+function knownProfile(name: string, data: Bag, cfg: Bag): boolean {
+  const has = (layer: unknown) => object(layer) && object(layer.profiles) && Object.hasOwn(layer.profiles, name);
+  const file = (path: string) => { try { return existsSync(path) ? readJson(path) : null; } catch { return null; } };
+  return has(data.burst) || has(cfg.burst) || has(file(join(effortHome, "burst.json")))
+    || has(file(join(engineResources, "starter", "burst.json")));
+}
+
 export function projectConfigUpdate(cfg: Bag, changes: Record<string, string | null>): ProjectConfig {
   if (!object(changes) || !Object.keys(changes).length) throw Error("expected project changes");
   return withLock(join(effortHome, "projects.lock"), () => {
@@ -306,7 +318,7 @@ export function projectConfigUpdate(cfg: Bag, changes: Record<string, string | n
       // A new profile's name is checked by the profile rule first, so its refusal names the rule, not the key. A profile
       // saved before the rule keeps working: only a name this change brings is judged.
       const profile = /^burst\.profiles\.([^.]*)/.exec(key)?.[1];
-      const added = profile !== undefined && raw !== null && !(object(data.burst?.profiles) && Object.hasOwn(data.burst.profiles, profile));
+      const added = profile !== undefined && raw !== null && !knownProfile(profile, data, cfg);
       const problem = added ? configNameProblem(profile, { project: true }) : null;
       if (problem) throw Error(`Profile name ${JSON.stringify(profile)}: ${problem}`);
       if (key.split(".").some(part => !part || unsafeKeys.includes(part))) throw Error("invalid project key");

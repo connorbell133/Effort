@@ -253,3 +253,12 @@ test("an effort override of a global profile saved before the name rule is not r
   assert.equal(rows.find((r: { key: string }) => r.key === `burst.profiles.${long}.model`).value, "opus");
   await assert.rejects(request("settings.editor.patch", { scope, key: `burst.profiles.${"y".repeat(65)}`, fields: { model: "opus" } }), /64 characters at most/);
 });
+
+test("a project override of a global profile saved before the name rule is not refused as a new name", async t => {
+  const { home, request } = isolated(t);
+  const long = "x".repeat(65);
+  writeFileSync(join(home, "burst.json"), JSON.stringify({ profiles: { [long]: { agent: "claude" } } }));
+  const saved = await request("project.config.update", { effort: "Project", changes: { [`burst.profiles.${long}.model`]: "opus" } });
+  assert.equal(saved.burst.profiles[long].model, "opus");
+  await assert.rejects(request("project.config.update", { effort: "Project", changes: { [`burst.profiles.${"y".repeat(65)}.model`]: "opus" } }), /64 characters at most/);
+});
