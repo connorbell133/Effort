@@ -100,13 +100,18 @@ export function assemble(input: CheckoutInput): Bag[] {
   // A closed burst's record: its worktree and branch. It names a checkout only while that checkout is still on the burst's
   // branch: once the worktree is gone, another effort can make a new one at the same path (see row below). Older records
   // kept only the folder the block worked in, so they prove nothing (inferred).
-  const closed = new Map<string, Bag>();
+  const closed = new Map<string, Bag[]>();
   for (const a of Object.values<Bag>(input.archived ?? {})) {
     const dir = a.dir || a.cwd;
     if (!dir || !a.branch || made.has(dir)) continue;
-    // The burst that made it (its entry names dir) wins over a --dir burst that only worked there, whatever the order.
-    if (!closed.get(dir)?.dir) closed.set(dir, a);
+    closed.set(dir, [...(closed.get(dir) ?? []), a]);
   }
+  // Of the closed entries at a path, those on the checkout's branch now (a burst name and path can be used again on another
+  // branch). The burst that made it (its entry names dir) wins over a --dir burst that only worked there, whatever the
+  // order; among the makers the latest closed.
+  const closedOn = (path: string, branch: string | null | undefined): Bag | undefined =>
+    (closed.get(path) ?? []).filter((a) => a.branch === branch)
+      .sort((a, b) => Number(!!b.dir) - Number(!!a.dir) || String(b.closed_at ?? "").localeCompare(String(a.closed_at ?? "")))[0];
   const own = new Set<string>(); // the effort's own checkout: no burst made it, so no burst's name removes it
   for (const m of input.made ?? [])
     if (m.path && !made.has(m.path)) {
@@ -137,9 +142,9 @@ export function assemble(input: CheckoutInput): Bag[] {
     const prs = br ? input.prs.filter((p) => p.branch === br && (!repo || p.repo === repo)) : [];
     const pr = prs.find((p) => String(p.state).toUpperCase() === "OPEN") ?? prs[0] ?? null;
     const fork = forkAt.get(path);
-    const shut = closed.get(path);
+    const shut = closedOn(path, t?.branch);
     const rec = made.get(path) ?? (fork && { base: fork.base, base_commit: fork.base_commit, parent_checkout: fork.parent, name: fork.name })
-      ?? (shut && t?.branch === shut.branch ? { ...shut, parent_checkout: shut.parent_checkout ?? null, inferred: !shut.dir, closed: !!shut.dir } : undefined);
+      ?? (shut ? { ...shut, parent_checkout: shut.parent_checkout ?? null, inferred: !shut.dir, closed: !!shut.dir } : undefined);
     const merged = forks.filter((f) => f.merged && f.parent === path);
     const missing = !(input.exists ?? isDir)(path);
     return {

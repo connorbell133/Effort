@@ -268,3 +268,21 @@ test("a closed burst's worktree that another effort made again at the same path 
   await abandon(cfg, "old", {}, ctx);
   assert.ok(!existsSync(theirs));
 });
+
+test("a burst name and path used again on another branch: the closed record on the worktree's branch now names it", async (t) => {
+  const { dir, repo, cfg, conf, theirs, orchestrator } = setup();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const base_commit = git(repo, "rev-parse", "HEAD");
+  const entry = { name: "two", role: "agent", cwd: theirs, dir: theirs, base: "main", base_commit };
+  for (const order of [["block:new", "block:old"], ["block:old", "block:new"]]) {
+    updateState(cfg, (s) => {
+      s.archived = {};
+      for (const id of order)
+        s.archived[id] = id === "block:old" ? { ...entry, branch: "two-old", closed_at: "2026-12-01T00:00:00Z" } : { ...entry, branch: "b", closed_at: "2026-12-10T00:00:00Z" };
+    });
+    const row = (await context(cfg, conf, [orchestrator], nobody)).rows.find((r) => r.path === theirs)!;
+    assert.deepEqual([row.made_by, row.by_effort, row.closed], ["two", true, true], order.join());
+  }
+  await abandon(cfg, "two", {}, await context(cfg, conf, [orchestrator], nobody));
+  assert.ok(!existsSync(theirs));
+});
