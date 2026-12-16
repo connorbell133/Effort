@@ -67,11 +67,12 @@ export function nameProblem(name: string, taken: readonly string[], noun: "profi
   return configNameProblem(name, { noun, taken });
 }
 
-/** base-copy, then base-copy-2, … : the first name not taken. */
+/** base-copy, then base-copy-2, … : the first name not taken, ignoring case as the name rule does. */
 export function copyName(base: string, taken: readonly string[]): string {
+  const lower = new Set(taken.map(name => name.toLowerCase()));
   for (let i = 1; ; i++) {
     const name = i === 1 ? `${base}-copy` : `${base}-copy-${i}`;
-    if (!taken.includes(name)) return name;
+    if (!lower.has(name.toLowerCase())) return name;
   }
 }
 

@@ -378,3 +378,53 @@ test("a Project setup save based on an older setup is refused, and what is saved
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("adding, editing and resetting a project profile leaves the project file as it was (EFT-333)", () => {
+  const home = mkdtempSync(join(tmpdir(), "effort-project-reset-"));
+  try {
+    mkdirSync(join(home, "efforts"));
+    const folder = join(home, "repo");
+    mkdirSync(folder);
+    // "old" still holds a profile value from before profiles moved to the project.
+    for (const [name, burst] of [["new", {}], ["old", { profiles: { backend: { model: "legacy" } } }]] as const) {
+      writeFileSync(join(home, "efforts", name + ".json"), JSON.stringify({ session: name, project: { host: "local", root: folder }, burst }));
+    }
+    const module = new URL("./projectConfig.ts", import.meta.url).href;
+    const burst = new URL("./burst.ts", import.meta.url).href;
+    const core = new URL("./core.ts", import.meta.url).href;
+    const program = `import assert from 'node:assert/strict';
+      import {readFileSync,readdirSync,rmSync} from 'node:fs';
+      import {join} from 'node:path';
+      import {projectConfigUpdate} from ${JSON.stringify(module)};
+      import {loadBurst} from ${JSON.stringify(burst)};
+      import {loadConfig} from ${JSON.stringify(core)};
+      const cfg = loadConfig("new");
+      projectConfigUpdate(cfg, { name: "Shared" });
+      const dir = join(process.env.REX_EFFORT_HOME, "projects");
+      const file = join(dir, readdirSync(dir).find(name => name.endsWith(".json")));
+      const stored = () => JSON.parse(readFileSync(file, "utf8"));
+      const original = stored();
+      projectConfigUpdate(cfg, { "burst.profiles.qa-s1-p": '{"agent":"claude"}' });
+      projectConfigUpdate(cfg, { "burst.profiles.qa-s1-p.agent": '"codex"' });
+      assert.equal(loadBurst(cfg).profiles["qa-s1-p"].agent, "codex");
+      projectConfigUpdate(cfg, { "burst.profiles.qa-s1-p": null });
+      assert.deepEqual(stored(), original);
+      // A reset of a key an effort still holds from before keeps the project's say: the old value stays retired.
+      projectConfigUpdate(cfg, { "burst.profiles.backend.model": '"project"' });
+      projectConfigUpdate(cfg, { "burst.profiles.backend.model": null });
+      assert.deepEqual(stored().legacy_resolved, ["burst.profiles.backend.model"]);
+      assert.notEqual(loadBurst(cfg).profiles.backend.model, "legacy");
+      // Once no effort holds that value, its entry retires nothing and goes with the next save.
+      rmSync(join(process.env.REX_EFFORT_HOME, "efforts", "old.json"));
+      projectConfigUpdate(cfg, { "burst.profiles.qa-s1-p.agent": '"codex"' });
+      projectConfigUpdate(cfg, { "burst.profiles.qa-s1-p": null });
+      assert.deepEqual(stored(), original);
+    `;
+    execFileSync(process.execPath, ["--input-type=module", "-e", program], {
+      env: { ...process.env, REX_EFFORT_HOME: home, REX_EFFORT_STATE: join(home, "state") },
+      stdio: "pipe",
+    });
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});

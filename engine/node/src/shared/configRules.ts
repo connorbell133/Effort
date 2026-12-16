@@ -14,8 +14,9 @@ export const UNSAFE_CONFIG_KEYS: readonly string[] = ["__proto__", "constructor"
 export const RESERVED_PROJECT_PROFILES: readonly string[] = ["orchestrator", "project_lead"];
 
 /**
- * Why `name` can't name a new profile or harness; null when it can. `taken` lists the names that already exist
- * (compared exactly, as config keys are). `project`: a project profile, which may not take a reserved name.
+ * Why `name` can't name a new profile or harness; null when it can. `taken` lists the names that already exist. They
+ * are compared ignoring case: config keys are exact, but `UI` beside `ui` reads as one profile in every list and
+ * command, so a new name must differ by more than case. `project`: a project profile, which may not take a reserved name.
  */
 export function configNameProblem(
   name: string,
@@ -30,7 +31,8 @@ export function configNameProblem(
   }
   if (UNSAFE_CONFIG_KEYS.includes(name)) return `${name} is a reserved name.`;
   if (options.project && RESERVED_PROJECT_PROFILES.includes(name)) return `${name} is reserved for the effort's own ${name === "orchestrator" ? "orchestrator" : "project lead"}.`;
-  if (options.taken?.includes(name)) return `A ${noun} named ${name} already exists.`;
+  const same = options.taken?.find(taken => taken.toLowerCase() === name.toLowerCase());
+  if (same !== undefined) return `A ${noun} named ${same} already exists${same === name ? "" : "; names must differ by more than case"}.`;
   return null;
 }
 

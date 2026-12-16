@@ -316,3 +316,54 @@ test("a project override of a global profile saved before the name rule is not r
   assert.equal(saved.burst.profiles[long].model, "opus");
   await assert.rejects(request("project.config.update", { effort: "Project", changes: { [`burst.profiles.${"y".repeat(65)}.model`]: "opus" } }), /64 characters at most/);
 });
+
+test("a new profile or harness name must differ by more than case from a known one, on every write route", async t => {
+  const { home, request } = isolated(t);
+  const global = { kind: "global" };
+  // The starter has profile ui and harness codex; UI beside ui would read as one profile in every list.
+  await assert.rejects(request("settings.editor.set", { scope: global, key: "burst.profiles.UI", value: '{"agent":"claude"}' }), /Profile name "UI": A profile named ui already exists; names must differ by more than case/);
+  await assert.rejects(request("settings.editor.patch", { scope, key: "burst.profiles.Backend", fields: { agent: "claude" } }), /A profile named backend already exists/);
+  await assert.rejects(request("settings.editor.set", { scope: global, key: "burst.agents.Codex", value: '{"cmd":"x"}' }), /Harness name "Codex": A harness named codex already exists/);
+  await assert.rejects(request("project.config.update", { effort: "Project", changes: { "burst.profiles.UI": '{"agent":"codex"}' } }), /A profile named ui already exists/);
+  assert.equal(readdirSync(home).includes("burst.json"), false);
+  // A project profile added under one case is matched under another too, and the profile itself still edits.
+  await request("project.config.update", { effort: "Project", changes: { "burst.profiles.qa": '{"agent":"claude"}' } });
+  await assert.rejects(request("project.config.update", { effort: "Project", changes: { "burst.profiles.QA.agent": '"codex"' } }), /A profile named qa already exists/);
+  const saved = await request("project.config.update", { effort: "Project", changes: { "burst.profiles.ui.agent": '"codex"' } });
+  assert.equal(saved.burst.profiles.ui.agent, "codex");
+});
+
+test("a profile or harness that exists is edited by its name even while member efforts conflict (PR 298 review)", async t => {
+  const { env, home, request } = isolated(t);
+  const root = join(home, "repo");
+  // Two member efforts disagree on backend.model, and one holds a legacy profile named UI from before the case rule.
+  writeFileSync(join(home, "efforts", "Project.json"), JSON.stringify({ session: "Project", project: { host: "local", root }, burst: { profiles: { backend: { model: "one" } } } }));
+  writeFileSync(join(home, "efforts", "Other.json"), JSON.stringify({ session: "Other", project: { host: "local", root }, burst: { profiles: { backend: { model: "two" }, UI: { model: "old" } } } }));
+  // `rex-effort config set` on the effort (the settings routes then list rows, which the conflict itself refuses).
+  const cli = `import {config} from ${JSON.stringify(new URL("./localCommands.ts", import.meta.url).href)};
+    import {loadConfig} from ${JSON.stringify(new URL("./core.ts", import.meta.url).href)};
+    config(loadConfig("Project"), {op:"set",key:"burst.agents.codex.cmd",value:"codex --fast"});`;
+  await execute(process.execPath, ["--input-type=module", "-e", cli], { env });
+  assert.equal(JSON.parse(readFileSync(join(home, "efforts", "Project.json"), "utf8")).burst.agents.codex.cmd, "codex --fast");
+  const saved = await request("project.config.update", { effort: "Project", changes: { "burst.profiles.UI.model": '"new"' } });
+  assert.equal(saved.burst.profiles.UI.model, "new");
+  await assert.rejects(request("project.config.update", { effort: "Project", changes: { "burst.profiles.Ui.model": '"x"' } }), /names must differ by more than case/);
+});
+
+test("a whole profile or harness map is held to the name rule name by name (PR 298 review)", async t => {
+  const { env, home, request } = isolated(t);
+  for (const [map, why] of [['{"UI":{"agent":"codex"}}', /Profile name "UI": A profile named ui already exists/],
+    ['{"qa":{"agent":"codex"},"QA":{"agent":"claude"}}', /names must differ by more than case/],
+    [`{"${"x".repeat(65)}":{"agent":"codex"}}`, /64 characters at most/]] as const)
+    await assert.rejects(request("project.config.update", { effort: "Project", changes: { "burst.profiles": map } }), why, map);
+  const cli = (args: object) => execute(process.execPath, ["--input-type=module", "-e", `import {config} from ${JSON.stringify(new URL("./localCommands.ts", import.meta.url).href)};
+    import {loadConfig} from ${JSON.stringify(new URL("./core.ts", import.meta.url).href)};
+    config(loadConfig("Fixture"), ${JSON.stringify(args)});`], { env });
+  await assert.rejects(cli({ op: "patch", key: "burst.agents", value: '{"Codex":{"cmd":"x"}}' }), /Harness name "Codex": A harness named codex already exists/);
+  await assert.rejects(cli({ op: "set", key: "burst.profiles", value: '{"Backend":{"agent":"claude"}}' }), /A profile named backend already exists/);
+  // Names that exist, or are new and distinct, still save as a map.
+  const saved = await request("project.config.update", { effort: "Project", changes: { "burst.profiles": '{"ui":{"agent":"codex"},"qa":{"agent":"claude"}}' } });
+  assert.equal(saved.burst.profiles.ui.agent, "codex");
+  assert.equal(saved.burst.profiles.qa.agent, "claude");
+  assert.equal(JSON.parse(readFileSync(join(home, "efforts", "Fixture.json"), "utf8")).burst, undefined);
+});

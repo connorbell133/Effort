@@ -175,6 +175,37 @@ export const projectPolicyKey = (key: string) => key === "burst.checkout_policy"
 // The max_checkouts rule lives in the settings schema with every other key's; these names stay for their importers.
 export { CHECKOUT_CAP_RULE, validCheckoutCap } from "../shared/settingsSchema.ts";
 
+/**
+ * The project-owned burst values (burst.default, burst.profiles.*) that the efforts of this project still hold in their
+ * own files, from before profiles moved to the project. projectConfig promotes them while the project has not set
+ * the key itself.
+ */
+function memberProjectValues(cfg: Bag, identity: { key: string }): { effort: string; key: string; value: unknown }[] {
+  const cache = resolution.getStore();
+  const members = [...(cache?.members ?? configFiles().sort().map(file => loadConfig(file)))];
+  if (cache) cache.members = [...members];
+  if (!members.some(member => member._path === cfg._path)) members.push(cfg);
+  const values: { effort: string; key: string; value: unknown }[] = [];
+  for (const member of members) {
+    if (!member._path || member._path !== cfg._path) {
+      try {
+        if (projectIdentity(member)?.key !== identity.key) continue;
+      } catch (e) {
+        if (e instanceof AmbiguousProject) continue;
+        throw e;
+      }
+    }
+    for (const [key, value] of Object.entries(flat(member.burst ?? {}, "burst"))) {
+      if (projectOwnedKey(key)) values.push({ effort: member.name ?? member.session ?? "current", key, value });
+    }
+  }
+  return values;
+}
+
+/** Whether one of the project's legacy_resolved keys is this key or a parent of it. */
+const retiredBy = (resolved: unknown, key: string) =>
+  Array.isArray(resolved) && resolved.some((prefix: string) => key === prefix || key.startsWith(prefix + "."));
+
 export function projectConfig(cfg: Bag, identity = projectIdentity(cfg), includeLegacyFields = false): ProjectConfig {
   if (!identity) throw Error("This effort has no known project checkout");
   const cache = resolution.getStore();
@@ -194,33 +225,18 @@ export function projectConfig(cfg: Bag, identity = projectIdentity(cfg), include
   };
   result.setup_revision = setupRevision(result);
   const candidates = new Map<string, Bag[]>();
-  const members = [...(cache?.members ?? configFiles().sort().map(file => loadConfig(file)))];
-  if (cache) cache.members = [...members];
-  if (!members.some(member => member._path === cfg._path)) members.push(cfg);
   const overrides = flat(saved.burst ?? {}, "burst");
-  for (const member of members) {
-    if (!member._path || member._path !== cfg._path) {
-      try {
-        if (projectIdentity(member)?.key !== identity.key) continue;
-      } catch (e) {
-        if (e instanceof AmbiguousProject) continue;
-        throw e;
-      }
+  for (const { effort, key, value } of memberProjectValues(cfg, identity)) {
+    if (retiredBy(saved.legacy_resolved, key)) continue;
+    const parts = key.split(".");
+    const [, group, name, field] = parts;
+    if (group === "profiles") {
+      if (!name || ["orchestrator", "project_lead"].includes(name)) continue;
+      if (!includeLegacyFields && (parts.length !== 4 || !profileFields.has(field!))) continue;
     }
-    for (const [key, value] of Object.entries(flat(member.burst ?? {}, "burst"))) {
-      if (!projectOwnedKey(key)) continue;
-      const retired = saved.legacy_resolved?.some((prefix: string) => key === prefix || key.startsWith(prefix + "."));
-      if (retired) continue;
-      const parts = key.split(".");
-      const [, group, name, field] = parts;
-      if (group === "profiles") {
-        if (!name || ["orchestrator", "project_lead"].includes(name)) continue;
-        if (!includeLegacyFields && (parts.length !== 4 || !profileFields.has(field!))) continue;
-      }
-      const entries = candidates.get(key) ?? [];
-      entries.push({ effort: member.name ?? member.session ?? "current", value });
-      candidates.set(key, entries);
-    }
+    const entries = candidates.get(key) ?? [];
+    entries.push({ effort, value });
+    candidates.set(key, entries);
   }
   for (const [key, entries] of [...candidates].sort(([a], [b]) => a.localeCompare(b))) {
     if (Object.hasOwn(overrides, key)) continue;
@@ -295,14 +311,16 @@ function validate(data: Bag) {
 }
 
 /**
- * Whether a profile of this name already exists at a layer a project profile overrides: the project itself, the member
- * effort, burst.json or the built-in starter. A name saved before the name rule is not a new name (PR 280 review).
+ * The profile names that already exist at a layer a project profile overrides: the project itself, this effort, any
+ * member effort whose legacy profiles the project promotes, burst.json or the built-in starter. A name saved before the
+ * name rule is not a new name (PR 280 review).
  */
-function knownProfile(name: string, data: Bag, cfg: Bag): boolean {
-  const has = (layer: unknown) => object(layer) && object(layer.profiles) && Object.hasOwn(layer.profiles, name);
+function knownProfiles(data: Bag, cfg: Bag, identity: { key: string }): string[] {
+  const names = (layer: unknown) => object(layer) && object(layer.profiles) ? Object.keys(layer.profiles) : [];
   const file = (path: string) => { try { return existsSync(path) ? readJson(path) : null; } catch { return null; } };
-  return has(data.burst) || has(cfg.burst) || has(file(join(effortHome, "burst.json")))
-    || has(file(join(engineResources, "starter", "burst.json")));
+  const members = memberProjectValues(cfg, identity).flatMap(({ key }) => /^burst\.profiles\.([^.]+)/.exec(key)?.[1] ?? []);
+  return [...new Set([data.burst, cfg.burst, file(join(effortHome, "burst.json")), file(join(engineResources, "starter", "burst.json"))]
+    .flatMap(names).concat(members))];
 }
 
 /**
@@ -326,13 +344,6 @@ export function projectConfigUpdate(cfg: Bag, changes: Record<string, string | n
       if (!["name", "folders", "linear_projects", "jj_enabled", "bootstrap", "bootstrap.copy", "bootstrap.setup"].includes(key) && !projectOwnedKey(key) && !projectPolicyKey(key)) {
         throw Error("unsupported project key: " + key);
       }
-      // A new profile's name is checked by the profile rule first, so its refusal names the rule, not the key. A profile
-      // saved before the rule keeps working: only a name this change brings is judged.
-      const profile = /^burst\.profiles\.([^.]*)/.exec(key)?.[1];
-      const added = profile !== undefined && raw !== null && !knownProfile(profile, data, cfg);
-      const problem = added ? configNameProblem(profile, { project: true }) : null;
-      if (problem) throw Error(`Profile name ${JSON.stringify(profile)}: ${problem}`);
-      if (key.split(".").some(part => !part || unsafeKeys.includes(part))) throw Error("invalid project key");
       if (raw !== null && typeof raw !== "string") throw Error("expected config string or null");
       let value: unknown = raw;
       if (raw === null) value = undefined;
@@ -341,12 +352,34 @@ export function projectConfigUpdate(cfg: Bag, changes: Record<string, string | n
         // A name is text: "2027" or "true" is that name, not a number or a boolean the name check then refuses.
         if (key === "name" && typeof value !== "string") value = raw;
       }
+      // A new profile's name is checked by the profile rule first, so its refusal names the rule, not the key. A profile
+      // saved before the rule keeps working: only a name this change brings is judged, the one in its key or each name
+      // of a whole `burst.profiles` map, and the names of one map must differ from each other too (PR 298 review).
+      const profile = /^burst\.profiles\.([^.]*)/.exec(key)?.[1];
+      const brought = value === undefined ? [] : profile !== undefined ? [profile]
+        : key === "burst.profiles" && object(value) ? Object.keys(value) : [];
+      const known = brought.length ? knownProfiles(data, cfg, current) : [];
+      for (const name of brought) {
+        if (known.includes(name)) continue;
+        const problem = configNameProblem(name, { project: true, taken: [...known, ...brought.filter(other => other !== name)] });
+        if (problem) throw Error(`Profile name ${JSON.stringify(name)}: ${problem}`);
+      }
+      if (key.split(".").some(part => !part || unsafeKeys.includes(part))) throw Error("invalid project key");
       // The content rules judge only what this change brings; a value saved before them is reported in settings.
       const contentProblem = key.startsWith("burst.") ? burstValueProblem(key.split(".").slice(1), value) : null;
       if (contentProblem) throw Error(contentProblem);
       put(data, key, value);
       if (projectOwnedKey(key)) data.legacy_resolved = [...new Set([...(data.legacy_resolved ?? []), key])];
     }
+    // legacy_resolved names the keys whose project choice, set or reset, has replaced the values member efforts still
+    // hold from before profiles moved to the project: projectConfig no longer promotes those values, so a reset
+    // returns to burst.json and the starter rather than bringing an effort's old value back. An entry earns its place
+    // only while it retires such a value; one that retires nothing (a new profile, an effort that has since gone) is
+    // dropped, so adding and resetting a profile leaves the file as it was (EFT-333).
+    const legacy = memberProjectValues(cfg, current).map(entry => entry.key);
+    const resolved = (data.legacy_resolved ?? []).filter((key: string) => legacy.some(member => retiredBy([key], member)));
+    if (resolved.length) data.legacy_resolved = resolved;
+    else delete data.legacy_resolved;
     data.name ??= current.root.split("/").at(-1) || current.root;
     data.folders ??= [{ path: current.root }];
     data.linear_projects ??= [];
