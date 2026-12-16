@@ -23,13 +23,12 @@ EFFORT_RUNE_ENGINE=installed cargo run --locked
 
 The window then starts empty and reads this Mac's owner through `rex-effort-engine serve --connect`, which starts the owner when none is running. It picks the executable as the desktop does: `REX_EFFORT_ENGINE_EXECUTABLE`, then `REX_EFFORT_ENGINE_ENTRY` (run with `node`), then `rex-effort-engine` on `PATH`. It only reads, and mutating controls stay unavailable.
 
-`src/engine/` holds the protocol and one relay per host, and `src/live.rs` applies its updates to the window. A reply is applied only if nothing newer asked for the same thing, and a conversation only if the current selection asked for it. A host that goes away shows `host-unavailable` and is read again when the relay reconnects.
+`src/engine/` holds the protocol and one relay per host, and `src/live.rs` applies its updates to the window. A reply is applied only if nothing newer asked for the same thing, and a conversation only if the current selection asked for it. A host that goes away shows `host-unavailable` and is read again when the relay reconnects. Worker rows update from ordered Board patches. Rune keeps the last Board while fetching a fresh snapshot after a gap or reconnect. A reply can establish a new engine epoch, and subsequent frames from a retired epoch are discarded.
 
 Limits of this stage:
 
 - Only this Mac (`local`) is connected.
 - The workspace panel lists the effort's workers under Bursts. Its other tabs and burst details say they are not read yet, and the harness, checkout and model labels are not shown.
-- Board patches are ignored, so a worker's state updates when it is selected or the engine reconnects.
 - A conversation shows the latest 100 messages, and every role is drawn like a reply.
 - A request has no timeout: a silent owner leaves a view empty until it is selected again.
 

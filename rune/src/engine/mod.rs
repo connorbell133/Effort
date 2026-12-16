@@ -2,6 +2,7 @@
 //! state (`docs/rune-installed-engine-contract.md`); [`transport::Client`] runs it over one
 //! installed relay per host. It can only encode read operations.
 
+mod board;
 pub mod transport;
 
 use std::collections::HashMap;
@@ -9,6 +10,8 @@ use std::collections::HashMap;
 use serde_json::{Value, json};
 
 use crate::model::Target;
+
+use board::{Board, Disconnect, Patch};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum HostStatus {
@@ -101,6 +104,7 @@ struct Link {
     pending: HashMap<u64, (Read, u64)>,
     /// The newest request for each thing: an older reply for it is dropped.
     latest: HashMap<Read, u64>,
+    boards: HashMap<String, Board>,
 }
 
 /// Every host's link and the selection they read for.
@@ -137,7 +141,7 @@ impl Reads {
         let Some(link) = self.links.get_mut(host) else {
             return vec![];
         };
-        let Ok(frame) = serde_json::from_str::<Value>(line) else {
+        let Ok(mut frame) = serde_json::from_str::<Value>(line) else {
             return vec![];
         };
         if let Some(rex) = frame["link"].as_str() {
@@ -145,6 +149,9 @@ impl Reads {
         }
         if let Some(event) = frame.get("event") {
             return self.event(host, event);
+        }
+        if let Some(patch) = frame.get("patch") {
+            return self.patch(host, patch);
         }
         let Some(id) = frame["id"].as_u64() else {
             return vec![];
@@ -157,6 +164,22 @@ impl Reads {
         };
         if !link.current(&read, id, generation, self.generation) {
             return vec![];
+        }
+        if let Read::Board { session } = &read {
+            let board = link.boards.get_mut(session).expect("a Board was requested");
+            let update = if let Some(code) = frame["code"].as_str() {
+                Some(failed(host, read.clone(), code))
+            } else {
+                match board.snapshot(session, frame["result"].take(), link.version == 0) {
+                    Ok(rows) => rows.map(|rows| workers_update(host, session, rows)),
+                    Err(()) => Some(failed(host, read.clone(), "invalid_result")),
+                }
+            };
+            let mut updates: Vec<_> = update.into_iter().collect();
+            if board.take_follow_up() {
+                updates.extend(self.request(host, read));
+            }
+            return updates;
         }
         let target = match &read {
             Read::Transcript { session, block } => Some(Target::worker(host, session, block)),
@@ -171,11 +194,7 @@ impl Reads {
                 host: host.into(),
                 sessions,
             }),
-            Read::Board { session } => workers(result).map(|workers| Update::Workers {
-                host: host.into(),
-                session: session.clone(),
-                workers,
-            }),
+            Read::Board { .. } => unreachable!("Board replies are reconciled above"),
             Read::Transcript { .. } => messages(result)
                 .zip(target)
                 .map(|(messages, target)| Update::Transcript { target, messages }),
@@ -186,6 +205,14 @@ impl Reads {
         let mut updates = vec![];
         if let Update::Sessions { sessions, .. } = &update {
             for session in sessions.iter().filter(|s| s.live) {
+                // A selection read can finish before the inventory mounts this session.
+                if let Some(rows) = self.links[host]
+                    .boards
+                    .get(&session.id)
+                    .and_then(Board::workers)
+                {
+                    updates.push(workers_update(host, &session.id, rows));
+                }
                 let board = Read::Board {
                     session: session.id.clone(),
                 };
@@ -204,6 +231,9 @@ impl Reads {
         };
         link.ping = None;
         link.operations.clear();
+        for board in link.boards.values_mut() {
+            board.disconnected(Disconnect::Relay);
+        }
         let mut updates = link.fail(host, "disconnected", self.generation, |_| true);
         link.latest.clear();
         updates.extend(set_status(link, host, HostStatus::Disconnected));
@@ -228,6 +258,9 @@ impl Reads {
             }
             HostStatus::Ready if !up => {
                 // Rex-dependent reads in flight can no longer be answered.
+                for board in link.boards.values_mut() {
+                    board.disconnected(Disconnect::Rex);
+                }
                 let mut updates = link.fail(host, "unavailable", self.generation, |read| {
                     !matches!(read, Read::Transcript { .. })
                 });
@@ -288,7 +321,40 @@ impl Reads {
         updates
     }
 
-    /// Board patches are ignored until revision reconciliation (EFT-356).
+    fn patch(&mut self, host: &str, frame: &Value) -> Vec<Update> {
+        let link = self.links.get_mut(host).expect("caller found the host");
+        if link.status != HostStatus::Ready {
+            return vec![];
+        }
+        let Some(effort) = frame["effort"]
+            .as_str()
+            .or_else(|| frame["summary"]["name"].as_str())
+        else {
+            return vec![];
+        };
+        let Some(board) = link.boards.get_mut(effort) else {
+            return vec![]; // Portfolio or selection will request the initial snapshot.
+        };
+        match board.patch(effort, frame) {
+            Patch::Ignored | Patch::Applied(None) => vec![],
+            Patch::Applied(Some(rows)) => vec![workers_update(host, effort, rows)],
+            Patch::Refresh(watermark) => {
+                let read = Read::Board {
+                    session: effort.into(),
+                };
+                if link
+                    .latest
+                    .get(&read)
+                    .is_some_and(|id| link.pending.contains_key(id))
+                {
+                    board.defer(watermark);
+                    return vec![];
+                }
+                self.request(host, read).into_iter().collect()
+            }
+        }
+    }
+
     fn event(&mut self, host: &str, event: &Value) -> Vec<Update> {
         if event["event"] != "transcript.changed" {
             return vec![];
@@ -345,7 +411,10 @@ impl Reads {
         let id = link.last_id;
         let params = match &read {
             Read::Portfolio => json!({}),
-            Read::Board { session } => json!({"effort": session}),
+            Read::Board { session } => {
+                link.boards.entry(session.clone()).or_default();
+                json!({"effort": session})
+            }
             Read::Transcript { session, block } => {
                 json!({"effort": session, "block": block, "query": {"limit": 100}})
             }
@@ -434,18 +503,12 @@ fn sessions(result: &Value) -> Option<Vec<SessionRow>> {
         .collect()
 }
 
-fn workers(result: &Value) -> Option<Vec<WorkerRow>> {
-    result["blocks"]
-        .as_array()?
-        .iter()
-        .map(|b| {
-            Some(WorkerRow {
-                id: string(&b["id"])?,
-                name: string(&b["name"])?,
-                state: string(&b["state"])?,
-            })
-        })
-        .collect()
+fn workers_update(host: &str, session: &str, workers: Vec<WorkerRow>) -> Update {
+    Update::Workers {
+        host: host.into(),
+        session: session.into(),
+        workers,
+    }
 }
 
 fn messages(result: &Value) -> Option<Vec<Message>> {
