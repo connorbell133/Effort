@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import {
   canUseLegacyPath, EngineError, managedLaunches, type BurstParams, type Client, type EngineParams,
-  type TranscriptQuery, type UpkeepAction, type UpkeepRequest, type UpkeepSelection,
+  type TranscriptQuery, type TranscriptSlice, type UpkeepAction, type UpkeepRequest, type UpkeepSelection,
 } from "@effort/client-ts";
 import type { ProvisioningJournal } from "./provisioningJournal.ts";
 import { browserCall, isBrowserMethod, type BlockReadTarget, type BrowserMethod } from "./browserRoutes.ts";
-import { missingEffort, NotFoundError } from "./notFound.ts";
+import { isNotFound, missingEffort, NotFoundError } from "./notFound.ts";
 import { gatewaySetup, runProbe, type RunProbe, type SetupSnapshot } from "./setupProbes.ts";
 
 interface EffortProposal {
@@ -76,6 +76,31 @@ export function browserSdkHandlers(client: Client, changed: () => void, setupAtt
     if (matches.length > 1) throw Error("Block " + block + " belongs to more than one effort on this host.");
     if (matches.length === 1) return { effort: matches[0].effort, archived: !matches[0].live.has(block) };
     if (callerError) throw callerError;
+  }
+
+  /**
+   * The effort whose transcript of `block` to read, as the desktop app finds it (desktopTranscript.ts): the effort that
+   * holds the block now, else the one whose state recorded its transcript (the engine's `transcript.resolve`), such as a
+   * block that has since left for a plain Rex session. null: the block is on this host and no effort recorded it (an
+   * empty chat, as in the desktop app). undefined: an older engine that can't say (EFT-286).
+   */
+  async function transcriptOwner(block: string): Promise<string | null | undefined> {
+    let missing: unknown;
+    try {
+      const owner = await ownerOf(block);
+      if (owner) return owner.effort;
+    } catch (error) {
+      if (!isNotFound(error)) throw error;
+      missing = error;
+    }
+    if (!client.ready("transcript.resolve")) {
+      if (missing) throw missing;
+      return undefined;
+    }
+    const recorded = await client.requestEngine("transcript.resolve", { block });
+    if (recorded) return recorded.effort;
+    if (missing) throw missing; // not on this host at all: a stale link stays "not found" (EFT-263)
+    return null;
   }
 
   const portfolio = () => client.requestEngine("portfolio", {});
@@ -166,9 +191,10 @@ export function browserSdkHandlers(client: Client, changed: () => void, setupAtt
     transcriptSlice: async (target: BlockReadTarget, query?: TranscriptQuery) => {
       if (typeof target !== "string")
         return client.requestEngine("terminal.history", { ...target, query }).catch(error => missingEffort(target.effort, error, portfolio));
-      const owner = await ownerOf(target);
-      if (!owner) throw new NotFoundError("No configured effort owns block " + target + " on this host.");
-      return client.requestEngine("terminal.history", { effort: owner.effort, block: target, query });
+      const effort = await transcriptOwner(target);
+      if (effort === undefined) throw new NotFoundError("No configured effort owns block " + target + " on this host.");
+      if (effort === null) return { log: "", rev: 0, total: 0, start: 0, messages: [], changed: [] } satisfies TranscriptSlice;
+      return client.requestEngine("terminal.history", { effort, block: target, query });
     },
     poll: async (effort?: string) => { await client.requestEngine("poll", { effort }); },
     operationLookup: (effort: string, requestId: string) => launches.lookup(effort, requestId),

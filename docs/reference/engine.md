@@ -19,6 +19,7 @@ The service (`serve`), its link to Rex, the action log, signals, and what the ho
 - Link requests
 - Closed blocks and archive
 - Action log
+- Sent ledger: who typed a chat message
 - Signals: DONE and NEEDS YOU
 - Inbox and completion reports
 
@@ -465,6 +466,27 @@ card belongs in that chat), or in the new effort's own log when run from outside
 
 The Mac app does not show the `accept` … `defer` actions as cards yet.
 
+## Sent ledger: who typed a chat message
+
+A harness records everything typed into its block as the person's turn, so a transcript alone cannot tell the person's
+message from a kickoff, a nudge or another block's `rex-effort send`. Every message the engine types into a block that
+the person did not write is first appended to the effort's sent ledger (`<state>/sent.jsonl`): `at`, `block` (null for a
+launch's first message, written before Rex gives the block its id), `from` and the SHA-256 of the text with whitespace
+runs collapsed (`digest`, and `head` for the first 160 characters of a longer text). The text itself is not kept.
+`from` is `{"kind":"effort","purpose":…}` (`kickoff`: a launch's or burst's first message, or a ticket kickoff;
+`handoff`: a harness switch's first message; `nudge`; `notice`: signal, checkout and recording notices; `review`: a
+rejection) or `{"kind":"block","effort","block","name"}` (`rex-effort send` from another block; `REX_EFFORT_BY=engine`
+counts as Effort). Messages the person sends (the app's composer, the Board's reply) are not recorded.
+
+The transcript read (`transcript.slice`) sets `sender` on user turns from the ledger lines for that block or one it ran in
+before (any block, for a null `block`). Each line names one turn: the first one, in order, with a matching digest that
+was recorded at or after the line (5 s of slack) and that no earlier line named. So repeated nudges with the same text
+name their turns in order, and the person typing the same words as an earlier send is still the person. The chat shows such a
+turn as a labelled row ("Kickoff from Effort", "Message from Team Lead"), a kickoff or handoff folded to its first line,
+never as the person's bubble. The ledger is written before the text is typed, so the delta that brings the turn already
+names its sender. At 1 MB `sent.jsonl` becomes `sent.1.jsonl`; both are read. A turn whose ledger line has rotated out of
+both, or whose harness recorded a text that matches neither digest, shows as the person's.
+
 ## Signals: DONE and NEEDS YOU
 
 An agent says it is finished with `rex-effort done [REPORT-or-line]` and asks the human with `rex-effort ask "QUESTION"`,
@@ -541,6 +563,8 @@ Run `node apps/cli/scripts/build.mjs --commands /absolute/commands.json --sdk /a
 ## CLI cleanup and reopen
 
 The CLI previews upkeep against the selected effort and sends the exact resource IDs and fingerprints when applying a change. An explicit `retire BLOCK` still retires that block without `--yes`. `archive` and `close` show the same plan when run without confirmation. If the engine connection is lost during apply, preview the effort again before trying another change.
+
+Archive holds to what its preview showed. The host keeps each archive preview's observation for an hour in the effort's state folder (`previews/`), named by its fingerprint. On apply it reads that record back. A block or burst in the preview that has gone since, for example a burst the orchestrator retired, does not stop the archive. A new block, a new burst, a change to a burst's own uncommitted files, the checkout guards or a running queue launch does. A block's status, a burst's verdict and what Archive leaves on disk are not part of it. Without the record, apply needs the exact observation again. Apply waits up to 30 seconds for another cleanup of the same effort, such as an orchestrator's `retire`, to finish. If it still runs, apply reports every confirmed resource as stale with that reason instead of failing the request.
 
 `reopen` resolves a saved agent name or block on the host. The engine follows that agent's recorded successor and returns an uncertainty receipt if it loses confirmation of the Rex replacement. Explicit offline administration still uses the invoking configuration and environment.
 

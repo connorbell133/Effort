@@ -256,7 +256,9 @@ async function clients(directory, staged, artifacts, playwright) {
         return { status: reply.status, body: await reply.json() };
       }, [{ effort, block: live }]);
       if (response.status === 200) return response.body;
-      assert.deepEqual(response, { status: 500, body: { error: "Engine unavailable" } });
+      // Until the gateway has the owner's greeting it answers a typed 503 (EFT-277), never a 500.
+      assert.equal(response.status, 503, JSON.stringify(response));
+      assert.equal(response.body.code, "engine_starting", JSON.stringify(response));
     }, "gateway owner start");
     assert.ok(scoped.includes(live));
     assert.ok((await call("capture", [archivedBlock])).includes(archivedBlock));

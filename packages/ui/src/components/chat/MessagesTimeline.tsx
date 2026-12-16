@@ -15,6 +15,7 @@ import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { deriveTimelineRows, elapsed, historyMarker, reuseRows, withoutHint, type TimelineRow } from "./MessagesTimeline.logic";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
+import { SentMessageRow } from "./SentMessageRow";
 import { UserMessageRow } from "./TimelineUserMessageRow";
 import { AssistantTimelineRow } from "./TimelineAssistantRows";
 import { WorkGroupSection } from "./TimelineWorkGroupRows";
@@ -211,6 +212,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row, author }: { r
       ) : null}
       {row.kind === "actions" ? <ActionCards message={row.message} /> : null}
       {row.kind === "message" && row.message.role === "user" ? <UserMessageRow row={row} /> : null}
+      {row.kind === "sent" && row.message.sender ? <SentMessageRow message={row.message} sender={row.message.sender} /> : null}
       {row.kind === "message" && row.message.role === "assistant" ? (
         <AssistantTimelineRow row={row} author={author} />
       ) : null}

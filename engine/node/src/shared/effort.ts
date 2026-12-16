@@ -332,7 +332,19 @@ export interface ChatMessage {
    */
   tool?: { name: string; input: string; output?: string; done?: string | null; actions?: EffortAction[]; images?: ToolImage[] };
   at: string | null;
+  /**
+   * A user turn that Effort or another block typed into this block, as the effort's sent ledger records it
+   * (adapters/sentLedger.ts). Absent: the person typed it.
+   */
+  sender?: MessageSender;
 }
+
+/** Who typed a user turn, when it was not the person: Effort itself (why), or another block's `rex-effort send`. */
+export type MessageSender =
+  | { kind: "effort"; purpose: SentPurpose }
+  | { kind: "block"; effort: string; block: string; name?: string };
+/** kickoff: a launch's first message or a ticket kickoff; handoff: a harness switch's first message. */
+export type SentPurpose = "kickoff" | "handoff" | "nudge" | "notice" | "review";
 
 /** Proof of the history files and the prefix already read from the current file. */
 export interface TranscriptContinuity {

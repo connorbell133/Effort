@@ -97,6 +97,7 @@ export class HostConnection {
   private at: string | null = null;
   private rows: RoutedSummary[] | null = null; // named for this app
   private methods: Set<string> | null = null;
+  private settingsWrites: "scoped" | undefined; // as the host last said; kept while it is away
   private stopped = false;
   private attempt = 0;
   private stream: AbortController | null = null;
@@ -112,7 +113,8 @@ export class HostConnection {
   }
 
   get status(): HostStatus {
-    return { name: this.name, url: this.url, state: this.state, version: this.version, error: this.error, efforts: this.rows?.length ?? 0, at: this.at, password: this.opts.password !== undefined };
+    return { name: this.name, url: this.url, state: this.state, version: this.version, error: this.error, efforts: this.rows?.length ?? 0, at: this.at, password: this.opts.password !== undefined,
+      ...(this.settingsWrites ? { settingsWrites: this.settingsWrites } : {}) };
   }
   get password() {
     return this.opts.password;
@@ -174,10 +176,12 @@ export class HostConnection {
       const info = await this.fetch(`${this.url}/bridge/info`, { headers, signal: AbortSignal.any([stream.signal, AbortSignal.timeout(QUICK_MS)]) });
       let legacyBoards = true;
       if (info.ok) {
-        const { version, methods, auth, boardRevisions } = (await info.json()) as {
-          version?: string; methods?: string[]; auth?: boolean; boardRevisions?: boolean;
+        const { version, methods, auth, boardRevisions, settingsWrites } = (await info.json()) as {
+          version?: string; methods?: string[]; auth?: boolean; boardRevisions?: boolean; settingsWrites?: unknown;
         };
         legacyBoards = boardRevisions !== true;
+        // The host applies its own settings policy to what this app forwards, so the UI asks the host's (EFT-285).
+        this.settingsWrites = settingsWrites === "scoped" ? "scoped" : undefined;
         this.version = typeof version === "string" ? version : null;
         // A host that asks for a password lists no methods until the request carries the right one.
         if (auth && Array.isArray(methods) && methods.length === 0)
@@ -189,6 +193,7 @@ export class HostConnection {
         if (!list.ok) throw new Error(`no Effort bridge at ${this.url} (HTTP ${list.status})`);
         this.methods = new Set((await list.json()) as string[]);
         this.version = null;
+        this.settingsWrites = undefined;
       }
       const res = await this.fetch(`${this.url}/bridge/events`, { headers: { ...headers, accept: "text/event-stream" }, signal: stream.signal });
       if (this.stopped) return;
