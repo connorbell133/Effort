@@ -23,7 +23,13 @@ export RUNE_TERMINAL_HOST=local RUNE_TERMINAL_EFFORT="$proof_effort" RUNE_TERMIN
 export RUNE_TERMINAL_LOG="$stage/operations.jsonl"
 # Create a detached, unowned grid with no Rex foreground window. Both clients target its exact ID.
 sid="$(rex --autostart=false api call session.create "$(jq -nc --arg label "$proof_effort" '{label:$label}')" | jq -er '.session_id')"
-block="$(rex --autostart=false api call session.new_block "$(jq -nc --arg sid "$sid" --arg name "$RUNE_TERMINAL_NAME" --arg python "$(command -v python3)" --arg script "$here/workload.py" --arg cwd "$stage" '{session_id:$sid,flavor:"com.superlogical.terminal.shell",label:$name,options:{command:[$python,$script],cwd:$cwd,login:false,interactive:false}}')" | jq -er '.block_id')"
+new_worker() {
+  rex --autostart=false api call session.new_block "$(jq -nc --arg sid "$sid" --arg name "$1" --arg python "$(command -v python3)" --arg script "$here/workload.py" --arg cwd "$stage" '{session_id:$sid,flavor:"com.superlogical.terminal.shell",label:$name,options:{command:[$python,$script],cwd:$cwd,login:false,interactive:false}}')" | jq -er '.block_id'
+}
+block="$(new_worker "$RUNE_TERMINAL_NAME")"
+if [[ "${RUNE_TERMINAL_STAGE_TWO_WORKERS:-0}" == 1 ]]; then
+  RUNE_TERMINAL_ALT_BLOCK="$(new_worker EFT358-Terminal-B)"
+fi
 export RUNE_TERMINAL_SESSION="$sid" RUNE_TERMINAL_BLOCK="$block"
 printf '{}\n' > "$stage/config/burst.json"
 jq -n --arg label "$proof_effort" --arg sid "$sid" '{session:$label,session_id:$sid,orchestrator:null,recorder:null}' > "$stage/config/efforts/$proof_effort.json"
@@ -47,6 +53,11 @@ done
 [[ -S "$REX_EFFORT_STATE/serve.sock" ]]
 {
   printf 'unset REX_BLOCK REX_SESSION REX_EFFORT_ENGINE_SOCKET REX_EFFORT_NODE ELECTRON_RUN_AS_NODE\n'
+  printf 'unset RUNE_TERMINAL_ALT_{HOST,EFFORT,SESSION,BLOCK,NAME}\n'
+  if [[ "${RUNE_TERMINAL_STAGE_TWO_WORKERS:-0}" == 1 ]]; then
+    printf 'export RUNE_TERMINAL_ALT_HOST=local RUNE_TERMINAL_ALT_EFFORT=%q RUNE_TERMINAL_ALT_SESSION=%q RUNE_TERMINAL_ALT_BLOCK=%q RUNE_TERMINAL_ALT_NAME=EFT358-Terminal-B\n' \
+      "$proof_effort" "$sid" "$RUNE_TERMINAL_ALT_BLOCK"
+  fi
   for key in REX_EFFORT_HOME REX_EFFORT_STATE REX_EFFORT_ENGINE_EXECUTABLE RUNE_TERMINAL_ENGINE_ENTRY RUNE_TERMINAL_LOG RUNE_TERMINAL_{HOST,EFFORT,NAME,SESSION,BLOCK}; do
     printf 'export %s=%q\n' "$key" "${!key}"
   done

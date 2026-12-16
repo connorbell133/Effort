@@ -92,185 +92,312 @@ export function restore(terminal, snapshot) {
   terminal.resize(cols, rows, cellWidthPx, cellHeightPx);
 }
 
+const inputLimit = 32;
+const resync = "Open Terminal again to load a fresh Rex snapshot.";
+
+function scheduleFrame(paint) {
+  const timer = setTimeout(paint, 24);
+  return () => clearTimeout(timer);
+}
+
+// One helper owns one token, verified target, transport, emulator and write queue.
+export function runAttachment({ binding, runtime, signal, authorize, emit, mark, retire, schedule = scheduleFrame }) {
+  const send = event => emit({ ...event, token: binding.token });
+  const inputs = [];
+  let stream, terminal, cancelFrame, desiredGrid, firstInput;
+  let closed = false, ready = false, frameSent = false, scheduled = false;
+  let focused = false, owned = false, resizing = false, writing = false;
+  let expectedPackets = 0, receivedPackets = 0, inputQueueHighWater = 0, inputBytes = 0;
+  let dispatched = 0, acknowledged = 0, focusRevision = 0;
+  const caughtUp = () => receivedPackets >= expectedPackets;
+  const discardInput = () => { inputs.length = 0; inputBytes = 0; };
+  const stop = (reason = "closed") => {
+    if (closed) return;
+    closed = true;
+    signal.removeEventListener("abort", onAbort);
+    cancelFrame?.();
+    discardInput();
+    stream?.close();
+    mark("closed", { reason, inputQueueHighWater, dispatched, acknowledged, receivedPackets });
+    retire?.();
+  };
+  const onAbort = () => stop();
+  signal.addEventListener("abort", onAbort, { once: true });
+  const fail = (code, explanation) => {
+    if (closed) return;
+    send({ kind: "error", code, message: `${explanation} ${resync}` });
+    stop(code);
+  };
+  const lostStream = (error, input = false) => {
+    if (/display buffer|size limit/.test(error.message)) fail("overflow", "Terminal output exceeded its buffer.");
+    else if (input || dispatched !== acknowledged) fail("input-uncertain", "Rex did not confirm terminal input.");
+    else fail("disconnected", "Lost the verified Rex terminal.");
+  };
+  const repaint = () => {
+    if (!ready || !caughtUp() || scheduled || closed) return;
+    scheduled = true;
+    cancelFrame = schedule(() => {
+      scheduled = false;
+      if (closed || !caughtUp()) return;
+      frameSent = true;
+      send(frame(terminal, focused));
+    });
+  };
+  const publish = () => {
+    if (!caughtUp()) return;
+    if (!ready) {
+      ready = true;
+      mark("snapshot", { columns: terminal.geometry.cols, rows: terminal.geometry.rows, owned, through: receivedPackets });
+      send({ kind: "ready", ...binding, owned });
+    }
+    repaint();
+  };
+
+  const resize = async () => {
+    if (!focused || owned || !caughtUp() || !desiredGrid || resizing) return;
+    const request = desiredGrid;
+    desiredGrid = undefined;
+    resizing = true;
+    const focusAtRequest = focusRevision;
+    try {
+      const current = await stream.size();
+      if (closed) return;
+      if (current.through >= receivedPackets) owned = current.owned;
+      expectedPackets = Math.max(expectedPackets, current.through);
+      if (!focused || focusRevision !== focusAtRequest) return;
+      if (owned || desiredGrid || !caughtUp()) {
+        if (!desiredGrid && !owned) desiredGrid = request;
+        return;
+      }
+      if (current.columns === request.cols && current.rows === request.rows) return;
+      const ack = await stream.resize(request.cols, request.rows, current.revision);
+      if (ack && !closed) {
+        expectedPackets = Math.max(expectedPackets, ack.through);
+        if (ack.through >= receivedPackets) owned = Boolean(ack.owner);
+        mark("resize", { columns: ack.columns, rows: ack.rows, owned: Boolean(ack.owner), revision: ack.revision,
+          requestRevision: current.revision, through: ack.through });
+      }
+    } finally { resizing = false; }
+  };
+  const fit = () => void resize().then(() => {
+    if (!closed && focused && !owned && !resizing && desiredGrid && caughtUp()) fit();
+  }, lostStream);
+  const write = async () => {
+    if (writing) return;
+    writing = true;
+    try {
+      while (!closed && focused && caughtUp() && inputs.length) {
+        const { type, data, bytes: size } = inputs.shift();
+        inputBytes -= size;
+        const bytes = type === "paste" ? terminal.paste(data) : type === "text" ? terminal.text(data) : terminal.key(data);
+        if (!bytes.length) continue;
+        const began = performance.now();
+        firstInput ??= began;
+        dispatched++;
+        mark("input-dispatch", { input: type, sequence: dispatched });
+        await stream.input(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+        if (closed) return;
+        acknowledged++;
+        mark("input-ack", { writeMs: performance.now() - began, input: type, sequence: acknowledged });
+      }
+    } catch (error) {
+      lostStream(error, true);
+    } finally {
+      // Input queued against old screen state is discarded if the grid fence advances.
+      discardInput();
+      writing = false;
+    }
+  };
+
+  function command(command) {
+    if (closed || command?.token !== binding.token) return;
+    if (command.type === "close") { stop(); return; }
+    if (!frameSent) return;
+    try {
+      switch (command.type) {
+        case "focus": {
+          const changed = focused !== command.focused;
+          focused = command.focused;
+          if (!focused) { desiredGrid = undefined; discardInput(); }
+          if (changed) { focusRevision++; repaint(); }
+          break;
+        }
+        case "resize": desiredGrid = command; fit(); break;
+        case "key": case "text": case "paste": {
+          if (!focused || !caughtUp()) return;
+          const bytes = command.type === "key" ? 16 : Buffer.byteLength(command.data);
+          if (inputs.length >= inputLimit || inputBytes + bytes > 1 << 20) {
+            fail("overflow", "Terminal input exceeded its buffer.");
+            return;
+          }
+          inputs.push({ ...command, bytes });
+          inputBytes += bytes;
+          if (inputs.length > inputQueueHighWater) {
+            inputQueueHighWater = inputs.length;
+            if ((inputQueueHighWater & (inputQueueHighWater - 1)) === 0)
+              mark("input-queue", { inputQueueHighWater, capacity: inputLimit });
+          }
+          void write();
+          break;
+        }
+        case "scroll": terminal.scrollLines(command.lines); repaint(); break;
+        case "pointer": {
+          const geometry = terminal.geometry;
+          terminal.pointer({ ...command.data, button: "left", forceSelection: true,
+            x: command.data.x * geometry.cellWidthPx, y: command.data.y * geometry.cellHeightPx });
+          repaint();
+          break;
+        }
+        case "copy": send({ kind: "copy", text: terminal.getSelection({ format: "plain", unwrap: true, trim: true }) }); break;
+      }
+    } catch { fail("invalid-command", "The terminal could not process a command."); }
+  }
+
+  const done = (async () => {
+    if (signal.aborted) stop();
+    if (closed) return;
+    try {
+      const factory = await authorize();
+      if (closed) return;
+      stream = factory();
+      if (stream.identity.session !== binding.session || stream.identity.block !== binding.block)
+        throw Error("Mismatched Rex stream.");
+      mark("attached");
+      const first = await stream.read();
+      if (closed) return;
+      if (first.kind !== "snapshot") throw Error("Expected a Rex snapshot.");
+      receivedPackets++;
+      terminal = runtime.createTerminal();
+      restore(terminal, first.bytes);
+      const size = await stream.size(false);
+      if (closed) return;
+      expectedPackets = size.through;
+      owned = size.owned;
+      publish();
+
+      while (!closed) {
+        const packet = await stream.read();
+        if (closed) return;
+        receivedPackets++;
+        switch (packet.kind) {
+          case "grid":
+            owned = packet.owned;
+            terminal.resize(packet.columns, packet.rows);
+            break;
+          case "output":
+            terminal.write(packet.bytes);
+            if (firstInput !== undefined) {
+              mark("output-after-input", { outputMs: performance.now() - firstInput });
+              firstInput = undefined;
+            }
+            break;
+          default: throw Error("Expected a fresh open for a second snapshot.");
+        }
+        publish();
+        fit();
+      }
+    } catch (error) { lostStream(error); }
+  })();
+  return { command, done };
+}
+
 async function bridge() {
-  const [host, effort, session, block] = process.argv.slice(2);
+  const [host, effort, session, block, token] = process.argv.slice(2);
   if (host !== "local" || !effort || !/^session:[\w-]{1,64}$/.test(session) || !/^block:[\w-]{1,64}$/.test(block))
     throw Error("The prototype requires an exact local effort, session and block.");
+  if (!token || !/^[a-zA-Z0-9-]{1,80}$/.test(token)) throw Error("Missing terminal attachment token.");
+  const binding = { host, effort, session, block, token };
   const executable = process.env.REX_EFFORT_ENGINE_EXECUTABLE;
   if (!executable || !process.env.REX_EFFORT_HOME || !process.env.REX_EFFORT_STATE)
     throw Error("Set the executable, config and state paths for the disposable Effort owner.");
 
   const start = performance.now();
-  const emit = value => process.stdout.write(JSON.stringify(value) + "\n");
-  const mark = (event, extra = {}) => console.error(JSON.stringify({ event, ms: performance.now() - start, ...extra }));
-  const runtime = await ghostty();
+  let samples = 0;
+  const mark = (event, extra) => {
+    if (["input-dispatch", "input-ack", "output-after-input", "resize"].includes(event) && samples++ >= 48) return;
+    console.error(JSON.stringify({ event, ...binding, ms: performance.now() - start, ...extra }));
+  };
+  const abort = new AbortController();
+  const commands = createInterface({ input: process.stdin });
+  commands.once("close", () => abort.abort());
+  const runtime = await ghostty().catch(error => {
+    commands.close();
+    process.stdin.destroy();
+    throw error;
+  });
+  if (abort.signal.aborted) { runtime.dispose(); return; }
   const client = sdkRelay.connect({
     start: () => spawn(executable, ["serve", "--connect"], { stdio: ["pipe", "pipe", "inherit"] }),
   });
-  let stream, terminal, timer, closed = false, dirty = false, focused = false, owned = false, pending = 0;
-  let expectedPackets = 0, receivedPackets = 0, desiredGrid, firstInput;
-  const commands = createInterface({ input: process.stdin });
-  const stop = () => {
-    if (closed) return;
-    closed = true;
-    clearTimeout(timer);
-    stream?.close();
+  const owner = Promise.withResolvers();
+  const deadline = setTimeout(() => owner.reject(Error("Owner negotiation timed out.")), 6000);
+  let negotiated = false;
+  const unsubscribe = client.subscribe({ onConnectionState(state) {
+    if (state === "ready") {
+      negotiated = true;
+      owner.resolve();
+    } else if (negotiated && !abort.signal.aborted) {
+      process.stdout.write(JSON.stringify({ kind: "error", token, code: "disconnected",
+        message: `Lost the Effort owner connection. ${resync}` }) + "\n");
+      abort.abort();
+    }
+  } });
+  const detach = () => {
+    owner.reject(Error("Terminal closed."));
     client.stop();
+  };
+  abort.signal.addEventListener("abort", detach, { once: true });
+  let latestFrame, waitingForDrain = false;
+  const flush = () => {
+    waitingForDrain = false;
+    if (!latestFrame || abort.signal.aborted) return;
+    const event = latestFrame;
+    latestFrame = undefined;
+    emit(event);
+  };
+  function emit(event) {
+    if (event.kind === "frame" && process.stdout.writableNeedDrain) {
+      latestFrame = event;
+      if (!waitingForDrain) {
+        waitingForDrain = true;
+        process.stdout.once("drain", flush);
+      }
+      return;
+    }
+    process.stdout.write(JSON.stringify(event) + "\n");
+  }
+  const attachment = runAttachment({
+    binding, runtime, signal: abort.signal, emit, mark, retire: () => abort.abort(),
+    authorize: async () => {
+      client.start();
+      await owner.promise;
+      return prepareRexTerminal(binding, target => client.requestEngine("terminal.attach", { ...target, session })
+        .then(result => {
+          if (result.session !== session) throw Error("The owner returned a different Rex session.");
+          return result;
+        }));
+    },
+  });
+  commands.on("line", line => {
+    try { attachment.command(JSON.parse(line)); }
+    catch { abort.abort(); }
+  });
+  try { await attachment.done; }
+  finally {
+    clearTimeout(deadline);
+    unsubscribe();
+    abort.abort();
+    process.stdout.off("drain", flush);
     commands.close();
     process.stdin.destroy();
     runtime.dispose();
-  };
-  commands.once("close", stop);
-  if (process.stdin.destroyed) { stop(); return; }
-  const repaint = () => {
-    dirty = true;
-    if (timer || closed || !terminal) return;
-    timer = setTimeout(() => {
-      timer = undefined;
-      if (closed || !dirty) return;
-      if (process.stdout.writableNeedDrain) { process.stdout.once("drain", repaint); return; }
-      dirty = false;
-      emit(frame(terminal, focused));
-    }, 24);
-  };
-  const fail = error => {
-    if (closed) return;
-    emit({ kind: "error", message: error.message });
-    stop();
-  };
-  try {
-    await new Promise((resolve, reject) => {
-      const deadline = setTimeout(() => reject(Error("Effort owner did not negotiate the connection.")), 6000);
-      client.subscribe({ onConnectionState(state) {
-        if (state === "ready") { clearTimeout(deadline); resolve(); }
-      } });
-      client.start();
-    });
-    if (closed) return;
-    const factory = await prepareRexTerminal({ host, effort, block }, async target => {
-      const result = await client.requestEngine("terminal.attach", { ...target, session });
-      if (result.session !== session) throw Error("The owner returned a different Rex session.");
-      return result;
-    });
-    if (closed) return;
-    stream = factory();
-    mark("attached", stream.identity);
-    const first = await stream.read();
-    if (first.kind !== "snapshot") throw Error("Expected a Rex snapshot.");
-    receivedPackets++;
-    terminal = runtime.createTerminal();
-    restore(terminal, first.bytes);
-    const size = await stream.size(false);
-    if (closed) return;
-    expectedPackets = size.through;
-    owned = size.owned;
-    mark("snapshot", { columns: terminal.geometry.cols, rows: terminal.geometry.rows, owned });
-    emit({ kind: "ready", ...stream.identity, owned });
-    repaint();
-
-    const resize = async () => {
-      if (!focused || owned || receivedPackets < expectedPackets || !desiredGrid || pending) return;
-      const request = desiredGrid;
-      desiredGrid = undefined;
-      pending++;
-      try {
-        const current = await stream.size();
-        if (closed) return;
-        owned = current.owned;
-        if (!focused || owned || desiredGrid || current.through > receivedPackets) {
-          if (focused && !desiredGrid && !owned) desiredGrid = request;
-          expectedPackets = Math.max(expectedPackets, current.through);
-          return;
-        }
-        if (current.columns === request.cols && current.rows === request.rows) return;
-        const ack = await stream.resize(request.cols, request.rows, current.revision);
-        if (ack && !closed) {
-          expectedPackets = Math.max(expectedPackets, ack.through);
-          owned = Boolean(ack.owner);
-          mark("resize", { columns: ack.columns, rows: ack.rows, owned });
-        }
-      } finally { pending--; }
-    };
-    const fit = () => void resize().then(() => {
-      if (!closed && focused && !owned && !pending && desiredGrid && expectedPackets <= receivedPackets) fit();
-    }, fail);
-    let writing = false;
-    const inputs = [];
-    const write = async () => {
-      if (writing) return;
-      writing = true;
-      try {
-        while (!closed && focused && receivedPackets >= expectedPackets && inputs.length) {
-          const { type, data } = inputs.shift();
-          const bytes = type === "paste" ? terminal.paste(data) : type === "text" ? terminal.text(data) : terminal.key(data);
-          if (!bytes.length) continue;
-          const began = performance.now();
-          firstInput ??= began;
-          await stream.input(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-          mark("input-ack", { writeMs: performance.now() - began, input: type });
-        }
-      } catch (error) { fail(error); }
-      finally { inputs.length = 0; writing = false; }
-    };
-    commands.on("line", line => {
-      if (closed) return;
-      try {
-        const command = JSON.parse(line);
-        switch (command.type) {
-          case "focus": {
-            const changed = focused !== command.focused;
-            focused = command.focused;
-            if (!focused) { desiredGrid = undefined; inputs.length = 0; }
-            if (changed) repaint();
-            break;
-          }
-          case "resize": desiredGrid = command; fit(); break;
-          case "key": case "text": case "paste":
-            if (!focused || receivedPackets < expectedPackets) return;
-            if (inputs.length === 32) throw Error("Terminal input queue is full.");
-            inputs.push(command);
-            void write();
-            break;
-          case "scroll": terminal.scrollLines(command.lines); repaint(); break;
-          case "pointer": {
-            const geometry = terminal.geometry;
-            terminal.pointer({ ...command.data, button: "left", forceSelection: true,
-              x: command.data.x * geometry.cellWidthPx, y: command.data.y * geometry.cellHeightPx });
-            repaint();
-            break;
-          }
-          case "copy": emit({ kind: "copy", text: terminal.getSelection({ format: "plain", unwrap: true, trim: true }) }); break;
-        }
-      } catch (error) { fail(error); }
-    });
-
-    while (!closed) {
-      const packet = await stream.read();
-      if (closed) return;
-      receivedPackets++;
-      switch (packet.kind) {
-        case "grid":
-          owned = packet.owned;
-          terminal.resize(packet.columns, packet.rows);
-          break;
-        case "output":
-          terminal.write(packet.bytes);
-          if (firstInput !== undefined) {
-            mark("output-after-input", { outputMs: performance.now() - firstInput });
-            firstInput = undefined;
-          }
-          break;
-        default: throw Error("The prototype requires a fresh open for a second snapshot.");
-      }
-      repaint();
-      fit();
-    }
-  } catch (error) { fail(error); }
+  }
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   bridge().catch(error => {
-    process.stdout.write(JSON.stringify({ kind: "error", message: error.message }) + "\n");
+    const token = process.argv[6];
+    process.stdout.write(JSON.stringify({ kind: "error", token, message: error.message }) + "\n");
     process.exitCode = 1;
   });
 }
