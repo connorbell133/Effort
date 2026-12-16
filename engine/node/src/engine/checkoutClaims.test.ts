@@ -320,3 +320,33 @@ test("catch-up takes a closed burst's base from its record, as the row shows it"
   assert.equal(r.state, "caught up");
   assert.ok(existsSync(join(theirs, "later.txt")));
 });
+
+test("an archived effort's own checkout is a worktree it made: listed as an orphan, and abandon by path or name removes it (EFT-335)", async (t) => {
+  const { dir, repo, cfg: base, conf, theirs } = setup();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cfg = { ...base, orchestrator: "Orchestrator",
+    own_checkout: { path: theirs, branch: "b", base: "main", base_commit: git(repo, "rev-parse", "HEAD"), parent_checkout: repo } };
+  // While the effort lives, its orchestrator's checkout is never removed, whatever it holds.
+  let row = (await context(cfg, conf, [], nobody)).rows.find((r) => r.path === theirs)!;
+  assert.equal(row.own, true);
+  await assert.rejects(abandon(cfg, theirs, { force: true }, await context(cfg, conf, [], nobody)), /not an orphan checkout/);
+  await assert.rejects(abandon(cfg, "Orchestrator", { force: true }, await context(cfg, conf, [], nobody)), /Orchestrator/);
+  // Archived: the orchestrator is gone for good, so the listing and abandon agree it can go.
+  updateState(cfg, (s) => { s.closed = "2026-12-16T00:00:00Z"; });
+  const ctx = await context(cfg, conf, [], nobody);
+  row = ctx.rows.find((r) => r.path === theirs)!;
+  assert.deepEqual([row.own, row.orphan, row.made_by, row.by_effort, row.closed], [undefined, true, "Orchestrator", true, true]);
+  // Only while the worktree is still on its branch: a path used again on another branch is not the orchestrator's.
+  const moved = { ...cfg, own_checkout: { ...cfg.own_checkout, branch: "gone" } };
+  const other = (await context(moved, conf, [], nobody)).rows.find((r) => r.path === theirs)!;
+  assert.deepEqual([other.made_by, other.by_effort, other.closed], [null, false, undefined]);
+  await assert.rejects(abandon(moved, "Orchestrator", {}, await context(moved, conf, [], nobody)), /Orchestrator/);
+  // As history, another effort's live record there still wins, read again at removal.
+  const stale = await context(cfg, conf, [], nobody);
+  stale.elsewhere = { claims: () => [{ path: theirs, effort: "c", what: "its burst x" }], blocks: () => [] };
+  await assert.rejects(abandon(cfg, theirs, {}, stale), /belongs to effort c/);
+  const r = await abandon(cfg, theirs, {}, ctx);
+  assert.equal(r.branch ?? git(repo, "rev-parse", "--abbrev-ref", "b"), "b");
+  assert.ok(!existsSync(theirs));
+  assert.ok(git(repo, "log", "-1", "--format=%s", "b").length > 0, "its branch, with the uncommitted work committed, is kept");
+});

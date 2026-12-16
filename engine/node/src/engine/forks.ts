@@ -13,7 +13,7 @@ import { advancedWorkflowTimeout, forkWorkerTimeout, type CheckoutCaller, type C
 import { checkoutActionRequest } from "../shared/checkoutActions.ts";
 import { burstSlug, type Checkout } from "../shared/effort.ts";
 import { requestLocalOperation } from "./operationClient.ts";
-import { checkoutsOf } from "./checkouts.ts";
+import { checkoutsOf, ownCheckoutRecords } from "./checkouts.ts";
 import { elsewhereReaders, elsewhereText, proofOf, refusalElsewhere, type ElsewhereReaders, type Proof } from "./checkoutClaims.ts";
 import { policyOf } from "./checkoutPolicy.ts";
 import { inArea } from "./ownership.ts";
@@ -202,7 +202,7 @@ export async function context(cfg: Bag, conf?: Bag, blocks?: Bag[], elsewhere = 
       }
   }
   for (const b of blocks) b.spawn ??= st.spawned[b.id] || {};
-  const made = cfg.own_checkout ? [{ ...cfg.own_checkout, name: cfg.orchestrator || "orchestrator" }] : [];
+  const made = ownCheckoutRecords(cfg, st);
   const rows = await checkoutsOf(blocks, [], { forks, policy: st.checkout_policy, spawned: st.spawned, archived: st.archived, made, elsewhere });
   return { st, forks, blocks, rows, conf: conf ?? loadBurst(cfg), elsewhere };
 }
@@ -924,7 +924,8 @@ export async function abandon(cfg: Bag, name: string, o: { force?: boolean; expe
   if (f.abandoned || f.removed || !isDir(f.path)) throw Error(name + "'s worktree is already gone" + (f.branch ? "; its branch is " + f.branch : ""));
   if (resolve(f.path) === resolve(f.main)) throw Error(f.path + " is the repository's main checkout: never abandoned");
   const real = (p: string) => (isDir(p) ? realpathSync(p) : resolve(p));
-  if (cfg.own_checkout?.path && real(cfg.own_checkout.path) === real(f.path))
+  // Once Archive has closed the effort, its own checkout is a worktree it made, like a closed burst's (EFT-335).
+  if (cfg.own_checkout?.path && !ctx.st.closed && real(cfg.own_checkout.path) === real(f.path))
     throw Error(f.path + " is the effort's own checkout: never abandoned");
   // A pinned checkout (Checkout policy) is never removed: sweep frees it for the next burst once its PR merged.
   if (policyOf(ctx.conf).pinned.some((p) => inside(real(f!.path), real(expand(p)))))

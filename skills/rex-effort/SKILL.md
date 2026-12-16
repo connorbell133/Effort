@@ -341,7 +341,8 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
     A worktree with submodules only goes with `abandon NAME --force`: push commits made inside the submodules first.
     A burst that has closed (sweep forgot it, or Archive closed the effort) still made its worktree: `checkouts` names
     it and `abandon BURST` removes it, also with no Rex session after Archive. Once another effort works there, or has
-    made a new worktree at that path, it is that effort's and `abandon` refuses it.
+    made a new worktree at that path, it is that effort's and `abandon` refuses it. After Archive the effort's own
+    worktree is no longer its orchestrator's: `abandon PATH` removes it the same way.
 - In a shared checkout, use supervised Git and leave paths another block is editing alone. The Claude plugin refuses overlapping edits and the orchestrator and both blocks get a notice.
 - Use `changed [BLOCK]` for edit evidence and `checkouts` for writer areas. Claude and Codex use the checkout's installed guard. If an edit is refused because Effort could not confirm the guard, wait for the host to reconnect before retrying.
 - In a non-colocated Jujutsu workspace, use the same checkout commands. A fork starts from a snapshot and runs the project’s checkout bootstrap. A checkpoint saves the caller’s area and lists what it left in place. Catch-up rebases, merge-back squashes, and abandon bookmarks the change before forgetting the workspace. Restoring an abandoned bookmark keeps the original parent and includes the recovered work in merge-back.
