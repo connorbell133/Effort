@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 
+import { HostLink } from "../components/LinkNotFound";
 import ChatView from "../components/ChatView";
 
 /** One block: an agent's chat, or the terminal view of a service, shell or recorder. */
@@ -13,6 +14,10 @@ export const Route = createFileRoute("/_chat/$host/$effort/$block")({
   component: function BlockChatRoute() {
     const { host, effort, block } = Route.useParams();
     const { panel, file } = Route.useSearch();
-    return <ChatView host={host} effort={effort} blockId={block} {...(panel ? { panel } : {})} file={file ?? null} />;
+    return (
+      <HostLink host={host} effort={effort} block={block}>
+        <ChatView host={host} effort={effort} blockId={block} {...(panel ? { panel } : {})} file={file ?? null} />
+      </HostLink>
+    );
   },
 });
