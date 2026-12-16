@@ -205,3 +205,20 @@ test("another effort's checkout is not a lane of this effort's map; its owner's 
   const both = mapLanes([source({ checkouts: [...source().checkouts, theirs] }), beta]).find((l) => l.checkout.path === "/w/two")!;
   assert.deepEqual([both.efforts, both.madeIn], [["beta"], "beta"]);
 });
+
+test("this effort's agents in another effort's checkout stay on its lane, with their asks and writes; the owner made it", () => {
+  // alpha's --dir burst "fix" writes in beta's worktree /w/two while beta's own writer "two" writes there too.
+  const theirs = co("/w/two", { branch: "two", writer: "fix", writers: 1, blocks: ["b:f"], elsewhere: { effort: "beta", what: "its burst two" } });
+  const alpha = source({ checkouts: [...source().checkouts, theirs], blocks: [...source().blocks, { id: "b:f", name: "fix", role: "agent", state: "working" }], asks: ["b:f"] });
+  const alone = mapLanes([alpha]).find((l) => l.checkout.path === "/w/two")!;
+  assert.deepEqual(alone.agents.map((a) => [a.name, a.state, a.role]), [["fix", "needs-you", "writer"]], "alpha still sees its agent waiting there");
+  assert.equal(alone.madeIn, null, "alpha does not claim to have made it");
+  const beta: MapSource = { effort: "beta", checkouts: [co("/w/two", { branch: "two", made_by: "two", writer: "two", writers: 1, blocks: ["b:t"] })],
+    blocks: [{ id: "b:t", name: "two", role: "agent", state: "working" }], prs: [], asks: [] };
+  for (const sources of [[alpha, beta], [beta, alpha]]) {
+    const lane = mapLanes(sources).find((l) => l.checkout.path === "/w/two")!;
+    assert.equal(lane.madeIn, "beta");
+    assert.deepEqual(lane.agents.map((a) => a.name).sort(), ["fix", "two"]);
+    assert.ok(lane.trouble.includes("two-writers"), "two efforts' writers in one checkout");
+  }
+});

@@ -91,8 +91,10 @@ export function mapLanes(sources: MapSource[]): Lane[] {
     const prs = new Map(s.prs.map((p) => [p.url, p]));
     for (const c of s.checkouts) {
       // Another effort's checkout (its records name it, or another Rex session's block works there) is that effort's
-      // lane, from its own source when it is on screen; this effort neither shows nor acts on it (EFT-337).
-      if (c.elsewhere) continue;
+      // lane, from its own source when it is on screen; this effort neither shows nor acts on it (EFT-337). Unless this
+      // effort's own agents work there (a `--dir` burst in it): they, their asks and their writes are on the lane, and
+      // the row still claims no making, so the owner's source names who made it.
+      if (c.elsewhere && !c.blocks.some((id) => blocks.has(id))) continue;
       const key = `${host}:${c.path}`;
       let lane = lanes.get(key);
       if (!lane) {
