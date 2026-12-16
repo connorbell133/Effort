@@ -5,7 +5,7 @@ import { bridgeMethods } from "../shared/bridgeMethods.ts";
 import type { Bridge } from "../shared/effort.ts";
 import { configureBridge, whenKnown } from "./bridge.ts";
 import { httpBridge } from "./httpBridge.ts";
-import { canWriteSetting } from "./settingWrites.ts";
+import { canWriteSetting, settingsWritesFor } from "./settingWrites.ts";
 
 const every = Object.keys(bridgeMethods(async () => undefined));
 
@@ -42,4 +42,32 @@ test("a client without configSet can change nothing", async (t) => {
   configureBridge(httpBridge(), "test");
   await whenKnown();
   assert.equal(canWriteSetting("burst.default", false), false);
+});
+
+test("an effort on another host is editable as that host takes writes, not as this client does (EFT-285)", async () => {
+  // The desktop app writes every key itself, but forwards studio's effort to studio, a `serve --http` host.
+  configureBridge({ ...bridgeMethods(async () => undefined), onChange: () => () => {} } as Bridge, "test");
+  await whenKnown();
+  const hosts = [
+    { name: "studio", url: "http://studio", state: "up", version: "x", error: null, efforts: 1, at: null, settingsWrites: "scoped" },
+    { name: "laptop", url: "http://laptop", state: "up", version: "x", error: null, efforts: 1, at: null },
+  ] as const;
+  const studio = settingsWritesFor("studio", hosts);
+  assert.equal(studio, "scoped");
+  assert.equal(canWriteSetting("burst.agents.claude.cmd", false, studio), false);
+  assert.equal(canWriteSetting("burst.agents.claude.cmd", true, studio), false);
+  assert.equal(canWriteSetting("burst.profiles.writer.model", false, studio), true);
+  // A host that does not scope writes (another desktop app, an older host), and this machine's own effort.
+  assert.equal(canWriteSetting("burst.agents.claude.cmd", false, settingsWritesFor("laptop", hosts)), true);
+  assert.equal(canWriteSetting("burst.agents.claude.cmd", false, settingsWritesFor(undefined, hosts)), true);
+  // Until the connections are known, nothing on another host is offered.
+  assert.equal(canWriteSetting("burst.profiles.writer.model", false, settingsWritesFor("studio", null)), false);
+});
+
+test("a browser on a scoping host still edits a non-scoping host's effort in full (EFT-285)", async (t) => {
+  await browser(t, { version: "x", settingsWrites: "scoped" });
+  assert.equal(canWriteSetting("burst.agents.claude.cmd", false, settingsWritesFor(undefined, [])), false);
+  assert.equal(canWriteSetting("burst.agents.claude.cmd", false, settingsWritesFor("laptop", [
+    { name: "laptop", url: "http://laptop", state: "up", version: "x", error: null, efforts: 1, at: null },
+  ])), true);
 });
