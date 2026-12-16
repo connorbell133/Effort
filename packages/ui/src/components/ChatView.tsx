@@ -8,7 +8,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 
 import { composeMessage } from "../shared/attachments";
 import { openInRex, reopenInRex } from "../lib/openInRex";
-import { useMediaQuery } from "../hooks/useMediaQuery";
+import { useRightPanel } from "../hooks/useRightPanel";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { usePageTitle } from "../hooks/usePageTitle";
 import { useSupports } from "../lib/bridge";
@@ -29,7 +29,6 @@ import { LiveCards } from "./chat/LiveCards";
 import { ModelPicker } from "./chat/ModelPicker";
 import { cn } from "../lib/utils";
 import { isElectron } from "../env";
-import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../rightPanelLayout";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../workspaceTitlebar";
 import { useConversationView } from "./chat/useConversationView";
 import { ChatComposer } from "./chat/ChatComposer";
@@ -156,17 +155,14 @@ export default function ChatView(props: ChatViewProps) {
     ],
   );
   const file = props.file ?? null;
-  // Narrow layouts (phones) get the panel as a sheet, closed until the header toggle opens it.
-  const sheet = useMediaQuery(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY);
-  const [rightPanelOpen, setRightPanelOpen] = useState(
-    () => !window.matchMedia(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY).matches || props.file != null,
+  // Docked beside the chat when both fit in the row (sidebar or not), else a sheet, closed until something opens it.
+  // A Changes action opens it once per block it opens; a linked file opens it once per file.
+  const rightPanel = useRightPanel(
+    props.panel && blockId ? `panel\n${blockId}` : props.file != null ? `file\n${blockId}\n${props.file}` : null,
   );
-  // A Changes action asks for the panel: open it (the sheet too), once per block it opens.
-  const [panelFor, setPanelFor] = useState<string | null>(null);
-  if (props.panel && blockId && panelFor !== blockId) {
-    setPanelFor(blockId);
-    setRightPanelOpen(true);
-  }
+  const sheet = rightPanel.mode === "sheet";
+  const rightPanelOpen = rightPanel.open;
+  const setRightPanelOpen = rightPanel.setOpen;
   // One sheet at a time: the sidebar trigger stays above the panel sheet's backdrop, as in t3code.
   const { openMobile: sidebarSheetOpen } = useSidebar();
   if (sheet && sidebarSheetOpen && rightPanelOpen) setRightPanelOpen(false);
@@ -292,7 +288,7 @@ export default function ChatView(props: ChatViewProps) {
   const attachComposerOverlay = (overlay: HTMLDivElement | null) =>
     overlay ? observeResize(overlay, () => setComposerHeight(overlay.offsetHeight)) : undefined;
   const panelLayoutControls = (
-    <PanelLayoutControls rightPanelOpen={rightPanelOpen} onToggleRightPanel={() => setRightPanelOpen((open) => !open)} />
+    <PanelLayoutControls rightPanelOpen={rightPanelOpen} onToggleRightPanel={() => setRightPanelOpen(!rightPanelOpen)} />
   );
 
   const runCommand = api.run
@@ -313,7 +309,7 @@ export default function ChatView(props: ChatViewProps) {
     <RunCommandContext.Provider value={runCommand}>
     <FileLinksContext.Provider value={fileLinks}>
     <SidebarInset className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh">
-      <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background">
+      <div ref={rightPanel.attachRow} className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background" data-chat-row>
         <div
           className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
           data-chat-column
