@@ -15,7 +15,7 @@ Every config key, project settings and dedicated leads, remote hosts, and where 
 | --- | --- |
 | `session` | Rex session label. Effort keeps it in step when the session is renamed in Rex |
 | `session_id` | the Rex session's id, written when the effort creates or first finds its session. The effort follows this id, not the label: a renamed session stays the effort's, and another session given the old label does not become it. A config without it is matched by label once and then gets it |
-| `orchestrator` | label of the effort's one orchestrator block: it stays placed and receives kickoffs and DONE / NEEDS YOU notices. An old `orchestrators` list still loads (its first entry) |
+| `orchestrator` | label of the effort's one orchestrator block, its orchestrator from the moment Effort starts it, whether or not its harness is up yet: it stays placed and receives kickoffs and DONE / NEEDS YOU notices. An old `orchestrators` list still loads (its first entry) |
 | `kickoff` | message for `k`, default `Work through {ticket} and all its subtickets.` |
 | `ask_marker` | the printed line read off a screen as the fallback for `rex-effort ask` (Signals), default `NEEDS YOU:` |
 | `ticket` | ticket id regex, default `[A-Z][A-Z0-9]+-\d+` |
@@ -26,7 +26,7 @@ Every config key, project settings and dedicated leads, remote hosts, and where 
 | `recorder` | proof-recording plugin, see `engine/node/src/engine/recorder.ts` |
 | `theme` | terminal Board theme |
 | `proof_marker` | a PR comment is proof when it contains this and its first line names a commit; default `user-attachments/assets` (a GitHub upload) |
-| `roles` | optional `[{"match", "role"}]` by block name (`agent`, `service`, `recorder`, `shell`, `orchestrator`), before the role is guessed from the block's process |
+| `roles` | optional `[{"match", "role"}]` by block name (`agent`, `service`, `recorder`, `shell`, `orchestrator`), before the role is guessed. A burst Effort started with a harness is an `agent` from its start; any other block is an agent once its harness reports to Rex, else a `service` or `shell` by its process |
 | `role_folders` | the folder for blocks that are not agents, default `{"recorder": "Recorders", "service": "Services", "shell": "Shells"}` |
 | `merge_ready` | what makes an open PR merge-ready, default `["ready", "green", "approved", "proof"]` (not a draft, checks pass, review approved, proof current). Drop one, or add a `check_commands` name: it runs in the PR's worktree and is unmet without one |
 | `nudge_max`, `nudge_after` | how often and after how long the engine (serve, or a Board) tells an idle, unfinished burst what is left, see Finishing |

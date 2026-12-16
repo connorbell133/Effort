@@ -697,6 +697,20 @@ test("mapSource and the board's CHECKOUTS section: the checkout map from one col
   assert.doesNotMatch(boardText({ ...d, checkouts: [] }), /CHECKOUTS/);
 });
 
+test("an orchestrator whose harness exited is still the orchestrator; Doctor names the harness, not a missing block (EFT-300)", () => {
+  const fixture: Bag = { ...cfg, orchestrator: "Orchestrator", state: join(scratch, "exited-harness/state.json"), _path: undefined };
+  const block = (screen: string, app = "") =>
+    roles(fixture, [{ id: "block:o", label: "Orchestrator", name: "Orchestrator", wlabel: "Orchestrator", app, proc: "node", cwd: "", screen }])[0]!;
+  const lines = (b: Bag) => doctor(fixture, new Set([fixture.session]), [b], false).filter((l) => /orchestrator/i.test(l));
+  const exited = block("You work in /r.\nHarness exited. Press Enter to restart it, or use\nrex-effort switch.\n");
+  assert.equal(exited.role, "orchestrator");
+  assert.deepEqual(lines(exited), ["the orchestrator's harness exited: press Enter in its block (Orchestrator) to restart it, or rex-effort switch"]);
+  // Starting (no status yet) or running: no problem at all. No block with its label: the block is missing.
+  assert.deepEqual(lines(block("Starting…")), []);
+  assert.deepEqual(lines(block("", "claude-code")), []);
+  assert.deepEqual(doctor(fixture, new Set([fixture.session]), [], false).filter((l) => /orchestrator/i.test(l)), ["no orchestrator block labeled Orchestrator"]);
+});
+
 test("a service still starting is no lost hold, and sweep frees the holds of blocks that are gone", async () => {
   const fixture: Bag = { ...cfg, state: join(scratch, "holds/state.json"), _path: undefined };
   const live = { id: "block:live", name: "live", role: "agent", cwd: "" };

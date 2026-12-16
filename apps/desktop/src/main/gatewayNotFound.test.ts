@@ -39,6 +39,7 @@ test("the gateway answers a missing session 404 on board, inspectProject and tra
       if (operation === "terminal.history") throw new EngineError("operation_failed", "Could not read this effort's terminal history.");
       if (operation === "caller.resolve") throw new EngineError("operation_failed", "no Rex session named " + params.block);
       if (operation === "archived") return [];
+      if (operation === "transcript.resolve") return null; // no effort recorded a transcript for it (EFT-286)
       throw Error("unexpected " + operation);
     },
   } as unknown as Client;

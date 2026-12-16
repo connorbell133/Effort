@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Block, EffortHome, EffortSummary } from "../../shared/effort.ts";
-import { dirFailure, newEffortProblem, recentCheckouts, startBlocker } from "./newEffort.logic.ts";
+import { dirFailure, folderOptions, newEffortDir, newEffortProblem, newEffortProject, recentCheckouts, startBlocker } from "./newEffort.logic.ts";
 
 const block = (id: string, role: Block["role"], cwd: string, since: string | null = null) => ({ id, role, cwd, since }) as Block;
-const home = (orchestrator: string | null, blocks: Block[]) => ({ orchestrator, blocks }) as EffortHome;
+const home = (orchestrator: string | null, blocks: Block[], name = "") => ({ name, orchestrator, blocks }) as EffortHome;
 
 test("recent checkouts: orchestrators first, newest first, no burst worktrees, no repeats", () => {
   const homes = [
@@ -14,6 +14,36 @@ test("recent checkouts: orchestrators first, newest first, no burst worktrees, n
   ];
   assert.deepEqual(recentCheckouts(homes), ["/r/b", "/r/a", "/r/c"]);
   assert.deepEqual(recentCheckouts(homes, 1), ["/r/b"]);
+});
+
+test("New effort opened for a project starts in its root, never another project's checkout (EFT-64)", () => {
+  // The sidebar's project key: [bridge host, projectKey], a projectKey being [project host, root].
+  const alpha = JSON.stringify(["local", JSON.stringify(["local", "/Users/c/alpha"])]);
+  const project = newEffortProject(alpha)!;
+  assert.deepEqual(project, { key: alpha, host: "local", projectKey: JSON.stringify(["local", "/Users/c/alpha"]), root: "/Users/c/alpha" });
+  assert.equal(newEffortDir(project), "/Users/c/alpha");
+  // Older summaries carry the root itself as the projectKey.
+  assert.equal(newEffortProject(JSON.stringify(["local", "/Users/c/legacy/"]))!.root, "/Users/c/legacy");
+  // New effort starts locally: a project on another host is not pre-filled. No project, or an unreadable key, neither.
+  assert.equal(newEffortDir(newEffortProject(JSON.stringify(["studio", JSON.stringify(["studio", "/srv/alpha"])]))), "");
+  for (const key of [undefined, "", "*sessions", "not json", JSON.stringify(["local", "relative/path"])]) assert.equal(newEffortDir(newEffortProject(key)), "");
+  // Beta's worktree was used most recently, yet alpha's root and alpha's own folders come first.
+  const homes = [
+    home("b", [block("b", "orchestrator", "/Users/c/worktrees/beta-todo-cli", "2026-12-12T12:00")], "beta-todo"),
+    home("a", [block("a", "orchestrator", "/Users/c/worktrees/alpha-x", "2026-12-12T09:00"), block("s", "shell", "/Users/c/alpha", "2026-12-12T10:00")], "alpha-x"),
+  ];
+  assert.deepEqual(recentCheckouts(homes, 8, { root: project.root, mine: new Set(["alpha-x"]) }),
+    ["/Users/c/alpha", "/Users/c/worktrees/alpha-x", "/Users/c/worktrees/beta-todo-cli"]);
+  assert.deepEqual(recentCheckouts(homes), ["/Users/c/worktrees/beta-todo-cli", "/Users/c/worktrees/alpha-x", "/Users/c/alpha"]);
+});
+
+test("the folder list stays whole for a pre-filled or picked folder and narrows to what is typed", () => {
+  const folders = ["/Users/c/alpha", "/Users/c/worktrees/alpha-x", "/Users/c/worktrees/beta-todo-cli"];
+  assert.deepEqual(folderOptions(folders, ""), folders);
+  assert.deepEqual(folderOptions(folders, "/Users/c/alpha"), folders);
+  assert.deepEqual(folderOptions(folders, "/Users/c/alpha/"), folders);
+  assert.deepEqual(folderOptions(folders, "Beta"), ["/Users/c/worktrees/beta-todo-cli"]);
+  assert.deepEqual(folderOptions(folders, "/Users/c/al"), ["/Users/c/alpha"]);
 });
 
 test("a new effort's name: plain, and not an effort or session already", () => {
