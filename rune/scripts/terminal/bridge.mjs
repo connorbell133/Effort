@@ -13,9 +13,36 @@ const packageUrl = pathToFileURL(dependency.resolve("@gespenst/core/package.json
 const core = await import(new URL("dist/core.js", packageUrl));
 const wasm = name => readFile(dependency.resolve(`@gespenst/core/${name}.wasm`));
 
-export function frame(terminal) {
+function composite(color, background) {
+  const alpha = color.a ?? 1;
+  if (alpha === 1) return color;
+  return {
+    r: Math.round(color.r * alpha + background.r * (1 - alpha)),
+    g: Math.round(color.g * alpha + background.g * (1 - alpha)),
+    b: Math.round(color.b * alpha + background.b * (1 - alpha)),
+  };
+}
+
+function luminance({ r, g, b }) {
+  const linear = value => {
+    const channel = value / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+}
+
+export function frame(terminal, focused = false) {
   const { cols, rows, viewportRows, colors, cursor } = terminal.viewport();
   const rgb = color => (color.r << 16) | (color.g << 8) | color.b;
+  // Gespenst's background layer draws the selection over the terminal background.
+  // Rune receives opaque RGB runs, so resolve the overlay before serializing it.
+  const themeHighlight = focused ? colors.selectionBackground : colors.selectionInactiveBackground;
+  const highlight = themeHighlight ?? colors.selectionBackground ?? colors.foreground;
+  const selectedBackground = composite(highlight, colors.background);
+  const selectedBg = rgb(selectedBackground);
+  const selectedLuminance = luminance(selectedBackground) + 0.05;
+  // Keep the theme's text color when legible, using Gespenst's black/white contrast targets as a fallback.
+  const contrastFallback = selectedLuminance / 0.05 >= 1.05 / selectedLuminance ? 0x000000 : 0xffffff;
   return {
     kind: "frame", cols, rows,
     background: rgb(colors.background),
@@ -27,12 +54,17 @@ export function frame(terminal) {
       for (const cell of line.cells) {
         if (cell.width === "spacer-tail" || cell.width === "spacer-head") continue;
         const width = cell.width === "wide" ? 2 : 1;
-        let fg = rgb(cell.foreground ?? colors.foreground);
-        let bg = rgb(cell.background ?? colors.background);
-        if (cell.style.inverse) [fg, bg] = [bg, fg];
+        let foreground = cell.foreground ?? colors.foreground;
+        let background = cell.background ?? colors.background;
+        if (cell.style.inverse) [foreground, background] = [background, foreground];
+        let fg = rgb(foreground);
+        let bg = rgb(background);
         if (line.selection && line.selection.start <= cell.x && cell.x < line.selection.end) {
-          bg = rgb(colors.selectionBackground ?? { r: 61, g: 83, b: 111 });
-          if (colors.selectionForeground) fg = rgb(colors.selectionForeground);
+          const selectedForeground = composite(colors.selectionForeground ?? foreground, selectedBackground);
+          const textLuminance = luminance(selectedForeground) + 0.05;
+          const contrast = Math.max(textLuminance, selectedLuminance) / Math.min(textLuminance, selectedLuminance);
+          fg = contrast >= 4.5 ? rgb(selectedForeground) : contrastFallback;
+          bg = selectedBg;
         }
         const text = cell.style.invisible ? " " : cell.text || " ";
         const run = runs.at(-1);
@@ -98,7 +130,7 @@ async function bridge() {
       if (closed || !dirty) return;
       if (process.stdout.writableNeedDrain) { process.stdout.once("drain", repaint); return; }
       dirty = false;
-      emit(frame(terminal));
+      emit(frame(terminal, focused));
     }, 24);
   };
   const fail = error => {
@@ -185,7 +217,13 @@ async function bridge() {
       try {
         const command = JSON.parse(line);
         switch (command.type) {
-          case "focus": focused = command.focused; if (!focused) { desiredGrid = undefined; inputs.length = 0; } break;
+          case "focus": {
+            const changed = focused !== command.focused;
+            focused = command.focused;
+            if (!focused) { desiredGrid = undefined; inputs.length = 0; }
+            if (changed) repaint();
+            break;
+          }
           case "resize": desiredGrid = command; fit(); break;
           case "key": case "text": case "paste":
             if (!focused || receivedPackets < expectedPackets) return;
