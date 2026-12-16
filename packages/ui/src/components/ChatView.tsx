@@ -10,7 +10,7 @@ import { composeMessage } from "../shared/attachments";
 import { openInRex, reopenInRex } from "../lib/openInRex";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useStableCallback } from "../hooks/useStableCallback";
-import { usePageTitle } from "../hooks/usePageTitle";
+import { usePageTitleUnless } from "../hooks/usePageTitle";
 import { useSupports } from "../lib/bridge";
 import { api, refreshEffortHome, useLiveState, useArchived, useEffortsState, useEffortHomeState, useModels } from "../lib/api";
 import { inspectsOwner } from "./ChatView.logic";
@@ -193,7 +193,8 @@ export default function ChatView(props: ChatViewProps) {
   });
   // Stable, so the memoized messages re-render only when the links change.
   const fileLinks = useMemo(() => ({ known: knownFiles, open: openFile }), [knownFiles, openFile]);
-  usePageTitle(block?.name, home?.session);
+  // A missing session's page names the tab itself (SessionNotFound).
+  usePageTitleUnless(!home && effortMissing(host, effort, homeError, portfolio), block?.name, home?.session);
   const report = home && block ? doneReport(home.inbox, block.id) : undefined;
   const generation = report?.generation;
   // Looking at it reads it: its Done (unread) clears, now and whenever it finishes again while open.

@@ -65,6 +65,10 @@ export const effortSettingCopy: Readonly<Record<string, EffortSettingCopy>> = {
     label: "Prompt pattern",
     description: "How an agent's prompt line starts. Text typed after it is never overwritten by a nudge or send.",
   },
+  screen_chrome: {
+    label: "Terminal overlay text",
+    description: "Text a terminal draws over its own screen, such as its hint while scrolled up. A block's status line skips screen lines that contain it.",
+  },
   notify_orchestrator: {
     label: "Tell the orchestrator about signals",
     description: "Types each new DONE or NEEDS YOU from an agent into the orchestrator once.",
@@ -119,7 +123,12 @@ export const effortSettingCopy: Readonly<Record<string, EffortSettingCopy>> = {
   },
 };
 
-/** A row's label and description: the plain copy when there is one, else the key's last part and no description. */
+/**
+ * A row's label and description: the plain copy when there is one. Every key this engine has carries copy (a test reads
+ * core.ts `defaults`); a newer host's key this build does not know yet reads as words, never as a raw key.
+ */
 export function effortSettingText(key: string): EffortSettingCopy {
-  return effortSettingCopy[key] ?? { label: key.split(".").at(-1) ?? key, description: "" };
+  const last = key.split(".").at(-1) || key;
+  const words = last.replace(/[_-]+/g, " ").trim();
+  return effortSettingCopy[key] ?? { label: words ? words[0]!.toUpperCase() + words.slice(1) : key, description: "" };
 }

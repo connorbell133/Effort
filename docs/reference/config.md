@@ -88,9 +88,13 @@ with no recorded conversation gets a replacement, as below. If its block disappe
 session, its harness exited, it was archived, or the effort was closed, Effort creates a replacement with its own
 config and state. The old block keeps its original route. **Settings → Archived** lists closed blocks with recorded history.
 
-A first lead uses the default burst profile’s harness. An explicit effort’s configured `agent_cmd` takes precedence.
-Either command accepts `--agent codex` or `--agent claude` when creating a replacement or a first lead. A running
-lead keeps its harness. A verified Codex lead uses its own persistent daemon thread and rollout for structured chat.
+A project's lead harness belongs to the project. A first lead uses the default burst profile’s harness (global
+`burst.json` under the project's own settings), else claude. A replacement keeps the harness its previous lead started
+with. The effort that asks never decides it: opening a project from an effort, or with `-e NAME`, ignores that
+effort’s `agent_cmd`. Either command accepts `--agent codex` or `--agent claude` when creating a replacement or a
+first lead. A running lead keeps its harness. A lead whose harness exited while starting stays failed while the
+project would start the same harness again (restart it in Rex, or choose another). When the project's harness has
+changed since, the next open, **Retry** included, starts a replacement with it. A verified Codex lead uses its own persistent daemon thread and rollout for structured chat.
 Claude’s built-in harness loads the bundled transcript hook for a new team lead. When a provider requires sign-in,
 use **Sign in to Codex** or **Sign in to Claude**, finish in Terminal, then choose **Retry**. Known launch failures with `--json` return a nonzero
 exit status and write a JSON object on stderr with `code`, `message` and, when known, `agent` or `session`. A missing built-in executable also identifies its installer in `installAgent`. Project lead creation supports local hosts.

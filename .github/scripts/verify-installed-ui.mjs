@@ -60,7 +60,8 @@ try {
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
-  const response = await page.goto(origin);
+  // Sample data only on purpose (?sample): a renderer with no bridge does not fall back to it (EFT-287).
+  const response = await page.goto(origin + "/?sample");
   assert.equal(response.status(), 200);
   const heading = page.getByRole("heading", { name: "Projects", exact: true });
   await heading.waitFor({ timeout: 10_000 });

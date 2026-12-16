@@ -21,6 +21,7 @@ import { defaults, effortHome, engineExecutable, engineResources, root, type Bag
 import { selectSkills, type Skill } from "./skills.ts";
 import { nodePath } from "./ownership.ts";
 import type { Profile, SettingRow } from "../shared/effort.ts";
+import { checkoutPolicyFieldProblem, profileFieldProblem } from "../shared/configRules.ts";
 
 const starterDir = join(engineResources, "starter");
 export const starter: Bag = JSON.parse(readFileSync(join(starterDir, "burst.json"), "utf8"));
@@ -379,9 +380,17 @@ export function problems(c: Bag): Bag {
       continue;
     }
     for (const [k, fn] of Object.entries({
-      prompt: () => p.prompt && promptFile(c, p.prompt),
+      // A value saved before the content rules (shared/configRules.ts) still loads; its row says what to change.
+      dir: () => { const problem = profileFieldProblem("dir", p.dir); if (problem) throw Error(problem); },
+      prompt: () => {
+        const problem = profileFieldProblem("prompt", p.prompt);
+        if (problem) throw Error(problem);
+        return p.prompt && promptFile(c, p.prompt);
+      },
       plugin: () => pluginDir(c, p),
       skills: () => {
+        const repeated = profileFieldProblem("skills", c.profiles[n]?.skills);
+        if (repeated) throw Error(repeated);
         // Profiles are app-wide: judged with no checkout, so only user and global folders count here; a checkout's
         // own .agents/skills is looked at when a burst starts in it.
         const bad = selectSkills(c, { ...p, skills: p.skills.filter((s: string) => !s.startsWith(".")) }, null)
@@ -406,6 +415,11 @@ export function problems(c: Bag): Bag {
     if (!Array.isArray(list)) continue;
     const bad = list.filter((s) => !["pr", "proof", "green", "report"].includes(s) && !own(c.check_commands || {}, s));
     if (bad.length) out["checks." + n] = "no check named " + bad.join(", ") + ": it never passes";
+  }
+  // Content the types allow but that can't work (an empty or repeated checkout), from shared/configRules.ts.
+  for (const k of ["protected", "pinned"]) {
+    const v = c.checkout_policy?.[k], problem = Array.isArray(v) ? checkoutPolicyFieldProblem(k, v) : null;
+    if (problem) out["checkout_policy." + k] ??= problem;
   }
   try {
     promptFile(c, c.conventions);

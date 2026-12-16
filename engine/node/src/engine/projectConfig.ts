@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import {
   configFiles,
   effortHome,
+  engineResources,
   loadConfig,
   rawBlocks,
   readJson,
@@ -17,12 +18,13 @@ import { topLevel } from "./gitinfo.ts";
 import { projectOf, projectPath } from "./project.ts";
 import type { ProjectConfig } from "../shared/effort.ts";
 import { PROFILE_FIELDS, settingProblem } from "../shared/settingsSchema.ts";
+import { burstValueProblem, configNameProblem, UNSAFE_CONFIG_KEYS } from "../shared/configRules.ts";
 import { safePattern, type Bootstrap } from "./checkoutRuntime.ts";
 
 const object = (v: unknown): v is Bag => !!v && typeof v === "object" && !Array.isArray(v);
 const directory = join(effortHome, "projects");
 const pathOf = (key: string) => join(directory, createHash("sha256").update(key).digest("hex") + ".json");
-const unsafeKeys = ["__proto__", "constructor", "prototype"];
+const unsafeKeys = UNSAFE_CONFIG_KEYS;
 // A project profile takes the typed fields only: a harness flag of your own stays in global or effort settings.
 const profileFields = new Set(Object.keys(PROFILE_FIELDS));
 type Resolution = {
@@ -278,6 +280,17 @@ function validate(data: Bag) {
   }
 }
 
+/**
+ * Whether a profile of this name already exists at a layer a project profile overrides: the project itself, the member
+ * effort, burst.json or the built-in starter. A name saved before the name rule is not a new name (PR 280 review).
+ */
+function knownProfile(name: string, data: Bag, cfg: Bag): boolean {
+  const has = (layer: unknown) => object(layer) && object(layer.profiles) && Object.hasOwn(layer.profiles, name);
+  const file = (path: string) => { try { return existsSync(path) ? readJson(path) : null; } catch { return null; } };
+  return has(data.burst) || has(cfg.burst) || has(file(join(effortHome, "burst.json")))
+    || has(file(join(engineResources, "starter", "burst.json")));
+}
+
 export function projectConfigUpdate(cfg: Bag, changes: Record<string, string | null>): ProjectConfig {
   if (!object(changes) || !Object.keys(changes).length) throw Error("expected project changes");
   return withLock(join(effortHome, "projects.lock"), () => {
@@ -291,6 +304,12 @@ export function projectConfigUpdate(cfg: Bag, changes: Record<string, string | n
       if (!["name", "folders", "linear_projects", "jj_enabled", "bootstrap", "bootstrap.copy", "bootstrap.setup"].includes(key) && !projectOwnedKey(key) && !projectPolicyKey(key)) {
         throw Error("unsupported project key: " + key);
       }
+      // A new profile's name is checked by the profile rule first, so its refusal names the rule, not the key. A profile
+      // saved before the rule keeps working: only a name this change brings is judged.
+      const profile = /^burst\.profiles\.([^.]*)/.exec(key)?.[1];
+      const added = profile !== undefined && raw !== null && !knownProfile(profile, data, cfg);
+      const problem = added ? configNameProblem(profile, { project: true }) : null;
+      if (problem) throw Error(`Profile name ${JSON.stringify(profile)}: ${problem}`);
       if (key.split(".").some(part => !part || unsafeKeys.includes(part))) throw Error("invalid project key");
       if (raw !== null && typeof raw !== "string") throw Error("expected config string or null");
       let value: unknown = raw;
@@ -298,6 +317,9 @@ export function projectConfigUpdate(cfg: Bag, changes: Record<string, string | n
       else {
         try { value = JSON.parse(raw); } catch { /* plain config string */ }
       }
+      // The content rules judge only what this change brings; a value saved before them is reported in settings.
+      const contentProblem = key.startsWith("burst.") ? burstValueProblem(key.split(".").slice(1), value) : null;
+      if (contentProblem) throw Error(contentProblem);
       put(data, key, value);
       if (projectOwnedKey(key)) data.legacy_resolved = [...new Set([...(data.legacy_resolved ?? []), key])];
     }
