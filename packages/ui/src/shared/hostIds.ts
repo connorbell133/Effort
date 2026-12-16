@@ -16,6 +16,11 @@ export interface HostStatus {
   error: string | null;
   efforts: number; // rows of its portfolio, live or last known
   at: string | null; // ISO time its portfolio was last read
+  /**
+   * How the host takes config writes, from its /bridge/info: "scoped" (`rex-effort serve --http`) accepts only the
+   * scoped settings policy's keys, whoever forwards them; absent, every key (a desktop app, or a host from before it said).
+   */
+  settingsWrites?: "scoped";
 }
 
 /** A connection's name: what follows "@". "local" is this machine and never a connection. */

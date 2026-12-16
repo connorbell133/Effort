@@ -148,9 +148,9 @@ for (const mode of ["engine", "engine without Rex events"]) {
         break;
       } catch (error) {
         if (ownerReady.aborted) throw Error("The gateway did not connect to the upkeep fixture engine", { cause: error });
-        // Until the greeting the bridge answers that the engine is starting (503 engine_starting, EFT-277); older
-        // gateways answered "Engine unavailable". Anything else is a real failure.
-        const starting = error instanceof Error && ((error as Error & { code?: string }).code === "engine_starting" || error.message === "Engine unavailable");
+        // Until the engine greets the gateway, the bridge answers 503 engine_starting (engineAvailability.ts). An older
+        // gateway said "Engine unavailable".
+        const starting = error instanceof Error && ((error as { code?: unknown }).code === "engine_starting" || error.message === "Engine unavailable");
         if (!starting) throw error;
         await delay(25);
       }
