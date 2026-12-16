@@ -20,8 +20,8 @@ function browser(t: TestContext) {
   type Tab = { name: string; feed: ReturnType<typeof eventFeed>; got: unknown[]; readonly resyncs: number; show: () => void };
   const tabs: Tab[] = [];
   /** A tab; `deaf` drops what other tabs post to it, as a suspended background tab answers nothing. */
-  const tab = (name: string, options: { shared?: boolean; deaf?: () => boolean } = {}): Tab => {
-    const document = Object.assign(new EventTarget(), { visibilityState: "hidden" as DocumentVisibilityState });
+  const tab = (name: string, options: { shared?: boolean; deaf?: () => boolean; visible?: boolean } = {}): Tab => {
+    const document = Object.assign(new EventTarget(), { visibilityState: (options.visible ? "visible" : "hidden") as DocumentVisibilityState });
     class Channel extends BroadcastChannel {
       set onmessage(cb: ((event: MessageEvent) => void) | null) {
         super.onmessage = cb && ((event: MessageEvent) => { if (!options.deaf?.()) cb(event); });
@@ -124,4 +124,27 @@ test("without Web Locks (an insecure origin) each tab keeps a stream of its own,
   assert.equal(b.open().length, 2);
   a.feed.leave();
   assert.equal(b.open().length, 1);
+});
+
+test("a tab that opens in view takes the stream from a suspended leader without a visibility change", async (t) => {
+  const b = browser(t);
+  const a = b.tab("a", { deaf: () => true });
+  a.feed.join();
+  await until(() => b.open().length === 1, "a's stream");
+  const c = b.tab("c", { visible: true });
+  c.feed.join();
+  await until(() => c.feed.leading, "c's stream");
+  await until(() => b.open().length === 1, "a's stream closed");
+  assert.deepEqual(b.open().map(s => s.tab), ["c"]);
+});
+
+test("a tab that opens in view leaves an answering leader alone", async (t) => {
+  const b = browser(t);
+  const a = b.tab("a");
+  a.feed.join();
+  await until(() => b.open().length === 1, "a's stream");
+  const c = b.tab("c", { visible: true });
+  c.feed.join();
+  await delay(LEADER_REPLY_MS + 200);
+  assert.deepEqual(b.open().map(s => s.tab), ["a"]);
 });

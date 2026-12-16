@@ -111,10 +111,17 @@ export function eventFeed(url: string, deliver: (data: string) => void, resync: 
     if (release) release();
     if (!signal.aborted) follow(signal, true);
   };
+  /** This tab's place in line, so a takeover can leave the line instead of waiting there a second time. */
+  let waiting: AbortController | null = null;
   const follow = (signal: AbortSignal, missed: boolean) => {
-    env.locks!.request(FEED_NAME, { signal }, lead(signal, missed)).then(undefined, lost(signal));
+    const place = new AbortController();
+    waiting = place;
+    env.locks!.request(FEED_NAME, { signal: AbortSignal.any([signal, place.signal]) }, lead(signal, missed))
+      .then(undefined, () => { if (!place.signal.aborted) lost(signal)(); });
   };
   const takeOver = (signal: AbortSignal) => {
+    waiting?.abort();
+    waiting = null;
     env.locks!.request(FEED_NAME, { steal: true }, lead(signal, true)).then(undefined, lost(signal));
   };
 
@@ -144,8 +151,11 @@ export function eventFeed(url: string, deliver: (data: string) => void, resync: 
       if (!stream || stream.readyState === CLOSED) open(true);
       return;
     }
-    // A follower: ask the leader. No answer means it is suspended, so this tab, which can run, takes the stream.
-    if (pendingCheck || !session) return;
+    checkLeader();
+  };
+  /** A visible follower asks the leader. No answer means it is suspended, so this tab, which can run, takes the stream. */
+  const checkLeader = () => {
+    if (pendingCheck || !session || release) return;
     const signal = session.signal;
     const id = Math.random().toString(36).slice(2);
     pendingCheck = {
@@ -175,7 +185,12 @@ export function eventFeed(url: string, deliver: (data: string) => void, resync: 
         if (lock) return lead(signal, false)(lock);
         queued = true;
         return undefined;
-      }).then(() => { if (queued && !signal.aborted) follow(signal, true); }, lost(signal));
+      }).then(() => {
+        if (!queued || signal.aborted) return;
+        follow(signal, true);
+        // A tab opened in view gets no visibilitychange: check now that the tab in front of it can still relay.
+        if (env.document.visibilityState === "visible") checkLeader();
+      }, lost(signal));
     },
     leave() {
       if (!session) return;
