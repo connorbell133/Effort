@@ -39,7 +39,8 @@ the setup since, the engine refuses it, and the form keeps the edits and offers 
 Save replaces the newer setup knowingly). After every settings or project setup save the owner pushes an
 `effort.config_changed` event; desktop and the gateway pass it to every window as a `{config: true}` change, so a Project
 setup or Settings page with no edits shows the new values, and a Settings field being edited says the saved value
-changed (Enter saves the edit over it, Escape takes the saved value). `apps/desktop/scripts/config-sync.test.mjs` drives
+changed. While it says so, leaving the field writes nothing and keeps the edit: only Enter saves the edit over the
+newer value, and Escape takes the saved value. `apps/desktop/scripts/config-sync.test.mjs` drives
 two windows against the engine code. Leaving the
 page with unsaved setup edits asks first (Keep editing / Discard edits). In the browser client, closing or reloading the
 tab gets the browser's own prompt; the desktop app doesn't hold its window open, because Electron shows no prompt for a
