@@ -2,7 +2,7 @@ import { parse, splitLocalScope } from "./args.ts";
 
 const help = "Usage: rex-effort-engine serve [--daemon|--connect|--connect-only|--install|--uninstall]\n"
   + "       rex-effort-engine {supervise|transcript|touched|guard} [helper arguments]\n"
-  + "       rex-effort-engine doctor EFFORT\n"
+  + "       rex-effort-engine doctor EFFORT [--repair]\n"
   + "       rex-effort-engine read-serve\n"
   + "       rex-effort-engine {config|init|new|note|open|profiles|project-config|project-lead|prompt|recorder-add|scorecard|settings|tui} [--effort EFFORT] [options]";
 
@@ -45,9 +45,10 @@ export async function engineMain([command, ...args]: string[]) {
       return (await import("./readObserver.ts")).serveReadObserver();
     case "caller-delivery": return (await import("./callerDelivery.ts")).callerDeliveryMain(args);
     case "doctor": {
-      if (args.length !== 1) throw Error("Usage: rex-effort-engine doctor EFFORT");
+      const repair = args[1] === "--repair";
+      if (args.length !== (repair ? 2 : 1)) throw Error("Usage: rex-effort-engine doctor EFFORT [--repair]");
       const { installedDiagnosis } = await import("./repairCommands.ts");
-      console.log(JSON.stringify(await installedDiagnosis(args[0]!)));
+      console.log(JSON.stringify(await installedDiagnosis(args[0]!, repair)));
       return;
     }
     case "desktop-workflow": {

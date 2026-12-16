@@ -215,9 +215,16 @@
     },
     "checkout_reasons": {
       "protected": "{checkout} is protected: no burst may write there. Give it a worktree of its own (--repo {checkout}), or join as a helper with --shared.",
+      "writer": "{checkout} is already the checkout of {others}, and {writers}{overlap}. Join it with --as helper (edits, no commits), give --owns an area no writer has, {own}, or hand the writer role over with rex-effort writer.",
       "manual": "it names no checkout. Name one: --repo REPO for a new worktree of its own, or --dir CHECKOUT --shared to join one as a helper.",
       "ask": "it needs the human's approval. Proposed layout: {layout}. Show this to the human in plain words; once they approve, run the same burst again with --approved.",
       "cap": "{n} checkouts made by bursts are in use, the most this policy allows ({max}). Wait for one to finish, join an existing checkout as a helper (--dir CHECKOUT --shared), or ask the human to raise checkout_policy.max_checkouts."
+    },
+    "checkout_writer": "{name} writes {area}",
+    "checkout_overlap": ", which overlaps {area}",
+    "checkout_own": {
+      "git": "use --repo {checkout} for a worktree of its own",
+      "jj": "use --dir with another jj workspace"
     },
     "checkout_layout": {
       "new": "{name} writes in a new worktree {checkout} on a new branch {branch}, from {base} ({commit})",

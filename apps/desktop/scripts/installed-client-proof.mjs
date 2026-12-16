@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -344,12 +344,15 @@ async function runCycle(layout, fixture, kit, options) {
       writeFileSync(config + ".next", JSON.stringify(allowed));
       renameSync(config + ".next", config);
     };
+    // A checkout no block writes in, so only the policy decides (the orchestrator writes the main checkout: EFT-288).
+    const approval = join(fixture.trees, "approval");
+    execFileSync("git", ["-C", fixture.repo, "worktree", "add", "-q", "-b", "approval", approval], { env: fixture.env });
     setProtected([]);
-    const denied = request("Denied", { dir: fixture.repo, requestId: "installed-approval-changed" });
+    const denied = request("Denied", { dir: approval, requestId: "installed-approval-changed" });
     const preflight = await post(url, "burstCheck", effort, { profile: denied.profile, dir: denied.dir });
     assert.equal(preflight.status, 200);
     assert.ok(preflight.body.layout && preflight.body.layout.refused === null);
-    setProtected(["main"]);
+    setProtected([approval]);
     const rejected = await post(url, "burst", effort, denied);
     assert.equal(rejected.body.phase, "failed");
     assert.match(rejected.body.message, /protected/);

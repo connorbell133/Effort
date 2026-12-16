@@ -284,6 +284,7 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   See **Settings → Setup → Local incident history** for recent incidents.
   If the app loses a burst reply, use **Check request** on that effort's dashboard to recover the original submission. The control is also available if the Board is unavailable or Rex is disconnected while the Effort engine is running. Dismiss the notice only after checking the Board or Rex.
   In the Mac app, Settings → Setup applies across projects on this Mac. Settings → Agents → Global defaults edits shared harness and profile defaults; This effort edits effort harness overrides (harness commands and flags change only in the Mac app or with `rex-effort config set`, not from a browser). For project profile overrides, select the project in the sidebar and open Dashboard → Burst profiles. Project profiles choose available harnesses; project-local harness definitions are unsupported. Harness default lets the harness choose. Value source indicators show inheritance; resetting a field removes its override and restores inheritance.
+  Settings → Connections in a browser lists the serving bridge's connections read-only: add or change a connection or its password, and read its Setup, in the desktop app on that machine.
   Settings → Voice sets the dictation model across efforts on the Mac hosting Effort. Whisper small.en is the default; Refresh models lists locally installed Ollama models with audio input. If the selected model is unavailable, refresh the list or choose Whisper in Settings.
   Change it with `rex-effort config set burst.profiles.<p>.<key> <value>` (`--global` for every effort). A profile's `prompt` is a file name in the prompts folder, its `dir` absolute or under `~/`, and its `skills` name each skill once: the engine refuses anything else, with the reason. `rex-effort settings` lists every setting, where its value comes from, and what is broken (e.g. a model or effort on a harness that takes none, as opencode's TUI: `burst` warns, the burst runs on opencode's own). `--agent codex` on a profile with a Claude model runs Codex's default model, and `burst` says so: pass `--model gpt-…` for another.
 - A burst is finished when its finish checks pass (PR open, checks green, report written, proof current), not when it prints DONE;
@@ -349,8 +350,12 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   writes and who only reads, and what it starts from, wait for their yes, then run it again with `--approved` (never add
   `--approved` yourself without it). `manual`: every burst names its checkout (`--repo` or `--dir`). In every mode no burst
   writes in a protected checkout (default: each repository's main checkout, its submodules included) and `max_checkouts` caps the worktrees bursts
-  make. A refusal says why and what is allowed. `rex-effort burst … --check` gives the `layout` before you start one:
-  checkout, `writer` or `helper`, base commit and who else is there. The dashboard Burst dialog shows the proposed checkout before approval and can queue the burst after another.
+  make. A second writer of a checkout's area (such as a writer burst in the orchestrator's own checkout) is refused too.
+  A refusal says why and what is allowed. `rex-effort burst … --check` gives the `layout` before you start one:
+  checkout, `writer` or `helper`, base commit, who else is there, and `refused` / `refusal` by the same rules `burst`
+  enforces, so a check that passes is not refused at launch by the policy. The dashboard Burst dialog shows the proposed
+  checkout before approval and can queue the burst after another; it shows a refusal and keeps Start disabled, and a
+  start that still fails keeps its reason in the dialog until the human dismisses it.
 - A new effort (`rex-effort new NAME --repo CHECKOUT`) under the automatic policy starts its orchestrator in a worktree of
   its own, branch named after the effort, from the latest remote default branch (`--base REF` for another; `--in-place` to
   start in CHECKOUT itself). The project's main checkout is left untouched, and the effort still belongs to its project.
@@ -466,7 +471,7 @@ Check the target block before repeating a terminal or service action after a dis
 | `rex-effort archived` | the effort's closed blocks, newest first |
 | `rex-effort archive [--yes]` | end the effort (alias `close`): final handoff, archive every block, kill the session (orchestrator: the human says so first) |
 | `rex-effort scorecard [--week DATE] [--release VERSION] [--json]` | read the device’s weekly product and release aggregates, including burst work timing and observation coverage |
-| `rex-effort doctor` | what is broken in this effort, each with its fix; exit 1 when something is (`--json`: `{"problems": [...]}`, exit 0) |
+| `rex-effort doctor` | what is broken in this effort, each with its fix; exit 1 when something is (`--json`: `{"problems": [...]}`, exit 0). `--repair` restores a damaged state file's last good copy |
 | `rex-effort sweep [--yes]` | retire, plus remove each merged PR's worktree and local branch, and each merged-back fork's, when nothing is lost (a pinned checkout stays, detached at the base), free the holds of blocks that are gone, and update the main checkouts this effort works in (never another effort's, never one with uncommitted changes) |
 | `rex-effort portfolio` | working/blocked counts across all sessions (`--json`: every effort, live or not, then live sessions with no effort config, for the Mac app) |
 | `rex-effort board --json` | the effort home as JSON for the Mac app: blocks (with parent, transcript), inbox, PRs, tickets |

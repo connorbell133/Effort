@@ -13,6 +13,7 @@ import {
   engineOf,
   findBlock,
   loadConfig,
+  DamagedFileError,
   loadState,
   rawBlocks,
   record,
@@ -213,6 +214,25 @@ const liveBlocks = (cfg: Bag, st: Bag) => roles(cfg, rawBlocks(sessionId(cfg.ses
 
 /** What `--after SPEC` waits for: a queued burst (by name) or a block (its id). A block that already handed its checkout
  * over to a burst queued after it is followed to that burst: that one writes in the checkout now. */
+/**
+ * The block a burst queued after `after` (a block id or a queued burst's name) takes the checkout over from when the
+ * queue reaches it: the block at the head of its chain of queued bursts. Each burst in the chain hands over to the next.
+ */
+export function takenOver(st: Bag, after: string): string[] {
+  const q = queueOf(st);
+  const seen = new Set<string>();
+  for (let e = q.find((o) => o.name === after); e && !seen.has(e.name); ) {
+    seen.add(e.name);
+    const prior = q.find((o) => o.name === e!.after);
+    if (!prior) {
+      const id = afterId(st, e.after);
+      return id ? [id] : [];
+    }
+    e = prior;
+  }
+  return [after];
+}
+
 export function resolveAfter(st: Bag, blocks: Bag[], spec: string): [string, string] {
   if (!spec) throw Error("--after needs a block");
   const queued = queueOf(st).find((e) => e.name.toLowerCase() === String(spec).toLowerCase());
@@ -767,8 +787,8 @@ async function deferClaimed(cfg: Bag, current: ReturnType<typeof observeDefer>, 
       });
       kept = occupants.length ? occupants.join(", ") + " still works in it" : occupied ? "a queue launch uses it"
         : deferFiles(dir).fingerprint !== files ? "its checkout or files changed during defer" : "";
-    } catch {
-      kept = "its checkout or live usage could not be rechecked";
+    } catch (e) {
+      kept = "its checkout or live usage could not be rechecked" + (e instanceof DamagedFileError ? ": " + e.message : "");
     }
   }
   if (files !== undefined && !kept) {

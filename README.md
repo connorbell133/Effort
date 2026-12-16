@@ -53,7 +53,7 @@ Use `rex-effort -e NAME queue start BURST` to start a queued burst manually. Wit
 
 With the independently installed CLI, `rex-effort portfolio`, `inbox`, `board`, `blocks`, `tickets`, `archived`, and `handoff` use a running local engine when available. The private executable can collect a snapshot while the daemon is stopped. [Snapshot commands and compatibility](docs/reference/cli.md#snapshot-commands)
 
-The independently installed CLI can start the local engine for `send`, `ask`, `done` and `wait` on a configured effort. If a send ends without confirmation, check the target block before sending again. `doctor` runs the private engine executable directly and works with the daemon stopped. The same installation reads and appends notes and reads and updates `project-config` by effort name. `note --clear N` uses the local engine helper.
+The independently installed CLI can start the local engine for `send`, `ask`, `done` and `wait` on a configured effort. If a send ends without confirmation, check the target block before sending again. `doctor` runs the private engine executable directly and works with the daemon stopped. When one effort's `state.json` no longer parses, only that effort is affected: its row, its Board and `doctor` (from any effort) name the file, and chats, Sweep and other efforts keep working. `rex-effort -e NAME doctor --repair` moves the damaged file aside as `state.json.damaged-TIME` (it is never deleted) and restores the last good copy, `state.json.prev`. If no good copy exists, it starts the effort's state empty, which forgets its bursts, holds and recorded chats, and says so. The same installation reads and appends notes and reads and updates `project-config` by effort name. `note --clear N` uses the local engine helper.
 
 The installed CLI uses the local owner to preview and start bursts with the caller’s placement, skills and brief. A preview does not consume brief input. The owner also records verdicts, lists and defers queued bursts, and delivers kickoff acknowledgements. [Placement checks and agent helpers](docs/reference/cli.md#placement-checks-and-agent-helpers)
 
@@ -257,6 +257,8 @@ If a burst reply is interrupted, open the effort dashboard on the same app or br
 | `checkout_policy.protected` | Checkouts no burst may write in. Starter: `["main"]`, each repository's main checkout (its submodules with it); `[]` protects nothing |
 | `checkout_policy.pinned` | Checkouts a writing burst reuses, on a new branch from the base, before a new worktree is made: only when no block in any session works there, it is clean, and its HEAD is in the base. Sweep keeps it, detached at the base, once its PR merged, in every effort whose policy lists it (pin globally to cover them all). Starter: none. [Reference](docs/reference/checkouts.md#checkout-policy) |
 
+The **Start a burst** dialog asks the engine the same rules the launch enforces: a checkout it would refuse (a protected one, or one another writer already writes, such as the orchestrator's own) shows why in the dialog, and **Start burst** stays disabled. If a start still fails, the reason stays in the dialog until you dismiss it.
+
 Launches targeting the same checkout take turns preparing it. If another launch already holds the checkout, wait for it to finish and then retry. Launches into different worktrees can prepare them concurrently, even when pinned checkouts are configured. [Burst write locks](docs/burst-write-locks.md).
 
 Move a running burst with `rex-effort burst --replace BLOCK --move-to CHECKOUT`. To queue it after another burst and preserve its original checkout and edits, run `rex-effort queue defer BLOCK --after OTHER --preserve-work`.
@@ -345,6 +347,8 @@ On current hosts, the effort dashboard shows when that host last observed its Bo
 **Outside a tailnet.** A host on another private network (a VPN, a cloud network) works the same way with three things of your own: an HTTPS proxy in front of `127.0.0.1:5199` that keeps the request’s Host, that name in the host’s `bridgeNames`, and a bridge password. A connection’s address outside the tailnet must be `https`. Connections’ passwords are kept in `~/.rex-effort/host-passwords.json`, readable by you only, never in `burst.json`.
 
 An effort or block on another host carries the connection’s name after its id, as in `main@studio`. While a host is unreachable, its last known efforts stay listed as not live, and actions on them say the host is not reachable. A host that runs another Effort version still connects; Settings → Connections says so.
+
+In a browser (`rex-effort serve --http`), Settings → Connections lists that bridge's connections and their state read-only. Connections and their passwords are added and changed in the desktop app on the machine serving the page, and a connection's Setup checks are shown there too.
 
 What stays on this machine: the native terminal view, **Open in Rex**, setup commands in Terminal, and Linear key management. A remote block’s terminal shows its screen with navigation keys, as in a browser. Dictation transcribes on the machine you speak into.
 
