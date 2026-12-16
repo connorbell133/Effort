@@ -140,7 +140,8 @@ block identity for `ask` or `done`. The owner resolves successor blocks using th
 - If the connection drops during a send, inspect the recipient before repeating it. The client sends no automatic retry.
 - `doctor` uses the installed private executable even with the engine stopped. Use `-e NAME` or an explicit
   config path. Plain text exits 1 when diagnosis finds problems. `doctor --json` prints the problems array in a JSON object.
-- A damaged `state.json` (one that does not parse) is that effort's problem only: its portfolio row, its Board and
+- A damaged `state.json` (one that does not parse, or whose known keys have the wrong type, such as `queue` holding an
+  object instead of a list) is that effort's problem only: its portfolio row, its Board and
   `doctor` from any effort name the file and `doctor --repair`. Chats, transcript lookups and other efforts keep working,
   and Sweep keeps every checkout it cannot clear while the file is unreadable. `doctor --repair --json` adds `repaired`
   (what it did, or null when the file was readable).

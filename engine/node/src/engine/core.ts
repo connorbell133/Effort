@@ -405,31 +405,36 @@ export function loadState(cfg: Bag): Bag {
     if (!absent(e)) throw e;
     st = {};
   }
-  if (!st || typeof st !== "object" || Array.isArray(st))
-    throw new DamagedStateError(cfg.name, cfg.state, "it holds " + (Array.isArray(st) ? "a list" : JSON.stringify(st)) + ", not an object");
+  const wrong = stateShapeProblem(st);
+  if (wrong) throw new DamagedStateError(cfg.name, cfg.state, wrong);
   return withStateDefaults(st);
 }
 /** The state of an effort that has none yet. */
 export const emptyState = (): Bag => withStateDefaults({});
+/** The keys every state has, and whether each holds an object (records by id) or a list. Absent or null keys are filled in. */
+const stateKeys: Record<string, "map" | "list"> = {
+  requested: "map", compare: "map", answered: "map", done_seen: "map", pushed: "map", waited: "map", spawned: "map",
+  holds: "map", nudged: "map", transcripts: "map", archived: "map", predecessors: "map", verdicts: "map",
+  notes: "list", queue: "list",
+};
+const kindOf = (value: unknown) =>
+  Array.isArray(value) ? "a list" : value === null ? "null" : typeof value === "object" ? "an object" : typeof value === "string" ? "a string" : "a " + typeof value;
+/**
+ * Why a parsed state cannot be used, or null when it can. Every reader relies on these types, so a file that breaks
+ * them is damaged like one that does not parse (EFT-334): doctor names it and --repair replaces it.
+ */
+function stateShapeProblem(st: unknown): string | null {
+  if (!st || typeof st !== "object" || Array.isArray(st)) return "it holds " + kindOf(st) + ", not an object";
+  for (const [key, kind] of Object.entries(stateKeys)) {
+    const value = (st as Bag)[key];
+    if (value === undefined || value === null) continue;
+    if (kind === "list" ? !Array.isArray(value) : typeof value !== "object" || Array.isArray(value))
+      return `its "${key}" holds ${kindOf(value)}, not ${kind === "list" ? "a list" : "an object"}`;
+  }
+  return null;
+}
 function withStateDefaults(st: Bag): Bag {
-  for (const k of [
-    "requested",
-    "compare",
-    "answered",
-    "done_seen",
-    "pushed",
-    "waited",
-    "spawned",
-    "holds",
-    "nudged",
-    "transcripts",
-    "archived",
-    "predecessors",
-    "verdicts",
-  ])
-    st[k] ??= {};
-  st.notes ??= [];
-  st.queue ??= [];
+  for (const [key, kind] of Object.entries(stateKeys)) st[key] ??= kind === "list" ? [] : {};
   return st;
 }
 export function updateState<T>(cfg: Bag, fn: (st: Bag) => T): T {
@@ -464,7 +469,7 @@ export function repairState(cfg: Bag): string | null {
     let last: Bag | null = null;
     try {
       const prev = readJson(previousState(cfg));
-      if (prev && typeof prev === "object" && !Array.isArray(prev)) last = prev;
+      if (!stateShapeProblem(prev)) last = prev;
     } catch { /* no good copy: start empty */ }
     const aside = cfg.state + ".damaged-" + new Date().toISOString().replace(/[:.]/g, "-");
     renameSync(cfg.state, aside);
