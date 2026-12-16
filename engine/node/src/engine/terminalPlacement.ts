@@ -1,11 +1,11 @@
-import { acquireLock, api, loadState, rawBlocks, rex, sessionId, type Bag } from "./core.ts";
+import { acquireLock, api, loadState, rawBlocks, rex, effortSessionId, type Bag } from "./core.ts";
 import { roles } from "./model.ts";
 
 /** Both the private worker and explicit CLI compatibility path take the burst placement lock. */
 export async function changePlacement(cfg: Bag, detach: boolean, signal?: AbortSignal) {
   const release = (await acquireLock(cfg.state + ".burst.lock", false, signal))!;
   try {
-    const sid = sessionId(cfg.session);
+    const sid = effortSessionId(cfg);
     const blocks = rawBlocks(sid, cfg);
     const moved: string[] = [];
     if (detach) {

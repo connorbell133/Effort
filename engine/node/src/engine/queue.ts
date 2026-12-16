@@ -22,7 +22,7 @@ import {
   run,
   serveLockPath,
   serveSocketPath,
-  sessionId,
+  effortSessionId,
   sessions,
   successor,
   tryAcquireLock,
@@ -212,7 +212,7 @@ export function queueLines(rows: Bag[]): string[] {
 }
 
 /** Live blocks of the effort, with their roles. */
-const liveBlocks = (cfg: Bag, st: Bag) => roles(cfg, rawBlocks(sessionId(cfg.session), cfg), st);
+const liveBlocks = (cfg: Bag, st: Bag) => roles(cfg, rawBlocks(effortSessionId(cfg), cfg), st);
 
 /** What `--after SPEC` waits for: a queued burst (by name) or a block (its id). A block that already handed its checkout
  * over to a burst queued after it is followed to that burst: that one writes in the checkout now. */
@@ -772,7 +772,7 @@ async function deferClaimed(cfg: Bag, current: ReturnType<typeof observeDefer>, 
   const reserved = queueBurst(cfg, args, null, b, preservedBrief, { block: b.id, checkout: dir }, {
     requestId: randomUUID(), callerBlock: caller.callerBlock, predecessor: caller, expectedRound: workRound(st, b.id).number,
   });
-  const sid = sessionId(cfg.session);
+  const sid = effortSessionId(cfg);
   try {
     retireBlock(cfg, b, sid);
   } catch (error) {

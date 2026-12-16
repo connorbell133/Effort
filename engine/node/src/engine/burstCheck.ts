@@ -4,7 +4,7 @@ import { burstNameProblem, type BurstLayout, type SkillCheck } from "../shared/e
 import { burstChecks, expand, kind, loadBurst, modelChoice, nextName, resolveProfile } from "./burst.ts";
 import { burstFlagClash, planCheckout } from "./checkoutPolicy.ts";
 import { worded } from "./audience.ts";
-import { findBlock, loadState, projectBlocks, rawBlocks, sessionId, sessions, successor, type Bag } from "./core.ts";
+import { effortSessionId, findBlock, loadState, projectBlocks, rawBlocks, sessions, successor, type Bag } from "./core.ts";
 import { jjOnly, topLevel } from "./gitinfo.ts";
 import { noRemote, PR_CHECKS, roles } from "./model.ts";
 import { withProjectResolution } from "./projectConfig.ts";
@@ -135,7 +135,7 @@ export function burstCheck(cfg: Bag, a: BurstCheckOptions, snapshot?: BurstCheck
   return withProjectResolution(async () => {
     let raw: Bag[] | undefined, live: Bag[] | undefined, state: Bag | undefined, session = snapshot?.sid;
     const stateNow = () => state ??= loadState(cfg);
-    const sidOf = () => session ??= sessionId(cfg.session);
+    const sidOf = () => session ??= effortSessionId(cfg);
     const rawNow = () => raw ??= snapshot ? projectBlocks(snapshot.raw, cfg) : rawBlocks(sidOf(), cfg);
     const blocksNow = () => live ??= roles(cfg, rawNow());
     const c = loadBurst(cfg, undefined, { initialize: false, readProjectBlocks: rawNow });

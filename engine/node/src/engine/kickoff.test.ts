@@ -169,7 +169,7 @@ test("new --kickoff in an effort's block records that block as the source, and k
         args[0]==="session" ? {sessions:all}
         : args[2]==="session.create" ? {session_id:"session:kid",initial_windows:[{block_ids:["block:kid"]}]}
         : args[0]==="do" && sid ? {blocks:[sid==="session:kid"?kid:lead]}
-        : args[0]==="do" ? {sid:(all.find(s=>s.label===asked.name)||{session_id:asked.session}).session_id, here:asked.session}
+        : args[0]==="do" ? {sid:(all.find(s=>s.label===asked.name||s.session_id===asked.name)||{session_id:asked.session}).session_id, here:asked.session}
         : {}));`,
     );
     mkdirSync(join(dir, "efforts"));
@@ -179,6 +179,8 @@ test("new --kickoff in an effort's block records that block as the source, and k
       await launchCommand("new", {name:"Kid",repo:${JSON.stringify(dir)},agent:"claude",kickoff:"Goal: ship"}, {});`, env);
     const st = JSON.parse(readFileSync(join(dir, "state", "Kid", "state.json"), "utf8"));
     assert.deepEqual(st.kickoff.source, { host: "local", effort: "lead", session: "Lead", block: "block:lead-1", name: "Orchestrator" });
+    assert.equal(JSON.parse(readFileSync(join(dir, "efforts", "Kid.json"), "utf8")).session_id, "session:kid",
+      "new records the id of the session it made (EFT-299)");
 
     const out = runIn(
       dir,

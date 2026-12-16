@@ -16,17 +16,20 @@ import {
   configFiles,
   defaults,
   deliveryWatermark,
+  effortSession,
+  effortSessionId,
   engineOf,
+  followSession,
   loadConfig,
   DamagedStateError,
   emptyState,
   loadState,
+  plainSessionConfig,
   rawBlocks,
   record,
   recordRollouts,
   recordScreenSignal,
   sessions,
-  sessionId,
   stateDir,
   updateState,
   workRound,
@@ -440,7 +443,7 @@ export async function collect(cfg: Bag, opts: CollectOptions = {}): Promise<Bag>
   return withProjectResolution(() => collectResolved(cfg,opts));
 }
 async function collectResolved(cfg: Bag, opts: CollectOptions): Promise<Bag> {
-  const sid = opts.sid || sessionId(cfg.session);
+  const sid = opts.sid || effortSessionId(cfg);
   const st = loadState(cfg);
   const bl = roles(cfg, opts.blocks ?? rawBlocks(sid, cfg), st),
     agentBlocks = agents(bl),
@@ -627,11 +630,12 @@ export function patchBlocks(cfg: Bag, d: Bag, bl: Bag[], st = loadState(cfg), wr
   return d;
 }
 
-export function doctor(cfg: Bag, live?: Set<string>, blocks?: Bag[], others = true): string[] {
-  live ??= new Set(sessions().map((s) => s.label));
+/** `live` is Rex's session list (session.list rows). An effort is matched to its session by id when it recorded one. */
+export function doctor(cfg: Bag, live?: Bag[], blocks?: Bag[], others = true): string[] {
+  live ??= sessions();
   const standing = loadBurst({}).standing.session;
-  if (cfg.session === standing && !live.has(standing)) return [];
-  const labels = new Set([...live, standing]);
+  const session = effortSession(cfg, live);
+  if (cfg.session === standing && !session) return [];
   const out = settings(cfg)
     .filter((r) => r.problem)
     .map((r) => `setting ${r.key}: ${r.problem}`);
@@ -642,11 +646,11 @@ export function doctor(cfg: Bag, live?: Set<string>, blocks?: Bag[], others = tr
   } catch (e) {
     if (!(e instanceof DamagedStateError)) throw e;
     // Nothing else about this effort can be judged until its state is repaired. Other efforts still can.
-    return [e.message, ...out, ...(others ? otherEffortProblems(cfg, labels) : [])];
+    return [e.message, ...out, ...(others ? otherEffortProblems(cfg, live, standing) : [])];
   }
-  const bl = blocks ?? (live.has(cfg.session) ? roles(cfg, rawBlocks(sessionId(cfg.session), cfg), st) : []);
+  const bl = blocks ?? (session ? roles(cfg, rawBlocks(session.session_id, cfg), st) : []);
   const ids = new Set(bl.map((b) => b.id));
-  if (!labels.has(cfg.session)) {
+  if (!session && cfg.session !== standing) {
     // With no effort file, the name is neither an effort nor a session: there is no file to fix.
     if (!cfg._path) out.push(`no effort or Rex session named '${cfg.session}': rex-effort new ${JSON.stringify(cfg.session)} starts one`);
     else if (!st.closed) out.push(`no Rex session named '${cfg.session}': rex-effort new, or fix "session" in ${cfg._path}`);
@@ -675,11 +679,11 @@ export function doctor(cfg: Bag, live?: Set<string>, blocks?: Bag[], others = tr
   // service:NAME is a port leased for a service still starting; sweep frees one left by a killed start.
   const lost = Object.keys(st.holds).find((k) => !ids.has(k) && !st.spawned[k] && !k.startsWith("service:"));
   if (lost) out.push(`holds for a block that is gone (${lost.slice(-8)}): rex-effort sweep --yes`);
-  if (others) out.push(...otherEffortProblems(cfg, labels));
+  if (others) out.push(...otherEffortProblems(cfg, live, standing));
   return out;
 }
 /** What doctor says about the other efforts on this host: one whose session is gone, or whose files are damaged. */
-function otherEffortProblems(cfg: Bag, labels: Set<string>): string[] {
+function otherEffortProblems(cfg: Bag, live: Bag[], standing: string): string[] {
   const out: string[] = [];
   for (const path of configFiles()) {
     if (path === cfg._path) continue;
@@ -698,7 +702,7 @@ function otherEffortProblems(cfg: Bag, labels: Set<string>): string[] {
       out.push(e.message);
       continue;
     }
-    if (!labels.has(other.session) && !closed)
+    if (other.session !== standing && !effortSession(other, live) && !closed)
       out.push(
         `effort ${other.name}: its session '${other.session}' is gone; remove ${other.name}.json if the effort is over`,
       );
@@ -789,7 +793,7 @@ export async function handoffText(cfg: Bag, d?: Bag): Promise<string> {
 export async function handoff(cfg: Bag, live?: boolean, data?: Bag): Promise<Bag> {
   if (live === undefined) {
     try {
-      live = !!sessionId(cfg.session);
+      live = !!effortSessionId(cfg);
     } catch {
       live = false;
     }
@@ -1033,8 +1037,7 @@ export function summary(cfg: Bag, live: boolean, d?: Bag | null, problems: strin
   };
 }
 export async function portfolio(): Promise<Bag[]> {
-  const live = new Map(sessions().map((s) => [s.label, s.session_id])),
-    labels = new Set<string>(live.keys());
+  const live = sessions();
   const cfgs: Bag[] = [];
   for (const path of configFiles()) {
     try {
@@ -1047,24 +1050,26 @@ export async function portfolio(): Promise<Bag[]> {
     cfgs.map(async (cfg) => {
       let d: Bag | undefined;
       const problems: string[] = [];
-      if (live.has(cfg.session)) {
+      const session = effortSession(cfg, live);
+      if (session) {
+        followSession(cfg, session);
         try {
-          d = await collect(cfg, { sid: live.get(cfg.session) });
+          d = await collect(cfg, { sid: session.session_id });
           if (d.prs_stale) problems.push(d.prs_stale);
         } catch (e) {
           problems.push("collect failed: " + String(e).slice(-200));
         }
       }
       try {
-        problems.unshift(...doctor(cfg, labels, d?.blocks, false));
+        problems.unshift(...doctor(cfg, live, d?.blocks, false));
         if (d) problems.push(...(await leadProblems(cfg, loadState(cfg), d.blocks)));
       } catch (e) {
         problems.push("doctor failed: " + String(e).slice(-200));
       }
-      return summary(cfg, live.has(cfg.session), d, problems);
+      return summary(cfg, !!session, d, problems);
     }),
   );
-  const registered = new Set(out.map((r) => r.session));
-  for (const label of labels) if (!registered.has(label)) out.push(summary(loadConfig(label), true));
+  const owned = new Set(cfgs.map((cfg) => effortSession(cfg, live)?.session_id));
+  for (const s of live) if (!owned.has(s.session_id)) out.push(summary(plainSessionConfig(s.label), true));
   return out;
 }

@@ -7,8 +7,8 @@ import { sendGuard, typingIn } from "./blockControl.ts";
 import { recordSentFor } from "../adapters/sentLedger.ts";
 import type { MessageSender } from "../shared/effort.ts";
 import {
-  acquireLock, configFiles, DamagedFileError, findBlock, loadConfig, loadState, rawBlocks, rex, record,
-  sessionId, snapshotArgs, staleAcceptanceWhenUnlocked, successor, workLockPath, type Bag,
+  recordedSession, acquireLock, configFiles, DamagedFileError, findBlock, loadConfig, loadState, rawBlocks, rex, record,
+  effortSessionId, snapshotArgs, staleAcceptanceWhenUnlocked, successor, workLockPath, type Bag,
 } from "./core.ts";
 
 type Send = SignalOperations["block.sendLocal"][0];
@@ -47,7 +47,8 @@ async function sender(cfg: Bag, live: Bag[], shell: Shell, caller?: LocalCaller,
       const id = origin?.block ?? block!;
       const sessions = JSON.parse(await shell("session", "list", "--json")).sessions as Bag[];
       const label = sessions.find(row => row.session_id === sourceId)?.label;
-      const source = configFiles().map(path => loadConfig(path)).find(candidate => [sourceId, label].includes(candidate.session));
+      const source = configFiles().map(path => loadConfig(path))
+        .find(candidate => recordedSession(candidate) ? recordedSession(candidate) === sourceId : [sourceId, label].includes(candidate.session));
       if (source) return { cfg: source, block: id };
     } else if (caller?.codexThread) {
       // Only current, unique Codex registrations can identify a caller outside Rex.
@@ -109,7 +110,7 @@ export async function sendFromCli(
   } = {},
 ): Promise<DeliveryResult> {
   const { signal, origin, by, shell = async (...args) => rex(...args) } = options;
-  const snapshot = options.snapshot ?? (async () => rawBlocks(sessionId(cfg.session), cfg));
+  const snapshot = options.snapshot ?? (async () => rawBlocks(effortSessionId(cfg), cfg));
   signal?.throwIfAborted();
   const live = await snapshot();
   const block = findBlock(live, successor(loadState(cfg), input.target));

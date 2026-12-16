@@ -6,7 +6,7 @@ description: Run multi-agent efforts in Rex with rex-effort - one Rex session pe
 # rex-effort
 
 A Rex session = one effort. Tool: `rex-effort` (see the README in the source checkout).
-Config `~/.rex-effort/efforts/<name>.json` (`"session"` = Rex session label); state `~/.local/state/rex-effort/<name>/`.
+Config `~/.rex-effort/efforts/<name>.json` (`"session"` = Rex session label, `"session_id"` = its Rex id, which Effort follows through renames); state `~/.local/state/rex-effort/<name>/`.
 `doctor` and explicit configuration repair work with the daemon stopped. The installed `touched --check` hook asks a compatible local owner for an edit decision. An unconfirmed edit check denies the edit.
 Check you are in one: `rex-effort config` (resolves the current session). After a compaction or a fresh start, run `rex-effort handoff` first.
 

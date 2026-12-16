@@ -19,7 +19,7 @@ import {
   record,
   rex,
   run,
-  sessionId,
+  effortSessionId,
   stateDir,
   successor,
   updateState,
@@ -175,7 +175,7 @@ export async function hold(cfg: Bag, live: () => Bag[], self: string, items: str
 }
 
 export function holdsIn(cfg: Bag): CheckoutHold[] {
-  const blocks = rawBlocks(sessionId(cfg.session), cfg);
+  const blocks = rawBlocks(effortSessionId(cfg), cfg);
   const { holds } = loadState(cfg);
   return blocks.flatMap((b) => {
     const items = [...b.ports.map((n: number) => ":" + n), ...(holds[b.id] ?? [])];
@@ -190,7 +190,7 @@ export function holdLines(rows: CheckoutHold[]): string {
 export async function changeHold(
   cfg: Bag, cmd: "hold" | "release", words: string[], forBlock?: string, caller?: string, wait?: boolean,
 ): Promise<CheckoutHold> {
-  const sid = sessionId(cfg.session);
+  const sid = effortSessionId(cfg);
   const blocks = rawBlocks(sid, cfg);
   const st = loadState(cfg);
   const target = (cmd === "hold" ? holdTarget : releaseTarget)(blocks, words, caller, forBlock);
@@ -303,7 +303,7 @@ export async function startService(cfg: Bag, name: string, words: string[], cwd 
   }
 }
 async function startLocked(cfg: Bag, name: string, words: string[], cwd: string, callerBlock: string | null, signal?: AbortSignal) {
-  const sid = sessionId(cfg.session),
+  const sid = effortSessionId(cfg),
     blocks = rawBlocks(sid, cfg);
   if (blocks.some((b) => b.name === name)) throw Error("a block named " + name + " already exists");
   const st = loadState(cfg),

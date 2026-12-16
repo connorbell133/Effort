@@ -7,7 +7,7 @@ import {
   loadState,
   rawBlocks,
   scope,
-  sessionId,
+  effortSessionId,
   successor,
   updateState,
   type Bag,
@@ -50,7 +50,7 @@ export function kickoffSource(from?: string): Bag | null {
   }
   const spec = from || process.env.REX_BLOCK;
   if (!spec) return { host: "local", effort: here.name, session: here.session, block: null, name: null };
-  const b = findBlock(rawBlocks(sessionId(here.session), here), successor(loadState(here), spec));
+  const b = findBlock(rawBlocks(effortSessionId(here), here), successor(loadState(here), spec));
   return { host: "local", effort: here.name, session: here.session, block: b.id, name: b.name };
 }
 
