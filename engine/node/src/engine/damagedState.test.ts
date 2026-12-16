@@ -88,6 +88,9 @@ test("doctor names the damaged effort, from that effort and from any other", () 
   const live = new Set([broken.session, other.session]);
   assert.match(doctor(broken, live, [])[0]!, /effort doc-broken: its state file .* is damaged .* doctor --repair/);
   assert.ok(doctor(other, live, []).some(line => /effort doc-broken: its state file .* is damaged/.test(line)));
+  // With no blocks given, doctor reads the live session's blocks, which needs state: the damage is reported before that
+  // read, so no Rex is needed to see it.
+  assert.match(doctor(broken, live)[0]!, /effort doc-broken: its state file .* is damaged/);
 });
 
 test("an effort's session is still found while another effort's config is damaged", () => {

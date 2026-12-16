@@ -625,10 +625,10 @@ export function doctor(cfg: Bag, live?: Set<string>, blocks?: Bag[], others = tr
   const standing = loadBurst({}).standing.session;
   if (cfg.session === standing && !live.has(standing)) return [];
   const labels = new Set([...live, standing]);
-  const bl = blocks ?? (live.has(cfg.session) ? roles(cfg, rawBlocks(sessionId(cfg.session), cfg)) : []);
   const out = settings(cfg)
     .filter((r) => r.problem)
     .map((r) => `setting ${r.key}: ${r.problem}`);
+  // State first: reading this effort's blocks needs it, so a damaged file is reported before anything else reads it.
   let st: Bag;
   try {
     st = loadState(cfg);
@@ -637,6 +637,7 @@ export function doctor(cfg: Bag, live?: Set<string>, blocks?: Bag[], others = tr
     // Nothing else about this effort can be judged until its state is repaired. Other efforts still can.
     return [e.message, ...out, ...(others ? otherEffortProblems(cfg, labels) : [])];
   }
+  const bl = blocks ?? (live.has(cfg.session) ? roles(cfg, rawBlocks(sessionId(cfg.session), cfg), st) : []);
   const ids = new Set(bl.map((b) => b.id));
   if (!labels.has(cfg.session)) {
     if (!st.closed) out.push(`no Rex session named '${cfg.session}': rex-effort new, or fix "session" in ${cfg._path}`);
