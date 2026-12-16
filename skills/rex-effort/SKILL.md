@@ -394,7 +394,9 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
   report and PRs, readable in the Mac app.
 - `rex-effort archive` keeps the effort's worktrees, their local and pushed branches and its config file, and lists each
   in its preview and result. Sweep first to remove merged ones. An archived effort's name stays taken until its config
-  and state folder are removed (which deletes its archived chats).
+  and state folder are removed (which deletes its archived chats). A confirmed archive still applies when a block or
+  burst in its preview has closed since; a new block or burst, or a burst's own files changing, needs a new preview.
+  It waits for another cleanup of the effort (your own `retire`) to finish first.
 
 ## Commands
 
