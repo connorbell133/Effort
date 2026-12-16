@@ -140,7 +140,7 @@ test("other efforts' records claim their own checkout, bursts, closed blocks and
   writeFileSync(join(efforts, "b.json"), JSON.stringify({ session: "b", state: stateB, own_checkout: { path: "/w/repo-qa" } }));
   writeFileSync(stateB, JSON.stringify({
     spawned: { "block:1": { name: "lock", dir: "/w/repo-lock", branch: "lock", base_commit: "c" } },
-    archived: { "block:2": { name: "done", cwd: "/w/repo-done", branch: "done" } },
+    archived: { "block:2": { name: "done", cwd: "/w/repo-done", branch: "done" }, "block:3": { name: "made", cwd: "/w/repo-made/pkg", dir: "/w/repo-made", branch: "made" } },
     forks: { f: { name: "f", path: "/w/repo-f" }, g: { name: "g", path: "/w/repo-g", abandoned: { at: "x" } } },
   }));
   const stateA = join(home, "a-state.json");
@@ -150,6 +150,8 @@ test("other efforts' records claim their own checkout, bursts, closed blocks and
   assert.equal(by["/w/repo-qa"], "its own checkout");
   assert.equal(by["/w/repo-lock"], "its burst lock");
   assert.equal(by["/w/repo-done"], "its closed block done");
+  assert.equal(by["/w/repo-made"], "its closed burst made");
+  assert.ok(claims.filter((c) => c.what.startsWith("its closed")).every((c) => c.closed), "closed records are history");
   assert.equal(by["/w/repo-f"], "its fork f");
   assert.equal(by["/w/repo-g"], undefined, "an abandoned fork claims nothing");
   assert.equal(by["/w/repo-a"], undefined, "this effort's own records are not another's claim");
@@ -235,4 +237,34 @@ test("the closed burst that made a worktree keeps it, whatever order its --dir h
   });
   const row = (await context(cfg, conf, [orchestrator], nobody)).rows.find((r) => r.path === theirs)!;
   assert.deepEqual([row.made_by, row.inferred, row.base], ["owner", undefined, "main"]);
+});
+
+test("a closed burst's worktree that another effort made again at the same path is that effort's: abandon by name refuses it", async (t) => {
+  const { dir, repo, cfg, conf, theirs, orchestrator } = setup();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const base_commit = git(repo, "rev-parse", "HEAD");
+  const closed = { name: "old", role: "agent", cwd: theirs, dir: theirs, base: "main", base_commit, closed_at: "x" };
+  // On another branch: the closed record names a worktree that is gone, not the one at its path now.
+  updateState(cfg, (s) => { s.archived["block:o"] = { ...closed, branch: "old" }; });
+  let row = (await context(cfg, conf, [orchestrator], nobody)).rows.find((r) => r.path === theirs)!;
+  assert.deepEqual([row.made_by, row.by_effort], [null, false]);
+  await assert.rejects(abandon(cfg, "old", { force: true }, await context(cfg, conf, [orchestrator], nobody)), /old/);
+  // On the same branch name: the other effort's live burst there wins over this effort's history.
+  updateState(cfg, (s) => { s.archived["block:o"] = { ...closed, branch: "b" }; });
+  const live = { claims: () => [{ path: theirs, effort: "b", what: "its burst two" }], blocks: () => [] };
+  row = (await context(cfg, conf, [orchestrator], live)).rows.find((r) => r.path === theirs)!;
+  assert.deepEqual([row.made_by, row.by_effort, row.closed, row.orphan, row.elsewhere?.effort], [null, false, undefined, false, "b"]);
+  await assert.rejects(abandon(cfg, "old", { force: true }, await context(cfg, conf, [orchestrator], live)), /no fork|old/);
+  // Read before that burst started, the row still says this effort's: the removal reads the claims again.
+  const stale = await context(cfg, conf, [orchestrator], nobody);
+  assert.deepEqual([stale.rows.find((r) => r.path === theirs)!.made_by, stale.rows.find((r) => r.path === theirs)!.closed], ["old", true]);
+  stale.elsewhere = live;
+  await assert.rejects(abandon(cfg, "old", { force: true }, stale), /belongs to effort b \(its burst two\)/);
+  assert.ok(existsSync(join(theirs, "wip.txt")));
+  // Another effort's closed block that worked there is history too: it does not take the worktree from the burst that made it.
+  const history = { claims: () => [{ path: theirs, effort: "b", what: "its closed block h", closed: true }], blocks: () => [] };
+  const ctx = await context(cfg, conf, [orchestrator], history);
+  assert.deepEqual([ctx.rows.find((r) => r.path === theirs)!.made_by, ctx.rows.find((r) => r.path === theirs)!.elsewhere], ["old", undefined]);
+  await abandon(cfg, "old", {}, ctx);
+  assert.ok(!existsSync(theirs));
 });

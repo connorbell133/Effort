@@ -14,7 +14,7 @@ import { checkoutActionRequest } from "../shared/checkoutActions.ts";
 import { burstSlug, type Checkout } from "../shared/effort.ts";
 import { requestLocalOperation } from "./operationClient.ts";
 import { checkoutsOf } from "./checkouts.ts";
-import { elsewhereReaders, elsewhereText, refusalElsewhere, type ElsewhereReaders } from "./checkoutClaims.ts";
+import { elsewhereReaders, elsewhereText, proofOf, refusalElsewhere, type ElsewhereReaders, type Proof } from "./checkoutClaims.ts";
 import { policyOf } from "./checkoutPolicy.ts";
 import { inArea } from "./ownership.ts";
 import { bootstrapSettings } from "./projectConfig.ts";
@@ -692,7 +692,7 @@ async function merge(cfg: Bag, name: string, o: MergeBackOptions, ctx: Context, 
       if (release) try {
         let elsewhere: string | null;
         try {
-          elsewhere = refusalElsewhere(f.path, ctx.elsewhere, true);
+          elsewhere = refusalElsewhere(f.path, ctx.elsewhere, "made");
         } catch (e) {
           elsewhere = (e as Error).message;
         }
@@ -901,11 +901,12 @@ export async function abandon(cfg: Bag, name: string, o: { force?: boolean; expe
     } else {
       // A burst that sweep forgot or Archive closed: its row says this effort made the worktree (EFT-335, EFT-336).
       const row = ctx.rows.find((r) => r.made_by === name && r.by_effort && !r.own && !r.fork && r.path !== r.main);
-      if (row) f = { name, path: row.path, branch: row.branch, main: row.main, burst: true, inferred: !!row.inferred };
+      if (row) f = { name, path: row.path, branch: row.branch, main: row.main, burst: true, proof: proofOf(row) };
     }
   }
-  // Whether this effort's records made it. A checkout named by path that they did not make may be another effort's.
-  let madeHere = !!f;
+  // How far this effort's records prove it made it (checkoutClaims Proof). A checkout named by path that they did not make
+  // may be another effort's; one only a closed burst made, another effort may have made again since.
+  let proof: Proof = f ? (f.proof ?? "made") : "none";
   if (!f && isAbsolute(name)) {
     const row = ctx.rows.find((r) => r.path === name && r.path !== r.main);
     if (!row?.orphan || row.own) {
@@ -913,11 +914,10 @@ export async function abandon(cfg: Bag, name: string, o: { force?: boolean; expe
       throw Error(`${name} is not an orphan checkout of this effort` + (why ? ": " + why + ". Nothing was changed" : ""));
     }
     f = { name: basename(name), path: row.path, main: row.main, backend: row.kind === "jj" ? "jj" : "git" };
-    madeHere = !!row.by_effort && !row.inferred;
+    proof = proofOf(row);
   }
   if (!f) forkNamed(ctx, name);
   f = f!;
-  if (f.inferred) madeHere = false; // an older closed record is no proof: check other efforts' claims again below
   if (o.expectedPath && f.path !== o.expectedPath) throw Error(`${name} has moved to another checkout. Reload the Board before retrying.`);
   if (f.abandoned || f.removed || !isDir(f.path)) throw Error(name + "'s worktree is already gone" + (f.branch ? "; its branch is " + f.branch : ""));
   if (resolve(f.path) === resolve(f.main)) throw Error(f.path + " is the repository's main checkout: never abandoned");
@@ -933,7 +933,7 @@ export async function abandon(cfg: Bag, name: string, o: { force?: boolean; expe
   const release = await claimCheckout(f.path);
   try {
     // Read now, not from the rows: another effort can have started a block there since. --force never overrides it.
-    const elsewhere = refusalElsewhere(f.path, ctx.elsewhere, madeHere);
+    const elsewhere = refusalElsewhere(f.path, ctx.elsewhere, proof);
     if (elsewhere) throw Error(`${f.path}: ${elsewhere}. This effort never removes it. Nothing was changed`);
     return await removeAbandoned(cfg, name, f, users, o, ctx);
   } finally {

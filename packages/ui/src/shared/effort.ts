@@ -171,6 +171,9 @@ export interface Checkout {
   by_effort?: boolean;
   /** Only an older closed burst's folder and branch say this effort made it: no proof, so another effort's claim wins. */
   inferred?: boolean;
+  /** A closed burst of this effort made it (its record names the worktree and the branch it is still on). That is
+   * history: another effort's live records (a burst, fork, policy, queue, own or pinned checkout) win over it. */
+  closed?: boolean;
   /** The fork's name when `rex-effort fork` (or `burst --fork`) made it: what `merge-back` and `abandon` take. */
   fork?: string | null;
   /** The effort's own checkout, made for its orchestrator when the effort started: no burst's name removes it. */

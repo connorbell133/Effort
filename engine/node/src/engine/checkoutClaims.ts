@@ -15,7 +15,18 @@ export interface Claim {
   what: string;
   /** A pinned path claims the checkout it lies in, as any claim does, and also every checkout inside it. */
   covers?: boolean;
+  /** A closed block's record: history, which does not beat this effort's own closed burst that made the worktree. */
+  closed?: boolean;
 }
+
+/**
+ * How far this effort's records prove it made a checkout. made: a live record (a burst, fork or own checkout), so no
+ * other effort's record counts. closed: a closed burst's record, so other efforts' live records still win, their closed
+ * ones do not. none: nothing proves it, so any other effort's record wins.
+ */
+export type Proof = "made" | "closed" | "none";
+export const proofOf = (r: Bag): Proof => (!r.by_effort || r.inferred ? "none" : r.closed ? "closed" : "made");
+const counted = (claims: Claim[], proof: Proof) => (proof === "made" ? [] : proof === "closed" ? claims.filter((c) => !c.closed) : claims);
 
 /** Another effort's claim on a checkout, or another Rex session's block working in it. */
 export interface Elsewhere {
@@ -57,12 +68,16 @@ export function otherEffortClaims(cfg: Bag): Claim[] {
       throw Error(`could not read the records of effort ${effortName(config)}: ${(e as Error).message}`);
     }
     const effort = effortName(config);
-    const add = (path: unknown, what: string, covers = false) => {
-      if (typeof path === "string" && path) claims.push({ path: canonical(expand(path)), effort, what, ...(covers ? { covers } : {}) });
+    const add = (path: unknown, what: string, covers = false, closed = false) => {
+      if (typeof path === "string" && path)
+        claims.push({ path: canonical(expand(path)), effort, what, ...(covers ? { covers } : {}), ...(closed ? { closed } : {}) });
     };
     add(config.own_checkout?.path, "its own checkout");
     for (const sp of Object.values<Bag>(st.spawned ?? {})) add(sp.dir, "its burst " + (sp.name || "?"));
-    for (const a of Object.values<Bag>(st.archived ?? {})) add(a.cwd, "its closed block " + (a.name || "?"));
+    for (const a of Object.values<Bag>(st.archived ?? {})) {
+      add(a.cwd, "its closed block " + (a.name || "?"), false, true);
+      if (a.dir && a.dir !== a.cwd) add(a.dir, "its closed burst " + (a.name || "?"), false, true);
+    }
     for (const f of Object.values<Bag>(st.forks ?? {})) if (!f.removed && !f.abandoned) add(f.path, "its fork " + (f.name || "?"));
     for (const path of Object.keys(st.checkout_policy ?? {})) add(path, "its checkout policy");
     for (const { claim } of queueOf(st))
@@ -119,8 +134,7 @@ export function markElsewhere(
   rows: Bag[],
   read: { claims: () => Claim[]; blocks: () => Bag[] },
 ): Bag[] {
-  const proven = (r: Bag) => r.by_effort && !r.inferred;
-  const foreign = rows.filter((r) => r.kind !== "main" && r.path !== r.main && !proven(r));
+  const foreign = rows.filter((r) => r.kind !== "main" && r.path !== r.main && proofOf(r) !== "made");
   if (!foreign.length && !rows.some((r) => r.orphan)) return rows;
   let claims: Claim[] | null = null,
     blocks: Bag[] | null | undefined; // undefined: not read yet; null: unreadable
@@ -131,14 +145,16 @@ export function markElsewhere(
   }
   for (const r of rows) {
     if (r.kind === "main" || r.path === r.main) continue;
-    if (!proven(r) && claims) {
-      const e = elsewhereOf(r.path, claims, []);
+    const proof = proofOf(r);
+    if (proof !== "made" && claims) {
+      const e = elsewhereOf(r.path, counted(claims, proof), []);
       if (e) {
         r.elsewhere = e;
         r.orphan = false;
-        if (r.inferred) Object.assign(r, { by_effort: false, made_by: null, base: null, base_commit: null, parent: null, inferred: undefined });
+        if (r.by_effort)
+          Object.assign(r, { by_effort: false, made_by: null, base: null, base_commit: null, parent: null, inferred: undefined, closed: undefined });
       }
-    } else if (r.inferred && !claims) r.orphan = false; // unproven, and nobody else's records could be read
+    } else if (proof !== "made" && r.by_effort && !claims) r.orphan = false; // only history says so, and nobody else's records could be read
     if (!r.orphan) continue;
     if (!claims) {
       r.orphan = false;
@@ -183,13 +199,13 @@ export function elsewhereReaders(cfg: Bag): ElsewhereReaders {
 
 /**
  * Why this effort must not remove a checkout, read fresh at the moment of removal: another Rex session's block works in
- * it, or (for a checkout this effort's records did not make) another effort's records name it. Null: nobody else has it.
+ * it, or another effort's records name it, as far as `proof` lets them (Proof). Null: nobody else has it.
  * Throws when either cannot be read, so a removal never proceeds on a guess.
  */
-export function refusalElsewhere(path: string, readers: ElsewhereReaders, madeHere: boolean): string | null {
+export function refusalElsewhere(path: string, readers: ElsewhereReaders, proof: Proof): string | null {
   let claims: Claim[], blocks: Bag[];
   try {
-    claims = madeHere ? [] : readers.claims();
+    claims = proof === "made" ? [] : counted(readers.claims(), proof);
     blocks = readers.blocks();
   } catch (e) {
     throw Error(`${path}: could not check whether another effort uses it (${(e as Error).message}). Nothing was changed`);

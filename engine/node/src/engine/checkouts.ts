@@ -97,8 +97,9 @@ export function assemble(input: CheckoutInput): Bag[] {
     if (!sp?.dir || sp.base_commit == null) continue;
     made.set(sp.dir, { ...sp, id: b.id });
   }
-  // A closed burst's record: its worktree and branch. Older records kept only the folder it worked in and its branch, so
-  // such a record names a worktree only while that worktree is still on the burst's branch (see row below).
+  // A closed burst's record: its worktree and branch. It names a checkout only while that checkout is still on the burst's
+  // branch: once the worktree is gone, another effort can make a new one at the same path (see row below). Older records
+  // kept only the folder the block worked in, so they prove nothing (inferred).
   const closed = new Map<string, Bag>();
   for (const a of Object.values<Bag>(input.archived ?? {})) {
     const dir = a.dir || a.cwd;
@@ -138,7 +139,7 @@ export function assemble(input: CheckoutInput): Bag[] {
     const fork = forkAt.get(path);
     const shut = closed.get(path);
     const rec = made.get(path) ?? (fork && { base: fork.base, base_commit: fork.base_commit, parent_checkout: fork.parent, name: fork.name })
-      ?? (shut && (shut.dir || t?.branch === shut.branch) ? { ...shut, parent_checkout: shut.parent_checkout ?? null, inferred: !shut.dir } : undefined);
+      ?? (shut && t?.branch === shut.branch ? { ...shut, parent_checkout: shut.parent_checkout ?? null, inferred: !shut.dir, closed: !!shut.dir } : undefined);
     const merged = forks.filter((f) => f.merged && f.parent === path);
     const missing = !(input.exists ?? isDir)(path);
     return {
@@ -153,6 +154,8 @@ export function assemble(input: CheckoutInput): Bag[] {
       made_by: rec?.name ?? null,
       by_effort: !!rec, // false: a checkout made outside Effort (or the main checkout)
       // Only an older closed record's folder and branch say this effort made it: no proof, so another effort's claim wins.
+      // A closed burst's record is history: whatever any effort's records name now wins over it.
+      ...(rec?.closed ? { closed: true } : {}),
       ...(rec?.inferred ? { inferred: true } : {}),
       fork: fork?.name ?? null,
       ...(own.has(path) ? { own: true } : {}),
