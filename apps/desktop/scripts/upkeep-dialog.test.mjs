@@ -80,6 +80,13 @@ try {
       const dialog = page.getByRole("dialog", { name: title });
       await dialog.waitFor();
       await dialog.getByText(long.slice(0, 20)).first().waitFor();
+      if (title === "Archive effort") {
+        const list = dialog.getByRole("list", { name: "Archive actions" });
+        assert.deepEqual(await list.getByRole("listitem").allTextContents(), [
+          `Close ${long} (agent)`, "Write the final handoff", `End Rex session ${long}`,
+        ]);
+        assert.equal(await dialog.getByText(/^would /).count(), 0);
+      }
       await page.waitForTimeout(300); // the open transition
       if (evidence) await dialog.screenshot({ path: join(evidence, `${title.toLowerCase().replace(/ /g, "-")}-${width}.png`) });
       const found = await dialog.evaluate((popup) => {

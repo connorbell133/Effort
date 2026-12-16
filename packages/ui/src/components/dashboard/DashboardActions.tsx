@@ -13,7 +13,7 @@ import { SkillChoices } from "../skills/SkillChoices";
 import { runLabel, skillPlan } from "../skills/skillChoices.logic";
 import { dashboardUpkeeps, upkeepInputs, upkeepPlan, type DashboardUpkeep, type PlanSection } from "./dashboard.logic";
 import type { SessionKind } from "../../lib/effortState.logic";
-import { archiveLines, archiveSummary } from "./archive.logic";
+import { archiveLines, archivePreviewSteps, archiveSummary } from "./archive.logic";
 import { CheckoutPlanRow, type CheckoutProposal } from "./CheckoutMap";
 import { BurstFailureNotice, BurstRecoveryNotice, useBurstRecovery } from "./BurstRecovery";
 import { cn, isMacPlatform } from "../../lib/utils";
@@ -415,19 +415,18 @@ function ToastLines({ lines }: { lines: string[] }) {
   );
 }
 
-/** Doctor's problems, or archive's preview: what it does, then what it leaves on disk (worktrees, branches, the effort config). */
-function LinesView({ lines }: { lines: string[] }) {
+/** Archive’s confirmation and the items it leaves on disk. */
+function ArchivePreview({ lines }: { lines: string[] }) {
   const { steps, kept } = archiveLines(lines);
   return (
     <div className="space-y-4">
-      <ul className="space-y-1 rounded-lg bg-muted px-3 py-2 font-mono text-xs">
-        {steps.map((l, i) => (
-          // close names uncommitted work file by file: what closing would strand.
-          <li key={i} className={cn(l.startsWith("uncommitted in ") && "text-warning-foreground")}>
-            {l}
-          </li>
-        ))}
-      </ul>
+      {steps.length ? (
+        <ul aria-label="Archive actions" className="list-disc space-y-1.5 pl-5 text-sm">
+          {archivePreviewSteps(steps).map(({ text, warning }, i) => (
+            <li key={i} className={cn("break-words", warning && "text-warning-foreground")}>{text}</li>
+          ))}
+        </ul>
+      ) : null}
       {kept.length ? (
         <section aria-label="Kept on disk">
           <h3 className="mb-1 flex items-baseline gap-1.5 text-xs font-medium text-muted-foreground">
@@ -536,8 +535,12 @@ export function UpkeepDialog({ kind, effort, onClose }: { kind: Upkeep; effort: 
             <p className="text-sm text-muted-foreground">{u.empty}</p>
           ) : planned(kind) ? (
             <PlanView sections={upkeepPlan(lines)} {...(pick ? { skip, onSkip } : {})} />
+          ) : kind === "close" ? (
+            <ArchivePreview lines={lines} />
           ) : (
-            <LinesView lines={lines} />
+            <ul className="space-y-1 rounded-lg bg-muted px-3 py-2 font-mono text-xs">
+              {lines.map((line, i) => <li key={i}>{line}</li>)}
+            </ul>
           )}
         </DialogPanel>
         <DialogFooter>

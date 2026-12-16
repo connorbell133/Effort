@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { archiveLines, archiveSummary } from "./archive.logic.ts";
+import { archiveLines, archivePreviewSteps, archiveSummary } from "./archive.logic.ts";
 
 const preview = [
   "would close builder (agent)",
@@ -35,5 +35,19 @@ test("archiveSummary puts each item of the result on its own line, kept items la
     "Killed the Rex session qa-throwaway",
     "Kept worktree qa-n (/w/qa-n)",
     "Kept remote branch origin/qa-n",
+  ]);
+});
+
+test("archive confirmation uses action labels and preserves uncommitted-file warnings", () => {
+  assert.deepEqual(archivePreviewSteps([
+    ...archiveLines(preview).steps,
+    "uncommitted in builder (/w/b): M README.md",
+    "would mark it archived (its Rex session is already gone)",
+  ]), [
+    { text: "Close builder (agent)", warning: false },
+    { text: "Write the final handoff", warning: false },
+    { text: "End Rex session qa-throwaway", warning: false },
+    { text: "Uncommitted in builder (/w/b): M README.md", warning: true },
+    { text: "Mark this effort as archived. Its Rex session has already ended.", warning: false },
   ]);
 });
