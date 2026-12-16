@@ -76,6 +76,16 @@ export class UpkeepPlan {
   }
 
   get attribution(): { by?: string | null } { return this.actor === undefined ? {} : { by: this.actor }; }
+  /** The fingerprint `offer` gives `key` with this identity. */
+  fingerprintOf(key: string, identity: unknown): string {
+    return upkeepFingerprint([this.scope, this.session, key, identity]);
+  }
+
+  /** The fingerprint the person confirmed for `key`, while it is still to be offered. */
+  confirmed(key: string): string | undefined {
+    return this.remaining.get(upkeepFingerprint([this.scope, key]));
+  }
+
   get dry(): boolean { return this.expected === undefined; }
   get lines(): string[] { return this.dry ? this.preview.lines : this.result.lines; }
 
@@ -85,7 +95,7 @@ export class UpkeepPlan {
   ): Promise<boolean> {
     this.signal?.throwIfAborted();
     const id = upkeepFingerprint([this.scope, key]);
-    const fingerprint = upkeepFingerprint([this.scope, this.session, key, identity]);
+    const fingerprint = this.fingerprintOf(key, identity);
     if (this.dry) {
       this.preview.resources.push({ id, fingerprint, label, ...(skipKey ? { skipKey } : {}) });
       if (line) this.lines.push(line);
