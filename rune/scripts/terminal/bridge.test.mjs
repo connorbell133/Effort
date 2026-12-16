@@ -296,6 +296,11 @@ test("signed Rex grids fence resize and transport overflow requires a fresh snap
   command("text", { data: "fixture" });
   assert.ok(operations.some(([method, recipient]) => method.endsWith(".write") && recipient === binding.block));
 
+  // A drained burst reports its transport backlog peak once.
+  deliver(Buffer.concat(Array.from({ length: 8 }, () => grid(86, 34, null))));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(diagnostics.filter(d => d.event === "output-queue").map(d => [d.peak, d.capacity]), [[7, 4096]]);
+
   // Each signed grid becomes an ordered packet. Keeping delivery in this turn holds the read loop.
   const queuedHighWater = 4096;
   const update = grid(86, 34, null);
