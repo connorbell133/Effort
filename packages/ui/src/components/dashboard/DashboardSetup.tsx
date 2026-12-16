@@ -14,6 +14,7 @@ import { Input } from "../ui/input";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { toastManager } from "../ui/toast";
 import { errorText } from "../../lib/errorText";
+import { canWriteSetting } from "../../lib/settingWrites";
 import { has, NOT_IN_BRIDGE } from "./DashboardActions";
 import { editText } from "./dashboard.logic";
 
@@ -69,7 +70,7 @@ export function EditableValue({
   const shown = display ?? settingValueText(target.value);
   const canEdit = target.project
     ? has("projectConfigUpdate")
-    : has("configSet") && has("configUnset");
+    : canWriteSetting(target.effortKey, false); // per key: a browser's host may refuse some (EFT-280)
   const scopeLabel = target.project ? "project" : "effort";
 
   const apply = async (what: () => Promise<unknown>, done: string) => {

@@ -218,7 +218,7 @@ export default function ChatView(props: ChatViewProps) {
         onEarlier={() => loadEarlier(blockId)} marker pending={delivery ? [delivery] : []} author="Team Lead" contentInsetEnd={0} /></div>
       <div className="mx-auto w-full max-w-(--chat-content-max-width) px-4 pb-5"><ComposerSurface.Shell><ComposerSurface.Host>
         <ChatComposer key={draft ?? blockId} draftKey={draft} visible blockId={blockId} blockName="Team Lead" disabled={leadDisabled}
-          upload={uploads ? async f => api.upload(effort, blockId, f.name, await base64(f)) : undefined}
+          upload={uploads ? async f => api.upload!(effort, blockId, f.name, await base64(f)) : undefined}
           onSend={async (text, paths) => {
             if (!channel.writable || !sameBinding(channel.writable, destination.current)) throw Error("Reconnect the Team Lead before sending.");
             await sendMessage(effort, blockId, composeMessage(text, paths), undefined, channel.writable, selected?.trace);
@@ -485,7 +485,7 @@ export default function ChatView(props: ChatViewProps) {
                             harness={live?.harness ?? null}
                             channel={models?.channel}
                             disabled={stoppedLead ? "This Team Lead has stopped." : terminalLead ? null : leadDisabled}
-                            upload={uploads ? async (f) => api.upload(home.name, block.id, f.name, await base64(f)) : undefined}
+                            upload={uploads ? async (f) => api.upload!(home.name, block.id, f.name, await base64(f)) : undefined}
                             footerControl={
                               models ? (
                                 <ModelPicker

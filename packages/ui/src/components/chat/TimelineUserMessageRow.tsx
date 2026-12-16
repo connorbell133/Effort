@@ -22,7 +22,7 @@ const ACTIONS_REVEAL_CLASS_NAME =
 const images = new Map<string, Promise<string>>();
 function uploadedImage(path: string): Promise<string> {
   let p = images.get(path);
-  if (!p) images.set(path, (p = api.file(path)));
+  if (!p) images.set(path, (p = api.file ? api.file(path) : Promise.reject(Error("This client cannot read uploads."))));
   return p;
 }
 

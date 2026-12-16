@@ -525,7 +525,7 @@ export const handlers = {
     });
     rex.changed({});
   },
-} satisfies Required<Omit<Bridge, "onChange" | "onPatch" | HostMethod>>;
+} satisfies Required<Omit<Bridge, "onChange" | "onPatch" | "settingsWrites" | HostMethod>>;
 
 
 /** What every bridge does on an engine event before passing it on: setup is asked again, a saved key reaches serve. */

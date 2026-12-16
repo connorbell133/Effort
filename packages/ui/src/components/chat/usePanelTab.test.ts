@@ -17,7 +17,7 @@ test("opening the same report again from Inbox explicitly selects File without c
   const opened: Array<[string, string | undefined]> = [];
   let step = 0;
   function Panel() {
-    const panel = usePanelTab(key, openTab({ file: true, initialTab: undefined, closed: true, stored: "inbox" }),
+    const panel = usePanelTab(key, openTab({ file: true, initialTab: undefined, closed: true, stored: "inbox", reads: { session: true, changes: true } }),
       (path, block) => opened.push([path, block]));
     selections.push(panel.active);
     switch (step++) {

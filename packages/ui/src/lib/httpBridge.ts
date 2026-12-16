@@ -6,9 +6,15 @@ import type { Bridge, Patch } from "../shared/effort.ts";
  */
 export async function httpBridge(): Promise<Bridge | null> {
   try {
+    // /bridge/info says what the host's bridge does with what it lists (settingsWrites); an older host answers without it.
+    type Info = { settingsWrites?: unknown };
+    const info: Promise<Info> = fetch("/bridge/info", { signal: AbortSignal.timeout(3000) })
+      .then(async (res) => (res.ok ? ((await res.json()) as Info) : {}))
+      .catch(() => ({}));
     const r = await fetch("/bridge", { signal: AbortSignal.timeout(3000) });
     if (!r.ok) return null;
     const names: string[] = await r.json(); // the SPA fallback's HTML throws here: no bridge
+    const settingsWrites = (await info).settingsWrites === "scoped" ? ("scoped" as const) : undefined;
     const call = (name: string) => async (...args: unknown[]) => {
       const res = await fetch(`/bridge/${name}`, {
         method: "POST",
@@ -61,6 +67,7 @@ export async function httpBridge(): Promise<Bridge | null> {
     };
     return {
       ...Object.fromEntries(names.map((n) => [n, call(n)])),
+      ...(settingsWrites ? { settingsWrites } : {}),
       onChange: cb => subscribe(subs, cb),
       onPatch: cb => subscribe(patchSubs, cb),
     } as Bridge;

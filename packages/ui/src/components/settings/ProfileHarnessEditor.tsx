@@ -55,7 +55,8 @@ function HarnessFields({ effort, profile, scope, rows, fields, agent, model, onE
   const selected = agents.find(a => a.name === nextAgent);
   const kind = selected?.fields.kind?.value;
   const takesModel = takesProfileModel(selected);
-  const catalogKind = takesModel && isKind(kind) && kind !== "opencode" ? kind : null;
+  // A browser on the gateway has no model catalog: the model is typed instead of failing to load one.
+  const catalogKind = takesModel && isKind(kind) && kind !== "opencode" && api.profileModels ? kind : null;
   const host = remoteHost(effort);
   const catalog = useLiveState(catalogKind && `${host ?? ""}#${catalogKind}`, () => api.profileModels!(catalogKind!, host), { onFocus: true });
   const models = catalog.value ?? [];
@@ -92,7 +93,7 @@ function HarnessFields({ effort, profile, scope, rows, fields, agent, model, onE
   };
   const warning = !dirty && (global ? fields.model?.problem : profile.model_warning ?? fields.model?.problem);
   const status = !takesModel ? `${nextAgent} does not take a profile model.` :
-    !catalogKind ? "No model catalog for this harness." :
+    !catalogKind ? (api.profileModels ? "No model catalog for this harness." : "Models are picked in the Effort desktop app: this browser has no model list.") :
     catalog.error ? "Could not load the model catalog." :
     !catalog.value ? "Loading models…" :
     !models.length ? "The harness listed no models." :

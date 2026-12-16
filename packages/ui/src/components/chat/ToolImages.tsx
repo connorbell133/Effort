@@ -18,7 +18,9 @@ function ToolImageView({ blockId, image }: { blockId: string; image: ToolImage }
   useEffect(() => {
     const key = `${blockId}\n${image.tool}\n${image.index}`;
     let p = loaded.get(key);
-    if (!p) loaded.set(key, (p = api.toolImage(blockId, image.tool, image.index)));
+    if (!p) loaded.set(key, (p = api.toolImage
+      ? api.toolImage(blockId, image.tool, image.index)
+      : Promise.reject(Error("open this chat in the Effort desktop app to see it"))));
     let live = true;
     p.then(
       (url) => live && setSrc(url),

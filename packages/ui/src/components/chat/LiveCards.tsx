@@ -1,6 +1,7 @@
 // Above the composer, for a block whose channel has them (BlockModels.channel): the approval questions its harness asks
 // now, answered here over its server (the same question stays answerable in its terminal; either answer closes both),
 // and the message it is writing, as it streams. Both are live state: the transcript row replaces the text when it lands.
+import { need } from "../../lib/bridge";
 import { useGT } from "../../lib/i18n";
 import { ShieldQuestionIcon } from "lucide-react";
 import { useState } from "react";
@@ -31,7 +32,7 @@ function ApprovalCard({ effort, blockId, a }: { effort: string; blockId: string;
   const answer = async (decision: "accept" | "acceptForSession" | "decline") => {
     setBusy(true);
     try {
-      await api.approve!(effort, blockId, a.id, decision);
+      await need("approve")(effort, blockId, a.id, decision);
     } catch (e) {
       setBusy(false);
       toastManager.add({ type: "error", title: gt`Could not answer`, description: errorText(e) });

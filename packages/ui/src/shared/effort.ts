@@ -535,31 +535,37 @@ export interface Found {
 }
 
 export interface Bridge extends EffortActions {
-  openSetupTerminal(id: string): Promise<void>;
+  /**
+   * "scoped": configSet, configPatch and configUnset take only the keys of the scoped settings policy
+   * (shared/settingsPolicy.ts), as `rex-effort serve --http` does for a browser; the rest change on the host. Absent: the
+   * client writes every key (the desktop app falls back to the local editor operations). See lib/settingWrites.ts.
+   */
+  readonly settingsWrites?: "scoped";
+  openSetupTerminal?(id: string): Promise<void>;
   /** host: another host's setup, for Settings → Connections; its own by default. */
   setupStatus(explicit?: boolean, host?: Host): Promise<import("./setup").SetupSnapshot>;
-  saveLinearKey(key: string): Promise<void>;
-  removeLinearKey(): Promise<void>;
+  saveLinearKey?(key: string): Promise<void>;
+  removeLinearKey?(): Promise<void>;
   /**
    * portfolio and board answer the main process's last value at once and refresh it in the background. null (HTTP
    * bridge only): nothing loaded yet; a change event follows when it lands.
    */
   portfolio(): Promise<EffortSummary[] | null>;
   board(effort: string): Promise<EffortHome | null>;
-  transcript(blockId: string): Promise<ChatMessage[]>;
+  transcript?(blockId: string): Promise<ChatMessage[]>;
   /** Part of a block's chat (TranscriptSlice): its tail, what changed since the asker's last slice, or earlier messages. */
   transcriptSlice(blockId: string, q: TranscriptQuery): Promise<TranscriptSlice>;
   /** A tool result's image (ToolImage) as a data URL, read out of the block's transcript, live or archived. */
-  toolImage(blockId: string, tool: string, index: number): Promise<string>;
+  toolImage?(blockId: string, tool: string, index: number): Promise<string>;
   send(effort: string, blockId: string, text: string, binding?: LeadBinding | TerminalLead): Promise<void>;
   /**
    * Saves a file attached in the block chat under the effort's state dir (`uploads/<block>/<time>-<name>`) and answers
    * its absolute path. Refuses files over MAX_UPLOAD_BYTES (shared/attachments.ts); never overwrites.
    */
-  upload(effort: string, blockId: string, name: string, base64: string): Promise<string>;
+  upload?(effort: string, blockId: string, name: string, base64: string): Promise<string>;
   /** An uploaded image (a path `upload` answered) as a data URL; refuses any other path. */
-  file(path: string): Promise<string>;
-  openInRex(blockId: string): Promise<void>;
+  file?(path: string): Promise<string>;
+  openInRex?(blockId: string): Promise<void>;
   /**
    * For each path a block's chat names (absolute, `~/…`, or relative to the block's cwd): the real path when it is a
    * text file `readFile` would answer, else null. At most 200. Optional: an older HTTP bridge lacks it.

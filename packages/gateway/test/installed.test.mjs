@@ -466,6 +466,8 @@ test("installed gateways preserve browser permissions and remote recovery across
       "upkeepApply", "upkeepPreview"].sort());
     assert.equal(info.version, hostRelease);
     assert.equal(info.artifactVersion, JSON.parse(readFileSync(join(root, "packages/gateway/package.json"), "utf8")).version);
+    // The browser shows the settings this host refuses (harness commands and flags) as read-only (EFT-280).
+    assert.equal(info.settingsWrites, "scoped");
     for (const name of ["requestEngine", "linear-credential-changed", "saveLinearKey", "dictate", "file",
       "approve", "live", "key", "answerPrompt", "terminal.approve", "service.start", "hostSet"]) {
       assert.equal(info.methods.includes(name), false);

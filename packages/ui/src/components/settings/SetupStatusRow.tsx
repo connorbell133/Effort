@@ -15,7 +15,7 @@ export function SetupStatusRow({ item, stale, canOpenTerminal, compact = false, 
     if (!item.action) return;
     setBusy(true);setMessage("");
     try {
-      if (canOpenTerminal) {await api.openSetupTerminal(item.id);setMessage("Opened in Terminal. Press Enter there to run, then Check again here.");}
+      if (canOpenTerminal && api.openSetupTerminal) {await api.openSetupTerminal(item.id);setMessage("Opened in Terminal. Press Enter there to run, then Check again here.");}
       else {await navigator.clipboard.writeText(item.action.command);setMessage("Command copied. Run it in your Mac’s terminal, then Check again.");}
     } catch {setMessage(`Could not open setup. Run this command in your terminal:\n${item.action.command}`);}
     finally {setBusy(false);}

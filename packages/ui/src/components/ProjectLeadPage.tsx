@@ -1,3 +1,4 @@
+import { need } from "../lib/bridge";
 import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import type { LeadRoute } from "../shared/projectOpen";
@@ -87,7 +88,7 @@ function Opening({ selection }: { selection: Selection }) {
     setRoute(null);
     void (async () => {
       const plan = selection.ticket ? await window.desktopBridge!.folderProvider!(selection.ticket) :
-        await api.projectProvider!(selection.member!);
+        await need("projectProvider")(selection.member!);
       if (!current()) return;
       selection.trace.mark("provider");
       setProvider(plan.existing ? plan.agent : agent ?? plan.agent);

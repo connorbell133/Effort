@@ -56,10 +56,12 @@ const routes = {
 } as const satisfies Record<string, Route>;
 
 /**
- * The named bridge methods a browser on this gateway cannot call, on purpose. The shared UI says the operation is
- * unavailable in this client rather than failing. Every other named method has a route above (see the test).
+ * The named bridge methods a browser on this gateway cannot call, on purpose. The gateway's /bridge leaves them out,
+ * so the shared UI sees `api.x` undefined and hides or explains the feature: each is optional in the UI's Bridge type
+ * (the desktop app checks that at compile time, browserBridgeTypes.ts). Every other named method has a route above
+ * (see the test).
  */
-export const browserUnsupported: ReadonlySet<BridgeMethod> = new Set<BridgeMethod>([
+const unsupported = [
   // The desktop app's own Keychain, terminal and Rex windows.
   "openSetupTerminal", "saveLinearKey", "removeLinearKey", "openInRex",
   // Files, uploads and diffs on the host's disk.
@@ -75,7 +77,9 @@ export const browserUnsupported: ReadonlySet<BridgeMethod> = new Set<BridgeMetho
   "dictate", "dictation", "dictationModels",
   // Host administration.
   "hostSet", "addProject", "folders",
-]);
+] as const satisfies readonly BridgeMethod[];
+export type BrowserUnsupportedMethod = (typeof unsupported)[number];
+export const browserUnsupported: ReadonlySet<BridgeMethod> = new Set<BridgeMethod>(unsupported);
 
 export type BrowserMethod = keyof typeof routes;
 
@@ -153,9 +157,10 @@ export function browserCall(method: BrowserMethod, raw: readonly unknown[], host
     host = next;
   }
 
-  function identity(value: unknown, kind: HostArgument, unqualifiedHost?: "local"): string {
+  function identity(raw: unknown, kind: HostArgument, unqualifiedHost?: "local"): string {
     const matches = kind === "block" ? blockId : effortId;
-    text(value, method);
+    text(raw, method);
+    let value: string = raw;
     const at = value.lastIndexOf("@");
     const suffix = at < 0 ? "" : value.slice(at + 1);
     const candidate = hostOf(value, hosts);
