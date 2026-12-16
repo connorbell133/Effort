@@ -83,7 +83,8 @@ import { burstFlagClash, effortStart, forkRefusal, makeEffortCheckout, ownChecko
 import { checkExistingCodex, serverStart, interruptThread, threadHold, type FirstTurn } from "./codex.ts";
 import { burstCheck, burstLocation, otherBlocks, replacementTarget, resolveBurstRun, type BurstCheckOptions } from "./burstCheck.ts";
 import { settle, switchCheck, switchHarness } from "./switch.ts";
-import { ownBrief, readonlyBaseline, replacementBrief } from "./blockControl.ts";
+import { ownBrief, replacementBrief } from "./blockControl.ts";
+import { checkoutStart } from "./checkoutStart.ts";
 import { executable, harnessExitedNotice, running, runtimeCommand, supervise, supervisorCommand } from "./supervisor.ts";
 
 const directory = (p: string) => statSync(p, { throwIfNoEntry: false })?.isDirectory();
@@ -914,6 +915,8 @@ async function startBlock(
     const checkoutBranch = newBranch || branch(path) || null;
     // Capture the checkout before the new agent can change it.
     const outcome = freezeFinishContract(checks, c.check_commands, path, checkoutBranch);
+    // What was already changed there, so its own changes can be told from the person's and other blocks'.
+    const start = checkoutStart(path);
     context.signal?.throwIfAborted();
     // Validation has passed. Retire the old block before the daemon starts its successor's turn.
     a.replaces?.stop?.();
@@ -989,7 +992,8 @@ async function startBlock(
       ...(a.replaces?.movedFrom ? { moved_from: a.replaces.movedFrom } : {}),
       ...(a.forkInfo ?? {}),
       // A read-only profile: what the checkout held when it started, so done can tell what it changed.
-      ...(p.readonly ? { readonly: readonlyBaseline(path) ?? { dirty: [] } } : {}),
+      ...(start ? { start } : {}),
+      ...(p.readonly ? { readonly: start ? { dirty: start.dirty } : { dirty: [] } } : {}),
       ...(boot ? { bootstrap: { copied: boot.copied, setup: boot.setup, passed: boot.passed } } : {}),
       ...(a.follows ? { after: a.follows.after } : {}),
       at: settledAt,

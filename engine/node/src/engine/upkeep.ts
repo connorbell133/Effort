@@ -1,7 +1,7 @@
 import { requestLocalOperation } from "./operationClient.ts";
 import { hasCallerGitEnvironment } from "./workflowEnvironment.ts";
 import type { UpkeepAction } from "../shared/upkeep.ts";
-import { existsSync, mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import {
   acquireLock,
@@ -26,13 +26,14 @@ import { canonicalCheckoutPath, claimCheckout } from "./checkoutRuntime.ts";
 import { freePinned, policyOf } from "./checkoutPolicy.ts";
 import { guardDir, readRegistry, removeGuard } from "./ownership.ts";
 import { guardPublicationLock } from "./sharedCheckouts.ts";
-import { branch, checkoutOf, fetchPrs, jjOnly, repoOf, topLevel, worktrees } from "./gitinfo.ts";
+import { branch, checkoutOf, fetchPrs, jjOnly, repoOf, worktrees } from "./gitinfo.ts";
 import { board, collect, doctor, handoff, handoffText, held, inbox, mapSource, portfolio, roles, ticketRows } from "./model.ts";
 import { autoAct, detachMemo, holdEngine, startDue } from "./acting.ts";
 import { queueOf, startStandaloneQueueWhenReady } from "./queue.ts";
 import { verdictMark } from "./verdicts.ts";
 import { ignoredNote, sweepPlannedForks } from "./forks.ts";
 import { archiveLeftovers, doneLine, leftoverLine } from "./archiveLeftovers.ts";
+import { checkoutChanges, ownChanges } from "./checkoutStart.ts";
 import { gitCleanupState, observedGitHead, StaleUpkeep, upkeepFingerprint, upkeepMessage, UpkeepPlan } from "./upkeepPlan.ts";
 
 function currentUpkeepSession(cfg: Bag, expected: string | null): Bag[] {
@@ -138,6 +139,8 @@ export function archiveEntry(b: Bag, st: Bag, screen: string | null = null, at?:
     predecessor = st.predecessors?.[b.id];
   return {
     ...(predecessor ? { predecessor } : {}),
+    // Who started it, so its closed chat still names its parent; null for the orchestrator's own bursts.
+    ...(sp.parent ? { parent: sp.parent } : {}),
     ...(sp.handed_to ? { handed_to: sp.handed_to, handed_to_block: sp.handed_to_block } : {}),
     ...Object.fromEntries(["switch_at", "switch_model"].filter((k) => k in tr).map((k) => [k, tr[k]])),
     name: b.name || sp.name || b.id.slice(-8),
@@ -224,12 +227,35 @@ function retire(cfg: Bag, b: Bag, sid: string, verify?: () => Bag): string | nul
   archive(cfg, b, screen);
   return screen;
 }
+/**
+ * Each burst's uncommitted changes that are its own: not those already in its checkout when it started. A burst can
+ * work in a checkout the person and other blocks share (its main checkout), and their files are not the burst's.
+ */
+function ownUncommitted(st: Bag): Array<{ name: string; dir: string; code: string; path: string }> {
+  const rows: Array<{ name: string; dir: string; code: string; path: string }> = [];
+  const seen = new Set<string>();
+  const status = new Map<string, ReturnType<typeof checkoutChanges>>();
+  for (const sp of Object.values(st.spawned) as Bag[]) {
+    if (!sp.dir) continue;
+    if (!status.has(sp.dir)) status.set(sp.dir, checkoutChanges(sp.dir));
+    for (const entry of ownChanges(sp, status.get(sp.dir) ?? [])) {
+      const key = sp.dir + "\0" + entry.path;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      rows.push({ name: sp.name, dir: sp.dir, ...entry });
+    }
+  }
+  return rows;
+}
+/** A changed file's size and times, without reading it: the burst's own work moving on after the preview shows here. */
+function fileIdentity(path: string): string[] | null {
+  const info = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  return info ? [String(info.size), String(info.mtimeNs), String(info.ctimeNs)] : null;
+}
 function closePreviewLines(cfg: Bag, d: Bag): string[] {
   const st = loadState(cfg),
     did = "would ",
     keep: Bag[] = d.blocks.filter((b: Bag) => b.role !== "cockpit");
-  const dirs = new Map<string, Bag>();
-  for (const sp of Object.values(st.spawned) as Bag[]) if (sp.dir) dirs.set(sp.dir, sp);
   const out: string[] = [];
   const warned = new Set<string>();
   const warnJj = (dir: string, name: string) => {
@@ -240,17 +266,8 @@ function closePreviewLines(cfg: Bag, d: Bag): string[] {
     return true;
   };
   for (const b of keep) warnJj(b.cwd, b.name);
-  for (const [dir, sp] of dirs) {
-    if (warnJj(dir, sp.name)) continue;
-    let status: string;
-    try {
-      status = run("git", "-C", dir, "status", "--porcelain");
-    } catch {
-      continue;
-    }
-    for (const line of status.split("\n").filter((s) => s.trim()))
-      out.push(`uncommitted in ${sp.name} (${dir}): ${line.trim()}`);
-  }
+  for (const sp of Object.values(st.spawned) as Bag[]) if (sp.dir) warnJj(sp.dir, sp.name);
+  for (const row of ownUncommitted(st)) out.push(`uncommitted in ${row.name} (${row.dir}): ${row.code.trim()} ${row.path}`);
   const ids = new Set(keep.map((b) => b.id)),
     gone = Object.keys(st.spawned).filter((k) => !ids.has(k) && !st.archived[k]);
   out.push(...keep.map((b) => `${did}close ${b.name} (${b.role})`));
@@ -281,13 +298,13 @@ export async function closePlanned(
   const guardRecords = new Map(policyGuards(st));
   for (const { dir, registry } of guards()) guardRecords.set(dir, registry.checkout);
   const pending = (state: Bag) => queueOf(state).some(entry => entry.claim?.running || entry.claim?.dispatching);
-  const checkoutStates = (state: Bag, blocks: Bag[]) => [...new Set([
-    ...Object.values<Bag>(state.spawned).map(item => item.dir), ...blocks.map(b => b.cwd),
-  ].map(path => topLevel(path)).filter((path): path is string => !!path && !jjOnly(path)))].sort()
-    .map(path => [path, gitCleanupState(path, "archive").fingerprint]);
+  // What the preview tells about checkouts: each burst's own uncommitted changes (and its files' sizes and times, so
+  // work still going on shows) and what archive keeps on disk.
+  // Archive changes no checkout, so build output, caches and the person's own files there are not part of it.
   const observation = (state: Bag, blocks: Bag[]) => upkeepFingerprint([
     blocks.map(cleanupBlockIdentity).sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
-    checkoutStates(state, blocks), state.spawned, state.checkout_policy, pending(state), guards(),
+    ownUncommitted(state).map(row => [row.dir, row.code, row.path, fileIdentity(join(row.dir, row.path))]),
+    archiveLeftovers(cfg, state), state.spawned, state.checkout_policy, pending(state), guards(),
   ]);
   const expected = observation(st, d.blocks);
   const lines = closePreviewLines(cfg, d);

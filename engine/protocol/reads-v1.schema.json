@@ -299,6 +299,12 @@
           "predecessor": {
             "type": "string"
           },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
             "type": "string"
           },

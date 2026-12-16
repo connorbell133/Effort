@@ -17,7 +17,8 @@ import { checksReport, doneDefault, openBurstPr, openPr, postProof, proofComment
 import { callerExecutionContext } from "./callerExecution.ts";
 import { runCallerFinishOperation, runFinishOperation } from "./finishOperations.ts";
 import { finishTexts, signal } from "./localCommands.ts";
-import { triage, unmet } from "./model.ts";
+import { finishChecks, triage, unmet } from "./model.ts";
+import { checkoutStart } from "./checkoutStart.ts";
 import { dueNudges } from "./acting.ts";
 import { putVerdict } from "./verdicts.ts";
 import { freezeFinishContract, observeBoardWork, readWorkOutcomeEvidence, rememberWorkLaunch } from "./workOutcomeEvidence.ts";
@@ -941,4 +942,47 @@ console.log(JSON.stringify(process.argv[2] === "session" ? rows : block));
   assert.equal(f.calls().filter(([, action]) => action === "comment").length, 1);
   assert.equal(privateOperation("proof.post", proof, join(f.root, "missing.json")).error.code, "invalid_request");
   assert.equal(privateOperation("proof.post", { ...proof, cwd: f.root }).error.code, "invalid_request");
+});
+
+test("a burst that changed nothing finishes on its report, and needs its PR again once it changes something", async (t) => {
+  const f = fixture(t);
+  const head = f.git(f.dir, "rev-parse", "HEAD");
+  // The checkout already held the person's untracked folder when the burst started: that is not the burst's change.
+  mkdirSync(join(f.dir, "theirs"));
+  writeFileSync(join(f.dir, "theirs", "report.json"), "{}");
+  f.setRec({ start: { head, dirty: ["theirs/report.json"] } });
+  mkdirSync(join(f.root, "reports"));
+  writeFileSync(f.report, "# looked, changed nothing\n");
+  const spawned = () => JSON.parse(readFileSync(f.cfg.state, "utf8")).spawned["block:me"];
+
+  assert.equal(await doneDefault(f.cfg, f.conf, 0), f.report);
+  assert.equal(spawned().nothing_to_publish, true);
+  assert.deepEqual(finishChecks(spawned()), ["report"]);
+
+  // A file of its own is work a PR should hold.
+  writeFileSync(join(f.dir, "mine.txt"), "x");
+  await assert.rejects(doneDefault(f.cfg, f.conf, 0), /not finished/);
+  assert.equal(spawned().nothing_to_publish, undefined);
+  assert.deepEqual(finishChecks(spawned()), ["pr", "green", "report"]);
+
+  // So is a commit.
+  rmSync(join(f.dir, "mine.txt"));
+  f.git(f.dir, "commit", "-q", "--allow-empty", "-m", "more");
+  await assert.rejects(doneDefault(f.cfg, f.conf, 0), /not finished/);
+
+  // A burst recorded before starts were kept still needs its PR.
+  f.setRec({});
+  await assert.rejects(doneDefault(f.cfg, f.conf, 0), /not finished/);
+});
+
+test("an edit to a path that was already changed when the burst started is the burst's own", async (t) => {
+  const f = fixture(t);
+  writeFileSync(join(f.dir, "shared.txt"), "the person's draft");
+  f.setRec({ start: checkoutStart(f.dir) });
+  mkdirSync(join(f.root, "reports"));
+  writeFileSync(f.report, "# report\n");
+  assert.equal(await doneDefault(f.cfg, f.conf, 0), f.report);
+
+  writeFileSync(join(f.dir, "shared.txt"), "the person's draft, changed by the burst");
+  await assert.rejects(doneDefault(f.cfg, f.conf, 0), /not finished/);
 });
