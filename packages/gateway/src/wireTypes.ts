@@ -27,6 +27,11 @@ export interface HostStatus {
   error: string | null;
   efforts: number;
   at: string | null;
+  /**
+   * How the host takes config writes, from its /bridge/info: "scoped" (`rex-effort serve --http`) accepts only the
+   * scoped settings policy's keys, whoever forwards them; absent, every key (a desktop app, or a host from before it said).
+   */
+  settingsWrites?: "scoped";
 }
 
 export interface CreatedEffort extends NamedRow {

@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
 import {
   downFindings, engineWrapper, forbiddenProcesses, isBusy, isHelper, judgeRefusal, openEffortApps, parseArgs, parseInvocations, rexShim,
+  watchDesktop,
 } from "./live-rex-check-support.mjs";
 
 const HELP = `Usage: node apps/desktop/scripts/live-rex-check.mjs [options]
@@ -33,8 +34,10 @@ const HELP = `Usage: node apps/desktop/scripts/live-rex-check.mjs [options]
   --launch            after the engine is back, really start one burst from the desktop and one from the browser
   --out DIR           where the report and screenshot go (default: ./live-rex-check-<time>)
 
-Quit the Effort app first. Exit code 0: every check passed. 1: a check failed. 2: inconclusive (something else
-started the engine while it was meant to be down, or the setup was not usable).`;
+Quit the Effort app, and any desktop run from a checkout, first. The check's own desktop is called Electron in the
+app switcher: quitting it during the run fails the run. Its output is in desktop.log. Exit code 0: every check passed.
+1: a check failed, or the check's desktop closed before the check closed it. 2: inconclusive (something else started
+the engine while it was meant to be down, or the setup was not usable).`;
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const desktopDir = join(repo, "apps/desktop");
@@ -166,10 +169,18 @@ function browserSurface(name, base, password) {
   };
 }
 
-function desktopSurface(page) {
+/** The desktop's preload API. Once its process has exited, every call fails with "the desktop closed", never a refusal. */
+function desktopSurface(page, gone) {
   return {
     name: "desktop",
-    call: (method, args) => whenNotBusy(() => page.evaluate(([name, values]) => window.rexEffort[name](...values), [method, args])),
+    call: (method, args) => whenNotBusy(async () => {
+      if (gone()) throw Error(gone());
+      try {
+        return await page.evaluate(([name, values]) => window.rexEffort[name](...values), [method, args]);
+      } catch (error) {
+        throw gone() ? Error(`${gone()}: ${error?.message ?? error}`) : error;
+      }
+    }),
   };
 }
 
@@ -210,7 +221,8 @@ async function main() {
 
   // Preflight: nothing else may start the engine while it is meant to be down.
   const others = openEffortApps(processList());
-  if (others.length) throw new Inconclusive("Quit the Effort app first (Cmd-Q), then run this again:\n" + others.join("\n"));
+  if (others.length) throw new Inconclusive("Quit the Effort app and any desktop run from a checkout (electron-vite preview or dev) first, "
+    + "then run this again. Quit them before the run, not during it: the check's own desktop is also called Electron.\n" + others.join("\n"));
   const layout = appLayout(options.app);
   const realRex = findRex();
   if (!realRex) throw new Inconclusive("No Rex CLI found on your login shell's PATH. Open Rex and try again.");
@@ -233,7 +245,7 @@ async function main() {
   writeFileSync(wrapper, engineWrapper({ log: engineLog, down: downFlag, runtime: layout.executable, entry: layout.entry, electron: true, shimDir }), { mode: 0o755 });
   writeFileSync(join(shimDir, "rex"), rexShim({ log: rexLog, realRex }), { mode: 0o755 });
 
-  let app, appProcess, gateway, lockHolder;
+  let app, appProcess, gateway, lockHolder, desktopWatch;
   let ownerPid;
   let overrideSet = false; // the check gave the effort its own nudge_after, which it must take away again
   let restoreSetting;
@@ -257,13 +269,18 @@ async function main() {
     delete env.ELECTRON_RUN_AS_NODE;
     delete env.REX_BLOCK;
     delete env.REX_SESSION;
-    log("Opening the desktop app");
+    log("Opening the desktop app. It shows as Electron in the app switcher and the Dock: leave it open until the check ends.");
     app = await _electron.launch({ executablePath: layout.executable, args: [...layout.args, ...(process.platform === "linux" ? ["--disable-gpu"] : [])], env });
     appProcess = app.process();
+    report.desktop = { pid: appProcess.pid, log: join(out, "desktop.log") };
+    desktopWatch = watchDesktop(appProcess, report.desktop.log);
+    const gone = desktopWatch.gone;
+    // Anything that waits on the desktop stops when it is gone, with why, instead of timing out later.
+    const whileOpen = promise => Promise.race([promise, desktopWatch.exited.then(() => { throw Error(gone()); })]);
     const desktopPid = await app.evaluate(() => process.pid);
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.rexEffort, null, { timeout: 30_000 });
-    const desktop = desktopSurface(page);
+    const desktop = desktopSurface(page, gone);
     restoreSetting = () => desktop.call("configUnset", [report.effort, "nudge_after"]);
     const owner = await waitFor("the engine to answer", ping, 60_000);
     ownerPid = owner.pid;
@@ -404,6 +421,7 @@ async function main() {
       note(`Not the check's: ${row.command} (from ${row.ancestry.join(" < ") || row.ppid}). An older client is still running; stop it to keep it out of the next run.`);
     const findings = downFindings({ engineCalls: downEngine, rexCalls: downRex, processes, desktopPid });
     check("no private helper, rex capture or rex events while the engine was down", findings.length === 0, findings.join("; "));
+    check("the desktop stayed open while the engine was down", !gone(), gone() ?? "");
     if (restarts.length) throw new Inconclusive("Something else started the engine while it was meant to be down: "
       + restarts.map(r => `${r.pid} ${r.command}`).join("; ") + ". Quit other Effort clients and run again.");
 
@@ -412,9 +430,10 @@ async function main() {
     lockHolder.stdin.end();
     const upMark = readLog(engineLog).length;
     const upAt = Date.now();
-    const again = await waitFor("the engine to start again", ping, 30_000);
+    if (gone()) throw Error(`${gone()}, so nothing can start the engine again. The after-restart checks did not run.`);
+    const again = await whileOpen(waitFor("the engine to start again", ping, 30_000));
     ownerPid = again.pid;
-    const reloaded = await settle(waitFor("the desktop Board", () => desktop.call("board", [effort]).catch(() => null), 30_000, 500), 35_000);
+    const reloaded = await settle(whileOpen(waitFor("the desktop Board", () => desktop.call("board", [effort]).catch(() => null), 30_000, 500)), 35_000);
     check("desktop Board reloads after the engine starts", !!reloaded.value, reloaded.error ?? (reloaded.timedOut ? "timed out" : ""));
     report.up.reloadMs = Date.now() - upAt;
     report.up.ownerPid = again.pid;
@@ -458,8 +477,16 @@ async function main() {
     }
     const upHelpers = readLog(engineLog).slice(upMark).filter(isHelper);
     check("no private helper with the engine up", upHelpers.length === 0, upHelpers.map(call => call.args).join("; "));
+    check("the desktop stayed open until the check closed it", !gone(), gone() ?? "");
+  } catch (error) {
+    // A desktop that closed by itself is a failed check, whatever stopped the run; say so in the report too.
+    if (desktopWatch?.gone() && !report.checks.some(entry => !entry.ok && entry.detail === desktopWatch.gone()))
+      check("the desktop stayed open until the check closed it", false, desktopWatch.gone());
+    // Whatever stopped the run after that (an engine that did not come back, a timeout) follows from it: a failure.
+    throw desktopWatch?.gone() && error instanceof Inconclusive ? Error(`${error.message} (${desktopWatch.gone()})`) : error;
   } finally {
     report.finished = new Date().toISOString();
+    if (desktopWatch) report.desktop.exit = desktopWatch.state.exit;
     report.engineCalls = readLog(engineLog);
     report.rexCalls = readLog(rexLog);
     writeFileSync(join(out, "report.json"), JSON.stringify(report, null, 2) + "\n");
@@ -476,9 +503,15 @@ async function main() {
     }
     gateway?.kill();
     if (app) {
+      if (desktopWatch) desktopWatch.state.closing = true;
       // The engine the desktop started holds the app's output pipes, so close can wait for it: do not let it.
       const closed = await settle(app.close(), 10_000);
       if (closed.timedOut) appProcess?.kill("SIGKILL");
+      if (desktopWatch) {
+        await settle(desktopWatch.exited, 5_000);
+        report.desktop.exit = desktopWatch.state.exit;
+        writeFileSync(join(out, "report.json"), JSON.stringify(report, null, 2) + "\n");
+      }
     }
     // Stop the engine this check's desktop started (it shares the desktop's output pipes). Leave any other owner alone.
     const last = await ping(500);
