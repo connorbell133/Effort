@@ -119,7 +119,7 @@ export function EditableValue({
           <button
             type="button"
             aria-label={`Edit ${target.label}: ${shown || "not set"}, from ${target.source}`}
-            className="group/value relative inline-flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md py-0.5 text-start outline-none hover:bg-black/[0.035] focus-visible:ring-2 focus-visible:ring-ring dark:hover:bg-white/[0.06]"
+            className="group/value relative inline-flex min-h-6 max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md py-0.5 text-start outline-none hover:bg-black/[0.035] focus-visible:ring-2 focus-visible:ring-ring dark:hover:bg-white/[0.06]"
           />
         }
       >

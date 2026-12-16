@@ -5,10 +5,11 @@ import { Outlet, createFileRoute, useLocation } from "@tanstack/react-router";
 
 import { AppRouteModal, AppRouteModalClose } from "../components/AppRouteModal";
 import { SettingsLeadRecovery } from "../components/LeadRecovery";
-import { SettingsBreadcrumb } from "../components/settings/SettingsBreadcrumb";
+import { SettingsBreadcrumb, settingsBreadcrumbLabel } from "../components/settings/SettingsBreadcrumb";
+import { usePageTitle } from "../hooks/usePageTitle";
 import { SettingsSidebarNav } from "../components/settings/SettingsSidebarNav";
 import { SidebarInset } from "../components/ui/sidebar";
-import { useGT } from "../lib/i18n";
+import { useGT, useMessages } from "../lib/i18n";
 
 export interface SettingsSearch {
   /** The effort whose settings the Effort section shows; the first live effort when absent. */
@@ -20,6 +21,10 @@ export interface SettingsSearch {
 function SettingsContentLayout() {
   const gt = useGT();
   const pathname = useLocation({ select: (location) => location.pathname });
+  const m = useMessages();
+  const section = settingsBreadcrumbLabel(pathname);
+  // The tab names the section, as the breadcrumb does (EFT-341): "Agents · Settings · Effort".
+  usePageTitle(section ? m(section) : null, gt`Settings`);
 
   return (
     <AppRouteModal label={gt`Settings`}>

@@ -189,8 +189,13 @@ export default function ChatView(props: ChatViewProps) {
   });
   // Stable, so the memoized messages re-render only when the links change.
   const fileLinks = useMemo(() => ({ known: knownFiles, open: openFile }), [knownFiles, openFile]);
+  // The project's lead is "Team Lead" wherever the page names it: its header, the guarded page and the tab (EFT-341).
+  const leadBlock = !!block && (block.id === home?.orchestrator || block.role === "orchestrator") && (!!listed?.isProjectLead || guarded);
+  const pageName = guarded && blockId && (!home || !block) || leadBlock ? "Team Lead"
+    : block && home ? blockTitle(block, home.blocks.find((b) => b.id === home.orchestrator)) : block?.name;
   // A missing session's page names the tab itself (SessionNotFound).
-  usePageTitleUnless(!home && effortMissing(host, effort, homeError, portfolio), block?.name, home?.session);
+  usePageTitleUnless(!home && effortMissing(host, effort, homeError, portfolio), pageName,
+    pageName === "Team Lead" ? listed?.projectName ?? home?.session : home?.session);
   const report = home && block ? doneReport(home.inbox, block.id) : undefined;
   const generation = report?.generation;
   // Looking at it reads it: its Done (unread) clears, now and whenever it finishes again while open.
@@ -274,13 +279,13 @@ export default function ChatView(props: ChatViewProps) {
   const orchestrator = home.blocks.find((b) => b.id === home.orchestrator);
   const isOrchestrator = block.id === home.orchestrator;
   const starter = startedBy(block, home.blocks, home.orchestrator, archived);
-  const teamLeadId = (isOrchestrator || block.role === "orchestrator") && (listed?.isProjectLead || guarded) ? block.id : undefined;
+  const teamLeadId = leadBlock ? block.id : undefined;
+  const conversationName = pageName ?? block.name;
   const stoppedLead = !!(teamLeadId && (closed || live?.state === "exited"));
   // A stopped lead effort can own a saved conversation without knowing which legacy block led it.
   const stoppedProjectHistory = closed && chat && localLead && listed?.live === false;
   const noLeadHistory = teamLeadId && !stoppedLead && !terminalOpen &&
     (guarded && !terminalLead ? !!leadDisabled : (terminalChat || chatState.error || chatState.messages?.length === 0));
-  const conversationName = teamLeadId ? "Team Lead" : blockTitle(block, orchestrator);
   // null = the effort's dashboard.
   const openBlock = (id: string | null) =>
     id === null

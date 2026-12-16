@@ -2,6 +2,9 @@ import { Link } from "@tanstack/react-router";
 import { ChevronRightIcon, PlusIcon } from "lucide-react";
 import { useState } from "react";
 
+import { usePageTitle } from "../hooks/usePageTitle";
+import { useRestoredScroll } from "../hooks/useRestoredScroll";
+
 import type { RecoveryAgent } from "../shared/leadRecovery";
 import { isElectron } from "../env";
 import { api, sampleData, useEffortsState } from "../lib/api";
@@ -30,6 +33,8 @@ export function ProjectPicker() {
   const [query, setQuery] = useState("");
   const { projects, ungrouped } = pickerProjects(efforts ?? [], query);
   const loadError = error;
+  usePageTitle("Projects");
+  const scroller = useRestoredScroll();
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden">
       {newFolder && <NewProjectFolder close={() => setNewFolder(false)} open={ticket => {
@@ -38,7 +43,7 @@ export function ProjectPicker() {
       <WorkspacePageHeader electron={isElectron} className="border-b border-border">
         <h1 className="text-sm font-medium">Projects</h1>
       </WorkspacePageHeader>
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-6 sm:px-8 sm:py-8">
+      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-5 py-6 sm:px-8 sm:py-8">
         <div className="mx-auto w-full max-w-xl space-y-4">
           <div className="flex items-center justify-between gap-3">
             <h2 className="text-sm font-medium">Choose a project</h2>
