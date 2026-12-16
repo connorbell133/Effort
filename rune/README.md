@@ -21,7 +21,7 @@ Run Cargo commands from `rune/` so rustup reads the pinned toolchain. The first 
 EFFORT_RUNE_ENGINE=installed cargo run --locked
 ```
 
-The window then starts empty and reads this Mac's owner through `rex-effort-engine serve --connect`, which starts the owner when none is running. It picks the executable as the desktop does: `REX_EFFORT_ENGINE_EXECUTABLE`, then `REX_EFFORT_ENGINE_ENTRY` (run with `node`), then `rex-effort-engine` on `PATH`. It only reads, and mutating controls stay unavailable.
+The window then starts empty and reads this Mac's owner through `rex-effort-engine serve --connect`, which starts the owner when none is running. It picks the executable as the desktop does: `REX_EFFORT_ENGINE_EXECUTABLE`, then `REX_EFFORT_ENGINE_ENTRY` (run with `node`), then `rex-effort-engine` on `PATH`. The window only reads, and mutating controls stay unavailable.
 
 `src/engine/` holds the protocol and one relay per host, and `src/live.rs` applies its updates to the window. A reply is applied only if nothing newer asked for the same thing, and a conversation only if the current selection asked for it. A host that goes away shows `host-unavailable` and is read again when the relay reconnects. Worker rows update from ordered Board patches. Rune keeps the last Board while fetching a fresh snapshot after a gap or reconnect. A reply can establish a new engine epoch, and subsequent frames from a retired epoch are discarded.
 
@@ -33,6 +33,32 @@ Limits of this stage:
 - A request has no timeout: a silent owner leaves a view empty until it is selected again.
 
 `tests/live_relay.rs` and `shows_one_live_worker_in_the_window` in `src/tests.rs` are ignored by default. They check one real worker against a private Effort stage; the header of `live_relay.rs` says how to run them.
+
+## Write recovery
+
+`src/engine/recovery.rs` and `writes.rs` hold the write path that the operator workflow (EFT-361) will use. No control calls it yet, so it has no visible actions.
+
+- `use_journal(path)` must succeed before anything is written. It holds an advisory lock on `path.lock` until it is dropped or the process dies, so a second opener is refused. An unreadable journal is refused too.
+- `submit(host, operation, params)` saves the identity (mode 0600) before the line is queued. An error means nothing was sent. An unfinished write with the same host, operation and inputs is not sent again.
+- Only the operations below are accepted. The journal holds the host, operation, ID, the listed inspect fields and a SHA-256 digest of the exact inputs. It never holds message, note or task text, replies or progress. Terminal keys and answers, approvals, settings and every other write are refused here; terminal typing stays on its attachment.
+
+| Operation | Inspect fields | After a lost reply |
+| --- | --- | --- |
+| `block.send` | `effort`, `block` | `InspectTarget` |
+| `burst.create` | `effort`, `name` | `CheckReceipt` |
+| `notes.append` | `effort` | `ConfirmRepeat` |
+| `queue.start` | `effort`, `name`, `expectedQueueId` | `InspectStatus` |
+
+- A lost reply never replays. What may follow comes from the operation's recovery class in `engine/protocol/operations-v1.json`, on the original host only:
+
+| State | Operator action |
+| --- | --- |
+| `CheckReceipt`, `Pending`, `Missing` | `check_receipt` |
+| `ConfirmRepeat` | `confirm_repeat` after checking the target, with the same input entered again |
+| `InspectTarget` | Inspect the original target (external effects) |
+| `InspectStatus` | Inspect progress and resources (long-running) |
+
+`dismiss` forgets an inspected submission. `tests/recovery.rs` injects the failures.
 
 ## Check the shell
 

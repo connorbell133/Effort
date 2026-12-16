@@ -1,0 +1,510 @@
+//! Failure injection for engine writes: replies are dropped, delayed and mismatched, the owner
+//! restarts, and a new client reloads the journal. Every outgoing line is checked.
+
+#![allow(dead_code)]
+
+#[path = "../src/engine/mod.rs"]
+mod engine;
+#[path = "../src/model.rs"]
+mod model;
+
+use std::fs;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use engine::recovery::{Class, Rejected, State, operation};
+use engine::transport::Client;
+use engine::{HostStatus, Reads};
+use serde_json::{Value, json};
+
+const UP: &str = r#"{"version":1,"engine":"typescript","link":"up"}"#;
+const DOWN: &str = r#"{"version":1,"engine":"typescript","link":"down"}"#;
+const OPS: [&str; 8] = [
+    "burst.create",
+    "operation.lookup",
+    "notes.append",
+    "block.send",
+    "queue.start",
+    "settings.set",
+    "terminal.key",
+    "portfolio",
+];
+
+/// A fresh journal path, removed with its directory when dropped.
+struct Journal(PathBuf);
+
+impl Journal {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("rune-journal-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        Self(dir.join("requests.json"))
+    }
+    fn text(&self) -> String {
+        fs::read_to_string(&self.0).unwrap_or_default()
+    }
+}
+
+impl Drop for Journal {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(self.0.parent().unwrap());
+    }
+}
+
+fn client(journal: &Journal) -> Reads {
+    let mut reads = Reads::new(["local".to_owned(), "studio".to_owned()]);
+    reads.use_journal(journal.0.clone()).unwrap();
+    connect(&mut reads, "local");
+    connect(&mut reads, "studio");
+    reads
+}
+
+fn connect(reads: &mut Reads, host: &str) {
+    reads.line(host, UP);
+    let ping = sent(reads).pop().expect("a ping").1;
+    let protocol = json!({"version": 1, "operations": OPS});
+    reply(
+        reads,
+        host,
+        &ping,
+        json!({"runtime": "typescript", "protocol": protocol}),
+    );
+    sent(reads);
+}
+
+fn sent(reads: &mut Reads) -> Vec<(String, Value)> {
+    reads
+        .take_outgoing()
+        .into_iter()
+        .map(|(host, line)| (host, serde_json::from_str(&line).unwrap()))
+        .collect()
+}
+
+/// The single frame just queued.
+fn one(reads: &mut Reads) -> (String, Value) {
+    let mut frames = sent(reads);
+    assert_eq!(frames.len(), 1, "{frames:?}");
+    frames.pop().unwrap()
+}
+
+fn reply(reads: &mut Reads, host: &str, frame: &Value, result: Value) {
+    reads.line(
+        host,
+        &json!({"version": 1, "id": frame["id"], "result": result}).to_string(),
+    );
+}
+
+fn refuse(reads: &mut Reads, host: &str, frame: &Value, code: &str) {
+    reads.line(
+        host,
+        &json!({"version": 1, "id": frame["id"], "code": code, "error": "no"}).to_string(),
+    );
+}
+
+fn state(reads: &Reads, id: &str) -> State {
+    reads
+        .submissions()
+        .iter()
+        .find(|e| e.id == id)
+        .expect(id)
+        .state
+        .clone()
+}
+
+fn burst() -> Value {
+    json!({"effort": "Atlas", "task": "Fix it"})
+}
+
+#[test]
+fn classes_come_from_the_manifest() {
+    assert_eq!(
+        operation("block.send"),
+        Some((Class::ExternalEffectUncertain, true))
+    );
+    assert_eq!(
+        operation("notes.append"),
+        Some((Class::ReceiptedWrite, false))
+    );
+    assert_eq!(operation("queue.start"), Some((Class::LongRunning, true)));
+    assert_eq!(operation("nope"), None);
+}
+
+#[test]
+fn a_failure_before_dispatch_sends_and_journals_nothing() {
+    let journal = Journal::new("pre");
+    let mut reads = client(&journal);
+    let not_sent = |code| Err(Rejected::NotSent(code));
+    assert_eq!(
+        reads.submit("nowhere", "burst.create", burst()),
+        not_sent("unknown_host")
+    );
+    assert_eq!(
+        reads.submit("local", "portfolio", json!({})),
+        not_sent("not_a_write")
+    );
+    reads.line("local", DOWN);
+    assert_eq!(
+        reads.submit("local", "burst.create", burst()),
+        not_sent("unavailable")
+    );
+    reads.closed("studio");
+    assert_eq!(
+        reads.submit("studio", "burst.create", burst()),
+        not_sent("unavailable")
+    );
+    assert!(sent(&mut reads).is_empty());
+    assert!(reads.submissions().is_empty() && journal.text().is_empty());
+
+    let mut bare = Reads::new(["local".to_owned()]);
+    connect(&mut bare, "local");
+    assert_eq!(
+        bare.submit("local", "burst.create", burst()),
+        not_sent("no_journal")
+    );
+
+    // A journal that cannot be trusted or written stops the write before it leaves.
+    drop(reads);
+    fs::write(&journal.0, "{broken").unwrap();
+    assert!(bare.use_journal(journal.0.clone()).is_err());
+    assert!(bare.use_journal(journal.0.join("child")).is_err());
+    assert!(sent(&mut bare).is_empty());
+}
+
+#[test]
+fn a_lost_launch_is_looked_up_on_its_own_host_after_a_restart() {
+    let journal = Journal::new("launch");
+    let mut reads = client(&journal);
+    let id = reads.submit("studio", "burst.create", burst()).unwrap();
+    let (host, frame) = one(&mut reads);
+    assert_eq!(host, "studio");
+    assert_eq!(frame["params"]["requestId"], id.as_str());
+    assert!(journal.text().contains(&id), "journaled before the reply");
+    drop(reads);
+
+    // Rune restarts, and the operator is now looking at another host.
+    let mut reads = client(&journal);
+    assert!(sent(&mut reads).is_empty(), "nothing is replayed");
+    let entry = reads.submissions()[0].clone();
+    assert_eq!(
+        (entry.host.as_str(), entry.op.as_str()),
+        ("studio", "burst.create")
+    );
+    assert_eq!(entry.params, json!({"effort": "Atlas"}));
+    assert_eq!(entry.state, State::CheckReceipt);
+    assert_eq!(reads.confirm_repeat(&id, burst()), Err("not_repeatable"));
+    assert_eq!(
+        reads.submit("studio", "burst.create", burst()),
+        Err(Rejected::Unconfirmed(id.clone()))
+    );
+    // The same inputs on another host are a different write.
+    let other = reads.submit("local", "burst.create", burst()).unwrap();
+    assert_ne!(other, id);
+    sent(&mut reads);
+
+    let look = |reads: &mut Reads| {
+        reads.check_receipt(&id).unwrap();
+        assert_eq!(reads.check_receipt(&id), Err("not_recoverable"));
+        let (host, frame) = one(reads);
+        assert_eq!(host, "studio");
+        assert_eq!(frame["op"], "operation.lookup");
+        assert_eq!(frame["params"], json!({"effort": "Atlas", "requestId": id}));
+        frame
+    };
+    let receipt = |phase: &str, request: &str| {
+        json!({"operation": "burst.create",
+               "result": {"phase": phase, "effort": "Atlas", "requestId": request}})
+    };
+    let frame = look(&mut reads);
+    reply(&mut reads, "studio", &frame, Value::Null);
+    assert_eq!(state(&reads, &id), State::Missing);
+    let frame = look(&mut reads);
+    reply(&mut reads, "studio", &frame, receipt("queued", &id));
+    assert_eq!(state(&reads, &id), State::Pending);
+    let frame = look(&mut reads);
+    reply(
+        &mut reads,
+        "studio",
+        &frame,
+        receipt("started", "someone-else"),
+    );
+    assert_eq!(state(&reads, &id), State::InspectTarget);
+    look(&mut reads);
+    reads.closed("studio");
+    assert_eq!(state(&reads, &id), State::CheckReceipt);
+    assert_eq!(reads.check_receipt(&id), Err("unavailable"));
+    connect(&mut reads, "studio");
+    let frame = look(&mut reads);
+    reply(&mut reads, "studio", &frame, receipt("failed", &id));
+    assert!(matches!(state(&reads, &id), State::Settled(r) if r["result"]["phase"] == "failed"));
+    assert!(
+        !journal.text().contains(&id),
+        "a recorded outcome is finished"
+    );
+}
+
+#[test]
+fn only_a_confirmed_repeat_with_the_same_input_sends_again() {
+    let journal = Journal::new("repeat");
+    let mut reads = client(&journal);
+    let note = json!({"effort": "Atlas", "text": "Line"});
+    let id = reads.submit("local", "notes.append", note.clone()).unwrap();
+    let first = one(&mut reads).1;
+    drop(reads);
+
+    let mut reads = client(&journal);
+    assert!(sent(&mut reads).is_empty(), "nothing is replayed");
+    assert_eq!(state(&reads, &id), State::ConfirmRepeat);
+    let changed = json!({"effort": "Atlas", "text": "Line two"});
+    assert_eq!(reads.confirm_repeat(&id, changed), Err("input_changed"));
+    assert!(sent(&mut reads).is_empty());
+
+    reads.confirm_repeat(&id, note.clone()).unwrap();
+    assert_eq!(
+        reads.confirm_repeat(&id, note.clone()),
+        Err("not_repeatable")
+    );
+    assert_eq!(reads.dismiss(&id), Err("in_flight"));
+    let again = one(&mut reads).1;
+    assert_eq!(again["params"], first["params"]);
+    // A refused repeat says nothing about the first dispatch.
+    refuse(&mut reads, "local", &again, "busy");
+    assert_eq!(state(&reads, &id), State::ConfirmRepeat);
+    reads.confirm_repeat(&id, note).unwrap();
+    let again = one(&mut reads).1;
+    reply(&mut reads, "local", &again, json!([]));
+    assert!(matches!(state(&reads, &id), State::Settled(_)));
+}
+
+#[test]
+fn private_and_terminal_input_never_reaches_the_journal() {
+    const MARKER: &str = "s3cret-marker";
+    let journal = Journal::new("private");
+    let mut reads = client(&journal);
+    for (op, params) in [
+        ("terminal.key", json!({"effort": "Atlas", "keys": [MARKER]})),
+        ("terminal.answer", json!({"label": MARKER})),
+        ("terminal.approve", json!({"decision": MARKER})),
+        ("settings.set", json!({"key": "token", "value": MARKER})),
+    ] {
+        assert_eq!(
+            reads.submit("local", op, params),
+            Err(Rejected::NotSent("not_journaled")),
+            "{op}"
+        );
+    }
+    assert!(sent(&mut reads).is_empty() && journal.text().is_empty());
+
+    for (op, params) in [
+        (
+            "block.send",
+            json!({"effort": "Atlas", "text": MARKER, "binding": {"session": MARKER}}),
+        ),
+        ("notes.append", json!({"effort": "Atlas", "text": MARKER})),
+        ("burst.create", json!({"effort": "Atlas", "task": MARKER})),
+        (
+            "queue.start",
+            json!({"effort": "Atlas", "name": "next", "note": MARKER}),
+        ),
+    ] {
+        reads.submit("local", op, params).unwrap();
+        let frame = one(&mut reads).1;
+        assert!(frame.to_string().contains(MARKER), "{op} sends its input");
+        // Whatever the engine quotes back stays in memory.
+        let progress = json!({"kind": "progress", "text": MARKER});
+        reads.line(
+            "local",
+            &json!({"version": 1, "id": frame["id"], "progress": progress}).to_string(),
+        );
+        reply(&mut reads, "local", &frame, json!({"message": MARKER}));
+    }
+    assert_eq!(reads.submissions().len(), 4);
+    assert!(journal.text().contains("digest") && !journal.text().contains(MARKER));
+
+    // A journal holding anything else is not trusted.
+    drop(reads);
+    let records = json!([{"id": "a", "host": "local", "op": "block.send",
+                          "digest": "d", "params": {"text": MARKER}}]);
+    fs::write(&journal.0, records.to_string()).unwrap();
+    assert!(Reads::new([]).use_journal(journal.0.clone()).is_err());
+}
+
+#[test]
+fn uncertain_effects_stay_for_inspection_without_a_second_dispatch() {
+    let journal = Journal::new("uncertain");
+    let mut reads = client(&journal);
+    let message = json!({"effort": "Atlas", "block": "block:a", "text": "Go"});
+    let id = reads
+        .submit("local", "block.send", message.clone())
+        .unwrap();
+    let frame = one(&mut reads).1;
+    assert!(frame["params"].get("requestId").is_none());
+    reply(
+        &mut reads,
+        "local",
+        &frame,
+        json!({"status": "unknown", "message": "Check"}),
+    );
+    assert_eq!(state(&reads, &id), State::InspectTarget);
+    drop(reads);
+
+    let mut reads = client(&journal);
+    assert_eq!(state(&reads, &id), State::InspectTarget);
+    assert_eq!(reads.check_receipt(&id), Err("no_receipt"));
+    assert_eq!(
+        reads.confirm_repeat(&id, message.clone()),
+        Err("not_repeatable")
+    );
+    assert_eq!(
+        reads.submit("local", "block.send", message.clone()),
+        Err(Rejected::Unconfirmed(id.clone()))
+    );
+    assert!(sent(&mut reads).is_empty());
+    reads.dismiss(&id).unwrap();
+    assert!(!journal.text().contains(&id));
+    reads.submit("local", "block.send", message).unwrap();
+}
+
+#[test]
+fn a_refusal_is_final_only_when_the_command_never_started() {
+    let journal = Journal::new("refusal");
+    let mut reads = client(&journal);
+    for (code, expected) in [
+        ("busy", State::Refused("busy".into())),
+        ("operation_failed", State::InspectTarget),
+    ] {
+        let id = reads
+            .submit("local", "block.send", json!({"text": code}))
+            .unwrap();
+        let frame = one(&mut reads).1;
+        refuse(&mut reads, "local", &frame, code);
+        assert_eq!(state(&reads, &id), expected);
+    }
+}
+
+#[test]
+fn long_running_work_is_inspected_after_a_loss_and_a_restart() {
+    let journal = Journal::new("progress");
+    let mut reads = client(&journal);
+    let id = reads
+        .submit("local", "queue.start", json!({"effort": "Atlas"}))
+        .unwrap();
+    let frame = one(&mut reads).1;
+    let progress = json!({"kind": "progress", "text": "Starting 2 of 3"});
+    reads.line(
+        "local",
+        &json!({"version": 1, "id": frame["id"], "progress": progress}).to_string(),
+    );
+    assert_eq!(state(&reads, &id), State::Sending);
+    assert_eq!(reads.submissions()[0].evidence, Some(progress));
+    reads.line("local", DOWN);
+    assert_eq!(state(&reads, &id), State::InspectStatus);
+    // A reply after the loss changes nothing.
+    reply(&mut reads, "local", &frame, json!({}));
+    assert_eq!(state(&reads, &id), State::InspectStatus);
+    drop(reads);
+
+    let mut reads = client(&journal);
+    assert_eq!(state(&reads, &id), State::InspectStatus);
+    assert_eq!(reads.submissions()[0].evidence, None);
+    assert_eq!(
+        reads.confirm_repeat(&id, json!({"effort": "Atlas"})),
+        Err("not_repeatable")
+    );
+    assert!(sent(&mut reads).is_empty());
+}
+
+#[test]
+fn a_second_owner_of_the_journal_fails_closed_until_the_first_is_gone() {
+    let journal = Journal::new("lock");
+    let mut first = client(&journal);
+    let id = first
+        .submit("local", "block.send", json!({"text": "Go"}))
+        .unwrap();
+    let written = journal.text();
+
+    let mut second = Reads::new(["local".to_owned()]);
+    connect(&mut second, "local");
+    assert!(second.use_journal(journal.0.clone()).is_err());
+    assert_eq!(
+        second.submit("local", "block.send", json!({"text": "Other"})),
+        Err(Rejected::NotSent("no_journal"))
+    );
+    assert!(sent(&mut second).is_empty());
+    assert_eq!(journal.text(), written, "the owner's records are untouched");
+
+    drop(first);
+    second.use_journal(journal.0.clone()).unwrap();
+    assert_eq!(state(&second, &id), State::InspectTarget);
+}
+
+/// The kernel releases the lock of a process that is killed, so a crash never strands it.
+#[test]
+fn a_killed_owner_releases_the_journal() {
+    let journal = Journal::new("crash");
+    fs::create_dir_all(journal.0.parent().unwrap()).unwrap();
+    let ready = journal.0.with_file_name("ready");
+    let mut holder = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "holds_the_journal_until_killed", "--ignored"])
+        .env("RUNE_TEST_JOURNAL", &journal.0)
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !ready.exists() {
+        assert!(Instant::now() < deadline, "the holder never locked");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let mut reads = Reads::new(["local".to_owned()]);
+    let refused = reads.use_journal(journal.0.clone());
+    holder.kill().unwrap();
+    holder.wait().unwrap();
+    assert!(refused.is_err());
+    reads.use_journal(journal.0.clone()).unwrap();
+}
+
+#[test]
+#[ignore = "the child process of a_killed_owner_releases_the_journal"]
+fn holds_the_journal_until_killed() {
+    let Some(path) = std::env::var_os("RUNE_TEST_JOURNAL").map(PathBuf::from) else {
+        return;
+    };
+    let mut reads = Reads::new(["local".to_owned()]);
+    reads.use_journal(path.clone()).unwrap();
+    fs::write(path.with_file_name("ready"), "").unwrap();
+    std::thread::sleep(Duration::from_secs(60));
+}
+
+/// A real relay process that commits the write and dies before replying.
+#[test]
+fn an_owner_that_dies_after_commit_is_not_sent_the_write_again() {
+    let journal = Journal::new("relay");
+    fs::create_dir_all(journal.0.parent().unwrap()).unwrap();
+    let log = journal.0.with_file_name("owner.log");
+    let script = format!(
+        r#"echo '{UP}'
+read ping; id=${{ping#*\"id\":}}; id=${{id%%[,\}}]*}}
+echo "{{\"id\":$id,\"result\":{{\"runtime\":\"typescript\",\"protocol\":{{\"version\":1,\"operations\":[\"block.send\"]}}}}}}"
+while read line; do case $line in *block.send*) echo "$line" >> '{}'; exit 0;; esac; done"#,
+        log.display()
+    );
+    let argv = vec!["sh".to_owned(), "-c".to_owned(), script];
+    let mut client = Client::connect(vec![("local".into(), argv)], || {});
+    client.use_journal(journal.0.clone()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let ready = |client: &mut Client| loop {
+        assert!(Instant::now() < deadline, "no owner");
+        let updates = client.wait(Duration::from_secs(1)).unwrap_or_default();
+        if updates.iter().any(
+            |u| matches!(u, engine::Update::Host { status, .. } if *status == HostStatus::Ready),
+        ) {
+            break;
+        }
+    };
+    ready(&mut client);
+    let id = client
+        .submit("local", "block.send", json!({"text": "Go"}))
+        .unwrap();
+    ready(&mut client);
+    assert_eq!(client.submissions()[0].id, id);
+    assert_eq!(client.submissions()[0].state, State::InspectTarget);
+    assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 1);
+}

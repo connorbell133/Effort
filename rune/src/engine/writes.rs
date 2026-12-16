@@ -1,0 +1,284 @@
+//! [`Reads`]' write half: dispatch, replies and the operator's recovery actions. Nothing here
+//! sends on its own after a loss.
+
+use std::path::PathBuf;
+
+use serde_json::Value;
+
+use super::recovery::{self, Class, Journal, Rejected, State, Submission};
+use super::{HostStatus, Link, Reads};
+
+pub(super) struct Flight {
+    submission: String,
+    needs_rex: bool,
+    kind: Kind,
+}
+
+enum Kind {
+    Write { repeat: bool },
+    Lookup,
+}
+
+impl Link {
+    fn can_write(&self, op: &str, needs_rex: bool) -> Result<(), &'static str> {
+        match self.status {
+            HostStatus::Ready => {}
+            HostStatus::RexDown if !needs_rex => {}
+            _ => return Err("unavailable"),
+        }
+        if self.version != 1 || !self.operations.iter().any(|o| o == op) {
+            return Err("unsupported_operation");
+        }
+        Ok(())
+    }
+}
+
+impl Reads {
+    /// Loads the unfinished submissions. Without a journal every write is refused.
+    pub fn use_journal(&mut self, path: PathBuf) -> Result<(), String> {
+        self.journal = Some(Journal::open(path)?);
+        Ok(())
+    }
+
+    pub fn submissions(&self) -> &[Submission] {
+        self.journal.as_ref().map_or(&[], |j| &j.entries)
+    }
+
+    /// Journals the write, then queues it for `host` and no other, and returns the submission's
+    /// ID, which a receipted write also carries as `requestId`. Only the journaled operations
+    /// are accepted. An error means nothing was sent.
+    pub fn submit(&mut self, host: &str, op: &str, mut params: Value) -> Result<String, Rejected> {
+        let not_sent = Rejected::NotSent;
+        let (class, needs_rex) = recovery::operation(op)
+            .filter(|(class, _)| *class != Class::Read)
+            .ok_or(not_sent("not_a_write"))?;
+        recovery::kept(op).ok_or(not_sent("not_journaled"))?;
+        self.links
+            .get(host)
+            .ok_or(not_sent("unknown_host"))?
+            .can_write(op, needs_rex)
+            .map_err(not_sent)?;
+        let journal = self.journal.as_mut().ok_or(not_sent("no_journal"))?;
+        let fields = params.as_object_mut().ok_or(not_sent("invalid_params"))?;
+        fields.remove("requestId");
+        let inspect = recovery::inspect_fields(op, fields);
+        if let Some(open) = journal
+            .entries
+            .iter()
+            .find(|e| !e.state.finished() && e.digest == recovery::digest(&e.id, host, op, &params))
+        {
+            return Err(Rejected::Unconfirmed(open.id.clone()));
+        }
+        let id = recovery::new_id().map_err(|_| not_sent("journal_failed"))?;
+        journal.entries.push(Submission {
+            id: id.clone(),
+            host: host.into(),
+            op: op.into(),
+            params: inspect,
+            digest: recovery::digest(&id, host, op, &params),
+            evidence: None,
+            state: State::Sending,
+        });
+        if journal.save().is_err() {
+            journal.entries.pop();
+            return Err(not_sent("journal_failed"));
+        }
+        if class == Class::ReceiptedWrite {
+            params["requestId"] = id.clone().into();
+        }
+        let flight = Flight {
+            submission: id.clone(),
+            needs_rex,
+            kind: Kind::Write { repeat: false },
+        };
+        self.send(host, op, &params, flight);
+        Ok(id)
+    }
+
+    /// Looks the receipt up on the submission's own host. Sends no write.
+    pub fn check_receipt(&mut self, id: &str) -> Result<(), &'static str> {
+        let entry = self.submission(id)?;
+        if entry.state.finished() || matches!(entry.state, State::Sending | State::Checking) {
+            return Err("not_recoverable");
+        }
+        let (lookup, params) = recovery::receipt_query(entry).ok_or("no_receipt")?;
+        let host = entry.host.clone();
+        let needs_rex = recovery::operation(lookup).is_some_and(|(_, rex)| rex);
+        self.links
+            .get(&host)
+            .ok_or("unknown_host")?
+            .can_write(lookup, needs_rex)?;
+        self.update(id, |e| e.state = State::Checking);
+        let flight = Flight {
+            submission: id.into(),
+            needs_rex,
+            kind: Kind::Lookup,
+        };
+        self.send(&host, lookup, &params, flight);
+        Ok(())
+    }
+
+    /// The operator checked the original target and entered the input again: send it only if it
+    /// is exactly what was first sent. The journal cannot supply it.
+    pub fn confirm_repeat(&mut self, id: &str, mut params: Value) -> Result<(), &'static str> {
+        let entry = self.submission(id)?;
+        if entry.state != State::ConfirmRepeat {
+            return Err("not_repeatable");
+        }
+        let (host, op) = (entry.host.clone(), entry.op.clone());
+        params
+            .as_object_mut()
+            .ok_or("invalid_params")?
+            .remove("requestId");
+        if recovery::digest(id, &host, &op, &params) != entry.digest {
+            return Err("input_changed");
+        }
+        let (class, needs_rex) = recovery::operation(&op).ok_or("not_repeatable")?;
+        self.links
+            .get(&host)
+            .ok_or("unknown_host")?
+            .can_write(&op, needs_rex)?;
+        if class == Class::ReceiptedWrite {
+            params["requestId"] = id.into();
+        }
+        self.update(id, |e| e.state = State::Sending);
+        let flight = Flight {
+            submission: id.into(),
+            needs_rex,
+            kind: Kind::Write { repeat: true },
+        };
+        self.send(&host, &op, &params, flight);
+        Ok(())
+    }
+
+    /// Forgets a submission the operator has inspected. One in flight stays.
+    pub fn dismiss(&mut self, id: &str) -> Result<(), &'static str> {
+        if matches!(self.submission(id)?.state, State::Sending | State::Checking) {
+            return Err("in_flight");
+        }
+        let journal = self.journal.as_mut().ok_or("no_journal")?;
+        let at = journal.entries.iter().position(|e| e.id == id);
+        let entry = journal.entries.remove(at.ok_or("unknown_submission")?);
+        if journal.save().is_err() {
+            journal.entries.push(entry);
+            return Err("journal_failed");
+        }
+        Ok(())
+    }
+
+    fn submission(&self, id: &str) -> Result<&Submission, &'static str> {
+        self.submissions()
+            .iter()
+            .find(|e| e.id == id)
+            .ok_or("unknown_submission")
+    }
+
+    fn entry(&mut self, id: &str) -> Option<&mut Submission> {
+        self.journal
+            .as_mut()?
+            .entries
+            .iter_mut()
+            .find(|e| e.id == id)
+    }
+
+    fn update(&mut self, id: &str, change: impl FnOnce(&mut Submission)) {
+        let Some(journal) = self.journal.as_mut() else {
+            return;
+        };
+        if let Some(entry) = journal.entries.iter_mut().find(|e| e.id == id) {
+            change(entry);
+            // A failed save leaves the older entry on disk, which reloads as unconfirmed.
+            let _ = journal.save();
+        }
+    }
+
+    fn send(&mut self, host: &str, op: &str, params: &Value, flight: Flight) {
+        let link = self.links.get_mut(host).expect("caller found the host");
+        link.last_id += 1;
+        let frame = link.frame(link.last_id, op, params);
+        link.writes.insert(link.last_id, flight);
+        self.outgoing.push((host.into(), frame.to_string()));
+    }
+
+    /// True when the frame answered, or reported progress on, a write or a lookup.
+    pub(super) fn write_frame(&mut self, host: &str, id: u64, frame: &Value) -> bool {
+        let Some(link) = self.links.get_mut(host) else {
+            return false;
+        };
+        if !link.writes.contains_key(&id) {
+            return false;
+        }
+        let code = frame["code"].as_str();
+        let result = frame.get("result");
+        if code.is_none() && result.is_none() {
+            if let Some(progress) = frame.get("progress") {
+                let submission = link.writes[&id].submission.clone();
+                // Nothing durable changes, so the journal is not rewritten.
+                if let Some(entry) = self.entry(&submission) {
+                    entry.evidence = Some(progress.clone());
+                }
+            }
+            return true;
+        }
+        let Some(flight) = link.writes.remove(&id) else {
+            return true;
+        };
+        self.update(&flight.submission, |entry| {
+            let state = match (&flight.kind, code) {
+                (Kind::Write { .. }, None) => {
+                    recovery::answered(entry, result.unwrap_or(&Value::Null))
+                }
+                // These codes say the command never started. After a repeat, the first
+                // dispatch may still have run.
+                (
+                    Kind::Write { repeat: false },
+                    Some(
+                        code @ ("busy"
+                        | "invalid_request"
+                        | "unsupported_operation"
+                        | "unsupported_version"),
+                    ),
+                ) => State::Refused(code.into()),
+                (Kind::Write { .. }, Some(_)) => recovery::lost(entry),
+                (Kind::Lookup, None) => recovery::looked_up(entry, result.unwrap_or(&Value::Null)),
+                (Kind::Lookup, Some("unsupported_operation" | "unsupported_version")) => {
+                    State::InspectTarget
+                }
+                (Kind::Lookup, Some(_)) => State::CheckReceipt,
+            };
+            if !state.finished() {
+                entry.evidence = result
+                    .or_else(|| frame.get("error"))
+                    .cloned()
+                    .or(entry.evidence.take());
+            }
+            entry.state = state;
+        });
+        true
+    }
+
+    /// The host can no longer answer what it was sent.
+    pub(super) fn lose_writes(&mut self, host: &str, only_rex: bool) {
+        let Some(link) = self.links.get_mut(host) else {
+            return;
+        };
+        let ids: Vec<u64> = link
+            .writes
+            .iter()
+            .filter(|(_, flight)| !only_rex || flight.needs_rex)
+            .map(|(id, _)| *id)
+            .collect();
+        let flights: Vec<Flight> = ids
+            .into_iter()
+            .filter_map(|id| link.writes.remove(&id))
+            .collect();
+        for flight in flights {
+            self.update(&flight.submission, |entry| {
+                entry.state = match flight.kind {
+                    Kind::Write { .. } => recovery::lost(entry),
+                    Kind::Lookup => State::CheckReceipt,
+                };
+            });
+        }
+    }
+}

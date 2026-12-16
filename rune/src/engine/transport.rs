@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
 use std::process::Child;
 use std::process::{ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -10,6 +11,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
+use serde_json::Value;
+
+use super::recovery::{Rejected, Submission};
 use super::{Reads, Update};
 use crate::model::Target;
 
@@ -108,6 +112,43 @@ impl Client {
         let updates = self.reads.select(target);
         self.flush();
         updates
+    }
+
+    /// See [`Reads::use_journal`] and its neighbours.
+    #[allow(dead_code)] // The first write controls arrive with EFT-361.
+    pub fn use_journal(&mut self, path: PathBuf) -> Result<(), String> {
+        self.reads.use_journal(path)
+    }
+
+    #[allow(dead_code)]
+    pub fn submit(&mut self, host: &str, op: &str, params: Value) -> Result<String, Rejected> {
+        let submitted = self.reads.submit(host, op, params);
+        self.flush();
+        submitted
+    }
+
+    #[allow(dead_code)]
+    pub fn check_receipt(&mut self, id: &str) -> Result<(), &'static str> {
+        let checked = self.reads.check_receipt(id);
+        self.flush();
+        checked
+    }
+
+    #[allow(dead_code)]
+    pub fn confirm_repeat(&mut self, id: &str, params: Value) -> Result<(), &'static str> {
+        let repeated = self.reads.confirm_repeat(id, params);
+        self.flush();
+        repeated
+    }
+
+    #[allow(dead_code)]
+    pub fn dismiss(&mut self, id: &str) -> Result<(), &'static str> {
+        self.reads.dismiss(id)
+    }
+
+    #[allow(dead_code)]
+    pub fn submissions(&self) -> &[Submission] {
+        self.reads.submissions()
     }
 
     /// Applies everything that has arrived, without blocking.

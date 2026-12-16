@@ -5,12 +5,14 @@ on:
     paths:
       - 'rune/**'
       - 'tests/fixtures/rune/**'
+      - 'engine/protocol/operations-v1.json'
       - '.github/workflows/rune.yml'
   push:
     branches: [main]
     paths:
       - 'rune/**'
       - 'tests/fixtures/rune/**'
+      - 'engine/protocol/operations-v1.json'
       - '.github/workflows/rune.yml'
   workflow_dispatch:
 
