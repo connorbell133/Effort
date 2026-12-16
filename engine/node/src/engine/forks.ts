@@ -16,7 +16,7 @@ import { checkoutsOf } from "./checkouts.ts";
 import { policyOf } from "./checkoutPolicy.ts";
 import { inArea } from "./ownership.ts";
 import { bootstrapSettings } from "./projectConfig.ts";
-import { acquireLock, loadState, rawBlocks, record, run, sendWork, sessionId, updateState, withLock, type Bag } from "./core.ts";
+import { acquireLock, loadState, requireEffort, rawBlocks, record, run, sendWork, sessionId, updateState, withLock, type Bag } from "./core.ts";
 import { branch, jjOnly, repoOf, topLevel, worktrees } from "./gitinfo.ts";
 import { jj, jjApply, jjChangePaths, jjExactFile, jjPaths, refreshJjWorkspace, revision, revisions, snapshot, workspaceName } from "./jjCheckouts.ts";
 
@@ -180,7 +180,7 @@ export interface Context {
 }
 /** State, the effort's live blocks and every checkout. Outside Rex there are no blocks: nobody writes anywhere. */
 export async function context(cfg: Bag, conf?: Bag, blocks?: Bag[]): Promise<Context> {
-  if (!cfg._path) throw Error((cfg.session || "this session") + " is not a configured effort");
+  requireEffort(cfg);
   const st = loadState(cfg),
     forks = (st.forks ??= {});
   if (!blocks) {

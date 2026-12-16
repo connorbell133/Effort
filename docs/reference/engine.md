@@ -168,7 +168,10 @@ socket and the holder. The desktop shows that line in place of its reads until a
   screen (`patchHome` / `patchSummaries` in `engine/node/src/shared/effort.ts`); a patch for a block the store does not
   have, a resync (`{}`) or serve coming back loads the value again. The dashboard shows the PR data's age (PRs
   checked) and the engine (Running = serve, Board, or Stopped). A plain Rex session that is not an effort shows
-  **Watching** instead of Stopped: the running engine shows it but acts for no plain session. An effort whose session
+  **Watching** instead of Stopped: the running engine shows it but acts for no plain session. Whether a session is an effort is one
+  answer, `isEffort` in `core.ts` (it has an effort config): the portfolio reports it as `effort`, and sweep, retire,
+  archive and the other effort-only operations refuse a plain session through `requireEffort` ("is not a configured
+  effort") before they read Rex or write state. An effort whose session
   is gone gets an empty board from the model; the app gives it one state, **Session gone**, in the sidebar (a grey dot whose tooltip says why, not
   "has problems"), on the project dashboard and on its page. The page shows why, its chats (read only, from the
   archive: its orchestrator's recorded conversation and its bursts'), its last handoff, **Archive effort** and a way

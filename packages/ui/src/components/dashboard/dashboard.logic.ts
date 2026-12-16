@@ -1,6 +1,7 @@
 // What the effort dashboard counts and orders, from `board --json`. Pure, so it is tested without a DOM.
 import type { Block, EffortHome, InboxItem } from "../../shared/effort";
 import { burstTree, hasChat, isAgent } from "../../lib/blocks.ts";
+import { UNMANAGED_SESSION_NOTE, type SessionKind } from "../../lib/effortState.logic.ts";
 import { actionable } from "../../lib/notifications.logic.ts";
 import { doneStatus, liveStatus, statusIn } from "../../shared/blockStatus.ts";
 
@@ -26,13 +27,30 @@ export function effortKpis(home: EffortHome) {
  * the running engine, which watches it but acts for no session until it is made an effort, so it is not a warning.
  * `adopted` is undefined while the portfolio row is unknown.
  */
-export function engineMetric(engine: EffortHome["engine"], adopted?: boolean): { value: string; warn: boolean; title?: string } {
+export function engineMetric(engine: EffortHome["engine"], kind: SessionKind | null): { value: string; warn: boolean; title?: string } {
   if (engine === "serve") return { value: "Running", warn: false };
   if (engine === "board") return { value: "Board", warn: false };
-  if (adopted === false)
+  if (kind === "session")
     return { value: "Watching", warn: false, title: "The engine shows this session but doesn't act for it until it is made an effort." };
   return { value: "Stopped", warn: true };
 }
+
+export type DashboardUpkeep = "doctor" | "sweep" | "retire" | "close";
+/**
+ * The upkeep a session's dashboard offers: Doctor where the host runs it, and Sweep, Retire and Archive effort only for
+ * an effort. A plain Rex session has no effort records for them to act on and the engine refuses them for it, and a row
+ * not listed yet offers them only once the portfolio says it is an effort (EFT-318).
+ */
+export const dashboardUpkeeps = (kind: SessionKind | null, doctor: boolean): DashboardUpkeep[] => [
+  ...(doctor ? ["doctor" as const] : []),
+  ...(kind === "effort" ? (["sweep", "retire", "close"] as const) : []),
+];
+
+/** What a session's dashboard says it is under its title, and whether it offers Make this an effort. */
+export const dashboardIntro = (kind: SessionKind | null): { description: string; makeEffort: boolean } =>
+  kind === "session"
+    ? { description: UNMANAGED_SESSION_NOTE, makeEffort: true }
+    : { description: "Effort dashboard · Current work toward this outcome.", makeEffort: false };
 
 /** Whether a link to a block's chat points at a block the Blocks table lists (a live one), not a closed burst's. */
 export const listed = (home: EffortHome, id: string | null): id is string => !!id && home.blocks.some((b) => b.id === id);

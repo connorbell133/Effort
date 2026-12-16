@@ -66,6 +66,7 @@ import { SettingInheritance } from "./SettingInheritance";
 import { SettingResetButton, SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { SettingsGroup } from "./SettingsGroup";
 import { valued as valuedOf } from "../../shared/harnessSettings";
+import { plainSession } from "../../lib/effortState.logic";
 
 const AGENT_FIELD_HELP: Record<string, string> = {
   cmd: "The command line that starts it.",
@@ -872,7 +873,7 @@ function AgentsSettings({ effort, scopePicked }: { effort: string; scopePicked: 
   const efforts = useEfforts();
   const navigate = useNavigate();
   const summary = efforts?.find((e) => e.name === effort);
-  const hasConfig = summary?.effort !== false;
+  const hasConfig = !plainSession(summary);
   const scope: Scope = hasConfig ? scopePicked : "global";
   const setScope = (next: Scope) =>
     void navigate({ to: "/settings/agents", search: next === "effort" ? { effort } : { effort, scope: "global" }, replace: true });

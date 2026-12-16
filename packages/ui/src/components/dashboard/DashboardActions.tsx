@@ -11,7 +11,8 @@ import { burstRequests, withBurstRequestLock } from "../../lib/burstRecovery";
 import { watchBurstSubmission } from "../../lib/burstConfirmation";
 import { SkillChoices } from "../skills/SkillChoices";
 import { runLabel, skillPlan } from "../skills/skillChoices.logic";
-import { upkeepPlan, type PlanSection } from "./dashboard.logic";
+import { dashboardUpkeeps, upkeepPlan, type DashboardUpkeep, type PlanSection } from "./dashboard.logic";
+import type { SessionKind } from "../../lib/effortState.logic";
 import { archiveLines, archiveSummary } from "./archive.logic";
 import { CheckoutPlanRow, type CheckoutProposal } from "./CheckoutMap";
 import { BurstRecoveryNotice, useBurstRecovery } from "./BurstRecovery";
@@ -526,23 +527,28 @@ export function UpkeepDialog({ kind, effort, onClose }: { kind: Upkeep; effort: 
   );
 }
 
-export function HeaderActions({ home, profiles, onProposal }: { home: EffortHome; profiles: Profile[] | null; onProposal?: (proposal: CheckoutProposal | null) => void }) {
+const UPKEEP_BUTTONS: Record<DashboardUpkeep, { label: string; icon: ReactNode }> = {
+  doctor: { label: "Doctor", icon: <StethoscopeIcon /> },
+  sweep: { label: "Sweep", icon: <BrushCleaningIcon /> },
+  retire: { label: "Retire", icon: <PowerIcon /> },
+  close: { label: "Archive effort", icon: <ArchiveIcon /> },
+};
+
+export function HeaderActions({ home, kind, profiles, onProposal }: {
+  home: EffortHome; kind: SessionKind | null; profiles: Profile[] | null; onProposal?: (proposal: CheckoutProposal | null) => void;
+}) {
   const [upkeep, setUpkeep] = useState<Upkeep | null>(null);
   const [burstOpen, setBurstOpen] = useState(false);
-  // Doctor runs checks on the host's own Rex and files: a browser client does not offer it at all.
+  // Doctor runs checks on the host's own Rex and files: a browser client does not offer it at all. Sweep, Retire and
+  // Archive effort are an effort's: a plain Rex session never offers them.
   const doctor = useSupports("doctor");
-  const upkeeps = ([
-    { kind: "doctor", label: "Doctor", icon: <StethoscopeIcon /> },
-    { kind: "sweep", label: "Sweep", icon: <BrushCleaningIcon /> },
-    { kind: "retire", label: "Retire", icon: <PowerIcon /> },
-    { kind: "close", label: "Archive effort", icon: <ArchiveIcon /> },
-  ] as const).filter(u => u.kind !== "doctor" || doctor);
+  const upkeeps = dashboardUpkeeps(kind, doctor).map((k) => ({ kind: k, ...UPKEEP_BUTTONS[k] }));
   return (
     <div className="ms-auto flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
       {/* Phones: Burst stays a button, the rest collapse into a menu (t3code's row actions menu). */}
       <div className="flex items-center gap-1 max-sm:hidden">
         {upkeeps.filter(u => u.kind !== "close").map((u) => (
-          <ActionButton key={u.kind} available={has(u.kind)} label={u.label} icon={u.icon} onClick={() => setUpkeep(u.kind)} />
+          <ActionButton key={u.kind} available={has(u.kind === "close" ? "closeEffort" : u.kind)} label={u.label} icon={u.icon} onClick={() => setUpkeep(u.kind)} />
         ))}
       </div>
       <ActionButton
@@ -552,21 +558,23 @@ export function HeaderActions({ home, profiles, onProposal }: { home: EffortHome
         icon={<ZapIcon />}
         onClick={() => setBurstOpen(true)}
       />
-      <Menu>
-        <MenuTrigger
-          render={<Button size="icon-xs" variant="ghost-muted" aria-label="More actions" />}
-        >
-          <EllipsisIcon />
-        </MenuTrigger>
-        <MenuPopup align="end">
-          {upkeeps.map((u) => (
-            <MenuItem key={u.kind} disabled={!has(u.kind === "close" ? "closeEffort" : u.kind)} onClick={() => setUpkeep(u.kind)}>
-              {u.icon}
-              {u.label}
-            </MenuItem>
-          ))}
-        </MenuPopup>
-      </Menu>
+      {upkeeps.length ? (
+        <Menu>
+          <MenuTrigger
+            render={<Button size="icon-xs" variant="ghost-muted" aria-label="More actions" />}
+          >
+            <EllipsisIcon />
+          </MenuTrigger>
+          <MenuPopup align="end">
+            {upkeeps.map((u) => (
+              <MenuItem key={u.kind} disabled={!has(u.kind === "close" ? "closeEffort" : u.kind)} onClick={() => setUpkeep(u.kind)}>
+                {u.icon}
+                {u.label}
+              </MenuItem>
+            ))}
+          </MenuPopup>
+        </Menu>
+      ) : null}
       {upkeep ? <UpkeepDialog kind={upkeep} effort={home.name} onClose={() => setUpkeep(null)} /> : null}
       {profiles ? <BurstDialog home={home} profiles={profiles} profile={null} open={burstOpen} onOpenChange={setBurstOpen} onProposal={onProposal} /> : null}
     </div>

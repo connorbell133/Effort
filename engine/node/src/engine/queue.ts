@@ -7,6 +7,7 @@ import { createConnection } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  requireEffort,
   acquireLock,
   configFiles,
   engineExecutable,
@@ -243,7 +244,7 @@ export function queueBurst(
   cfg: Bag, a: Bag, ticket: string | null, replacing?: Bag, briefText?: string, deferredFrom?: QueueEntry["deferredFrom"],
   context?: { requestId?: string; cwd?: string; callerBlock?: string; expectedRound?: number; predecessor?: DeferExpectation },
 ): QueueEntry {
-  if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
+  requireEffort(cfg);
   for (const [k, flag] of [["dir", "--dir"], ["repo", "--repo"], ["in", "--in"], ["fork", "--fork"], ["replace", "--replace"], ["branch", "--branch"], ["from_orchestrator", "--from-orchestrator"], ["shared", "--shared"]] as const)
     if (a[k]) throw Error(flag + " does not go with --after: a queued burst starts in that block's checkout, on its branch");
   // It takes the checkout over as its writer; --owns keeps it to an area there.
@@ -370,7 +371,7 @@ export async function runQueueWorker(configPath: string, name: string) {
   const token = takeQueueClaim();
   if (!token) throw Error("The private queue worker requires an existing claim.");
   const cfg = loadConfig(configPath);
-  if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
+  requireEffort(cfg);
   return startQueued(cfg, name, token);
 }
 
@@ -643,7 +644,7 @@ function predecessorQueueId(st: Bag, after: string) {
 }
 
 export function selectDefer(cfg: Bag, spec: string, after: string): DeferSelection {
-  if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
+  requireEffort(cfg);
   const { st, blocks, b, checkout } = observeDefer(cfg, spec);
   const [predecessor] = resolveAfter(st, blocks, after);
   return {
@@ -798,7 +799,7 @@ async function deferClaimed(cfg: Bag, current: ReturnType<typeof observeDefer>, 
 type QueueCommandOptions = DeferExpectation & QueueExpectation & ReviewCaller & { signal?: AbortSignal };
 
 export async function queueCommand(cfg: Bag, a: Bag, options?: QueueCommandOptions): Promise<string> {
-  if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
+  requireEffort(cfg);
   if (a.op === "start") {
     if (options) return startQueued(cfg, need(a.name), undefined, options.signal, options);
     return startQueued(cfg, need(a.name), takeQueueClaim());

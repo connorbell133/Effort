@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { NEW_EFFORT_RULE, type EffortHome, type SwitchTarget } from "../../shared/effort";
 import { api, refreshEfforts, useEfforts, useLive } from "../../lib/api";
+import { isEffort } from "../../lib/effortState.logic";
 import { ModelList } from "../chat/ModelList";
 import { effortLabel } from "../chat/ModelPicker.logic";
 import { HarnessIcon, harnessName } from "../HarnessIcon";
@@ -24,7 +25,7 @@ const DEFAULT = "__default__"; // the effort Select's value for "the harness's o
 export function NewEffortPane() {
   const navigate = useNavigate();
   const efforts = useEfforts() ?? [];
-  const live = efforts.filter((e) => e.live && e.effort);
+  const live = efforts.filter((e) => e.live && isEffort(e));
   const liveKey = live.map((e) => e.name).join("\n");
   // Suggestions from the boards the sidebar has loaded already (the main process answers them from its cache).
   const homes = useLive<EffortHome[]>(liveKey ? `homes#${liveKey}` : null, async () =>

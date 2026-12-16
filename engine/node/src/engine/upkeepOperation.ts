@@ -1,6 +1,6 @@
 import { dirname, join } from "node:path";
 import type { UpkeepPreview, UpkeepRequest, UpkeepResult, UpkeepSelection } from "../shared/upkeep.ts";
-import { acquireLock, findBlock, loadConfig, loadState, record, sessions, successor, type Bag } from "./core.ts";
+import { acquireLock, findBlock, loadConfig, loadState, record, requireEffort, sessions, successor, type Bag } from "./core.ts";
 import { collect } from "./model.ts";
 import { closePlanned, retirePlanned, sweep } from "./upkeep.ts";
 import { UpkeepPlan } from "./upkeepPlan.ts";
@@ -38,7 +38,10 @@ function scope(cfg: Bag, request: UpkeepRequest): string {
   return JSON.stringify([cfg.state, cfg.session, request.action, request.block ?? null, !!request.exactBlock]);
 }
 
+// Sweep, retire and archive act on an effort's own records and blocks. A plain Rex session has neither, so both entry
+// points refuse it for every caller (CLI, desktop, browser) before taking a lock or reading Rex.
 export async function previewUpkeep(cfg: Bag, request: UpkeepRequest, signal?: AbortSignal): Promise<UpkeepPreview> {
+  requireEffort(cfg);
   const plan = new UpkeepPlan(scope(cfg, request), undefined, signal);
   await run(cfg, request, plan);
   return plan.preview;
@@ -47,6 +50,7 @@ export async function previewUpkeep(cfg: Bag, request: UpkeepRequest, signal?: A
 export async function applyUpkeep(
   cfg: Bag, request: UpkeepRequest, expected?: UpkeepSelection[], signal?: AbortSignal, actor?: string | null,
 ): Promise<UpkeepResult> {
+  requireEffort(cfg);
   signal?.throwIfAborted();
   const release = await acquireLock(join(dirname(cfg.state), "upkeep.lock"), true, signal);
   if (!release) throw Error("Another cleanup is in progress for this effort. Preview again after it finishes.");
