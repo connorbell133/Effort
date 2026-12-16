@@ -72,6 +72,7 @@ import {
   followSession,
   loadConfig,
   loadState,
+  plainSessionConfig,
   projectBlocks,
   engineResources,
   recordedSession,
@@ -907,7 +908,7 @@ export class ServiceModel {
             out.push([cfg._path, summary(cfg, false, undefined, doctor(cfg, this.sessionRows, [], false))]);
           return [
             ...out.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, s]) => s),
-            ...this.plain.map((label) => summary(loadConfig(label), true)),
+            ...this.plain.map((label) => summary(plainSessionConfig(label), true)),
           ];
         });
       }

@@ -179,6 +179,8 @@ test("new --kickoff in an effort's block records that block as the source, and k
       await launchCommand("new", {name:"Kid",repo:${JSON.stringify(dir)},agent:"claude",kickoff:"Goal: ship"}, {});`, env);
     const st = JSON.parse(readFileSync(join(dir, "state", "Kid", "state.json"), "utf8"));
     assert.deepEqual(st.kickoff.source, { host: "local", effort: "lead", session: "Lead", block: "block:lead-1", name: "Orchestrator" });
+    assert.equal(JSON.parse(readFileSync(join(dir, "efforts", "Kid.json"), "utf8")).session_id, "session:kid",
+      "new records the id of the session it made (EFT-299)");
 
     const out = runIn(
       dir,

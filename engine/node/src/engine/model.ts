@@ -21,6 +21,7 @@ import {
   followSession,
   loadConfig,
   loadState,
+  plainSessionConfig,
   rawBlocks,
   record,
   recordRollouts,
@@ -1027,6 +1028,6 @@ export async function portfolio(): Promise<Bag[]> {
     }),
   );
   const owned = new Set(cfgs.map((cfg) => effortSession(cfg, live)?.session_id));
-  for (const s of live) if (!owned.has(s.session_id)) out.push(summary(loadConfig(s.label), true));
+  for (const s of live) if (!owned.has(s.session_id)) out.push(summary(plainSessionConfig(s.label), true));
   return out;
 }

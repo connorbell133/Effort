@@ -159,6 +159,16 @@ export function followSession(cfg: Bag, session: Bag, configs?: Bag[]): boolean 
   cfg.session = next.session;
   return true;
 }
+/** Point the effort at a session Effort just made for it (a reopen after Rex lost the old one). Unlike followSession,
+ * this replaces a recorded id: the old session is gone and this one is the effort's now. */
+export function bindSession(cfg: Bag, sessionId: string) {
+  if (!cfg._path || !isSessionId(sessionId)) return;
+  withLock(cfg._path + ".lock", () => {
+    const raw = readJson(cfg._path);
+    if (raw.session_id !== sessionId) writeJson(cfg._path, { ...raw, session_id: sessionId });
+  });
+  cfg.session_id = sessionId;
+}
 /** This effort's live Rex session id, following a rename. Throws when Rex has no session for it. */
 export function effortSessionId(cfg: Bag): string {
   if (!cfg._path || isSessionId(cfg.session)) return sessionId(cfg.session);
@@ -223,7 +233,13 @@ export function loadConfig(spec = "", { allowPath = true }: { allowPath?: boolea
       path = owner((raw) => recordedSession(raw) === sid) ?? owner((raw) => !recordedSession(raw) && raw.session === label);
     } else path = owner((raw) => raw.session === label);
   }
-  const raw = path ? readJson(path) : {};
+  const cfg = configOf(path ? readJson(path) : {}, path, label);
+  if (path && found && found.label !== found.session_id) followSession(cfg, found);
+  return cfg;
+}
+/** A Rex session no effort owns, as a config with no file. It never resolves an effort's name or label (EFT-299). */
+export const plainSessionConfig = (label: string): Bag => configOf({}, undefined, label);
+function configOf(raw: Bag, path: string | undefined, label: string): Bag {
   if ("orchestrators" in raw) {
     raw.orchestrator ??= raw.orchestrators?.[0] ?? null;
     delete raw.orchestrators;
@@ -241,7 +257,6 @@ export function loadConfig(spec = "", { allowPath = true }: { allowPath?: boolea
   if (path) cfg._path = path;
   cfg.state ??= join(stateDir, cfg.name, "state.json");
   cfg.archive ??= join(stateDir, cfg.name, "archive");
-  if (path && found && found.label !== found.session_id) followSession(cfg, found);
   return cfg;
 }
 export function initConfig(label: string, name = label.replace(/[^A-Za-z0-9_.-]+/g, "-"), fields: Bag = {}) {

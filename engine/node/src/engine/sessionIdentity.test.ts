@@ -25,7 +25,7 @@ process.env.PATH = bin + ":" + process.env.PATH;
 process.env.REX_EFFORT_HOME = join(scratch, "config");
 process.env.REX_EFFORT_STATE = join(scratch, "state");
 const { effortSession, effortSessionId, followSession, loadConfig } = await import("./core.ts");
-const { doctor } = await import("./model.ts");
+const { doctor, portfolio } = await import("./model.ts");
 const { sessionOwners } = await import("./serve.ts");
 test.after(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -123,4 +123,11 @@ test("rex-effort doctor on a renamed session reports a running effort, not a gon
   const report = JSON.parse(stdout);
   assert.ok(!gone(report.problems), report.problems.join("\n"));
   assert.equal(JSON.parse(readFileSync(join(dir, "efforts/qa-b.json"), "utf8")).session, "qa-b-renamed");
+});
+
+test("the portfolio lists a new session that took a gone effort's label as a plain session, not as that effort", async () => {
+  effort("qa-p", { session: "qa-p", session_id: "session:p-old" });
+  rex(["session:p-new", "qa-p"]);
+  const rows = (await portfolio()).filter((row: Bag) => row.session === "qa-p");
+  assert.deepEqual(rows.map((row: Bag) => [row.effort, row.live]).sort(), [[false, true], [true, false]]);
 });

@@ -23,7 +23,7 @@ import { clashes, describeArea, handOver, parseOwns, policyFor, type CheckoutRol
 import { syncGuard } from "./sharedCheckouts.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import {
-  effortSession, acquireLock,
+  bindSession, effortSession, acquireLock,
   api,
   configFiles,
   defaults,
@@ -111,7 +111,8 @@ export function standing() {
     path = join(effortHome, "efforts", name + ".json");
   if (!sessions().some((s) => s.label === name)) {
     const sid = rex("session", "new", name, "--window", "Home", "-c", expand(st.dir)).trim();
-    if (!existsSync(path)) initConfig(name, name);
+    if (!existsSync(path)) initConfig(name, name, sid.startsWith("session:") ? { session_id: sid } : {});
+    else bindSession(loadConfig(path), sid);
     openBoard(loadConfig(path));
     collapseInRex(burst, sid);
   } else if (!existsSync(path)) initConfig(name, name);
@@ -138,7 +139,7 @@ function persistLead(receipt: Bag) {
   const path = join(effortHome, "efforts", slug + ".json");
   if (!existsSync(path)) initConfig(label, slug, {
     orchestrator: "Orchestrator", project: { host: project.host, root: project.root }, project_lead: project.key,
-    project_lead_generation: generation, agent_cmd: agent, ...identityFields(receipt.requestId, session, block),
+    project_lead_generation: generation, agent_cmd: agent, session_id: session, ...identityFields(receipt.requestId, session, block),
   });
   const cfg = loadConfig(path);
   if (cfg.project_lead !== project.key || cfg.project_lead_generation !== generation)
@@ -293,7 +294,7 @@ async function startEffort(name: string, slug: string, a: Bag, c: Bag, project: 
   } else {
     const path = initConfig(name, slug, { orchestrator: "Orchestrator", project: project && { host: project.host, root: project.root },
       ...(a.agent && { agent_cmd: a.agent }), ...(own && { own_checkout: own }),
-      ...identityFields(provisioning?.requestId, created.session_id, orchestrator) });
+      ...(created.session_id && { session_id: created.session_id }), ...identityFields(provisioning?.requestId, created.session_id, orchestrator) });
     made = loadConfig(path);
     if (thread && orchestrator) updateState(made, st => putTranscript(st, orchestrator, thread, "codex"));
   }
@@ -380,9 +381,10 @@ function followLeadLabel(candidate: Bag, session: Bag, live: Bag[], configs: Bag
     const raw = readJson(candidate._path);
     if (raw.session !== candidate.session || raw.project_lead !== candidate.project_lead)
       throw new ProjectLeadError("lead_identity", "The team lead configuration changed. Reopen the project to check its current session.", { session: session.session_id });
-    writeJson(candidate._path, { ...raw, session: label });
+    writeJson(candidate._path, { ...raw, session: label, session_id: session.session_id });
   });
   candidate.session = label;
+  candidate.session_id = session.session_id;
 }
 
 /** Rex may publish program status after session.create returns. Its IDs are available immediately. */

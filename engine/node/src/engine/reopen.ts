@@ -1,7 +1,7 @@
 import { dirname, join } from "node:path";
 import { blockChain } from "../shared/blockChain.ts";
 import { collapseInRex } from "./collapseInRex.ts";
-import { effortSession, acquireLock, loadState, rawBlocks, record, rex, root, sessions, updateState, type Bag } from "./core.ts";
+import { bindSession, effortSession, acquireLock, loadState, rawBlocks, record, rex, root, sessions, updateState, type Bag } from "./core.ts";
 import { bundle, harness, kind, loadBurst, resumeCommand } from "./burst.ts";
 import { move, selection, settle } from "./switch.ts";
 import { supervisorCommand } from "./supervisor.ts";
@@ -92,6 +92,7 @@ async function reopenLocked(cfg: Bag, spec: string, signal?: AbortSignal, provis
     })));
     sid = made.session_id;
     bid = made.initial_windows[0].block_ids[0];
+    bindSession(cfg, sid);
     collapseInRex(c, sid);
   }
   updateState(cfg, (s) => {
