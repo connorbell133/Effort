@@ -1,6 +1,7 @@
-import { EngineError, type EngineOperation, type EngineParams } from "../shared/engineProtocol.ts";
+import { type EngineOperation, type EngineParams } from "../shared/engineProtocol.ts";
 import type { BlockDiff } from "../shared/effort.ts";
 import { BLOCK_DIFF_TIMEOUT, prepareBlockDiff, readArchivedBlockDiff, type PreparedBlockDiff } from "./blockDiff.ts";
+import { Admission, WAIT_SHARE } from "./admission.ts";
 import { withCommandDeadline } from "./commandDeadline.ts";
 
 export function runWorkflowOperation(op: EngineOperation, params: EngineParams<"block.diff">) {
@@ -12,10 +13,12 @@ export function createBlockDiffOperation(
   scopeDiff: (params: EngineParams<"block.diff">, signal: AbortSignal) => Promise<PreparedBlockDiff>,
 ) {
   const cache = new Map<string, Pick<BlockDiff, "files" | "note"> & { at: number }>();
-  let active = 0;
+  // Pull request reads past the bound wait their turn.
+  const reads = new Admission("reading pull request diffs", 4);
 
   return async (params: EngineParams<"block.diff">, signal: AbortSignal) => {
-    const deadline = Date.now() + BLOCK_DIFF_TIMEOUT;
+    const arrived = Date.now();
+    const deadline = arrived + BLOCK_DIFF_TIMEOUT;
     const prepared = await scopeDiff(params, signal);
     if (!("archivedPr" in prepared)) return prepared;
     signal.throwIfAborted();
@@ -31,8 +34,7 @@ export function createBlockDiffOperation(
         source: "pr" as const, base: pr.base, branch: pr.branch, files: cached.files, note: cached.note,
       } };
     }
-    if (active >= 4) throw new EngineError("operation_failed", "The host is busy reading pull request diffs. Try again.");
-    active++;
+    const slot = await reads.acquire({ waitUntil: arrived + BLOCK_DIFF_TIMEOUT * WAIT_SHARE, signal });
     try {
       const result = await withCommandDeadline(deadline, () => readArchivedBlockDiff(pr, signal));
       if (result.status === "ready") {
@@ -42,7 +44,7 @@ export function createBlockDiffOperation(
       }
       return result;
     } finally {
-      active--;
+      slot.release();
     }
   };
 }

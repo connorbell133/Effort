@@ -129,7 +129,11 @@ export function serveLink(opts: {
         clearTimeout(p.timer);
         if (p.versioned && (m.version !== ENGINE_PROTOCOL_VERSION || (!("error" in m) && !("result" in m))))
           p.reject(new EngineError("disconnected_after_dispatch", "Invalid engine response after dispatch"));
-        else if ("error" in m) p.reject(new EngineError(engineRejection(m.code), String(m.error), { afterDispatch: true }));
+        else if ("error" in m) {
+          const code = engineRejection(m.code);
+          // A busy owner never started the command.
+          p.reject(new EngineError(code, String(m.error), { afterDispatch: code !== "busy" }));
+        }
         else p.resolve(m.result ?? null);
       }
     });

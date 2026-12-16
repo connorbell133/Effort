@@ -248,7 +248,8 @@ export function createClient(opts: ClientOptions): Client {
         return;
       }
       const code = rejections.find(c => c === reply.code) ?? "operation_failed";
-      p.reject(new EngineError(code, String(reply.error), { afterDispatch: true }));
+      // A busy owner never started the command.
+      p.reject(new EngineError(code, String(reply.error), { afterDispatch: code !== "busy" }));
       return;
     }
     if (!matchesFrame("result", reply) || operation === "ping") {

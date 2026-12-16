@@ -151,23 +151,19 @@ test("the host resumes only undispatched queue work and preserves competing CLI 
   const operation = { effort: request.effort, requestId: request.requestId };
   assert.equal((await desktop.requestEngine("operation.lookup", operation))?.result.phase, "starting");
   const immediate = { effort: "Fixture", requestId: "second-worker", name: "Concurrent", task: "Run independently", dir: repos[2] };
-  const pending = (async () => {
-    // The original submitting worker keeps its slot until it has actually exited.
-    while (!existsSync(immediateBlocked)) {
-      const outcome = await desktop.requestEngine("burst.create", immediate);
-      if (outcome.phase !== "failed" || !outcome.message.includes("engine is busy"))
-        throw Error("Immediate burst completed before its checkpoint: " + JSON.stringify(outcome));
-      await delay(30);
-    }
-  })().catch(error => String(error));
+  // The original submitting worker keeps its slot until it has actually exited, so this one waits its turn.
+  const pending = desktop.requestEngine("burst.create", immediate).then(
+    outcome => { throw Error("Immediate burst completed before its checkpoint: " + JSON.stringify(outcome)); },
+  ).catch(error => String(error));
   const checkpoint = await Promise.race([
     waitFor(() => existsSync(immediateBlocked), "the separate typed launch worker's Git call").then(() => "ready"),
     pending,
   ]);
   assert.equal(checkpoint, "ready");
-  const refused = await browser.requestEngine("burst.create", { ...immediate, requestId: "third-worker", name: "OverCapacity" });
-  assert.equal(refused.phase, "failed");
-  assert.match(refused.message, /engine is busy starting bursts/);
+  // Both slots are held: a third burst waits for one instead of being refused, and has no receipt while it waits.
+  const overCapacity = browser.requestEngine("burst.create", { ...immediate, requestId: "third-worker", name: "OverCapacity" })
+    .then(outcome => JSON.stringify(outcome), () => "link closed");
+  assert.equal(await Promise.race([overCapacity, delay(300, "waiting")]), "waiting");
   assert.equal(await browser.requestEngine("operation.lookup", { effort: "Fixture", requestId: "third-worker" }), null);
   writeFileSync(externalWork, "");
   writeFileSync(join(repos[1]!, "external-edit"), "changed");
@@ -183,6 +179,8 @@ test("the host resumes only undispatched queue work and preserves competing CLI 
   daemon!.kill("SIGKILL");
   await exited;
   await pending;
+  // It never started: the engine stopped while it waited.
+  assert.equal(await overCapacity, "link closed");
   rmSync(externalWork);
   writeFileSync(release, "");
 
