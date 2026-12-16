@@ -202,10 +202,15 @@ own value wins over its project's), and in Settings → Agents → Checkout poli
 | `pinned` | default `[]`: checkout paths a writing burst that names no checkout reuses before a new worktree is made, on a new branch from the base (`checkout_layout.pinned`). A path may name a folder inside the checkout; plain text is a comma-separated list. A pinned checkout is reused only when no block in any Rex session works there, it has no uncommitted changes, and its HEAD is already in the base (no unmerged commits, such as an open PR's); one burst at a time, across efforts, may claim one. A burst that fails to start puts an untouched pinned checkout back on its old branch. Sweep never removes a checkout its own effort's policy pins: once its branch's PR merged, it detaches it at the remote default branch and deletes that branch, so the next burst can reuse it. Another effort on the same repository whose policy does not list the pin sweeps it as any merged worktree, so pin globally what every effort must keep. The cap does not count it |
 
 A refused burst fails with `texts.checkout_refused` (the mode and the reason from `texts.checkout_reasons`: `protected`,
-`manual`, `ask`, `cap`, each saying what is allowed). A burst's state record carries `base` (the ref), `base_commit`,
+`writer`, `manual`, `ask`, `cap`, each saying what is allowed). `writer` is a second writer of a checkout's area: a
+checkout's writers split it by file area (`--owns`), and the orchestrator and an unshared burst write the whole
+checkout (`checkout_writer`, `checkout_overlap` and `checkout_own` fill it in). `burst --check` and `burst` judge it by
+the same rule, so the check refuses whatever the launch would. A request from the app (its burst dialog) gets the same
+reasons in the dialog's own words, with no CLI flags: `texts.checkout_refused_app` and `texts.checkout_reasons_app`,
+also when the burst was queued from the app and starts later. A burst's state record carries `base` (the ref), `base_commit`,
 `parent_checkout`, and `approved` or `pinned` when they applied. `burst --check` prints `layout`: `policy`, `checkout`
 (a new worktree's path before it exists), `new`, `role` (`writer` or `helper`), `branch`, `base`, `base_commit`, `others`
-(blocks already there), `pinned`, `approved` and `refused` (the reason, or `null`). The check reads live Rex
+(blocks already there), `pinned`, `approved` and `refused` (the reason, or `null`) with `refusal` (`protected`, `writer`, `manual`, `ask` or `cap`) when it is refused. The check reads live Rex
 snapshots, existing effort state and local Git refs. On a fresh setup it uses the starter defaults before a settings
 file exists. A burst the policy refuses whatever the layout (`ask` without `--approved`, or at the cap with nothing
 pinned) also skips fetching.

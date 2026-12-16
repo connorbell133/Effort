@@ -36,6 +36,8 @@ const effort = "Baseline";
 const profile = "fixture";
 const task = "- preserve this literal task";
 const denied = /Checkout policy .* refuses this burst: .* is protected/;
+// The same refusal from the app: its own words, with no CLI flags (EFT-288).
+const deniedInApp = /is protected: no burst may write there\. Choose Automatic or New worktree from a repo/;
 const failed = /Failed exited right after starting/;
 const recovery = process.argv.includes("--recovery");
 const clientRecovery = process.argv.includes("--client-recovery");
@@ -397,7 +399,11 @@ async function observeSubmit(page, toast, description, row, name) {
       const start = performance.now();
       const result = window.burstTiming;
       const visible = element => element.getClientRects().length && getComputedStyle(element).visibility === "visible";
-      const toastShown = () => [...document.querySelectorAll('[data-slot="toast-title"]')].some(element => {
+      const matches = text => typeof description === "string" ? text === description : description.test(text);
+      // toast null: a refusal stays in the dialog as an alert, not a toast (EFT-288).
+      const toastShown = () => toast === null
+        ? [...document.querySelectorAll('[role="dialog"] [role="alert"]')].some(element => visible(element) && matches(element.textContent))
+        : [...document.querySelectorAll('[data-slot="toast-title"]')].some(element => {
         if (element.textContent !== toast || !visible(element)) return false;
         const text = element.closest("[data-position][data-type]")?.querySelector('[data-slot="toast-description"]')?.textContent ?? "";
         return typeof description === "string" ? text === description : description.test(text);
@@ -708,7 +714,8 @@ async function browserTests(browser) {
         assert.ok(responseMs >= 0, "Chromium did not report the response timing");
         if (typeof description === "string") assert.equal(burstResultLine(body), description);
         else assert.match(body.message, description);
-        await page.locator('[data-slot="toast-description"]').filter({ hasText: description }).waitFor();
+        await (toast === null ? dialog.getByRole("alert").filter({ hasText: description })
+          : page.locator('[data-slot="toast-description"]').filter({ hasText: description })).waitFor();
         await page.waitForFunction(wantsRow => window.burstTiming.toastMs !== undefined
           && (!wantsRow || window.burstTiming.rowMs !== undefined), Boolean(row));
         return { responseMs, ...await page.evaluate(() => window.burstTiming) };
@@ -730,7 +737,7 @@ async function browserTests(browser) {
       await open("Denied");
       await pick("Checkout", "Use another directory");
       await dialog.getByLabel("Directory path").fill(f.repo);
-      await dialog.getByText(denied).waitFor();
+      await dialog.getByText(deniedInApp).waitFor();
       assert.ok(await dialog.getByRole("button", { name: "Start burst", exact: true }).isDisabled());
       await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
       const deniedAt = performance.now();
@@ -738,11 +745,15 @@ async function browserTests(browser) {
       measurements.denied = { responseMs: performance.now() - deniedAt };
       assert.equal(direct.status, 200);
       assert.equal(direct.body.phase, "failed");
-      assert.match(direct.body.message, denied);
+      assert.match(direct.body.message, deniedInApp);
+      assert.doesNotMatch(direct.body.message, /\s--[a-z]/);
 
       await open("Failed");
-      measurements.failed = await submit({ name: "Failed", toast: "Could not start the burst", description: failed, phase: "failed" });
+      measurements.failed = await submit({ name: "Failed", toast: null, description: failed, phase: "failed" });
       assert.ok(await dialog.isVisible());
+      // The reason stays in the dialog until dismissed.
+      await dialog.getByRole("alert").getByRole("button", { name: "Dismiss" }).click();
+      await dialog.getByRole("alert").waitFor({ state: "hidden" });
       assert.equal(await dialog.getByLabel("Task", { exact: true }).inputValue(), task);
       assert.deepEqual(errors, []);
       const ids = submitted.map(req => req.requestId);

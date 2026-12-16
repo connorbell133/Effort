@@ -838,6 +838,7 @@ export interface BurstLayout {
   pinned?: boolean;
   approved?: boolean;
   refused: string | null; // the reason and what is allowed, or null
+  refusal?: "protected" | "writer" | "manual" | "ask" | "cap"; // which Checkout policy rule refused it
   error?: string;
 }
 

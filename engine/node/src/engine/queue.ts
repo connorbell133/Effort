@@ -213,6 +213,25 @@ const liveBlocks = (cfg: Bag, st: Bag) => roles(cfg, rawBlocks(sessionId(cfg.ses
 
 /** What `--after SPEC` waits for: a queued burst (by name) or a block (its id). A block that already handed its checkout
  * over to a burst queued after it is followed to that burst: that one writes in the checkout now. */
+/**
+ * The block a burst queued after `after` (a block id or a queued burst's name) takes the checkout over from when the
+ * queue reaches it: the block at the head of its chain of queued bursts. Each burst in the chain hands over to the next.
+ */
+export function takenOver(st: Bag, after: string): string[] {
+  const q = queueOf(st);
+  const seen = new Set<string>();
+  for (let e = q.find((o) => o.name === after); e && !seen.has(e.name); ) {
+    seen.add(e.name);
+    const prior = q.find((o) => o.name === e!.after);
+    if (!prior) {
+      const id = afterId(st, e.after);
+      return id ? [id] : [];
+    }
+    e = prior;
+  }
+  return [after];
+}
+
 export function resolveAfter(st: Bag, blocks: Bag[], spec: string): [string, string] {
   if (!spec) throw Error("--after needs a block");
   const queued = queueOf(st).find((e) => e.name.toLowerCase() === String(spec).toLowerCase());
@@ -270,7 +289,7 @@ export function queueBurst(
     if (taken.has(name)) throw Error("a block or queued burst named " + name + " already exists");
     if (queueOf(s).some((entry) => entry.name === name)) throw Error("a queued burst named " + name + " already exists");
     const args: Bag = {};
-    for (const k of ["prompt", "task", "profile", "brief", "agent", "model", "level", "until", "skill", "without_skill", "holds", "owns", "approved"])
+    for (const k of ["prompt", "task", "profile", "brief", "agent", "model", "level", "until", "skill", "without_skill", "holds", "owns", "approved", "audience"])
       if (a[k] != null && a[k] !== "" && a[k] !== false && !(Array.isArray(a[k]) && !a[k].length)) args[k] = a[k];
     if (briefText !== undefined) {
       // --brief -: stdin is gone by the time the burst starts.

@@ -362,7 +362,10 @@ test("the policy takes a fork, --in, --as and --replace as an explicit choice, a
     const helper = plan(manual, { in: f.repo, as: "helper" });
     assert.deepEqual([helper.refused, helper.role, helper.others], [null, "helper", ["Orchestrator"]]);
     // A replacement keeps the part its predecessor had, even where no new writer may start.
-    assert.equal(plan(starter, { dir: f.repo, replaces: { id: "x", shared: false } }).refused, null);
+    // (Here the orchestrator writes docs and the predecessor wrote src: two writers' areas that do not overlap.)
+    const split = { checkout_policy: { [f.repo]: { o: { name: "Orchestrator", role: "writer", owns: ["docs"] } } } };
+    assert.equal(planCheckout({ c: starter, p: {}, a: { dir: f.repo, replaces: { id: "x", shared: false, owns: ["src"] } }, src: f.repo, useDir: true,
+      blocks: [orch], spawned: {}, state: split, name: "B", worktrees: f.worktrees, fetch: false }).refused, null);
     assert.equal(plan(starter, { dir: f.repo, replaces: { id: "x", shared: true } }).role, "helper");
     assert.equal(burstWrites({ shared: true }, {}), false);
     assert.equal(burstWrites({}, { as: "helper" }), false);
@@ -437,4 +440,48 @@ test("freePinned is upkeep: it frees a pinned checkout even when the block runni
     else process.env.REX_BLOCK = was;
     rmSync(f.tmp, { recursive: true, force: true });
   }
+});
+
+test("planCheckout refuses a second writer of a checkout's area, as burst does, in the reader's words (EFT-288)", () => {
+  const f = fixture();
+  // The orchestrator's own worktree: not protected, and the orchestrator writes all of it.
+  const wt = join(f.tmp, "orch");
+  git(f.repo, "worktree", "add", "-q", "-b", "orch", wt);
+  const lead = { id: "o", name: "Orchestrator", role: "orchestrator", cwd: wt };
+  const plan = (o: { p?: object; a?: object; blocks?: object[]; state?: object; audience?: "cli" | "app" } = {}) =>
+    planCheckout({ c: starter, p: o.p ?? {}, a: { dir: wt, ...o.a }, src: wt, useDir: true, blocks: o.blocks ?? [lead], spawned: {},
+      state: o.state, name: "B", worktrees: f.worktrees, fetch: false, audience: o.audience });
+  try {
+    const cli = plan();
+    assert.equal(cli.refusal, "writer");
+    assert.equal(cli.refused, "Checkout policy automatic refuses this burst: " + wt + " is already the checkout of Orchestrator, and Orchestrator " +
+      "writes the whole checkout. Join it with --as helper (edits, no commits), give --owns an area no writer has, use --repo " + wt +
+      " for a worktree of its own, or hand the writer role over with rex-effort writer.");
+    // The app's dialog has no flags: the same rule, in its own choices.
+    const app = plan({ audience: "app" });
+    assert.equal(app.refusal, "writer");
+    assert.doesNotMatch(app.refused!, /--|rex-effort/);
+    assert.match(app.refused!, /already the checkout of Orchestrator, and Orchestrator writes the whole checkout\. Choose Automatic or New worktree from a repo/);
+    // What the rule allows: a helper, an area no writer has, and the block a queued burst takes over from.
+    assert.equal(plan({ p: { shared: true } }).refused, null);
+    assert.equal(plan({ a: { as: "helper" } }).refused, null);
+    const split = { checkout_policy: { [realpathSync(wt)]: { o: { name: "Orchestrator", role: "writer", owns: ["docs"] } } } };
+    assert.equal(plan({ a: { owns: ["src"] }, state: split }).refused, null);
+    assert.match(plan({ a: { owns: ["docs/api"] }, state: split }).refused!, /Orchestrator writes docs, which overlaps docs\/api/);
+    const agent = { id: "a1", name: "A", role: "agent", cwd: wt };
+    assert.equal(plan({ blocks: [agent], a: { takeover: ["a1"] }, state: { checkout_policy: { [realpathSync(wt)]: { a1: { name: "A", role: "writer", owns: [] } } } } }).refused, null);
+    assert.equal(plan({ blocks: [agent], a: { replaces: { id: "a1" } } }).refused, null, "a replacement takes its predecessor's part");
+    // Protected comes first: never allowed, whoever is there.
+    assert.equal(planCheckout({ c: starter, p: {}, a: { dir: f.repo }, src: f.repo, useDir: true, blocks: [{ ...lead, cwd: f.repo }], spawned: {}, name: "B",
+      worktrees: f.worktrees, fetch: false, audience: "app" }).refusal, "protected");
+  } finally {
+    rmSync(f.tmp, { recursive: true, force: true });
+  }
+});
+
+test("every Checkout policy refusal has the app's own words, with no CLI flags in them (EFT-288)", () => {
+  const t = starter.texts;
+  assert.deepEqual(Object.keys(t.checkout_reasons_app).sort(), Object.keys(t.checkout_reasons).sort());
+  for (const [why, text] of Object.entries<string>(t.checkout_reasons_app)) assert.doesNotMatch(text, /--|rex-effort/, why);
+  assert.doesNotMatch(t.checkout_refused_app, /--|rex-effort/);
 });
