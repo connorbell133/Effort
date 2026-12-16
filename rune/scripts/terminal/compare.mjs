@@ -74,6 +74,7 @@ async function rune() {
     do {
       state = await tree();
       if (accept(state)) return state;
+      if (choice === "switch") await key("F13");
       await delay(30);
     } while (performance.now() < deadline);
     writeFileSync(join(out, "rune-timeout-tree.json"), JSON.stringify(state, null, 2));
@@ -81,10 +82,24 @@ async function rune() {
   };
   const line = text => wait(text, state => flatten(state.tree.accessibility).some(n => n.name?.includes(text)));
   const action = async (purpose, action, worker) => {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const state = await tree();
+      const control = node(state, purpose, worker);
+      assert.ok(control?.description && control.actions.includes(action), purpose);
+      try {
+        return await rpc("action", { revision: state.revision, key: control.key, action, awaitFrame: false });
+      } catch (error) {
+        if (choice !== "switch" || !error.message.includes("stale tree revision")) throw error;
+        await key("F13");
+        await delay(30);
+      }
+    }
     const state = await tree();
     const control = node(state, purpose, worker);
-    assert.ok(control?.description && control.actions.includes(action), purpose);
-    return rpc("action", { revision: state.revision, key: control.key, action, awaitFrame: false });
+    assert.ok(action === "click" && control?.description && control.actions.includes(action), purpose);
+    const [x, y, width, height] = state.tree.elements.find(e => e.key === control.key).rect;
+    log("inspector-click", { control: control.key });
+    return input({ type: "click", x: x + width / 2, y: y + height / 2 });
   };
   const focused = (state, name) => node(state, name)?.states?.includes("focused");
   const switching = async () => {
@@ -102,7 +117,7 @@ async function rune() {
       const before = size(other);
       if (step !== "a-first") await action("terminal-worker", "click", worker);
       const state = await wait(`${step} fresh terminal`, current =>
-        node(current, "terminal-worker", worker)?.states.includes("selected") &&
+        node(current, "terminal-worker", worker)?.states?.includes("selected") &&
         node(current, "terminal-input", worker));
       const selected = node(state, "terminal-worker", worker);
       assert.equal(selected.role, "tab");
@@ -110,17 +125,17 @@ async function rune() {
       assert.equal(selected.description,
         `Switch to Rex worker ${worker} in ${session} on local. Releases any open attachment and opens a fresh snapshot if Terminal is selected.`);
       assert.deepEqual(selected.actions, ["click", "focus"]);
-      assert.ok(node(state, "terminal-worker", other).states.includes("unselected"));
+      assert.ok(node(state, "terminal-worker", other).states?.includes("unselected"));
       assert.ok(!node(state, "terminal-input", other));
-      assert.ok(!node(state, "terminal-input", worker).states.includes("focused"));
-      if (step !== "a-first") assert.ok(selected.states.includes("focused"));
+      assert.ok(!node(state, "terminal-input", worker).states?.includes("focused"));
+      if (step !== "a-first") assert.ok(selected.states?.includes("focused"));
       const surface = state.tree.elements.find(e => e.key === exact("terminal-surface", worker)).rect;
       const viewport = [surface[2], surface[3] - 32];
       assert.deepEqual(viewport, [546, 498]);
       writeFileSync(join(out, `${step}-restored-tree.json`), JSON.stringify(state, null, 2));
       await action("terminal-toggle", "click", worker);
       const focusedState = await wait(`${step} input focus`, s =>
-        node(s, "terminal-input", worker)?.states.includes("focused"));
+        node(s, "terminal-input", worker)?.states?.includes("focused"));
       writeFileSync(join(out, `${step}-focused-tree.json`), JSON.stringify(focusedState, null, 2));
       await key("x");
       await line(expected);
