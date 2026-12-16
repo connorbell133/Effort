@@ -168,7 +168,10 @@ export function routeHosts<T extends Handlers>(local: T, opts: RouterOptions) {
     portfolio,
     poll: async (effort?: unknown) => {
       if (typeof effort === "string") return route("poll")(effort);
-      await Promise.all([local.poll!(), ...[...connections.values()].map((c) => (["down", "locked"].includes(c.status.state) ? null : c.call("poll", []).catch(() => null)))]);
+      // A nudge, answered as soon as this host is asked: what GitHub says arrives as events. Waiting on every other host
+      // here held the request (and, in a browser, one of its few connections to this host) for up to a slow host's timeout.
+      for (const c of connections.values()) if (!["down", "locked"].includes(c.status.state)) void c.call("poll", []).catch(() => null);
+      await local.poll!();
     },
     // An upload's image is asked for by path alone: this host's first, then whichever host has it.
     file: async (path: unknown) => {

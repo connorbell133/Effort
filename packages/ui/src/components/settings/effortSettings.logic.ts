@@ -2,17 +2,18 @@
 // takes. The meanings follow docs/reference/config.md; change both together.
 
 import type { EffortSummary } from "../../shared/effort";
+import { plainSession } from "../../lib/effortState.logic.ts";
 
 /**
  * The efforts Settings offers to pick: only sessions Effort manages. A plain Rex session (such as the Effort App's
  * own) has no config to write settings to (EFT-260).
  */
 export const settingsEfforts = <T extends Pick<EffortSummary, "effort">>(efforts: readonly T[]): T[] =>
-  efforts.filter((e) => e.effort !== false);
+  efforts.filter((e) => !plainSession(e));
 
 /** The effort Settings shows when the URL names none: the first live effort, else the first live session. */
 export const defaultSettingsEffort = (efforts: readonly Pick<EffortSummary, "name" | "effort" | "live">[]): string | null =>
-  (efforts.find((e) => e.live && e.effort !== false) ?? efforts.find((e) => e.live))?.name ?? null;
+  (efforts.find((e) => e.live && !plainSession(e)) ?? efforts.find((e) => e.live))?.name ?? null;
 
 export type EffortSettingCopy = { label: string; description: string };
 
@@ -64,6 +65,10 @@ export const effortSettingCopy: Readonly<Record<string, EffortSettingCopy>> = {
   typing_marker: {
     label: "Prompt pattern",
     description: "How an agent's prompt line starts. Text typed after it is never overwritten by a nudge or send.",
+  },
+  screen_chrome: {
+    label: "Terminal overlay text",
+    description: "Text a terminal draws over its own screen, such as its hint while scrolled up. A block's status line skips screen lines that contain it.",
   },
   notify_orchestrator: {
     label: "Tell the orchestrator about signals",
@@ -119,7 +124,12 @@ export const effortSettingCopy: Readonly<Record<string, EffortSettingCopy>> = {
   },
 };
 
-/** A row's label and description: the plain copy when there is one, else the key's last part and no description. */
+/**
+ * A row's label and description: the plain copy when there is one. Every key this engine has carries copy (a test reads
+ * core.ts `defaults`); a newer host's key this build does not know yet reads as words, never as a raw key.
+ */
 export function effortSettingText(key: string): EffortSettingCopy {
-  return effortSettingCopy[key] ?? { label: key.split(".").at(-1) ?? key, description: "" };
+  const last = key.split(".").at(-1) || key;
+  const words = last.replace(/[_-]+/g, " ").trim();
+  return effortSettingCopy[key] ?? { label: words ? words[0]!.toUpperCase() + words.slice(1) : key, description: "" };
 }

@@ -35,7 +35,9 @@ The local Unix socket and the `rex-effort serve --connect` relay exchange UTF-8 
 4. For a versioned request check version first, then envelope shape
    (`invalid_request`), operation membership (`unsupported_operation`),
    then parameters (`invalid_request`). Execution failures use
-   `operation_failed`. Treat diagnostic text as opaque.
+   `operation_failed`. A command refused before it started because the
+   engine had no free slot for it uses `busy`; it is safe to send again.
+   Treat diagnostic text as opaque.
 
 Version 1 uses positive safe-integer request IDs. Use a unique ID for each in-flight request on the connection. The response carries the same ID and either a result or a rejection code and message. A rejected request with an invalid ID can have a null response ID. The optional W3C trace parent travels in the request envelope. The engine rejects unknown envelope keys and unexpected operation parameters.
 

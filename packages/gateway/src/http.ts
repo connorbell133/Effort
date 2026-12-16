@@ -79,22 +79,49 @@ const TYPES: Record<string, string> = {
 };
 
 /**
- * The file under `root` a GET for `path` serves: the file itself, index.html for an app route (no extension, like
- * /local/<Effort>/<block>), or null (404): a missing asset, a traversal out of root, a dotfile.
+ * The file under `root` a GET for `path` serves: the file itself, index.html for an app page, or null (404): a
+ * missing asset, a traversal out of root, a dotfile.
+ *
+ * What is a file is decided by what the build has, never by how the path looks: an effort may be named `v1.2` or
+ * `x.lock`, and a link may carry percent-encoding the router, not this server, should answer (EFT-315, EFT-316). A
+ * path is an asset when the file exists, or when it is under one of the build's folders (`assets/`), where a missing
+ * file is a stale hashed name and must not be answered with the HTML, or when the browser says it is fetching a
+ * subresource (`dest`, its Sec-Fetch-Dest: an image, a script, a manifest), which HTML never is. Every other path is a
+ * page of the app, and its router says what is there.
  */
-export async function staticFile(root: string, path: string): Promise<string | null> {
+export async function staticFile(root: string, path: string, dest?: string): Promise<string | null> {
+  const base = resolve(root);
+  const isDir = (dir: string) => stat(join(base, dir)).then((s) => s.isDirectory(), () => false);
+  const unsafe = (segments: string[]) => segments.some((s) => s === ".." || s.startsWith(".") || s.includes("\\") || s.includes("\0"));
+  // The page in place of a path that names no file: never for a subresource, which HTML cannot stand in for.
+  const page = () => (dest && !PAGE_DESTS.has(dest) ? null : join(base, "index.html"));
   let p: string;
   try {
     p = decodeURIComponent(path);
   } catch {
-    return null;
+    // Not a name any file has. Under a build folder it is a broken asset URL; anywhere else, a page's link.
+    const [first = ""] = path.split("/").filter(Boolean);
+    return unsafe([first]) || (!NAVIGATIONS.has(dest ?? "") && first && (await isDir(first))) ? null : page();
   }
-  if (p.includes("\0") || p.split(/[\\/]/).some((s) => s === ".." || s.startsWith("."))) return null;
-  const base = resolve(root);
+  if (unsafe(p.split(/[\\/]/))) return null;
   const file = resolve(base, "." + p);
   if (file !== base && !file.startsWith(base + sep)) return null;
   if (await stat(file).then((s) => s.isFile(), () => false)) return file;
-  return extname(p) ? null : join(base, "index.html");
+  // Only a folder the build made (assets/) holds assets: a page path like /local/v1.2 is never under one. A
+  // navigation is always a page, so even a connection named "assets" opens.
+  const segments = p.split("/").filter(Boolean);
+  if (!NAVIGATIONS.has(dest ?? "") && segments.length > 1 && (await isDir(segments[0]!))) return null;
+  return page();
+}
+
+/** Sec-Fetch-Dest values of a request for a page: a navigation, a frame, or a script's fetch (which may ask for one). */
+const PAGE_DESTS = new Set(["document", "iframe", "frame", "embed", "object", "empty"]);
+/** Sec-Fetch-Dest values of a browser opening a page at the path: never an asset, whatever folder it names. */
+const NAVIGATIONS = new Set(["document", "iframe", "frame"]);
+
+/** True when a GET for `path` is answered with the app's page (index.html), not one of its files. */
+export async function isAppPage(root: string, path: string, dest?: string): Promise<boolean> {
+  return (await staticFile(root, path, dest)) === join(resolve(root), "index.html");
 }
 
 /**
@@ -191,11 +218,12 @@ export function serveBridge<Event extends object>(
     }
     if (root && (req.method === "GET" || req.method === "HEAD") && !api) {
       // The app's page, not its assets: until signed in, the sign-in page stands in for it.
-      if (!signedIn && !extname(path)) {
+      const dest = header(req.headers["sec-fetch-dest"]);
+      if (!signedIn && (await isAppPage(root, path, dest))) {
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" });
         return res.end(req.method === "HEAD" ? undefined : signInPage());
       }
-      return serveStatic(res, root, path, enc, req.method === "HEAD");
+      return serveStatic(res, root, path, enc, req.method === "HEAD", dest);
     }
     const name = path.startsWith("/bridge/") ? path.slice("/bridge/".length) : "";
     const handler = Object.hasOwn(handlers, name) ? handlers[name] : undefined;
@@ -219,8 +247,10 @@ export function serveBridge<Event extends object>(
   });
 }
 
-async function serveStatic(res: ServerResponse, root: string, path: string, enc: "br" | "gzip" | undefined, head: boolean) {
-  const file = await staticFile(root, path);
+const header = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
+
+async function serveStatic(res: ServerResponse, root: string, path: string, enc: "br" | "gzip" | undefined, head: boolean, dest?: string) {
+  const file = await staticFile(root, path, dest);
   const size = file ? await stat(file).then((s) => s.size, () => -1) : -1;
   if (!file || size < 0) {
     res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });

@@ -10,14 +10,14 @@ import { bootstrapCheckout, bootstrapLine, bootstrapNewWorktree, claimCheckout, 
 import { commandTimeout, withCommandDeadline } from "./commandDeadline.ts";
 import { advancedWorkflowTimeout, forkWorkerTimeout, type CheckoutCaller, type CheckoutCommand, type CheckoutIdentity, type CheckoutResult } from "../shared/advancedWorkflow.ts";
 import { checkoutActionRequest } from "../shared/checkoutActions.ts";
-import type { Checkout } from "../shared/effort.ts";
+import { burstSlug, type Checkout } from "../shared/effort.ts";
 import { requestLocalOperation } from "./operationClient.ts";
 import { checkoutsOf } from "./checkouts.ts";
 import { elsewhereReaders, elsewhereText, refusalElsewhere, type ElsewhereReaders } from "./checkoutClaims.ts";
 import { policyOf } from "./checkoutPolicy.ts";
 import { inArea } from "./ownership.ts";
 import { bootstrapSettings } from "./projectConfig.ts";
-import { acquireLock, loadState, rawBlocks, record, run, sendWork, sessionId, updateState, withLock, type Bag } from "./core.ts";
+import { acquireLock, loadState, requireEffort, rawBlocks, record, run, sendWork, sessionId, updateState, withLock, type Bag } from "./core.ts";
 import { branch, jjOnly, repoOf, topLevel, worktrees } from "./gitinfo.ts";
 import { jj, jjApply, jjChangePaths, jjExactFile, jjPaths, refreshJjWorkspace, revision, revisions, snapshot, workspaceName } from "./jjCheckouts.ts";
 
@@ -31,8 +31,8 @@ function tryGit(path: string, ...args: string[]) {
   if (p.error) throw p.error;
   return { status: p.status ?? -1, out: (p.stdout || "").trim(), err: (p.stderr || "").trim() };
 }
-export const slugOf = (name: string) =>
-  name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+/** A fork's branch and worktree suffix: the same slug a burst gets (shared/effort.ts burstSlug). */
+export const slugOf = burstSlug;
 
 /** Colocated workspaces keep their existing Git behavior. Native Jujutsu workspaces use jj. */
 export function backendOf(path: string): "git" | "jj" {
@@ -183,7 +183,7 @@ export interface Context {
 }
 /** State, the effort's live blocks and every checkout. Outside Rex there are no blocks: nobody writes anywhere. */
 export async function context(cfg: Bag, conf?: Bag, blocks?: Bag[], elsewhere = elsewhereReaders(cfg)): Promise<Context> {
-  if (!cfg._path) throw Error((cfg.session || "this session") + " is not a configured effort");
+  requireEffort(cfg);
   const st = loadState(cfg),
     forks = (st.forks ??= {});
   if (!blocks) {

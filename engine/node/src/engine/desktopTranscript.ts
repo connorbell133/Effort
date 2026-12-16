@@ -7,7 +7,7 @@ import { harnessFor } from "../adapters/harness/index.ts";
 import { chatImage, chatSlice, recordedHistory, recordedLog } from "../adapters/transcriptHistory.ts";
 import type { BlockSession, TranscriptQuery, TranscriptSlice } from "../shared/effort.ts";
 import { EngineError, engineRecord, engineRequestId } from "../shared/engineProtocol.ts";
-import { configFiles, loadConfig, stateDir } from "./core.ts";
+import { configFiles, DamagedFileError, loadConfig, stateDir } from "./core.ts";
 
 type FileWatch = { blocks: Set<string>; listener: StatsListener; watcher?: FSWatcher };
 
@@ -49,9 +49,21 @@ export async function resolveDesktopTranscript(block: string) {
   let found: string | undefined;
   for (let from = 0; from < efforts.length; from += 4) {
     const batch = await Promise.all(efforts.slice(from, from + 4).map(async effort => {
-      const { state } = loadConfig(effort, { allowPath: false });
-      return typeof state === "string" && state && await recordedHistory(stateDir, block, state) ? effort : null;
-    })).catch(() => { throw new EngineError("operation_failed", "Could not resolve this block's transcript."); });
+      try {
+        const { state } = loadConfig(effort, { allowPath: false });
+        return typeof state === "string" && state && await recordedHistory(stateDir, block, state) ? effort : null;
+      } catch (error) {
+        // One effort whose files cannot be read must not hide every other effort's transcripts (EFT-314). Doctor and
+        // that effort's own row name the file; here it is skipped.
+        if (error instanceof DamagedFileError) {
+          console.error("transcript.resolve: skipped effort " + effort + ": " + error.message);
+          return null;
+        }
+        throw error;
+      }
+    })).catch(error => {
+      throw new EngineError("operation_failed", "Could not resolve this block's transcript: " + (error as Error).message);
+    });
     for (const effort of batch) {
       if (!effort) continue;
       if (found) throw new EngineError("operation_failed", "This block has a transcript in more than one effort. Select the effort.");

@@ -62,6 +62,14 @@ by default.
 
 Electron uses the TypeScript client SDK over the installed private relay to observe the local Board and portfolio, check and submit bursts, and look up launch receipts. The app can quit while the engine keeps running. After a reload, **Check request** looks up the saved request ID on its original host even while Rex is disconnected. If capability discovery fails before dispatch, the desktop can use the same typed operation in its installed engine.
 
+Each desktop keeps its saved state (settings, theme, drafts, pending-burst recovery, seen markers, the setup journal)
+in its profile folder under `~/Library/Application Support`: `rex-effort-mac` for the installed app and
+`rex-effort-mac-dev` for a run from a checkout (`electron-vite dev` or `preview`); `REX_EFFORT_USER_DATA` names another
+folder for either. One desktop runs per profile. A second desktop started on a profile already open prints why on
+stderr, exits and brings the open window forward, because Chromium's Local Storage can only be opened by one process
+and a second one would keep its storage in memory and lose it on quit. A checkout's desktop and the installed app can
+run side by side; the second one to start finds the bridge port taken, logs it and serves its window over IPC only.
+
 ## HTTP bridge, phone and attachments
 
 The app's main process serves its bridge over HTTP on 127.0.0.1 (`REX_EFFORT_HTTP_PORT`, default 5199).
@@ -121,18 +129,35 @@ as Server-Sent Events. The independent gateway also reports its package version 
 A call about a Rex session, effort or block the host does not have answers 404 with `{"error", "code": "not_found"}`,
 not 500, so a stale link reads differently from a failing engine. Asking a plain Rex session for its project
 (`inspectProject`) is the same case: the session has no effort config, so it answers 404. The app then shows "Session not found" with a
-way home, and unknown pages, Settings sections and project links get their own not-found pages.
+way home, and unknown pages, Settings sections and project links get their own not-found pages. A `/<host>/<effort>`
+link opens only when its host segment is the host its ids name (`main@studio` is studio's, `main` This Mac's): an
+unconnected host shows "Host not found", and This Mac's effort under another host's name shows "Session not found",
+never that effort's page and actions.
 Both bridges listen on loopback, validate Host and Origin, and require JSON for POST requests. Configure a bridge
 password with `rex-effort serve --password show` or `REX_EFFORT_BRIDGE_PASSWORD`. Browser sign-in uses a
 session cookie and named peers send a bearer password. The dev server proxies `/bridge` to the listening
 bridge. [Gateway package](../../packages/gateway/README.md)
 
-A browser with no bridge shows fixtures, badged "Sample data". Over HTTP the bridge leaves out what needs the
-desktop: Keychain writes for the Linear key and setup commands in Terminal.
+A browser holds one `/bridge/events` stream for all its tabs on a host, not one per tab: the bridge speaks HTTP/1.1 on
+loopback, where a browser allows 6 connections per host across every tab, so a stream per tab let a few tabs hold
+them all and every other request in every tab waited (EFT-287). The tabs elect a leader with a Web Lock; it holds the
+stream and passes each event to the other tabs over a BroadcastChannel. When it closes, the next tab opens the stream
+and every tab refetches what it shows; a visible tab takes the stream from a leader that does not answer within 1.5 s
+(a suspended background tab). Where the page lacks Web Locks (plain HTTP on another name than localhost), each tab
+keeps its own stream. A poll of every host (`poll` with no effort, on window focus) answers once this host is asked and
+does not wait for the other hosts.
+
+A page whose bridge does not answer, or answers with a server error, says "Can't reach Effort on this host" and keeps
+trying, with "Try again now"; the app mounts once the bridge answers. A page whose origin has no bridge at all (a 404 or
+the app's HTML for `/bridge`) says so. Sample data (fixtures, badged "Sample data") only shows on purpose, with `?sample`
+in the address, never as a fallback. Over HTTP the bridge leaves out what needs the desktop: Keychain writes for the
+Linear key and setup commands in Terminal.
 
 The bridge serves the built renderer (the supplied web root or the desktop's `apps/desktop/out/renderer`; its own page's Origin
 `http://localhost:5199` passes too): any GET outside `/bridge` is a file from it, or `index.html` for an app route like
-`/local/<Effort>/<block>`; `..` and dotfiles are refused, hashed `assets/` are cached for a year, `index.html` is
+`/local/<Effort>/<block>`. What is a file comes from the build, not from the path: a missing file is a 404 only under one
+of the build's folders (`assets/`, unless the browser is opening a page there) or when the browser fetches a subresource
+(`Sec-Fetch-Dest`), so `/local/v1.2` and a link with broken percent-encoding open the app. `..` and dotfiles are refused, hashed `assets/` are cached for a year, `index.html` is
 revalidated. Responses over 1 KB are compressed (brotli, else gzip, when the browser accepts it); the event stream is
 not. For another device, prefer it to the dev server (about 16 requests and 420 KB on first load, not 290 and 18.5 MB):
 run `pnpm live` in `apps/desktop` instead of `pnpm dev`: the built app, rebuilt on every change and pull (about 1.5 s; reload
@@ -310,7 +335,11 @@ blocks without navigating or folding siblings. Expanded, a named effort lists it
 does, so a new effort with only its Orchestrator never reads "No blocks"; on the Orchestrator's page that row, not the
 effort's, is the current one. A newly created lead opens its orchestrator conversation directly.
 A block page in a plain Rex session names the session in its header with a muted "Not an effort" note (Effort doesn't
-manage it); the same goes for a block that has left such a session. The block breadcrumb (effort / parent / block)
+manage it); the same goes for a block that has left such a session. Its dashboard says the same under the session's name, offers Make this an
+effort, and has no Sweep, Retire, Archive effort or Effort settings. Every view takes "effort or plain session" from the
+one answer the engine puts on the session's portfolio row (`effort`, read through `sessionKind` in
+`packages/ui/src/lib/effortState.logic.ts`), and offers neither the effort actions nor Make this an effort until the row
+is listed. The block breadcrumb (effort / parent / block)
 keeps the current block whole: the effort and parent shrink first, to a few letters each, then the checkout chip and
 harness name give way; each segment keeps its full name in its tooltip and accessible label
 (`apps/desktop/scripts/sidebar-header.test.mjs` checks these at 1200 and 1440 px with the right panel open).
@@ -342,6 +371,14 @@ read-only (its transcript or saved screen and its PRs; `archived`, after which `
 saved chat and screen). Settings → Archived lists every effort's closed blocks. A burst whose block was closed outside
 rex-effort is listed at once. The sidebar's Bursts section folds what its Show preset leaves out under Completed
 (Active) or Other (Needs you).
+
+The right panel docks beside the chat when the row they share (the window less the sidebar, at whatever width the sidebar
+is) holds the panel at its narrowest (320 px) and leaves the chat 440 px; otherwise it is a sheet over the chat
+(`packages/ui/src/rightPanelLayout.ts`). Docked, its open or closed state is remembered across reloads, as the
+sidebar's is. The sheet always starts closed, also when a wide window narrows into sheet mode, and opens from the
+header toggle, a linked file or a Changes action. Its tabs are Base UI tabs (`components/ui/tabs.tsx`): each tab is
+its own focusable button with a focus ring, Left and Right (and Home, End) move between them, and Enter or Space opens
+one (`apps/desktop/scripts/right-panel.test.mjs` checks these at 1024 to 1440 px and at 375 px).
 
 The right panel opens on its Session tab: the open block's current harness session, read only from that harness's own
 records (the bridge's `session`, from the transcript the block's record names, read incrementally beside the chat).

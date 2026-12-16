@@ -1,6 +1,8 @@
 // What the effort dashboard counts and orders, from `board --json`. Pure, so it is tested without a DOM.
+import { burstValueProblem } from "../../shared/configRules.ts";
 import type { Block, EffortHome, InboxItem } from "../../shared/effort";
 import { burstTree, hasChat, isAgent } from "../../lib/blocks.ts";
+import { UNMANAGED_SESSION_NOTE, type SessionKind } from "../../lib/effortState.logic.ts";
 import { actionable } from "../../lib/notifications.logic.ts";
 import { doneStatus, liveStatus, statusIn } from "../../shared/blockStatus.ts";
 
@@ -26,13 +28,30 @@ export function effortKpis(home: EffortHome) {
  * the running engine, which watches it but acts for no session until it is made an effort, so it is not a warning.
  * `adopted` is undefined while the portfolio row is unknown.
  */
-export function engineMetric(engine: EffortHome["engine"], adopted?: boolean): { value: string; warn: boolean; title?: string } {
+export function engineMetric(engine: EffortHome["engine"], kind: SessionKind | null): { value: string; warn: boolean; title?: string } {
   if (engine === "serve") return { value: "Running", warn: false };
   if (engine === "board") return { value: "Board", warn: false };
-  if (adopted === false)
+  if (kind === "session")
     return { value: "Watching", warn: false, title: "The engine shows this session but doesn't act for it until it is made an effort." };
   return { value: "Stopped", warn: true };
 }
+
+export type DashboardUpkeep = "doctor" | "sweep" | "retire" | "close";
+/**
+ * The upkeep a session's dashboard offers: Doctor where the host runs it, and Sweep, Retire and Archive effort only for
+ * an effort. A plain Rex session has no effort records for them to act on and the engine refuses them for it, and a row
+ * not listed yet offers them only once the portfolio says it is an effort (EFT-318).
+ */
+export const dashboardUpkeeps = (kind: SessionKind | null, doctor: boolean): DashboardUpkeep[] => [
+  ...(doctor ? ["doctor" as const] : []),
+  ...(kind === "effort" ? (["sweep", "retire", "close"] as const) : []),
+];
+
+/** What a session's dashboard says it is under its title, and whether it offers Make this an effort. */
+export const dashboardIntro = (kind: SessionKind | null): { description: string; makeEffort: boolean } =>
+  kind === "session"
+    ? { description: UNMANAGED_SESSION_NOTE, makeEffort: true }
+    : { description: "Effort dashboard · Current work toward this outcome.", makeEffort: false };
 
 /** Whether a link to a block's chat points at a block the Blocks table lists (a live one), not a closed burst's. */
 export const listed = (home: EffortHome, id: string | null): id is string => !!id && home.blocks.some((b) => b.id === id);
@@ -120,6 +139,18 @@ export function pageOf<T>(items: readonly T[], page: number, size: number) {
   const pages = Math.max(1, Math.ceil(items.length / size));
   const p = Math.min(Math.max(0, page), pages - 1);
   return { items: items.slice(p * size, (p + 1) * size), page: p, pages };
+}
+
+/**
+ * Why `text`, typed into the edit box of the config key `key` (as EditableValue writes it: JSON, else a plain string),
+ * breaks one of the engine's burst content rules (shared/configRules.ts); null when it doesn't. Only burst keys have such
+ * rules; an empty box is a reset, never a problem.
+ */
+export function burstDraftProblem(key: string, text: string): string | null {
+  if (!key.startsWith("burst.") || !text.trim()) return null;
+  let value: unknown = text;
+  try { value = JSON.parse(text); } catch { /* a plain string, as the engine reads it */ }
+  return burstValueProblem(key.split(".").slice(1), value);
 }
 
 /**

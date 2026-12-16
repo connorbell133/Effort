@@ -85,3 +85,25 @@ test("an engine without transcript.resolve keeps the earlier not-found answer", 
   const { handlers } = await gateway({ "caller.resolve": () => null, portfolio: () => [] }, op => op !== "transcript.resolve");
   await assert.rejects(handlers.transcriptSlice(plainBlock), (error: Error) => error.name === "NotFoundError");
 });
+
+test("one effort the engine cannot read does not stop a plain session's block from resolving (EFT-314)", async () => {
+  const damaged = "effort Broken: its state file /s/Broken/state.json is damaged (Unterminated string in JSON at position 32)";
+  const { handlers, calls } = await gateway({
+    "caller.resolve": () => null,
+    portfolio: () => [{ name: "Broken", effort: true, live: true }, { name: "Burst", effort: true, live: true }],
+    archived: (p) => { if (p.effort === "Broken") throw new EngineError("operation_failed", damaged); return []; },
+    board: (p) => { if (p.effort === "Broken") throw new EngineError("operation_failed", damaged); return { blocks: [] }; },
+    "transcript.resolve": () => ({ effort: "Burst" }),
+    "terminal.history": () => history,
+  });
+  assert.deepEqual(await handlers.transcriptSlice(plainBlock, { limit: 20 }), history);
+  assert.deepEqual(calls.at(-1), { operation: "terminal.history", params: { effort: "Burst", block: plainBlock, query: { limit: 20 } } });
+
+  // The engine going away is not one effort's failure: the lookup still says so.
+  const down = await gateway({
+    "caller.resolve": () => null,
+    portfolio: () => [{ name: "Burst", effort: true, live: true }],
+    archived: () => { throw new EngineError("unavailable_before_dispatch", "The engine stopped."); },
+  });
+  await assert.rejects(down.handlers.transcriptSlice(plainBlock), /The engine stopped/);
+});

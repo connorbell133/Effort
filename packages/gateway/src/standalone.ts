@@ -9,7 +9,7 @@ import { socketTransport } from "@effort/client-ts/node";
 import { engineInvocation, startEngineRelay } from "@effort/client-ts/node/launcher";
 import { browserSdkHandlers } from "./browserOperations.ts";
 import { gatewayProvisioningJournal } from "./provisioningJournal.ts";
-import { browserCall, browserResult, canForwardBrowserCall, isBrowserMethod, isBrowserWrite, isGlobalBrowserEdit, type BrowserMethod } from "./browserRoutes.ts";
+import { browserCall, browserLocalOnly, browserResult, canForwardBrowserCall, isBrowserMethod, isBrowserWrite, isGlobalBrowserEdit, type BrowserMethod } from "./browserRoutes.ts";
 import { bridgeNames, createPassword, passwordFile, readPassword, removePassword, watchedPassword } from "./bridgeAuth.ts";
 import { PENDING, publicHandlers, readWhileAway, type Handlers } from "./bridgePolicy.ts";
 import { namedUnavailable, watchEngine, type EngineAvailability } from "./engineAvailability.ts";
@@ -174,7 +174,8 @@ export async function main(args: string[], version: string) {
   const server = serveBridge(httpSurface(router, client.up, engineWatch.availability, false), router.subscribe, undefined, assets && resolve(assets), {
     // settingsWrites: browser config writes go through the engine's scoped settings policy (browserOperations), so the
     // UI shows the keys it refuses, such as harness commands, as read-only instead of failing on save (EFT-280).
-    info: { version, artifactVersion: packageInfo.version, boardRevisions: true, settingsWrites: "scoped" },
+    // localOnly: what browserCall answers for this host only, so the UI hides those actions on a connection (EFT-326).
+    info: { version, artifactVersion: packageInfo.version, boardRevisions: true, settingsWrites: "scoped", localOnly: browserLocalOnly },
     own: { handlers: httpSurface(router, client.up, engineWatch.availability, true), subscribe },
     auth: () => ({ password: passwordNow(), names: allowedNames() }),
   });

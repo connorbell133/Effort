@@ -198,3 +198,24 @@ test("hookTrust gives Codex the key and hash it records for a reviewed hook, so 
     "/<session-flags>/config.toml:post_tool_use:0:0": { trusted_hash: "sha256:7baaa4ca9c118becb4bc92cf12a9fd651768391602a78783e34959d032ef9dc3" },
   });
 });
+
+test("an empty profile model is the harness default: it hides an inherited model and never reaches the command (EFT-293)", () =>
+  scratch((dir) => {
+    const conf = merge(loadBurst({}, join(dir, "burst.json")), { profiles: { ui: { agent: "codex", model: "" } } });
+    const ui = resolveProfile(conf, "ui");
+    assert.equal(modelOf(conf, ui)[0], null, "the starter's opus is not inherited");
+    assert.ok(!command(conf, ui, "go").includes("--model"), "no --model, and never --model \"\"");
+  }));
+
+test("values saved before the content rules are reported on their settings rows (EFT-308)", () =>
+  scratch((dir) => {
+    const conf = merge(loadBurst({}, join(dir, "burst.json")), {
+      profiles: { old: { agent: "claude", prompt: "../x.md", dir: "relative", skills: ["a", "a"] } },
+      checkout_policy: { pinned: ["/x", "/x"] },
+    });
+    const bad = problems(conf);
+    assert.match(bad["profiles.old.prompt"], /not a path/);
+    assert.match(bad["profiles.old.dir"], /An absolute folder/);
+    assert.match(bad["profiles.old.skills"], /Listed more than once: a/);
+    assert.match(bad["checkout_policy.pinned"], /Listed more than once: \/x/);
+  }));

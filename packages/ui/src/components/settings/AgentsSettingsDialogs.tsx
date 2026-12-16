@@ -64,7 +64,7 @@ export function AddAgentDialog({
   const [from, setFrom] = useState<Kind>("claude");
   const [busy, setBusy] = useState(false);
   const noun = kind === "agent" ? "harness" : "profile";
-  const problem = nameProblem(name.trim(), names);
+  const problem = nameProblem(name.trim(), names, kind === "agent" ? "harness" : "profile");
   const missing = !copy && kind === "agent" && !cmd.trim() ? "Give it a command." : null;
   const fresh = (n: string) => !n || n.endsWith("-copy") || /-copy-\d+$/.test(n) || (KINDS as readonly string[]).some((k) => n === k || n.startsWith(`${k}-`));
   const freeName = (base: string) => (names.includes(base) ? copyName(base, names) : base);

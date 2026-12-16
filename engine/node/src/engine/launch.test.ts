@@ -403,6 +403,13 @@ test("Mac burst check and launch use the selected orchestrator and the profile's
   const joinLead = (...more: string[]) => run(["-e", "target", "burst", "-p", "tree", "--in", "Lead", ...more, "--name", "Joiner", "--", "task"]);
   assert.throws(() => joinLead("--owns", "docs"), /already the checkout of Lead, and Lead writes the whole checkout/);
   assert.throws(() => joinLead("--as", "helper"), launchedAt(checkout));
+  // EFT-288: burst --check and burst decide by one rule. What the launch refuses, the check refuses first, in the same words.
+  const checkJoin = (...more: string[]) => JSON.parse(run(["-e", "target", "burst", "-p", "tree", "--in", "Lead", ...more, "--name", "Joiner", "--check"])).layout;
+  const refusedJoin = checkJoin("--owns", "docs");
+  assert.match(refusedJoin.refused, /already the checkout of Lead, and Lead writes the whole checkout/);
+  assert.throws(() => joinLead("--owns", "docs"), (e: Error) => e.message.includes(refusedJoin.refused));
+  assert.match(checkJoin().refused, /Lead writes the whole checkout/, "the orchestrator writes the whole checkout");
+  assert.equal(checkJoin("--as", "helper").refused, null);
   assert.throws(() => joinLead("--owns", "../x", "--as", "writer"), /an area stays inside the checkout/);
   assert.equal(check({ profile: "folder" }).checkout, join(checkout, "relative-folder"));
   assert.equal(existsSync(join(checkout, "relative-folder")), false);
@@ -554,7 +561,8 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   git("init", "-q");
   git("-c", "user.name=Fixture", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "test");
   git("worktree", "add", "-qb", "tree", tree);
-  const legacy = JSON.stringify({ session: "Legacy", orchestrator: "Orchestrator", agent_cmd: "codex" });
+  // The requesting effort runs a raw command. The lead's harness (Codex) comes from the project's settings below (EFT-298).
+  const legacy = JSON.stringify({ session: "Legacy", orchestrator: "Orchestrator", agent_cmd: "bash" });
   const seen: Bag[] = [], thread = randomUUID(), rollout = join(dir, "rollout.jsonl");
   let refuseThread = false, requireLogin = false;
   let crashOnBootstrap: (() => void) | undefined;
@@ -637,7 +645,7 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   const env = { ...process.env, HOME: dir, CODEX_HOME: join(dir, "codex-profile"), PATH: dir + ":/usr/bin:/bin", REX_EFFORT_HOME: dir, REX_EFFORT_STATE: join(dir, "state"), REX_BLOCK: "", REX_SESSION: "" };
   const invoke = (code = program) => promisify(execFile)(process.execPath, ["--input-type=module", "-e", code], { env });
   const projectModule = new URL("./projectConfig.ts", import.meta.url).href;
-  await invoke(`import {loadConfig} from ${JSON.stringify(core)}; import {projectConfigUpdate} from ${JSON.stringify(projectModule)}; projectConfigUpdate(loadConfig('legacy'), {'name':'Shared repo','folders':${JSON.stringify(JSON.stringify([{path:repo,prefixes:['ABC']}]))},'linear_projects':'[{"id":"linear-fixture"}]','burst.profiles.backend.model':'gpt-project'});`);
+  await invoke(`import {loadConfig} from ${JSON.stringify(core)}; import {projectConfigUpdate} from ${JSON.stringify(projectModule)}; projectConfigUpdate(loadConfig('legacy'), {'name':'Shared repo','folders':${JSON.stringify(JSON.stringify([{path:repo,prefixes:['ABC']}]))},'linear_projects':'[{"id":"linear-fixture"}]','burst.profiles.backend.model':'gpt-project','burst.profiles.backend.agent':'codex'});`);
   const results = await Promise.all([invoke(), invoke()]);
   const made = JSON.parse(results[0]!.stdout);
   assert.deepEqual(JSON.parse(results[1]!.stdout), made);
@@ -873,6 +881,63 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   assert.notEqual(added.name, made.name);
   assert.deepEqual(JSON.parse(readFileSync(added.path, "utf8")).project, { host: "local", root: repo });
   assert.equal(JSON.parse(readFileSync(db, "utf8")).length, 1);
+});
+
+test("a project's Team Lead takes its harness from settings, not the effort that asked, and a failed start is re-resolved (EFT-298)", async t => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "effort-lead-agent-")));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const repo = join(dir, "repo"), db = join(dir, "sessions.json"), log = join(dir, "calls");
+  mkdirSync(repo); mkdirSync(join(dir, "efforts"));
+  execFileSync("git", ["-C", repo, "init", "-q"]);
+  // A sibling effort of the project, started with a raw command as its orchestrator.
+  writeFileSync(join(dir, "efforts/qa-a.json"), JSON.stringify({ session: "qa-a", orchestrator: "Orchestrator", agent_cmd: "bash",
+    project: { host: "local", root: repo } }));
+  writeFileSync(db, JSON.stringify([{ label: "qa-a", session_id: "session:qa-a", block_id: "block:qa-a" }]));
+  writeFileSync(join(dir, "claude"), "#!/bin/sh\n" + `echo '{"loggedIn":true}'`, { mode: 0o700 });
+  writeFileSync(join(dir, "rex"), `#!${process.execPath}
+    const fs=require('node:fs'), a=process.argv.slice(2), db=${JSON.stringify(db)};
+    fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(a)+'\\n');
+    const sessions=JSON.parse(fs.readFileSync(db)); let out={};
+    if(a[0]==='session' && a[1]==='list') out={sessions};
+    else if(a[0]==='session' && a[1]==='inspect') out={windows:[{window_id:'window:orchestrator',label:'Orchestrator'}]};
+    else if(a[0]==='window') out={window_id:'window:board'};
+    else if(a[0]==='api' && a[2]==='session.create') {
+      const spec=JSON.parse(a[3]), id='lead'+sessions.length;
+      const failed=fs.existsSync(${JSON.stringify(join(dir, "exit-on-start"))});
+      sessions.push({label:spec.label,session_id:'session:'+id,block_id:'block:'+id,status:failed?'exited':'idle'});
+      fs.writeFileSync(db,JSON.stringify(sessions));
+      out={session_id:'session:'+id,initial_windows:[{block_ids:['block:'+id]}]};
+    } else if(a[0]==='do' && a[1]==='-s') {
+      const session=sessions.find(s=>s.session_id===a[2]);
+      out={blocks:[{block:{creator_name:'com.superlogical.terminal',block_id:session.block_id,label:'Orchestrator'},
+        status:{records:[{app:'claude',state:session.status||'idle'}]}, process:{foreground:{cwd:${JSON.stringify(repo)}}}}],view:{windows:[]}};
+    }
+    console.log(JSON.stringify(out));`, { mode: 0o700 });
+  const env = { ...process.env, HOME: dir, PATH: dir + ":/usr/bin:/bin", REX_EFFORT_HOME: dir, REX_EFFORT_STATE: join(dir, "state"), REX_BLOCK: "", REX_SESSION: "" };
+  const cli = fileURLToPath(new URL("../../../../bin/rex-effort", import.meta.url));
+  const run = async (...args: string[]) => JSON.parse((await promisify(execFile)(process.execPath, [cli, ...args, "--json"], { env })).stdout);
+  const created = () => readFileSync(log, "utf8").trim().split("\n").map(s => JSON.parse(s)).filter(a => a[2] === "session.create");
+  const launched = (spec: string[]) => harnessArgv(JSON.parse(spec[3]!).initial_windows[0].layout.block.options.command)[0];
+
+  // Before any lead exists, the app asks from the sibling which harness the project's lead will use.
+  assert.deepEqual(await run("-e", "qa-a", "project-lead", "--provider"), { agent: "claude", existing: false });
+  // A lead whose start failed with a raw command, as one made from the sibling's agent_cmd did before this fix.
+  writeFileSync(join(dir, "exit-on-start"), "");
+  const launch = new URL("./launch.ts", import.meta.url).href, core = new URL("./core.ts", import.meta.url).href;
+  const failed = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", `import {loadConfig} from ${JSON.stringify(core)};
+    import {openProjectLead} from ${JSON.stringify(launch)}; await openProjectLead(loadConfig("qa-a"), "local", undefined, "bash");`], { env })
+    .then(() => assert.fail("expected the bash lead to exit"), error => error.stderr as string);
+  assert.match(failed, /bash exited while starting the team lead/);
+  rmSync(join(dir, "exit-on-start"));
+  // Retry, opened from the sibling with no harness chosen, re-resolves from settings instead of replaying the failure.
+  const lead = await run("-e", "qa-a", "project-lead", "--host", "local");
+  assert.equal(JSON.parse(readFileSync(lead.path, "utf8")).agent_cmd, "claude");
+  assert.equal(created().length, 2);
+  assert.equal(launched(created()[1]), "claude");
+  assert.deepEqual(await run("-e", "qa-a", "project-lead", "--provider"), { agent: "claude", existing: true });
+  assert.deepEqual(await run("-e", "qa-a", "project-lead", "--host", "local"), lead);
+  assert.equal(created().length, 2);
+  assert.equal(JSON.parse(readFileSync(join(dir, "efforts/qa-a.json"), "utf8")).agent_cmd, "bash");
 });
 
 test("Add Project reports the selected missing or signed-out harness before creating a Rex session", async t => {

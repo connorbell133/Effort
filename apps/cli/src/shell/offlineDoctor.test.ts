@@ -32,9 +32,10 @@ test("installed doctor talks to the private executable without a daemon", t => {
   writeFileSync(join(engineBin, "rex-effort-engine"), [
     "#!/usr/bin/env node",
     'const { strict: assert } = require("node:assert");',
-    'const [command, effort] = process.argv.slice(2);',
+    'const [command, effort, flag] = process.argv.slice(2);',
     'assert.equal(command, "doctor");',
-    'assert.equal(process.argv.length, 4);',
+    'assert.equal(process.argv.length, flag === undefined ? 4 : 5);',
+    'if (flag === "--repair") { console.log(JSON.stringify({session: effort, problems: [], repaired: effort === "healthy" ? null : "restored state.json from the last good copy"})); process.exit(0); }',
     'if (effort === "old") { console.error("Unknown engine command: doctor"); process.exit(1); }',
     'if (effort === "broken") { console.log("{}"); process.exit(0); }',
     'const problems = effort === "healthy" ? [] : ["missing session for " + effort, "stale fixture state"];',
@@ -53,6 +54,11 @@ test("installed doctor talks to the private executable without a daemon", t => {
   assert.deepEqual(cli(["-e", explicit, "doctor", "--json"]), { status: 0, stdout: JSON.stringify({ problems }) + "\n", stderr: "" });
   assert.deepEqual(cli(["-e", "healthy", "doctor"]), { status: 0, stdout: "healthy: nothing broken\n", stderr: "" });
   assert.match(cli(["doctor", "--help"]).stdout, /usage: rex-effort doctor/i);
+  assert.deepEqual(cli(["-e", "damaged", "doctor", "--repair"]), { status: 0, stdout: "restored state.json from the last good copy\n", stderr: "" });
+  assert.deepEqual(cli(["-e", "healthy", "doctor", "--repair"]),
+    { status: 0, stdout: "healthy: its state file is readable; nothing to repair\n", stderr: "" });
+  assert.deepEqual(cli(["-e", "damaged", "doctor", "--repair", "--json"]),
+    { status: 0, stdout: JSON.stringify({ repaired: "restored state.json from the last good copy", problems: [] }) + "\n", stderr: "" });
   for (const effort of ["old", "broken"]) {
     assert.deepEqual(cli(["-e", effort, "doctor"]), {
       status: 78, stdout: "", stderr: "The installed Effort engine does not support local diagnosis. Reinstall Effort.\n",

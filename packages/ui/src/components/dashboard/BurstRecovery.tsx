@@ -10,9 +10,14 @@ import { SettingsSection } from "../settings/settingsLayout";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 
-export function useBurstRecovery(effort: string, onStarted?: () => void) {
+/**
+ * A burst request's outcome. `inline`: a refusal stays in the caller's dialog until dismissed (`failure`), where a toast
+ * would vanish before it is read and leave the dialog as if nothing happened (EFT-288).
+ */
+export function useBurstRecovery(effort: string, onStarted?: () => void, { inline = false }: { inline?: boolean } = {}) {
   const requestId = useSyncExternalStore(subscribeBurstRequests, () => burstRequests.get(effort));
   const [notice, setNotice] = useState<{ id: string; message: string; checkout?: string } | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
   const [checkingId, setCheckingId] = useState<string | null>(null);
   const checks = useRef(new Set<string>());
   const activeEffort = useRef<string | null>(null);
@@ -46,7 +51,8 @@ export function useBurstRecovery(effort: string, onStarted?: () => void) {
     if (typeof result === "string") {
       toastManager.add({ type: "success", title: details.after ? "Burst submitted" : "Burst started", description: result });
     } else if ("message" in result) {
-      toastManager.add({ type: "error", title: "Could not start the burst", description: result.message });
+      if (inline) setFailure(result.message);
+      else toastManager.add({ type: "error", title: "Could not start the burst", description: result.message });
       return;
     } else {
       const waiting = result.phase === "starting" || (result.phase === "started" && result.harness === "waiting");
@@ -81,7 +87,20 @@ export function useBurstRecovery(effort: string, onStarted?: () => void) {
       report(requestId, errorText(error));
     }
   };
-  return { requestId, notice: currentNotice, checking, check, dismiss, present, report };
+  return { requestId, notice: currentNotice, checking, check, dismiss, present, report, failure, clearFailure: () => setFailure(null) };
+}
+
+/** Why the last burst did not start, kept in the dialog until dismissed. */
+export function BurstFailureNotice({ recovery }: { recovery: ReturnType<typeof useBurstRecovery> }) {
+  if (!recovery.failure) return null;
+  return (
+    <div role="alert" className="space-y-2 rounded-md border border-destructive/40 bg-destructive/5 p-2">
+      <p className="break-words text-xs text-destructive-foreground">
+        <span className="font-medium">Could not start the burst.</span> {recovery.failure}
+      </p>
+      <Button type="button" size="xs" variant="ghost" onClick={recovery.clearFailure}>Dismiss</Button>
+    </div>
+  );
 }
 
 export function BurstRecoveryNotice({ recovery, busy = false }: { recovery: ReturnType<typeof useBurstRecovery>; busy?: boolean }) {

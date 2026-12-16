@@ -169,7 +169,11 @@ socket and the holder. The desktop shows that line in place of its reads until a
   screen (`patchHome` / `patchSummaries` in `engine/node/src/shared/effort.ts`); a patch for a block the store does not
   have, a resync (`{}`) or serve coming back loads the value again. The dashboard shows the PR data's age (PRs
   checked) and the engine (Running = serve, Board, or Stopped). A plain Rex session that is not an effort shows
-  **Watching** instead of Stopped: the running engine shows it but acts for no plain session. An effort whose session
+  **Watching** instead of Stopped: the running engine shows it but acts for no plain session. Whether a session is an effort is one
+  answer, `isEffort` in `core.ts` (it has an effort config): the portfolio reports it as `effort`, and sweep, retire,
+  archive and the other effort-only operations refuse a plain session through `requireEffort` ("is not a configured
+  effort") before they read Rex or write state; closing one named block (`retire BLOCK`, a block row's Retire or Stop)
+  still works in any session. An effort whose session
   is gone gets an empty board from the model; the app gives it one state, **Session gone**, in the sidebar (a grey dot whose tooltip says why, not
   "has problems"), on the project dashboard and on its page. The page shows why, its chats (read only, from the
   archive: its orchestrator's recorded conversation and its bursts'), its last handoff, **Archive effort** and a way
@@ -212,6 +216,15 @@ Cancellation during capability discovery reports `cancelled_before_dispatch`. A 
 the client writes the request reports `timeout_after_dispatch` or `disconnected_after_dispatch`, respectively.
 The operation may already have run. Reconnecting negotiates compatibility again and leaves recovery to the caller.
 Use the original error for [SDK request recovery](#sdk-request-recovery).
+
+The engine runs commands in bounded groups of workers: workflow commands, settings, delivery, waits, hooks,
+provisioning, burst checks, pull request diffs, and burst launches with queue starts. A command that finds its group
+full waits its turn, oldest first, and a freed slot goes to the oldest waiting command. It may spend at most half of
+its deadline waiting, so it always starts with at least half left. The engine refuses it with `busy` when that wait
+ends, or at once when 16 commands per slot are already waiting. A `busy` command never started, so the SDK reports it
+as not dispatched and it is safe to send again. Burst launches report the same refusal in a `failed` receipt. The
+`checkout.touched` hook does not wait: a full group answers `use-local` at once. Clients older than `busy` reject it
+as a contract error.
 
 Desktop and browser preflight use the `burst.check` query when the selected host advertises it. The host runs
 the read-only check in a worker, leaving the service free to answer other requests. Hosts without support use
@@ -417,7 +430,9 @@ went: the whole EffortHome) and `{summary}` (an EffortSummary). The service drop
 
 The service requests session snapshots over the link and passes them to the same `collect()` the CLI runs. A `rex do` script can't read its stdin while it listens for events, so the link
 reads requests from a FIFO through `rex.exec.start({"cat", FIFO})`; when serve goes, the FIFO closes, `cat` ends and
-the link stops itself. State writes stay under `state.json.lock` from every process (CLI, Board, serve), and a write
+the link stops itself. State writes stay under `state.json.lock` from every process (CLI, Board, serve). Each write is flushed to a temporary
+file and renamed over `state.json`, and the replaced file is kept as `state.json.prev`, so a crash leaves the old or new
+state, never part of one. A write
 that changes nothing is not made, so serve's file watch wakes only for real changes.
 
 ## Closed blocks and archive

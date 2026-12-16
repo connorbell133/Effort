@@ -7,6 +7,7 @@ import { ArchiveIcon, MessageSquareIcon } from "lucide-react";
 
 import type { ArchivedBlock, EffortSummary } from "../../shared/effort";
 import { api, useEfforts, useLive } from "../../lib/api";
+import { isEffort } from "../../lib/effortState.logic";
 import { effortIconColor } from "../../projectIconColors";
 import { ProjectMonogram } from "../ProjectMonogram";
 import { Button } from "../ui/button";
@@ -74,7 +75,7 @@ function EffortArchive({ effort, archived }: { effort: EffortSummary; archived: 
 
 export function ArchivedBlocksPanel() {
   const efforts = useEfforts();
-  const list = (efforts ?? []).filter((e) => e.effort);
+  const list = (efforts ?? []).filter((e) => isEffort(e));
   // Every effort's archive in one load, so the page can say when there is none at all.
   const all = useLive<ArchivedBlock[][]>(
     efforts ? list.map((e) => e.name).join("\n") : null,

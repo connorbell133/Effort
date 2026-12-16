@@ -1,6 +1,6 @@
 import { dirname, join } from "node:path";
 import type { UpkeepPreview, UpkeepRequest, UpkeepResult, UpkeepSelection } from "../shared/upkeep.ts";
-import { acquireLock, findBlock, loadConfig, loadState, record, sessions, successor, type Bag } from "./core.ts";
+import { acquireLock, findBlock, loadConfig, loadState, record, requireEffort, sessions, successor, type Bag } from "./core.ts";
 import { collect } from "./model.ts";
 import { closePlanned, retirePlanned, sweep } from "./upkeep.ts";
 import { UpkeepPlan } from "./upkeepPlan.ts";
@@ -38,7 +38,14 @@ function scope(cfg: Bag, request: UpkeepRequest): string {
   return JSON.stringify([cfg.state, cfg.session, request.action, request.block ?? null, !!request.exactBlock]);
 }
 
+// Sweep, retire (an effort's finished blocks) and archive act on an effort's own records and blocks. A plain Rex session
+// has neither, so both entry points refuse them for every caller (CLI, desktop, browser) before taking a lock or reading
+// Rex. Closing one named block (`retire BLOCK`, the app's Retire / Stop on a block row) works in any session.
+function requireUpkeepScope(cfg: Bag, request: UpkeepRequest) {
+  if (!(request.action === "retire" && request.block)) requireEffort(cfg);
+}
 export async function previewUpkeep(cfg: Bag, request: UpkeepRequest, signal?: AbortSignal): Promise<UpkeepPreview> {
+  requireUpkeepScope(cfg, request);
   const plan = new UpkeepPlan(scope(cfg, request), undefined, signal);
   await run(cfg, request, plan);
   return plan.preview;
@@ -47,6 +54,7 @@ export async function previewUpkeep(cfg: Bag, request: UpkeepRequest, signal?: A
 export async function applyUpkeep(
   cfg: Bag, request: UpkeepRequest, expected?: UpkeepSelection[], signal?: AbortSignal, actor?: string | null,
 ): Promise<UpkeepResult> {
+  requireUpkeepScope(cfg, request);
   signal?.throwIfAborted();
   // Another cleanup of this effort (an orchestrator retiring its burst) holds the lock for seconds: wait for it, then
   // compare with what it left. One that outlasts the wait is reported on each resource, as any other refusal is.

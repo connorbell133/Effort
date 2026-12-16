@@ -8,9 +8,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 
 import { composeMessage } from "../shared/attachments";
 import { openInRex, reopenInRex } from "../lib/openInRex";
-import { useMediaQuery } from "../hooks/useMediaQuery";
+import { useRightPanel } from "../hooks/useRightPanel";
 import { useStableCallback } from "../hooks/useStableCallback";
-import { usePageTitle } from "../hooks/usePageTitle";
+import { usePageTitleUnless } from "../hooks/usePageTitle";
 import { useSupports } from "../lib/bridge";
 import { api, refreshEffortHome, useLiveState, useArchived, useEffortsState, useEffortHomeState, useModels } from "../lib/api";
 import { inspectsOwner } from "./ChatView.logic";
@@ -29,7 +29,6 @@ import { LiveCards } from "./chat/LiveCards";
 import { ModelPicker } from "./chat/ModelPicker";
 import { cn } from "../lib/utils";
 import { isElectron } from "../env";
-import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../rightPanelLayout";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../workspaceTitlebar";
 import { useConversationView } from "./chat/useConversationView";
 import { ChatComposer } from "./chat/ChatComposer";
@@ -56,7 +55,7 @@ import { EffortLoading } from "./EffortLoading";
 import { useLeadRecovery } from "./LeadRecovery";
 import { LeadUnreachableNotice } from "./LeadUnreachableNotice";
 import { NoActiveThreadState } from "./NoActiveThreadState";
-import { blockPageHeader, UNMANAGED_SESSION_NOTE } from "../lib/effortState.logic";
+import { blockPageHeader, plainSession, UNMANAGED_SESSION_NOTE } from "../lib/effortState.logic";
 import { SessionNotFound } from "./LinkNotFound";
 import { effortMissing } from "../lib/linkNotFound.logic";
 import { SampleDataBadge } from "./SampleDataBadge";
@@ -156,17 +155,14 @@ export default function ChatView(props: ChatViewProps) {
     ],
   );
   const file = props.file ?? null;
-  // Narrow layouts (phones) get the panel as a sheet, closed until the header toggle opens it.
-  const sheet = useMediaQuery(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY);
-  const [rightPanelOpen, setRightPanelOpen] = useState(
-    () => !window.matchMedia(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY).matches || props.file != null,
+  // Docked beside the chat when both fit in the row (sidebar or not), else a sheet, closed until something opens it.
+  // A Changes action opens it once per block it opens; a linked file opens it once per file.
+  const rightPanel = useRightPanel(
+    props.panel && blockId ? `panel\n${blockId}` : props.file != null ? `file\n${blockId}\n${props.file}` : null,
   );
-  // A Changes action asks for the panel: open it (the sheet too), once per block it opens.
-  const [panelFor, setPanelFor] = useState<string | null>(null);
-  if (props.panel && blockId && panelFor !== blockId) {
-    setPanelFor(blockId);
-    setRightPanelOpen(true);
-  }
+  const sheet = rightPanel.mode === "sheet";
+  const rightPanelOpen = rightPanel.open;
+  const setRightPanelOpen = rightPanel.setOpen;
   // One sheet at a time: the sidebar trigger stays above the panel sheet's backdrop, as in t3code.
   const { openMobile: sidebarSheetOpen } = useSidebar();
   if (sheet && sidebarSheetOpen && rightPanelOpen) setRightPanelOpen(false);
@@ -193,7 +189,8 @@ export default function ChatView(props: ChatViewProps) {
   });
   // Stable, so the memoized messages re-render only when the links change.
   const fileLinks = useMemo(() => ({ known: knownFiles, open: openFile }), [knownFiles, openFile]);
-  usePageTitle(block?.name, home?.session);
+  // A missing session's page names the tab itself (SessionNotFound).
+  usePageTitleUnless(!home && effortMissing(host, effort, homeError, portfolio), block?.name, home?.session);
   const report = home && block ? doneReport(home.inbox, block.id) : undefined;
   const generation = report?.generation;
   // Looking at it reads it: its Done (unread) clears, now and whenever it finishes again while open.
@@ -252,13 +249,13 @@ export default function ChatView(props: ChatViewProps) {
         header={header}
         note={note}
         action={reopen ?? (props.blockId && <div className="mt-4 flex justify-center gap-2">
-          <Button size="sm" variant="outline" render={<Link to="/$host/$effort" params={{ host, effort }} />}>{listed?.effort === false ? "Open the session" : "Open the effort"}</Button>
+          <Button size="sm" variant="outline" render={<Link to="/$host/$effort" params={{ host, effort }} />}>{plainSession(listed) ? "Open the session" : "Open the effort"}</Button>
           <Button size="sm" render={<Link to="/" />}>Go to Home</Button>
         </div>)}
         title={localLead ? "Conversation unavailable" : props.blockId ? "Block not found" : "No orchestrator"}
         description={
           localLead ? "Open the current Team Lead to continue working on this project." : props.blockId
-            ? listed?.effort === false ? "This block is not in this Rex session any more."
+            ? plainSession(listed) ? "This block is not in this Rex session any more."
               : "This block is not in the effort's Rex session any more, and not in its archive."
             : "This effort has no orchestrator block; set `orchestrator` in its config."
         }
@@ -292,7 +289,7 @@ export default function ChatView(props: ChatViewProps) {
   const attachComposerOverlay = (overlay: HTMLDivElement | null) =>
     overlay ? observeResize(overlay, () => setComposerHeight(overlay.offsetHeight)) : undefined;
   const panelLayoutControls = (
-    <PanelLayoutControls rightPanelOpen={rightPanelOpen} onToggleRightPanel={() => setRightPanelOpen((open) => !open)} />
+    <PanelLayoutControls rightPanelOpen={rightPanelOpen} onToggleRightPanel={() => setRightPanelOpen(!rightPanelOpen)} />
   );
 
   const runCommand = api.run
@@ -313,7 +310,7 @@ export default function ChatView(props: ChatViewProps) {
     <RunCommandContext.Provider value={runCommand}>
     <FileLinksContext.Provider value={fileLinks}>
     <SidebarInset className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh">
-      <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background">
+      <div ref={rightPanel.attachRow} className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background" data-chat-row>
         <div
           className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
           data-chat-column
@@ -365,7 +362,7 @@ export default function ChatView(props: ChatViewProps) {
                   }}>Terminal</Button>
                 </div>
               )}
-              {listed?.effort === false ? (
+              {plainSession(listed) ? (
                 <span title={UNMANAGED_SESSION_NOTE} aria-label={UNMANAGED_SESSION_NOTE}
                   className="shrink-0 rounded-sm bg-muted/60 px-1 text-xs text-muted-foreground [-webkit-app-region:no-drag]">Not an effort</span>
               ) : null}

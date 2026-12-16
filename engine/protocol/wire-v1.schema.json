@@ -220,7 +220,8 @@
             "invalid_request",
             "unsupported_version",
             "unsupported_operation",
-            "operation_failed"
+            "operation_failed",
+            "busy"
           ]
         },
         "error": {

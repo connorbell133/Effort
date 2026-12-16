@@ -2,7 +2,10 @@
 // "Not Found", an engine error, or a skeleton that never ends.
 import { Link, type LinkProps } from "@tanstack/react-router";
 import type { ReactNode } from "react";
+import { useHosts } from "../hooks/useHosts";
+import { linkHost } from "../lib/linkNotFound.logic";
 import { isElectron } from "../env";
+import { usePageTitle } from "../hooks/usePageTitle";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
@@ -36,6 +39,8 @@ export function LinkNotFoundMessage({ title, description, action, back }: {
 
 /** A whole page for a link that leads nowhere: its header names what kind of page it would have been. */
 export function LinkNotFound({ heading, ...message }: Parameters<typeof LinkNotFoundMessage>[0] & { heading: string }) {
+  // The tab names the page shown, never the address that led here (EFT-297).
+  usePageTitle(heading === message.title ? heading : `${message.title} · ${heading}`);
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
@@ -81,4 +86,35 @@ export function SessionNotFound({ host, effort }: { host: string; effort: string
       action={{ label: "Archived blocks", to: "/settings/archived" }}
     />
   );
+}
+
+/** A link to a host this app has no connection to, or a host segment no host can have (EFT-317). */
+export function HostNotFound({ host }: { host: string }) {
+  return (
+    <LinkNotFound
+      heading="Host not found"
+      title={`No connection named ${host}`}
+      description={`This link is for a host named ${host}, and Effort is not connected to one. Settings → Connections lists the hosts it reaches; This Mac is “local”.`}
+      action={{ label: "Connections", to: "/settings/connections" }}
+    />
+  );
+}
+
+/**
+ * The gate of every /$host/$effort page: it renders the page only when the link's host segment and its ids name the
+ * same host. The ids decide whose effort every read and action reaches, so a page under another host's name would
+ * show, and act on, the wrong host's effort (EFT-317): such a link is a not-found page, and the page never mounts.
+ */
+export function HostLink({ host, effort, block, children }: { host: string; effort: string; block?: string; children: ReactNode }) {
+  const { value: connections, error } = useHosts();
+  // A list that could not load reads as no connections: every id is This Mac's, as on a host with none.
+  const names = connections?.map((c) => c.name) ?? (error ? [] : null);
+  const verdict = linkHost(host, [effort, block], names);
+  const known = host === "local" || !names ? null : names.includes(host);
+  if (verdict === "host" || (known === false && host !== "settings")) return <HostNotFound host={host} />;
+  if (verdict === "ok") return children;
+  // Whose ids these are, or which page says so, waits for the connections rather than show the wrong page first.
+  if (verdict === "pending" || (known === null && host !== "local" && host !== "settings")) return <SidebarInset className="h-dvh min-h-0" aria-busy />;
+  // /settings/nope reaches here as host "settings": SessionNotFound says it is no Settings section (EFT-263).
+  return <SessionNotFound host={host} effort={effort} />;
 }
