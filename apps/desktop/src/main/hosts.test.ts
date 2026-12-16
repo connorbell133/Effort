@@ -374,6 +374,26 @@ test("a host that is not reachable shows its last portfolio with nothing live, a
   assert.deepEqual(await local.json(), { name: "main" });
 });
 
+test("a host's refusal of a request stays a refusal here: its 400 and 404 are not turned into 500 (EFT-332)", async (t) => {
+  const studio = await host(t, {
+    portfolio: async () => [row("main")],
+    board: async () => { throw Object.assign(new Error("Invalid parameters for board."), { name: "EngineError", code: "invalid_request" }); },
+    notes: async () => { throw new Error("no Rex session named gone"); },
+  });
+  const r = router(t, { board: async () => ({}), notes: async () => "" }, { studio: studio.url });
+  await r.up("studio");
+  const web = await host(t, httpHandlers({ ...handlers, board: r.handlers.board, notes: r.handlers.notes }, { ready: () => true }));
+  const post = (method: string, effort: string) => fetch(web.url + "/bridge/" + method, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify([effort]),
+  });
+  const refused = await post("board", "main@studio");
+  assert.equal(refused.status, 400);
+  assert.equal((await refused.json() as { code: string }).code, "invalid_request");
+  const missing = await post("notes", "main@studio");
+  assert.equal(missing.status, 404);
+  assert.equal((await missing.json() as { code: string }).code, "not_found");
+});
+
 test("a host comes back by itself", async (t) => {
   const studio = await host(t, { portfolio: async () => [row("main")] });
   const port = (studio.server.address() as AddressInfo).port;

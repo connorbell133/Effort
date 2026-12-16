@@ -26,7 +26,7 @@ import {
 } from "./core.ts";
 import { keyArgs, readonlyRefusal } from "./blockControl.ts";
 import { fill, loadBurst, starter } from "./burst.ts";
-import type { Note } from "../shared/effort.ts";
+import { noteProblem, type Note } from "../shared/effort.ts";
 import { burstValueProblem, configNameProblem, UNSAFE_CONFIG_KEYS } from "../shared/configRules.ts";
 
 const object = (v: unknown): v is Bag => !!v && typeof v === "object" && !Array.isArray(v);
@@ -120,6 +120,9 @@ function noteRows(notes: string[]): Note[] {
 export const readNotes = (cfg: Bag) => noteRows(loadState(cfg).notes);
 
 export function note(cfg: Bag, a: Bag, requestId?: string) {
+  // Every client's note comes here (the CLI, the app and the browser through notes.append), so the length rule is
+  // kept here and nowhere less: a note ends every handoff, and a huge one is re-read after each compaction (EFT-330).
+  if (a.clear === undefined && a.text !== undefined && a.text !== "") refuse(noteProblem(a.text));
   let repeated = false;
   const change = (st: Bag): string[] => {
     const notes: string[] = st.notes;
@@ -147,7 +150,7 @@ export function note(cfg: Bag, a: Bag, requestId?: string) {
         .toISOString()
         .slice(0, 16)
         .replace("T", " ");
-      notes.push(local + " " + a.text);
+      notes.push(local + " " + a.text.trim());
     }
     return notes;
   };

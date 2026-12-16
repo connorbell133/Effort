@@ -34,7 +34,7 @@ import { authorizeTerminalAttach } from "./terminalAttach.ts";
 import { callerBurstCheckInput, callerBurstCreateInput, callerBurstResolveInput, callerBurstSelection } from "./callerBurst.ts";
 import { traceOperation } from "../node/telemetry.ts";
 import { openEngineConnection, socketAccepts, type EngineConnection } from "../node/engineLifecycle.ts";
-import { recordServeOwner, recoverStaleOwner } from "../node/serveLock.ts";
+import { awaitServeLease, recordServeOwner, recoverStaleOwner } from "../node/serveLock.ts";
 import { manageLaunchAgent } from "./launchAgent.ts";
 export { plist } from "./launchAgent.ts";
 import { retryLinearCredentialAccess } from "../node/linearCredential.ts";
@@ -1014,22 +1014,17 @@ export async function serveCommand(args: string[]) {
   }
   mkdirSync(stateDir, { recursive: true });
   const daemon = args.includes("--daemon");
-  let lease: (() => void) | null = null;
-  let heldSince = Date.now();
-  while (!lease) {
-    if (!daemon) {
-      const connection = await openEngineConnection({ mode: "connect-only", target: "local" });
-      if (connection) return relay(connection);
-    }
-    lease = await acquireLock(serveLockPath, true);
-    if (!lease) {
-      if (daemon && process.env.REX_EFFORT_CONNECT_DAEMON === "1") return;
-      // A holder that never binds the socket would keep this owner waiting forever.
-      if (await socketAccepts()) heldSince = Date.now();
-      else if (await recoverStaleOwner({ heldSince }) === "recovered") heldSince = Date.now();
-      else await delay(100);
-    }
-  }
+  const owned = await awaitServeLease({
+    // A plain `serve` is a client of a running owner; a daemon waits as a standby until it can own the engine.
+    instead: daemon ? undefined : () => openEngineConnection({ mode: "connect-only", target: "local" }),
+    acquire: () => acquireLock(serveLockPath, true),
+    giveUp: () => daemon && process.env.REX_EFFORT_CONNECT_DAEMON === "1",
+    ownerAnswers: socketAccepts,
+    recover: heldSince => recoverStaleOwner({ heldSince }),
+  });
+  if (!owned) return;
+  if ("instead" in owned) return relay(owned.instead);
+  const { lease } = owned;
   recordServeOwner("starting");
   const writers = new Set<Callback>(),
     sockets = new Set<Socket>();

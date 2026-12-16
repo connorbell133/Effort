@@ -456,7 +456,13 @@ test("installed gateways preserve browser permissions and remote recovery across
     assert.equal((await fetch(url + "/bridge/transcriptSlice", {
       ...data([archived]), headers: { "content-type": "application/json" },
     })).status, 401);
-    assert.equal((await fetch(url + "/bridge/transcriptSlice", data([archived, { path: localTranscript }]))).status, 500);
+    // Arguments of the wrong shape are the caller's mistake: 400 invalid_request, never a server fault (EFT-332).
+    for (const [method, args] of [["transcriptSlice", [archived, { path: localTranscript }]], ["board", []], ["board", [42]],
+      ["configSet", [null, null, null]], ["notes", ["../../etc"]], ["transcriptSlice", [effort, "block:nope", -1, 1e12]]]) {
+      const refused = await fetch(url + "/bridge/" + method, data(args));
+      assert.equal(refused.status, 400, method + " " + JSON.stringify(args));
+      assert.deepEqual(await refused.json(), { error: "Invalid parameters for " + method + ".", code: "invalid_request" });
+    }
     assert.equal((await fetch(url + "/bridge/board", { ...data([effort]), headers: { "content-type": "application/json" } })).status, 401);
     const info = await (await fetch(url + "/bridge/info", { headers: auth })).json();
     assert.deepEqual(info.methods.sort(), ["addNote", "archived", "board", "burst", "burstCheck", "capture", "closeBlock", "closeEffort",

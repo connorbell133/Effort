@@ -1,5 +1,7 @@
+import { BadRequest } from "./badRequest.ts";
 import { hostOf, projectKey, qualify, resultFromHost, validHostName } from "./hostIds.ts";
 import type { BridgeMethod } from "./namedMethods.ts";
+import { NotFoundError } from "./notFound.ts";
 
 type HostArgument = "effort" | "block";
 export type BlockReadTarget = string | { block: string; effort: string };
@@ -108,7 +110,8 @@ const burstFields = ["profile", "repo", "dir", "base", "name", "parent", "after"
 const historyFields = ["log", "rev", "before", "start", "limit", "continuity"];
 const prototypeFields = ["__proto__", "constructor", "prototype"];
 
-const invalid = (method: string) => Error("Invalid parameters for " + method + ".");
+/** Arguments of the wrong shape: the caller's mistake, answered 400 (EFT-332). */
+const invalid = (method: string) => new BadRequest("Invalid parameters for " + method + ".");
 
 function record(value: unknown, method: string, fields?: readonly string[]): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw invalid(method);
@@ -136,7 +139,7 @@ function upkeepSkip(value: unknown, method: string) {
 
 function upkeepSelections(value: unknown, method: string) {
   if (!Array.isArray(value) || value.length === 0 || value.length > 2000)
-    throw Error("Confirm a current cleanup preview before applying it.");
+    throw new BadRequest("Confirm a current cleanup preview before applying it.");
   const ids = new Set<string>();
   for (const item of value) {
     const selection = record(item, method, ["id", "fingerprint"]);
@@ -155,7 +158,7 @@ export function browserCall(method: BrowserMethod, raw: readonly unknown[], host
   let scopeEstablished = false;
 
   function select(next: string) {
-    if ((scopeEstablished || host !== "local") && host !== next) throw Error("The operation names more than one host.");
+    if ((scopeEstablished || host !== "local") && host !== next) throw new BadRequest("The operation names more than one host.");
     host = next;
   }
 
@@ -170,7 +173,7 @@ export function browserCall(method: BrowserMethod, raw: readonly unknown[], host
       select(candidate);
       value = value.slice(0, at);
     } else if (validHostName(suffix) || suffix === "local") {
-      throw Error("No connection named " + suffix + ".");
+      throw new NotFoundError("No connection named " + suffix + ".");
     }
     if (!matches.test(value)) throw invalid(method);
     if (!candidate && unqualifiedHost) select(unqualifiedHost);
@@ -181,7 +184,7 @@ export function browserCall(method: BrowserMethod, raw: readonly unknown[], host
     const requested = args[route.host];
     text(requested, method);
     if (requested !== "local") {
-      if (!hosts.includes(requested)) throw Error("No connection named " + requested + ".");
+      if (!hosts.includes(requested)) throw new NotFoundError("No connection named " + requested + ".");
       select(requested);
       args[route.host] = "local";
     }
@@ -197,7 +200,7 @@ export function browserCall(method: BrowserMethod, raw: readonly unknown[], host
   } else if (route.first && args[0] !== undefined && !(legacyGlobal && args[0] === ""))
     args[0] = identity(args[0], route.first);
   scopeEstablished = true;
-  if (host !== "local" && !canForwardBrowserCall(method)) throw Error("This operation is available on the local host.");
+  if (host !== "local" && !canForwardBrowserCall(method)) throw new BadRequest("This operation is available on the local host.");
 
   if (route.extra === "send") {
     args[1] = identity(args[1], "block");
@@ -261,7 +264,7 @@ export function browserCall(method: BrowserMethod, raw: readonly unknown[], host
     case "sweep":
     case "retire":
     case "closeEffort":
-      if (args[1] !== true) throw Error("Refresh Effort and confirm a new cleanup preview before applying it.");
+      if (args[1] !== true) throw new BadRequest("Refresh Effort and confirm a new cleanup preview before applying it.");
       if (method === "sweep") upkeepSkip(args[2], method);
       break;
     case "closeBlock":
@@ -285,7 +288,7 @@ export function browserCall(method: BrowserMethod, raw: readonly unknown[], host
       if (method === "configPatch") for (const value of Object.values(record(args[2], method))) text(value, method);
       const glob = args[method === "configUnset" ? 2 : 3];
       if (glob !== undefined && typeof glob !== "boolean") throw invalid(method);
-      if (glob && host !== "local") throw Error("Change global settings on the host you are using.");
+      if (glob && host !== "local") throw new BadRequest("Change global settings on the host you are using.");
       break;
     case "projectConfigUpdate":
       for (const value of Object.values(record(args[1], method))) if (value !== null) text(value, method);

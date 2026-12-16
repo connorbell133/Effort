@@ -41,6 +41,10 @@
               "state": {
                 "type": "string"
               },
+              "status": {
+                "description": "The block's one status, as every view shows it (shared/blockStatus.ts); state is Rex's raw state.",
+                "enum": ["needs-you", "working", "accepted", "unfinished", "done", "exited", "idle"]
+              },
               "since": {
                 "type": [
                   "string",

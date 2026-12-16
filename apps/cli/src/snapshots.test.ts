@@ -89,7 +89,7 @@ test("blocks and tickets project text and JSON from the same observed Board", as
   const reply = { asks: [], done: [], blocks: [b, { ...b, role: "cockpit" }], tickets: [child] };
   const blocks = await transcript(["blocks"], reply, "Demo");
   assert.deepEqual(blocks.calls, [["board.details", { effort: "Demo" }]]);
-  assert.equal(blocks.out, "Worker                 agent        working  -     EFT-193                      effort#170     :4000 src                      Reading\n");
+  assert.equal(blocks.out, "Worker                 agent        working    -     EFT-193                      effort#170     :4000 src                      Reading\n");
   const tickets = await transcript(["tickets", "eft-165", "--json"], reply, "Demo");
   assert.deepEqual(tickets.calls, blocks.calls);
   assert.equal(tickets.out, JSON.stringify([child]) + "\n");
@@ -115,4 +115,27 @@ test("board writes colour only to a terminal that takes it: never into a pipe or
   assert.match(plain.out, /^ Demo  \d\d:\d\d:\d\d\n\n▌ INBOX \(0\)/);
   assert.doesNotMatch(plain.out, /\x1b\[/);
   assert.match((await transcript(["board"], details, "Demo", true)).out, /\x1b\[1;97;45m Demo \x1b\[0m/);
+});
+
+test("the text board keeps a 12-character folder apart from the name, and shows each block's status as the app does (EFT-344)", async () => {
+  const at = "2026-12-16T05:00:00Z";
+  const details = {
+    session: "Demo", revision: { observedAt: at }, merge: [], asks: [], progress: [{ id: "EFT-12345678", title: "Long id", children: [] }],
+    agents: ["block:lead", "block:w", "block:old"], checkouts: [], checkoutTree: [],
+    blocks: [
+      // A plain-command Orchestrator: Rex reports no state, the engine's status says idle.
+      { id: "block:lead", name: "Orchestrator", folder: "qa-opus-repo", state: "", status: "idle", since: null },
+      { id: "block:w", name: "A burst with a very long name", folder: "a-folder-longer-than-twelve", state: "blocked", status: "needs-you", since: null },
+      // An older engine sends no status: its raw state is shown.
+      { id: "block:old", name: "Old", folder: "f", state: "working", since: null },
+    ],
+  };
+  const lines = (await transcript(["board"], details, "Demo")).out.split("\n");
+  const rows = lines.slice(lines.indexOf("▌ BLOCKS") + 1, lines.indexOf("▌ BLOCKS") + 4);
+  assert.deepEqual(rows, [
+    "  qa-opus-repo Orchestrator           idle           -",
+    "  a-folder-lo… A burst with a very l… needs you      -",
+    "  f            Old                    working        -",
+  ]);
+  assert.ok(lines.includes("  EFT-12345… 0/0  Long id"), lines.join("\n"));
 });

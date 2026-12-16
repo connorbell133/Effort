@@ -866,6 +866,16 @@ export interface Handoff {
   final: boolean; // the effort's session is gone (archived): this is the last handoff it wrote, not a fresh one
 }
 
+/**
+ * The longest effort note, in characters. Notes end every handoff, so the orchestrator reads them all again after each
+ * compaction: the engine's note command refuses a longer one from any client (EFT-330).
+ */
+export const NOTE_MAX = 4000;
+/** Why `text` cannot be a note, or "" when it can. */
+export const noteProblem = (text: unknown): string =>
+  typeof text !== "string" || !text.trim() || text.length > NOTE_MAX || text.includes("\0")
+    ? `note: some text, ${NOTE_MAX} characters at most` : "";
+
 /** `rex-effort -e NAME note --json`: the effort's notes, newest first. They end every handoff. */
 export interface Note {
   n: number; // what `note --clear N` takes
