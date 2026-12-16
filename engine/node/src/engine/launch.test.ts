@@ -12,6 +12,7 @@ import { test } from "node:test";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { recordedLead } from "../adapters/leadBinding.ts";
+import { storedProblems } from "../shared/settingsSchema.ts";
 import { canChooseRecoveryAgent, leadFailureMessage, readLeadFailure } from "../shared/leadRecovery.ts";
 import { burstArgs, burstCheckArgs } from "../adapters/args.ts";
 import { address, holdThread, readHold, takeArgv } from "./supervisor.ts";
@@ -719,6 +720,7 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   assert.deepEqual(legacyNow, JSON.parse(legacy));
   assert.ok(legacyId === undefined || legacyId === "session:legacy", String(legacyId));
   const lead = JSON.parse(readFileSync(made.path, "utf8"));
+  assert.deepEqual(storedProblems("effort", lead), {}, "every key a new lead's config holds is one the settings know (EFT-345)");
   assert.equal(lead.project.root, repo);
   assert.equal(lead.project_lead, JSON.stringify(["local", repo]));
   const calls = readFileSync(log, "utf8").trim().split("\n").map((s) => JSON.parse(s));
