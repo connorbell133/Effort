@@ -180,3 +180,21 @@ test("/bridge/info's localOnly is exactly what a browser cannot call for a conne
     assert.equal(browserLocalOnly.includes(name), !canForwardBrowserCall(name), name);
   assert.match(readFileSync(new URL("../src/standalone.ts", import.meta.url), "utf8"), /info: \{[^}]*localOnly: browserLocalOnly/);
 });
+
+test("every refusal of a caller's arguments is a bad request, answered 400 rather than 500 (EFT-332)", async () => {
+  const { isBadRequest } = await import("../src/badRequest.ts");
+  const { isNotFound } = await import("../src/notFound.ts");
+  const refused = (method, args) => {
+    try { browserCall(method, args, hosts); } catch (error) { return error; }
+    assert.fail(method + " " + JSON.stringify(args) + " was accepted");
+  };
+  for (const [method, args] of [["board", []], ["board", [42]], ["configSet", [null, null, null]], ["notes", ["../../etc"]],
+    ["transcriptSlice", ["Board", "block:nope", -1, 1e12]], ["leadBinding", ["Board", "/tmp/file", "x"]],
+    ["board", ["Board@studio", "unexpected"]]]) {
+    const error = refused(method, args);
+    assert.equal(isBadRequest(error), true, method + " " + JSON.stringify(args) + ": " + error);
+    assert.equal(error.code, "invalid_request");
+  }
+  // A host this gateway has no connection to is a stale link: not found, like a missing session.
+  assert.equal(isNotFound(refused("board", ["Board@nowhere"])), true);
+});

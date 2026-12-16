@@ -178,3 +178,49 @@ export async function recoverStaleOwner({
   }
   return "recovered";
 }
+
+/** How long a standby waits between tries for serve.lock while a healthy owner answers: doubling, then steady. */
+export const STANDBY_WAIT_MS = { first: 100, max: 1_000 } as const;
+
+export type LeaseWait<T> = {
+  /** Try for serve.lock once: its release, or null while another process holds it. */
+  acquire(): Promise<(() => void) | null>;
+  /** True when the holder answers on serve.sock (a healthy owner). */
+  ownerAnswers(): Promise<boolean>;
+  /** The holder does not answer: recoverStaleOwner, with when it was first seen that way. */
+  recover(heldSince: number): Promise<"waiting" | "recovered">;
+  /** Asked before each try: something other than the lease to end the wait with, such as a client connection. */
+  instead?(): Promise<T | null>;
+  /** Asked after a failed try: true to stop waiting with nothing. */
+  giveUp?(): boolean;
+  wait?(ms: number): Promise<unknown>;
+  now?(): number;
+};
+
+/**
+ * Wait until this process owns serve.lock, or `instead` gives something else. Every failed try waits before the next,
+ * a healthy owner included: a standby (the launch agent's daemon while the app's engine runs) checks back once a
+ * second at most and uses no CPU between, rather than reconnecting to the owner's socket in a tight loop (EFT-338).
+ */
+export async function awaitServeLease<T>(o: LeaseWait<T>): Promise<{ lease: () => void } | { instead: T } | null> {
+  const wait = o.wait ?? (ms => delay(ms)), now = o.now ?? Date.now;
+  let heldSince = now();
+  let pause: number = STANDBY_WAIT_MS.first;
+  for (;;) {
+    const other = o.instead ? await o.instead() : null;
+    if (other !== null) return { instead: other };
+    const lease = await o.acquire();
+    if (lease) return { lease };
+    if (o.giveUp?.()) return null;
+    if (await o.ownerAnswers()) {
+      heldSince = now();
+      await wait(pause);
+      pause = Math.min(pause * 2, STANDBY_WAIT_MS.max);
+      continue;
+    }
+    // A holder that never binds the socket would keep this owner waiting forever: recover it once it is stale.
+    pause = STANDBY_WAIT_MS.first;
+    if (await o.recover(heldSince) === "recovered") heldSince = now();
+    else await wait(STANDBY_WAIT_MS.first);
+  }
+}

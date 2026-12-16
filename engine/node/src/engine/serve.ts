@@ -1,7 +1,7 @@
 import { withAudience } from "./audience.ts";
 import { itemAction, jump, sendKickoff } from "./boardActions.ts";
 import type { BoardDetails } from "../shared/projectionProtocol.ts";
-import { blockInventory, boardCheckoutLanes, boardDetails, boardPrDetails, checkoutTree, portfolioPrograms, recordingHistory, sessionInventory } from "./readProjections.ts";
+import { blockInventory, boardCheckoutLanes, boardDetails, withoutBlockStatus, boardPrDetails, checkoutTree, portfolioPrograms, recordingHistory, sessionInventory } from "./readProjections.ts";
 import type { BoardPatch, BoardRevision, EffortHome, EffortSummary } from "../shared/effort.ts";
 import { randomUUID } from "node:crypto";
 import {
@@ -34,7 +34,7 @@ import { authorizeTerminalAttach } from "./terminalAttach.ts";
 import { callerBurstCheckInput, callerBurstCreateInput, callerBurstResolveInput, callerBurstSelection } from "./callerBurst.ts";
 import { traceOperation } from "../node/telemetry.ts";
 import { openEngineConnection, socketAccepts, type EngineConnection } from "../node/engineLifecycle.ts";
-import { recordServeOwner, recoverStaleOwner } from "../node/serveLock.ts";
+import { awaitServeLease, recordServeOwner, recoverStaleOwner } from "../node/serveLock.ts";
 import { manageLaunchAgent } from "./launchAgent.ts";
 export { plist } from "./launchAgent.ts";
 import { retryLinearCredentialAccess } from "../node/linearCredential.ts";
@@ -907,9 +907,9 @@ export class ServiceModel {
           const snapshot = configured ?? await this.plainBoard(loadConfig(q.effort, { allowPath: q.op === "board" }));
           if (q.op === "board") return snapshot.home;
           if (snapshot.details) {
-            if (!q.expanded?.length) return snapshot.details;
-            const live = this.find(q.effort);
-            return live ? { ...snapshot.details, checkoutTree: checkoutTree(live.checkoutLanes, new Set<string>(q.expanded)) } : snapshot.details;
+            const details = q.includeBlockStatus ? snapshot.details : withoutBlockStatus(snapshot.details);
+            const live = q.expanded?.length ? this.find(q.effort) : null;
+            return live ? { ...details, checkoutTree: checkoutTree(live.checkoutLanes, new Set<string>(q.expanded)) } : details;
           }
           throw Error("no Rex session named " + snapshot.home.session);
         }
@@ -1014,22 +1014,17 @@ export async function serveCommand(args: string[]) {
   }
   mkdirSync(stateDir, { recursive: true });
   const daemon = args.includes("--daemon");
-  let lease: (() => void) | null = null;
-  let heldSince = Date.now();
-  while (!lease) {
-    if (!daemon) {
-      const connection = await openEngineConnection({ mode: "connect-only", target: "local" });
-      if (connection) return relay(connection);
-    }
-    lease = await acquireLock(serveLockPath, true);
-    if (!lease) {
-      if (daemon && process.env.REX_EFFORT_CONNECT_DAEMON === "1") return;
-      // A holder that never binds the socket would keep this owner waiting forever.
-      if (await socketAccepts()) heldSince = Date.now();
-      else if (await recoverStaleOwner({ heldSince }) === "recovered") heldSince = Date.now();
-      else await delay(100);
-    }
-  }
+  const owned = await awaitServeLease({
+    // A plain `serve` is a client of a running owner; a daemon waits as a standby until it can own the engine.
+    instead: daemon ? undefined : () => openEngineConnection({ mode: "connect-only", target: "local" }),
+    acquire: () => acquireLock(serveLockPath, true),
+    giveUp: () => daemon && process.env.REX_EFFORT_CONNECT_DAEMON === "1",
+    ownerAnswers: socketAccepts,
+    recover: heldSince => recoverStaleOwner({ heldSince }),
+  });
+  if (!owned) return;
+  if ("instead" in owned) return relay(owned.instead);
+  const { lease } = owned;
   recordServeOwner("starting");
   const writers = new Set<Callback>(),
     sockets = new Set<Socket>();

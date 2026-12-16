@@ -5,7 +5,9 @@ export interface ProjectionBlock {
   name: string;
   folder: string;
   role: string;
-  state: string;
+  state: string; // Rex's raw state: "" for a plain command
+  /** The block's one status, as every view shows it (shared/blockStatus.ts). Absent from an older engine. */
+  status?: "needs-you" | "working" | "accepted" | "unfinished" | "done" | "exited" | "idle";
   since: string | null;
   tickets: string[];
   task: string;

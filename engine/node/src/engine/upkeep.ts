@@ -30,7 +30,7 @@ import { freePinned, policyOf } from "./checkoutPolicy.ts";
 import { guardDir, readRegistry, removeGuard } from "./ownership.ts";
 import { guardPublicationLock } from "./sharedCheckouts.ts";
 import { branch, checkoutOf, fetchPrs, jjOnly, repoOf, worktrees } from "./gitinfo.ts";
-import { board, collect, doctor, handoff, handoffText, held, inbox, mapSource, portfolio, roles, ticketRows } from "./model.ts";
+import { board, collect, doctor, handoff, handoffText, held, inbox, mapSource, portfolio, roles, statusOf, ticketRows } from "./model.ts";
 import { autoAct, detachMemo, holdEngine, startDue } from "./acting.ts";
 import { queueOf, startStandaloneQueueWhenReady } from "./queue.ts";
 import { verdictMark } from "./verdicts.ts";
@@ -685,7 +685,11 @@ export async function sweep(
 export const wantsColor = (stream: { isTTY?: boolean }, env: NodeJS.ProcessEnv = process.env) => !!stream.isTTY && !env.NO_COLOR;
 
 /** The plain-text board; `colored` adds terminal colour codes, so only a caller writing to a terminal passes it. */
+/** A fixed-width column: cut with an ellipsis when too long, padded when short. Columns are joined with a space. */
+const cell = (text: string, width: number) => (text.length > width ? text.slice(0, width - 1) + "…" : text.padEnd(width));
+
 export function boardText(d: Bag, colored = false) {
+  const status = statusOf(d);
   const color = (s: string, c: string) => (c && colored ? `\x1b[${c}m${s}\x1b[0m` : s);
   const title = (s: string, c: string) => "\n" + color("▌ " + s, "1;" + c);
   const out = [
@@ -695,12 +699,12 @@ export function boardText(d: Bag, colored = false) {
   for (const p of d.merge) out.push("  " + color("MERGE  ", "1;32") + p.url + "  " + p.tickets.join(","));
   for (const b of d.asks)
     out.push(
-      "  " + color("ASK    ", "1;33") + color(b.name.slice(0, 20).padEnd(20), "1") + " " + b.question.slice(0, 100),
+      "  " + color("ASK    ", "1;33") + color(cell(b.name, 20), "1") + " " + b.question.slice(0, 100),
     );
   out.push(title("PROGRESS", "94"));
   for (const p of d.progress)
     out.push(
-      `  ${p.id.padEnd(10)}${p.children.filter((c: Bag) => c.stage === "done").length}/${p.children.length}  ${p.title.slice(0, 60)}`,
+      `  ${cell(p.id, 10)} ${p.children.filter((c: Bag) => c.stage === "done").length}/${p.children.length}  ${p.title.slice(0, 60)}`,
     );
   out.push(title("BLOCKS", "96"));
   for (const b of d.agent_blocks) {
@@ -712,14 +716,10 @@ export function boardText(d: Bag, colored = false) {
         : min < 1440
           ? Math.floor(min / 60) + "h" + String(min % 60).padStart(2, "0")
           : Math.floor(min / 1440) + "d";
-    out.push(
-      "  " +
-        color(b.folder.slice(0, 12).padEnd(12), "2") +
-        color(b.name.slice(0, 22).padEnd(22), "1") +
-        " " +
-        color(b.state.slice(0, 8).padEnd(8), b.state === "working" ? "1;38;2;255;79;216" : "") +
-        color(age.padStart(6), !Number.isFinite(min) || min < 15 ? "2" : min < 120 ? "33" : "31"),
-    );
+    const shown = status(b).replace("-", " ");
+    out.push("  " + [color(cell(b.folder, 12), "2"), color(cell(b.name, 22), "1"),
+      color(cell(shown, 10), shown === "working" ? "1;38;2;255;79;216" : ""),
+      color(age.padStart(5), !Number.isFinite(min) || min < 15 ? "2" : min < 120 ? "33" : "31")].join(" "));
   }
   if (d.checkouts?.length) {
     out.push(title("CHECKOUTS", "92"));

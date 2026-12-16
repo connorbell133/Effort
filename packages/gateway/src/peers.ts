@@ -6,7 +6,9 @@ import type { HostStatus, RoutedEvent, RoutedSummary } from "./wireTypes.ts";
 import type { HostConfig } from "./hostAddress.ts";
 import { argsToHost, eventFromHost, resultFromHost, summaryFromHost } from "./hostIds.ts";
 import { effortHome } from "./paths.ts";
+import { BadRequest } from "./badRequest.ts";
 import { HostUnavailable } from "./engineAvailability.ts";
+import { NotFoundError } from "./notFound.ts";
 
 type PasswordStore = { read(): Record<string, string>; save(all: Record<string, string>): Promise<void> };
 
@@ -337,11 +339,14 @@ export class HostConnection {
       if (res.ok && receiptRun) throw new PeerReplyUncertain(this.name + " did not return a Run receipt. Check the Board before trying again.", { cause: error });
       if (res.ok && this.opts.preserveUncertainty) throw new PeerReplyUncertain(`${this.name} did not return a complete ${method} reply.`, { cause: error });
       return null;
-    })) as { error?: string } | null;
+    })) as { error?: string; code?: unknown } | null;
     if (!res.ok) {
       const message = out?.error ?? `${this.name}: ${method} answered HTTP ${res.status}`;
       if (receiptRun && res.status >= 500)
         throw new PeerReplyUncertain(message + " Check the Board before trying again.");
+      // The host's own verdict on the request stays what it was, so this host answers it the same way, not 500.
+      if (res.status === 400 && out?.code === "invalid_request") throw new BadRequest(message);
+      if (res.status === 404 && out?.code === "not_found") throw new NotFoundError(message);
       throw new Error(message);
     }
     return out;

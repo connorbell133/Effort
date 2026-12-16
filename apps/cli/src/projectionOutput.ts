@@ -4,6 +4,14 @@ export function portfolioLines(rows: PortfolioPrograms[]) {
   return rows.map(({ session, counts }) => session + ": " + Object.keys(counts).sort().map(state => state + " " + counts[state]).join(" "));
 }
 
+/** A fixed-width column: cut with an ellipsis when too long, padded when short. Columns are joined with a space. */
+export const cell = (text: string, width: number) =>
+  text.length > width ? text.slice(0, width - 1) + "…" : text.padEnd(width);
+
+/** The block's status as the app shows it; Rex's raw state only from an engine that does not send one. */
+export const blockStatusText = (b: BoardDetails["blocks"][number]) =>
+  b.status ? b.status.replace("-", " ") : b.state || "-";
+
 export function blockLines({ asks, done, blocks }: BoardDetails) {
   const asking = new Set(asks), reported = new Set(done);
   return blocks.filter(b => b.role !== "cockpit").map(b => {
@@ -14,7 +22,7 @@ export function blockLines({ asks, done, blocks }: BoardDetails) {
     const pr = p ? p.repo.split("/")[1] + "#" + p.n : "-";
     const description = mark === "DONE" ? b.done : mark === "LEFT" ? b.unfinished : judged ? b.verdict?.text || b.done || b.now : b.now;
     return [
-      b.name.padEnd(22), b.role.padEnd(12), (b.state || "-").padEnd(8), mark.padEnd(5),
+      b.name.padEnd(22), b.role.padEnd(12), blockStatusText(b).padEnd(10), mark.padEnd(5),
       what.slice(0, 28).padEnd(28), pr.padEnd(14), extra.slice(0, 30).padEnd(30), description.slice(0, 90),
     ].join(" ");
   });
@@ -65,11 +73,11 @@ export function boardText(d: BoardDetails, now = Date.now(), colored = false) {
   for (const p of d.merge) out.push("  " + color("MERGE  ", "1;32") + p.url + "  " + p.tickets.join(","));
   for (const id of d.asks) {
     const b = byId.get(id);
-    if (b) out.push("  " + color("ASK    ", "1;33") + color(b.name.slice(0, 20).padEnd(20), "1") + " " + b.question.slice(0, 100));
+    if (b) out.push("  " + color("ASK    ", "1;33") + color(cell(b.name, 20), "1") + " " + b.question.slice(0, 100));
   }
   out.push(title("PROGRESS", "94"));
   for (const p of d.progress) {
-    out.push(`  ${p.id.padEnd(10)}${p.children.filter(c => c.stage === "done").length}/${p.children.length}  ${p.title.slice(0, 60)}`);
+    out.push(`  ${cell(p.id, 10)} ${p.children.filter(c => c.stage === "done").length}/${p.children.length}  ${p.title.slice(0, 60)}`);
   }
   out.push(title("BLOCKS", "96"));
   for (const id of d.agents) {
@@ -78,9 +86,10 @@ export function boardText(d: BoardDetails, now = Date.now(), colored = false) {
     const min = b.since ? Math.floor((now - Date.parse(b.since)) / 60_000) : NaN;
     const age = !Number.isFinite(min) ? "-" : min < 60 ? min + "m" : min < 1440
       ? Math.floor(min / 60) + "h" + String(min % 60).padStart(2, "0") : Math.floor(min / 1440) + "d";
-    out.push("  " + color(b.folder.slice(0, 12).padEnd(12), "2") + color(b.name.slice(0, 22).padEnd(22), "1") +
-      " " + color(b.state.slice(0, 8).padEnd(8), b.state === "working" ? "1;38;2;255;79;216" : "") +
-      color(age.padStart(6), !Number.isFinite(min) || min < 15 ? "2" : min < 120 ? "33" : "31"));
+    const status = blockStatusText(b);
+    out.push("  " + [color(cell(b.folder, 12), "2"), color(cell(b.name, 22), "1"),
+      color(cell(status, 10), status === "working" ? "1;38;2;255;79;216" : ""),
+      color(age.padStart(5), !Number.isFinite(min) || min < 15 ? "2" : min < 120 ? "33" : "31")].join(" "));
   }
   if (d.checkouts.length) {
     out.push(title("CHECKOUTS", "92"));

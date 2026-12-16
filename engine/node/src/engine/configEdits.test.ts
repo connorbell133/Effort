@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
+import { NOTE_MAX } from "../shared/effort.ts";
+import { note } from "./localCommands.ts";
 
 const execute = promisify(execFile);
 const program = `
@@ -114,6 +116,19 @@ test("concurrent duplicate notes and a lost reply across restart commit exactly 
   await assert.rejects(request("notes.append", { ...params, text: "different" }), /different text/);
   assert.deepEqual(await request("notes", { effort }), recovered);
   assert.equal((await request("notes.append", { ...params, requestId: "second" })).length, 2);
+});
+
+test("a note over the length every client shares is refused as an invalid request, and nothing is saved (EFT-330)", async t => {
+  const { request } = isolated(t);
+  const longest = "n".repeat(NOTE_MAX);
+  assert.equal((await request("notes.append", { effort, requestId: "at-limit", text: longest }))[0].text, longest);
+  for (const text of ["n".repeat(NOTE_MAX + 1), "b".repeat(100_000), "   "]) {
+    await assert.rejects(request("notes.append", { effort, requestId: "over-" + text.length, text }), /note: some text, 4000 characters at most/);
+    // Refused before the effort's state is read or locked, as the caller's mistake: an HTTP client hears 400.
+    assert.throws(() => note({ name: effort }, { text }), (error: Error & { code?: string }) =>
+      error.name === "EngineError" && error.code === "invalid_request");
+  }
+  assert.equal((await request("notes", { effort })).length, 1);
 });
 
 test("forbidden paths, scope changes and trusted settings leave files untouched", async t => {

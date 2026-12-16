@@ -25,9 +25,18 @@ test("the host authorizes only the exact local Rex session, terminal, and compat
   const callsPath = join(dir, "calls.jsonl");
   const rexPath = join(dir, "rex.json");
   const endpoint = (path: string) => pathToFileURL(path).href.replace(/^file:/, "unix:");
-  t.mock.property(process, "env", {
+  const fixtureEnv = {
     HOME: dir, PATH: [dir, dirname(process.execPath), "/usr/bin", "/bin"].join(":"),
     REX_EFFORT_HOME: dir, REX_EFFORT_STATE: join(dir, "state"),
+  };
+  // Node's subprocess lookup and inherited variables use the real environment.
+  const previousEnv = { ...process.env };
+  Object.assign(process.env, fixtureEnv);
+  t.after(() => {
+    for (const key of Object.keys(fixtureEnv)) {
+      if (previousEnv[key] === undefined) delete process.env[key];
+      else process.env[key] = previousEnv[key];
+    }
   });
   mkdirSync(join(dir, "efforts"));
   writeFileSync(join(dir, "efforts", "Fixture.json"), JSON.stringify({ session: "Selected project" }));

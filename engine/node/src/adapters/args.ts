@@ -1,5 +1,5 @@
 import { checkDependentPlacement, validSkillList } from "../shared/engineProtocol.ts";
-import { NEW_EFFORT_NAME, NEW_EFFORT_RULE, type BurstRequest, type SwitchTarget } from "../shared/effort.ts";
+import { NEW_EFFORT_NAME, NEW_EFFORT_RULE, noteProblem, type BurstRequest, type SwitchTarget } from "../shared/effort.ts";
 
 /** `rex-effort burst` flags for a request; the task last, after `--`, so a task starting with "-" stays a task. */
 /** Run-only skill names or paths, each as --flag=VALUE so none can read as another flag. */
@@ -59,12 +59,11 @@ export function sendArgs(blockId: unknown, text: unknown): ["send", ...string[]]
   return ["send", "-b", blockId, "--", text];
 }
 
-/** A note's text: one string, the CLI gets it after `--` so it is never a flag. */
-export const MAX_NOTE = 4000;
+/** A note's text: one string, the CLI gets it after `--` so it is never a flag. The engine's rule (shared/effort.ts). */
 export function noteArgs(effort: unknown, text: unknown): string[] {
-  if (typeof text !== "string" || !text.trim() || text.length > MAX_NOTE || text.includes("\0"))
-    throw new Error(`note: some text, ${MAX_NOTE} characters at most`);
-  return effortArgs(effort, "note", "--json", "--", text.trim());
+  const problem = noteProblem(text);
+  if (problem) throw new Error(problem);
+  return effortArgs(effort, "note", "--json", "--", (text as string).trim());
 }
 
 /** Resolve the ready harness for either a new orchestrator or a switch. */

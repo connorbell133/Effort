@@ -41,6 +41,10 @@
               "state": {
                 "type": "string"
               },
+              "status": {
+                "description": "The block's one status, as every view shows it (shared/blockStatus.ts); state is Rex's raw state.",
+                "enum": ["needs-you", "working", "accepted", "unfinished", "done", "exited", "idle"]
+              },
               "since": {
                 "type": [
                   "string",
@@ -952,7 +956,8 @@
             "pattern": "^[^\\u0000]*$"
           },
           "maxItems": 1024
-        }
+        },
+        "includeBlockStatus": { "type": "boolean", "description": "Requires the boardBlockStatus discovery capability." }
       },
       "required": [
         "effort"
