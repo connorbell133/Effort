@@ -29,10 +29,10 @@ Run the normal Rune format, lint, tests and headless smoke in `rune/`. The test 
 
 ## Compare on an isolated Mac slot
 
-Use the same stage for both clients and run them one at a time. `stage.sh` starts a private Effort owner with a new config and state directory and creates a detached, deterministic Rex fixture worker. The two comparison drivers read the same exact worker. The baseline uses the desktop renderer built with `pnpm --dir apps/desktop build`. Point `RUNE_TERMINAL_ELECTRON` at a matching Electron executable if the dependency install skipped its binary download. The live copy check uses the macOS pasteboard.
+Use the same stage for both clients and run them one at a time. `stage.sh` starts a private Effort owner with a new config and state directory and creates a detached, deterministic Rex fixture worker. The two comparison drivers read the same exact worker. Build the owner with `pnpm --dir engine/node build` and the baseline renderer with `pnpm --dir apps/desktop build`. Point `RUNE_TERMINAL_ELECTRON` at a matching Electron executable if the dependency install skipped its binary download. The live copy check uses the macOS pasteboard.
 
 ```sh
-stage=$(bash rune/scripts/terminal/stage.sh '/Applications/Effort.app/Contents/Resources/engine/node/bin/rex-effort-engine')
+stage=$(bash rune/scripts/terminal/stage.sh "$PWD/engine/node/dist/bin/rex-effort-engine")
 source "$stage/env.sh"
 node rune/scripts/terminal/compare.mjs rune "$stage/evidence" | tee "$stage/rune.jsonl"
 node rune/scripts/terminal/compare.mjs electron "$stage/evidence" | tee "$stage/electron.jsonl"
@@ -40,6 +40,50 @@ node rune/scripts/terminal/compare.mjs electron "$stage/evidence" | tee "$stage/
 
 The commands exercise restored versus explicit focus, a full-screen worker, wide and combined Unicode, keyboard echo, bracketed paste, Ctrl-C, drag/copy, focused resize, scrollback and the Chat switch. They retain screenshots, geometry, timings and owner requests. For the recorded run set `RUNE_TERMINAL_RECORD=1` on both comparison commands and use a separate evidence directory. This keeps recording CPU outside the idle samples. For headed manual replay source the same stage and run `rune/target/debug/examples/rex-terminal`. Set `RUNE_TERMINAL_RESTORE=1` to open a saved Terminal view without automatic input focus. Run `bash "$stage/cleanup.sh"` to stop the stage's owner and close its Rex session after both clients have exited.
 
-## Attachment follow-up
+## Attachment lifecycle
 
-EFT-358 needs a per-open identity separate from the block. Reconfirm the current target on reconnect or refresh and restore a fresh snapshot before accepting input. Keep the transport's grid ownership and revision/through fences and discard input for retired views. Late success, failure, close and resize must stay scoped to their original open. Preserve ordered snapshot/output/grid processing and fail explicitly on overflow. An unconfirmed paste must never be replayed. Test session, host and A → B → A transitions under delayed replies. Compare the captured full-screen harness at the same grid, terminal viewport, scale and input state before evaluating parity or broadening the port.
+Every Terminal open starts a new helper with a unique token and the exact local host, effort, Rex session and block.
+The owner must verify all four fields before the helper starts the direct Rex stream. Rune accepts the frame only
+after the helper verifies the binding and restores the new snapshot and any ordered packets covered by the initial
+size response. Commands, frame and clipboard events carry the token. Chat retires the helper and its pipes.
+Restored Terminal keeps focus where it was. Native disconnect and overflow discard the view and queued input.
+Activate the selected **Terminal** tab to authorize a fresh attachment to the same target. A paste with an uncertain
+acknowledgement is discarded locally and is never replayed. A write already dispatched can have reached its original Rex worker.
+
+The adapter retains the shipping transport’s 16 MiB and 4,096-packet output bounds, grid ownership, packet fence and
+single-use resize revision. Rune's command pipe holds up to 32 commands. The helper holds up to 32 queued inputs or
+1 MiB of queued input, plus one in-flight write. The helper coalesces viewport updates under pipe backpressure.
+Its bounded diagnostic records use the attachment and recipient IDs, input kind, acknowledgement counts, packet
+fence, grid ownership, resize revisions and input queue high-water mark. They contain no terminal bytes, clipboard
+data, connection tickets or socket paths. Accessibility keys continue to use stable host and Rex resource IDs.
+
+`node --test rune/scripts/terminal/bridge.test.mjs` exercises held authorization and resize replies, interrupted
+paste, explicit resync, fresh snapshot gating and signed Rex grid packets. The Cargo example tests check late events
+in Rune and exercise the Terminal controls through the same semantic tree used for the native rehearsal.
+
+
+## Two-worker native proof
+
+Set `RUNE_TERMINAL_STAGE_TWO_WORKERS=1` for `stage.sh` to create a second fixture worker in the same disposable
+Rex session. The sourced environment passes both exact targets to the same Rune window. You can also supply
+`RUNE_TERMINAL_ALT_EFFORT`, `RUNE_TERMINAL_ALT_SESSION` and `RUNE_TERMINAL_ALT_BLOCK` for an existing second
+local target, with an optional `RUNE_TERMINAL_ALT_NAME`. The **Proof workers** tablist appears only for two
+distinct local workers. Its tabs use `terminal-worker:<host>:<session>:<block>`. Clicking one visibly selects it,
+retires the prior helper and restores a fresh snapshot when Terminal mode is selected. Focus stays on the
+selected worker tab. Activate that worker's **Terminal** tab to focus input.
+
+After obtaining the shared Mac slot, source the two-worker stage and run the switching driver in the same window.
+
+```sh
+stage=$(RUNE_TERMINAL_STAGE_TWO_WORKERS=1 bash rune/scripts/terminal/stage.sh "$PWD/engine/node/dist/bin/rex-effort-engine")
+source "$stage/env.sh"
+RUNE_TERMINAL_RECORD=1 node rune/scripts/terminal/compare.mjs switch "$stage/switch" \
+  > "$stage/switch.jsonl" 2> "$stage/switch-diagnostics.jsonl"
+bash "$stage/cleanup.sh"
+```
+
+The driver captures the selected worker, focused terminal and viewport in each A → B → A accessibility tree.
+It checks echo counts against both exact Rex blocks, verifies the inactive worker’s grid and saves bounded
+attachment diagnostics, screenshots and the recording. The single-worker stage and matched replay still use
+the 546 × 498 pt viewport. The switch driver uses that viewport with room for the worker tabs and does
+not access the system pasteboard.

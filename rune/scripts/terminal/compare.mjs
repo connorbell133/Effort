@@ -11,7 +11,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 const [choice, evidence] = process.argv.slice(2);
-assert.ok(["rune", "electron"].includes(choice) && evidence, "Pass rune|electron and an evidence directory");
+assert.ok(["rune", "electron", "switch"].includes(choice) && evidence, "Pass rune|electron|switch and an evidence directory");
 const { RUNE_TERMINAL_EFFORT: effort, RUNE_TERMINAL_SESSION: session, RUNE_TERMINAL_BLOCK: block } = process.env;
 assert.ok(/^Rune357-/.test(effort) && /^session:/.test(session) && /^block:/.test(block));
 assert.match(realpathSync(process.env.REX_EFFORT_STATE), /^\/private\/tmp\/eft357\.[^/]+\/state$/);
@@ -20,7 +20,14 @@ const out = resolve(evidence);
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const record = process.env.RUNE_TERMINAL_RECORD === "1";
 const log = (event, fields = {}) => console.log(JSON.stringify({ client: choice, block, session, event, ...fields }));
-const exact = purpose => `${purpose}:local:${session}:${block}`;
+const exact = (purpose, worker = block) => `${purpose}:local:${session}:${worker}`;
+const alternate = process.env.RUNE_TERMINAL_ALT_BLOCK;
+if (choice === "switch") {
+  assert.match(alternate, /^block:/);
+  assert.notEqual(alternate, block);
+  assert.equal(process.env.RUNE_TERMINAL_ALT_SESSION, session);
+  assert.equal(process.env.RUNE_TERMINAL_ALT_EFFORT, effort);
+}
 const flatten = node => [node, ...(node.children ?? []).flatMap(flatten)];
 
 function sample(pid) {
@@ -60,7 +67,7 @@ async function rune() {
   const input = event => rpc("input", { event, awaitFrame: false });
   const key = (name, mods) => input({ type: "key", name, ...mods });
   const snap = name => rpc("snap", { path: join(out, `rune-${name}.png`) });
-  const node = (state, name) => flatten(state.tree.accessibility).find(item => item.key === exact(name));
+  const node = (state, name, worker) => flatten(state.tree.accessibility).find(item => item.key === exact(name, worker));
   const wait = async (purpose, accept) => {
     const deadline = performance.now() + 7000;
     let state;
@@ -73,16 +80,72 @@ async function rune() {
     throw Error(`Rune did not show ${purpose}`);
   };
   const line = text => wait(text, state => flatten(state.tree.accessibility).some(n => n.name?.includes(text)));
-  const action = async (purpose, action) => {
+  const action = async (purpose, action, worker) => {
     const state = await tree();
-    const control = node(state, purpose);
+    const control = node(state, purpose, worker);
     assert.ok(control?.description && control.actions.includes(action), purpose);
     return rpc("action", { revision: state.revision, key: control.key, action, awaitFrame: false });
   };
   const focused = (state, name) => node(state, name)?.states?.includes("focused");
+  const switching = async () => {
+    // The extra proof controls add 44pt. Keep the established terminal viewport.
+    await rpc("window.resize", { width: 562, height: 634, awaitFrame: false });
+    const capture = worker => execFileSync("rex", ["--autostart=false", "block", "capture",
+      "-s", session, "-b", worker, "--trim"], { encoding: "utf8", timeout: 3000 });
+    const size = worker => JSON.parse(execFileSync("rex", ["--autostart=false", "block", "call",
+      "-s", session, "-b", worker, "size"], { encoding: "utf8", timeout: 3000 }));
+    for (const [step, worker, other, expected, previousEcho] of [
+      ["a-first", block, alternate, "ECHO 1", "Ready"],
+      ["b", alternate, block, "ECHO 1", "ECHO 1"],
+      ["a-return", block, alternate, "ECHO 2", "ECHO 1"],
+    ]) {
+      const before = size(other);
+      if (step !== "a-first") await action("terminal-worker", "click", worker);
+      const state = await wait(`${step} fresh terminal`, current =>
+        node(current, "terminal-worker", worker)?.states.includes("selected") &&
+        node(current, "terminal-input", worker));
+      const selected = node(state, "terminal-worker", worker);
+      assert.equal(selected.role, "tab");
+      assert.equal(selected.name, worker === block ? "Worker A" : "Worker B");
+      assert.equal(selected.description,
+        `Switch to Rex worker ${worker} in ${session} on local. Releases any open attachment and opens a fresh snapshot if Terminal is selected.`);
+      assert.deepEqual(selected.actions, ["click", "focus"]);
+      assert.ok(node(state, "terminal-worker", other).states.includes("unselected"));
+      assert.ok(!node(state, "terminal-input", other));
+      assert.ok(!node(state, "terminal-input", worker).states.includes("focused"));
+      if (step !== "a-first") assert.ok(selected.states.includes("focused"));
+      const surface = state.tree.elements.find(e => e.key === exact("terminal-surface", worker)).rect;
+      const viewport = [surface[2], surface[3] - 32];
+      assert.deepEqual(viewport, [546, 498]);
+      writeFileSync(join(out, `${step}-restored-tree.json`), JSON.stringify(state, null, 2));
+      await action("terminal-toggle", "click", worker);
+      const focusedState = await wait(`${step} input focus`, s =>
+        node(s, "terminal-input", worker)?.states.includes("focused"));
+      writeFileSync(join(out, `${step}-focused-tree.json`), JSON.stringify(focusedState, null, 2));
+      await key("x");
+      await line(expected);
+      assert.ok(capture(worker).includes(expected));
+      assert.ok(capture(other).includes(previousEcho));
+      await snap(step);
+      await rpc("window.resize", { width: 650, height: 650, awaitFrame: false });
+      const resized = await line("Grid 81x32");
+      writeFileSync(join(out, `${step}-resized-tree.json`), JSON.stringify(resized, null, 2));
+      const activeSize = size(worker);
+      assert.deepEqual([activeSize.columns, activeSize.rows, activeSize.owner], [81, 32, null]);
+      const after = size(other);
+      assert.deepEqual([after.columns, after.rows, after.owner], [before.columns, before.rows, before.owner]);
+      log("switch-receipt", { step, worker, viewport, activeSize, inactiveSize: after });
+      await rpc("window.resize", { width: 562, height: 634, awaitFrame: false });
+      await line("Grid 69x31");
+    }
+    await action("terminal-chat", "click");
+    await wait("both terminal inputs closed", s =>
+      !node(s, "terminal-input", block) && !node(s, "terminal-input", alternate));
+  };
   try {
     await rpc("hello");
     if (record) await rpc("record.start", { path: join(out, "rune.mp4"), fps: 24, maxDuration: 45 });
+    if (choice === "switch") { await switching(); return; }
     let state = await line("Rex full-screen fixture");
     assert.ok(!focused(state, "terminal-input"));
     log("restored-without-focus");
@@ -230,4 +293,4 @@ async function electron() {
   } finally { await app.close(); }
 }
 
-await (choice === "rune" ? rune() : electron());
+await (choice === "electron" ? electron() : rune());

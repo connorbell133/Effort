@@ -75,3 +75,238 @@ test("selection composites the Ghostty highlight and keeps selected glyphs reada
     assert.equal(exactCopy(), selection);
   } finally { runtime.dispose(); }
 });
+
+test("retired authorization, resize, close and paste stay on their original attachments", { timeout: 5000 }, async t => {
+  const { runAttachment } = await import("./bridge.mjs");
+  const runtime = await ghostty();
+  t.after(() => runtime.dispose());
+  const snapshot = runtime.createTerminal({ cols: 68, rows: 30 }).snapshot();
+  const diagnostics = [];
+  const runs = [];
+  const turn = () => new Promise(resolve => setImmediate(resolve));
+  function candidate(token, block, through = 1) {
+    const binding = { token, host: "local", effort: "Fixture", session: "session:fixture", block };
+    const authorization = Promise.withResolvers();
+    const resizeSize = Promise.withResolvers();
+    const pasteAck = Promise.withResolvers();
+    const packets = [{ kind: "snapshot", bytes: snapshot }];
+    const events = [], writes = [], sizes = [];
+    let reader, closes = 0, heldSize = false, heldWrite = false;
+    const stream = {
+      identity: { session: binding.session, block },
+      read: () => packets.length ? Promise.resolve(packets.shift()) : (reader = Promise.withResolvers()).promise,
+      size: (permit = true) => permit && heldSize ? resizeSize.promise :
+        Promise.resolve({ columns: 68, rows: 30, owned: false, revision: 4, through }),
+      resize: (cols, rows, revision) => {
+        sizes.push({ cols, rows, revision });
+        return Promise.resolve({ columns: cols, rows, owner: false, revision: revision + 1, through });
+      },
+      input: async bytes => { writes.push(bytes); if (heldWrite) await pasteAck.promise; },
+      close: () => { closes++; reader?.reject(Error("closed")); },
+    };
+    const abort = new AbortController();
+    const batch = runAttachment({
+      binding, runtime, signal: abort.signal,
+      authorize: () => authorization.promise,
+      emit: event => events.push(event),
+      mark: (event, fields) => diagnostics.push({ ...binding, event, ...fields }),
+      schedule: callback => { queueMicrotask(callback); },
+    });
+    runs.push(batch.done);
+    return {
+      binding, events, writes, sizes, get closes() { return closes; },
+      release: () => authorization.resolve(() => stream),
+      reject: () => authorization.reject(Error("authorization refused")),
+      close: () => abort.abort(),
+      command: (type, fields, token = binding.token) => batch.command({ token, type, ...fields }),
+      packet: packet => { if (reader) { reader.resolve(packet); reader = undefined; } else packets.push(packet); },
+      holdSize: () => { heldSize = true; },
+      releaseSize: () => resizeSize.resolve({ columns: 68, rows: 30, owned: false, revision: 7, through }),
+      holdWrite: () => { heldWrite = true; },
+      interruptWrite: () => pasteAck.reject(Error("uncertain delivery")),
+    };
+  }
+
+  const late = candidate("late", "block:a");
+  const refused = candidate("refused", "block:a");
+  late.close();
+  refused.close();
+  const b = candidate("b", "block:b", 2);
+  b.release();
+  await turn();
+  b.command("focus", { focused: true });
+  b.command("text", { data: "before ordered grid" });
+  assert.deepEqual(b.events, []);
+  assert.deepEqual(b.writes, []);
+  b.packet({ kind: "grid", columns: 70, rows: 32, owned: true });
+  await turn();
+  assert.deepEqual(b.events.map(event => event.kind), ["ready", "frame"]);
+  assert.equal(b.events[1].cols, 70);
+  late.release();
+  refused.reject();
+  b.command("resize", { cols: 94, rows: 12 }, late.binding.token);
+  b.command("close", {}, late.binding.token);
+  b.command("resize", { cols: 94, rows: 12 });
+  b.command("focus", { focused: true });
+  b.command("resize", { cols: 94, rows: 12 });
+  b.command("text", { data: "to B" });
+  await turn();
+  assert.deepEqual(late.events, []);
+  assert.deepEqual(refused.events, []);
+  assert.equal(late.closes, 0);
+  assert.deepEqual(b.writes, ["to B"]);
+  assert.deepEqual(b.sizes, []);
+
+  b.holdSize();
+  b.packet({ kind: "grid", columns: 70, rows: 32, owned: false });
+  await turn();
+  b.close();
+  const a = candidate("a-new", "block:a");
+  a.release();
+  await turn();
+  b.releaseSize();
+  await turn();
+  assert.deepEqual(b.sizes, []);
+  assert.equal(b.closes, 1);
+  assert.equal(a.closes, 0);
+  assert.deepEqual(a.writes, []);
+  a.command("focus", { focused: true });
+  a.command("resize", { cols: 82, rows: 28 });
+  await turn();
+  assert.deepEqual(a.sizes, [{ cols: 82, rows: 28, revision: 4 }]);
+
+  a.holdWrite();
+  a.command("paste", { data: "once" });
+  a.command("text", { data: "discard when paste is unconfirmed" });
+  a.interruptWrite();
+  await turn();
+  assert.equal(a.events.at(-1).code, "input-uncertain");
+  assert.equal(a.closes, 1);
+
+  const overflow = candidate("overflow", "block:a");
+  overflow.release();
+  await turn();
+  overflow.command("focus", { focused: true });
+  overflow.holdWrite();
+  overflow.command("text", { data: "in flight" });
+  for (let n = 0; n < 32; n++) overflow.command("text", { data: "queued" });
+  overflow.command("text", { data: "over capacity" });
+  assert.equal(overflow.events.at(-1).code, "overflow");
+  assert.equal(overflow.closes, 1);
+  overflow.interruptWrite();
+  const refreshed = candidate("a-refresh", "block:a");
+  refreshed.release();
+  await turn();
+  assert.deepEqual(refreshed.writes, []);
+  refreshed.command("focus", { focused: true });
+  refreshed.command("text", { data: "fresh" });
+  await turn();
+  assert.deepEqual(a.writes, ["once"]);
+  assert.deepEqual(refreshed.writes, ["fresh"]);
+  refreshed.command("close");
+  assert.equal(refreshed.closes, 1);
+  await Promise.all(runs);
+  assert.ok(diagnostics.some(d => d.token === "a-new" && d.event === "resize" && d.requestRevision === 4 && !d.owned));
+  assert.ok(diagnostics.some(d => d.token === "overflow" && d.event === "closed" && d.inputQueueHighWater === 32));
+  t.diagnostic(JSON.stringify(diagnostics));
+});
+
+test("signed Rex grids fence resize and transport overflow requires a fresh snapshot", { timeout: 5000 }, async t => {
+  const { runAttachment } = await import("./bridge.mjs");
+  const { prepareRexTerminal, RexTerminal } = await import("../../../apps/desktop/src/main/rexTerminal.ts");
+  const runtime = await ghostty();
+  t.after(() => runtime.dispose());
+  const source = runtime.createTerminal({ cols: 68, rows: 30 });
+  const binding = { token: "protocol", host: "local", effort: "Fixture", session: "session:fixture", block: "block:protocol" };
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const ready = Promise.withResolvers(), frameReady = Promise.withResolvers();
+  const sizeHeld = Promise.withResolvers(), resized = Promise.withResolvers();
+  const events = [], diagnostics = [], operations = [], sockets = [];
+  const deliver = data => sockets.find(socket => socket.path === "data").onmessage({ data });
+  const grid = (cols, rows, owner) =>
+    Buffer.from(`\x1b_rex1;0;${JSON.stringify({ type: "resize", cols, rows, owner })}\x1b\\`);
+  let sizeQueries = 0;
+  let columns = 68, rows = 30;
+  t.mock.method(RexTerminal.prototype, "socket", path => {
+    const socket = {
+      path, readyState: 1,
+      close() { socket.readyState = 3; },
+      send(data) {
+        if (path === "data") {
+          const hello = Buffer.alloc(32);
+          hello[0] = 129;
+          queueMicrotask(() => { deliver(hello); deliver(Buffer.from(source.snapshot())); });
+          return;
+        }
+        const request = JSON.parse(data);
+        const reply = payload => socket.onmessage({ data: JSON.stringify({ type: "response", id: request.id, payload }) });
+        if (request.type === "hello") {
+          queueMicrotask(() => socket.onmessage({ data: '{"type":"welcome"}' }));
+          return;
+        }
+        operations.push([request.method, request.payload.block_id]);
+        if (request.method.endsWith(".size")) {
+          const answer = () => reply({ columns, rows, owner: null });
+          if (++sizeQueries === 2) sizeHeld.resolve(answer);
+          else queueMicrotask(answer);
+        } else if (request.method.endsWith(".resize")) {
+          ({ columns, rows } = request.payload.args);
+          queueMicrotask(() => { deliver(grid(columns, rows, null)); reply({}); });
+        } else queueMicrotask(() => reply({ ticket: "" }));
+      },
+    };
+    sockets.push(socket);
+    queueMicrotask(() => socket.onopen());
+    return socket;
+  });
+
+  const attachment = runAttachment({
+    binding, runtime, signal: controller.signal,
+    authorize: () => prepareRexTerminal(binding, async target => {
+      assert.deepEqual(target, { host: binding.host, effort: binding.effort, block: binding.block });
+      return { ...binding, socketPath: "/tmp/rune-fixture.sock", rexHost: "fixture", apiRevision: 31 };
+    }),
+    schedule: callback => { queueMicrotask(callback); },
+    emit: event => {
+      events.push(event);
+      if (event.kind === "frame") {
+        ready.resolve();
+        if (event.cols === 76) frameReady.resolve();
+      }
+    },
+    mark: (event, details) => {
+      diagnostics.push({ ...binding, event, ...details });
+      if (event === "resize") resized.resolve(details);
+    },
+  });
+  const command = (type, fields) => attachment.command({ type, token: binding.token, ...fields });
+  await ready.promise;
+  command("focus", { focused: true });
+  command("resize", { cols: 86, rows: 34 });
+  const releaseOldSize = await sizeHeld.promise;
+  deliver(grid(76, 31, "test-owner"));
+  await frameReady.promise;
+  releaseOldSize();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(!operations.some(([method]) => method.endsWith(".resize")));
+  deliver(grid(76, 31, null));
+  command("resize", { cols: 86, rows: 34 });
+  assert.deepEqual(await resized.promise, { columns: 86, rows: 34, owned: false, revision: 3, requestRevision: 2, through: 4 });
+  command("text", { data: "fixture" });
+  assert.ok(operations.some(([method, recipient]) => method.endsWith(".write") && recipient === binding.block));
+
+  // Each signed grid becomes an ordered packet. Keeping delivery in this turn holds the read loop.
+  const queuedHighWater = 4096;
+  const update = grid(86, 34, null);
+  deliver(Buffer.concat(Array.from({ length: queuedHighWater + 1 }, () => update)));
+  assert.deepEqual(sockets.map(socket => socket.readyState), [1, 1]);
+  deliver(update);
+  assert.deepEqual(sockets.map(socket => socket.readyState), [3, 3]);
+  await attachment.done;
+  assert.equal(events.at(-1).code, "overflow");
+  assert.match(events.at(-1).message, /fresh Rex snapshot/);
+  assert.deepEqual(sockets.map(socket => socket.readyState), [3, 3]);
+  assert.equal(diagnostics.at(-1).reason, "overflow");
+  t.diagnostic(JSON.stringify({ queuedOutputPacketsHighWater: queuedHighWater, diagnostics }));
+});

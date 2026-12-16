@@ -5,6 +5,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 use std::thread;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use rune::{AppSpec, Color, Cx, Drag, El, Key, KeyEvent, Phase, Tx, Waker, col, row, text};
 use serde_json::{Value, json};
@@ -13,6 +14,7 @@ const CELL: [f32; 2] = [7.827, 16.0]; // 13pt Menlo advance, 16pt line height.
 const XS: rune::tok::TextStyle = rune::tok::TextStyle::new(12.0, 400.0).lh(16.0);
 const BRIDGE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/terminal/bridge.mjs");
 
+#[derive(Clone)]
 struct Target {
     host: String,
     effort: String,
@@ -22,15 +24,23 @@ struct Target {
 }
 
 impl Target {
-    fn from_env() -> Option<Self> {
-        let get = |field| std::env::var(field).ok().filter(|s| !s.is_empty());
+    fn from_env(prefix: &str) -> Option<Self> {
+        let get = |field| {
+            std::env::var(format!("{prefix}{field}"))
+                .ok()
+                .filter(|s| !s.is_empty())
+        };
         Some(Self {
-            host: get("RUNE_TERMINAL_HOST").unwrap_or_else(|| "local".into()),
-            effort: get("RUNE_TERMINAL_EFFORT")?,
-            session: get("RUNE_TERMINAL_SESSION")?,
-            block: get("RUNE_TERMINAL_BLOCK")?,
-            name: get("RUNE_TERMINAL_NAME").unwrap_or_else(|| "Rex worker".into()),
+            host: get("HOST").unwrap_or_else(|| "local".into()),
+            effort: get("EFFORT")?,
+            session: get("SESSION")?,
+            block: get("BLOCK")?,
+            name: get("NAME").unwrap_or_else(|| "Rex worker".into()),
         })
+    }
+
+    fn same_worker(&self, other: &Self) -> bool {
+        self.host == other.host && self.session == other.session && self.block == other.block
     }
 
     fn key(&self, purpose: &str) -> String {
@@ -39,13 +49,16 @@ impl Target {
 }
 
 struct Link {
-    process: Child,
+    process: Option<Child>,
+    token: String,
+    target: Target,
+    verified: bool,
     input: SyncSender<Value>,
     output: Receiver<Value>,
 }
 
 impl Link {
-    fn start(target: &Target, wake: Waker) -> std::io::Result<Self> {
+    fn start(target: &Target, token: String, wake: Waker) -> std::io::Result<Self> {
         let mut process = Command::new("node")
             .args([
                 BRIDGE,
@@ -53,6 +66,7 @@ impl Link {
                 &target.effort,
                 &target.session,
                 &target.block,
+                &token,
             ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -85,7 +99,10 @@ impl Link {
             wake();
         });
         Ok(Self {
-            process,
+            process: Some(process),
+            token,
+            target: target.clone(),
+            verified: false,
             input,
             output,
         })
@@ -94,15 +111,22 @@ impl Link {
 
 impl Drop for Link {
     fn drop(&mut self) {
-        let _ = self.process.kill();
-        let _ = self.process.wait();
+        if let Some(mut process) = self.process.take() {
+            let _ = process.kill();
+            thread::spawn(move || {
+                let _ = process.wait();
+            });
+        }
     }
 }
 
 struct Terminal {
     target: Option<Target>,
+    proof_workers: Option<[Target; 2]>,
     wake: Option<Waker>,
     link: Option<Link>,
+    next_open: u64,
+    token_prefix: String,
     frame: Option<Value>,
     status: String,
     shown: bool,
@@ -116,10 +140,28 @@ struct Terminal {
 
 impl Terminal {
     fn new() -> Self {
+        let target = Target::from_env("RUNE_TERMINAL_");
+        let proof_workers = target.as_ref().and_then(|primary| {
+            let alternate = Target::from_env("RUNE_TERMINAL_ALT_")?;
+            (primary.host == "local"
+                && alternate.host == "local"
+                && !primary.same_worker(&alternate))
+            .then(|| [primary.clone(), alternate])
+        });
         Self {
-            target: Target::from_env(),
+            target,
+            proof_workers,
             wake: None,
             link: None,
+            next_open: 0,
+            token_prefix: format!(
+                "{}-{}",
+                std::process::id(),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos()
+            ),
             frame: None,
             status: String::new(),
             shown: false,
@@ -151,7 +193,9 @@ impl Terminal {
             return;
         }
         if let Some(wake) = self.wake.clone() {
-            match Link::start(target, wake) {
+            self.next_open += 1;
+            let token = format!("{}-{}", self.token_prefix, self.next_open);
+            match Link::start(target, token, wake) {
                 Ok(link) => {
                     self.link = Some(link);
                     self.status = "Connecting to Rex…".into();
@@ -159,6 +203,29 @@ impl Terminal {
                 Err(error) => self.status = error.to_string(),
             }
         }
+    }
+
+    fn select_proof_worker(&mut self, index: usize, tx: &mut Tx) {
+        let Some(target) = self
+            .proof_workers
+            .as_ref()
+            .map(|targets| targets[index].clone())
+        else {
+            return;
+        };
+        if self
+            .target
+            .as_ref()
+            .is_none_or(|current| !current.same_worker(&target))
+        {
+            let reopen = self.shown;
+            self.close();
+            self.target = Some(target);
+            if reopen {
+                self.open(false);
+            }
+        }
+        tx.focus(self.key("terminal-worker"), true);
     }
 
     fn close(&mut self) {
@@ -170,11 +237,19 @@ impl Terminal {
         self.scroll_pixels = 0.0;
     }
 
-    fn send(&mut self, command: Value) {
+    fn token(&self) -> Option<&str> {
+        self.link.as_ref().map(|link| link.token.as_str())
+    }
+
+    fn send(&mut self, mut command: Value) {
         if let Some(link) = &self.link
-            && link.input.try_send(command).is_err()
+            && link.verified
+            && self.frame.is_some()
         {
-            self.fail("The prototype could not deliver terminal input. Open Terminal again.");
+            command["token"] = json!(link.token);
+            if link.input.try_send(command).is_err() {
+                self.fail("Terminal command buffer is full or disconnected. Open Terminal again to resync.");
+            }
         }
     }
 
@@ -184,51 +259,76 @@ impl Terminal {
         self.status = status.into();
     }
 
+    fn receive(&mut self, event: Value, tx: &mut Tx) -> bool {
+        let Some(link) = self.link.as_mut() else {
+            return false;
+        };
+        if event["token"] != link.token {
+            return false;
+        }
+        match event["kind"].as_str() {
+            Some("ready") => {
+                let target = &link.target;
+                if event["host"] != target.host
+                    || event["effort"] != target.effort
+                    || event["session"] != target.session
+                    || event["block"] != target.block
+                {
+                    self.fail("The Rex attachment did not match this worker. Open Terminal again.");
+                } else {
+                    link.verified = true;
+                }
+            }
+            Some("frame") if link.verified => {
+                self.frame = Some(event);
+                if std::mem::take(&mut self.focus_on_open)
+                    && self.window_focused
+                    && tx
+                        .focused()
+                        .is_none_or(|key| key == self.key("terminal-toggle"))
+                {
+                    tx.focus_when_shown(self.key("terminal-input"), true);
+                }
+            }
+            Some("error") => self.fail(event["message"].as_str().unwrap_or("Terminal error.")),
+            Some("copy") if link.verified && self.focused => {
+                if let Some(selected) = event["text"].as_str().filter(|s| !s.is_empty()) {
+                    tx.copy(selected.to_owned());
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
     fn poll(&mut self, _: f64, tx: &mut Tx) -> bool {
         let mut changed = false;
         while let Some(link) = &self.link {
-            let event = match link.output.try_recv() {
-                Ok(value) => value,
+            match link.output.try_recv() {
+                Ok(event) => changed |= self.receive(event, tx),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     changed = true;
-                    self.fail("Disconnected from Rex. Open Terminal again.");
+                    self.fail("Disconnected from Rex. Open Terminal again to resync.");
                     break;
                 }
-            };
-            changed = true;
-            match event["kind"].as_str() {
-                Some("frame") => {
-                    self.frame = Some(event);
-                    if std::mem::take(&mut self.focus_on_open)
-                        && self.window_focused
-                        && tx
-                            .focused()
-                            .is_none_or(|key| key == self.key("terminal-toggle"))
-                    {
-                        tx.focus_when_shown(self.key("terminal-input"), true);
-                    }
-                }
-                Some("error") => self.fail(event["message"].as_str().unwrap_or("Terminal error.")),
-                Some("copy") if self.focused => {
-                    if let Some(selected) = event["text"].as_str().filter(|s| !s.is_empty()) {
-                        tx.copy(selected.to_owned());
-                    }
-                }
-                _ => {}
             }
         }
+        self.sync_focus(tx) | changed
+    }
+
+    fn sync_focus(&mut self, tx: &Tx) -> bool {
         let focused = self.frame.is_some()
             && self.window_focused
             && tx.focused() == Some(&self.key("terminal-input"));
-        if self.focused != focused {
-            self.focused = focused;
-            self.send(json!({ "type": "focus", "focused": focused }));
-            self.sent_grid = None;
-            self.fit();
-            changed = true;
+        if self.focused == focused {
+            return false;
         }
-        changed
+        self.focused = focused;
+        self.send(json!({ "type": "focus", "focused": focused }));
+        self.sent_grid = None;
+        self.fit();
+        true
     }
 
     fn fit(&mut self) {
@@ -256,15 +356,18 @@ impl Terminal {
             tx.focus(self.key("terminal-toggle"), true);
             return true;
         }
+        self.sync_focus(tx);
         if event.is_command('c') {
             self.send(json!({ "type": "copy" }));
             return true;
         }
         if event.is_command('v') {
             // Clipboard completion is asynchronous, including under Rune's native automation.
-            let pid = self.link.as_ref().map(|link| link.process.id());
+            let token = self.token().map(str::to_owned);
             tx.read_clipboard(move |s: &mut Self, clipboard, tx| {
-                if s.link.as_ref().map(|link| link.process.id()) == pid
+                if token.is_some()
+                    && s.token() == token.as_deref()
+                    && s.frame.is_some()
                     && s.window_focused
                     && tx.focused() == Some(&s.key("terminal-input"))
                     && !clipboard.text().is_empty()
@@ -287,7 +390,7 @@ impl Terminal {
             {
                 format!("Key{}", value.to_ascii_uppercase())
             }
-            Key::Text(value) if !mods.ctrl && !mods.cmd => {
+            Key::Text(value) if !mods.ctrl && !mods.cmd && value.len() <= 1 << 20 => {
                 self.send(json!({ "type": "text", "data": value }));
                 return true;
             }
@@ -348,19 +451,26 @@ fn grid(s: &Terminal, frame: &Value) -> El {
         .min(h / (rows * CELL[1]))
         .clamp(0.1, 1.0);
     let [cw, ch] = CELL.map(|v| v * scale);
+    let key_token = s.token().map(str::to_owned);
+    let drag_token = key_token.clone();
+    let wheel_token = key_token.clone();
     let mut tile = col().key(s.key("terminal-input")).role("terminal").label("Terminal input")
         .description("Type to the verified Rex worker. Drag to select terminal text. Shift+Tab returns to controls.")
         .size(columns * cw, rows * ch).fill(rgb(integer(frame, "background")))
         .focusable(true).focus_ring(2.0, 0.0, rgb(0x7fafff))
-        .on_key_preview(Terminal::on_key)
+        .on_key_preview(move |s: &mut Terminal, event, tx| {
+            s.token() == key_token.as_deref() && s.on_key(event, tx)
+        })
         .on_drag(move |s: &mut Terminal, drag: &mut Drag, tx: &mut Tx| {
+            if s.token() != drag_token.as_deref() { return; }
             if drag.phase == Phase::Down { tx.focus(s.key("terminal-input"), false); }
             let action = match drag.phase { Phase::Down => "press", Phase::Move => "motion", Phase::Up => "release" };
             s.send(json!({ "type": "pointer", "data": { "action": action,
                 "x": (drag.x / cw).clamp(0.0, columns - 0.001), "y": (drag.y / ch).clamp(0.0, rows - 0.001),
                 "anyButtonPressed": drag.phase != Phase::Up } }));
         })
-        .on_wheel(|s: &mut Terminal, ev, _| {
+        .on_wheel(move |s: &mut Terminal, ev, _| {
+            if s.token() != wheel_token.as_deref() { return false; }
             s.scroll_pixels += ev.dy;
             let lines = (s.scroll_pixels / CELL[1]).trunc() as i32;
             if lines != 0 {
@@ -422,6 +532,9 @@ fn grid(s: &Terminal, frame: &Value) -> El {
 }
 
 fn view(s: &Terminal, _: &mut Cx<Terminal>) -> El {
+    let chat_token = s.token().map(str::to_owned);
+    let toggle_token = chat_token.clone();
+    let layout_token = chat_token.clone();
     let bar = row()
         .key(s.key("conversation-view"))
         .role("tablist")
@@ -439,7 +552,10 @@ fn view(s: &Terminal, _: &mut Cx<Terminal>) -> El {
                 "Show the chat surface and close the terminal stream.",
                 !s.shown,
             )
-            .on_press(|s: &mut Terminal, tx: &mut Tx| {
+            .on_press(move |s: &mut Terminal, tx: &mut Tx| {
+                if s.token() != chat_token.as_deref() {
+                    return;
+                }
                 s.close();
                 tx.focus(s.key("terminal-chat"), true);
             }),
@@ -451,7 +567,10 @@ fn view(s: &Terminal, _: &mut Cx<Terminal>) -> El {
                 "Open and focus the verified local worker terminal.",
                 s.shown,
             )
-            .on_press(|s: &mut Terminal, tx: &mut Tx| {
+            .on_press(move |s: &mut Terminal, tx: &mut Tx| {
+                if s.token() != toggle_token.as_deref() {
+                    return;
+                }
                 if s.frame.is_some() {
                     tx.focus(s.key("terminal-input"), true);
                 } else {
@@ -499,7 +618,10 @@ fn view(s: &Terminal, _: &mut Cx<Terminal>) -> El {
         surface = surface.child(
             col()
                 .grow(1.0)
-                .on_layout_tx(|s: &mut Terminal, bounds, _| {
+                .on_layout_tx(move |s: &mut Terminal, bounds, _| {
+                    if s.token() != layout_token.as_deref() {
+                        return;
+                    }
                     s.bounds = [bounds[2], bounds[3]];
                     s.fit();
                 })
@@ -514,10 +636,36 @@ fn view(s: &Terminal, _: &mut Cx<Terminal>) -> El {
                 .my(12.0),
         );
     }
+    let workers = s.proof_workers.as_ref().map(|workers| {
+        row()
+            .key("terminal-proof-workers")
+            .role("tablist")
+            .label("Proof workers")
+            .focus_group()
+            .no_focus_follows()
+            .h(44.0)
+            .px(8.0)
+            .gap(4.0)
+            .items_center()
+            .children(workers.iter().enumerate().map(|(index, worker)| {
+                let description = format!(
+                    "Switch to Rex worker {} in {} on {}. Releases any open attachment and opens a fresh snapshot if Terminal is selected.",
+                    worker.block, worker.session, worker.host
+                );
+                control(
+                    ["Worker A", "Worker B"][index],
+                    worker.key("terminal-worker"),
+                    &description,
+                    s.target.as_ref().is_some_and(|selected| selected.same_worker(worker)),
+                )
+                .on_press(move |s: &mut Terminal, tx: &mut Tx| s.select_proof_worker(index, tx))
+            }))
+    });
     col()
         .w_full()
         .h_full()
         .fill(rgb(0x151719))
+        .children(workers)
         .child(bar)
         .child(surface)
         .on_window_focus(|s: &mut Terminal, focused, tx| {
@@ -552,11 +700,147 @@ mod tests {
     use super::*;
     use rune::{Env, Runtime};
 
+    fn find<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
+        if node["key"] == key {
+            return Some(node);
+        }
+        node["children"]
+            .as_array()?
+            .iter()
+            .find_map(|node| find(node, key))
+    }
+    fn has(node: &Value, field: &str, value: &str) -> bool {
+        node[field]
+            .as_array()
+            .is_some_and(|items| items.contains(&json!(value)))
+    }
     #[test]
     fn fitted_grid_does_not_round_into_a_partial_cell() {
         assert_eq!(fit_cells(CELL[0] * 79.99, CELL[0]), 79);
         assert_eq!(fit_cells(CELL[1] * 24.0, CELL[1]), 24);
         assert_eq!(fit_cells(0.0, CELL[0]), 1);
+    }
+
+    #[test]
+    fn proof_selector_retires_a_then_b_and_rejects_late_a_events() {
+        let worker = |block: &str| Target {
+            host: "local".into(),
+            effort: "Proof".into(),
+            session: "session:fixture".into(),
+            block: format!("block:{block}"),
+            name: "Same display name".into(),
+        };
+        let [a, b] = [worker("a"), worker("b")];
+        let keys = [a.key("terminal-worker"), b.key("terminal-worker")];
+        let grids = [a.key("terminal-input"), b.key("terminal-input")];
+        let mount = |s: &mut Terminal, token: &str| {
+            let (input, commands) = sync_channel(8);
+            let (_, output) = sync_channel(4);
+            s.link = Some(Link {
+                process: None,
+                token: token.into(),
+                target: s.target.as_ref().unwrap().clone(),
+                verified: false,
+                input,
+                output,
+            });
+            commands
+        };
+        let ready = |token: &str, block: &str| {
+            json!({"kind": "ready", "token": token, "host": "local", "effort": "Proof",
+                   "session": "session:fixture", "block": block})
+        };
+        let frame = |token: &str, cols: u16| json!({"kind": "frame", "token": token, "cols": cols, "rows": 30});
+        let mut state = Terminal::new();
+        state.target = Some(a.clone());
+        state.proof_workers = Some([a, b]);
+        state.open(false);
+        let a_first = mount(&mut state, "a-1");
+        let mut runtime = Runtime::new(state, view, (960.0, 600.0), Env::new(true, 1.0));
+        runtime.update(|s, tx| {
+            assert!(s.receive(ready("a-1", "block:a"), tx));
+            assert!(s.receive(frame("a-1", 68), tx));
+        });
+        runtime.frame(0.0);
+
+        let tree = runtime.accessibility_json();
+        for (i, key) in keys.iter().enumerate() {
+            let tab = find(&tree, key).unwrap();
+            assert_eq!(tab["role"], "tab");
+            assert_eq!(tab["name"], ["Worker A", "Worker B"][i]);
+            assert_eq!(
+                tab["description"],
+                format!(
+                    "Switch to Rex worker {} in session:fixture on local. Releases any open attachment and opens a fresh snapshot if Terminal is selected.",
+                    ["block:a", "block:b"][i]
+                )
+            );
+            assert!(has(tab, "actions", "click") && has(tab, "actions", "focus"));
+            assert_eq!(has(tab, "states", "selected"), i == 0);
+        }
+        assert!(find(&tree, &grids[0]).is_some());
+        assert!(runtime.accessibility_action(&keys[1], rune::a11y::Action::Click, None));
+        runtime.frame(0.0);
+        assert_eq!(a_first.try_recv(), Err(TryRecvError::Disconnected));
+        let tree = runtime.accessibility_json();
+        assert!(has(find(&tree, &keys[1]).unwrap(), "states", "selected"));
+        assert!(has(find(&tree, &keys[1]).unwrap(), "states", "focused"));
+        assert!(!has(find(&tree, &keys[0]).unwrap(), "states", "selected"));
+        assert!(find(&tree, &grids[0]).is_none());
+        assert!(find(&tree, &grids[1]).is_none());
+        let mut b_commands = None;
+        runtime.update(|s, tx| {
+            assert!(s.shown);
+            let b = mount(s, "b-1");
+            assert!(!s.receive(ready("a-1", "block:a"), tx));
+            assert!(!s.receive(frame("b-1", 99), tx));
+            s.send(json!({"type": "text"}));
+            assert_eq!(b.try_recv(), Err(TryRecvError::Empty));
+            assert!(s.receive(ready("b-1", "block:b"), tx));
+            assert!(s.receive(frame("b-1", 68), tx));
+            assert!(!s.receive(frame("a-1", 99), tx));
+            assert!(!s.receive(json!({"kind": "error", "token": "a-1"}), tx));
+            assert_eq!(s.frame.as_ref().unwrap()["cols"], 68);
+            s.send(json!({"type": "text"}));
+            assert_eq!(
+                b.try_recv().unwrap(),
+                json!({"type": "text", "token": "b-1"})
+            );
+            b_commands = Some(b);
+        });
+        runtime.frame(0.0);
+        let tree = runtime.accessibility_json();
+        assert!(!has(find(&tree, &grids[1]).unwrap(), "states", "focused"));
+        assert!(runtime.accessibility_action(&keys[0], rune::a11y::Action::Click, None));
+        runtime.frame(0.0);
+        assert_eq!(
+            b_commands.unwrap().try_recv(),
+            Err(TryRecvError::Disconnected)
+        );
+        assert!(has(
+            find(&runtime.accessibility_json(), &keys[0]).unwrap(),
+            "states",
+            "selected"
+        ));
+        runtime.update(|s, tx| {
+            assert!(s.shown);
+            let a_again = mount(s, "a-2");
+            assert!(!s.receive(ready("a-1", "block:a"), tx));
+            assert!(!s.receive(frame("a-1", 99), tx));
+            assert!(s.frame.is_none());
+            assert!(s.receive(ready("a-2", "block:a"), tx));
+            assert!(s.receive(frame("a-2", 68), tx));
+            s.send(json!({"type": "text"}));
+            assert_eq!(
+                a_again.try_recv().unwrap(),
+                json!({"type": "text", "token": "a-2"})
+            );
+            let mut mismatch = ready("a-2", "block:a");
+            mismatch["effort"] = json!("Other");
+            assert!(s.receive(mismatch, tx));
+            assert!(s.link.is_none());
+            assert_eq!(a_again.try_recv(), Err(TryRecvError::Disconnected));
+        });
     }
 
     #[test]
@@ -624,20 +908,6 @@ mod tests {
         let size = (960.0, 600.0);
         let mut runtime = Runtime::new(state, view, size, Env::new(true, 1.0));
         runtime.frame(0.0);
-        fn find<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
-            if node["key"] == key {
-                return Some(node);
-            }
-            node["children"]
-                .as_array()?
-                .iter()
-                .find_map(|node| find(node, key))
-        }
-        fn has(node: &Value, field: &str, value: &str) -> bool {
-            node[field]
-                .as_array()
-                .is_some_and(|items| items.contains(&json!(value)))
-        }
         fn key(runtime: &mut Runtime<Terminal>, key: Key, mods: rune::Mods) {
             runtime.key(KeyEvent { key, mods });
             runtime.frame(0.0);
@@ -655,6 +925,16 @@ mod tests {
         let tree = runtime.accessibility_json();
         let chat_tab = find(&tree, &chat).unwrap();
         let terminal_tab = find(&tree, &toggle).unwrap();
+        assert_eq!(chat_tab["name"], "Chat");
+        assert_eq!(terminal_tab["name"], "Terminal");
+        assert_eq!(
+            chat_tab["description"],
+            "Show the chat surface and close the terminal stream."
+        );
+        assert_eq!(
+            terminal_tab["description"],
+            "Open and focus the verified local worker terminal."
+        );
         for tab in [chat_tab, terminal_tab] {
             assert_eq!(tab["role"], "tab");
             assert!(tab["description"].as_str().is_some_and(|s| !s.is_empty()));
