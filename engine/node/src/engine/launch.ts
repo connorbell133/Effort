@@ -11,6 +11,7 @@ import { ownsProjectLead } from "./project.ts";
 import { linearCredential } from "../node/linearCredential.ts";
 import { bootstrapSettings, invalidateResolution, projectConfig, projectIdentity, withProjectResolution } from "./projectConfig.ts";
 import { projectContextText } from "./projectContext.ts";
+import { recordSentFor } from "../adapters/sentLedger.ts";
 import { bootstrapLine, bootstrapNewWorktree, bootstrapNotes, canonicalCheckoutPath, claim, claimCheckout, conflicts, withGitWorktreeAdd, type BootstrapResult } from "./checkoutRuntime.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { burstNameProblem, burstSlug, NEW_EFFORT_NAME, NEW_EFFORT_RULE, type BurstCreateResult } from "../shared/effort.ts";
@@ -235,6 +236,9 @@ async function startEffort(name: string, slug: string, a: Bag, c: Bag, project: 
     requestId: provisioning?.requestId, dispatched: false,
   };
   if (receipt) writeJson(a.journal, receipt);
+  // The orchestrator's chat shows its first message as Effort's kickoff, not the person's (EFT-68).
+  if (!madeState && !existsSync(join(stateDir, slug))) madeState = join(stateDir, slug);
+  recordSentFor(join(stateDir, slug, "state.json"), null, first, { kind: "effort", purpose: "kickoff" });
   const unwrite = () => madeState && rmSync(madeState, { recursive: true, force: true });
   let thread: Bag | null, cmd: string[];
   try {
@@ -921,6 +925,8 @@ async function startBlock(
     // Validation has passed. Retire the old block before the daemon starts its successor's turn.
     a.replaces?.stop?.();
     const launchedAt = new Date().toISOString();
+    // Before the harness can record it: the burst's chat shows its brief as Effort's kickoff (EFT-68).
+    recordSentFor(cfg.state, null, first, { kind: "effort", purpose: "kickoff" });
     // A Codex thread's first turn waits until its block is recorded and in the checkout guard, so the guard knows
     // the block of its very first edit (EFT-99).
     [thread, cmd, turn] = await serverStart(c, p, fallback, path, first, cmd, false, undefined, true);
@@ -1347,7 +1353,7 @@ async function replaced(cfg: Bag, c: Bag, a: BurstCreateOptions, context: BurstC
         if (b.id === old.id || !b.cwd || ![from, to].includes(topLevel(b.cwd) || b.cwd)) continue;
         try {
           await sendGuard(b, cfg.typing_marker, {});
-          sendWork(cfg, b.id, text, b.app);
+          sendWork(cfg, b.id, text, b.app, { kind: "effort", purpose: "notice" });
           record(cfg, "send", { block: b.id, name: b.name, text }, true);
         } catch (error) {
           context.report?.("diagnostic", "Could not notify " + b.name + ": " + (error as Error).message);

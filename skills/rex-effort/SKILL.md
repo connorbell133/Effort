@@ -355,6 +355,8 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
 - List blocks: `rex-effort blocks` (role, state, DONE/ASK, ticket or task, PR, holds, now). Read one: `rex-effort capture <block> [-n 200]` (scrollback included). Type into one: `rex-effort send <block> '<text>'`; it refuses while
   someone's unsent text sits at the block's prompt (`--queue` waits for it, `--force` overrides: only when the human said so).
   When Effort cannot confirm delivery, check the target conversation before sending again.
+  The recipient's chat shows your message as from you (its block), not from the person; Effort's own kickoffs and
+  nudges show as from Effort. Run `send` from your own block so it is named.
   Wait for one instead of polling `capture`: `rex-effort wait <block> [--until idle|done|ask] [--timeout S]` (exit 124 on timeout).
   Answer a dialog on its screen: `rex-effort key <block> down enter` (enter, esc, up, down, tab, y, n, 1, ctrl+c, …).
   If a key press is unconfirmed, inspect the dialog before repeating it. The installed CLI needs a running engine to read a screen.

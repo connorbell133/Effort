@@ -24,7 +24,8 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { STATE_DIR, effortHome as homePath } from "../adapters/effortPaths.ts";
 import { blockChain } from "../shared/blockChain.ts";
-import type { TerminalPrompt, TerminalKey } from "../shared/effort.ts";
+import type { MessageSender, TerminalPrompt, TerminalKey } from "../shared/effort.ts";
+import { recordSentFor } from "../adapters/sentLedger.ts";
 
 /** Persisted records are extensible: older and user-defined keys survive updates. */
 export type Bag = Record<string, any>;
@@ -314,6 +315,14 @@ export function findBlock(bl: Bag[], spec: string): Bag {
     );
   return hits[0]!;
 }
+/**
+ * Type a message the effort wrote (not the person) into a block: its sender goes in the effort's sent ledger first,
+ * so the block's chat shows who sent it (adapters/sentLedger.ts). The person's own replies use sendText.
+ */
+export function deliverText(cfg: Bag, bid: string, text: string, app: string, from: MessageSender, typed?: () => void) {
+  recordSentFor(cfg.state, bid, text, from);
+  sendText(bid, text, app, typed);
+}
 export function sendText(bid: string, text: string, app = "", typed?: () => void) {
   rex("send", "-b", bid, "--", text);
   typed?.();
@@ -447,10 +456,11 @@ export function staleAcceptanceWhenUnlocked(cfg: Bag, block: string, signal?: Ab
 }
 
 /** Invalidate before delivering a message that could start work. Engine nudges use sendText directly. */
-export function sendWork(cfg: Bag, block: string, text: string, app: string) {
+export function sendWork(cfg: Bag, block: string, text: string, app: string, from?: MessageSender) {
   withLock(workLockPath(cfg, block), () => {
     staleAcceptance(cfg, block);
-    sendText(block, text, app);
+    if (from) deliverText(cfg, block, text, app, from);
+    else sendText(block, text, app);
   });
 }
 
