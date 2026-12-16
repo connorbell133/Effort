@@ -28,8 +28,8 @@ export function ProjectPicker() {
   const [newFolder, setNewFolder] = useState(false);
   const [changeAgent, setChangeAgent] = useState(false);
   const [query, setQuery] = useState("");
-  const { projects, ungrouped } = pickerProjects(sampleData ? [] : efforts ?? [], query);
-  const loadError = sampleData ? "The local app bridge is unavailable. Open the Effort app, then reload this page." : error;
+  const { projects, ungrouped } = pickerProjects(efforts ?? [], query);
+  const loadError = error;
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden">
       {newFolder && <NewProjectFolder close={() => setNewFolder(false)} open={ticket => {
@@ -60,7 +60,7 @@ export function ProjectPicker() {
             onChange={(e) => setQuery(e.currentTarget.value)}
             onKeyDown={(e) => { if (e.key === "Escape") setQuery(""); }}
           />
-          {loadError ? <LoadError title="Could not list projects" error={loadError} retry={sampleData ? () => window.location.reload() : retry} /> : null}
+          {loadError ? <LoadError title="Could not list projects" error={loadError} retry={retry} /> : null}
           {!efforts && !loadError ? <p role="status" className="text-sm text-muted-foreground">Loading projects…</p> : null}
           {projects.length ? (
             <ul aria-label="Projects" className="space-y-1">

@@ -127,8 +127,20 @@ password with `rex-effort serve --password show` or `REX_EFFORT_BRIDGE_PASSWORD`
 session cookie and named peers send a bearer password. The dev server proxies `/bridge` to the listening
 bridge. [Gateway package](../../packages/gateway/README.md)
 
-A browser with no bridge shows fixtures, badged "Sample data". Over HTTP the bridge leaves out what needs the
-desktop: Keychain writes for the Linear key and setup commands in Terminal.
+A browser holds one `/bridge/events` stream for all its tabs on a host, not one per tab: the bridge speaks HTTP/1.1 on
+loopback, where a browser allows 6 connections per host across every tab, so a stream per tab let a few tabs hold
+them all and every other request in every tab waited (EFT-287). The tabs elect a leader with a Web Lock; it holds the
+stream and passes each event to the other tabs over a BroadcastChannel. When it closes, the next tab opens the stream
+and every tab refetches what it shows; a visible tab takes the stream from a leader that does not answer within 1.5 s
+(a suspended background tab). Where the page lacks Web Locks (plain HTTP on another name than localhost), each tab
+keeps its own stream. A poll of every host (`poll` with no effort, on window focus) answers once this host is asked and
+does not wait for the other hosts.
+
+A page whose bridge does not answer, or answers with a server error, says "Can't reach Effort on this host" and keeps
+trying, with "Try again now"; the app mounts once the bridge answers. A page whose origin has no bridge at all (a 404 or
+the app's HTML for `/bridge`) says so. Sample data (fixtures, badged "Sample data") only shows on purpose, with `?sample`
+in the address, never as a fallback. Over HTTP the bridge leaves out what needs the desktop: Keychain writes for the
+Linear key and setup commands in Terminal.
 
 The bridge serves the built renderer (the supplied web root or the desktop's `apps/desktop/out/renderer`; its own page's Origin
 `http://localhost:5199` passes too): any GET outside `/bridge` is a file from it, or `index.html` for an app route like
