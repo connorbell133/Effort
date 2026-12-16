@@ -1,3 +1,4 @@
+import { hostUnavailable } from "../shared/hostUnavailable.ts";
 import { readLeadFailure, type LeadFailure } from "../shared/leadRecovery.ts";
 
 /** How often the page checks a Team Lead that Rex is still starting, and for how long before it shows the failure. */
@@ -20,5 +21,15 @@ export function leadPageFailure(error: unknown): LeadFailure {
     code: "unknown",
     message: `Team Lead can't open in this client: the host's bridge does not offer ${method}. Open the project in the Effort desktop app, or update Effort on the host.`,
   };
+  return leadFailure(error);
+}
+
+/**
+ * readLeadFailure, with a host whose engine is not there named as such: not running or without Rex is the reason
+ * shown (not the generic "check the Rex connection"), and an engine still starting is waited for like a starting lead.
+ */
+export function leadFailure(error: unknown): LeadFailure {
+  const away = hostUnavailable(error);
+  if (away) return { code: away.code === "engine_starting" ? "lead_starting" : "unknown", message: away.message };
   return readLeadFailure(error);
 }

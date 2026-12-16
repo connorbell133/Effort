@@ -1,3 +1,4 @@
+import { namedUnavailable, unavailableRead, type EngineAvailability } from "./engineAvailability.ts";
 import { isBridgeMethod, type BridgeMethod } from "./namedMethods.ts";
 
 /** The named handlers used by IPC, the host router and the HTTP adapter. */
@@ -20,18 +21,40 @@ export interface OfflineReads {
 
 interface HttpHandlersOptions {
   ready(): boolean;
+  /** Why this host's engine can't answer (engineAvailability.ts). Without it, a missing engine counts as starting. */
+  availability?(): EngineAvailability;
   offlineReads?: OfflineReads;
 }
 
 type PublicReads = { setupStatus(...args: any[]): Promise<object> } & Pick<Handlers, "portfolio" | "board">;
 
-export function httpHandlers<T extends PublicReads>(all: T, { ready, offlineReads }: HttpHandlersOptions) {
-  return {
+/**
+ * A read of this host's data while its engine is not ready: what other hosts answer, else 202 (PENDING) while the
+ * engine starts, else the cause as HostUnavailable. A 202 promises a change event, so it must not outlive the start.
+ */
+export function readWhileAway(offline: unknown, availability: EngineAvailability): unknown {
+  return offline === PENDING ? unavailableRead(availability, PENDING) : offline;
+}
+
+/** Every handler, with a failure that came from a missing engine named by its cause (HTTP answers it 503). */
+export function namingUnavailable<T extends Handlers>(handlers: T, availability: () => EngineAvailability): T {
+  return Object.fromEntries(Object.entries(handlers).map(([name, handler]) => [name, async (...args: unknown[]) => {
+    try {
+      return await handler(...args);
+    } catch (error) {
+      throw namedUnavailable(error, availability());
+    }
+  }])) as T;
+}
+
+export function httpHandlers<T extends PublicReads>(all: T, { ready, availability: given, offlineReads }: HttpHandlersOptions) {
+  const availability = given ?? (() => ready() ? "ready" as const : "starting" as const);
+  return namingUnavailable({
     ...publicHandlers(all),
     setupStatus: async (...args: Parameters<T["setupStatus"]>) =>
       ({ ...await all.setupStatus(...args), canManageLinearKey: false, canOpenSetupTerminal: false }),
     // A browser can use reachable hosts while the local engine is starting. Do not wait for a CLI run.
-    portfolio: async () => ready() ? all.portfolio() : offlineReads?.portfolio() ?? PENDING,
-    board: async (effort: string) => ready() ? all.board(effort) : offlineReads?.board(effort) ?? PENDING,
-  };
+    portfolio: async () => ready() ? all.portfolio() : readWhileAway(offlineReads?.portfolio() ?? PENDING, availability()),
+    board: async (effort: string) => ready() ? all.board(effort) : readWhileAway(offlineReads?.board(effort) ?? PENDING, availability()),
+  } as Handlers, availability);
 }

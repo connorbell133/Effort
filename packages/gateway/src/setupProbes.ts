@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
+import type { EngineLink } from "./engineAvailability.ts";
 
 /** The renderer's setup row and snapshot (`@effort/ui/setup`), restated so the gateway does not import UI code. */
 export type SetupState = "ready" | "missing" | "attention" | "unknown" | "optional";
@@ -127,15 +128,21 @@ export async function harnessItems(run: RunProbe, c: HarnessSetup, discover: Dis
   return [tool,auth,{id:"skills",label:kind === "claude" ? "Effort plugin" : "Effort skill",required:false,evidence:available ? "Effort commands discovered" : undefined,state:available?"ready":"missing",detail:available?"Effort commands discovered; hook execution was not tested.":kind === "claude"?"Install and enable re@rex-effort in Claude Code (see README).":"Link the rex-effort skill into ~/.agents/skills (see README)."}];
 }
 
+/** The Rex link row while this host's engine is not running. */
+export const ENGINE_NOT_RUNNING = "The Effort engine on this host is not running, so its Rex link can't be checked. Open the Effort app on this host, or run `rex-effort serve --install`, then check again.";
+
 /** Rex, its link to the engine, GitHub and the default harness: the checks every host shares. */
-export async function toolSetupItems(link: boolean, settings: () => Promise<readonly SettingRow[]>, discover: DiscoverSkills,
+export async function toolSetupItems(link: boolean | EngineLink, settings: () => Promise<readonly SettingRow[]>, discover: DiscoverSkills,
   run: RunProbe = runProbe): Promise<{ items: SetupItem[]; kind: ReturnType<typeof setupHarnessKind> }> {
   await loginPath();
   const config = settings().then(setupHarnessConfig);
+  const linked = link === true || link === "ready";
+  // With no engine there is no link to check, and Rex is not the cause: say so instead of sending the person to Rex.
+  const noEngine = link === "disconnected";
   const groups = await Promise.allSettled([
     toolItem("rex", "Rex installed", "rex", run).then(async tool => {
-      const probe = !link && tool.state === "ready" ? await run("rex",["session","list","--json"]) : null;
-      return [tool, { id:"rex-link",label:"Rex server / Effort link",required:true,state:link?"ready":"unknown",evidence:link?"Live Effort link verified":undefined,detail:link?"Effort link connected.":probe?.code===0?"Rex server reachable; Effort link disconnected.":"Cannot verify server connection. Open Rex and check the Effort service; no restart was attempted." } as SetupItem];
+      const probe = !linked && !noEngine && tool.state === "ready" ? await run("rex",["session","list","--json"]) : null;
+      return [tool, { id:"rex-link",label:"Rex server / Effort link",required:true,state:linked?"ready":"unknown",evidence:linked?"Live Effort link verified":undefined,detail:linked?"Effort link connected.":noEngine?ENGINE_NOT_RUNNING:probe?.code===0?"Rex server reachable; Effort link disconnected.":"Cannot verify server connection. Open Rex and check the Effort service; no restart was attempted." } as SetupItem];
     }),
     githubItems(run), config.then(value => harnessItems(run, value, discover)),
   ]);
@@ -147,7 +154,7 @@ export async function toolSetupItems(link: boolean, settings: () => Promise<read
  * The gateway's setup check: the shared tool checks, with Linear reported from the environment only. The saved
  * Keychain key and the setup terminal belong to the desktop app, so this snapshot never offers to manage them.
  */
-export async function gatewaySetup(link: boolean, settings: () => Promise<readonly SettingRow[]>, discover: DiscoverSkills,
+export async function gatewaySetup(link: boolean | EngineLink, settings: () => Promise<readonly SettingRow[]>, discover: DiscoverSkills,
   run: RunProbe = runProbe): Promise<SetupSnapshot> {
   const { items } = await toolSetupItems(link, settings, discover, run);
   const inherited = !!process.env.LINEAR_API_KEY;

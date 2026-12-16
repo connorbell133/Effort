@@ -4,6 +4,8 @@ export interface Loaded<T> {
   loading: boolean;
   value: T | null; // the last value loaded; kept when a later load fails
   error: string | null; // the last load's error, null once one succeeds
+  /** The last error's code, when the bridge gave one (not_found, engine_stopped, …); absent after a success. */
+  errorCode?: string | null;
 }
 
 type Reconcile<T> = (current: T | null, incoming: T | null) => T | null;
@@ -56,7 +58,8 @@ export function sharedLoad<T>(load: () => Promise<T>, everyMs: number, now = () 
       state = { value, error: null, loading: true };
       loadedAt = now();
     } catch (e) {
-      state = { ...state, error: e instanceof Error ? e.message : String(e) };
+      const code = (e as { code?: unknown } | null)?.code;
+      state = { ...state, error: e instanceof Error ? e.message : String(e), errorCode: typeof code === "string" ? code : null };
     } finally {
       duringLoad = null;
       state = { ...state, loading: false };

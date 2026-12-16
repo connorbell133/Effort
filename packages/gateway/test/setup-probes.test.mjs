@@ -63,3 +63,22 @@ test("a disconnected engine and missing tools show as needing setup, and a faile
   assert.equal(byId.harness.state, "unknown");
   assert.match(byId.harness.detail, /Status check unavailable/);
 });
+
+test("with no engine, the Rex link row says the engine is not running and does not send the person to Rex (EFT-277)", async t => {
+  const path = process.env.PATH;
+  process.env.PATH = "/usr/bin:/bin";
+  t.after(() => { process.env.PATH = path; });
+  const { run, calls } = probes(cmd => cmd === "rex" ? { code: 0, out: "rex 1.0.1\n" } : undefined);
+  const stopped = await gatewaySetup("disconnected", async () => { throw Error("engine stopped"); }, async () => false, run);
+  const link = stopped.items.find(item => item.id === "rex-link");
+  assert.equal(link.state, "unknown");
+  assert.match(link.detail, /engine on this host is not running/);
+  assert.doesNotMatch(link.detail, /Open Rex/);
+  assert.ok(!calls.includes("rex session list --json"), "no Rex probe for a link that has no engine");
+
+  // An engine without Rex is a Rex problem, checked as before; a live link is verified.
+  const rexDown = await gatewaySetup("rex-down", async () => [], async () => false, run);
+  assert.match(rexDown.items.find(item => item.id === "rex-link").detail, /Rex server reachable/);
+  const ready = await gatewaySetup("ready", async () => [], async () => false, run);
+  assert.equal(ready.items.find(item => item.id === "rex-link").state, "ready");
+});

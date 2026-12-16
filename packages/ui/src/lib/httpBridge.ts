@@ -18,7 +18,8 @@ export async function httpBridge(): Promise<Bridge | null> {
       const out = await res.json();
       // The host's password changed, or this browser was signed out: the page itself is the sign-in page now.
       if (res.status === 401 && out?.auth) location.reload();
-      if (!res.ok) throw new Error(out?.error ?? `${name}: HTTP ${res.status}`);
+      // The code says what kind of failure it is (not_found, engine_stopped, …), for screens that name the cause.
+      if (!res.ok) throw Object.assign(new Error(out?.error ?? `${name}: HTTP ${res.status}`), typeof out?.code === "string" ? { code: out.code } : {});
       return out;
     };
     // One event stream for every subscriber: browsers allow few connections per origin. It carries serve's patches too.
