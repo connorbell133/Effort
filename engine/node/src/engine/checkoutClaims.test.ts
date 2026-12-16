@@ -159,4 +159,9 @@ test("other efforts' records claim their own checkout, bursts, closed blocks and
   ];
   markElsewhere(rows, { claims: () => claims, blocks: () => [] });
   assert.deepEqual(rows.map((r) => [r.orphan, r.elsewhere?.effort ?? null]), [[false, "b"], [true, null]]);
+  // A pinned folder inside a worktree claims that worktree (the Checkout policy pins a folder in it).
+  const pinned = [{ path: "/w/repo-pin/pkg", effort: "b", what: "its pinned checkouts", covers: true }];
+  const pin: any[] = [{ path: "/w/repo-pin", main: "/w/repo", kind: "worktree", by_effort: false, orphan: true }];
+  markElsewhere(pin, { claims: () => pinned, blocks: () => [] });
+  assert.deepEqual([pin[0].orphan, pin[0].elsewhere?.what], [false, "its pinned checkouts"]);
 });

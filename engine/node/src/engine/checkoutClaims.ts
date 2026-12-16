@@ -13,7 +13,7 @@ export interface Claim {
   path: string;
   effort: string;
   what: string;
-  /** A pinned path claims every checkout inside it; any other claim, the checkout it lies in. */
+  /** A pinned path claims the checkout it lies in, as any claim does, and also every checkout inside it. */
   covers?: boolean;
 }
 
@@ -99,7 +99,7 @@ export function otherSessionBlocks(sid: string | null): Bag[] {
 /** Who else has a checkout: another effort's records, else a block of another Rex session in it. Null: nobody. */
 export function elsewhereOf(path: string, claims: Claim[], blocks: Bag[]): Elsewhere | null {
   const top = canonical(path);
-  const claim = claims.find((c) => (c.covers ? within(c.path, top) : within(top, c.path)));
+  const claim = claims.find((c) => within(top, c.path) || (c.covers && within(c.path, top)));
   if (claim) return { effort: claim.effort, what: claim.what };
   const b = blocks.find((b) => within(top, b.cwd));
   return b ? { effort: b.effort, what: (b.name || "a block") + " works in it" } : null;
