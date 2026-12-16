@@ -88,7 +88,9 @@ jobs:
   gate:
     name: macOS preflight gate
     needs: [changes, package]
-    if: always()
+    # Not when a newer push cancelled the run: that commit is no longer the PR's head. A package job GitHub cancels
+    # for want of a runner leaves the run itself uncancelled, so the gate still fails then.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     permissions: {}
     steps:

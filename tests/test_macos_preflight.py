@@ -83,7 +83,7 @@ class MacPreflightPaths(unittest.TestCase):
         self.assertIn("concurrency:\n  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}\n"
                       "  cancel-in-progress: true\n", workflow)
         gate = workflow.split("\n  gate:\n", 1)[1]
-        for binding in ("needs: [changes, package]", "if: always()",
+        for binding in ("needs: [changes, package]", "if: ${{ !cancelled() }}",
                         "DETECTION: ${{ needs.changes.result }}",
                         "REQUIRED: ${{ needs.changes.outputs.package }}",
                         "PACKAGE_RESULT: ${{ needs.package.result }}"):
