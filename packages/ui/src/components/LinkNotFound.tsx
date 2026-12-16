@@ -103,14 +103,15 @@ export function HostNotFound({ host }: { host: string }) {
  * show, and act on, the wrong host's effort (EFT-317): such a link is a not-found page, and the page never mounts.
  */
 export function HostLink({ host, effort, block, children }: { host: string; effort: string; block?: string; children: ReactNode }) {
-  const verdict = linkHost(host, [effort, block]);
-  const { value: connections } = useHosts();
-  const known = host === "local" || !connections ? null : connections.some((c) => c.name === host);
+  const { value: connections, error } = useHosts();
+  // A list that could not load reads as no connections: every id is This Mac's, as on a host with none.
+  const names = connections?.map((c) => c.name) ?? (error ? [] : null);
+  const verdict = linkHost(host, [effort, block], names);
+  const known = host === "local" || !names ? null : names.includes(host);
   if (verdict === "host" || (known === false && host !== "settings")) return <HostNotFound host={host} />;
-  // A connection the list has not answered for yet: its page loads, and says what it finds there.
   if (verdict === "ok") return children;
-  // Which page to show depends on whether the host is one at all: wait for the list rather than show the wrong one.
-  if (known === null && host !== "local" && host !== "settings") return <SidebarInset className="h-dvh min-h-0" aria-busy />;
+  // Whose ids these are, or which page says so, waits for the connections rather than show the wrong page first.
+  if (verdict === "pending" || (known === null && host !== "local" && host !== "settings")) return <SidebarInset className="h-dvh min-h-0" aria-busy />;
   // /settings/nope reaches here as host "settings": SessionNotFound says it is no Settings section (EFT-263).
   return <SessionNotFound host={host} effort={effort} />;
 }

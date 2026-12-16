@@ -18,15 +18,17 @@ const proof = process.env.HOST_LINKS_PROOF_DIR;
 const [demo] = await fixtureBridge.portfolio();
 const dotted = { ...demo, name: "v1.2", session: "v1.2" };
 const remote = { ...demo, name: "Board@studio", session: "Board", host: "studio" };
+const atSign = { ...demo, name: "release@qa", session: "release@qa" }; // a plain Rex session; no connection "qa"
 const boards = [];
 const handlers = Object.fromEntries(Object.entries(fixtureBridge).filter(([, f]) => typeof f === "function" && !f.name.startsWith("on")));
 delete handlers.onChange;
 delete handlers.onPatch;
 Object.assign(handlers, {
-  portfolio: async () => [demo, dotted, remote],
+  portfolio: async () => [demo, dotted, remote, atSign],
   hosts: async () => [{ name: "studio", url: "http://studio.example.ts.net:5199", state: "up", version: null, error: null, efforts: 1, at: null }],
   board: async (effort) => {
     boards.push(effort);
+    if (effort === atSign.name) return { ...(await fixtureBridge.board(demo.name)), name: atSign.name, session: atSign.name };
     if (effort === "v1.2") return { ...(await fixtureBridge.board(demo.name)), name: "v1.2", session: "v1.2" };
     if (effort === demo.name) return fixtureBridge.board(demo.name);
     throw Object.assign(Error(`no Rex session named ${effort}`), { code: "not_found" });
@@ -61,6 +63,11 @@ try {
   await page.getByRole("button", { name: "Sweep", exact: true }).waitFor();
   assert.ok(boards.includes("v1.2"));
   await snap("dotted-name.png");
+
+  // A local session whose name has "@" but names no connection is This Mac's, as the gateway routes it.
+  await open("/local/" + encodeURIComponent(atSign.name));
+  await page.getByRole("button", { name: "Sweep", exact: true }).waitFor();
+  assert.ok(boards.includes(atSign.name));
 
   // EFT-316: broken percent-encoding: the app's own Page not found, with a way home.
   await open("/local/%E0%A4%A");

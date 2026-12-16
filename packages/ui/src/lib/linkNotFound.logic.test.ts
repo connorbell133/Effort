@@ -32,22 +32,30 @@ test("a project link's key is the engine's [host, root] pair, anything else is n
 });
 
 test("a link opens only when its host segment and its ids name the same host (EFT-317)", () => {
-  assert.equal(idHost("Effort App"), "local");
-  assert.equal(idHost("main@studio"), "studio");
-  assert.equal(idHost("block:ab12@studio"), "studio");
-  assert.equal(idHost("v1.2"), "local");
-  assert.equal(idHost("a@Not A Host"), "local"); // no connection can be named so: the gateway reads it as local too
-  assert.equal(linkHost("local", ["Effort App"]), "ok");
-  assert.equal(linkHost("local", ["Effort App", "block:ab12"]), "ok");
-  assert.equal(linkHost("local", ["v1.2", null]), "ok");
-  assert.equal(linkHost("studio", ["main@studio", "block:ab12@studio"]), "ok");
+  const hosts = ["studio"];
+  assert.equal(idHost("Effort App", hosts), "local");
+  assert.equal(idHost("main@studio", hosts), "studio");
+  assert.equal(idHost("block:ab12@studio", hosts), "studio");
+  assert.equal(idHost("v1.2", null), "local"); // no suffix: This Mac's before the connections are known
+  assert.equal(idHost("a@Not A Host", null), "local"); // no connection can be named so
+  // A plain Rex session named with "@" and no such connection is This Mac's, as the gateway routes it.
+  assert.equal(idHost("release@qa", hosts), "local");
+  assert.equal(idHost("release@qa", null), null);
+  assert.equal(linkHost("local", ["release@qa"], hosts), "ok");
+  assert.equal(linkHost("local", ["release@qa"], null), "pending");
+  assert.equal(linkHost("qa", ["release@qa"], hosts), "mismatch");
+  assert.equal(linkHost("local", ["Effort App"], null), "ok");
+  assert.equal(linkHost("local", ["Effort App", "block:ab12"], hosts), "ok");
+  assert.equal(linkHost("local", ["v1.2", null], hosts), "ok");
+  assert.equal(linkHost("studio", ["main@studio", "block:ab12@studio"], hosts), "ok");
+  assert.equal(linkHost("studio", ["main@studio"], null), "pending");
   // This Mac's effort under another host's name: its page would read and act on This Mac.
-  assert.equal(linkHost("otherhost", ["Effort App"]), "mismatch");
-  assert.equal(linkHost("studio", ["main"]), "mismatch");
-  assert.equal(linkHost("local", ["main@studio"]), "mismatch");
-  assert.equal(linkHost("studio", ["main@studio", "block:ab12"]), "mismatch"); // a block of This Mac in studio's effort
-  assert.equal(linkHost("settings", ["nope"]), "mismatch");
+  assert.equal(linkHost("otherhost", ["Effort App"], null), "mismatch");
+  assert.equal(linkHost("studio", ["main"], hosts), "mismatch");
+  assert.equal(linkHost("local", ["main@studio"], hosts), "mismatch");
+  assert.equal(linkHost("studio", ["main@studio", "block:ab12"], hosts), "mismatch"); // This Mac's block in studio's effort
+  assert.equal(linkHost("settings", ["nope"], hosts), "mismatch");
   // Segments no host can have.
-  assert.equal(linkHost("LOCAL", ["Effort App"]), "host");
-  assert.equal(linkHost("Other Host", ["x@studio"]), "host");
+  assert.equal(linkHost("LOCAL", ["Effort App"], hosts), "host");
+  assert.equal(linkHost("Other Host", ["x@studio"], hosts), "host");
 });
