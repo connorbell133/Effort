@@ -1,0 +1,40 @@
+{"kind":"from-relay","generation":1,"value":{"version":1,"engine":"typescript","link":"up"}}
+{"kind":"client-state","generation":1,"value":"ready"}
+{"kind":"to-relay","generation":1,"value":{"id":1,"op":"ping"}}
+{"kind":"from-relay","generation":1,"value":{"id":1,"result":{"runtime":"typescript","implementation":"fixture-peer","protocol":{"version":1,"operations":["portfolio","board","block","transcript.resolve","transcript.slice"],"traceContext":"w3c","audiences":["app"]}}}}
+{"kind":"to-relay","generation":1,"value":{"id":2,"op":"portfolio","version":1,"params":{},"audience":"app"}}
+{"kind":"from-relay","generation":1,"value":{"version":1,"id":2,"result":[{"name":"Fixture","session":"Fixture","effort":true,"host":"local","live":true,"problems":[],"needs_you":0,"live_bursts":0,"merge_ready":0,"last_activity":null,"orchestrator":null,"archived":null}]}}
+{"kind":"to-relay","generation":1,"value":{"id":3,"op":"board","version":1,"params":{"effort":"Fixture"},"audience":"app"}}
+{"kind":"from-relay","generation":1,"value":{"version":1,"id":3,"result":{"name":"Fixture","session":"Fixture","host":"local","orchestrator":"block:worker","at":"2026-12-13T00:00:00Z","blocks":[{"id":"block:worker","agent":"block:old","previous":["block:old"],"name":"Worker","role":"orchestrator","state":"blocked","folder":null,"placed":true,"host":"local","cwd":"/fixture","ports":[],"holds":[],"now":"Hooks need review","task":"","ticket":null,"prs":[],"parent":null,"profile":null,"until":null,"checks":[],"unfinished":null,"transcript":null,"brief":null,"report":null,"branch":"main","checkout":"/fixture","checkout_role":"writer","harness":"codex","since":null,"verdict":{"verdict":"accepted","text":"","at":"2026-12-12T00:00:00Z","done":null,"by":null},"futureBlockField":{"observed":true}}],"inbox":[],"prs":[],"tickets":[],"checkouts":[],"queue":[],"actions":[]}}}
+{"kind":"to-relay","generation":1,"value":{"id":4,"op":"block","version":1,"params":{"block":"block:worker","method":"process"},"audience":"app"}}
+{"kind":"from-relay","generation":1,"value":{"version":1,"id":4,"result":{"foreground":{"pid":42,"argv0":"rex"}}}}
+{"kind":"to-relay","generation":1,"value":{"id":5,"op":"ping"}}
+{"kind":"from-relay","generation":1,"value":{"id":5,"result":{"runtime":"typescript","implementation":"fixture-peer","protocol":{"version":1,"operations":["portfolio","board","block","transcript.resolve","transcript.slice"],"traceContext":"w3c","audiences":["app"]}}}}
+{"kind":"to-relay","generation":1,"value":{"id":6,"op":"transcript.resolve","version":1,"params":{"block":"block:worker"},"audience":"app"}}
+{"kind":"from-relay","generation":1,"value":{"version":1,"id":6,"result":{"effort":"Fixture"}}}
+{"kind":"to-relay","generation":1,"value":{"id":7,"op":"transcript.slice","version":1,"params":{"effort":"Fixture","block":"block:worker","query":{"limit":20}},"audience":"app"}}
+{"kind":"from-relay","generation":1,"value":{"version":1,"id":7,"result":{"log":"fixture-generation-1/log","rev":1,"total":1,"start":0,"messages":[{"id":"fixture-message","role":"user","text":"Synthetic worker conversation."}],"changed":[]}}}
+{"kind":"from-relay","generation":1,"value":{"version":1,"event":{"event":"transcript.changed","effort":"Fixture","block":"block:worker"}}}
+{"kind":"client-transcript-change","generation":1,"value":{"event":"transcript.changed","effort":"Fixture","block":"block:worker"}}
+{"kind":"client-error","generation":1,"value":{"code":"unsupported_operation","afterDispatch":false}}
+{"kind":"from-relay","generation":1,"value":{"version":1,"engine":"typescript","link":"down"}}
+{"kind":"client-state","generation":1,"value":"rex-down"}
+{"kind":"client-error","generation":1,"value":{"code":"unavailable_before_dispatch","afterDispatch":false}}
+{"kind":"to-relay","generation":1,"value":{"id":8,"op":"transcript.resolve","version":1,"params":{"block":"block:worker"},"audience":"app"}}
+{"kind":"from-relay","generation":1,"value":{"version":1,"id":8,"result":{"effort":"Fixture"}}}
+{"kind":"to-relay","generation":1,"value":{"id":9,"op":"transcript.slice","version":1,"params":{"effort":"Fixture","block":"block:worker","query":{"limit":99}},"audience":"app"}}
+{"kind":"client-state","generation":1,"value":"disconnected"}
+{"kind":"client-transcript-disconnected","generation":1,"value":{"effort":"Fixture","block":"block:worker"}}
+{"kind":"client-error","generation":1,"value":{"code":"disconnected_after_dispatch","afterDispatch":true}}
+{"kind":"client-error","generation":1,"value":{"code":"unavailable_before_dispatch","afterDispatch":false}}
+{"kind":"from-relay","generation":2,"value":{"version":1,"engine":"typescript","link":"up"}}
+{"kind":"client-state","generation":2,"value":"ready"}
+{"kind":"to-relay","generation":2,"value":{"id":10,"op":"ping"}}
+{"kind":"from-relay","generation":2,"value":{"id":10,"result":{"runtime":"typescript","implementation":"fixture-peer","protocol":{"version":1,"operations":["portfolio","board","block","transcript.resolve","transcript.slice"],"traceContext":"w3c","audiences":["app"]}}}}
+{"kind":"to-relay","generation":2,"value":{"id":11,"op":"transcript.slice","version":1,"params":{"effort":"Fixture","block":"block:worker","query":{"limit":99}},"audience":"app"}}
+{"kind":"from-relay","generation":2,"value":{"version":1,"id":11,"result":{"log":"fixture-generation-2/log","rev":1,"total":1,"start":0,"messages":[{"id":"fixture-message","role":"user","text":"Synthetic worker conversation."}],"changed":[]}}}
+{"kind":"client-recovery","generation":2,"value":{"status":"recovered","log":"fixture-generation-2/log"}}
+{"kind":"to-relay","generation":2,"value":{"id":12,"op":"ping"}}
+{"kind":"from-relay","generation":2,"value":{"id":12,"result":{"runtime":"typescript","implementation":"fixture-peer","protocol":{"version":1,"operations":["portfolio","board","block","transcript.resolve","transcript.slice"],"traceContext":"w3c","audiences":["app"]}}}}
+{"kind":"to-relay","generation":2,"value":{"id":13,"op":"portfolio","version":1,"params":{},"audience":"app"}}
+{"kind":"from-relay","generation":2,"value":{"version":1,"id":13,"result":[{"name":"Fixture","session":"Fixture","effort":true,"host":"local","live":true,"problems":[],"needs_you":0,"live_bursts":0,"merge_ready":0,"last_activity":null,"orchestrator":null,"archived":null}]}}
