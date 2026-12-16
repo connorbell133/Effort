@@ -75,6 +75,14 @@ by default.
 
 Electron uses the TypeScript client SDK over the installed private relay to observe the local Board and portfolio, check and submit bursts, and look up launch receipts. The app can quit while the engine keeps running. After a reload, **Check request** looks up the saved request ID on its original host even while Rex is disconnected. If capability discovery fails before dispatch, the desktop can use the same typed operation in its installed engine.
 
+Each desktop keeps its saved state (settings, theme, drafts, pending-burst recovery, seen markers, the setup journal)
+in its profile folder under `~/Library/Application Support`: `rex-effort-mac` for the installed app and
+`rex-effort-mac-dev` for a run from a checkout (`electron-vite dev` or `preview`); `REX_EFFORT_USER_DATA` names another
+folder for either. One desktop runs per profile. A second desktop started on a profile already open prints why on
+stderr, exits and brings the open window forward, because Chromium's Local Storage can only be opened by one process
+and a second one would keep its storage in memory and lose it on quit. A checkout's desktop and the installed app can
+run side by side; the second one to start finds the bridge port taken, logs it and serves its window over IPC only.
+
 ## HTTP bridge, phone and attachments
 
 The app's main process serves its bridge over HTTP on 127.0.0.1 (`REX_EFFORT_HTTP_PORT`, default 5199).
@@ -367,6 +375,14 @@ read-only (its transcript or saved screen and its PRs; `archived`, after which `
 saved chat and screen). Settings → Archived lists every effort's closed blocks. A burst whose block was closed outside
 rex-effort is listed at once. The sidebar's Bursts section folds what its Show preset leaves out under Completed
 (Active) or Other (Needs you).
+
+The right panel docks beside the chat when the row they share (the window less the sidebar, at whatever width the sidebar
+is) holds the panel at its narrowest (320 px) and leaves the chat 440 px; otherwise it is a sheet over the chat
+(`packages/ui/src/rightPanelLayout.ts`). Docked, its open or closed state is remembered across reloads, as the
+sidebar's is. The sheet always starts closed, also when a wide window narrows into sheet mode, and opens from the
+header toggle, a linked file or a Changes action. Its tabs are Base UI tabs (`components/ui/tabs.tsx`): each tab is
+its own focusable button with a focus ring, Left and Right (and Home, End) move between them, and Enter or Space opens
+one (`apps/desktop/scripts/right-panel.test.mjs` checks these at 1024 to 1440 px and at 375 px).
 
 The right panel opens on its Session tab: the open block's current harness session, read only from that harness's own
 records (the bridge's `session`, from the transcript the block's record names, read incrementally beside the chat).

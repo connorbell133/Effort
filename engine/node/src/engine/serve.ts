@@ -69,6 +69,7 @@ import {
   effortHome,
   engineOf,
   loadConfig,
+  DamagedStateError,
   loadState,
   projectBlocks,
   engineResources,
@@ -315,6 +316,8 @@ class Live {
   details: BoardDetails | null = null;
   checkoutLanes: ReturnType<typeof boardCheckoutLanes> = [];
   info: Bag | null = null;
+  /** Set while this effort's state file cannot be read: its Board and summary say so instead of going stale. */
+  damaged: DamagedStateError | null = null;
   problems: string[] = [];
   view: Bag = {};
   lastLayout = Date.now();
@@ -377,9 +380,11 @@ class Live {
           this.ids = new Set();
           try {
             await this.step(layout, full, ids);
+            this.damaged = null;
           } catch (e) {
             this.timingGap();
             if (!this.retired) log(this.cfg.name + ": " + e);
+            if (!this.retired && e instanceof DamagedStateError) this.showDamage(e);
           }
         }
       } finally {
@@ -387,6 +392,14 @@ class Live {
       }
     });
     return this.running;
+  }
+  private showDamage(e: DamagedStateError) {
+    this.damaged = e;
+    const info = summary(this.cfg, true);
+    if (!equal(info, this.info)) {
+      this.info = info;
+      this.model.push({ patch: { summary: info as EffortSummary } });
+    }
   }
   cached: typeof fetchPrs = async (...args) => {
     const [repos, re, days, marker, branches, cache, tix] = args;
@@ -749,6 +762,7 @@ export class ServiceModel {
       if (!live.page) await live.running;
       const current = this.find(effort);
       if (current === live) {
+        if (live.damaged) throw live.damaged;
         if (!live.page) throw new Error(effort + ": no board yet");
         return { home: live.page, details: live.details };
       }

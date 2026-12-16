@@ -28,6 +28,7 @@ import { toastManager } from "../ui/toast";
 import { errorText } from "../../lib/errorText";
 import { EditableValue } from "./DashboardSetup";
 import { editText } from "./dashboard.logic";
+import { CONFIG_NAME_MAX, configNameProblem } from "../../shared/configRules";
 import {
   hasProjectSetupProblems,
   projectSetup,
@@ -257,12 +258,17 @@ export function ProjectSetup({
   const [linear, setLinear] = useState(config.linear_projects);
   const [busy, setBusy] = useState(false);
   const [profileName, setProfileName] = useState("");
+  // A refused new profile is reported at its name field, never in the project setup form above it (EFT-291).
+  const [profileError, setProfileError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // setupRevision: the setup this form loaded, sent with a save of its fields so the engine refuses it if another
-  // client saved the setup since (EFT-290). Single-key saves (jj, a new profile) send none.
-  const save = async (changes: Record<string, string | null>, setupRevision?: string) => {
+  // client saved the setup since (EFT-290). Single-key saves (jj, a new profile) send none. report: where a refusal shows.
+  const save = async (
+    changes: Record<string, string | null>,
+    { setupRevision, report = setError }: { setupRevision?: string; report?: (message: string | null) => void } = {},
+  ) => {
     setBusy(true);
-    setError(null);
+    report(null);
     try {
       const saved = await api.projectConfigUpdate!(effort, changes, config.host, setupRevision);
       if (
@@ -279,7 +285,7 @@ export function ProjectSetup({
       toastManager.add({ type: "success", title: "Project setup saved" });
       return true;
     } catch (e) {
-      setError(errorText(e));
+      report(errorText(e));
       // Read the setup again: if the refusal was a newer save, the notice below says so and offers both ways on.
       onEdited();
       return false;
@@ -294,6 +300,10 @@ export function ProjectSetup({
   // The engine's own rules (shared/projectSetupRules.ts): the problems shown here are the ones a save would be refused
   // for, and `normalized` is what the engine stores, so the form shows the stored value after a save.
   const { value: normalized, problems } = projectSetup({ name, folders, linear_projects: linear });
+  // The engine's own rule for a project profile name (shared/configNames.ts), so Add is never offered for a name it refuses.
+  const newProfileProblem = configNameProblem(profileName, { project: true, taken: profiles?.map((p) => p.name) ?? [] });
+  // An empty field disables Add without a message; anything typed that can't be added says why.
+  const profileProblem = profileName ? (newProfileProblem ?? profileError) : null;
   const invalid = hasProjectSetupProblems(problems);
   // Another client saved this project's setup after this form loaded it, while it has unsaved edits. Engines from
   // before EFT-290 send no revision; their saves are not checked.
@@ -328,7 +338,7 @@ export function ProjectSetup({
             ...(JSON.stringify(linear) !== JSON.stringify(baseline.linear_projects)
               ? { linear_projects: JSON.stringify(normalized.linear_projects) }
               : {}),
-          }, baseline.setup_revision);
+          }, { setupRevision: baseline.setup_revision });
         }}
         className="space-y-8"
       >
@@ -583,13 +593,11 @@ export function ProjectSetup({
           </p>
         )}
         <form
-          className="flex flex-wrap gap-2 px-3 py-3 sm:px-4"
+          className="grid gap-1.5 px-3 py-3 sm:px-4"
+          noValidate
           onSubmit={(e) => {
             e.preventDefault();
-            if (
-              /^[A-Za-z0-9_-]+$/.test(profileName) &&
-              !profiles?.some((p) => p.name === profileName)
-            )
+            if (!newProfileProblem)
               void save({
                 [`burst.profiles.${profileName}`]: editText({
                   agent:
@@ -599,32 +607,42 @@ export function ProjectSetup({
                   until: "report",
                   place: "worktree",
                 }),
-              }).then((saved) => {
+              }, { report: setProfileError }).then((saved) => {
                 if (saved) setProfileName("");
               });
           }}
         >
-          <Input
-            aria-label="New profile name"
-            value={profileName}
-            onChange={(e) => setProfileName(e.target.value)}
-            placeholder="New profile name"
-            pattern="[A-Za-z0-9_-]+"
-            className="w-full sm:w-64"
-          />
-          <Button
-            type="submit"
-            size="sm"
-            variant="outline"
-            disabled={
-              busy ||
-              !profileName ||
-              profiles?.some((p) => p.name === profileName)
-            }
-          >
-            <PlusIcon />
-            Add profile
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Input
+              aria-label="New profile name"
+              value={profileName}
+              onChange={(e) => {
+                setProfileName(e.target.value);
+                setProfileError(null);
+              }}
+              placeholder="New profile name"
+              maxLength={CONFIG_NAME_MAX + 1}
+              spellCheck={false}
+              aria-invalid={profileProblem ? true : undefined}
+              aria-describedby={profileProblem ? "new-profile-problem" : undefined}
+              className="w-full sm:w-64"
+            />
+            <Button
+              type="submit"
+              size="sm"
+              variant="outline"
+              disabled={busy || Boolean(newProfileProblem)}
+              aria-describedby={profileProblem ? "new-profile-problem" : undefined}
+            >
+              <PlusIcon />
+              Add profile
+            </Button>
+          </div>
+          {profileProblem && (
+            <p id="new-profile-problem" role={profileError ? "alert" : undefined} className="text-xs text-destructive-foreground">
+              {profileProblem}
+            </p>
+          )}
         </form>
       </SettingsSection>
       {config.conflicts.length > 0 && (

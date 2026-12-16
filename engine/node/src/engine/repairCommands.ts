@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { command, loadBurst, profiles, promptInfo, resolveProfile, settings, shellJoin, writePrompt } from "./burst.ts";
-import { defaults, effortHome, initConfig, loadConfig, scope, sessionId, sessionLabel, type Bag } from "./core.ts";
+import { defaults, effortHome, initConfig, loadConfig, repairState, scope, sessionId, sessionLabel, type Bag } from "./core.ts";
 import { config } from "./localCommands.ts";
 import { installedEngineExecutable } from "../node/installedEngine.ts";
 import { withProjectResolution } from "./projectConfig.ts";
@@ -35,13 +35,15 @@ export function loadInvocationConfig(cmd: string, a: Bag, effort: string): Bag {
 }
 
 /** Host diagnosis is read-only with respect to the engine owner. */
-export async function installedDiagnosis(effort: string): Promise<{ session: string; problems: string[] }> {
+export async function installedDiagnosis(effort: string, repair = false): Promise<{ session: string; problems: string[]; repaired?: string | null }> {
   installedEngineExecutable();
   return withProjectResolution(async () => {
     const cfg = loadInvocationConfig("doctor", {}, effort);
     if (cfg.session) try { scope(cfg); } catch { /* Reports still work when scope cannot be observed. */ }
+    // Repair changes only this effort's state file, under its lock; the diagnosis that follows sees the result.
+    const repaired = repair ? repairState(cfg) : undefined;
     const { doctor } = await import("./model.ts");
-    return { session: cfg.session, problems: doctor(cfg) };
+    return { session: cfg.session, problems: doctor(cfg), ...(repair ? { repaired } : {}) };
   });
 }
 

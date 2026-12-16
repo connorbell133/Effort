@@ -10,7 +10,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
 import { errorText } from "../../lib/errorText";
-import { agentsFrom, isKind, profileFields, type Scope } from "./agentSettings.logic";
+import { agentsFrom, isKind, profileFields, profileHarnessChanges, type Scope } from "./agentSettings.logic";
 import { SettingInheritance } from "./SettingInheritance";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
 
@@ -68,12 +68,12 @@ function HarnessFields({ effort, profile, scope, rows, fields, agent, model, onE
   const apply = async (reset?: "agent" | "model") => {
     setBusy(true);
     try {
+      const fields = profileHarnessChanges({ agent, model }, { agent: nextAgent, model: nextModel });
       if (project) {
-        const fields = nextAgent === agent ? { model: nextModel } : { agent: nextAgent, model: nextModel };
         await api.projectConfigUpdate!(effort, reset ? { [`${key}.${reset}`]: null } :
           Object.fromEntries(Object.entries(fields).map(([field, value]) => [`${key}.${field}`, value])), projectHost);
       } else if (reset) await api.configUnset!(effort, `${key}.${reset}`, global);
-      else await api.configPatch!(effort, key, nextAgent === agent ? { model: nextModel } : { agent: nextAgent, model: nextModel }, global);
+      else await api.configPatch!(effort, key, fields, global);
       onEdited();
     } catch (err) {
       toastManager.add({ type: "error", title: "Could not update profile", description: errorText(err) });

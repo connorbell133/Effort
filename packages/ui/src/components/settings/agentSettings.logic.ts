@@ -1,6 +1,7 @@
 // What the Agents settings page reads from `rex-effort settings --json`: the harnesses (burst.json `agents`), each
 // field with where its value comes from, and what a scope may add, copy or remove. Pure, so it is tested without a DOM.
 import type { SettingRow } from "../../shared/effort";
+import { configNameProblem, listProblem, profileFieldProblem } from "../../shared/configRules.ts";
 import { valued, type Agent, type Source, type Valued } from "../../shared/harnessSettings.ts";
 export { agentsFrom, executable, type Agent, type Source, type Valued } from "../../shared/harnessSettings.ts";
 
@@ -46,12 +47,24 @@ export function copyOf(fields: Partial<Record<string, Valued>>, dialogs: Agent["
   return out;
 }
 
+/**
+ * The harness and model fields a profile edit writes: only those that changed (EFT-293). A model of "" is the harness
+ * default; it is written only when the model shown before was a real one, where "" is the override that hides an
+ * inherited model (say the built-in ui profile's opus after a switch to codex). An untouched model is never written.
+ */
+export function profileHarnessChanges(
+  before: { agent: string; model: string },
+  next: { agent: string; model: string },
+): Partial<Record<"agent" | "model", string>> {
+  return {
+    ...(next.agent !== before.agent ? { agent: next.agent } : {}),
+    ...(next.model !== before.model ? { model: next.model } : {}),
+  };
+}
+
 /** Why `name` cannot be a new harness or profile, or null. A dot would split the config key. */
-export function nameProblem(name: string, taken: readonly string[]): string | null {
-  if (!name) return "Name it.";
-  if (!/^[A-Za-z0-9_-]+$/.test(name)) return "Letters, digits, - and _ only.";
-  if (taken.includes(name)) return `${name} already exists.`;
-  return null;
+export function nameProblem(name: string, taken: readonly string[], noun: "profile" | "harness" = "profile"): string | null {
+  return configNameProblem(name, { noun, taken });
 }
 
 /** base-copy, then base-copy-2, … : the first name not taken. */
@@ -72,6 +85,18 @@ export function parseDraft(field: string, text: string): unknown {
       .map((s) => s.trim())
       .filter(Boolean);
   return t;
+}
+
+/**
+ * Why a typed profile or checkout policy field can't be saved, by the engine's own rules (shared/configRules.ts): a
+ * prompt that is a path, a folder that is not absolute, a list with a repeat (EFT-308). null when it can, or when the
+ * field has no such rule. Empty comma items are dropped by parseDraft, not refused.
+ */
+export function draftProblem(field: string, text: string): string | null {
+  const value = parseDraft(field, text);
+  if (value === undefined) return null;
+  if (field === "list") return listProblem(value as string[]);
+  return profileFieldProblem(field, value);
 }
 
 /**
