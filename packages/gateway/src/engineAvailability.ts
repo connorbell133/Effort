@@ -16,24 +16,37 @@ export type EngineAvailability = "ready" | "starting" | "stopped" | "rex-down";
 /** How long a lost or not yet found engine counts as starting. The desktop restarts its engine within a second. */
 export const ENGINE_START_GRACE_MS = 5000;
 
-export const HOST_UNAVAILABLE_CODES = ["engine_starting", "engine_stopped", "rex_unavailable"] as const;
+export const HOST_UNAVAILABLE_CODES = [
+  "engine_starting", "engine_stopped", "rex_unavailable", "engine_unresponsive", "host_unreachable",
+] as const;
 export type HostUnavailableCode = typeof HOST_UNAVAILABLE_CODES[number];
+/**
+ * Why a host could not answer: its engine's state, or for one call, an engine that took the request and never
+ * answered (frozen, asleep, overloaded) or another host that could not be reached. Each is a 503 with its code,
+ * never a 500, which is left for a request that failed on a host that answered (EFT-302).
+ */
+export type UnavailableCause = Exclude<EngineAvailability, "ready"> | "unresponsive" | "unreachable";
 
-const messages: Record<Exclude<EngineAvailability, "ready">, { code: HostUnavailableCode; message: string }> = {
+const messages: Record<UnavailableCause, { code: HostUnavailableCode; message: string }> = {
   starting: { code: "engine_starting", message: "The Effort engine on this host is starting. Try again in a moment." },
   stopped: {
     code: "engine_stopped",
     message: "The Effort engine on this host is not running. Open the Effort app on this host, or run `rex-effort serve --install` to keep it running, then retry.",
   },
   "rex-down": { code: "rex_unavailable", message: "The Effort engine on this host can't reach Rex. Open Rex on this host, then retry." },
+  unresponsive: {
+    code: "engine_unresponsive",
+    message: "The Effort engine on this host did not answer in time: it may be busy or asleep. If you asked for a change, check the Board before retrying.",
+  },
+  unreachable: { code: "host_unreachable", message: "That host is not reachable. Check that it is on and Effort is running there, then retry." },
 };
 
 /** A call this host can't answer because its engine (or Rex behind it) is not there. HTTP answers it 503 with `code`. */
 export class HostUnavailable extends Error {
   readonly code: HostUnavailableCode;
-  readonly availability: Exclude<EngineAvailability, "ready">;
+  readonly availability: UnavailableCause;
   /** message: a more specific reason than the state's own text (a desktop that could not start its engine says why). */
-  constructor(availability: Exclude<EngineAvailability, "ready">, options?: ErrorOptions & { message?: string }) {
+  constructor(availability: UnavailableCause, options?: ErrorOptions & { message?: string }) {
     super(options?.message ?? messages[availability].message, options);
     this.name = "HostUnavailable";
     this.code = messages[availability].code;
@@ -49,6 +62,13 @@ export const isHostUnavailable = (error: unknown): error is HostUnavailable =>
 export function engineUnreachable(error: unknown): boolean {
   for (let e = error, depth = 0; e && typeof e === "object" && depth < 5; e = (e as { cause?: unknown }).cause, depth++)
     if ((e as { name?: unknown }).name === "EngineError" && (e as { code?: unknown }).code === "unavailable_before_dispatch") return true;
+  return false;
+}
+
+/** The SDK dispatched a call and the engine never answered it (`timeout_after_dispatch`). */
+export function engineSilent(error: unknown): boolean {
+  for (let e = error, depth = 0; e && typeof e === "object" && depth < 5; e = (e as { cause?: unknown }).cause, depth++)
+    if ((e as { name?: unknown }).name === "EngineError" && (e as { code?: unknown }).code === "timeout_after_dispatch") return true;
   return false;
 }
 
@@ -116,6 +136,8 @@ const GENERIC_REFUSAL = "Engine unavailable";
 
 /** A call that failed because the engine was not there, named by its cause; any other failure as it was. */
 export function namedUnavailable(error: unknown, availability: EngineAvailability): unknown {
+  // The engine took the request and gave no answer before the SDK's deadline: the host, not the request, failed.
+  if (engineSilent(error)) return new HostUnavailable("unresponsive", { cause: error });
   if (!engineUnreachable(error) || availability === "ready") return error;
   const said = error instanceof Error ? error.message : "";
   return new HostUnavailable(availability, { cause: error, ...(said && said !== GENERIC_REFUSAL && { message: said }) });

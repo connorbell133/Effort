@@ -6,6 +6,7 @@ import type { HostStatus, RoutedEvent, RoutedSummary } from "./wireTypes.ts";
 import type { HostConfig } from "./hostAddress.ts";
 import { argsToHost, eventFromHost, resultFromHost, summaryFromHost } from "./hostIds.ts";
 import { effortHome } from "./paths.ts";
+import { HostUnavailable } from "./engineAvailability.ts";
 
 type PasswordStore = { read(): Record<string, string>; save(all: Record<string, string>): Promise<void> };
 
@@ -320,7 +321,9 @@ export class HostConnection {
       const cause = (e as { cause?: { code?: string } }).cause;
       const message = `${this.name} did not answer ${method}: ${(e as Error).name === "TimeoutError" ? "timed out" : cause?.code || (e as Error).message}`;
       if (receiptRun) throw new PeerReplyUncertain(message + ". Check the Board before trying again.", { cause: e });
-      throw this.opts.preserveUncertainty ? new PeerReplyUncertain(message, { cause: e }) : Error(message);
+      if (this.opts.preserveUncertainty) throw new PeerReplyUncertain(message, { cause: e });
+      // No answer from the host is the host being away, answered 503 with its cause, not a failed request.
+      throw new HostUnavailable((e as Error).name === "TimeoutError" ? "unresponsive" : "unreachable", { message, cause: e });
     }
     if (res.status === 401) {
       // Its password changed under an open connection: say so now, and let the connection find out the rest.
@@ -350,7 +353,9 @@ export class HostConnection {
       const reason = this.error ?? `${this.name} is not reachable`;
       const message = this.state === "locked" ? `${reason} ${PASSWORD_HOME}` : reason;
       if (method === "runReceipt") throw new PeerRunUnavailable(message);
-      throw new Error(message);
+      // A host that is down is away (503); one that wants its password answered, so its refusal stays as it is.
+      if (this.state === "locked") throw new Error(message);
+      throw new HostUnavailable("unreachable", { message });
     }
     const forwarded = (this.opts.forwardArgs ?? argsToHost)(method, args, this.name);
     const result = await this.request(method, forwarded);

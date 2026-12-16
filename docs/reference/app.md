@@ -96,7 +96,7 @@ effort's host, not the client: each connection keeps the `settingsWrites` its ho
 ask `useCanWriteSetting(effort)`. In the desktop app, an effort on a `serve --http` host shows its harness keys
 read-only; until the connections are known, nothing on another host is offered.
 
-While this host's engine is away, the bridge says why instead of leaving a browser waiting. For the first 5 seconds after the bridge starts or loses the engine, a Board or portfolio read answers 202 (loading) and other hosts' efforts still list. After that, reads and actions that need the engine answer 503 with `code` `engine_stopped` (no engine), `rex_unavailable` (an engine that can't reach Rex) or `engine_starting`, and a message the dashboard, the sidebar and the Team Lead page all show with Retry. The bridge sends a change event when the grace ends and when the engine returns, so open screens read again by themselves. The setup check's Rex link row says the engine is not running rather than pointing at Rex. `packages/gateway/src/engineAvailability.ts` holds the rule for the gateway and the desktop bridge.
+While this host's engine is away, the bridge says why instead of leaving a browser waiting. For the first 5 seconds after the bridge starts or loses the engine, a Board or portfolio read answers 202 (loading) and other hosts' efforts still list. After that, reads and actions that need the engine answer 503 with `code` `engine_stopped` (no engine), `rex_unavailable` (an engine that can't reach Rex) or `engine_starting`, and a message the dashboard, the sidebar and the Team Lead page all show with Retry. The bridge sends a change event when the grace ends and when the engine returns, so open screens read again by themselves. An engine that took a call and gave no answer before the deadline (frozen, asleep, overloaded) answers 503 `engine_unresponsive`, and a call for an effort on another host that can't be reached answers 503 `host_unreachable` with that host's reason. The setup check's Rex link row says the engine is not running rather than pointing at Rex. `packages/gateway/src/engineAvailability.ts` holds the rule for the gateway and the desktop bridge.
 
 For a separate installation, set `REX_EFFORT_GATEWAY_ENTRY` to the mounted `rex-effort-gateway.mjs` executable.
 The desktop and standalone compatibility CLI resolve `rex-effort serve --http` and `serve --password` through
@@ -146,6 +146,9 @@ way home, and unknown pages, Settings sections and project links get their own n
 link opens only when its host segment is the host its ids name (`main@studio` is studio's, `main` This Mac's): an
 unconnected host shows "Host not found", and This Mac's effort under another host's name shows "Session not found",
 never that effort's page and actions.
+A malformed request answers 400 with `{"error", "code": "invalid_request"}`: a body that is not JSON or not an
+array of arguments, or input the engine refuses, such as a setting of the wrong type. A host that is away answers 503
+(below). 500 is left for a request that failed on a host that answered.
 Both bridges listen on loopback, validate Host and Origin, and require JSON for POST requests. Configure a bridge
 password with `rex-effort serve --password show` or `REX_EFFORT_BRIDGE_PASSWORD`. Browser sign-in uses a
 session cookie and named peers send a bearer password. The dev server proxies `/bridge` to the listening

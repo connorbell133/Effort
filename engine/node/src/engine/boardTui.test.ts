@@ -60,7 +60,7 @@ for (const mode of ["external", "direct"]) {
     const path = join(dir, external ? "fixture.json" : "efforts/fixture.json");
     const registered = join(dir, "efforts/fixture.json");
     writeFileSync(path, JSON.stringify({ session: "Fixture", interval: 1, auto_detach: false }));
-    if (external) writeFileSync(registered, JSON.stringify({ session: "Other session", fixture_setting: false }));
+    if (external) writeFileSync(registered, JSON.stringify({ session: "Other session", nudge_max: 3 }));
     fakeRex(dir);
     const entry = new URL("./engineMain.ts", import.meta.url).href;
     writeFileSync(join(dir, "client.mjs"), `import {engineMain} from ${JSON.stringify(entry)};await engineMain(["tui","--effort",${JSON.stringify(external ? path : "fixture")}]);\n`);
@@ -125,9 +125,9 @@ for (const mode of ["external", "direct"]) {
     assert.match(owner(), /^board \d+$/);
     p.stdin.write("c");
     await until(() => out.includes("Config ›"));
-    p.stdin.write("fixture_setting true\r");
-    await until(() => JSON.parse(readFileSync(path, "utf8")).fixture_setting === true);
-    if (external) assert.equal(JSON.parse(readFileSync(registered, "utf8")).fixture_setting, false);
+    p.stdin.write("nudge_max 7\r");
+    await until(() => JSON.parse(readFileSync(path, "utf8")).nudge_max === 7);
+    if (external) assert.equal(JSON.parse(readFileSync(registered, "utf8")).nudge_max, 3);
     await quit();
     assert.equal(existsSync(join(dir, "serve.start.lock")), false);
     assert.deepEqual(ids("hosts"), []);

@@ -14,6 +14,8 @@ export interface ShellInvocation {
   options(): Record<string, unknown> | undefined;
   stdin(): string;
   write(value: Output): void;
+  /** Whether text output may carry terminal colour: stdout is a terminal and NO_COLOR is not set. */
+  color?: boolean;
   withInterruption<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T>;
 }
 export type CommandAdapter = (invocation: ShellInvocation) => Promise<number | void>;
@@ -23,6 +25,8 @@ export interface ShellStreams {
   stdout(text: string): void;
   stderr(text: string): void;
   exit(code: number): void;
+  /** stdout is a terminal that takes colour. */
+  color?: boolean;
   withInterruption<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T>;
 }
 
@@ -39,11 +43,15 @@ async function interruptible<T>(run: (signal: AbortSignal) => Promise<T>): Promi
   }
 }
 
+/** Colour only for a terminal that wants it: never into a pipe or a file, never with NO_COLOR set (no-color.org). */
+export const terminalColor = (stream: { isTTY?: boolean }, env: NodeJS.ProcessEnv) => !!stream.isTTY && !env.NO_COLOR;
+
 const node: ShellStreams = {
   stdin: () => readFileSync(0, "utf8"),
   stdout: text => { process.stdout.write(text); },
   stderr: text => { process.stderr.write(text); },
   exit: code => { process.exitCode = code; },
+  get color() { return terminalColor(process.stdout, process.env); },
   withInterruption: interruptible,
 };
 
@@ -76,7 +84,7 @@ export async function runShell(argv: string[], schema: CommandSchema, adapter: C
     }
 
     const status = await adapter({
-      command, effort, raw, stdin: streams.stdin, write, withInterruption: streams.withInterruption,
+      command, effort, raw, stdin: streams.stdin, write, color: !!streams.color, withInterruption: streams.withInterruption,
       options: () => parse(schema, command, raw),
     });
     if (status !== undefined) streams.exit(status);
