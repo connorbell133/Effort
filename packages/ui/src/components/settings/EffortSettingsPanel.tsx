@@ -10,7 +10,7 @@ import { useGT } from "../../lib/i18n";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { effortSetting } from "../dashboard/projectDashboard.logic";
-import { defaultSettingsEffort, effortSettingText, settingsEfforts } from "./effortSettings.logic";
+import { effortSettingText, missingEffortText, settingsEffortFor, settingsEfforts } from "./effortSettings.logic";
 import type { SettingsSearch } from "../../routes/_chat.settings";
 import { SettingInheritance } from "./SettingInheritance";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
@@ -114,13 +114,21 @@ export function EffortPicker({ effort, to = "/settings/effort", search }: {
 export function EffortSettingsPanel({ effort: picked }: { effort: string | null }) {
   const gt = useGT();
   const efforts = useEfforts();
-  const effort = picked ?? (efforts ? defaultSettingsEffort(efforts) : null);
+  // A name that is not an effort is said to be missing, and the default effort is shown in its place (EFT-347).
+  const { effort, missing } = settingsEffortFor(picked, efforts);
   const resolved = useSettingRows(effort);
   const rows = resolved?.filter(row => effortSetting(row.key)) ?? null;
+  const missingNote = missing ? (
+    <p role="status" className="flex items-center gap-1.5 px-3 text-xs text-destructive-foreground sm:px-4">
+      <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
+      {missingEffortText(missing, effort)}
+    </p>
+  ) : null;
 
   if (!effort)
     return (
       <SettingsPageContainer>
+        {missingNote}
         <p className="text-sm text-muted-foreground">
           {efforts ? gt`No live effort to show settings for.` : gt`Loading…`}
         </p>
@@ -145,6 +153,7 @@ export function EffortSettingsPanel({ effort: picked }: { effort: string | null 
         headerAction={<EffortPicker effort={effort} />}
         variant="plain"
       >
+        {missingNote}
         {problems > 0 ? (
           <p className="flex items-center gap-1.5 px-3 text-xs text-destructive-foreground sm:px-4">
             <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />

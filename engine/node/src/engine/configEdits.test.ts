@@ -382,3 +382,11 @@ test("a whole profile or harness map is held to the name rule name by name (PR 2
   assert.equal(saved.burst.profiles.qa.agent, "claude");
   assert.equal(JSON.parse(readFileSync(join(home, "efforts", "Fixture.json"), "utf8")).burst, undefined);
 });
+
+test("a settings write to a name that is not an effort says which name and why (EFT-347)", async t => {
+  const { home, request } = isolated(t);
+  for (const op of ["settings.set", "settings.editor.set"])
+    await assert.rejects(request(op, { scope: { kind: "effort", effort: "qa-s1-nope" }, key: "burst.checkout_policy.max_checkouts", value: "3" }),
+      /"qa-s1-nope" is not a configured effort: pick an effort, or make that Rex session one with rex-effort init/, op);
+  assert.deepEqual(readdirSync(join(home, "efforts")).sort(), ["Fixture.json", "Project.json"]);
+});

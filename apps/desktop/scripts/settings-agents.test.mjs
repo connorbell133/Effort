@@ -1,6 +1,6 @@
 // Settings → Agents fields and scope (EFT-256, 257, 259, 260): Escape throws an edit away and keeps Settings open,
 // Max parallel checkouts refuses what is not a whole number 0 or more, the edit scope survives a reload, and the effort picker
-// lists only efforts.
+// lists only efforts. A name that is not an effort is said to be missing (EFT-347).
 // Run against the built renderer with CHROMIUM_PATH pointing to an installed Chromium.
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -121,6 +121,19 @@ try {
   await cap.focus();
   await page.keyboard.press("Escape");
   await modal.waitFor({ state: "detached" });
+
+  // EFT-347: a name that is not an effort is said to be missing, and the page shows the default effort in Global scope
+  // rather than an editable "This effort" scope that every write would refuse.
+  await page.goto(`${origin}/index.html#/settings/agents?effort=qa-s1-nope`);
+  await page.reload();
+  await page.getByRole("status").filter({ hasText: "No effort named “qa-s1-nope”. Showing Demo instead." }).waitFor();
+  await cap.waitFor();
+  assert.equal((await scopeTrigger.textContent())?.trim(), "Global defaults (burst.json)");
+  assert.equal((await page.getByRole("combobox", { name: "Effort", exact: true }).textContent())?.trim(), "Demo");
+  await page.goto(`${origin}/index.html#/settings/effort?effort=qa-s1-nope`);
+  await page.reload();
+  await page.getByRole("status").filter({ hasText: "No effort named “qa-s1-nope”. Showing Demo instead." }).waitFor();
+  assert.equal(writes.length, 1, "the missing effort's pages wrote something");
 
   assert.deepEqual(errors, []);
   console.log("settings agents: ok");

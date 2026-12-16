@@ -61,13 +61,13 @@ import {
   type Valued,
 } from "./agentSettings.logic";
 import { EffortPicker, settingValueText } from "./EffortSettingsPanel";
-import { defaultSettingsEffort } from "./effortSettings.logic";
+import { missingEffortText, settingsEffortFor } from "./effortSettings.logic";
 import { ProfileHarnessEditor } from "./ProfileHarnessEditor";
 import { SettingInheritance } from "./SettingInheritance";
 import { SettingResetButton, SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { SettingsGroup } from "./SettingsGroup";
 import { valued as valuedOf } from "../../shared/harnessSettings";
-import { plainSession } from "../../lib/effortState.logic";
+import { isEffort } from "../../lib/effortState.logic";
 
 const AGENT_FIELD_HELP: Record<string, string> = {
   cmd: "The command line that starts it.",
@@ -883,21 +883,35 @@ type Removing = { kind: "agent" | "profile"; name: string } | null;
  */
 export function AgentsSettingsPanel({ effort: picked, globalScope = false }: { effort: string | null; globalScope?: boolean }) {
   const efforts = useEfforts();
-  const effort = picked ?? (efforts ? defaultSettingsEffort(efforts) : null);
+  // A name that is not an effort falls back to the default effort, in Global scope (EFT-347).
+  const { effort, missing } = settingsEffortFor(picked, efforts);
   if (!effort)
     return (
       <SettingsPageContainer>
+        {missing ? <MissingEffort missing={missing} shown={null} /> : null}
         <p className="text-sm text-muted-foreground">{efforts ? "No live effort to show settings for. For project profile overrides, select a project in the sidebar and open Dashboard → Burst profiles." : "Loading…"}</p>
       </SettingsPageContainer>
     );
-  return <AgentsSettings key={effort} effort={effort} scopePicked={picked && !globalScope ? "effort" : "global"} />;
+  return <AgentsSettings key={effort} effort={effort} missing={missing} scopePicked={picked && !missing && !globalScope ? "effort" : "global"} />;
 }
 
-function AgentsSettings({ effort, scopePicked }: { effort: string; scopePicked: Scope }) {
+/** The notice for a `?effort=` name that is not an effort. */
+export function MissingEffort({ missing, shown }: { missing: string; shown: string | null }) {
+  return (
+    <p role="status" className="flex items-center gap-1.5 px-3 text-xs text-destructive-foreground sm:px-4">
+      <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
+      {missingEffortText(missing, shown)}
+    </p>
+  );
+}
+
+function AgentsSettings({ effort, missing, scopePicked }: { effort: string; missing: string | null; scopePicked: Scope }) {
   const efforts = useEfforts();
   const navigate = useNavigate();
   const summary = efforts?.find((e) => e.name === effort);
-  const hasConfig = !plainSession(summary);
+  // Only a listed effort has a config to override in: a plain Rex session has none, and neither has a name the list
+  // does not hold, so "This effort" is offered for neither (EFT-347).
+  const hasConfig = isEffort(summary);
   const scope: Scope = hasConfig ? scopePicked : "global";
   const setScope = (next: Scope) =>
     void navigate({ to: "/settings/agents", search: next === "effort" ? { effort } : { effort, scope: "global" }, replace: true });
@@ -969,6 +983,7 @@ function AgentsSettings({ effort, scopePicked }: { effort: string; scopePicked: 
         }
         variant="plain"
       >
+        {missing ? <MissingEffort missing={missing} shown={effort} /> : null}
         {!canWrite ? <p className="px-3 text-xs text-muted-foreground sm:px-4">{NOT_IN_BRIDGE}: read-only.</p> : null}
       </SettingsSection>
 
