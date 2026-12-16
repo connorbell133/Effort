@@ -108,6 +108,7 @@ export function runAttachment({ binding, runtime, signal, authorize, emit, mark,
   let closed = false, ready = false, frameSent = false, scheduled = false;
   let focused = false, owned = false, resizing = false, writing = false;
   let expectedPackets = 0, receivedPackets = 0, inputQueueHighWater = 0, inputBytes = 0;
+  let outputQueueHighWater = 0, outputPeak = 0, outputPeakBytes = 0;
   let dispatched = 0, acknowledged = 0, focusRevision = 0;
   const caughtUp = () => receivedPackets >= expectedPackets;
   const discardInput = () => { inputs.length = 0; inputBytes = 0; };
@@ -276,6 +277,14 @@ export function runAttachment({ binding, runtime, signal, authorize, emit, mark,
       publish();
 
       while (!closed) {
+        // Proof metric: ordered packets waiting in the shipping transport's bounded backlog, one mark per drained peak.
+        const backlog = stream.packets?.length ?? 0;
+        if (backlog > outputPeak) [outputPeak, outputPeakBytes] = [backlog, stream.buffered];
+        if (!backlog && outputPeak) {
+          outputQueueHighWater = Math.max(outputQueueHighWater, outputPeak);
+          mark("output-queue", { peak: outputPeak, peakBytes: outputPeakBytes, outputQueueHighWater, capacity: 4096 });
+          outputPeak = 0;
+        }
         const packet = await stream.read();
         if (closed) return;
         receivedPackets++;

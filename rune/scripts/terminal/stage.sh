@@ -24,7 +24,7 @@ export RUNE_TERMINAL_LOG="$stage/operations.jsonl"
 # Create a detached, unowned grid with no Rex foreground window. Both clients target its exact ID.
 sid="$(rex --autostart=false api call session.create "$(jq -nc --arg label "$proof_effort" '{label:$label}')" | jq -er '.session_id')"
 new_worker() {
-  rex --autostart=false api call session.new_block "$(jq -nc --arg sid "$sid" --arg name "$1" --arg python "$(command -v python3)" --arg script "$here/workload.py" --arg cwd "$stage" '{session_id:$sid,flavor:"com.superlogical.terminal.shell",label:$name,options:{command:[$python,$script],cwd:$cwd,login:false,interactive:false}}')" | jq -er '.block_id'
+  rex --autostart=false api call session.new_block "$(jq -nc --arg sid "$sid" --arg name "$1" --arg python "$(command -v python3)" --arg script "$here/workload.py" --arg ledger "$stage/ledger-$1.jsonl" --arg cwd "$stage" '{session_id:$sid,flavor:"com.superlogical.terminal.shell",label:$name,options:{command:[$python,$script,$ledger],cwd:$cwd,login:false,interactive:false}}')" | jq -er '.block_id'
 }
 block="$(new_worker "$RUNE_TERMINAL_NAME")"
 if [[ "${RUNE_TERMINAL_STAGE_TWO_WORKERS:-0}" == 1 ]]; then
@@ -45,6 +45,8 @@ ENGINE
 chmod 700 "$REX_EFFORT_ENGINE_EXECUTABLE"
 "$REX_EFFORT_ENGINE_EXECUTABLE" serve --daemon > "$stage/owner.log" 2>&1 &
 owner=$!
+# The decision driver restarts the owner for its reconnect check and records the new PID here.
+printf '%s\n' "$owner" > "$stage/owner.pid"
 for _ in {1..50}; do
   if [[ -S "$REX_EFFORT_STATE/serve.sock" ]]; then break; fi
   kill -0 "$owner"
@@ -64,7 +66,7 @@ done
 } > "$stage/env.sh"
 {
   printf '#!/usr/bin/env bash\nset -euo pipefail\n'
-  printf 'socket=%q\nowner=%q\n' "$REX_EFFORT_STATE/serve.sock" "$owner"
+  printf 'socket=%q\nowner="$(cat %q)"\n' "$REX_EFFORT_STATE/serve.sock" "$stage/owner.pid"
   printf 'if [[ -S "$socket" && "$(lsof -t "$socket" | sort -u)" == "$owner" ]]; then kill "$owner"; fi\n'
   printf '%q --autostart=false session kill %q\n' "$rex_bin" "$sid"
 } > "$stage/cleanup.sh"

@@ -87,3 +87,33 @@ It checks echo counts against both exact Rex blocks, verifies the inactive worke
 attachment diagnostics, screenshots and the recording. The single-worker stage and matched replay still use
 the 546 × 498 pt viewport. The switch driver uses that viewport with room for the worker tabs and does
 not access the system pasteboard.
+
+## Go/no-go replay (EFT-359)
+
+`decision.mjs` runs one identical sequence in either client against a fresh two-worker stage. Use a new stage for
+each client run so both start from the same workload state.
+
+```sh
+stage=$(RUNE_TERMINAL_STAGE_TWO_WORKERS=1 bash rune/scripts/terminal/stage.sh "$PWD/engine/node/dist/bin/rex-effort-engine")
+source "$stage/env.sh"
+node rune/scripts/terminal/decision.mjs rune "$stage/rune" > "$stage/rune/driver.jsonl" 2> "$stage/rune/sidecar.jsonl"
+node rune/scripts/terminal/decision.mjs remote "$stage/rune" >> "$stage/rune/driver.jsonl"
+bash "$stage/cleanup.sh"
+# Stage again, then run `decision.mjs electron` with the same arguments.
+```
+
+The sequence is: Chat → Terminal on worker A, idle sampling, 40 echo round trips, three 2,000-line output bursts,
+late output on the same worker, a focused resize, a first visit to worker B, late output across a switch, nine
+back-to-back worker switches followed by input and a resize, a paste in flight at a switch, an owner stop and
+restart followed by a fresh attachment, 20 more switch cycles, Shift+Tab and Chat. `remote` launches Rune for a
+peer host and checks that it shows capture and navigation with no input or owner attachment.
+
+Each worker logs the input it receives to `$stage/ledger-<name>.jsonl`. The driver checks those ledgers, Rex's own
+capture and `size` call, and the owner's `terminal.attach` journal. The driver doesn't read Electron's tree or
+Rune's frames to decide which worker received input. Latency is measured from automation input until the echo
+appears in the client's own accessibility tree or DOM. The locked Rune inspector needs neutral F13 events to flush
+its tree, so Rune's measurements include that polling. The sidecar emits one `output-queue` record for each drained
+transport backlog peak. Electron's matching transport queue sits in its main process and is not observable without
+changing the app, so its burst drain time is the only output comparison. Set `RUNE_TERMINAL_RECORD=1` for the
+recorded run and keep CPU readings from runs without recording. Set `RUNE_TERMINAL_FRONTMOST` to a helper that
+prints the macOS frontmost PID to record foreground focus separately from inspector focus.

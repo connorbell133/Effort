@@ -10,7 +10,19 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rune::{AppSpec, Color, Cx, Drag, El, Key, KeyEvent, Phase, Tx, Waker, col, row, text};
 use serde_json::{Value, json};
 
-const CELL: [f32; 2] = [7.827, 16.0]; // 13pt Menlo advance, 16pt line height.
+const ADVANCE: f32 = 7.827; // 13pt Menlo advance.
+const LINE: f32 = 16.25; // 13pt × Gespenst's default 1.25 line height.
+
+/// The Electron baseline's cell: Gespenst rounds the advance and line height to whole device pixels.
+/// Paint and resize both use it, so Rune asks Rex for the grid Electron asks for at the same viewport.
+fn fitted_cell(scale: f32) -> [f32; 2] {
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    [ADVANCE, LINE].map(|v| (v * scale).round().max(1.0) / scale)
+}
 const XS: rune::tok::TextStyle = rune::tok::TextStyle::new(12.0, 400.0).lh(16.0);
 const BRIDGE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/terminal/bridge.mjs");
 
@@ -136,6 +148,7 @@ struct Terminal {
     bounds: [f32; 2],
     sent_grid: Option<[u16; 2]>,
     scroll_pixels: f32,
+    cell: [f32; 2],
 }
 
 impl Terminal {
@@ -171,6 +184,7 @@ impl Terminal {
             bounds: [0.0; 2],
             sent_grid: None,
             scroll_pixels: 0.0,
+            cell: fitted_cell(1.0),
         }
     }
 
@@ -336,8 +350,8 @@ impl Terminal {
             return;
         }
         let grid = [
-            fit_cells(self.bounds[0], CELL[0]),
-            fit_cells(self.bounds[1], CELL[1]),
+            fit_cells(self.bounds[0], self.cell[0]),
+            fit_cells(self.bounds[1], self.cell[1]),
         ];
         if self.sent_grid != Some(grid) {
             self.sent_grid = Some(grid);
@@ -447,10 +461,12 @@ fn grid(s: &Terminal, frame: &Value) -> El {
     let columns = integer(frame, "cols") as f32;
     let rows = integer(frame, "rows") as f32;
     let [w, h] = s.bounds;
-    let scale = (w / (columns * CELL[0]))
-        .min(h / (rows * CELL[1]))
+    let scale = (w / (columns * s.cell[0]))
+        .min(h / (rows * s.cell[1]))
         .clamp(0.1, 1.0);
-    let [cw, ch] = CELL.map(|v| v * scale);
+    let [cw, ch] = s.cell.map(|v| v * scale);
+    // Tracking places each glyph of an ASCII run on the fitted cell, as Gespenst fits each glyph to its cell.
+    let tracking = (s.cell[0] - ADVANCE) * scale;
     let key_token = s.token().map(str::to_owned);
     let drag_token = key_token.clone();
     let wheel_token = key_token.clone();
@@ -472,9 +488,9 @@ fn grid(s: &Terminal, frame: &Value) -> El {
         .on_wheel(move |s: &mut Terminal, ev, _| {
             if s.token() != wheel_token.as_deref() { return false; }
             s.scroll_pixels += ev.dy;
-            let lines = (s.scroll_pixels / CELL[1]).trunc() as i32;
+            let lines = (s.scroll_pixels / s.cell[1]).trunc() as i32;
             if lines != 0 {
-                s.scroll_pixels -= lines as f32 * CELL[1];
+                s.scroll_pixels -= lines as f32 * s.cell[1];
                 s.send(json!({ "type": "scroll", "lines": lines }));
             }
             true
@@ -482,6 +498,7 @@ fn grid(s: &Terminal, frame: &Value) -> El {
     let font = |bold| {
         rune::tok::TextStyle::new(13.0 * scale, if bold { 700.0 } else { 400.0 })
             .lh(ch)
+            .tracking(tracking)
             .family(rune::tok::Family::Named("Menlo"))
     };
     if let Some(lines) = frame["lines"].as_array() {
@@ -618,10 +635,11 @@ fn view(s: &Terminal, _: &mut Cx<Terminal>) -> El {
         surface = surface.child(
             col()
                 .grow(1.0)
-                .on_layout_tx(move |s: &mut Terminal, bounds, _| {
+                .on_layout_tx(move |s: &mut Terminal, bounds, tx| {
                     if s.token() != layout_token.as_deref() {
                         return;
                     }
+                    s.cell = fitted_cell(tx.scale());
                     s.bounds = [bounds[2], bounds[3]];
                     s.fit();
                 })
@@ -716,9 +734,74 @@ mod tests {
     }
     #[test]
     fn fitted_grid_does_not_round_into_a_partial_cell() {
-        assert_eq!(fit_cells(CELL[0] * 79.99, CELL[0]), 79);
-        assert_eq!(fit_cells(CELL[1] * 24.0, CELL[1]), 24);
-        assert_eq!(fit_cells(0.0, CELL[0]), 1);
+        let cell = fitted_cell(2.0);
+        assert_eq!(fit_cells(cell[0] * 79.99, cell[0]), 79);
+        assert_eq!(fit_cells(cell[1] * 24.0, cell[1]), 24);
+        assert_eq!(fit_cells(0.0, cell[0]), 1);
+    }
+
+    #[test]
+    fn retina_546_by_498_fits_the_electron_baseline_grid() {
+        // Gespenst at 13px and 2x: round(7.827 × 2) = 16 and round(16.25 × 2) = 33 device pixels.
+        assert_eq!(fitted_cell(2.0), [8.0, 16.5]);
+        assert_eq!(fitted_cell(1.0), [8.0, 16.0]);
+        assert_eq!(fitted_cell(0.0), fitted_cell(1.0));
+        let cell = fitted_cell(2.0);
+        assert_eq!(
+            [fit_cells(546.0, cell[0]), fit_cells(498.0, cell[1])],
+            [68, 30]
+        );
+    }
+
+    #[test]
+    fn retina_layout_paints_rows_on_the_fitted_cell() {
+        let mut state = Terminal::new();
+        state.target = Some(Target {
+            host: "local".into(),
+            effort: "Proof".into(),
+            session: "session:fixture".into(),
+            block: "block:fixture".into(),
+            name: "Fixture".into(),
+        });
+        state.open(false);
+        state.frame = Some(json!({
+            "cols": 68, "rows": 30, "background": 0x1d1f21,
+            "lines": [
+                {"y": 0, "text": "Rex full-screen fixture", "runs": [
+                    {"x": 0, "width": 23, "text": "Rex full-screen fixture", "fg": 0xffffff, "bg": 0x1d1f21, "ascii": true}
+                ]},
+                {"y": 1, "text": "Copy", "runs": []}
+            ]
+        }));
+        // The established 546 × 498 pt terminal viewport in a 2x window.
+        let mut runtime = Runtime::new(state, view, (562.0, 590.0), Env::new(true, 2.0));
+        // The fitted grid feeds back into layout; let it settle.
+        for t in 0..30 {
+            runtime.frame(t as f64 * 0.016);
+        }
+        let elements = runtime.elements();
+        let rect = |key: &str| {
+            elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap()
+                .rect
+        };
+        let suffix = ":local:session:fixture:block:fixture";
+        let [row0, row1] =
+            ["terminal-row-0", "terminal-row-1"].map(|key| rect(&format!("{key}{suffix}")));
+        assert_eq!(row1[1] - row0[1], 16.5);
+        assert_eq!(rect(&format!("terminal-input{suffix}"))[2], 68.0 * 8.0);
+        let widths: Vec<f32> = elements
+            .iter()
+            .filter(|e| e.text.as_deref() == Some("Rex full-screen fixture"))
+            .map(|e| e.rect[2])
+            .collect();
+        // The row is the full grid; the run's text spans exactly 23 fitted cells.
+        assert!(
+            (widths.last().unwrap() - 23.0 * 8.0).abs() < 0.5,
+            "{widths:?}"
+        );
     }
 
     #[test]
@@ -847,6 +930,8 @@ mod tests {
     fn restored_cells_start_at_the_top_left_and_advance_down_the_grid() {
         let mut state = Terminal::new();
         state.bounds = [546.0, 498.0];
+        state.cell = fitted_cell(2.0);
+        let cell = state.cell;
         state.frame = Some(json!({
             "cols": 68, "rows": 30, "background": 0x1d1f21,
             "lines": [
@@ -873,7 +958,7 @@ mod tests {
                 .unwrap();
             assert_eq!(
                 [row.rect[0], row.rect[1], row.rect[3]],
-                [0.0, index as f32 * CELL[1], CELL[1]],
+                [0.0, index as f32 * cell[1], cell[1]],
                 "{key}"
             );
         }
@@ -881,8 +966,8 @@ mod tests {
             .iter()
             .find(|e| e.text.as_deref() == Some("雪"))
             .unwrap();
-        assert!((wide.rect[0] - 18.0 * CELL[0]).abs() < 0.1, "{wide:?}");
-        assert_eq!(wide.rect[1], CELL[1]);
+        assert!((wide.rect[0] - 18.0 * cell[0]).abs() < 0.1, "{wide:?}");
+        assert_eq!(wide.rect[1], cell[1]);
     }
 
     #[test]
