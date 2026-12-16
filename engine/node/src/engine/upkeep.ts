@@ -24,6 +24,7 @@ import { loadBurst } from "./burst.ts";
 import { checkoutLines } from "./checkouts.ts";
 import { mapLanes, mapLines } from "../shared/checkoutMap.ts";
 import { canonicalCheckoutPath, claimCheckout } from "./checkoutRuntime.ts";
+import { elsewhereOf, elsewhereText, otherEffortClaims } from "./checkoutClaims.ts";
 import { freePinned, policyOf } from "./checkoutPolicy.ts";
 import { guardDir, readRegistry, removeGuard } from "./ownership.ts";
 import { guardPublicationLock } from "./sharedCheckouts.ts";
@@ -475,6 +476,13 @@ export async function sweep(
   const tops = new Set(dirs.map(checkoutTop).filter((top): top is string => !!top));
   const ownBlocks = new Set(d.blocks.map((b: Bag) => b.id));
   const pc = { dir: join(stateDir, ".pr-cache"), ttl: cfg.pr_poll_seconds };
+  // A worktree this effort's records made. Any other one may be another effort's: its records decide (EFT-309).
+  const madeHere = (path: string) => {
+    const top = canonicalCheckoutPath(path), cur = loadState(cfg);
+    const same = (p: unknown) => typeof p === "string" && !!p && canonicalCheckoutPath(p) === top;
+    return same(cfg.own_checkout?.path) || Object.values<Bag>(cur.spawned ?? {}).some(sp => sp.base_commit && same(sp.dir))
+      || Object.values<Bag>(cur.forks ?? {}).some(f => !f.removed && !f.abandoned && same(f.path));
+  };
   for (const main of [...mains].sort()) {
     if (jjOnly(main)) continue;
     const [, repo] = repoOf(main),
@@ -519,9 +527,10 @@ export async function sweep(
         const checkout = gitCleanupState(real(path));
         const tip = checkout.head;
         const policy = checkoutPolicyForCleanup(cfg, path);
-        const why = policy === "owned" ? "it is an effort's own checkout" : branch(path) !== br || !tip
+        const theirs = madeHere(path) ? null : elsewhereText(elsewhereOf(path, otherEffortClaims(cfg), []));
+        const why = theirs ?? (policy === "owned" ? "it is an effort's own checkout" : branch(path) !== br || !tip
           ? "its branch changed during sweep"
-          : sweepable(group.some((p) => within(path, tip, p.head)), checkout.dirty, users);
+          : sweepable(group.some((p) => within(path, tip, p.head)), checkout.dirty, users));
         if (why) {
           plan.keep(key, path, why);
           got.kept.push({ path, reason: why });
@@ -551,6 +560,8 @@ export async function sweep(
               const users = checkoutUsers(readCheckoutUse(cfg, d.sid, path));
               const current = gitCleanupState(real(path));
               if (users.length) throw new StaleUpkeep(users.join(", ") + " still works in it");
+              const theirs = madeHere(path) ? null : elsewhereText(elsewhereOf(path, otherEffortClaims(cfg), []));
+              if (theirs) throw new StaleUpkeep(theirs);
               if (checkoutPolicyForCleanup(cfg, path) !== policy || worktrees(main)[br] !== path
                 || current.fingerprint !== checkout.fingerprint || !group.some(p => within(path, current.head, p.head)))
                 throw new StaleUpkeep("its identity, branch, uncommitted or ignored files changed");

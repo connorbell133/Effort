@@ -38,6 +38,7 @@ import { linearProjectWork, linearStates, progress } from "./tickets.ts";
 import { fill, loadBurst, settings, starter } from "./burst.ts";
 import { idle, recorderConf, recorderCell, requestProof } from "./recorder.ts";
 import { blockCheckout, checkoutsOf } from "./checkouts.ts";
+import { otherEffortClaims, otherSessionBlocks, type ElsewhereReaders } from "./checkoutClaims.ts";
 import { harnessExitedNotice } from "./supervisor.ts";
 import type { MapSource } from "../shared/checkoutMap.ts";
 import { accepted, blockStatus, liveStatus, STATUS_LABEL, statusIn, type StatusBlock } from "../shared/blockStatus.ts";
@@ -432,6 +433,8 @@ export interface CollectOptions {
   forcePoll?: boolean;
   retryWork?: boolean;
   panelErrors?: boolean;
+  /** Other efforts' records and other Rex sessions' blocks: what keeps another effort's checkout from being an orphan. */
+  elsewhere?: ElsewhereReaders;
 }
 export async function collect(cfg: Bag, opts: CollectOptions = {}): Promise<Bag> {
   return withProjectResolution(() => collectResolved(cfg,opts));
@@ -539,7 +542,10 @@ async function collectResolved(cfg: Bag, opts: CollectOptions): Promise<Bag> {
   }
   const own = cfg.own_checkout ? [{ ...cfg.own_checkout, name: cfg.orchestrator || "orchestrator" }] : [];
   const dirty = new Map<string, string[]>();
-  const checkoutRows = await checkoutsOf(bl, allprs, { forks: st.forks, spawned: st.spawned, made: own, policy: st.checkout_policy, touches: readTouches(cfg.state), dirty });
+  const checkoutRows = await checkoutsOf(bl, allprs, {
+    forks: st.forks, spawned: st.spawned, made: own, policy: st.checkout_policy, touches: readTouches(cfg.state), dirty,
+    elsewhere: opts.elsewhere ?? { claims: () => otherEffortClaims(cfg), blocks: () => otherSessionBlocks(sid) },
+  });
   if (opts.writeSignals) await keepCheckouts(cfg, checkoutRows, bl, dirty);
   for (const b of bl) Object.assign(b, blockCheckout(b, checkoutRows));
   const queue = queueRows(st, bl, true);

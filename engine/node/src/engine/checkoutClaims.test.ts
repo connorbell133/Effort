@@ -1,0 +1,167 @@
+// EFT-309: one effort's abandon, merge-back and Sweep never reach a checkout another effort has.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+delete process.env.REX_BLOCK;
+// Another effort's records live under the effort home: a temp one, set before the engine reads it.
+const home = realpathSync(mkdtempSync(join(tmpdir(), "claims-home-")));
+process.env.REX_EFFORT_HOME = home;
+process.env.REX_EFFORT_STATE = join(home, "state");
+const { starter } = await import("./burst.ts");
+const { checkoutLines } = await import("./checkouts.ts");
+const { abandon, context, makeFork, mergeBack } = await import("./forks.ts");
+const { markElsewhere, otherEffortClaims } = await import("./checkoutClaims.ts");
+const { claimCheckout } = await import("./checkoutRuntime.ts");
+const { loadState } = await import("./core.ts");
+test.after(() => rmSync(home, { recursive: true, force: true }));
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+const nobody = { claims: () => [], blocks: () => [] };
+
+/** Effort A on a repository, and a worktree of it that A's records did not make (another effort's burst, say). */
+function setup() {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "claims-")));
+  const repo = join(dir, "repo");
+  mkdirSync(repo);
+  git(repo, "init", "-q", "-b", "main");
+  git(repo, "config", "user.email", "t@example.com");
+  git(repo, "config", "user.name", "T");
+  writeFileSync(join(repo, "a.txt"), "one\n");
+  git(repo, "add", ".");
+  git(repo, "commit", "-qm", "first");
+  mkdirSync(join(dir, "state"));
+  const cfg = { _path: join(dir, "a.json"), state: join(dir, "state", "state.json"), session: "", name: "a" };
+  const conf: any = { ...starter, worktrees: join(dir, "wt") };
+  const theirs = join(dir, "repo-b");
+  git(repo, "worktree", "add", "-q", "-b", "b", theirs);
+  writeFileSync(join(theirs, "wip.txt"), "their uncommitted work\n");
+  const orchestrator = { id: "o", name: "orchestrator", role: "orchestrator", cwd: repo, state: "idle", spawn: {} };
+  return { dir, repo, cfg, conf, theirs, orchestrator };
+}
+
+test("another effort's burst worktree is never this effort's orphan, and abandon by path refuses it (EFT-309)", async (t) => {
+  const { dir, cfg, conf, theirs, orchestrator } = setup();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const elsewhere = { claims: () => [{ path: theirs, effort: "b", what: "its burst qa" }], blocks: () => [] };
+  const ctx = await context(cfg, conf, [orchestrator], elsewhere);
+  const row = ctx.rows.find((r) => r.path === theirs)!;
+  assert.equal(row.orphan, false);
+  assert.deepEqual(row.elsewhere, { effort: "b", what: "its burst qa" });
+  assert.match(checkoutLines([row]).join("\n"), /effort b's: its burst qa/);
+  assert.doesNotMatch(checkoutLines([row]).join("\n"), /orphan|not made by Effort/);
+  await assert.rejects(abandon(cfg, theirs, { force: true }, ctx), /not an orphan checkout of this effort: it belongs to effort b/);
+  assert.ok(existsSync(join(theirs, "wip.txt")), "their worktree and its work stay");
+});
+
+test("a block of another Rex session in a worktree keeps it from being an orphan; abandon refuses it even with --force", async (t) => {
+  const { dir, cfg, conf, theirs, orchestrator } = setup();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  let blocks: any[] = [];
+  const elsewhere = { claims: () => [], blocks: () => blocks };
+  // Nobody there when the Board was read: the row is an orphan. A block of another session starts there before abandon.
+  const ctx = await context(cfg, conf, [orchestrator], elsewhere);
+  assert.equal(ctx.rows.find((r) => r.path === theirs)!.orphan, true);
+  blocks = [{ id: "q", name: "qa-x", cwd: join(theirs, "src"), effort: "b" }];
+  await assert.rejects(abandon(cfg, theirs, { force: true }, ctx), /belongs to effort b \(qa-x works in it\)/);
+  assert.ok(existsSync(join(theirs, "wip.txt")));
+  const fresh = await context(cfg, conf, [orchestrator], elsewhere);
+  assert.deepEqual([fresh.rows.find((r) => r.path === theirs)!.orphan, fresh.rows.find((r) => r.path === theirs)!.elsewhere?.effort], [false, "b"]);
+});
+
+test("when other efforts or Rex sessions cannot be read, nothing is an orphan and abandon by path changes nothing", async (t) => {
+  const { dir, cfg, conf, theirs, orchestrator } = setup();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const broken = { claims: () => { throw Error("unreadable"); }, blocks: () => { throw Error("no Rex"); } };
+  const ctx = await context(cfg, conf, [orchestrator], broken);
+  assert.equal(ctx.rows.find((r) => r.path === theirs)!.orphan, false);
+  await assert.rejects(abandon(cfg, theirs, {}, ctx), /not an orphan checkout of this effort/);
+  const onlyBlocks = await context(cfg, conf, [orchestrator], { claims: () => [], blocks: broken.blocks });
+  assert.equal(onlyBlocks.rows.find((r) => r.path === theirs)!.orphan, false);
+  assert.ok(existsSync(join(theirs, "wip.txt")));
+});
+
+test("a worktree nobody claims is still an orphan that abandon by path saves and removes", async (t) => {
+  const { dir, repo, cfg, conf, theirs, orchestrator } = setup();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const ctx = await context(cfg, conf, [orchestrator], nobody);
+  assert.equal(ctx.rows.find((r) => r.path === theirs)!.orphan, true);
+  const r = await abandon(cfg, theirs, {}, ctx);
+  assert.equal(r.saved, 1);
+  assert.ok(!existsSync(theirs));
+  assert.equal(git(repo, "show", "b:wip.txt"), "their uncommitted work");
+});
+
+test("this effort's own fork: abandon --force and merge-back leave it while another Rex session's block works there", async (t) => {
+  const { dir, repo, cfg, conf, orchestrator } = setup();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const f = await makeFork(cfg, { name: "e", from: repo, bootstrap: null }, await context(cfg, conf, [orchestrator], nobody));
+  const visitor = { claims: () => [], blocks: () => [{ id: "v", name: "visitor", cwd: f.path, effort: "b" }] };
+  await assert.rejects(abandon(cfg, "e", { force: true }, await context(cfg, conf, [orchestrator], visitor)), /belongs to effort b \(visitor works in it\)/);
+  assert.ok(existsSync(f.path));
+  writeFileSync(join(f.path, "e.txt"), "e\n");
+  git(f.path, "add", ".");
+  git(f.path, "commit", "-qm", "e");
+  const merged = await mergeBack(cfg, "e", {}, await context(cfg, conf, [orchestrator], visitor), { cwd: repo });
+  assert.equal(merged.state, "merged");
+  assert.match(merged.kept, /belongs to effort b \(visitor works in it\); sweep removes it later/);
+  assert.ok(existsSync(f.path));
+});
+
+test("merge-back still records a merge done while a launch holds the fork's checkout, and only keeps the worktree", async (t) => {
+  const { dir, repo, cfg, conf, orchestrator } = setup();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const f = await makeFork(cfg, { name: "l", from: repo, bootstrap: null }, await context(cfg, conf, [orchestrator], nobody));
+  writeFileSync(join(f.path, "l.txt"), "l\n");
+  git(f.path, "add", ".");
+  git(f.path, "commit", "-qm", "l");
+  const release = await claimCheckout(f.path);
+  try {
+    const merged = await mergeBack(cfg, "l", {}, await context(cfg, conf, [orchestrator], nobody), { cwd: repo });
+    assert.equal(merged.state, "merged");
+    assert.match(merged.kept, /Another launch is preparing .*; sweep removes it later/);
+  } finally {
+    release();
+  }
+  assert.ok(existsSync(f.path));
+  assert.equal(git(repo, "show", "HEAD:l.txt"), "l");
+  assert.ok(loadState(cfg).forks.l.merged, "the merge is recorded, so sweep knows the fork merged back");
+});
+
+test("other efforts' records claim their own checkout, bursts, closed blocks and forks, never this effort's", () => {
+  const efforts = join(home, "efforts");
+  mkdirSync(efforts, { recursive: true });
+  const stateB = join(home, "b-state.json");
+  writeFileSync(join(efforts, "b.json"), JSON.stringify({ session: "b", state: stateB, own_checkout: { path: "/w/repo-qa" } }));
+  writeFileSync(stateB, JSON.stringify({
+    spawned: { "block:1": { name: "lock", dir: "/w/repo-lock", branch: "lock", base_commit: "c" } },
+    archived: { "block:2": { name: "done", cwd: "/w/repo-done", branch: "done" } },
+    forks: { f: { name: "f", path: "/w/repo-f" }, g: { name: "g", path: "/w/repo-g", abandoned: { at: "x" } } },
+  }));
+  const stateA = join(home, "a-state.json");
+  writeFileSync(join(efforts, "a.json"), JSON.stringify({ session: "a", state: stateA, own_checkout: { path: "/w/repo-a" } }));
+  const claims = otherEffortClaims({ name: "a", state: stateA });
+  const by = Object.fromEntries(claims.map((c) => [c.path, c.what]));
+  assert.equal(by["/w/repo-qa"], "its own checkout");
+  assert.equal(by["/w/repo-lock"], "its burst lock");
+  assert.equal(by["/w/repo-done"], "its closed block done");
+  assert.equal(by["/w/repo-f"], "its fork f");
+  assert.equal(by["/w/repo-g"], undefined, "an abandoned fork claims nothing");
+  assert.equal(by["/w/repo-a"], undefined, "this effort's own records are not another's claim");
+  assert.ok(claims.every((c) => c.effort === "b"));
+  const rows: any[] = [
+    { path: "/w/repo-lock", main: "/w/repo", kind: "worktree", by_effort: false, orphan: true },
+    { path: "/w/repo-x", main: "/w/repo", kind: "worktree", by_effort: false, orphan: true },
+  ];
+  markElsewhere(rows, { claims: () => claims, blocks: () => [] });
+  assert.deepEqual(rows.map((r) => [r.orphan, r.elsewhere?.effort ?? null]), [[false, "b"], [true, null]]);
+  // A pinned folder inside a worktree claims that worktree (the Checkout policy pins a folder in it).
+  const pinned = [{ path: "/w/repo-pin/pkg", effort: "b", what: "its pinned checkouts", covers: true }];
+  const pin: any[] = [{ path: "/w/repo-pin", main: "/w/repo", kind: "worktree", by_effort: false, orphan: true }];
+  markElsewhere(pin, { claims: () => pinned, blocks: () => [] });
+  assert.deepEqual([pin[0].orphan, pin[0].elsewhere?.what], [false, "its pinned checkouts"]);
+});

@@ -9,6 +9,7 @@ import { jjOnly, repoOf, topLevel } from "./gitinfo.ts";
 import { jjWorkspaces } from "./jjCheckouts.ts";
 import { inArea, overlaps, policyFor, type Policy } from "./ownership.ts";
 import { sharedByArea } from "../shared/checkoutMap.ts";
+import { markElsewhere, type Claim } from "./checkoutClaims.ts";
 
 const execute = promisify(execFile);
 
@@ -215,7 +216,14 @@ export function touchedTwice(touches: Bag[], dirty: Map<string, string[]>): [str
 export async function checkoutsOf(
   blocks: Bag[],
   prs: Bag[],
-  extra: { forks?: Bag; made?: Bag[]; spawned?: Bag; policy?: Record<string, Policy>; touches?: Bag[]; dirty?: Map<string, string[]> } = {},
+  extra: {
+    forks?: Bag; made?: Bag[]; spawned?: Bag; policy?: Record<string, Policy>; touches?: Bag[]; dirty?: Map<string, string[]>;
+    /**
+     * Other efforts' claims and other Rex sessions' blocks. Without them nothing is called an orphan: an effort sees every
+     * worktree of a repository, and only these tell its own leftovers from another effort's live checkouts.
+     */
+    elsewhere?: { claims: () => Claim[]; blocks: () => Bag[] };
+  } = {},
 ): Promise<Bag[]> {
   const forks = extra.forks ?? {};
   const mains = new Map<string, string | null>();
@@ -283,7 +291,8 @@ export async function checkoutsOf(
       }
     }),
   );
-  return assemble({ trees, changes, dirty, blocks, prs, repos: mains, forks, spawned: extra.spawned, made: extra.made, policy: extra.policy, touches: extra.touches, committed });
+  const rows = assemble({ trees, changes, dirty, blocks, prs, repos: mains, forks, spawned: extra.spawned, made: extra.made, policy: extra.policy, touches: extra.touches, committed });
+  return markElsewhere(rows, extra.elsewhere ?? { claims: () => { throw Error("not read"); }, blocks: () => [] });
 }
 
 /** A block's checkout and its part in it, for the block chips. */
@@ -305,7 +314,8 @@ export function checkoutLines(checkouts: Bag[], home = process.env.HOME || ""): 
       c.missing ? "MISSING" : c.changes == null ? "?" : c.changes ? c.changes + " changed" : "clean",
       c.pr && `#${c.pr.n} ${c.pr.state}`,
       c.orphan && "orphan",
-      c.kind !== "main" && !c.by_effort && "not made by Effort",
+      c.elsewhere ? (/^Rex session/.test(c.elsewhere.effort) ? c.elsewhere.effort : "effort " + c.elsewhere.effort) + "'s: " + c.elsewhere.what
+        : c.kind !== "main" && !c.by_effort && "not made by Effort",
       c.fork && "fork " + c.fork,
       c.merged_forks?.length && c.merged_forks.length + " merged back",
       (c.overlap || (c.writers > 1 && !sharedByArea(c as any))) && "TWO WRITERS",

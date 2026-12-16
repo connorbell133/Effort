@@ -34,6 +34,8 @@ import {
 } from "./forks.ts";
 
 delete process.env.REX_BLOCK;
+/** No other effort and no other Rex session: what lies outside the effort under test. */
+const nobodyElse = { claims: () => [], blocks: () => [] };
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
@@ -51,7 +53,7 @@ function setup() {
   mkdirSync(join(dir, "state"));
   const cfg = { _path: join(dir, "e.json"), state: join(dir, "state", "state.json"), session: "", name: "t" };
   const conf: any = { ...starter, worktrees: join(dir, "wt") };
-  const ctx = (blocks: any[] = []) => context(cfg, conf, blocks);
+  const ctx = (blocks: any[] = []) => context(cfg, conf, blocks, nobodyElse);
   return { dir, repo, cfg, conf, ctx };
 }
 const commit = (cwd: string, file: string, text: string, msg = "change") => {
@@ -274,7 +276,7 @@ test("a cancelled Jujutsu fork stops its setup before releasing the checkout", n
         name: "stopping", from: ${JSON.stringify(repo)},
         bootstrap: { setup: ${JSON.stringify("echo $$ > " + JSON.stringify(pidFile) + "; sleep 300")} },
         claimDestination: async path => { release = await claimCheckout(path); },
-      }, await context(cfg, ${JSON.stringify(conf)}, []));
+      }, await context(cfg, ${JSON.stringify(conf)}, [], { claims: () => [], blocks: () => [] }));
     } finally { release?.(); }
   `], { env, stdio: ["ignore", "ignore", "inherit"] });
   const exited = once(child, "close");
@@ -900,7 +902,7 @@ test("abandon saves everyone's work whoever asks, and never removes a pinned che
   // A pinned checkout stays where it is.
   const pinned = { ...s.conf, checkout_policy: { ...s.conf.checkout_policy, pinned: [f.path] } };
   const { context } = await import("./forks.ts");
-  await assert.rejects(abandon(s.cfg, "ab", {}, await context(s.cfg, pinned, [])), /is a pinned checkout: it is never removed/);
+  await assert.rejects(abandon(s.cfg, "ab", {}, await context(s.cfg, pinned, [], nobodyElse)), /is a pinned checkout: it is never removed/);
   assert.equal(existsSync(f.path), true);
   // Asked by a block that is only a helper there: the commit that saves the work is upkeep, not the helper's own.
   const r = await asBlock("H", s.repo, async () => abandon(s.cfg, "ab", {}, await s.ctx()));
@@ -920,7 +922,7 @@ test("merge-backs of several forks into one parent at once all land, one after t
   for (const n of names) commit((await makeFork(cfg, { name: n, from: repo }, await ctx())).path, n + ".txt", n + "\n");
   const forks = new URL("./forks.ts", import.meta.url).href;
   const program = `import {context,mergeBack} from ${JSON.stringify(forks)}; const [cfg,conf]=${JSON.stringify([cfg, conf])};
-    await mergeBack(cfg,process.argv[1],{},await context(cfg,conf,[]));`;
+    await mergeBack(cfg,process.argv[1],{},await context(cfg,conf,[],{ claims: () => [], blocks: () => [] }));`;
   const env = { ...process.env, REX_BLOCK: "" };
   const done = await Promise.allSettled(names.map((n) => promisify(execFile)(process.execPath, ["--input-type=module", "-e", program, n], { env })));
   assert.deepEqual(done.map((d) => (d.status === "rejected" ? String(d.reason.stderr).slice(0, 300) : "")), names.map(() => ""));
@@ -943,7 +945,7 @@ test("a fork whose parent fork merged back since it was read still waits for ano
   chmodSync(hook, 0o755);
   // argv[2]: the parent b's record named when this process read it, before a merged back.
   const program = `import {context,mergeBack} from ${JSON.stringify(new URL("./forks.ts", import.meta.url).href)};
-    const [cfg,conf]=${JSON.stringify([cfg, conf])}, [,name,parent]=process.argv, ctx=await context(cfg,conf,[]);
+    const [cfg,conf]=${JSON.stringify([cfg, conf])}, [,name,parent]=process.argv, ctx=await context(cfg,conf,[],{ claims: () => [], blocks: () => [] });
     if(parent) ctx.forks[name].parent=parent;
     await mergeBack(cfg,name,{},ctx);`;
   const run = (...args: string[]) => promisify(execFile)(process.execPath, ["--input-type=module", "-e", program, ...args], { env: { ...process.env, REX_BLOCK: "" } });
@@ -1074,7 +1076,7 @@ test("abandon by path keeps the effort's own checkout when its orchestrator is a
     const head = git(own, "rev-parse", "HEAD");
     writeFileSync(join(own, "wip.txt"), "keep this effort's work\n");
     const effort = { ...cfg, own_checkout: { path: own, branch: "effort", base: "main", base_commit: head, main: repo } };
-    const ctx = await context(effort, conf, [{ id: "agent", name: "Worker", role: "agent", cwd: repo }]);
+    const ctx = await context(effort, conf, [{ id: "agent", name: "Worker", role: "agent", cwd: repo }], nobodyElse);
     await assert.rejects(abandon(effort, own, { force: true }, ctx), /not an orphan|never abandoned/);
     assert.equal(ctx.rows.find((r) => r.path === own)?.own, true);
     assert.equal(git(own, "rev-parse", "HEAD"), head);
@@ -1132,7 +1134,7 @@ test("a writer who never checkpoints: the fork starts from the last commit after
   const { repo, cfg, conf, ctx } = setup();
   writeFileSync(join(repo, "a.txt"), "half\n");
   const blocks = [{ id: "w1", name: "writer", role: "agent", cwd: repo, state: "working", spawn: {} }];
-  const f = await makeFork(cfg, { name: "t", from: repo, pollMs: 5 }, await context(cfg, { ...conf, fork_checkpoint_seconds: 0.05 }, blocks));
+  const f = await makeFork(cfg, { name: "t", from: repo, pollMs: 5 }, await context(cfg, { ...conf, fork_checkpoint_seconds: 0.05 }, blocks, nobodyElse));
   assert.deepEqual([f.how, f.left_out, f.base_commit], ["timeout", ["a.txt"], git(repo, "rev-parse", "HEAD")]);
 });
 
