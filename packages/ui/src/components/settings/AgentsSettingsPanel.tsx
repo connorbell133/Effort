@@ -18,9 +18,9 @@ import {
 } from "lucide-react";
 import { createContext, useContext, useRef, useState, type ReactNode } from "react";
 
-import { configChanged, type Found, type Profile, type SettingRow } from "../../shared/effort";
+import { configChanged, type EffortSummary, type Found, type Profile, type SettingRow } from "../../shared/effort";
 import * as fixtures from "../../shared/fixtures";
-import { api, remoteHost, useEfforts, useLive } from "../../lib/api";
+import { api, remoteHost, useEffortsState, useLive } from "../../lib/api";
 import { cn } from "../../lib/utils";
 import { BurstDialog, NOT_IN_BRIDGE } from "../dashboard/DashboardActions";
 import { useProfiles } from "../../hooks/useProfiles";
@@ -90,7 +90,7 @@ function useSettingRowsAfter(effort: string, stamp: number) {
   const last = useRef<SettingRow[] | null>(null);
   const live = useLive<SettingRow[]>(
     `${effort}#${stamp}`,
-    () => (api.settings ? api.settings(effort) : Promise.resolve(fixtures.settings)),
+    () => (api.settings ? api.settings(effort, effort === "" || undefined) : Promise.resolve(fixtures.settings)),
     { onFocus: true, onChange: configChanged },
   );
   if (live) last.current = live;
@@ -882,28 +882,31 @@ type Removing = { kind: "agent" | "profile"; name: string } | null;
  * `?effort=X&scope=global` (or no effort) edits burst.json while showing X's resolved values.
  */
 export function AgentsSettingsPanel({ effort: picked, globalScope = false }: { effort: string | null; globalScope?: boolean }) {
-  const efforts = useEfforts();
-  const effort = picked ?? (efforts ? defaultSettingsEffort(efforts) : null);
-  if (!effort)
+  const { value: efforts, error } = useEffortsState();
+  const selected = picked ? efforts?.find((e) => e.name === picked) : undefined;
+  const missing = picked && efforts && !selected ? picked : null;
+  const effort = selected?.name ?? (efforts && defaultSettingsEffort(efforts));
+  const missingNotice = missing ? `Effort “${missing}” does not exist. Showing global defaults.` : null;
+  if (!efforts)
     return (
       <SettingsPageContainer>
-        <p className="text-sm text-muted-foreground">{efforts ? "No live effort to show settings for. For project profile overrides, select a project in the sidebar and open Dashboard → Burst profiles." : "Loading…"}</p>
+        <p className="text-sm text-muted-foreground">{error || "Loading…"}</p>
       </SettingsPageContainer>
     );
-  return <AgentsSettings key={effort} effort={effort} scopePicked={picked && !globalScope ? "effort" : "global"} />;
+  return <AgentsSettings key={effort ?? ""} effort={effort ?? ""} summary={selected ?? efforts.find(e => e.name === effort)}
+    scope={selected && !plainSession(selected) && !globalScope ? "effort" : "global"} missingNotice={missingNotice} />;
 }
 
-function AgentsSettings({ effort, scopePicked }: { effort: string; scopePicked: Scope }) {
-  const efforts = useEfforts();
+function AgentsSettings({ effort, summary, scope, missingNotice }: {
+  effort: string; summary: EffortSummary | undefined; scope: Scope; missingNotice: string | null;
+}) {
   const navigate = useNavigate();
-  const summary = efforts?.find((e) => e.name === effort);
-  const hasConfig = !plainSession(summary);
-  const scope: Scope = hasConfig ? scopePicked : "global";
+  const hasConfig = !!summary && !plainSession(summary);
   const setScope = (next: Scope) =>
     void navigate({ to: "/settings/agents", search: next === "effort" ? { effort } : { effort, scope: "global" }, replace: true });
   const [stamp, setStamp] = useState(0);
   const rows = useSettingRowsAfter(effort, stamp);
-  const profiles = useProfiles(effort, stamp);
+  const profiles = useProfiles(effort || null, stamp);
   const agents = rows ? agentsFrom(rows) : [];
   const which = useWhich([...new Set(agents.flatMap((a) => executable(a.fields.cmd?.value) ?? []))], effort);
   const [agentPick, setAgentPick] = useState<string | null>(null);
@@ -927,7 +930,7 @@ function AgentsSettings({ effort, scopePicked }: { effort: string; scopePicked: 
       else await api.configSet!(effort, key, JSON.stringify(value), scope === "global");
       return true;
     } catch (e) {
-      toastManager.add({ type: "error", title: `Could not change ${what}`, description: errorText(e) });
+      toastManager.add({ type: "error", title: `Could not change ${what}`, description: errorText(e), timeout: 7000 });
       return false;
     } finally {
       setStamp((s) => s + 1);
@@ -964,11 +967,12 @@ function AgentsSettings({ effort, scopePicked }: { effort: string; scopePicked: 
                 </SelectItem>
               </SelectPopup>
             </Select>
-            <EffortPicker effort={effort} to="/settings/agents" search={scope === "global" ? { scope: "global" } : {}} />
+            {effort ? <EffortPicker effort={effort} to="/settings/agents" search={scope === "global" ? { scope: "global" } : {}} /> : null}
           </div>
         }
         variant="plain"
       >
+        {missingNotice ? <p role="status" className="px-3 text-sm text-muted-foreground sm:px-4">{missingNotice}</p> : null}
         {!canWrite ? <p className="px-3 text-xs text-muted-foreground sm:px-4">{NOT_IN_BRIDGE}: read-only.</p> : null}
       </SettingsSection>
 
@@ -1025,7 +1029,7 @@ function AgentsSettings({ effort, scopePicked }: { effort: string; scopePicked: 
 
       {rows ? <CheckoutPolicySection rows={rows} scope={scope} write={write} /> : null}
 
-      {scope === "effort" && summary?.projectKey ? <SettingsSection title="Project burst profiles" description="Reusable profiles and the default are shared by this project's efforts. Edit them on the Project dashboard, or choose Global defaults above to edit inherited defaults.">
+      {!effort ? null : scope === "effort" && summary?.projectKey ? <SettingsSection title="Project burst profiles" description="Reusable profiles and the default are shared by this project's efforts. Edit them on the Project dashboard, or choose Global defaults above to edit inherited defaults.">
         <SettingsRow title={summary.projectName ?? "Project"} control={<Button size="sm" variant="outline" render={<Link to="/projects/$projectKey" params={{ projectKey: summary.projectKey }} />}>Project dashboard</Button>} />
       </SettingsSection> : (
       <SettingsSection

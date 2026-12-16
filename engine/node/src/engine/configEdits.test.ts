@@ -60,6 +60,15 @@ test("scoped settings compose under concurrent writers and unset reveals inherit
   assert.equal((await request("project.config.update", { ...project, changes: { name: null } })).name, "repo");
 });
 
+test("a settings write names the missing effort and creates no configuration (EFT-347)", async t => {
+  const { home, request } = isolated(t);
+  const key = "burst.checkout_policy.max_checkouts";
+  await assert.rejects(request("settings.set", { scope: { kind: "effort", effort: "Missing" }, key, value: "3" }),
+    /“Missing” is not a configured effort/);
+  assert.deepEqual(readdirSync(join(home, "efforts")).sort(), ["Fixture.json", "Project.json"]);
+  assert.ok(!readdirSync(home).includes("burst.json"));
+});
+
 test("settings patches decode booleans, numbers and lists while preserving literal string fields", async t => {
   const { request } = isolated(t);
   const profile = "burst.profiles.ui";

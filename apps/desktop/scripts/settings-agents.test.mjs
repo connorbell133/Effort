@@ -13,8 +13,9 @@ const out = resolve(process.env.RENDERER_DIR || fileURLToPath(new URL("../out/re
 const origin = "https://settings-agents-fixture.invalid";
 const [demo] = await fixtureBridge.portfolio();
 // Beside the fixture effort: a second effort, and a plain Rex session Effort does not manage (the Effort App's own).
-const portfolio = [demo, { ...demo, name: "Side", session: "Side" }, { ...demo, name: "Effort App", session: "Effort App", effort: false }];
+let portfolio = [demo, { ...demo, name: "Side", session: "Side" }, { ...demo, name: "Effort App", session: "Effort App", effort: false }];
 const writes = [];
+let rejectWrite = false;
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH });
 try {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
@@ -32,6 +33,7 @@ try {
   await page.exposeFunction("fixtureCall", async (name, args) => {
     if (name === "portfolio") return structuredClone(portfolio);
     if (name === "configSet" || name === "configUnset" || name === "configPatch") writes.push([name, ...args]);
+    if (rejectWrite && name === "configSet") throw Error("“Demo” is not a configured effort.");
     return fixtureBridge[name](...args);
   });
   await page.addInitScript((methods) => {
@@ -46,8 +48,25 @@ try {
   const command = page.getByRole("textbox", { name: "Command" });
   const hash = () => page.evaluate(() => decodeURIComponent(location.hash));
 
+  // EFT-347: a stale link shows Global and never selects the missing effort.
+  await page.goto(`${origin}/index.html#/settings/agents?effort=does-not-exist`);
+  await cap.waitFor();
+  await page.getByRole("status").filter({ hasText: "Effort “does-not-exist” does not exist." }).waitFor();
+  assert.equal((await scopeTrigger.textContent())?.trim(), "Global defaults (burst.json)");
+  assert.equal((await page.getByRole("combobox", { name: "Effort", exact: true }).textContent())?.trim(), "Demo");
+
+  if (process.env.SETTINGS_AGENTS_EVIDENCE) await modal.screenshot({ path: process.env.SETTINGS_AGENTS_EVIDENCE });
+  const populatedPortfolio = portfolio;
+  portfolio = [];
+  await page.reload();
+  await cap.waitFor();
+  assert.equal((await scopeTrigger.textContent())?.trim(), "Global defaults (burst.json)");
+  assert.equal(await page.getByRole("combobox", { name: "Effort", exact: true }).count(), 0);
+  portfolio = populatedPortfolio;
+
   // EFT-259: an effort in the URL is that effort's scope, on first load and after a reload.
   await page.goto(`${origin}/index.html#/settings/agents?effort=Demo`);
+  await page.reload();
   await cap.waitFor();
   assert.equal((await scopeTrigger.textContent())?.trim(), "This effort");
   await page.reload();
@@ -121,6 +140,15 @@ try {
   await cap.focus();
   await page.keyboard.press("Escape");
   await modal.waitFor({ state: "detached" });
+
+  // The effort can disappear between loading Settings and sending an edit.
+  await page.goto(`${origin}/index.html#/settings/agents?effort=Demo`);
+  await cap.waitFor();
+  rejectWrite = true;
+  await cap.fill("17");
+  await cap.press("Enter");
+  await page.getByText("Could not change Max parallel checkouts", { exact: true }).waitFor();
+  await page.getByText(/“Demo” is not a configured effort/).waitFor();
 
   assert.deepEqual(errors, []);
   console.log("settings agents: ok");

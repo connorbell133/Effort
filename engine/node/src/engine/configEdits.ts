@@ -15,7 +15,7 @@ type Edit = "settings.set" | "settings.patch" | "settings.unset" | "project.conf
 
 function configured(effort: string) {
   const cfg = loadConfig(effort, { allowPath: false });
-  if (!cfg._path) throw Error("Select a configured effort.");
+  if (!cfg._path) throw Error(`“${effort}” is not a configured effort.`);
   return cfg;
 }
 
