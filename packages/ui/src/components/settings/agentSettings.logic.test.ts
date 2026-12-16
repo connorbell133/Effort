@@ -136,6 +136,17 @@ test("kind is not a flag", () => {
 
 test("max parallel checkouts takes only a whole number, 0 for no cap, or empty to reset (EFT-257)", () => {
   for (const ok of ["", "  ", "0", "1", " 12 ", "100"]) assert.equal(checkoutCapProblem(ok), null, ok);
-  for (const bad of ["-1", "1.5", "1e20", "abc", "+3", "0x10", "99999999999999999999"])
-    assert.match(checkoutCapProblem(bad) ?? "", /is not a whole number\. Enter 1 or more, or 0 for no cap\. Not saved\./, bad);
+  for (const bad of ["-1", "1.5", "1e20", "abc", "+3", "0x10", "99999999999999999999", "-0", "1.0"])
+    assert.match(checkoutCapProblem(bad) ?? "", /\. Enter 1 or more, or 0 for no cap\. Not saved\.$/, bad);
+});
+
+test("a refused max checkouts value is told what is wrong with it, not called a fraction (EFT-275)", () => {
+  // -1 is a whole number: its fault is being below 0.
+  for (const neg of ["-1", " -12 ", "-1.5", "-.5"]) assert.match(checkoutCapProblem(neg)!, /^-[\d.]+ is below 0\./, neg);
+  for (const frac of ["1.5", ".5", "2.25"]) assert.match(checkoutCapProblem(frac)!, /^[\d.]+ is not a whole number\./, frac);
+  assert.match(checkoutCapProblem("99999999999999999999")!, /^99999999999999999999 is too large\./);
+  for (const odd of ["abc", "+3", "1e20", "0x10", "1.0", "-0", "1 2"])
+    assert.match(checkoutCapProblem(odd)!, /has characters other than digits\./, odd);
+  // Only a fraction is called "not a whole number".
+  for (const bad of ["-1", "99999999999999999999", "abc", "1e20"]) assert.doesNotMatch(checkoutCapProblem(bad)!, /whole number/, bad);
 });
