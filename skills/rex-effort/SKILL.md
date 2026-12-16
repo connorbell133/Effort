@@ -101,8 +101,9 @@ Rex has no hidden sessions, so a session Effort creates (a new lead, the standin
 Rex lost it) is collapsed to its header line in each connected Rex app's sidebar; the Terminal tab and **Open in Rex**
 still reach it. `collapse_in_rex: false` in `burst.json` (or an effort's `burst`) leaves new sessions expanded.
 
-**Add project…** uses the harness in the project’s default burst profile. From an existing effort, its configured
-`agent_cmd` takes precedence. Pass `--agent codex` or `--agent claude` to either form of `project-lead` to choose
+**Add project…** uses the harness in the project’s default burst profile, also when opened from an existing effort:
+that effort’s `agent_cmd` never decides the lead’s harness. A replacement keeps the harness its previous lead started
+with, and a lead that failed to start is replaced once the project’s harness differs from the failed one. Pass `--agent codex` or `--agent claude` to either form of `project-lead` to choose
 the harness for a new or replacement lead. A healthy existing lead keeps its harness. With `--json`, a known
 startup failure writes a recovery code and message to stderr and exits nonzero.
 
