@@ -41,6 +41,19 @@ Every config key, project settings and dedicated leads, remote hosts, and where 
 | `typing_marker` | how a harness's prompt line starts (a regular expression, default Claude's `❯` and Codex's `›`); a prompt it doesn't match is treated as empty. The engine never nudges over typed text there, and `send` refuses it (`--queue` waits for it to clear, `--force` sends anyway) |
 | `screen_chrome` | default `["Jump to bottom"]`: text a terminal draws over its own screen (the hint shown while scrolled up). A screen line containing one has lost the agent's words, so a block's status line (`now`) skips it |
 
+Every write of a setting is checked against one table of known keys, types and ranges
+(`engine/node/src/shared/settingsSchema.ts`): `rex-effort config set`, Settings in the app and the browser, the Agents
+editor and project setup. An unknown key is refused with the settings its name is close to (`nudges`: did you mean
+`burst.nudges`, `nudge_max` or `nudge_after`?), a value of the wrong type or out of range is refused with what is
+expected, and nothing is written. Counts and intervals are whole numbers: `nudge_after` 1 to 604800 seconds,
+`interval` 1 to 86400, `pr_poll_seconds` 0 to 86400, `since_days` 1 to 3650, `nudge_max` 0 to 1000; `ticket`,
+`typing_marker` and the `match` of `folders` and `roles` must be valid regular expressions. `session`, `name`,
+`state`, `archive`, `project`, `project_lead`, `project_lead_generation`, `own_checkout` and `_provisioning` are
+written by Effort and refused; `hosts` and `bridgeNames` are global only. `config set` takes JSON, or plain text
+for a key that takes text (`config set burst.profiles.ui.model 007`). A value already in a file that the table
+refuses, or a key that is no setting, is listed by `rex-effort settings` (`--problems` for only those) and by
+`doctor`; `config unset` removes it.
+
 Linear status appears when `LINEAR_API_KEY` is set: `open` runs every Board under `dev-env --` when
 `~/.rex-effort/.env.onepass` exists (one reference pair for all efforts).
 

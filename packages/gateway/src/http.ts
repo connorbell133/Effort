@@ -39,6 +39,18 @@ export function allowedOrigin(origin: string | undefined, devUrl = process.env.E
 /** The largest POST body: one upload's base64 (4/3 of its bytes) plus room for its other arguments. */
 export const MAX_BODY_BYTES = Math.ceil(MAX_UPLOAD_BYTES / 3) * 4 + 64 * 1024;
 class TooLarge extends Error {}
+/** The request itself is malformed: the caller's mistake, answered 400 with the reason. */
+class BadRequest extends Error {}
+
+/**
+ * A refusal of the request's own input: a body that is not a JSON array, or arguments the SDK or engine refused as an
+ * invalid request (a wrong type, an unknown setting). Answered 400, so a client and the logs can tell it from a fault.
+ */
+export const isBadRequest = (error: unknown): boolean => {
+  for (let e = error, depth = 0; e && typeof e === "object" && depth < 5; e = (e as { cause?: unknown }).cause, depth++)
+    if (e instanceof BadRequest || ((e as { name?: unknown }).name === "EngineError" && (e as { code?: unknown }).code === "invalid_request")) return true;
+  return false;
+};
 
 async function body(req: IncomingMessage, limit: number): Promise<unknown[]> {
   if (Number(req.headers["content-length"]) > limit) throw new TooLarge();
@@ -50,8 +62,9 @@ async function body(req: IncomingMessage, limit: number): Promise<unknown[]> {
     chunks.push(chunk);
   }
   const s = Buffer.concat(chunks).toString("utf8");
-  const args = s ? JSON.parse(s) : [];
-  if (!Array.isArray(args)) throw new Error("body must be a JSON array of arguments");
+  let args: unknown;
+  try { args = s ? JSON.parse(s) : []; } catch (e) { throw new BadRequest("body is not JSON: " + (e as Error).message); }
+  if (!Array.isArray(args)) throw new BadRequest("body must be a JSON array of arguments");
   return args;
 }
 
@@ -214,6 +227,7 @@ export function serveBridge<Event extends object>(
       if (isNotFound(e)) return send(404, { error: e?.message ?? String(e), code: "not_found" });
       // This host's engine is starting, stopped or without Rex: say which, so every screen can show the cause.
       if (isHostUnavailable(e)) return send(503, { error: e.message, code: e.code });
+      if (isBadRequest(e)) return send(400, { error: e?.message ?? String(e), code: "invalid_request" });
       send(500, { error: e?.message ?? String(e) });
     }
   });

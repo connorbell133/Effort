@@ -635,8 +635,12 @@ export async function sweep(
   return out;
 }
 
-export function boardText(d: Bag) {
-  const color = (s: string, c: string) => (c ? `\x1b[${c}m${s}\x1b[0m` : s);
+/** Colour only for a terminal that wants it: never into a pipe or a file, never with NO_COLOR set (no-color.org). */
+export const wantsColor = (stream: { isTTY?: boolean }, env: NodeJS.ProcessEnv = process.env) => !!stream.isTTY && !env.NO_COLOR;
+
+/** The plain-text board; `colored` adds terminal colour codes, so only a caller writing to a terminal passes it. */
+export function boardText(d: Bag, colored = false) {
+  const color = (s: string, c: string) => (c && colored ? `\x1b[${c}m${s}\x1b[0m` : s);
   const title = (s: string, c: string) => "\n" + color("▌ " + s, "1;" + c);
   const out = [
     color(" " + d.session + " ", "1;97;45") + " " + color(new Date(d.at).toTimeString().slice(0, 8), "2"),
@@ -771,7 +775,7 @@ export async function modelCommand(cmd: string, _args: string[], cfg: Bag, value
       const d = await collect(cfg, { writeSignals: !!release });
       if (release) await autoAct(cfg, d, detachMemo(), true, startStandaloneQueueWhenReady);
       else if (!values.dry_run) await startDue(cfg, d.blocks, startStandaloneQueueWhenReady);
-      console.log(boardText(d));
+      console.log(boardText(d, wantsColor(process.stdout)));
     } finally {
       release?.();
     }

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { commandMetadata } from "../commandMetadata.ts";
 import { help as previousHelp, parse as previousParse } from "../../../../engine/node/src/engine/args.ts";
 import { help, parse } from "./arguments.ts";
-import { runShell, type CommandAdapter, type ShellStreams } from "./run.ts";
+import { runShell, terminalColor, type CommandAdapter, type ShellStreams } from "./run.ts";
 
 function fake(stdin = "") {
   const result = { stdout: "", stderr: "", status: 0, reads: 0 };
@@ -77,4 +77,15 @@ test("interrupted adapters preserve already-written progress and the reported si
     });
   });
   assert.deepEqual(f.result, { stdout: "queued\n", stderr: "Cancelled.\n", status: 130, reads: 0 });
+});
+
+test("text output is coloured only for a terminal without NO_COLOR, and a fake stream is plain (EFT-303)", async () => {
+  assert.equal(terminalColor({ isTTY: true }, {}), true);
+  assert.equal(terminalColor({ isTTY: false }, {}), false, "a pipe or a file");
+  assert.equal(terminalColor({}, {}), false);
+  assert.equal(terminalColor({ isTTY: true }, { NO_COLOR: "1" }), false);
+  assert.equal(terminalColor({ isTTY: true }, { NO_COLOR: "" }), true, "an empty NO_COLOR is unset (no-color.org)");
+  let seen: boolean | undefined;
+  await fake().run(["board"], async invocation => { seen = invocation.color; });
+  assert.equal(seen, false);
 });

@@ -73,6 +73,13 @@ test("serves the method table: list, call with JSON args, errors, unknown names,
       fail: async () => {
         throw new Error("rex-effort -e x: no Rex session named x");
       },
+      refused: async () => {
+        // What the SDK throws when the engine refuses a request's input, such as a setting of the wrong type.
+        throw Object.assign(new Error("Engine operation failed"), { cause: Object.assign(new Error("nudge_after: expected a whole number"), { name: "EngineError", code: "invalid_request" }) });
+      },
+      broken: async () => {
+        throw Object.assign(new Error("engine fault"), { name: "EngineError", code: "operation_failed" });
+      },
     },
     (cb) => {
       subs.add(cb);
@@ -83,7 +90,7 @@ test("serves the method table: list, call with JSON args, errors, unknown names,
   t.after(() => server.close());
   const port = (server.address() as AddressInfo).port;
 
-  assert.deepEqual(JSON.parse((await call(port, "GET", "/bridge")).body), ["board", "send", "fail"]);
+  assert.deepEqual(JSON.parse((await call(port, "GET", "/bridge")).body), ["board", "send", "fail", "refused", "broken"]);
   assert.deepEqual(await call(port, "POST", "/bridge/board", { body: '["Mac app"]' }), { status: 200, body: '{"name":"Mac app"}' });
   // Nothing loaded yet: answered at once, never held open for the slow CLI run (a change event follows).
   assert.deepEqual(await call(port, "POST", "/bridge/board", { body: '["cold"]' }), { status: 202, body: "null" });
@@ -92,9 +99,17 @@ test("serves the method table: list, call with JSON args, errors, unknown names,
   const failed = await call(port, "POST", "/bridge/fail");
   assert.equal(failed.status, 404);
   assert.deepEqual(JSON.parse(failed.body), { error: "rex-effort -e x: no Rex session named x", code: "not_found" });
+  // Input the engine refused is a client error too; a fault inside it is still a server failure.
+  assert.deepEqual(await call(port, "POST", "/bridge/refused"), { status: 400, body: '{"error":"Engine operation failed","code":"invalid_request"}' });
+  assert.equal((await call(port, "POST", "/bridge/broken")).status, 500);
   assert.equal((await call(port, "POST", "/bridge/toString")).status, 404); // own methods only, not the prototype's
   assert.equal((await call(port, "GET", "/bridge/board")).status, 404);
-  assert.equal((await call(port, "POST", "/bridge/board", { body: '{"a":1}' })).status, 500);
+  // A malformed body is the caller's mistake, answered 400 with the reason, never a server failure (EFT-302).
+  assert.deepEqual(await call(port, "POST", "/bridge/board", { body: '{"a":1}' }),
+    { status: 400, body: '{"error":"body must be a JSON array of arguments","code":"invalid_request"}' });
+  const truncated = await call(port, "POST", "/bridge/board", { body: "[" });
+  assert.equal(truncated.status, 400);
+  assert.match(JSON.parse(truncated.body).error, /^body is not JSON: /);
   assert.equal((await call(port, "POST", "/bridge/board", { body: "[]", host: "evil.com" })).status, 403);
   assert.equal((await call(port, "GET", "/bridge/events", { host: "evil.com" })).status, 403);
 
@@ -382,7 +397,8 @@ test("remote callers cannot dispatch engine protocol requests or bypass bridge a
   const forwarded = { "x-effort-via": "fixture" };
   assert.equal((await call(port, "POST", "/bridge/poll", { host, body, headers: forwarded })).status, 401);
   const authorized = { ...forwarded, authorization: "Bearer fixture" };
-  assert.equal((await call(port, "POST", "/bridge/poll", { host, body, headers: authorized })).status, 500);
+  // An engine protocol envelope is no argument list: refused as a malformed request, never dispatched.
+  assert.equal((await call(port, "POST", "/bridge/poll", { host, body, headers: authorized })).status, 400);
   const discovered = JSON.parse((await call(port, "GET", "/bridge/info", { host, headers: authorized })).body);
   for (const name of denied) {
     assert.equal(discovered.methods.includes(name), false);

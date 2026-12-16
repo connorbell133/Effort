@@ -613,7 +613,9 @@ export function doctor(cfg: Bag, live?: Set<string>, blocks?: Bag[], others = tr
     .filter((r) => r.problem)
     .map((r) => `setting ${r.key}: ${r.problem}`);
   if (!labels.has(cfg.session)) {
-    if (!st.closed) out.push(`no Rex session named '${cfg.session}': rex-effort new, or fix "session" in ${cfg._path}`);
+    // With no effort file, the name is neither an effort nor a session: there is no file to fix.
+    if (!cfg._path) out.push(`no effort or Rex session named '${cfg.session}': rex-effort new ${JSON.stringify(cfg.session)} starts one`);
+    else if (!st.closed) out.push(`no Rex session named '${cfg.session}': rex-effort new, or fix "session" in ${cfg._path}`);
     return out;
   }
   if (cfg._path && !engineOf(cfg))

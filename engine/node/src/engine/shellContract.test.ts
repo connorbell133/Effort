@@ -108,3 +108,43 @@ test("shell baseline preserves supported hosted wait and explicit-file direct sc
   assert.equal(spans.filter(span => span.name === "effort.host.signal.wait").length, 1,
     "the canonical effort used the real owner and the explicitly selected config did not");
 });
+
+test("doctor for a name with no effort file says there is no such effort, never 'fix session in undefined' (EFT-303)", async t => {
+  const f = shellHome(t);
+  const doctor = await f.run(["-e", "NoSuch", "doctor"]);
+  assert.doesNotMatch(doctor.stdout, /undefined/);
+  assert.ok(doctor.stdout.includes("no effort or Rex session named 'NoSuch': rex-effort new \"NoSuch\" starts one\n"), doctor.stdout);
+});
+
+test("config set refuses an unknown key, a wrong type and a range, writes nothing, and settings and doctor flag a stored one (EFT-301)", async t => {
+  const f = shellHome(t);
+  const path = join(f.config, "efforts", "Ghost.json");
+  const saved = '{"session":"Ghost"}';
+  writeFileSync(path, saved);
+  const set = (...argv: string[]) => f.run(["-e", "Ghost", "config", "set", ...argv]);
+  for (const [argv, message] of [
+    [["nudge_after", "-5"], "nudge_after: expected a whole number from 1 to 604800 (got -5)"],
+    [["nudge_after", '"abc"'], 'nudge_after: expected a whole number from 1 to 604800 (got "abc")'],
+    [["nudge_after", "1e20"], "nudge_after: expected a whole number from 1 to 604800 (got 100000000000000000000)"],
+    [["nudges", '"lots"'], "no setting named nudges; did you mean burst.nudges, nudge_max or nudge_after?"],
+    [["session", '"nope"'], "session is managed by Effort: the Rex session is the effort's identity: start a new effort with rex-effort new"],
+  ] as const) assert.deepEqual(await set(...argv), failed(message + "\n"), argv.join(" "));
+  assert.equal(readFileSync(path, "utf8"), saved, "nothing was written");
+  assert.equal((await set("nudge_after", "90")).code, 0);
+  assert.equal(JSON.parse(readFileSync(path, "utf8")).nudge_after, 90);
+
+  // Values written by hand (or by an older version) are reported, not hidden.
+  writeFileSync(path, JSON.stringify({ session: "Ghost", nudge_after: "abc", nudges: "lots", burst: { profiles: { ui: { shared: "yes" } } } }));
+  const settings = await f.run(["-e", "Ghost", "settings"]);
+  assert.match(settings.stdout, /nudge_after\s+effort\s+abc\n\s+!! expected a whole number from 1 to 604800/);
+  assert.match(settings.stdout, /nudges\s+effort\s+lots\n\s+!! not a setting; did you mean burst.nudges, nudge_max or nudge_after\?/);
+  assert.match(settings.stdout, /burst.profiles.ui.shared\s+effort\s+yes\n\s+!! expected true or false/);
+  assert.match(settings.stdout, /settings, 3 with a problem/);
+  const doctor = await f.run(["-e", "Ghost", "doctor"]);
+  for (const line of ["setting nudge_after: expected a whole number from 1 to 604800", "setting burst.profiles.ui.shared: expected true or false"])
+    assert.ok(doctor.stdout.includes(line), doctor.stdout);
+  // A stray key can be removed; a key the engine owns cannot.
+  assert.equal((await f.run(["-e", "Ghost", "config", "unset", "nudges"])).code, 0);
+  assert.equal(Object.hasOwn(JSON.parse(readFileSync(path, "utf8")), "nudges"), false);
+  assert.match((await f.run(["-e", "Ghost", "config", "unset", "session"])).stderr, /managed by Effort/);
+});

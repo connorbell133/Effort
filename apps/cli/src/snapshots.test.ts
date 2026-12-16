@@ -5,7 +5,7 @@ import { commandMetadata } from "./commandMetadata.ts";
 import { runShell } from "./shell/run.ts";
 import { runSnapshot, snapshotOperation } from "./snapshots.ts";
 
-async function transcript(args: string[], reply: unknown, effort?: string) {
+async function transcript(args: string[], reply: unknown, effort?: string, color = false) {
   const calls: unknown[] = [];
   const client = {
     async requestEngine(op: string, params: unknown) {
@@ -20,7 +20,7 @@ async function transcript(args: string[], reply: unknown, effort?: string) {
     if (options) handled = await runSnapshot(request, options, client, effort);
   }, {
     stdin: () => "", stdout: chunk => { out += chunk; }, stderr: chunk => { err += chunk; },
-    exit: code => { status = code; }, withInterruption: fn => fn(new AbortController().signal),
+    exit: code => { status = code; }, withInterruption: fn => fn(new AbortController().signal), color,
   });
   return { calls, out, err, status, handled };
 }
@@ -102,4 +102,17 @@ test("archive display consumes a verified inventory without exposing transport m
   assert.equal(result.out, "nothing archived\n");
   assert.equal((await transcript(["archived", "--json"], { session: null, observedAt: "now", rows: [] }, "Demo")).out, "[]\n");
   assert.equal((await transcript(["archived"], Error("Rex link down"), "Demo")).err, "Rex link down\n");
+});
+
+test("board writes colour only to a terminal that takes it: never into a pipe or with NO_COLOR (EFT-303)", async () => {
+  const details = {
+    session: "Demo", revision: { observedAt: "2026-12-16T05:00:00Z" }, merge: [], asks: [], progress: [],
+    agents: ["block:w"], blocks: [{ id: "block:w", name: "Worker", folder: "Agents", state: "working", since: "2026-12-16T04:00:00Z" }],
+    checkouts: [], checkoutTree: [],
+  };
+  const plain = await transcript(["board"], details, "Demo");
+  assert.equal(plain.status, 0);
+  assert.match(plain.out, /^ Demo  \d\d:\d\d:\d\d\n\n▌ INBOX \(0\)/);
+  assert.doesNotMatch(plain.out, /\x1b\[/);
+  assert.match((await transcript(["board"], details, "Demo", true)).out, /\x1b\[1;97;45m Demo \x1b\[0m/);
 });

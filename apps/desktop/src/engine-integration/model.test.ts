@@ -692,7 +692,10 @@ test("mapSource and the board's CHECKOUTS section: the checkout map from one col
   };
   assert.deepEqual(mapSource(d).prs, [{ url: "u1", state: "open", ci: "pass", merge_ready: true }]);
   assert.deepEqual(mapSource(d).asks, ["b:w"]);
-  const text = boardText(d).replace(/\x1b\[[0-9;]*m/g, "");
+  const text = boardText(d);
+  // Plain unless the caller writes to a terminal that takes colour (EFT-303).
+  assert.doesNotMatch(text, /\x1b\[/);
+  assert.match(boardText(d, true), /\x1b\[1;97;45m fx \x1b\[0m/);
   assert.match(text, /CHECKOUTS\n  r  main checkout  main, 2 uncommitted, #1 open · checks pass · ready  ▲ worker needs you/);
   assert.doesNotMatch(boardText({ ...d, checkouts: [] }), /CHECKOUTS/);
 });

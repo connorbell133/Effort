@@ -115,6 +115,9 @@ A call about a Rex session, effort or block the host does not have answers 404 w
 not 500, so a stale link reads differently from a failing engine. Asking a plain Rex session for its project
 (`inspectProject`) is the same case: the session has no effort config, so it answers 404. The app then shows "Session not found" with a
 way home, and unknown pages, Settings sections and project links get their own not-found pages.
+A malformed request answers 400 with `{"error", "code": "invalid_request"}`: a body that is not JSON or not an
+array of arguments, or input the engine refuses, such as a setting of the wrong type. 500 is left for a failure on
+the host.
 Both bridges listen on loopback, validate Host and Origin, and require JSON for POST requests. Configure a bridge
 password with `rex-effort serve --password show` or `REX_EFFORT_BRIDGE_PASSWORD`. Browser sign-in uses a
 session cookie and named peers send a bearer password. The dev server proxies `/bridge` to the listening

@@ -16,15 +16,15 @@ import {
 import { topLevel } from "./gitinfo.ts";
 import { projectOf, projectPath } from "./project.ts";
 import type { ProjectConfig } from "../shared/effort.ts";
+import { PROFILE_FIELDS, settingProblem } from "../shared/settingsSchema.ts";
 import { safePattern, type Bootstrap } from "./checkoutRuntime.ts";
 
 const object = (v: unknown): v is Bag => !!v && typeof v === "object" && !Array.isArray(v);
 const directory = join(effortHome, "projects");
 const pathOf = (key: string) => join(directory, createHash("sha256").update(key).digest("hex") + ".json");
 const unsafeKeys = ["__proto__", "constructor", "prototype"];
-const profileFields = new Set([
-  "agent", "model", "effort", "until", "place", "dir", "shared", "skills", "prompt", "proof", "plugin", "tools", "readonly",
-]);
+// A project profile takes the typed fields only: a harness flag of your own stays in global or effort settings.
+const profileFields = new Set(Object.keys(PROFILE_FIELDS));
 type Resolution = {
   records?: Bag[];
   members?: Bag[];
@@ -157,18 +157,8 @@ export const projectOwnedKey = (key: string) =>
 /** The project's Checkout policy: set on the project itself, never promoted from a member effort. */
 export const projectPolicyKey = (key: string) => key === "burst.checkout_policy" || key.startsWith("burst.checkout_policy.");
 /** checkout_policy.max_checkouts: a whole number 0 or more, 0 for no cap. -1, 1.5 and 1e20 are refused, not read as "no cap". */
-/**
- * What a refused max_checkouts is told, on every route that refuses one. It names both halves of the rule: "a whole
- * number" alone reads as if -1 passes it (EFT-275).
- */
-export const CHECKOUT_CAP_RULE = "expected a whole number 0 or more, 0 for no cap";
-export const validCheckoutCap = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
-const policyFields: Record<string, (v: unknown) => boolean> = {
-  mode: v => ["automatic", "ask", "manual"].includes(v as string),
-  max_checkouts: validCheckoutCap,
-  protected: v => Array.isArray(v) && v.every(p => typeof p === "string"),
-  pinned: v => Array.isArray(v) && v.every(p => typeof p === "string"),
-};
+// The max_checkouts rule lives in the settings schema with every other key's; these names stay for their importers.
+export { CHECKOUT_CAP_RULE, validCheckoutCap } from "../shared/settingsSchema.ts";
 
 export function projectConfig(cfg: Bag, identity = projectIdentity(cfg), includeLegacyFields = false): ProjectConfig {
   if (!identity) throw Error("This effort has no known project checkout");
@@ -270,8 +260,10 @@ function validate(data: Bag) {
   }
   if (data.burst.checkout_policy !== undefined) {
     if (!object(data.burst.checkout_policy)) throw Error("checkout_policy: expected an object");
-    for (const [key, value] of Object.entries(data.burst.checkout_policy))
-      if (!Object.hasOwn(policyFields, key) || !policyFields[key]!(value)) throw Error("invalid checkout_policy field: " + key);
+    for (const [key, value] of Object.entries(data.burst.checkout_policy)) {
+      const problem = settingProblem("global", "checkout_policy." + key, value);
+      if (problem) throw Error("invalid checkout_policy field: " + problem);
+    }
   }
   if (data.burst.default !== undefined && typeof data.burst.default !== "string") throw Error("default: expected profile name");
   if (data.burst.profiles !== undefined && !object(data.burst.profiles)) throw Error("profiles: expected an object");
@@ -280,11 +272,8 @@ function validate(data: Bag) {
     if (!/^[\w-]+$/.test(name) || reserved || !object(profile)) throw Error("invalid burst profile: " + name);
     for (const [key, value] of Object.entries(profile)) {
       if (!profileFields.has(key)) throw Error("unsupported profile field: " + key);
-      let valid = typeof value === "string";
-      if (key === "skills") valid = Array.isArray(value) && value.every(skill => typeof skill === "string");
-      if (["shared", "proof", "readonly"].includes(key)) valid = typeof value === "boolean";
-      if (!valid) throw Error("invalid profile field: " + key);
-      if (key === "place" && !["dir", "worktree"].includes(value as string)) throw Error("place: expected dir or worktree");
+      const problem = settingProblem("global", `profiles.${name}.${key}`, value);
+      if (problem) throw Error("invalid profile field: " + problem);
     }
   }
 }

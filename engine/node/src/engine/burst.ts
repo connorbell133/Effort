@@ -1,5 +1,6 @@
 import type { SkillCheck } from "../shared/effort.ts";
-import { CHECKOUT_CAP_RULE, projectConfig, projectIdentity, validCheckoutCap } from "./projectConfig.ts";
+import { projectConfig, projectIdentity } from "./projectConfig.ts";
+import { HARNESS_KINDS, storedProblems } from "../shared/settingsSchema.ts";
 import {
   existsSync,
   linkSync,
@@ -23,7 +24,7 @@ import type { Profile, SettingRow } from "../shared/effort.ts";
 
 const starterDir = join(engineResources, "starter");
 export const starter: Bag = JSON.parse(readFileSync(join(starterDir, "burst.json"), "utf8"));
-export const kinds = ["claude", "codex", "opencode"];
+export const kinds: readonly string[] = HARNESS_KINDS;
 const options = ["model", "effort", "plugin", "skills", "tools"];
 const notFlags = ["cmd", "prompt", "dialogs", "kind", "models", "default_model", "thread", "resume", "continue", "hooks"];
 export const expand = (p: string) => (p === "~" ? homedir() : p.startsWith("~/") ? join(homedir(), p.slice(2)) : p);
@@ -362,12 +363,14 @@ function flat(d: Bag, pre = "", out: Bag = Object.create(null)): Bag {
   return out;
 }
 export function problems(c: Bag): Bag {
-  const out: Bag = Object.create(null);
-  if (c.default && !own(c.profiles, c.default)) out.default = "no such profile";
-  for (const [n, h] of Object.entries<Bag>(c.agents))
-    if (h.kind && !kinds.includes(h.kind)) out[`agents.${n}.kind`] = `no kind '${h.kind}'; kinds: ${kinds.join(", ")}`;
+  // Types and ranges first, from the settings schema, over the merged settings (global-only keys included).
+  const out: Bag = Object.assign(Object.create(null), storedProblems("global",
+    Object.fromEntries(Object.entries(c).filter(([k]) => !k.startsWith("_")))));
+  if (c.default && !own(c.profiles, c.default)) out.default ??= "no such profile";
   for (const n of Object.keys(c.profiles)) {
     const key = "profiles." + n + ".";
+    // A profile with a value of the wrong type is reported as that; what it would run is judged once it is fixed.
+    if (Object.keys(out).some(k => k === key.slice(0, -1) || k.startsWith(key))) continue;
     let p: Bag;
     try {
       p = resolveProfile(c, n);
@@ -400,19 +403,9 @@ export function problems(c: Bag): Bag {
       out[key + "proof"] = "proof is required but no skill says how: add your proof skill to skills";
   }
   for (const [n, list] of Object.entries<string[]>(c.checks || {})) {
+    if (!Array.isArray(list)) continue;
     const bad = list.filter((s) => !["pr", "proof", "green", "report"].includes(s) && !own(c.check_commands || {}, s));
     if (bad.length) out["checks." + n] = "no check named " + bad.join(", ") + ": it never passes";
-  }
-  const mode = c.checkout_policy?.mode;
-  if (mode !== undefined && !["automatic", "ask", "manual"].includes(mode))
-    out["checkout_policy.mode"] = `no mode '${mode}'; modes: automatic, ask, manual`;
-  const cap = c.checkout_policy?.max_checkouts;
-  if (cap !== undefined && !validCheckoutCap(cap))
-    out["checkout_policy.max_checkouts"] = CHECKOUT_CAP_RULE;
-  for (const k of ["protected", "pinned"]) {
-    const v = c.checkout_policy?.[k];
-    if (v !== undefined && typeof v !== "string" && !(Array.isArray(v) && v.every((s) => typeof s === "string")))
-      out["checkout_policy." + k] = "expected a list of checkout paths";
   }
   try {
     promptFile(c, c.conventions);
@@ -427,24 +420,33 @@ export function settings(cfg: Bag, options?: { initialize?: boolean }): SettingR
     glob = flat(c._global),
     mine = flat(cfg.burst || {}),
     bad = problems(c),
-    project = flat(c._project);
+    project = flat(c._project),
+    // What the effort's own file holds that the settings schema refuses (an unknown key, a wrong type or range).
+    stored = storedProblems("effort", raw);
+  for (const [k, v] of Object.entries(stored)) if (k.startsWith("burst.")) bad[k.slice("burst.".length)] ??= v;
   const rows = Object.keys(defaults)
     .filter((k) => k !== "burst")
     .map((k): SettingRow => {
       const invalid =
-        k === "merge_ready"
+        k === "merge_ready" && Array.isArray(cfg[k])
           ? cfg[k].filter(
-              (s: string) => !["ready", "green", "approved", "proof"].includes(s) && !own(c.check_commands || {}, s),
+              (s: unknown) => !["ready", "green", "approved", "proof"].includes(s as string) && !own(c.check_commands || {}, s as string),
             )
           : [];
+      const problem = Object.entries(stored).find(([key]) => key === k || key.startsWith(k + "."));
       return {
         area: "Effort",
         key: k,
         value: cfg[k],
         source: own(raw, k) ? "effort" : "built-in",
-        problem: invalid.length ? `no check named ${invalid.join(", ")}: never merge-ready` : "",
+        problem: problem ? (problem[0] === k ? "" : problem[0] + ": ") + problem[1]
+          : invalid.length ? `no check named ${invalid.join(", ")}: never merge-ready` : "",
       };
     });
+  // A key in the effort's file that is no setting at all: listed so it can be seen and removed.
+  for (const [k, v] of Object.entries(stored))
+    if (!k.startsWith("burst.") && !own(defaults, k.split(".")[0]!))
+      rows.push({ area: "Effort", key: k, value: raw[k], source: "effort", problem: v });
   function area(k: string) {
     const [top, sub] = k.split(".");
     if (sub && ["profiles", "agents"].includes(top!)) return (top === "profiles" ? "Profile " : "Harness ") + sub;

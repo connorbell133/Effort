@@ -29,7 +29,7 @@ function hotkeyItem(row: WireObject) {
 
 /** Use an already connected owner. False leaves the original CLI projection in charge of output. */
 export async function runSnapshot(
-  shell: Pick<ShellInvocation, "command" | "write">, options: Options,
+  shell: Pick<ShellInvocation, "command" | "write" | "color">, options: Options,
   client: Pick<Client, "requestEngine">, effort?: string,
 ): Promise<boolean> {
   const op = snapshotOperation(shell.command, options);
@@ -45,7 +45,7 @@ export async function runSnapshot(
   if (!effort) return false;
   if (op === "board.details") {
     const d = await client.requestEngine(op, { effort });
-    if (shell.command === "board") shell.write({ kind: "text", text: boardText(d) });
+    if (shell.command === "board") shell.write({ kind: "text", text: boardText(d, Date.now(), !!shell.color) });
     else if (shell.command === "blocks") {
       for (const text of blockLines(d)) shell.write({ kind: "text", text });
     } else {
