@@ -110,7 +110,8 @@ The desktop bridge uses its existing block ID calls for these reads.
 and method names, and `POST /bridge/NAME` takes arguments as a JSON array. `GET /bridge/events` streams changes
 as Server-Sent Events. The independent gateway also reports its package version as `artifactVersion`.
 A call about a Rex session, effort or block the host does not have answers 404 with `{"error", "code": "not_found"}`,
-not 500, so a stale link reads differently from a failing engine. The app then shows "Session not found" with a
+not 500, so a stale link reads differently from a failing engine. Asking a plain Rex session for its project
+(`inspectProject`) is the same case: the session has no effort config, so it answers 404. The app then shows "Session not found" with a
 way home, and unknown pages, Settings sections and project links get their own not-found pages.
 Both bridges listen on loopback, validate Host and Origin, and require JSON for POST requests. Configure a bridge
 password with `rex-effort serve --password show` or `REX_EFFORT_BRIDGE_PASSWORD`. Browser sign-in uses a
