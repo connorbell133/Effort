@@ -61,7 +61,8 @@ if (args[0] === "do" && args[1] === "--all") {
       "Example Session": "session:example", "Other Session": "session:other", "Release @ QA": "session:plain",
       "Long Session": ${JSON.stringify(longSession)}, "Oversized Session": ${JSON.stringify(longSession + "s")},
     };
-    reply({ sid: sessions[query.name] });
+    // snap.lua answers a session id that Rex lists as itself (EFT-299).
+    reply({ sid: Object.values(sessions).includes(query.name) ? query.name : sessions[query.name] });
   } else {
     assert.equal(query.sid, args[2]);
     assert.equal(query.metadata_only, true);

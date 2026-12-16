@@ -1,6 +1,6 @@
 import { isAbsolute } from "node:path";
 import { EngineError, engineRecord } from "../shared/engineProtocol.ts";
-import { loadConfig, rex, sessionId, snapshotArgs, type Bag } from "./core.ts";
+import { loadConfig, rex, effortSessionId, snapshotArgs, type Bag } from "./core.ts";
 import { operationFingerprint, operationJournal } from "./operationJournal.ts";
 import { runWindowBlock, runWindowSession, runWindowValidators, type RunWindowParams, type RunWindowResult } from "../shared/runWindowProtocol.ts";
 
@@ -32,7 +32,7 @@ export async function runWorkflowOperation(
 
     signal?.throwIfAborted();
     const cfg = loadConfig(params.effort, { allowPath: false });
-    const session = sessionId(cfg.session);
+    const session = effortSessionId(cfg);
     if (!runWindowSession(session)) throw new EngineError("operation_failed", "Rex did not identify a valid source session.");
     const snapshot = JSON.parse(rex(...snapshotArgs({ sid: session, only: params.block, metadata_only: true })));
     const source = (Array.isArray(snapshot?.blocks) ? snapshot.blocks : []).find((row: Bag) =>

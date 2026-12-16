@@ -85,7 +85,7 @@ test("the portfolio row of a damaged effort carries the problem instead of faili
 test("doctor names the damaged effort, from that effort and from any other", () => {
   const broken = effort("doc-broken", truncated);
   const other = effort("doc-other", "{}");
-  const live = new Set([broken.session, other.session]);
+  const live = [broken, other].map((cfg, n) => ({ session_id: "session:doc-" + n, label: cfg.session }));
   assert.match(doctor(broken, live, [])[0]!, /effort doc-broken: its state file .* is damaged .* doctor --repair/);
   assert.ok(doctor(other, live, []).some(line => /effort doc-broken: its state file .* is damaged/.test(line)));
   // With no blocks given, doctor reads the live session's blocks, which needs state: the damage is reported before that

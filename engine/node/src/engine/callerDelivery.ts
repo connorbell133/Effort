@@ -5,7 +5,7 @@ import { FINISH_OPERATION_TIMEOUT_MS, PR_OPEN_TIMEOUT_MS } from "../shared/finis
 import { UPKEEP_TIMEOUT_MS, applyUpkeep, previewUpkeep } from "./upkeepOperation.ts";
 import { withCommandDeadline } from "./commandDeadline.ts";
 import { callerForConfig } from "./configReads.ts";
-import { loadConfig, rawBlocks, sessions, type Bag } from "./core.ts";
+import { effortSession, loadConfig, rawBlocks, sessions, type Bag } from "./core.ts";
 import { runFinishOperation } from "./finishOperations.ts";
 import { withProjectResolution } from "./projectConfig.ts";
 import { runTerminalOperation } from "./terminalOperations.ts";
@@ -30,7 +30,7 @@ async function dispatch(cfg: Bag, request: Request, signal: AbortSignal) {
   switch (op) {
     case "archived": {
       try {
-        const sid = sessions().find(s => s.label === cfg.session || s.session_id === cfg.session)?.session_id;
+        const sid = effortSession(cfg, sessions())?.session_id;
         return archived(cfg, new Set(sid ? rawBlocks(sid, cfg).map(row => row.id) : []));
       } catch {
         return archived(cfg);

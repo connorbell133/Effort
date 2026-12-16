@@ -25,7 +25,7 @@ import { describeArea, handOver, parseOwns, policyFor, type CheckoutRole } from 
 import { syncGuard } from "./sharedCheckouts.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import {
-  requireEffort,
+  bindSession, effortSession, requireEffort,
   acquireLock,
   api,
   configFiles,
@@ -46,7 +46,7 @@ import {
   scope,
   sendText,
   sendWork,
-  sessionId,
+  effortSessionId,
   sessions,
   stateDir,
   successor,
@@ -93,7 +93,7 @@ import { executable, harnessExitedNotice, running, runtimeCommand, supervise, su
 const directory = (p: string) => statSync(p, { throwIfNoEntry: false })?.isDirectory();
 const json = (o: unknown) => console.log(JSON.stringify(o));
 function openBoard(cfg: Bag) {
-  const sid = sessionId(cfg.session),
+  const sid = effortSessionId(cfg),
     view = JSON.parse(rex("session", "inspect", sid, "--json"));
   if (view.windows.some((w: Bag) => w.label?.startsWith("Board"))) throw Error("a Board window already exists");
   const managed = process.env.REX_EFFORT_DIRECT_ENGINE !== "1" && cfg._path && resolve(cfg._path) === resolve(effortHome, "efforts", cfg.name + ".json");
@@ -114,7 +114,8 @@ export function standing() {
     path = join(effortHome, "efforts", name + ".json");
   if (!sessions().some((s) => s.label === name)) {
     const sid = rex("session", "new", name, "--window", "Home", "-c", expand(st.dir)).trim();
-    if (!existsSync(path)) initConfig(name, name);
+    if (!existsSync(path)) initConfig(name, name, sid.startsWith("session:") ? { session_id: sid } : {});
+    else bindSession(loadConfig(path), sid);
     openBoard(loadConfig(path));
     collapseInRex(burst, sid);
   } else if (!existsSync(path)) initConfig(name, name);
@@ -142,7 +143,7 @@ function persistLead(receipt: Bag) {
   const path = join(effortHome, "efforts", slug + ".json");
   if (!existsSync(path)) initConfig(label, slug, {
     orchestrator: "Orchestrator", project: { host: project.host, root: project.root }, project_lead: project.key,
-    project_lead_generation: generation, agent_cmd: agent, ...identityFields(receipt.requestId, session, block),
+    project_lead_generation: generation, agent_cmd: agent, session_id: session, ...identityFields(receipt.requestId, session, block),
   });
   const cfg = loadConfig(path);
   if (cfg.project_lead !== project.key || cfg.project_lead_generation !== generation)
@@ -303,7 +304,7 @@ async function startEffort(name: string, slug: string, a: Bag, c: Bag, project: 
     try {
       const path = initConfig(name, slug, { orchestrator: "Orchestrator", project: project && { host: project.host, root: project.root },
         ...(a.agent && { agent_cmd: a.agent }), ...(own && { own_checkout: own }),
-        ...identityFields(provisioning?.requestId, created.session_id, orchestrator) });
+        ...(created.session_id && { session_id: created.session_id }), ...identityFields(provisioning?.requestId, created.session_id, orchestrator) });
       made = loadConfig(path);
     } catch (error) {
       // No config names the session just made: an orchestrator left in it would run with no effort of its own, or read
@@ -401,9 +402,10 @@ function followLeadLabel(candidate: Bag, session: Bag, live: Bag[], configs: Bag
     const raw = readJson(candidate._path);
     if (raw.session !== candidate.session || raw.project_lead !== candidate.project_lead)
       throw new ProjectLeadError("lead_identity", "The team lead configuration changed. Reopen the project to check its current session.", { session: session.session_id });
-    writeJson(candidate._path, { ...raw, session: label });
+    writeJson(candidate._path, { ...raw, session: label, session_id: session.session_id });
   });
   candidate.session = label;
+  candidate.session_id = session.session_id;
 }
 
 /** Rex may publish program status after session.create returns. Its IDs are available immediately. */
@@ -459,7 +461,7 @@ async function currentLead(candidate: Bag, live: Bag[], configs: Bag[], wantedAg
 export function lostLead(c: Bag, live: Bag[]) {
   const st = loadState(c), saved = st.project_lead;
   if (st.closed || (saved?.block && st.archived[saved.block])) return false;
-  return !live.some(s => s.label === c.session || (saved?.session && s.session_id === saved.session));
+  return !effortSession(c, live) && !(saved?.session && live.some(s => s.session_id === saved.session));
 }
 
 function selectedOwner(cfg: Bag, host: unknown, checkout?: string) {
@@ -746,7 +748,7 @@ async function startBlock(
   context.signal?.throwIfAborted();
   let { name } = a;
   let snapshot: Bag[] | undefined, session: string | undefined;
-  const sidOf = () => session ??= sessionId(cfg.session);
+  const sidOf = () => session ??= effortSessionId(cfg);
   const readBlocks = () => snapshot ??= roles(cfg, rawBlocks(sidOf(), cfg));
   let { source: src, useDir } = burstLocation(p, a, readBlocks, context.cwd);
   if (!src) throw Error("Choose a Repo or Directory for this burst.");
@@ -1151,10 +1153,10 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
       without: a.without_skill, interrupt: !!a.interrupt, caller: currentCheckoutCaller() };
     if (a.check) {
       const hosted = await requestLocalOperation(cfg, "switch.check", request, undefined, advancedWorkflowTimeout("switch.check"));
-      return json(hosted?.result ?? switchCheck(cfg, sessionId(cfg.session), name!, a.agent, a.model, a.level, a.without_skill));
+      return json(hosted?.result ?? switchCheck(cfg, effortSessionId(cfg), name!, a.agent, a.model, a.level, a.without_skill));
     }
     const hosted = await requestLocalOperation(cfg, "switch.harness", request, undefined, advancedWorkflowTimeout("switch.harness"));
-    const result = hosted?.result ?? await switchHarness(cfg, sessionId(cfg.session), name!, a.agent, a.model, a.level, !!a.interrupt, a.without_skill);
+    const result = hosted?.result ?? await switchHarness(cfg, effortSessionId(cfg), name!, a.agent, a.model, a.level, !!a.interrupt, a.without_skill);
     for (const warning of result.warnings ?? []) console.error(warning);
     console.log(result.block);
     return;
@@ -1199,7 +1201,7 @@ async function createBurstResolved(cfg: Bag, c: Bag, a: BurstCreateOptions, cont
     blockName = a.name,
     text: string | undefined;
   if (isRecorder) {
-    const names = new Set(rawBlocks(sessionId(cfg.session), cfg).map((b) => b.name));
+    const names = new Set(rawBlocks(effortSessionId(cfg), cfg).map((b) => b.name));
     blockName ||= "recorder";
     if (!a.name) for (let i = 2; names.has(blockName); i++) blockName = "recorder-" + i;
     task = "Wait for recording requests.";
@@ -1251,7 +1253,7 @@ async function createBurstResolved(cfg: Bag, c: Bag, a: BurstCreateOptions, cont
   try {
     if (forks) {
       // burst --fork: the fork, named after the block, then the burst in it. Its work merges back locally, no PR.
-      const live = roles(cfg, rawBlocks(sessionId(cfg.session), cfg)),
+      const live = roles(cfg, rawBlocks(effortSessionId(cfg), cfg)),
         names = live.map((b) => b.name);
       blockName ||= updateState(cfg, (s) => nextName(s, names));
       if (names.includes(blockName)) throw Error("a block named " + blockName + " already exists");

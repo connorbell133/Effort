@@ -1,7 +1,7 @@
 import { resolve, join } from "node:path";
 import type { EngineParams } from "../shared/engineProtocol.ts";
 import { profiles, settings } from "./burst.ts";
-import { defaults, effortHome, loadConfig, loadState, rawBlocks, sessions, successor, type Bag } from "./core.ts";
+import { effortSession, defaults, effortHome, loadConfig, loadState, rawBlocks, sessions, successor, type Bag } from "./core.ts";
 import { projectConfig } from "./projectConfig.ts";
 import { readNotes } from "./localCommands.ts";
 
@@ -32,7 +32,7 @@ export function resolveCaller({ effort, block, session }: EngineParams<"caller.r
 
 export function callerForConfig(cfg: Bag, block?: string) {
   const current = block && successor(loadState(cfg), block);
-  const live = current && sessions().find(item => item.label === cfg.session || item.session_id === cfg.session);
+  const live = current && effortSession(cfg, sessions());
   const inEffort = live && rawBlocks(live.session_id, cfg).some(row => row.id === current);
   return { effort: cfg.name as string, ...(inEffort ? { block: current } : {}) };
 }

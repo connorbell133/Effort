@@ -1,7 +1,7 @@
 import { dirname, join } from "node:path";
 import { blockChain } from "../shared/blockChain.ts";
 import { collapseInRex } from "./collapseInRex.ts";
-import { acquireLock, loadState, rawBlocks, record, rex, root, sessions, updateState, type Bag } from "./core.ts";
+import { bindSession, effortSession, acquireLock, loadState, rawBlocks, record, rex, root, sessions, updateState, type Bag } from "./core.ts";
 import { bundle, harness, kind, loadBurst, resumeCommand } from "./burst.ts";
 import { move, selection, settle } from "./switch.ts";
 import { supervisorCommand } from "./supervisor.ts";
@@ -51,7 +51,8 @@ async function reopenLocked(cfg: Bag, spec: string, signal?: AbortSignal, provis
   const st = loadState(cfg),
     id = agentBlock(cfg, st, spec),
     agent = blockChain(st, id)[0]!;
-  const live = sessions().find((s) => s.label === cfg.session || (st.project_lead?.block === id && s.session_id === st.project_lead.session));
+  const listed = sessions();
+  const live = effortSession(cfg, listed) ?? (st.project_lead?.block === id ? listed.find((s) => s.session_id === st.project_lead.session) : undefined);
   const current = live && rawBlocks(live.session_id, cfg).find((b) => b.id === id);
   if (current && current.state !== "exited")
     return { effort: cfg.name, block: id, session: live!.label, agent, reopened: false };
@@ -91,6 +92,7 @@ async function reopenLocked(cfg: Bag, spec: string, signal?: AbortSignal, provis
     })));
     sid = made.session_id;
     bid = made.initial_windows[0].block_ids[0];
+    bindSession(cfg, sid);
     collapseInRex(c, sid);
   }
   updateState(cfg, (s) => {

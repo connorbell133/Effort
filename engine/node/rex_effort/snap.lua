@@ -1,6 +1,6 @@
 -- What rex-effort asks Rex, in one process and one connection (rexapi.locate and rexapi.blocks run it with rex do;
 -- link.lua loads it with loadfile(path)("lib") and gets the function, for serve's snap requests).
---   name=N block=B session=S  ->  { sid = the session N names, here = the caller's session (B, else S) }
+--   name=N block=B session=S  ->  { sid = the session N (a label or a session id) names, its current label, here = the caller's session (B, else S) }
 --   sid=ID                    ->  { view = session.view, blocks = { {block, status, process, screen, ports} per terminal } }
 --   sid=ID only=BLOCK         ->  { blocks = { that one block, if it is a terminal } } (no view: serve patches one block)
 --   a session that is gone    ->  { blocks = {}, gone = true }
@@ -17,17 +17,17 @@ local function snap(a)
       local t = type(r) == "table" and r.results and r.results[1] and r.results[1].target
       me = t and t.session_id or nil
     end
-    local sid
-    if a.name:sub(1, 8) == "session:" then
-      sid = a.name
-    elseif a.name == "" or a.name:sub(1, 6) == "block:" then
+    local sid, label
+    if a.name == "" or a.name:sub(1, 6) == "block:" then
       sid = me
     else
+      -- An id names the session whatever its label is now, and only while Rex still has it (EFT-299).
+      local by_id = a.name:sub(1, 8) == "session:"
       for _, s in ipairs(rex.call("session.list", {}).sessions or {}) do
-        if s.label == a.name then sid = s.session_id break end
+        if (by_id and s.session_id or s.label) == a.name then sid, label = s.session_id, s.label break end
       end
     end
-    return { sid = sid, here = me }
+    return { sid = sid, here = me, label = label }
   end
 
   local sid = a.sid

@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import type { BlockDiff, DiffFile } from "../shared/effort.ts";
 import { validBlockDiffEffort, type BlockDiffParams, type BlockDiffReason, type BlockDiffResult } from "../shared/blockDiffProtocol.ts";
 import { commandTimeout, withCommandDeadline } from "./commandDeadline.ts";
-import { loadConfig, rawBlocks, sessions, type Bag } from "./core.ts";
+import { effortSession, loadConfig, rawBlocks, sessions, type Bag } from "./core.ts";
 import { checkoutOf } from "./gitinfo.ts";
 import { roles } from "./model.ts";
 import { jjDiffProject } from "./projectConfig.ts";
@@ -65,7 +65,7 @@ export async function prepareBlockDiff(target: BlockDiffParams, ownerHost = "loc
       const cfg = loadConfig(effort.id, { allowPath: false });
       let blocks: Bag[] | undefined;
       try {
-        const session = sessions().find(row => row.label === cfg.session || row.session_id === cfg.session);
+        const session = effortSession(cfg, sessions());
         if (!cfg._path && !session)
           return unavailable("effort_unavailable", "The selected effort or Rex session is absent from this host.");
         blocks = session ? rawBlocks(session.session_id, cfg) : [];

@@ -5,7 +5,7 @@ import { resolveLeadBinding } from "../adapters/leadBinding.ts";
 import { recordedLog } from "../adapters/transcriptHistory.ts";
 import { UnknownDelivery, type DeliveryResult, type SignalOperations } from "../shared/signalProtocol.ts";
 import {
-  loadConfig, loadState, projectBlocks, stateDir, type Bag,
+  sessionRef, loadConfig, loadState, projectBlocks, stateDir, type Bag,
 } from "./core.ts";
 import { hostRex, lockDeliveryWork, sendFromCli } from "./signalDelivery.ts";
 
@@ -22,7 +22,7 @@ export function hostDelivery(link: Link) {
     return result;
   }
   async function snapshot(cfg: Bag, block?: string) {
-    const { sid } = await link.request("snap", { args: { name: cfg.session } });
+    const { sid } = await link.request("snap", { args: { name: sessionRef(cfg) } });
     if (!sid) throw Error("no Rex session named " + cfg.session);
     return projectBlocks(await link.request("snap", { args: { sid, ...(block && { only: block, metadata_only: true }) } }), cfg);
   }

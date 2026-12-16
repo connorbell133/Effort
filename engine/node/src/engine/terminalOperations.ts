@@ -4,7 +4,7 @@ import type { TerminalOperations } from "../shared/terminalProtocol.ts";
 import { lockDeliveryWork } from "./signalDelivery.ts";
 import { keyArgs } from "./blockControl.ts";
 import { leasePort, startService } from "./checkoutRuntime.ts";
-import { findBlock, loadConfig, loadState, rawBlocks, record, rex, sessionId, successor, terminalPrompt, type Bag } from "./core.ts";
+import { findBlock, loadConfig, loadState, rawBlocks, record, rex, effortSessionId, successor, terminalPrompt, type Bag } from "./core.ts";
 import { changePlacement } from "./terminalPlacement.ts";
 import { operationFingerprint, operationJournal } from "./operationJournal.ts";
 import { agentBlock, reopen } from "./reopen.ts";
@@ -19,7 +19,7 @@ type Completed = TerminalOperations[Mutation][1];
 const uncertain = { status: "uncertain", message: "The host cannot confirm the effect. Inspect its original effort and block before trying again." } as const;
 
 function liveBlock(cfg: Bag, block: string, followSuccessor = true) {
-  const sid = sessionId(cfg.session);
+  const sid = effortSessionId(cfg);
   const list = rawBlocks(sid, cfg);
   const exact = followSuccessor ? successor(loadState(cfg), block) : block;
   const current = list.find(row => row.id === exact);
@@ -104,7 +104,7 @@ export async function runTerminalOperation(cfg: Bag, operation: WorkerOperation,
   signal?.throwIfAborted();
   if (input.operation === "terminal.resolve") {
     const target = successor(loadState(cfg), input.params.target);
-    const block = findBlock(rawBlocks(sessionId(cfg.session), cfg), target);
+    const block = findBlock(rawBlocks(effortSessionId(cfg), cfg), target);
     return { block: block.id, name: block.name };
   }
   if (input.operation === "terminal.capture") {

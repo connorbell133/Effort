@@ -81,8 +81,10 @@ function profilesOutput(cfg: Bag, a: Bag): Output {
 /** Local repair and inspection reuse the engine's file locks and account-scoped consent. */
 export async function repairCommand(cmd: RepairCommand, a: Bag, effort: string, stdin: () => string): Promise<Reply> {
   if (cmd === "scorecard") return { output: await (await import("./scorecardCli.ts")).scorecardCommand(a, effort, stdin) };
-  if (cmd === "init")
-    return { output: text(initConfig(sessionLabel(sessionId(effort.endsWith(".json") || effort.includes("/") ? "" : effort)))) };
+  if (cmd === "init") {
+    const sid = sessionId(effort.endsWith(".json") || effort.includes("/") ? "" : effort);
+    return { output: text(initConfig(sessionLabel(sid), undefined, { session_id: sid })) };
+  }
   const cfg = loadInvocationConfig(cmd, a, effort);
   if (cmd === "config") return { output: text(config(cfg, a)) };
   if (cmd === "settings") return { output: settingsOutput(cfg, a) };

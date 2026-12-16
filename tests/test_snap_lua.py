@@ -24,6 +24,7 @@ def snap(mode, args):
             return { blocks = { { creator_name = "com.superlogical.terminal", block_id = "b1" } } }
           end
           if method == "session.view" then return { windows = {} } end
+          if method == "session.list" then return { sessions = { { session_id = "session:a", label = "renamed" } } } end
           if method == "target.resolve" then
             if MODE == "nil" then return nil end
             return { results = { { target = { session_id = "session:here" } } } }
@@ -53,6 +54,14 @@ class SnapLua(unittest.TestCase):
         # A link to a block Rex does not know (EFT-263): no session, not "attempt to index a nil value".
         self.assertIsNone(snap("nil", {"name": "block:xyz", "block": "block:xyz"})["sid"])
         self.assertEqual(snap("ok", {"name": "block:b1", "block": "block:b1"})["sid"], "session:here")
+
+    def test_a_session_id_names_its_session_after_a_rename_and_not_after_it_is_gone(self):
+        # EFT-299: an effort keeps its session's id. The label can change; the id only goes when the session does.
+        self.assertEqual(snap("ok", {"name": "session:a"})["sid"], "session:a")
+        self.assertEqual(snap("ok", {"name": "session:a"})["label"], "renamed")
+        self.assertEqual(snap("ok", {"name": "renamed"})["sid"], "session:a")
+        self.assertIsNone(snap("ok", {"name": "session:gone"})["sid"])
+        self.assertIsNone(snap("ok", {"name": "old-label"})["sid"])
 
 
 if __name__ == "__main__":

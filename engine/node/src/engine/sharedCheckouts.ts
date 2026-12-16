@@ -6,7 +6,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 import type { CheckoutChange, CheckoutChanges, CheckoutTouch } from "../shared/engineProtocol.ts";
 import { fill, loadBurst } from "./burst.ts";
 import { changedPaths } from "./checkouts.ts";
-import { acquireLock, findBlock, loadState, rawBlocks, record, sessionId, successor, updateState, withLock, type Bag } from "./core.ts";
+import { acquireLock, findBlock, loadState, rawBlocks, record, effortSessionId, successor, updateState, withLock, type Bag } from "./core.ts";
 import { blockChain } from "../shared/blockChain.ts";
 import { editCheck, tell, type EditGuard } from "./guard.ts";
 import { commandTimeout } from "./commandDeadline.ts";
@@ -205,7 +205,7 @@ function checkoutOf(spec: string, bl: Bag[]): string {
 export async function writerCommand(
   cfg: Bag, a: Bag, host?: { path?: string; by?: string; warn: (message: string) => void; signal?: AbortSignal },
 ): Promise<string> {
-  const sid = sessionId(cfg.session);
+  const sid = effortSessionId(cfg);
   const st0 = loadState(cfg);
   const bl = roles(cfg, rawBlocks(sid, cfg), st0);
   // A host caller may name a block or an existing path within the selected block's checkout. Resolve the block
@@ -286,7 +286,7 @@ export function changedRows(o: {
 
 export function changedOf(cfg: Bag, spec: string | undefined): CheckoutChanges {
   if (!spec) throw Error("give a block name, or run rex-effort changed in the block ($REX_BLOCK is not set)");
-  const sid = sessionId(cfg.session);
+  const sid = effortSessionId(cfg);
   const st = loadState(cfg);
   const bl = roles(cfg, rawBlocks(sid, cfg), st);
   const b = findBlock(bl, successor(st, spec));

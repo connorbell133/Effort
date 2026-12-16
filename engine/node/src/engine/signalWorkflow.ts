@@ -1,6 +1,6 @@
 import type { SignalOperations } from "../shared/signalProtocol.ts";
 import { waitFor } from "./blockControl.ts";
-import { loadConfig, projectBlocks, snapshotArgs, type Bag } from "./core.ts";
+import { sessionRef, loadConfig, projectBlocks, snapshotArgs, type Bag } from "./core.ts";
 import { signal as recordSignal } from "./localCommands.ts";
 import { rexOutput } from "./signalDelivery.ts";
 import { captureCurrentWork, rememberCompletedWork, type CheckObservation } from "./workOutcomeEvidence.ts";
@@ -42,7 +42,7 @@ export async function runWorkflowOperation(
   const cfg = loadConfig(params.effort, { allowPath: false });
   if (op !== "signal.wait") return runSignal(cfg, op, params, abort);
   const snap = async (query: Bag) => JSON.parse(await rexOutput(snapshotArgs(query), abort));
-  const sid = cfg.session.startsWith("session:") ? cfg.session : (await snap({ name: cfg.session })).sid;
+  const sid = (await snap({ name: sessionRef(cfg) })).sid;
   if (!sid) throw Error("no Rex session named " + cfg.session);
   return runSignal(cfg, op, params, abort, async () => projectBlocks(await snap({ sid }), cfg));
 }
