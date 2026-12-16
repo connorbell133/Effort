@@ -19,6 +19,7 @@ fn view(state: &Shell, cx: &mut Cx<Shell>) -> El {
         .key("build-details-button")
         .role("button")
         .label("Build details")
+        .description_static("Show or hide the Rune build version.")
         .expanded(state.details_open)
         .focusable(true)
         .press_on_return()

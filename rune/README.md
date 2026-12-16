@@ -27,3 +27,11 @@ bash scripts/headless-smoke.sh
 ```
 
 The smoke script uses Bash and Python 3. It runs the executable with Rune's CPU headless renderer, drives Tab and Enter through Rune's scripting CLI, and inspects the element tree for keyboard focus and the opened details. The navigation fixture lives under `tests/fixtures/rune/navigation/` for the subsequent sidebar and conversation checks.
+
+## Inspect the shell as an agent
+
+Run `cargo run --locked -- --tree /tmp/effort-rune-tree.json` to export the headless tree.
+The `accessibility` tree identifies the button by its stable key, `build-details-button`,
+with the name **Build details** and the description **Show or hide the Rune build version.**
+It also exposes supported actions and whether the details are expanded or collapsed.
+The smoke check verifies this contract before and after keyboard activation.
