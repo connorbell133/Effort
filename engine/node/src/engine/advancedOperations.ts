@@ -2,7 +2,7 @@ import type { Checkout } from "../shared/effort.ts";
 import type { CheckoutCaller } from "../shared/advancedWorkflow.ts";
 import { checkoutActionRequest, checkoutIdentity, CHECKOUT_ACTIONS } from "../shared/checkoutActions.ts";
 import type { EngineParams } from "../shared/engineProtocol.ts";
-import { loadConfig, effortSessionId } from "./core.ts";
+import { effortSessionId, loadConfig, requireEffort } from "./core.ts";
 import { context, runCheckoutCommand } from "./forks.ts";
 import { switchCheck, switchHarness } from "./switch.ts";
 
@@ -24,7 +24,7 @@ export async function runWorkflowOperation(op: AdvancedRequest["op"], params: Ad
   workerCaller("caller" in request.params ? request.params.caller : undefined);
   signal.throwIfAborted();
   const cfg = loadConfig(request.params.effort, { allowPath: false });
-  if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
+  requireEffort(cfg);
   switch (request.op) {
     case "checkout.run": {
       const { request: command, caller } = request.params;

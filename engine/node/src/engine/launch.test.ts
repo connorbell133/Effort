@@ -403,6 +403,13 @@ test("Mac burst check and launch use the selected orchestrator and the profile's
   const joinLead = (...more: string[]) => run(["-e", "target", "burst", "-p", "tree", "--in", "Lead", ...more, "--name", "Joiner", "--", "task"]);
   assert.throws(() => joinLead("--owns", "docs"), /already the checkout of Lead, and Lead writes the whole checkout/);
   assert.throws(() => joinLead("--as", "helper"), launchedAt(checkout));
+  // EFT-288: burst --check and burst decide by one rule. What the launch refuses, the check refuses first, in the same words.
+  const checkJoin = (...more: string[]) => JSON.parse(run(["-e", "target", "burst", "-p", "tree", "--in", "Lead", ...more, "--name", "Joiner", "--check"])).layout;
+  const refusedJoin = checkJoin("--owns", "docs");
+  assert.match(refusedJoin.refused, /already the checkout of Lead, and Lead writes the whole checkout/);
+  assert.throws(() => joinLead("--owns", "docs"), (e: Error) => e.message.includes(refusedJoin.refused));
+  assert.match(checkJoin().refused, /Lead writes the whole checkout/, "the orchestrator writes the whole checkout");
+  assert.equal(checkJoin("--as", "helper").refused, null);
   assert.throws(() => joinLead("--owns", "../x", "--as", "writer"), /an area stays inside the checkout/);
   assert.equal(check({ profile: "folder" }).checkout, join(checkout, "relative-folder"));
   assert.equal(existsSync(join(checkout, "relative-folder")), false);

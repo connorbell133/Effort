@@ -156,7 +156,8 @@ export type EngineRequest = {
   [K in EngineOperation]: { version: typeof ENGINE_PROTOCOL_VERSION; id: number; op: K; params: EngineParams<K>; traceparent?: unknown }
 }[EngineOperation];
 
-const rejected = ["invalid_request", "unsupported_version", "unsupported_operation", "operation_failed"] as const;
+/** `busy`: the engine refused the command before starting it because every slot for it stayed taken. Safe to resend. */
+const rejected = ["invalid_request", "unsupported_version", "unsupported_operation", "operation_failed", "busy"] as const;
 export type EngineRejection = (typeof rejected)[number];
 export type EngineErrorCode = EngineRejection | "unavailable_before_dispatch" | "cancelled_before_dispatch"
   | "timeout_after_dispatch" | "disconnected_after_dispatch";

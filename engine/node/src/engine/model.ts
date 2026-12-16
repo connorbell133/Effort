@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import {
+  isEffort,
   actions,
   configFiles,
   defaults,
@@ -1010,7 +1011,7 @@ export function summary(cfg: Bag, live: boolean, d?: Bag | null, problems: strin
   return {
     name: cfg.name,
     session: cfg.session,
-    effort: !!cfg._path,
+    effort: isEffort(cfg),
     host: "local",
     ...projectSummary(cfg, d?.blocks, problems),
     live,

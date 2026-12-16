@@ -31,6 +31,10 @@ test("a blocking Rex read is killed at the preflight deadline and releases worke
       await delay(300);
       const next = await checkBurstInWorker({ effort: "Fixture", dir: ${JSON.stringify(dir)} }, 1500);
       assert.equal(next.checkout, ${JSON.stringify(dir)});
+      // More checks than workers at once: the extra ones wait their turn instead of failing as busy.
+      const side = await Promise.all(Array.from({ length: 10 }, () =>
+        checkBurstInWorker({ effort: "Fixture", dir: ${JSON.stringify(dir)} }, 4000)));
+      for (const check of side) assert.equal(check.checkout, ${JSON.stringify(dir)});
     } finally { clearTimeout(hold); }
   `;
   execFileSync(process.execPath, ["--input-type=module", "-e", program], {

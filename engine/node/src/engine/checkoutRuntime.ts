@@ -8,6 +8,7 @@ import { createServer } from "node:net";
 import { basename, dirname, isAbsolute, join, normalize, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  requireEffort,
   acquireLock,
   api,
   configFiles,
@@ -290,7 +291,7 @@ export async function leasePort(cfg: Bag, blocks: Bag[], self: string, probe = b
 
 /** `service start NAME -- CMD`: a block in the caller's checkout running CMD with a leased port in PORT. */
 export async function startService(cfg: Bag, name: string, words: string[], cwd = process.cwd(), callerBlock = process.env.REX_BLOCK ?? null, signal?: AbortSignal) {
-  if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
+  requireEffort(cfg);
   if (!words.length) throw Error("usage: rex-effort service start NAME -- CMD");
   if (name.includes("/")) throw Error("a block name can't contain '/' (it is the folder separator)");
   // The lock bursts check their name under, so two starts of one name never both pass the check.

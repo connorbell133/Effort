@@ -9,6 +9,8 @@ import { burstSlug } from "../shared/effort.ts";
 import { fill } from "./burst.ts";
 import { bootstrapNewWorktree, withGitWorktreeAdd, type Bootstrap, type BootstrapResult } from "./checkoutRuntime.ts";
 import { jjOnly, repoOf, topLevel } from "./gitinfo.ts";
+import { blockChain } from "../shared/blockChain.ts";
+import { clashes, describeArea, handOver, parseOwns, policyFor, type Member } from "./ownership.ts";
 import { validCheckoutCap } from "./projectConfig.ts";
 
 const git = (cwd: string, ...args: string[]) => spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", ...commandTimeout() });
@@ -62,7 +64,7 @@ function protectedAt(policy: Policy, top: string): boolean {
   return false;
 }
 
-export type Refusal = "protected" | "manual" | "ask" | "cap";
+export type Refusal = "protected" | "writer" | "manual" | "ask" | "cap";
 /** Pure: why the policy refuses a burst, or null. Order: what is never allowed first, then what needs a choice. */
 export function verdict(v: {
   policy: Policy;
@@ -70,10 +72,12 @@ export function verdict(v: {
   approved: boolean;
   writes: boolean; // a writer in an existing checkout (not a helper)
   protectedTarget: boolean;
+  clash?: boolean; // a writer of that checkout already writes the area this burst would write
   newCheckout: boolean;
   inUse: number; // checkouts made by this effort's bursts that a live block works in
 }): Refusal | null {
   if (v.writes && v.protectedTarget) return "protected";
+  if (v.writes && v.clash) return "writer";
   if (v.policy.mode === "manual" && !v.explicit) return "manual";
   if (v.policy.mode === "ask" && !v.explicit && !v.approved) return "ask";
   if (v.newCheckout && v.policy.max_checkouts && v.inUse >= v.policy.max_checkouts) return "cap";
@@ -156,7 +160,7 @@ export function forkRefusal(c: Bag, blocks: Bag[], spawned: Bag, name: string, c
   const why = verdict({ policy, explicit: true, approved: true, writes: false, protectedTarget: false, newCheckout: true, inUse });
   if (!why) return null;
   const layout: Layout = { policy: policy.mode, checkout, new: true, role: "writer", branch: null, base: null, base_commit: null, others: [], pinned: false, approved: false, refused: null };
-  return refusal(c, policy, why, layout, name, inUse);
+  return refusal(c, policy, why, layout, name, { inUse });
 }
 
 /** Where a burst works, as `burst --check` reports it and as the policy judges it. */
@@ -172,6 +176,27 @@ export interface Layout {
   pinned: boolean; // a pinned checkout reused
   approved: boolean;
   refused: string | null; // the reason, in the policy's own words, or null
+  refusal?: Refusal; // which rule refused it, when one did
+}
+
+/**
+ * The writers of an existing checkout whose area overlaps what this burst would write there. The one rule `burst`
+ * enforces and `burst --check` reports: a checkout's writers split it by file area, and a second writer of the same
+ * area is refused. `state` is the effort's (its `checkout_policy` and `predecessors`).
+ */
+export function writerClashes(o: {
+  here: Bag[]; // live blocks working in the checkout
+  checkout: string;
+  a: Bag;
+  state: Bag;
+  spawned: Bag;
+}): { clash: Member[]; owns: string[] } {
+  const { here, checkout, a, state, spawned } = o;
+  let owns = parseOwns(a.owns, checkout);
+  if (!owns.length && a.replaces?.owns?.length) owns = a.replaces.owns;
+  const chained = here.map((b) => ({ ...b, chain: blockChain(state, b.id) }));
+  // A queued burst takes over the checkout of the accepted block it was queued after: that block helps there from now on.
+  return { clash: clashes(handOver(policyFor(state.checkout_policy?.[checkout], chained, spawned), a.takeover), owns), owns };
 }
 
 /**
@@ -188,12 +213,16 @@ export function planCheckout(o: {
   blocks: Bag[];
   elsewhere?: () => Bag[];
   spawned: Bag;
+  /** The effort's state, for the parts its blocks already have in a checkout. Without it, the default parts. */
+  state?: Bag;
   name: string;
   worktrees: string;
   fetch: boolean;
   warn?: (s: string) => void;
-}): Layout & { useDir: boolean; src: string } {
-  const { c, p, a, blocks, spawned, name } = o;
+}): Layout & { useDir: boolean; src: string; owns: string[] } {
+  const { c, p, a, spawned, name } = o;
+  // A replacement's predecessor leaves the checkout as it starts: it is no other block there.
+  const blocks = a.replaces ? o.blocks.filter((b) => b.id !== a.replaces.id) : o.blocks;
   const policy = policyOf(c),
     explicit = explicitChoice(p, a),
     approved = !!a.approved;
@@ -252,6 +281,11 @@ export function planCheckout(o: {
     }
   }
   const others = useDir ? there(checkout) : [];
+  let owns: string[] = [], clash: Member[] = [];
+  if (useDir) {
+    const here = live.filter((b) => tops.get(b) === checkout && others.includes(b.name));
+    ({ owns, clash } = writerClashes({ here, checkout, a, state: o.state ?? { spawned }, spawned }));
+  }
   // A new worktree, or a new branch in a pinned checkout, must not exist yet: names that differ only in case, spaces
   // or punctuation ("a." and "-a") share a slug, and so a branch and worktree.
   const taken = !useDir || pinned ? newCheckoutTaken(c, { name, checkout, branch, main: repoOf(src)[0] || src, pinned, spawned }) : null;
@@ -275,12 +309,16 @@ export function planCheckout(o: {
     writes: useDir && writes,
     // A replacement takes over its predecessor's existing part.
     protectedTarget: useDir && (!a.replaces || !!a.move_to) && protectedAt(policy, checkout),
+    clash: clash.length > 0,
     newCheckout: !useDir,
     inUse,
   });
   if (taken) layout.refused = taken;
-  else if (why) layout.refused = refusal(c, policy, why, layout, name, inUse);
-  return { ...layout, useDir, src };
+  else if (why) {
+    layout.refusal = why;
+    layout.refused = refusal(c, policy, why, layout, name, { inUse, clash, owns });
+  }
+  return { ...layout, useDir, src, owns };
 }
 
 /**
@@ -324,14 +362,23 @@ export function layoutText(c: Bag, l: Layout, name: string): string {
   });
 }
 
-export function refusal(c: Bag, policy: Policy, why: Refusal, l: Layout, name: string, inUse: number): string {
-  const reason = fill(c.texts.checkout_reasons[why], {
+/** The refusal in the policy's words: `texts.checkout_reasons` inside `texts.checkout_refused`. */
+export function refusal(
+  c: Bag, policy: Policy, why: Refusal, l: Layout, name: string, facts: { inUse: number; clash?: Member[]; owns?: string[] },
+): string {
+  const t = c.texts;
+  const clash = facts.clash ?? [];
+  const reason = fill(t.checkout_reasons[why], {
     layout: layoutText(c, l, name),
     checkout: l.checkout,
-    n: inUse,
+    others: l.others.join(", "),
+    writers: clash.map((m) => fill(t.checkout_writer, { name: m.name, area: describeArea(m.owns) })).join("; "),
+    overlap: facts.owns?.length ? fill(t.checkout_overlap, { area: describeArea(facts.owns) }) : "",
+    own: fill(jjOnly(l.checkout) ? t.checkout_own.jj : t.checkout_own.git, { checkout: l.checkout }),
+    n: facts.inUse,
     max: policy.max_checkouts,
   });
-  return fill(c.texts.checkout_refused, { mode: policy.mode, reason });
+  return fill(t.checkout_refused, { mode: policy.mode, reason });
 }
 
 /** What the orchestrator is told about the policy when it starts. */
