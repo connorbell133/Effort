@@ -344,14 +344,6 @@ export function projectConfigUpdate(cfg: Bag, changes: Record<string, string | n
       if (!["name", "folders", "linear_projects", "jj_enabled", "bootstrap", "bootstrap.copy", "bootstrap.setup"].includes(key) && !projectOwnedKey(key) && !projectPolicyKey(key)) {
         throw Error("unsupported project key: " + key);
       }
-      // A new profile's name is checked by the profile rule first, so its refusal names the rule, not the key. A profile
-      // saved before the rule keeps working: only a name this change brings is judged.
-      const profile = /^burst\.profiles\.([^.]*)/.exec(key)?.[1];
-      const known = profile !== undefined && raw !== null ? knownProfiles(data, cfg, current) : [];
-      const added = profile !== undefined && raw !== null && !known.includes(profile);
-      const problem = added ? configNameProblem(profile, { project: true, taken: known }) : null;
-      if (problem) throw Error(`Profile name ${JSON.stringify(profile)}: ${problem}`);
-      if (key.split(".").some(part => !part || unsafeKeys.includes(part))) throw Error("invalid project key");
       if (raw !== null && typeof raw !== "string") throw Error("expected config string or null");
       let value: unknown = raw;
       if (raw === null) value = undefined;
@@ -360,6 +352,19 @@ export function projectConfigUpdate(cfg: Bag, changes: Record<string, string | n
         // A name is text: "2027" or "true" is that name, not a number or a boolean the name check then refuses.
         if (key === "name" && typeof value !== "string") value = raw;
       }
+      // A new profile's name is checked by the profile rule first, so its refusal names the rule, not the key. A profile
+      // saved before the rule keeps working: only a name this change brings is judged, the one in its key or each name
+      // of a whole `burst.profiles` map, and the names of one map must differ from each other too (PR 298 review).
+      const profile = /^burst\.profiles\.([^.]*)/.exec(key)?.[1];
+      const brought = value === undefined ? [] : profile !== undefined ? [profile]
+        : key === "burst.profiles" && object(value) ? Object.keys(value) : [];
+      const known = brought.length ? knownProfiles(data, cfg, current) : [];
+      for (const name of brought) {
+        if (known.includes(name)) continue;
+        const problem = configNameProblem(name, { project: true, taken: [...known, ...brought.filter(other => other !== name)] });
+        if (problem) throw Error(`Profile name ${JSON.stringify(name)}: ${problem}`);
+      }
+      if (key.split(".").some(part => !part || unsafeKeys.includes(part))) throw Error("invalid project key");
       // The content rules judge only what this change brings; a value saved before them is reported in settings.
       const contentProblem = key.startsWith("burst.") ? burstValueProblem(key.split(".").slice(1), value) : null;
       if (contentProblem) throw Error(contentProblem);
