@@ -85,7 +85,7 @@ import { brief } from "./tickets.ts";
 import { burstFlagClash, effortStart, forkRefusal, makeEffortCheckout, newCheckoutTaken, ownCheckoutText, planCheckout, policyOf, policyText, removeEffortCheckout, type OwnCheckout } from "./checkoutPolicy.ts";
 import { checkExistingCodex, serverStart, interruptThread, threadHold, type FirstTurn } from "./codex.ts";
 import { burstCheck, burstLocation, otherBlocks, replacementTarget, resolveBurstRun, type BurstCheckOptions } from "./burstCheck.ts";
-import { settle, switchCheck, switchHarness } from "./switch.ts";
+import { screenTail, settle, switchCheck, switchHarness } from "./switch.ts";
 import { ownBrief, replacementBrief } from "./blockControl.ts";
 import { checkoutStart } from "./checkoutStart.ts";
 import { executable, harnessExitedNotice, running, runtimeCommand, supervise, supervisorCommand } from "./supervisor.ts";
@@ -963,14 +963,19 @@ async function startBlock(
     bid = block;
     context.queueLaunch?.created(bid);
     context.onBlockChange?.("created", bid, { session: sid, checkout: path });
-    if (!(await settle(sid, bid, h.dialogs || {})))
+    const settled = await settle(sid, bid, h.dialogs || {});
+    if (!settled.started) {
+      const said = screenTail(settled.screen);
       throw Error(
         name +
-          " exited right after starting; run it by hand to see why:\n  cd " +
+          " exited right after starting" +
+          (said ? "; its screen said:\n" + said + "\nRun it by hand to see more:" : "; run it by hand to see why:") +
+          "\n  cd " +
           shellJoin([path]) +
           " && " +
           shellJoin(cmd),
       );
+    }
     const fold = folder(cfg, { name, cwd: path, app: "agent", proc: "", wlabel: null });
     api(sid, "session.set_block_label", { block_id: bid, label: fold + "/" + name });
     api(sid, "session.detach_block", { block_id: bid });
@@ -1049,9 +1054,16 @@ async function startBlock(
       texts: c.texts, installOnly: true,
       onFailure: error => context.report?.("diagnostic", "warning: " + key + ": the checkout guard could not be written, so Git does not enforce the checkout policy there: " + error.message),
     });
+    if (settled.waiting) {
+      // Its harness stopped at a startup question Effort would not answer blind: it is the person's (EFT-312). As an
+      // ask it reaches Needs you, and nudges leave the block alone (they would type into the question) until it works.
+      const text = fill(c.texts.startup_question, { name, why: settled.waiting });
+      record(cfg, "ask", { by: bid, block: bid, name, text });
+      context.report?.("diagnostic", "warning: " + text);
+    }
     const firstTurn = turn;
     turn = null;
-    let readiness: "settled" | "waiting" = "settled";
+    let readiness: "settled" | "waiting" = settled.waiting ? "waiting" : "settled";
     if (firstTurn) {
       try {
         await firstTurn.start();
