@@ -920,6 +920,15 @@ export function burstSlug(name: string): string {
   return name.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 }
 
+/**
+ * What makes two effort names the same effort: its config file, state folder and own branch are named from the name,
+ * and a Mac disk does not tell case apart, so names that differ only in case, spaces or punctuation ("qa-s3-a",
+ * "QA-S3-A", "qa-s3 a") are one effort. The burst slug, or the name lower-cased when nothing is left of it.
+ */
+export function effortKey(name: string): string {
+  return burstSlug(name) || name.toLowerCase();
+}
+
 /** Why `name` can't name a burst, before the engine is asked (it checks again); null when it can. */
 export function burstNameProblem(name: string): string | null {
   if (name.length > BURST_NAME_MAX) return `${BURST_NAME_MAX} characters at most.`;

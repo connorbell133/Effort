@@ -165,6 +165,6 @@ test("typed provisioning deduplicates effort and project ownership and never res
   const blocked = { label: "Blocked Effort", session_id: "session:blocked-fixture", block: "block:blocked-fixture" };
   writeFileSync(rexDB, JSON.stringify([...rows(), blocked]));
   await cancelWhileLocked("effort.init", { host: "local", requestId: "cancel-registration", session: blocked.session_id },
-    join(dir, "effort-creation", "Blocked-Effort.lock"));
+    join(dir, "effort-creation", "blocked-effort.lock")); // by effortKey: any case of the name holds it
   assert.equal(existsSync(join(dir, "efforts", "Blocked-Effort.json")), false);
 });
