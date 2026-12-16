@@ -403,6 +403,8 @@ export function currentBoardItem(cfg: Bag, b: Bag, prior: Bag, st: Bag, kind: Si
   if (b.work_round !== prior.work_round) return;
   const log = actions(cfg, null);
   signals(cfg, [b], st, false, log, screen);
+  // The same failure question the Board showed, or an answer to it is refused as stale.
+  harnessFailures([b], st, loadBurst(cfg).texts);
   // A non-owner can still observe a printed marker. Its temporary timestamp should remain stable for the same marker.
   const sig = b.signal, old = prior.signal;
   if (sig?.via && !log.includes(sig) && old?.via === sig.via && old.action === sig.action &&

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { lastTurnError, recordedFailure } from "./harnessFailure.ts";
-import { harnessFailures, role } from "./model.ts";
+import { currentBoardItem, harnessFailures, role } from "./model.ts";
 import { starter } from "./burst.ts";
 import type { Bag } from "./core.ts";
 
@@ -60,4 +60,23 @@ test("an OpenCode burst is an agent from Effort's own record, not a service (EFT
   const b = { id: "block:o", name: "ocd", proc: "opencode", app: "", label: "Effort/ocd" };
   assert.equal(role({}, b, { spawned: { "block:o": { kind: "opencode" } } }), "agent");
   assert.equal(role({}, b), "service", "an unrecorded process is still a service");
+});
+
+test("an answer to a harness failure is checked against the same question the Board showed", () => {
+  const dir = mkdtempSync(join(tmpdir(), "rex-effort-failure-"));
+  try {
+    const rollout = join(dir, "rollout.jsonl");
+    writeFileSync(rollout, [codexEvent({ type: "task_started" }), codexEvent({ type: "error", message: rejected })].join("\n") + "\n");
+    const cfg = { name: "e", state: join(dir, "state.json") };
+    const st: Bag = {
+      spawned: { "block:g": { name: "gpt", kind: "codex" } }, transcripts: { "block:g": { kind: "codex", transcript_path: rollout } },
+      predecessors: {}, holds: {}, verdicts: {}, waited: {}, answered: {}, archived: {},
+    };
+    const block = () => ({ id: "block:g", name: "gpt", app: "codex", state: "idle", label: "x/gpt" });
+    // On the first push this came back undefined: the Board showed the question, and its answer was refused as stale.
+    const item = currentBoardItem(cfg, block(), { prs: [], work_round: 0 }, st, "ask", "recorded");
+    assert.match(item?.question ?? "", /gpt's harness stopped on an error/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
