@@ -26,6 +26,19 @@ export function emptyEffortLine(e: Pick<EffortSummary, "live" | "archived">, cha
   return chats ? `${EFFORT_STATE_LABEL[state]} · no chats were recorded` : EFFORT_STATE_LABEL[state];
 }
 
+/**
+ * What a listed row is: "effort" (it has an effort config) or "session" (a plain Rex session Effort doesn't manage), from
+ * the engine's one answer on the portfolio row (`effort`). null while the row is not known, so a view offers neither the
+ * effort actions nor Make this an effort until it is. Every view asks this, never `effort` itself.
+ */
+export type SessionKind = "effort" | "session";
+export const sessionKind = (row: Pick<EffortSummary, "effort"> | null | undefined): SessionKind | null =>
+  row ? (row.effort ? "effort" : "session") : null;
+/** An effort: listed, with an effort config. */
+export const isEffort = (row: Pick<EffortSummary, "effort"> | null | undefined): boolean => sessionKind(row) === "effort";
+/** A plain Rex session: listed, and not an effort. */
+export const plainSession = (row: Pick<EffortSummary, "effort"> | null | undefined): boolean => sessionKind(row) === "session";
+
 /** Why a plain Rex session's blocks have no effort around them: `init` (Make this an effort) adopts it. */
 export const UNMANAGED_SESSION_NOTE = "Not an effort: Effort doesn't manage this Rex session.";
 
@@ -35,5 +48,5 @@ export const UNMANAGED_SESSION_NOTE = "Not an effort: Effort doesn't manage this
  */
 export function blockPageHeader(listed: Pick<EffortSummary, "session" | "effort"> | null | undefined): { title: string; note: string | null } {
   if (!listed) return { title: "No active effort", note: null };
-  return { title: listed.session, note: listed.effort ? null : UNMANAGED_SESSION_NOTE };
+  return { title: listed.session, note: plainSession(listed) ? UNMANAGED_SESSION_NOTE : null };
 }

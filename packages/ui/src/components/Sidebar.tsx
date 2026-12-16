@@ -1,4 +1,4 @@
-import { effortState, emptyEffortLine, goneReason } from "../lib/effortState.logic";
+import { effortState, emptyEffortLine, goneReason, isEffort, plainSession } from "../lib/effortState.logic";
 import { RexIcon } from "./RexIcon";
 import { openInRex } from "../lib/openInRex";
 import { useSeenVersion, visitedAt } from "../lib/blockSeen";
@@ -206,7 +206,7 @@ function EffortFolderRows({
   const folderRow = parentRowId ?? sidebarFolderRowId(effortKey(effort));
   // A plain Rex session: its blocks, and the one action that makes it an effort.
   const makeEffort =
-    !effort.effort && api.init ? (
+    plainSession(effort) && api.init ? (
       <li key="init" className="list-none px-2.5 ps-9 py-1">
         <button
           type="button"
@@ -489,7 +489,7 @@ export default function Sidebar() {
   const [making, setMaking] = useState<string | null>(null);
   const effortActions = (e: EffortSummary): RowAction[] => {
     if (e.archived) return []; // its session is gone: nothing to open, sweep or archive
-    const live = e.live && e.effort;
+    const live = e.live && isEffort(e);
     return [
       {
         label: "Open in Rex",
@@ -497,7 +497,7 @@ export default function Sidebar() {
         disabled: !e.live || !e.orchestrator,
         onClick: () => e.orchestrator && void openInRex(e.orchestrator),
       },
-      ...(e.effort
+      ...(isEffort(e)
         ? [{ label: "Sweep finished work…", icon: <BrushCleaningIcon />, disabled: !live || !api.sweep, onClick: () => setUpkeep({ effort: e.name, kind: "sweep" }) }]
         : [
             {
@@ -513,7 +513,7 @@ export default function Sidebar() {
               },
             },
           ]),
-      ...(e.effort
+      ...(isEffort(e)
         ? (["separator", { label: "Archive effort…", icon: <ArchiveIcon />, destructive: true, disabled: !api.closeEffort, /* its session may be gone already */ onClick: () => setUpkeep({ effort: e.name, kind: "close" }) }] as RowAction[])
         : []),
     ];
@@ -615,7 +615,7 @@ export default function Sidebar() {
       <SidebarProjectFolderHeader
         key={`folder:${key}`}
         title={effort.session}
-        icon={effort.effort ? <EffortIcon /> : <TerminalIcon aria-hidden strokeWidth={1.5} className="size-3 shrink-0 text-sidebar-muted-foreground/60" />}
+        icon={isEffort(effort) ? <EffortIcon /> : <TerminalIcon aria-hidden strokeWidth={1.5} className="size-3 shrink-0 text-sidebar-muted-foreground/60" />}
         rowId={sidebarFolderRowId(key)}
         parentRowId={parentRowId}
         live={effort.live}

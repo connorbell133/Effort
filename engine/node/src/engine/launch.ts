@@ -24,6 +24,7 @@ import { describeArea, handOver, parseOwns, policyFor, type CheckoutRole } from 
 import { syncGuard } from "./sharedCheckouts.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  requireEffort,
   acquireLock,
   api,
   configFiles,
@@ -1124,7 +1125,7 @@ export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffor
     return;
   }
   if (cmd === "switch") {
-    if (!cfg._path) throw Error(cfg.session + " is not a configured effort");
+    requireEffort(cfg);
     if (!a.agent) throw Error("--agent is required");
     const request: SwitchOperation = { effort: cfg.name, target: name!, agent: a.agent, model: a.model, level: a.level,
       without: a.without_skill, interrupt: !!a.interrupt, caller: currentCheckoutCaller() };

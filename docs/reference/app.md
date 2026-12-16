@@ -335,7 +335,11 @@ blocks without navigating or folding siblings. Expanded, a named effort lists it
 does, so a new effort with only its Orchestrator never reads "No blocks"; on the Orchestrator's page that row, not the
 effort's, is the current one. A newly created lead opens its orchestrator conversation directly.
 A block page in a plain Rex session names the session in its header with a muted "Not an effort" note (Effort doesn't
-manage it); the same goes for a block that has left such a session. The block breadcrumb (effort / parent / block)
+manage it); the same goes for a block that has left such a session. Its dashboard says the same under the session's name, offers Make this an
+effort, and has no Sweep, Retire, Archive effort or Effort settings. Every view takes "effort or plain session" from the
+one answer the engine puts on the session's portfolio row (`effort`, read through `sessionKind` in
+`packages/ui/src/lib/effortState.logic.ts`), and offers neither the effort actions nor Make this an effort until the row
+is listed. The block breadcrumb (effort / parent / block)
 keeps the current block whole: the effort and parent shrink first, to a few letters each, then the checkout chip and
 harness name give way; each segment keeps its full name in its tooltip and accessible label
 (`apps/desktop/scripts/sidebar-header.test.mjs` checks these at 1200 and 1440 px with the right panel open).

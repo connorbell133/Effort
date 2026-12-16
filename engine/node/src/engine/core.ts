@@ -238,6 +238,15 @@ export function loadConfig(spec = "", { allowPath = true }: { allowPath?: boolea
   cfg.archive ??= join(stateDir, cfg.name, "archive");
   return cfg;
 }
+/**
+ * Whether a config is an effort: `loadConfig` found an effort config file for it. A plain Rex session (a session label
+ * with no config) is not one until `init` makes it one. This is the one answer: the portfolio reports it as `effort` on
+ * every row, every screen reads it there, and every effort-only operation refuses a plain session through requireEffort.
+ */
+export const isEffort = (cfg: Bag): boolean => typeof cfg._path === "string" && cfg._path !== "";
+export function requireEffort(cfg: Bag): void {
+  if (!isEffort(cfg)) throw Error((cfg.session || "this session") + " is not a configured effort");
+}
 export function initConfig(label: string, name = label.replace(/[^A-Za-z0-9_.-]+/g, "-"), fields: Bag = {}) {
   const dir = join(effortHome, "efforts");
   mkdirSync(dir, { recursive: true });
