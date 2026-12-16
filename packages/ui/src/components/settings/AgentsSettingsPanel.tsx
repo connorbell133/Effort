@@ -53,6 +53,7 @@ import {
   takesValue,
   parseDraft,
   checkoutCapProblem,
+  draftProblem,
   profileFields,
   removable,
   type Agent,
@@ -261,6 +262,7 @@ function CheckoutPolicySection({ rows, scope, write }: { rows: readonly SettingR
           {...props("protected", "Protected checkouts")}
           description="No burst writes here. main: each repository's main checkout. Empty: none."
           field="list"
+          validate={(text) => draftProblem("list", text)}
           placeholder="none"
           mono
           wide
@@ -269,6 +271,7 @@ function CheckoutPolicySection({ rows, scope, write }: { rows: readonly SettingR
           {...props("pinned", "Pinned checkouts")}
           description="Checkouts a writing burst reuses, when free, before a new worktree is made."
           field="skills"
+          validate={(text) => draftProblem("skills", text)}
           placeholder="none"
           mono
           wide
@@ -732,6 +735,8 @@ function ProfileEditor({
   onPrompt: (() => void) | undefined;
 }) {
   const key = (f: string) => `burst.profiles.${profile.name}.${f}`;
+  // Why the prompt just typed was not saved; typing again clears it.
+  const [promptRefused, setPromptRefused] = useState<string | null>(null);
   const sources = Object.values(fields).map((f) => f!.source);
   const canRemove = removable(sources, scope) && !profile.default;
   const removeReason = profile.default
@@ -784,9 +789,10 @@ function ProfileEditor({
       <ValueRow
         id={`profile-${profile.name}-prompt`}
         title="Prompt"
-        description="The file that opens the first message: a name in ~/.rex-effort/prompts (else the built-in one), or a path."
+        description="The file that opens the first message: a file name in ~/.rex-effort/prompts (else the built-in one)."
         valued={fields.prompt}
         settingKey={key("prompt")}
+        problem={promptRefused}
         {...common}
         control={
           <div className="flex w-full min-w-0 items-center gap-2">
@@ -798,8 +804,12 @@ function ProfileEditor({
               value={settingValueText(fields.prompt?.value)}
               placeholder="none"
               spellCheck={false}
+              aria-invalid={promptRefused ? true : undefined}
+              onInput={() => promptRefused && setPromptRefused(null)}
               onCommit={(next) => {
-                if (next.trim() === settingValueText(fields.prompt?.value)) return;
+                const problem = draftProblem("prompt", next);
+                setPromptRefused(problem);
+                if (problem || next.trim() === settingValueText(fields.prompt?.value)) return;
                 void write(key("prompt"), parseDraft("prompt", next), "Prompt");
               }}
             />
@@ -814,7 +824,7 @@ function ProfileEditor({
       />
       <SelectValueRow id={`profile-${profile.name}-until`} title="Finish mode" description="When the burst is finished, and what the Board checks first." valued={fields.until} fallback={profile.until} options={modes} settingKey={key("until")} {...common} />
       <SelectValueRow id={`profile-${profile.name}-place`} title="Place" description="worktree: a new worktree per burst. dir: a folder, as it is." valued={fields.place} fallback={profile.place} options={["worktree", "dir"]} settingKey={key("place")} {...common} />
-      <TextValueRow id={`profile-${profile.name}-dir`} title="Directory" description="The folder it runs in when the burst names none." valued={fields.dir} settingKey={key("dir")} field="dir" mono {...common} />
+      <TextValueRow id={`profile-${profile.name}-dir`} title="Directory" description="The folder it runs in when the burst names none." valued={fields.dir} settingKey={key("dir")} field="dir" validate={(text) => draftProblem("dir", text)} placeholder="~/folder or /path" mono {...common} />
       <ValueRow
         id={`profile-${profile.name}-shared`}
         title="Shared checkout"
@@ -826,7 +836,7 @@ function ProfileEditor({
           <Switch checked={profile.shared} aria-label="Shared checkout" onCheckedChange={(c) => void write(key("shared"), Boolean(c), "Shared checkout")} />
         }
       />
-      <TextValueRow id={`profile-${profile.name}-skills`} title="Skills" description="Comma-separated: names, paths, or ./paths in the checkout." valued={fields.skills} settingKey={key("skills")} field="skills" placeholder="none" {...common} />
+      <TextValueRow id={`profile-${profile.name}-skills`} title="Skills" description="Comma-separated: names, paths, or ./paths in the checkout." valued={fields.skills} settingKey={key("skills")} field="skills" validate={(text) => draftProblem("skills", text)} placeholder="none" {...common} />
       {flags.map(({ key: f, template }) =>
         takesValue(f, template) ? (
           <TextValueRow key={f} id={`profile-${profile.name}-${f}`} title={f} description={<>Its harness adds <code>{String(template)}</code>.</>} valued={fields[f]} settingKey={key(f)} field={f} mono {...common} />
