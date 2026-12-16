@@ -50,10 +50,14 @@ export function hostBurstWorkers(onCapacity: () => void, log: (error: unknown) =
     const slot = mutations.tryAcquire();
     if (!slot) throw Error("No burst slot was free to start the queued burst.");
     const work: Work = { kind: "queue", cfg, name, token, deadline: Date.now() + BURST_WORKER_TIMEOUT_MS };
-    const worker = new Worker(new URL(import.meta.url), {
-      workerData: work, execArgv: [], stdout: true, stderr: true,
-      env: { ...process.env, REX_EFFORT_BY: "engine" },
-    });
+    let worker: Worker;
+    // The caller fails the queue entry on a throw; no worker exists to free the slot, so free it here.
+    try {
+      worker = new Worker(new URL(import.meta.url), {
+        workerData: work, execArgv: [], stdout: true, stderr: true,
+        env: { ...process.env, REX_EFFORT_BY: "engine" },
+      });
+    } catch (error) { slot.release(); throw error; }
     worker.stdout.resume();
     worker.stderr.resume();
     const tracked = track(worker);
