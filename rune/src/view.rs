@@ -634,7 +634,9 @@ fn nav_row(
     if selected {
         el = el.current(Current::Page);
         if let Some(ring) = p.row_active_ring {
-            el = el.border(1.0, ring);
+            // `light:ring-1` and `focus-visible:ring-2` set the same box-shadow, and the light
+            // active ring wins: the renderer's selected light row keeps only its gray inset ring.
+            el = el.border(1.0, ring).no_focus_ring();
         }
     }
     el
