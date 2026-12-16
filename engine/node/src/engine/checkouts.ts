@@ -151,7 +151,8 @@ export function assemble(input: CheckoutInput): Bag[] {
       blocks: here.map((b) => b.id),
       changes: input.changes.has(path) ? input.changes.get(path)! : null,
       pr: pr ? { repo: pr.repo, n: pr.n, state: String(pr.state).toLowerCase(), url: pr.url } : null,
-      orphan: (kind === "worktree" || (kind === "jj" && path !== main)) && !here.length && !pr && !fork,
+      // No block at all works there: not a worker, nor a burst of plain commands or a service still running in it.
+      orphan: (kind === "worktree" || (kind === "jj" && path !== main)) && !input.blocks.some((b) => b.top === path && b.role !== "cockpit") && !pr && !fork,
       missing,
     };
   };
