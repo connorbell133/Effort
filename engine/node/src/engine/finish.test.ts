@@ -18,6 +18,7 @@ import { callerExecutionContext } from "./callerExecution.ts";
 import { runCallerFinishOperation, runFinishOperation } from "./finishOperations.ts";
 import { finishTexts, signal } from "./localCommands.ts";
 import { finishChecks, triage, unmet } from "./model.ts";
+import { checkoutStart } from "./checkoutStart.ts";
 import { dueNudges } from "./acting.ts";
 import { putVerdict } from "./verdicts.ts";
 import { freezeFinishContract, observeBoardWork, readWorkOutcomeEvidence, rememberWorkLaunch } from "./workOutcomeEvidence.ts";
@@ -971,5 +972,17 @@ test("a burst that changed nothing finishes on its report, and needs its PR agai
 
   // A burst recorded before starts were kept still needs its PR.
   f.setRec({});
+  await assert.rejects(doneDefault(f.cfg, f.conf, 0), /not finished/);
+});
+
+test("an edit to a path that was already changed when the burst started is the burst's own", async (t) => {
+  const f = fixture(t);
+  writeFileSync(join(f.dir, "shared.txt"), "the person's draft");
+  f.setRec({ start: checkoutStart(f.dir) });
+  mkdirSync(join(f.root, "reports"));
+  writeFileSync(f.report, "# report\n");
+  assert.equal(await doneDefault(f.cfg, f.conf, 0), f.report);
+
+  writeFileSync(join(f.dir, "shared.txt"), "the person's draft, changed by the burst");
   await assert.rejects(doneDefault(f.cfg, f.conf, 0), /not finished/);
 });

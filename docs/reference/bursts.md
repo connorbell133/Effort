@@ -141,8 +141,8 @@ entry, for example `"check_commands": {"preview": "gh pr checks $REX_EFFORT_PR |
 `check_commands` never passes. A PR from a block's own branch shows on the Board even without a ticket id in its title.
 
 A burst that changed nothing has nothing a PR could hold. When `rex-effort done` finds its checkout still at the
-commit it started from, with no uncommitted change that was not already there when it started (`start` in its spawn
-record: the commit and the changed paths at launch), it drops the burst's `pr`, `green` and `proof` checks and
+commit it started from, with no uncommitted change of its own (`start` in its spawn record: the commit, the changed
+paths and a digest of each at launch; a new path, or one that holds something else now, is the burst's), it drops the burst's `pr`, `green` and `proof` checks and
 records `nothing_to_publish`, so the burst finishes on its report and the Board stops listing a PR as left. Each
 `done` decides again: once the burst commits or changes a file, it needs its PR. A burst launched before starts were
 recorded always needs its PR.

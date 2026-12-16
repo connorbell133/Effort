@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { lstatSync, readFileSync, readlinkSync } from "node:fs";
+import { join } from "node:path";
 import { run, type Bag } from "./core.ts";
 
 /**
@@ -7,6 +10,8 @@ import { run, type Bag } from "./core.ts";
 export interface CheckoutStart {
   head: string | null; // null: an unborn branch
   dirty: string[];
+  /** Each dirty path's status and content digest, so a later edit to a path that was already dirty is the burst's. */
+  versions?: Record<string, string>;
 }
 
 /** One `git status` entry: its two-letter code and path (the new path of a rename). */
@@ -45,9 +50,28 @@ export function checkoutHead(dir: string): string | null {
   }
 }
 
+const LARGE = 64 << 20;
+
+/** A changed path's status and what it holds now: a content digest, a link's target, or size and time when large. */
+export function pathVersion(dir: string, entry: StatusEntry): string {
+  const file = join(dir, entry.path);
+  const info = lstatSync(file, { bigint: true, throwIfNoEntry: false });
+  const held = !info ? "gone"
+    : info.isSymbolicLink() ? "link:" + readlinkSync(file)
+    : !info.isFile() ? "other"
+    : info.size > LARGE ? `large:${info.size}:${info.mtimeNs}`
+    : createHash("sha256").update(readFileSync(file)).digest("hex");
+  return entry.code + " " + held;
+}
+
 export function checkoutStart(dir: string): CheckoutStart | null {
   const changes = checkoutChanges(dir);
-  return changes && { head: checkoutHead(dir), dirty: changes.map(entry => entry.path) };
+  if (!changes) return null;
+  return {
+    head: checkoutHead(dir),
+    dirty: changes.map(entry => entry.path),
+    versions: Object.fromEntries(changes.map(entry => [entry.path, pathVersion(dir, entry)])),
+  };
 }
 
 /** What the burst found already changed when it started. A burst recorded before starts were kept owns all it sees. */
@@ -56,10 +80,15 @@ function startedDirty(sp: Bag): Set<string> {
   return new Set(Array.isArray(start) ? start : []);
 }
 
-/** The changes in a burst's checkout that were not there when it started. */
+/**
+ * The changes in a burst's checkout that were not there when it started: a new path, or a path already changed then
+ * that holds something else now. A start recorded without versions can only tell paths apart.
+ */
 export function ownChanges(sp: Bag, changes: StatusEntry[]): StatusEntry[] {
   const before = startedDirty(sp);
-  return changes.filter(entry => !before.has(entry.path));
+  const versions: Record<string, string> | undefined = sp.start?.versions;
+  return changes.filter(entry => !before.has(entry.path)
+    || (!!versions && Object.hasOwn(versions, entry.path) && versions[entry.path] !== pathVersion(sp.dir, entry)));
 }
 
 /**
