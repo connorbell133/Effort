@@ -86,6 +86,11 @@ export function boardDetails(data: Bag, home: EffortHome & { revision: BoardRevi
   });
 }
 
+/** Keep the original closed block shape for v1 clients that did not ask for block status. */
+export function withoutBlockStatus(details: BoardDetails): BoardDetails {
+  return { ...details, blocks: details.blocks.map(({ status: _status, ...block }) => block) };
+}
+
 type RexReader = (op: string, params: Bag) => Promise<Bag>;
 
 function inventory(value: unknown, field: string): Bag[] {

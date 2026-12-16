@@ -72,7 +72,7 @@ type Operations = DiagnosticsRequests & TranscriptRequests & FinishOperations & 
   "window.run": [RunWindowParams, RunWindowResult];
   portfolio: [Empty, EffortSummary[]];
   board: [Effort, EffortHome];
-  "board.details": [Effort & { expanded?: string[] }, BoardDetails];
+  "board.details": [Effort & { expanded?: string[]; includeBlockStatus?: boolean }, BoardDetails];
   "board.focus": [Effort & { block: string }, { ok: true }];
   "board.itemAction": [Effort & { block: string; kind: "ask" | "done"; expected: string; reply?: string }, { ok: true }];
   "board.kickoff": [Effort & { block: string; ticket: string }, { ok: true }];
@@ -369,7 +369,8 @@ const validators: Validators = {
   "window.run": runWindowValidators,
   portfolio: {},
   board: { effort: validEffort },
-  "board.details": { effort: validEffort, expanded: optional(checkoutTexts(checkoutText)) },
+  "board.details": { effort: validEffort, expanded: optional(checkoutTexts(checkoutText)),
+    includeBlockStatus: optional(value => typeof value === "boolean") },
   "board.focus": { effort: validEffort, block: validBlock },
   "board.itemAction": { effort: validEffort, block: validBlock, kind: value => value === "ask" || value === "done",
     expected: finishText, reply: optional(nonempty) },
@@ -528,6 +529,7 @@ export const engineCapabilities = {
   version: ENGINE_PROTOCOL_VERSION,
   operations: Object.keys(validators) as EngineOperation[],
   traceContext: "w3c",
+  boardBlockStatus: true,
   // A request may say it is the app's (`audience: "app"`): its refusals then name the app's choices, not CLI flags.
   audiences: ["app"],
 };

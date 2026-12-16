@@ -501,7 +501,9 @@ test("installed gateways preserve browser permissions and remote recovery across
       assert.equal(lines.length, 400);
       assert.equal(lines.at(-1), archivedText);
     }
-    assert.equal((await fetch(url + "/bridge/capture", data([archivedFile]))).status, 500);
+    const invalidCapture = await fetch(url + "/bridge/capture", data([archivedFile]));
+    assert.equal(invalidCapture.status, 400);
+    assert.equal((await invalidCapture.json()).code, "invalid_request");
 
     browser = await chromium.launch({
       executablePath: process.env.CHROMIUM_PATH, headless: true,
@@ -536,8 +538,10 @@ test("installed gateways preserve browser permissions and remote recovery across
     await page.locator('[data-checkout-plan="queued"]').getByText("Queued", { exact: true }).first().waitFor();
     assert.equal((await fetch(url + "/bridge/burst", data([effort, {
       profile: "fixture", task: "Unexpected field", after: predecessor, callerBlock: lead,
-    }]))).status, 500);
-    assert.equal((await fetch(url + "/bridge/send", data([effort + "@studio", predecessor + "@laptop", "wrong host"]))).status, 500);
+    }]))).status, 400);
+    const unknownHost = await fetch(url + "/bridge/send", data([effort + "@studio", predecessor + "@laptop", "wrong host"]));
+    assert.equal(unknownHost.status, 404);
+    assert.equal((await unknownHost.json()).code, "not_found");
     const localQueue = await (await fetch(url + "/bridge/board", data([effort]))).json();
     assert.equal(localQueue.queue.some(row => row.name === "Queued"), true);
 
@@ -600,7 +604,8 @@ test("installed gateways preserve browser permissions and remote recovery across
       const hosts = await (await fetch(url + "/bridge/hosts", data([]))).json();
       return hosts.some(host => host.name === "studio" && host.state === "up");
     }, "remote gateway event stream reopened");
-    assert.equal(await remoteRow.isVisible(), true);
+    // Host status can arrive before the renderer has refreshed the remote Board.
+    await remoteRow.waitFor();
     assert.equal(controlled.deliveries(), 1);
     assert.equal(controlled.burstPosts(), 1);
 

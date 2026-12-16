@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { boardDetails } from "./readProjections.ts";
+import { boardDetails, withoutBlockStatus } from "./readProjections.ts";
 
 const block = (id: string, extra: Record<string, unknown> = {}) => ({
   id, name: id.slice(6), folder: "qa-opus-repo", role: "agent", state: "", since: null, tickets: [], task: "", prs: [],
@@ -29,4 +29,8 @@ test("board.details gives each block the status every view shows, not only Rex's
     ["block:told", "idle", "done"],
     ["block:fine", "done", "accepted"],
   ]);
+  const legacy = withoutBlockStatus(details);
+  assert.equal(legacy.blocks.length, details.blocks.length);
+  assert.ok(legacy.blocks.every(b => !Object.hasOwn(b, "status")));
+  assert.equal(details.blocks[0]?.status, "idle", "a legacy read must not change the cached projection");
 });

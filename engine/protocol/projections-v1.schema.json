@@ -956,7 +956,8 @@
             "pattern": "^[^\\u0000]*$"
           },
           "maxItems": 1024
-        }
+        },
+        "includeBlockStatus": { "type": "boolean", "description": "Requires the boardBlockStatus discovery capability." }
       },
       "required": [
         "effort"

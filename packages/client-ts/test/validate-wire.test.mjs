@@ -10,7 +10,7 @@ const manifest = json("operations-v1.json");
 const example = op => json(manifest[op].fixtures).accepted[0];
 const discovery = json("wire-v1.fixtures.json").discovery;
 
-function fixture(t, { legacy = false } = {}) {
+function fixture(t, { legacy = false, boardBlockStatus = false } = {}) {
   const sent = [], events = [], diagnostics = [];
   let receiver;
   const scope = { host: "local", effort: "Fixture" };
@@ -32,7 +32,7 @@ function fixture(t, { legacy = false } = {}) {
     assert.equal(sent.at(-1).op, "ping");
     send({ id: sent.at(-1).id, result: legacy ? discovery[2].result : {
       ...discovery[1].result,
-      protocol: { version: 1, operations: Object.keys(manifest) },
+      protocol: { version: 1, operations: Object.keys(manifest), ...(boardBlockStatus && { boardBlockStatus: true }) },
     } });
     await tick();
   }
@@ -66,6 +66,20 @@ test("malformed versioned Board data rejects with a typed contract error", async
   await tick();
   f.answer(example("board").reply.result);
   assert.deepEqual(await retry, example("board").reply.result);
+});
+
+test("Board details request block status only from an owner that advertises support", async t => {
+  const { reply } = example("board.details");
+  const details = reply.result;
+  for (const boardBlockStatus of [false, true]) {
+    const f = fixture(t, { boardBlockStatus });
+    const pending = f.client.requestEngine("board.details", { effort: "Fixture" });
+    await f.discover();
+    assert.deepEqual(f.sent.at(-1).params, { effort: "Fixture", ...(boardBlockStatus && { includeBlockStatus: true }) });
+    const blocks = details.blocks.map(block => boardBlockStatus ? { ...block, status: "working" } : block);
+    f.answer({ ...details, blocks });
+    assert.equal((await pending).blocks[0].status, boardBlockStatus ? "working" : undefined);
+  }
 });
 
 test("a malformed launch confirmation keeps the durable ID and recovers only by lookup", async t => {
