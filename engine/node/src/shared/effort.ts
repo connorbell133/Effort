@@ -181,7 +181,9 @@ export interface Checkout {
   blocks: string[]; // ids of every block working there
   changes: number | null; // uncommitted paths; null when unknown
   pr: { repo: string; n: number; state: string; url: string } | null; // its branch's open PR, else its latest
-  orphan: boolean; // a worktree with no block and no PR
+  orphan: boolean; // a worktree of this effort with no block in any Rex session, no PR, and no other effort's claim
+  /** Another effort whose records name it, or another Rex session whose block works in it: never this effort's to remove. */
+  elsewhere?: { effort: string; what: string };
   missing: boolean; // the folder is gone
   queued?: string[]; // names of the bursts queued to start here (`burst --after`); absent from an older CLI
   /** Checkout policy (absent from an older CLI): each writer's file area by block name; [] is the whole checkout. */

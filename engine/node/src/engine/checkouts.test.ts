@@ -197,9 +197,9 @@ test("a colocated Jujutsu primary lists idle native workspaces alongside its Git
   jj(main, "workspace", "add", "--colocate", "--name", "mixed", "--revision=" + base, mixed);
   jj(main, "workspace", "add", "--no-colocate", "--name", "native", native);
   const cfg = { _path: join(root, "effort.json"), name: "test", state: join(root, "state.json"), session: "" };
-  const ctx = await context(cfg, { ...starter, worktrees: join(root, "forks") }, []);
+  const ctx = await context(cfg, { ...starter, worktrees: join(root, "forks") }, [], { claims: () => [], blocks: () => [] });
   const f = await makeFork(cfg, { name: "new-fork", from: native, bootstrap: null }, ctx);
-  const rows = await checkoutsOf([{ id: "o", name: "orchestrator", role: "orchestrator", cwd: main, spawn: {} }], [], { forks: ctx.forks });
+  const rows = await checkoutsOf([{ id: "o", name: "orchestrator", role: "orchestrator", cwd: main, spawn: {} }], [], { forks: ctx.forks, elsewhere: { claims: () => [], blocks: () => [] } });
   assert.equal(rows.length, 5);
   assert.equal(new Set(rows.map((r) => r.path)).size, 5);
   const at = (path: string) => rows.find((r) => r.path === path)!;

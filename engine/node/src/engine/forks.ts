@@ -13,6 +13,7 @@ import { checkoutActionRequest } from "../shared/checkoutActions.ts";
 import type { Checkout } from "../shared/effort.ts";
 import { requestLocalOperation } from "./operationClient.ts";
 import { checkoutsOf } from "./checkouts.ts";
+import { elsewhereReaders, elsewhereText, refusalElsewhere, type ElsewhereReaders } from "./checkoutClaims.ts";
 import { policyOf } from "./checkoutPolicy.ts";
 import { inArea } from "./ownership.ts";
 import { bootstrapSettings } from "./projectConfig.ts";
@@ -177,9 +178,11 @@ export interface Context {
   blocks: Bag[];
   rows: Bag[];
   conf: Bag;
+  /** What lies outside this effort: other efforts' records and other Rex sessions' blocks, read when asked. */
+  elsewhere: ElsewhereReaders;
 }
 /** State, the effort's live blocks and every checkout. Outside Rex there are no blocks: nobody writes anywhere. */
-export async function context(cfg: Bag, conf?: Bag, blocks?: Bag[]): Promise<Context> {
+export async function context(cfg: Bag, conf?: Bag, blocks?: Bag[], elsewhere = elsewhereReaders(cfg)): Promise<Context> {
   if (!cfg._path) throw Error((cfg.session || "this session") + " is not a configured effort");
   const st = loadState(cfg),
     forks = (st.forks ??= {});
@@ -195,8 +198,8 @@ export async function context(cfg: Bag, conf?: Bag, blocks?: Bag[]): Promise<Con
   }
   for (const b of blocks) b.spawn ??= st.spawned[b.id] || {};
   const made = cfg.own_checkout ? [{ ...cfg.own_checkout, name: cfg.orchestrator || "orchestrator" }] : [];
-  const rows = await checkoutsOf(blocks, [], { forks, policy: st.checkout_policy, spawned: st.spawned, made });
-  return { st, forks, blocks, rows, conf: conf ?? loadBurst(cfg) };
+  const rows = await checkoutsOf(blocks, [], { forks, policy: st.checkout_policy, spawned: st.spawned, made, elsewhere });
+  return { st, forks, blocks, rows, conf: conf ?? loadBurst(cfg), elsewhere };
 }
 type ForkCaller = CheckoutCaller;
 export const currentCheckoutCaller = (): ForkCaller => ({ cwd: process.cwd(), block: process.env.REX_BLOCK || undefined, actor: process.env.REX_EFFORT_BY });
@@ -335,7 +338,7 @@ export async function makeFork(cfg: Bag, o: ForkOptions, ctx?: Context): Promise
   const release = await acquireLock(join(dirname(cfg.state), "fork-locks", key + ".lock"), false, admissionSignal);
   try {
     if (o.expectedParent) {
-      Object.assign(ctx, await context(cfg));
+      Object.assign(ctx, await context(cfg, undefined, undefined, ctx.elsewhere));
       checkoutActionRequest("fork", o.from, ctx.rows as Checkout[], ["fork"], name, o.expectedParent);
     } else ctx.forks = loadState(cfg).forks ?? {};
     o.signal?.throwIfAborted();
@@ -569,14 +572,14 @@ export async function mergeBack(cfg: Bag, name: string, o: MergeBackOptions = {}
   try {
     // An earlier merge could have changed the selected branch, tip or parent while this call waited.
     if (o.expected) {
-      Object.assign(c, await context(cfg));
+      Object.assign(c, await context(cfg, undefined, undefined, c.elsewhere));
       checkoutActionRequest("merge-back", o.expectedPath, c.rows as Checkout[], ["merge-back"], undefined, o.expected);
     } else c.forks = loadState(cfg).forks ?? {};
     o.signal?.throwIfAborted();
-    return merge(cfg, name, o, c, caller);
+    return await merge(cfg, name, o, c, caller);
   } finally { release?.(); }
 }
-function merge(cfg: Bag, name: string, o: MergeBackOptions, ctx: Context, caller: ForkCaller): Bag {
+async function merge(cfg: Bag, name: string, o: MergeBackOptions, ctx: Context, caller: ForkCaller): Promise<Bag> {
   const f = forkNamed(ctx, name);
   if (o.expectedPath && f.path !== o.expectedPath) throw Error(`${name} has moved to another checkout. Reload the Board before retrying.`);
   if (f.abandoned) throw Error(`${name} was abandoned; its branch ${f.branch} keeps the work: rex-effort fork NAME --base ${f.branch}`);
@@ -660,10 +663,25 @@ function merge(cfg: Bag, name: string, o: MergeBackOptions, ctx: Context, caller
     if (users.length) out.kept = users.join(", ") + " still works there; sweep removes it later";
     else if (uncommitted(f.path).length) out.kept = "it has uncommitted changes";
     else {
-      const ignored = ignoredIn(f.path);
-      out.kept = dropFork(f, after);
-      out.removed = !out.kept;
-      if (out.removed) out.ignored = ignored;
+      // Another Rex session's block can work in a fork too: its folder must not vanish under it.
+      const release = await claimCheckout(f.path);
+      try {
+        let elsewhere: string | null;
+        try {
+          elsewhere = refusalElsewhere(f.path, ctx.elsewhere, true);
+        } catch (e) {
+          elsewhere = (e as Error).message;
+        }
+        if (elsewhere) out.kept = elsewhere + "; sweep removes it later";
+        else {
+          const ignored = ignoredIn(f.path);
+          out.kept = dropFork(f, after);
+          out.removed = !out.kept;
+          if (out.removed) out.ignored = ignored;
+        }
+      } finally {
+        release();
+      }
     }
   } else if (tryGit(parent, "rev-parse", "-q", "--verify", "refs/heads/" + f.branch).status === 0 && ancestor(parent, tip, after)) {
     git(f.main, "update-ref", "-d", "refs/heads/" + f.branch, tip);
@@ -858,10 +876,16 @@ export async function abandon(cfg: Bag, name: string, o: { force?: boolean; expe
       f = { name, path: sp.dir, branch: sp.branch, main, burst: true };
     }
   }
+  // Whether this effort's records made it. A checkout named by path that they did not make may be another effort's.
+  let madeHere = !!f;
   if (!f && isAbsolute(name)) {
-    const row = ctx.rows.find((r) => r.path === name && r.path !== r.main && r.orphan && !r.own);
-    if (!row) throw Error(`${name} is not an orphan checkout of this effort`);
+    const row = ctx.rows.find((r) => r.path === name && r.path !== r.main);
+    if (!row?.orphan || row.own) {
+      const why = row?.elsewhere ? elsewhereText(row.elsewhere) : null;
+      throw Error(`${name} is not an orphan checkout of this effort` + (why ? ": " + why + ". Nothing was changed" : ""));
+    }
     f = { name: basename(name), path: row.path, main: row.main, backend: row.kind === "jj" ? "jj" : "git" };
+    madeHere = !!row.by_effort;
   }
   if (!f) forkNamed(ctx, name);
   f = f!;
@@ -876,6 +900,19 @@ export async function abandon(cfg: Bag, name: string, o: { force?: boolean; expe
     throw Error(f.path + " is a pinned checkout: it is never removed. Sweep frees it for the next burst once its PR merged");
   const users = ctx.blocks.filter((b) => inside(f!.path, b.cwd) && b.state !== "exited").map((b) => b.name);
   if (users.length && !o.force) throw Error(`${users.join(", ")} still works in ${f.path}: retire it first, or --force`);
+  // A launch claims its checkout while it prepares it; hold that claim so none starts there while this removes it.
+  const release = await claimCheckout(f.path);
+  try {
+    // Read now, not from the rows: another effort can have started a block there since. --force never overrides it.
+    const elsewhere = refusalElsewhere(f.path, ctx.elsewhere, madeHere);
+    if (elsewhere) throw Error(`${f.path}: ${elsewhere}. This effort never removes it. Nothing was changed`);
+    return await removeAbandoned(cfg, name, f, users, o, ctx);
+  } finally {
+    release();
+  }
+}
+
+async function removeAbandoned(cfg: Bag, name: string, f: Bag, users: string[], o: { force?: boolean }, ctx: Context): Promise<Bag> {
   if (f.backend === "jj") {
     const abandoned = archiveJjWorkspace(f);
     updateState(cfg, (s) => {
