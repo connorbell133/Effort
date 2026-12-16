@@ -8,13 +8,14 @@
 //! chrome the renderer shows (search, setup guide, panel toggles) is drawn but not connected.
 
 use rune::{
-    Current, Cx, El, Icon, LiveRegion, ScrollSpec, Shadow, TextEdit, Tx, col, icon, row, text,
-    text_input,
+    BackdropBlur, Current, Cx, El, Icon, LiveRegion, LoopSpec, Pixels, ScrollSpec, Shadow,
+    TextEdit, Tx, col, icon, row, text, text_input,
 };
 
-use crate::Shell;
+use crate::fixture::Presentation;
 use crate::model::{Selection, Session, SessionKind, Target, Worker, host_key};
 use crate::theme::{self, Palette, SM, SM_MEDIUM, XS, XS_MEDIUM};
+use crate::{Panel, Shell};
 
 const UNAVAILABLE: &str =
     "Unavailable in this fixture build: no engine is connected, so nothing is sent.";
@@ -22,18 +23,41 @@ const NOT_CONNECTED: &str = "Shown as Effort shows it, but not connected in this
 
 pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     let p = Palette::new(cx.system_dark());
-    let inspector = inspector_width(cx.window_size().0)
-        .filter(|_| s.nav.open_target().is_some_and(|t| t.worker.is_some()));
+    let window = cx.window_size().0;
+    // The workspace panel belongs to an open worker: docked beside it where the window is wide
+    // enough (open until toggled closed), else a sheet over the window (closed until opened).
+    let worker = s.nav.open_target().filter(|t| t.worker.is_some()).cloned();
+    let dock = inspector_width(window);
+    let docked = dock.filter(|_| worker.is_some() && !s.dock_closed);
+    let sheet = worker.as_ref().filter(|_| dock.is_none() && s.sheet_open);
+    // Chromium rasterises the grain at the device scale: the 2x capture, not the 1x upsampled.
+    let grain = if cx.env().scale >= 1.5 {
+        &s.grain_2x
+    } else {
+        &s.grain
+    };
     let mut shell = row()
         .key("effort-shell")
         .w_full()
         .h_full()
         .fill(p.bg)
-        .child(sidebar(s, &p))
-        .child(conversation(s, inspector.is_some(), &p));
-    if let (Some(width), Some(Selection::Open(target))) = (inspector, Some(&s.nav.selection)) {
-        shell = shell.child(inspector_panel(s, target, width, &p));
+        .child(sidebar(s, grain, &p))
+        .child(conversation(s, docked.is_some(), &p));
+    if let (Some(width), Some(target)) = (docked, &worker) {
+        shell = shell.child(inspector_panel(s, target, width, false, &p));
     }
+    let open = docked.is_some() || sheet.is_some();
+    let toggle = panel_toggle(worker.is_some().then_some(dock.is_some()), open, &p);
+    // The open sheet's toggle sits in its own tab bar, inside the modal, at the same place.
+    let toggle = match sheet {
+        Some(target) => {
+            shell = shell
+                .child(sheet_backdrop(&p))
+                .child(inspector_panel(s, target, sheet_width(window), true, &p).child(toggle));
+            None
+        }
+        None => Some(toggle),
+    };
     if let Some(menu) = s.menu.as_ref().and_then(|t| {
         s.nav
             .session(&t.host, &t.session)
@@ -41,7 +65,28 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     }) {
         shell = shell.child(row_menu(menu.0, menu.1, &p));
     }
-    shell.child(panel_toggle(inspector.is_some(), &p))
+    shell.children(toggle)
+}
+
+/// `RightPanelSheet`'s width: `min(42vw, 28rem)` at least `min-w-80`, and `min(88vw, 24rem)` in a
+/// window at most 760 wide.
+pub fn sheet_width(window: f32) -> f32 {
+    let width = if window <= 760.0 {
+        (window * 0.88).min(384.0)
+    } else {
+        (window * 0.42).clamp(320.0, 448.0)
+    };
+    width.min(window)
+}
+
+/// `SheetBackdrop`: `bg-background/60 backdrop-blur-xs` over the whole window.
+fn sheet_backdrop(p: &Palette) -> El {
+    row()
+        .key("sheet-backdrop")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .fill(p.bg.alpha(0.6))
+        .backdrop_blur(BackdropBlur::new(4.0))
+        .a11y_hidden()
 }
 
 /// The docked inspector's width in a `window` points wide, or `None` where React makes it a sheet
@@ -86,7 +131,7 @@ fn chevron(p: &Palette) -> El {
 
 // ---- Sidebar -------------------------------------------------------------------------------
 
-fn sidebar(s: &Shell, p: &Palette) -> El {
+fn sidebar(s: &Shell, grain: &Pixels, p: &Palette) -> El {
     col()
         .key("sidebar")
         .role("navigation")
@@ -95,7 +140,7 @@ fn sidebar(s: &Shell, p: &Palette) -> El {
         .h_full()
         .min_h(0.0)
         .fill(p.sidebar)
-        .pixels_tile(&s.grain, [theme::GRAIN_TILE as f32; 2])
+        .pixels_tile(grain, [theme::GRAIN_TILE as f32; 2])
         .border_sides([0.0, 1.0, 0.0, 0.0], p.border)
         .border_layout()
         .child(sidebar_header(p))
@@ -340,12 +385,14 @@ fn session_row(session: &Session, open: Option<&Target>, menu_open: bool, p: &Pa
                     ))
                     .expanded(menu_open)
                     .radius(8.0)
+                    // `ghost-muted`: `bg-accent` and the foreground while hovered or open.
+                    .fill(if menu_open { p.accent } else { rune::Color::TRANSPARENT })
                     .hover_fill(p.accent)
                     .on_press(move |s: &mut Shell, tx: &mut Tx| s.toggle_menu(menu_target.clone(), tx)),
                 &theme::ELLIPSIS,
                 24.0,
                 14.0,
-                p.muted,
+                if menu_open { p.fg } else { p.muted },
             )
             .group_opacity(if menu_open { 1.0 } else { 0.0 }, 1.0),
         );
@@ -359,14 +406,33 @@ fn session_row(session: &Session, open: Option<&Target>, menu_open: bool, p: &Pa
 
 /// `SidebarRowMenu`'s popup for an effort row: Sweep, a separator, then the destructive Archive,
 /// each unavailable here. Escape or a press outside closes it and returns focus to the row.
+///
+/// The first item takes focus either way; its `bg-accent` highlight shows only when the keyboard
+/// opened the menu (focus-visible), as Base UI highlights nothing on a pointer open.
 fn row_menu(target: &Target, session: &Session, p: &Palette) -> El {
     let on = format!("{} on host {}", session.name, session.host);
     let close_to = target.key("session");
+    let sweep = menu_item(
+        target.key("sweep"),
+        "Sweep finished work…",
+        format!(
+            "Preview cleaning up merged work in the {on} effort before anything changes. {UNAVAILABLE}"
+        ),
+        &theme::BRUSH_CLEANING,
+        p.fg,
+        p.fg.alpha(0.8),
+        p,
+    );
     col()
         .key(target.key("row-menu-popup"))
         .role("menu")
         .label(format!("{}: actions", session.name))
-        .anchored(target.key("row-menu"), rune::Side::Bottom, rune::Align::End, 4.0)
+        .anchored(
+            target.key("row-menu"),
+            rune::Side::Bottom,
+            rune::Align::End,
+            4.0,
+        )
         .anchored_round()
         .modal_tx(true, move |s: &mut Shell, tx: &mut Tx| {
             s.menu = None;
@@ -375,6 +441,8 @@ fn row_menu(target: &Target, session: &Session, p: &Palette) -> El {
         .min_w(128.0)
         .padding(4.0) // p-1
         .radius(8.0) // rounded-lg
+        // `dropdown-glass`: blur(--glass-blur) saturate(--glass-saturation) under the tint.
+        .backdrop_blur(BackdropBlur::new(12.0).saturate(1.14))
         .fill(p.popover)
         .border(1.0, p.popover_border)
         .border_layout()
@@ -405,18 +473,7 @@ fn row_menu(target: &Target, session: &Session, p: &Palette) -> El {
             // Out of the menu's focus order, which starts at Sweep.
             .focusable(false),
         )
-        .child(
-            menu_item(
-                target.key("sweep"),
-                "Sweep finished work…",
-                format!("Preview cleaning up merged work in the {on} effort before anything changes. {UNAVAILABLE}"),
-                &theme::BRUSH_CLEANING,
-                p.fg,
-                p.fg.alpha(0.8),
-                p,
-            )
-            .autofocus(),
-        )
+        .child(sweep.autofocus())
         // `MenuSeparator`: `mx-2 my-1 h-px bg-border`.
         .child(row().h(1.0).mx(8.0).my(4.0).fill(p.border).a11y_hidden())
         .child(menu_item(
@@ -448,7 +505,10 @@ fn menu_item(
         .description(description)
         .focusable(true)
         .aria_disabled(true)
-        .focus_ring(2.0, -2.0, p.ring)
+        // `data-highlighted:bg-accent`, by keyboard or hover; menu items draw no ring.
+        .no_focus_ring()
+        .focus_fill(p.accent)
+        .hover_fill(p.accent)
         .min_h(28.0)
         .px(8.0)
         .py(4.0)
@@ -600,7 +660,12 @@ fn worker_row(session: &Session, worker: &Worker, open: Option<&Target>, p: &Pal
     if worker.state == "working" {
         row = row.child(
             row_slot()
-                .child(icon(&theme::CIRCLE_DASHED, 12.0).color(p.info))
+                // `animate-[spin_3s_linear_infinite]`, which has no reduced-motion override.
+                .child(
+                    icon(&theme::CIRCLE_DASHED, 12.0)
+                        .color(p.info)
+                        .looping(LoopSpec::rotation(3.0).essential(true)),
+                )
                 .a11y_hidden(),
         );
     }
@@ -753,6 +818,7 @@ fn conversation(s: &Shell, docked: bool, p: &Palette) -> El {
                     target_path(target),
                     target_path(target),
                     "Can't open this link",
+                    None,
                     p,
                 )),
                 docked,
@@ -773,33 +839,36 @@ fn conversation(s: &Shell, docked: bool, p: &Palette) -> El {
         Selection::Open(target) => {
             let session = s.nav.open_session().expect("an open target resolves");
             match s.nav.worker(target) {
-                Some(worker) => pane
-                    .child(header(
-                        Some(
-                            row()
-                                .gap(12.0) // ChatHeader's sm:gap-3
-                                .center_y()
-                                .child(
-                                    breadcrumb(
-                                        session.name.clone(),
-                                        format!("{} · {}", session.name, session.host),
-                                        &worker.name,
-                                        p,
-                                    )
-                                    .grow(1.0)
-                                    .min_w(0.0),
-                                )
-                                .child(open_in_rex(target, session, worker, p)),
-                        ),
-                        docked,
-                    ))
-                    .child(transcript(s, target, session, worker, p))
-                    .child(composer(s, target, session, worker, p)),
+                Some(worker) => {
+                    let shown = s.presentation.get(target);
+                    let mut bar = row()
+                        .gap(12.0) // ChatHeader's sm:gap-3
+                        .center_y()
+                        .child(
+                            breadcrumb(
+                                session.name.clone(),
+                                format!("{} · {}", session.name, session.host),
+                                &worker.name,
+                                shown.map(|shown| harness_label(target, worker, shown, p)),
+                                p,
+                            )
+                            .grow(1.0)
+                            .min_w(0.0),
+                        )
+                        .child(open_in_rex(target, session, worker, p));
+                    if let Some(shown) = shown {
+                        bar = bar.child(checkout_chip(target, worker, shown, p));
+                    }
+                    pane.child(header(Some(bar), docked))
+                        .child(transcript(s, target, session, worker, p))
+                        .child(composer(s, target, session, worker, p))
+                }
                 None => {
                     let mut crumbs = breadcrumb(
                         host_label(&session.host).to_owned(),
                         format!("Session {} · {}", session.id, session.host),
                         &session.name,
+                        None,
                         p,
                     );
                     if session.kind == SessionKind::Plain {
@@ -843,9 +912,118 @@ fn header(content: Option<El>, docked: bool) -> El {
     }
 }
 
+/// `HarnessIcon`'s name for a harness kind (`harnessName`).
+fn harness_name(harness: &str) -> &str {
+    match harness {
+        "claude" => "Claude Code",
+        "codex" => "Codex",
+        "gemini" => "Gemini CLI",
+        other => other,
+    }
+}
+
+/// A harness's mark: Claude Code's own, or `BotIcon` for one with no mark here.
+fn harness_mark(harness: &str, size: f32, p: &Palette) -> El {
+    match harness {
+        "claude" => icon(&theme::CLAUDE, size).color(theme::claude_color()),
+        _ => icon(&theme::BOT, size).color(p.muted),
+    }
+}
+
+/// ChatHeader's harness label after the title (`gap-1 text-xs text-muted-foreground`): `·`, the
+/// mark at `size-3`, then the name.
+fn harness_label(target: &Target, worker: &Worker, shown: &Presentation, p: &Palette) -> El {
+    let name = harness_name(&shown.harness);
+    row()
+        .key(target.key("harness"))
+        .label(name.to_owned())
+        .description(format!(
+            "{} runs in {name}. Demonstration metadata from the fixture, as the renderer's sample shows it.",
+            worker.name
+        ))
+        .min_w(24.0)
+        .shrink()
+        .gap(4.0)
+        .center_y()
+        .child(text("·").font(XS).color(p.muted).a11y_hidden())
+        // The wrapper's `[&>svg]:fill-current` paints even Claude's mark in the muted text colour.
+        .child(
+            harness_mark(&shown.harness, 12.0, p)
+                .color(p.muted)
+                .a11y_hidden(),
+        )
+        .child(
+            text(name.to_owned())
+                .font(XS)
+                .color(p.muted)
+                .truncate()
+                .a11y_hidden(),
+        )
+}
+
+/// `CheckoutChip`: the checkout's folder name in mono, its branch where it differs, and the
+/// block's role there (`bg-muted/60 px-1 text-xs`, a helper's outlined instead).
+fn checkout_chip(target: &Target, worker: &Worker, shown: &Presentation, p: &Palette) -> El {
+    let path = shown.checkout_path.as_str();
+    let name = path
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or(path);
+    let branch = shown.checkout_branch.as_deref().filter(|b| *b != name);
+    let role = shown.checkout_role.as_deref();
+    let words = [Some(name), branch, role]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let mut chip = row()
+        .key(target.key("checkout"))
+        .label(format!("Checkout {words}"))
+        .description(format!(
+            "{} works in {path}{}{}. Demonstration metadata from the fixture, as the renderer's sample shows it.",
+            worker.name,
+            shown.checkout_branch.as_deref().map(|b| format!(" on {b}")).unwrap_or_default(),
+            role.map(|r| format!(", {r}")).unwrap_or_default(),
+        ))
+        .min_w(24.0)
+        .max_w(256.0)
+        .shrink()
+        .px(4.0)
+        .gap(4.0)
+        .center_y()
+        .radius(4.0)
+        .child(icon(&theme::FOLDER_GIT_2, 12.0).color(p.muted).a11y_hidden())
+        .child(
+            text(name.to_owned())
+                // `font-mono`: Chromium resolves its `ui-monospace, "SF Mono", …, Menlo` list to
+                // Menlo, not the SF Mono Rune's mono slot loads.
+                .font(XS.family(rune::tok::Family::Named("Menlo")))
+                .color(p.muted)
+                .truncate()
+                .a11y_hidden(),
+        );
+    if let Some(branch) = branch {
+        chip = chip.child(
+            text(branch.to_owned())
+                .font(XS)
+                .color(p.muted.alpha(0.8))
+                .truncate()
+                .a11y_hidden(),
+        );
+    }
+    if let Some(role) = role {
+        chip = chip.child(text(role.to_owned()).font(XS).color(p.muted).a11y_hidden());
+    }
+    if role == Some("helper") {
+        chip.border(1.0, p.border)
+    } else {
+        chip.fill(p.muted_surface)
+    }
+}
+
 /// ChatHeader's Open in Rex (`size="icon-xs" variant="ghost"`, `RexIcon` at `size-4`), which
-/// Effort shows for every live worker. The harness mark, checkout chip and model picker beside
-/// it in the renderer need metadata the shared fixture does not carry, so they are not drawn.
+/// Effort shows for every live worker.
 fn open_in_rex(target: &Target, session: &Session, worker: &Worker, p: &Palette) -> El {
     let description = format!(
         "Opens the Rex block for {} in {} on host {}. {UNAVAILABLE}",
@@ -870,15 +1048,40 @@ fn open_in_rex(target: &Target, session: &Session, worker: &Worker, p: &Palette)
 }
 
 /// `PanelLayoutControls` in `WorkspaceTitlebarControls`: fixed at `right-3 mr-px` (12 + 1), a
-/// ghost `Toggle` (foreground, its icon at `opacity-80`), pressed (`bg-accent`) while docked open.
-fn panel_toggle(pressed: bool, p: &Palette) -> El {
-    let el = chrome(
-        "right-panel-toggle",
-        "Toggle right panel",
-        "Shows or hides the session inspector.",
-    )
-    .checked(pressed)
-    .radius(6.0);
+/// ghost `Toggle` (foreground, its icon at `opacity-80`), pressed (`bg-accent`) while the panel is
+/// open. `docked` says which panel it toggles while a worker is open: the docked one or the sheet.
+fn panel_toggle(docked: Option<bool>, pressed: bool, p: &Palette) -> El {
+    let el = row()
+        .key("right-panel-toggle")
+        .role("button")
+        .label("Toggle right panel")
+        .checked(pressed)
+        .radius(6.0);
+    let el = match docked {
+        Some(docked) => el
+            .description(
+                "Shows or hides the workspace panel: Session, Inbox, Work, Blocks and Bursts.",
+            )
+            .focusable(true)
+            .focus_ring(2.0, -2.0, p.ring)
+            .hover_fill(p.accent)
+            .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                if docked {
+                    s.dock_closed = !s.dock_closed;
+                } else {
+                    s.sheet_open = !s.sheet_open;
+                    if !s.sheet_open {
+                        // The toggle outside the closed sheet takes focus back, as on Escape.
+                        tx.focus("right-panel-toggle", false);
+                    }
+                }
+            }),
+        None => el
+            .description(format!(
+                "Shows or hides the workspace panel of an open worker. {NOT_CONNECTED}"
+            ))
+            .aria_disabled(true),
+    };
     icon_button(
         if pressed { el.fill(p.accent) } else { el },
         &theme::PANEL_RIGHT,
@@ -895,7 +1098,14 @@ fn panel_toggle(pressed: bool, p: &Palette) -> El {
 /// React's list is end-aligned and caps the current segment at `100% - 4.5rem`, so the earlier
 /// segment (`min-w-10`), the separator and both gaps always fill 72 points, pushed to the end:
 /// here, an end-aligned 60-point group before the last gap.
-fn breadcrumb(earlier: String, name: String, current: &str, p: &Palette) -> El {
+fn breadcrumb(earlier: String, name: String, current: &str, extra: Option<El>, p: &Palette) -> El {
+    let title = text(current.to_owned())
+        .key("conversation-title")
+        .role("heading")
+        .font(SM_MEDIUM)
+        .color(p.fg)
+        .shrink()
+        .truncate();
     row()
         .gap(12.0)
         .center_y()
@@ -917,15 +1127,17 @@ fn breadcrumb(earlier: String, name: String, current: &str, p: &Palette) -> El {
                 )
                 .child(text("/").font(SM_MEDIUM).color(p.muted).a11y_hidden()),
         )
-        .child(
-            text(current.to_owned())
-                .key("conversation-title")
-                .role("heading")
-                .font(SM_MEDIUM)
-                .color(p.fg)
-                .shrink()
-                .truncate(),
-        )
+        .child(match extra {
+            // The current segment (`grow gap-1.5`): the title, then the harness mark.
+            Some(extra) => row()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(6.0)
+                .center_y()
+                .child(title)
+                .child(extra),
+            None => title,
+        })
 }
 
 fn target_path(target: &Target) -> String {
@@ -952,8 +1164,13 @@ fn status(s: &Shell, p: &Palette) -> El {
         .gap(6.0)
         .center_y();
     if state == "working" {
-        line.child(icon(&theme::LOADER_CIRCLE, 14.0).color(p.info))
-            .child(text("Working").font(XS_MEDIUM).color(p.fg.alpha(0.8)))
+        // `animate-spin motion-reduce:animate-none`
+        line.child(
+            icon(&theme::LOADER_CIRCLE, 14.0)
+                .color(p.info)
+                .looping(LoopSpec::rotation(1.0)),
+        )
+        .child(text("Working").font(XS_MEDIUM).color(p.fg.alpha(0.8)))
     } else {
         line.child(text(state.to_owned()).font(XS_MEDIUM).color(p.muted))
     }
@@ -1087,6 +1304,11 @@ fn composer(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &
                     .pt(1.0), // translate-y-px
                 )
                 .child(row().grow(1.0))
+                .children(
+                    s.presentation
+                        .get(target)
+                        .map(|shown| model_picker(target, &to, shown, p)),
+                )
                 .child(tool(
                     target.key("dictate"),
                     "Dictate",
@@ -1145,56 +1367,130 @@ fn composer(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &
         .child(row().h(20.0)) // sm:h-[calc(env(safe-area-inset-bottom)+1.25rem)]
 }
 
-/// `ChatRightPanel` docked (`PreviewPanelShell`, `border-l`): the tab bar (`h-[52px] pl-2 gap-1
-/// pr-10`) with Session open, then `SessionSurface`. This build reads no harness session, so the
-/// surface says what React says when none is recorded; the other tabs are drawn, not connected.
-fn inspector_panel(s: &Shell, target: &Target, width: f32, p: &Palette) -> El {
-    let session = s.nav.session(&target.host, &target.session);
-    let worker = s.nav.worker(target);
-    let bursts = session.map_or(0, |x| x.workers.len());
-    let name = worker.map_or("", |w| w.name.as_str());
-    let tab = |id: &str, title: &'static str, glyph: &'static Icon, count: usize, active: bool| {
-        let mut el = chrome(
-            format!("inspector-tab:{id}"),
-            title,
-            &format!("Shows the {title} surface."),
-        )
-        .role("tab")
-        .checked(active)
-        .h(24.0)
-        .pl(6.0) // pl-1.5
-        .pr(8.0) // pr-2
-        .gap(4.0)
+/// `ModelPicker`'s trigger (`h-7 px-2 gap-1.5 text-sm font-medium text-foreground/80`): the
+/// harness mark at `size-3.5`, the model, then `· effort` in the muted regular weight.
+fn model_picker(target: &Target, to: &str, shown: &Presentation, p: &Palette) -> El {
+    let effort = shown.effort.as_deref().map(|e| {
+        if e == "xhigh" {
+            "Extra high".to_owned()
+        } else {
+            let mut c = e.chars();
+            c.next()
+                .map(|f| f.to_uppercase().chain(c).collect())
+                .unwrap_or_default()
+        }
+    });
+    let label = [
+        Some(harness_name(&shown.harness).to_owned()),
+        Some(shown.model.clone()),
+        effort.clone(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ");
+    let mut el = row()
+        .key(target.key("model"))
+        .role("button")
+        .label(format!("Model: {label}"))
+        .description(format!(
+            "Chooses the model and effort for {to}; the fixture's demonstration values. {UNAVAILABLE}"
+        ))
+        .aria_disabled(true)
+        .h(28.0)
+        .px(9.0) // px-2 inside a transparent 1 pt border
+        .mr(8.0)
+        .gap(6.0)
         .center_y()
-        .radius(6.0) // rounded-md
+        .radius(8.0)
+        .min_w(0.0)
+        .shrink()
+        .child(harness_mark(&shown.harness, 14.0, p).a11y_hidden())
         .child(
-            row()
-                .size(16.0, 16.0)
-                .center()
-                .child(icon(glyph, 12.0).color(if active { p.fg } else { p.muted })),
+            text(shown.model.clone())
+                .font(SM_MEDIUM)
+                .color(p.fg.alpha(0.8))
+                .truncate()
+                .a11y_hidden(),
         );
+    if let Some(effort) = effort {
+        el = el.child(
+            text(format!("· {effort}"))
+                .font(SM)
+                .color(p.muted)
+                .a11y_hidden(),
+        );
+    }
+    el
+}
+
+/// `ChatRightPanel`: the tab bar (`h-[52px] pl-2 gap-1 pr-10`, an inactive tab only its icon),
+/// then the open surface. Docked it sits beside the conversation (`PreviewPanelShell`,
+/// `border-l`); as a sheet (`RightPanelSheet`, `border-s shadow-lg/5`) it covers the
+/// window's right edge over the backdrop, its open tab focused, and Escape or a press outside
+/// closes it. Tabs switch locally; each surface shows the renderer's state for this fixture.
+fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Palette) -> El {
+    let session = s.nav.session(&target.host, &target.session);
+    let bursts = session.map_or(0, |x| x.workers.len());
+    let tab = |panel: Panel, id: &str, title: &'static str, glyph: &'static Icon, count: usize| {
+        let active = s.panel == panel;
+        let mut el = row()
+            .key(format!("inspector-tab:{id}"))
+            .role("tab")
+            .label(title)
+            .description(format!("Shows the {title} surface of the workspace panel."))
+            .checked(active)
+            .focusable(true)
+            .focus_ring(2.0, -2.0, p.ring)
+            .hover_fill(p.accent)
+            .on_press(move |s: &mut Shell, _: &mut Tx| s.panel = panel)
+            .h(24.0)
+            .pl(6.0) // pl-1.5
+            .pr(8.0) // pr-2
+            .gap(4.0)
+            .center_y()
+            .radius(6.0) // rounded-md
+            .child(
+                row()
+                    .size(16.0, 16.0)
+                    .center()
+                    .child(icon(glyph, 12.0).color(if active { p.fg } else { p.muted })),
+            );
         if active {
             el = el.fill(p.accent).child(text(title).font(XS).color(p.fg));
+            if sheet {
+                el = el.autofocus();
+            }
         }
         if count > 0 {
-            // `text-3xs` (10 / 14)
+            // `text-3xs tabular-nums` (10 / 14)
             el = el.child(
                 text(count.to_string())
-                    .font(rune::tok::TextStyle::new(10.0, 400.0).lh(14.0))
+                    .font(
+                        rune::tok::TextStyle::new(10.0, 400.0)
+                            .lh(14.0)
+                            .features("'tnum' 1"),
+                    )
                     .color(p.muted),
             );
         }
         el
     };
-    col()
+    let (title, surface) = match s.panel {
+        Panel::Session => ("Session", session_surface(s, target, p)),
+        Panel::Inbox => ("Inbox", inbox_surface(width, p)),
+        Panel::Work => ("Work", empty_row("work-empty", "No tickets or PRs yet.", p)),
+        Panel::Blocks => (
+            "Blocks",
+            empty_row("blocks-empty", "No services, recorders or shells.", p),
+        ),
+        Panel::Bursts => ("Bursts", bursts_surface(s, target, p)),
+    };
+    let panel = col()
         .key(target.key("inspector"))
-        .role("complementary")
-        .label("Workspace panel: Session")
         .w(width)
         .h_full()
         .shrink_by(0.0)
-        .fill(p.bg)
-        .border_sides([0.0, 0.0, 0.0, 1.0], p.border)
         .border_layout()
         .child(
             row()
@@ -1206,23 +1502,294 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, p: &Palette) -> El {
                 .pr(40.0)
                 .gap(4.0)
                 .center_y()
-                .child(tab("session", "Session", &theme::ACTIVITY, 0, true))
-                .child(tab("inbox", "Inbox", &theme::INBOX, 0, false))
-                .child(tab("work", "Work", &theme::LIST_TODO, 0, false))
-                .child(tab("blocks", "Blocks", &theme::BOXES, 0, false))
-                .child(tab("bursts", "Bursts", &theme::ZAP, bursts, false)),
+                .child(tab(
+                    Panel::Session,
+                    "session",
+                    "Session",
+                    &theme::ACTIVITY,
+                    0,
+                ))
+                .child(tab(Panel::Inbox, "inbox", "Inbox", &theme::INBOX, 0))
+                .child(tab(Panel::Work, "work", "Work", &theme::LIST_TODO, 0))
+                .child(tab(Panel::Blocks, "blocks", "Blocks", &theme::BOXES, 0))
+                .child(tab(Panel::Bursts, "bursts", "Bursts", &theme::ZAP, bursts)),
         )
         .child(
-            col().key("inspector-session").role("tabpanel").label("Session").pb(16.0).child(
-                text(format!(
-                    "No harness session recorded for {name}: a shell, or an agent whose harness keeps no transcript the app can read."
-                ))
-                .key("session-note")
-                .font(rune::tok::TextStyle::new(12.0, 400.0).lh(18.0))
-                .color(p.muted)
-                .wrap()
-                .px(10.0) // px-2.5
-                .py(6.0), // py-1.5
+            col()
+                .key(format!("inspector-{}", title.to_lowercase()))
+                .role("tabpanel")
+                .label(title)
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .pb(16.0)
+                .child(surface),
+        );
+    if !sheet {
+        return panel
+            .role("complementary")
+            .label(format!("Workspace panel: {title}"))
+            .fill(p.bg)
+            .border_sides([0.0, 0.0, 0.0, 1.0], p.border);
+    }
+    panel
+        .role("dialog")
+        .label("Workspace panel")
+        .pin(None, Some(0.0), Some(0.0), Some(0.0))
+        // `bg-popover`, covered by the panel's own `bg-background`.
+        .fill(p.bg)
+        .border_sides([0.0, 0.0, 0.0, 1.0], p.border)
+        .box_shadow(Shadow {
+            x: 0.0,
+            y: 10.0,
+            blur: 15.0,
+            spread: -3.0,
+            color: rune::Color::BLACK.alpha(0.05),
+            inset: false,
+        })
+        .modal_tx(true, |s: &mut Shell, tx: &mut Tx| {
+            s.sheet_open = false;
+            tx.focus("right-panel-toggle", false);
+        })
+}
+
+/// `EmptyRow` (`px-2.5 py-1.5 text-xs text-muted-foreground`).
+fn empty_row(key: &str, line: &str, p: &Palette) -> El {
+    text(line.to_owned())
+        .key(key.to_owned())
+        .font(XS)
+        .color(p.muted)
+        .wrap()
+        .px(10.0)
+        .py(6.0)
+}
+
+/// `SessionSurface` with no harness session: what React says when none is recorded.
+fn session_surface(s: &Shell, target: &Target, p: &Palette) -> El {
+    let name = s.nav.worker(target).map_or("", |w| w.name.as_str());
+    text(format!(
+        "No harness session recorded for {name}: a shell, or an agent whose harness keeps no transcript the app can read."
+    ))
+    .key("session-note")
+    .font(rune::tok::TextStyle::new(12.0, 400.0).lh(18.0))
+    .color(p.muted)
+    .wrap()
+    .px(10.0) // px-2.5
+    .py(6.0) // py-1.5
+}
+
+/// `InboxSurface` with an empty inbox: its three filters (`grid-cols-3 gap-1 px-2.5 pt-2 pb-1`,
+/// each a `text-2xs` label over a compact `SelectTrigger`), then the empty line. The filters
+/// have nothing to filter here, so they are drawn but not connected.
+fn inbox_surface(width: f32, p: &Palette) -> El {
+    // The panel's inner width less its 1 pt border, the grid's padding and two gaps.
+    let column = ((width - 1.0 - 20.0 - 8.0) / 3.0).max(0.0);
+    let filter = |id: &str, label: &'static str, value: &str| {
+        let select = chrome_on(
+            row(),
+            format!("inbox-filter:{id}"),
+            label,
+            &format!(
+                "Filters the inbox by {}; shows {value}.",
+                label.to_lowercase()
             ),
         )
+        .h(28.0)
+        .px(7.0)
+        .gap(4.0)
+        .center_y()
+        .radius(6.0)
+        .border(1.0, p.input)
+        .border_layout()
+        .fill(if p.dark {
+            p.input.alpha(0.11 * 0.32)
+        } else {
+            p.bg
+        })
+        .child(
+            text(value.to_owned())
+                .font(SM)
+                .color(p.fg)
+                .grow(1.0)
+                .truncate(),
+        )
+        .child(
+            icon(&theme::CHEVRON_DOWN, 14.0)
+                .color(p.muted.alpha(0.7))
+                .mr(-4.0),
+        );
+        col()
+            .w(column)
+            .child(
+                text(label)
+                    .font(rune::tok::TextStyle::new(11.0, 400.0).lh(16.0))
+                    .color(p.muted)
+                    .a11y_hidden(),
+            )
+            .child(select)
+    };
+    col()
+        .child(
+            row()
+                .px(10.0)
+                .pt(8.0)
+                .pb(4.0)
+                .gap(4.0)
+                .child(filter("read", "Read status", "All"))
+                .child(filter("archive", "Archive status", "Active"))
+                .child(filter("kind", "Notification type", "All types")),
+        )
+        .child(empty_row("inbox-empty", "No notifications yet.", p))
+}
+
+/// A `ThreadDetailsSection` (`px-2 pt-2 pb-2.5`) under its `text-2xs` heading row.
+fn panel_section(key: String, title: &str, p: &Palette) -> El {
+    col().key(key).px(8.0).pt(8.0).pb(10.0).child(
+        row().min_h(32.0).mb(4.0).px(10.0).center_y().child(
+            text(title.to_owned())
+                .role("heading")
+                .font(rune::tok::TextStyle::new(11.0, 500.0).lh(16.0))
+                .color(p.muted)
+                .truncate(),
+        ),
+    )
+}
+
+/// `StatusDot` (`size-1.5 rounded-full`) for a worker's state.
+fn status_dot(state: &str, p: &Palette) -> El {
+    let tone = match state {
+        "working" => p.info,
+        "idle" => p.muted.alpha(0.4),
+        "exited" => p.destructive,
+        _ => p.muted,
+    };
+    row().size(6.0, 6.0).radius(3.0).fill(tone).a11y_hidden()
+}
+
+/// `BurstsSurface` for an open burst: its `BurstDetails` (profile row, the Config disclosure),
+/// then every running burst of the session (`BurstRow`), the open one marked current.
+fn bursts_surface(s: &Shell, target: &Target, p: &Palette) -> El {
+    let Some(session) = s.nav.session(&target.host, &target.session) else {
+        return col();
+    };
+    let Some(open) = s.nav.worker(target) else {
+        return col();
+    };
+    let label = rune::tok::TextStyle::new(13.0, 500.0).lh(16.0);
+    let config_open = s.burst_config;
+    let mut config = col().px(10.0).pb(6.0).child(
+        row()
+            .key(target.key("burst-config"))
+            .role("button")
+            .label("Config")
+            .description(format!(
+                "Shows what {} was started with: here only its folder.",
+                open.name
+            ))
+            .expanded(config_open)
+            .focusable(true)
+            .focus_ring(2.0, -2.0, p.ring)
+            .on_press(|s: &mut Shell, _: &mut Tx| s.burst_config = !s.burst_config)
+            .h(28.0)
+            .gap(4.0)
+            .center_y()
+            .child(
+                icon(
+                    if config_open {
+                        &theme::CHEVRON_DOWN
+                    } else {
+                        &theme::CHEVRON_RIGHT
+                    },
+                    14.0,
+                )
+                .color(p.muted),
+            )
+            .child(text("Config").font(XS).color(p.muted)),
+    );
+    if config_open {
+        // The fixture's block has a folder (`cwd`) and nothing else to list.
+        let folder = s
+            .presentation
+            .get(target)
+            .map_or("", |shown| shown.checkout_path.as_str());
+        config = config.child(
+            row()
+                .pt(4.0)
+                .pl(18.0)
+                .gap(12.0)
+                .child(text("Folder").font(XS).color(p.muted))
+                .child(text(folder.to_owned()).font(XS).color(p.fg)),
+        );
+    }
+    let details = panel_section(target.key("burst-details"), &open.name, p)
+        .child(
+            row()
+                .h(32.0)
+                .px(10.0)
+                .gap(10.0)
+                .center_y()
+                .child(icon(&theme::GIT_BRANCH, 16.0).color(p.muted))
+                .child(
+                    text("no profile")
+                        .font(label)
+                        .color(p.fg.alpha(0.8))
+                        .grow(1.0)
+                        .truncate(),
+                )
+                .child(status_dot(&open.state, p)),
+        )
+        .child(config);
+    let mut all = panel_section(target.key("all-bursts"), "All bursts", p)
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.panel_rule)
+        .border_layout();
+    for worker in &session.workers {
+        let to = Target::worker(&session.host, &session.id, &worker.id);
+        let current = &to == target;
+        let opens = to.clone();
+        let link = if current {
+            row().current(Current::Page)
+        } else {
+            row()
+        };
+        all = all.child(
+            col()
+                .pb(4.0)
+                .child(
+                    link.key(to.key("burst"))
+                        .role("button")
+                        .label(worker.name.as_str())
+                        .description(format!(
+                            "Opens the conversation with {} in {} on host {}. Status: {}.",
+                            worker.name, session.name, session.host, worker.state
+                        ))
+                        .focusable(true)
+                        .focus_ring(2.0, -2.0, p.ring)
+                        .on_press(move |s: &mut Shell, tx: &mut Tx| s.open(opens.clone(), tx))
+                        .min_h(32.0)
+                        .px(10.0)
+                        .gap(10.0)
+                        .radius(8.0)
+                        .fill(if current {
+                            p.panel_current
+                        } else {
+                            rune::Color::TRANSPARENT
+                        })
+                        .hover_fill(p.panel_current)
+                        // `items-start pt-1.5`, the icon `mt-px` and the label trimmed to its caps.
+                        .child(icon(&theme::ZAP, 16.0).color(p.muted).mt(7.0))
+                        .child(
+                            text(worker.name.as_str())
+                                .font(label)
+                                .color(p.fg.alpha(0.8))
+                                .grow(1.0)
+                                .truncate()
+                                .mt(4.0),
+                        )
+                        .child(status_dot(&worker.state, p).mt(7.0)),
+                )
+                // `ThreadDetailsMeta`: no profile and nothing it is doing now, so empty.
+                .child(row().min_h(20.0)),
+        );
+    }
+    col().child(details).child(all)
 }
