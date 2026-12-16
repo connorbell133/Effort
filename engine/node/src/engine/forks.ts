@@ -227,7 +227,7 @@ function tell(cfg: Bag, blocks: Bag[], text: string, caller = currentCaller()): 
   for (const b of blocks) {
     if (!b || b.id === caller.block) continue;
     try {
-      sendWork(cfg, b.id, text, b.app);
+      sendWork(cfg, b.id, text, b.app, { kind: "effort", purpose: "notice" });
       record(cfg, "send", { effort: cfg.name, block: b.id, name: b.name, text, by: caller.block || caller.actor || null }, true);
       told.push(b.name);
     } catch {

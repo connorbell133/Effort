@@ -3,6 +3,7 @@
 import { Link, type LinkProps } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { isElectron } from "../env";
+import { usePageTitle } from "../hooks/usePageTitle";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
@@ -36,6 +37,8 @@ export function LinkNotFoundMessage({ title, description, action, back }: {
 
 /** A whole page for a link that leads nowhere: its header names what kind of page it would have been. */
 export function LinkNotFound({ heading, ...message }: Parameters<typeof LinkNotFoundMessage>[0] & { heading: string }) {
+  // The tab names the page shown, never the address that led here (EFT-297).
+  usePageTitle(heading === message.title ? heading : `${message.title} · ${heading}`);
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">

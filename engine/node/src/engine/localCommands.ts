@@ -25,6 +25,7 @@ import {
 import { keyArgs, readonlyRefusal } from "./blockControl.ts";
 import { fill, loadBurst, starter } from "./burst.ts";
 import type { Note } from "../shared/effort.ts";
+import { burstValueProblem, configNameProblem, UNSAFE_CONFIG_KEYS } from "../shared/configRules.ts";
 
 const object = (v: unknown): v is Bag => !!v && typeof v === "object" && !Array.isArray(v);
 /** Every client's write of checkout_policy.max_checkouts: a malformed cap is refused, never saved to read as "no cap". */
@@ -54,10 +55,22 @@ export function config(cfg: Bag, a: Bag, effortOnly = false) {
   if (!path) throw Error("run rex-effort init first");
   const key: string = a.glob ? a.key.replace(/^burst\./, "") : a.key;
   const keys = key.split(".");
-  if (keys.some((k) => !k || ["__proto__", "constructor", "prototype"].includes(k))) throw Error("invalid config key");
+  if (keys.some((k) => !k || UNSAFE_CONFIG_KEYS.includes(k))) throw Error("invalid config key");
+  // The key path below burst: ["profiles", "ui", "dir"] for both burst.json and an effort's `burst`.
+  const named = a.glob ? keys : keys[0] === "burst" ? keys.slice(1) : [];
   return withLock(path + ".lock", () => {
     const data = a.glob && !existsSync(path) ? {} : readJson(path);
     if (!object(data)) throw Error(path + ": expected an object");
+    // A profile or harness is named by its key: a new one follows the name rule the editors show at the field. One saved
+    // before the rule keeps working, so only a name this write adds is judged: one known at this file or any layer below
+    // (an effort's override of a global profile) is not new.
+    const known = (layer: unknown) => object(layer) && object(layer[named[0]!]) && Object.hasOwn(layer[named[0]!], named[1]!);
+    const exists = () => known(a.glob ? data : data.burst) || known(starter) || known(loadBurst(cfg, undefined, { initialize: false }));
+    if (a.op !== "unset" && ["profiles", "agents"].includes(named[0]!) && named[1] !== undefined && !exists()) {
+      const noun = named[0] === "profiles" ? "profile" : "harness";
+      const problem = configNameProblem(named[1], { noun });
+      if (problem) throw Error(`${noun === "profile" ? "Profile" : "Harness"} name ${JSON.stringify(named[1])}: ${problem}`);
+    }
     let node = data;
     const chain = [node];
     for (const k of keys.slice(0, -1)) {
@@ -77,6 +90,9 @@ export function config(cfg: Bag, a: Bag, effortOnly = false) {
       } catch {
         /* Config accepts plain strings. */
       }
+      // Only what this write brings is judged: a value saved before the rule beside it is reported, not a reason to refuse.
+      const problem = burstValueProblem(named, val);
+      if (problem) throw Error(problem);
       if (a.op === "patch") {
         if (!object(val) || (Object.hasOwn(node, last) && !object(node[last])))
           throw Error(key + ": expected an object");

@@ -1,5 +1,6 @@
 import type { RecordingResult, RecordingSuccess } from "../shared/finishOperations.ts";
-import { actions, loadState, record, sendText, updateState, writeJson, type Bag } from "./core.ts";
+import { actions, deliverText, loadState, record, sendText, updateState, writeJson, type Bag } from "./core.ts";
+import { recordSentFor } from "../adapters/sentLedger.ts";
 import { fill, starter } from "./burst.ts";
 
 export function recorderConf(cfg: Bag, texts = starter.texts): Bag | null {
@@ -104,6 +105,7 @@ export function requestProof(
     st.requested[prKey(pr)] = request;
     // Callers hold the effort state lock. Commit the decision before typing anything into Rex.
     if (cfg?.state) writeJson(cfg.state, st);
+    recordSentFor(cfg?.state, r.id, msg, { kind: "effort", purpose: "notice" });
     sendText(r.id, msg, r.app);
     if (cfg?._path) record(cfg, "record", {
       block: r.id, name: r.name, pr: prKey(pr), head: pr.head, text: msg, request_id: requestId,
@@ -155,7 +157,7 @@ export function requestRecordingOutcome(cfg: Bag, d: Bag, p: Bag, opts: { record
   if (!opts.direct) {
     const o = d.agent_blocks.find((b: Bag) => b.role === "orchestrator");
     if (!o) throw new RecordingRefusal("No orchestrator block in this effort");
-    sendText(o.id, viaOrchestrator(p, target, texts), o.app);
+    deliverText(cfg, o.id, viaOrchestrator(p, target, texts), o.app, { kind: "effort", purpose: "notice" });
     return { status: "requested", pr: prKey(p), recorder: target.name, message: "Recording requested through " + o.name };
   }
   const r = target;

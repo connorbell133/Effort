@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Block, EffortHome, InboxItem, PR, Ticket } from "../../shared/effort";
-import { agentRows, dashboardIntro, dashboardUpkeeps, editText, effortKpis, engineMetric, needsYou, otherBlocks, pageOf, profileKey, upkeepInputs, upkeepPlan, GONE_HOLDS } from "./dashboard.logic.ts";
+import { agentRows, burstDraftProblem, dashboardIntro, dashboardUpkeeps, editText, effortKpis, engineMetric, needsYou, otherBlocks, pageOf, profileKey, upkeepInputs, upkeepPlan, GONE_HOLDS } from "./dashboard.logic.ts";
 import { ticketStage, workTree } from "../../lib/effortWork.ts";
 import { sessionKind, UNMANAGED_SESSION_NOTE } from "../../lib/effortState.logic.ts";
 
@@ -147,6 +147,16 @@ test("a plain session's dashboard says it is not an effort and offers no effort 
   // Not listed yet: neither the effort actions nor Make this an effort until the portfolio answers.
   assert.deepEqual(dashboardUpkeeps(sessionKind(undefined), true), ["doctor"]);
   assert.equal(dashboardIntro(sessionKind(undefined)).makeEffort, false);
+});
+
+test("a project profile's edit box says why the engine would refuse its text (EFT-308)", () => {
+  assert.match(burstDraftProblem("burst.profiles.ui.prompt", "../../etc/passwd")!, /^Profile ui prompt: .*not a path/);
+  assert.match(burstDraftProblem("burst.profiles.ui.dir", "relative")!, /An absolute folder/);
+  assert.match(burstDraftProblem("burst.profiles.ui.skills", '["a","a"]')!, /Listed more than once: a/);
+  assert.match(burstDraftProblem("burst.profiles.qa", '{"agent":"codex","prompt":"/etc/passwd"}')!, /^Profile qa prompt/);
+  assert.equal(burstDraftProblem("burst.profiles.ui.prompt", "ui.md"), null);
+  assert.equal(burstDraftProblem("burst.profiles.ui.prompt", ""), null, "an empty box resets");
+  assert.equal(burstDraftProblem("since_days", "../x"), null, "not a burst key");
 });
 
 test("a cleanup preview reloads when the effort's blocks, queue or checkouts change, not when a block's status flips", () => {

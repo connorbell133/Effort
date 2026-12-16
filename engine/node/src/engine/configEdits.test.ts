@@ -193,3 +193,72 @@ test("a harness override refused in the scoped API says where it can be changed 
       /outside the selected scope: harness commands and flags change only in the Effort desktop app or with rex-effort config set/);
   await assert.rejects(request("settings.set", { scope, key: "state", value: "x" }), /^Error: This setting is outside the selected scope\.$/m);
 });
+
+test("a profile name the engine refuses names its rule on every write route, never the key (EFT-291)", async t => {
+  const { home, request } = isolated(t);
+  const global = { kind: "global" };
+  // The settings routes' envelope already takes only word keys (a/b never reaches them); the name rule adds the rest.
+  const long = "x".repeat(65);
+  await assert.rejects(request("settings.editor.set", { scope: global, key: `burst.profiles.${long}`, value: '{"agent":"claude"}' }), /Profile name "x+": 64 characters at most/);
+  await assert.rejects(request("settings.editor.patch", { scope, key: `burst.profiles.${long}`, fields: { agent: "claude" } }), /64 characters at most/);
+  await assert.rejects(request("settings.editor.set", { scope: global, key: `burst.agents.${long}`, value: '{"cmd":"x"}' }), /Harness name "x+": 64 characters at most/);
+  await assert.rejects(request("settings.editor.set", { scope: global, key: "burst.profiles.__proto__", value: '{"agent":"claude"}' }), /invalid config key/);
+  const project = { effort: "Project", changes: {} as Record<string, string | null> };
+  for (const [name, why] of [["a/b", /Profile name "a\/b": Letters, digits/], ["__proto__", /Profile name "__proto__": __proto__ is a reserved name/],
+    ["orchestrator", /reserved for the effort's own orchestrator/], ["x".repeat(500), /64 characters at most/]] as const)
+    await assert.rejects(request("project.config.update", { ...project, changes: { [`burst.profiles.${name}`]: '{"agent":"claude"}' } }), why, name);
+  assert.equal(readdirSync(join(home)).includes("burst.json"), false);
+  // An existing name is still edited, and a refused name never reached a file.
+  const saved = await request("project.config.update", { ...project, changes: { "burst.profiles.qa-1": '{"agent":"claude"}' } });
+  assert.deepEqual(saved.burst.profiles["qa-1"], { agent: "claude" });
+});
+
+test("profile prompt, folder and lists are refused when they can't work, on every write route (EFT-308)", async t => {
+  const { home, request } = isolated(t);
+  const global = { kind: "global" };
+  const refusals: Array<[string, string, RegExp]> = [
+    ["burst.profiles.ui.prompt", "../../etc/passwd", /Profile ui prompt: A file name in the prompts folder/],
+    ["burst.profiles.ui.prompt", "/etc/passwd", /not a path/],
+    ["burst.profiles.ui.prompt", "~/x.md", /not a path/],
+    ["burst.profiles.ui.dir", "relative/dir", /Profile ui dir: An absolute folder/],
+    ["burst.profiles.ui.dir", "/tmp/../etc", /Without “\.\.”/],
+    ["burst.profiles.ui.skills", '["a","b","a"]', /Profile ui skills: Listed more than once: a/],
+    ["burst.profiles.ui.skills", '["a",""]', /An item is empty/],
+    ["burst.checkout_policy.pinned", '["/x","/x"]', /Checkout policy pinned: Listed more than once: \/x/],
+    ["burst.checkout_policy.protected", '["main","main"]', /Listed more than once: main/],
+  ];
+  for (const [key, value, why] of refusals) {
+    for (const target of [scope, global])
+      await assert.rejects(request("settings.editor.set", { scope: target, key, value }), why, `${key}=${value}`);
+    await assert.rejects(request("project.config.update", { effort: "Project", changes: { [key]: value } }), why, `project ${key}=${value}`);
+  }
+  await assert.rejects(request("settings.patch", { scope, key: "burst.profiles.ui", fields: { dir: "relative" } }), /An absolute folder/);
+  await assert.rejects(request("settings.set", { scope, key: "burst.profiles.qa", value: '{"agent":"claude","prompt":"../x"}' }), /Profile qa prompt/);
+  assert.equal(readdirSync(home).includes("burst.json"), false);
+  // What works: a file name, an absolute or home folder (made when missing), lists without repeats.
+  for (const [key, value] of [["burst.profiles.ui.prompt", "mine.md"], ["burst.profiles.ui.dir", "~/proofs"],
+    ["burst.profiles.ui.dir", "/nonexistent/qa"], ["burst.profiles.ui.skills", '["a","b"]'], ["burst.checkout_policy.pinned", '["/x","/y"]']])
+    await request("settings.editor.set", { scope: global, key, value });
+  // A value saved before the rules is reported in settings, and an unrelated edit of that profile still saves.
+  writeFileSync(join(home, "efforts", effort + ".json"), JSON.stringify({ session: effort, burst: { profiles: { ui: { prompt: "../x" } } } }));
+  const rows = await request("settings.patch", { scope, key: "burst.profiles.ui", fields: { model: "opus" } });
+  assert.match(rows.find((r: { key: string }) => r.key === "burst.profiles.ui.prompt").problem, /not a path/);
+});
+
+test("an effort override of a global profile saved before the name rule is not refused as a new name", async t => {
+  const { home, request } = isolated(t);
+  const long = "x".repeat(65);
+  writeFileSync(join(home, "burst.json"), JSON.stringify({ profiles: { [long]: { agent: "claude" } } }));
+  const rows = await request("settings.editor.patch", { scope, key: `burst.profiles.${long}`, fields: { model: "opus" } });
+  assert.equal(rows.find((r: { key: string }) => r.key === `burst.profiles.${long}.model`).value, "opus");
+  await assert.rejects(request("settings.editor.patch", { scope, key: `burst.profiles.${"y".repeat(65)}`, fields: { model: "opus" } }), /64 characters at most/);
+});
+
+test("a project override of a global profile saved before the name rule is not refused as a new name", async t => {
+  const { home, request } = isolated(t);
+  const long = "x".repeat(65);
+  writeFileSync(join(home, "burst.json"), JSON.stringify({ profiles: { [long]: { agent: "claude" } } }));
+  const saved = await request("project.config.update", { effort: "Project", changes: { [`burst.profiles.${long}.model`]: "opus" } });
+  assert.equal(saved.burst.profiles[long].model, "opus");
+  await assert.rejects(request("project.config.update", { effort: "Project", changes: { [`burst.profiles.${"y".repeat(65)}.model`]: "opus" } }), /64 characters at most/);
+});
