@@ -1,5 +1,5 @@
 // Settings → Agents fields and scope (EFT-256, 257, 259, 260): Escape throws an edit away and keeps Settings open,
-// Max parallel checkouts refuses what is not a whole number, the edit scope survives a reload, and the effort picker
+// Max parallel checkouts refuses what is not a whole number 0 or more, the edit scope survives a reload, and the effort picker
 // lists only efforts.
 // Run against the built renderer with CHROMIUM_PATH pointing to an installed Chromium.
 import assert from "node:assert/strict";
@@ -89,11 +89,13 @@ try {
     assert.deepEqual(writes, [], "Escape wrote the discarded value");
   }
 
-  // EFT-257: what is not a whole number is refused under the field and never written.
-  for (const bad of ["-1", "1.5", "1e20", "abc"]) {
+  // EFT-257: what is not a count of 0 or more is refused under the field and never written. EFT-275: each refusal
+  // names its own fault; -1 is below 0, not "not a whole number".
+  const refusals = { "-1": "-1 is below 0", "1.5": "1.5 is not a whole number", "1e20": "1e20 has characters other than digits", abc: "abc has characters other than digits" };
+  for (const [bad, said] of Object.entries(refusals)) {
     await cap.fill(bad);
     await cap.press("Enter");
-    await page.getByRole("alert").filter({ hasText: `${bad} is not a whole number` }).waitFor();
+    await page.getByRole("alert").filter({ hasText: said }).waitFor();
     assert.equal(await cap.getAttribute("aria-invalid"), "true");
   }
   assert.deepEqual(writes, [], "a refused cap was written");
@@ -104,15 +106,15 @@ try {
   await cap.pressSequentially("0");
   await cap.press("Backspace");
   assert.equal(await cap.inputValue(), savedCap);
-  assert.equal(await page.getByRole("alert").filter({ hasText: "not a whole number" }).count(), 0, "the refusal outlived new typing");
+  assert.equal(await page.getByRole("alert").filter({ hasText: "Not saved." }).count(), 0, "the refusal outlived new typing");
   assert.equal(await cap.getAttribute("aria-invalid"), null);
   await cap.press("Enter");
   await cap.fill("abc");
   await cap.press("Enter");
-  await page.getByRole("alert").filter({ hasText: "abc is not a whole number" }).waitFor();
+  await page.getByRole("alert").filter({ hasText: "abc has characters other than digits" }).waitFor();
   await cap.fill("3");
   await cap.press("Enter");
-  await page.waitForFunction(() => !document.querySelector('[role=alert]')?.textContent?.includes("not a whole number"));
+  await page.waitForFunction(() => !document.querySelector('[role=alert]')?.textContent?.includes("Not saved."));
   assert.deepEqual(writes, [["configSet", "Demo", "burst.checkout_policy.max_checkouts", "3", false]]);
 
   // With no field being edited, Escape closes Settings as before.

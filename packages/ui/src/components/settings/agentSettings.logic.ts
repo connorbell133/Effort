@@ -75,13 +75,21 @@ export function parseDraft(field: string, text: string): unknown {
 }
 
 /**
- * Max parallel checkouts as typed: null when it can be saved (empty resets it, digits are a whole number, 0 for no
- * cap), else why not. The engine refuses the same values (validCheckoutCap); -1, 1.5 and 1e20 would read as no cap.
+ * Max parallel checkouts as typed: null when it can be saved (empty resets it, digits are a count, 0 for no cap), else
+ * what is wrong with it. The engine refuses the same values (validCheckoutCap); -1, 1.5 and 1e20 would read as no cap.
+ * Each refusal names its own fault: -1 is a whole number, just below 0, so "not a whole number" would mislead.
  */
 export function checkoutCapProblem(text: string): string | null {
   const t = text.trim();
   if (!t || (/^\d+$/.test(t) && Number.isSafeInteger(Number(t)))) return null;
-  return `${t.length > 24 ? t.slice(0, 24) + "…" : t} is not a whole number. Enter 1 or more, or 0 for no cap. Not saved.`;
+  const shown = t.length > 24 ? t.slice(0, 24) + "…" : t;
+  const fix = "Enter 1 or more, or 0 for no cap. Not saved.";
+  // The plain decimals whose value is the fault; anything else (+3, 1e20, 0x10, 1.0, -0, abc) is not typed as digits.
+  const decimal = /^-?(\d+\.?\d*|\.\d+)$/.test(t);
+  if (decimal && Number(t) < 0) return `${shown} is below 0. ${fix}`;
+  if (decimal && !Number.isInteger(Number(t))) return `${shown} is not a whole number. ${fix}`;
+  if (/^\d+$/.test(t)) return `${shown} is too large. ${fix}`;
+  return `${shown} has characters other than digits. ${fix}`;
 }
 
 /** The built-in flag fragments (`options` in engine/burst.ts); any other key but cmd, prompt, dialogs and kind is the user's own. */

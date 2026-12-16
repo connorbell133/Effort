@@ -1,5 +1,5 @@
 import type { SkillCheck } from "../shared/effort.ts";
-import { projectConfig, projectIdentity, validCheckoutCap } from "./projectConfig.ts";
+import { CHECKOUT_CAP_RULE, projectConfig, projectIdentity, validCheckoutCap } from "./projectConfig.ts";
 import {
   existsSync,
   linkSync,
@@ -408,7 +408,7 @@ export function problems(c: Bag): Bag {
     out["checkout_policy.mode"] = `no mode '${mode}'; modes: automatic, ask, manual`;
   const cap = c.checkout_policy?.max_checkouts;
   if (cap !== undefined && !validCheckoutCap(cap))
-    out["checkout_policy.max_checkouts"] = "expected a whole number, 0 for no cap";
+    out["checkout_policy.max_checkouts"] = CHECKOUT_CAP_RULE;
   for (const k of ["protected", "pinned"]) {
     const v = c.checkout_policy?.[k];
     if (v !== undefined && typeof v !== "string" && !(Array.isArray(v) && v.every((s) => typeof s === "string")))

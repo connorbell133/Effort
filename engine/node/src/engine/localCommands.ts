@@ -1,6 +1,6 @@
 import { changePlacement } from "./terminalPlacement.ts";
 import { createHash } from "node:crypto";
-import { projectConfigUpdate, projectIdentity, projectOwnedKey, validCheckoutCap } from "./projectConfig.ts";
+import { CHECKOUT_CAP_RULE, projectConfigUpdate, projectIdentity, projectOwnedKey, validCheckoutCap } from "./projectConfig.ts";
 import { existsSync } from "node:fs";
 import { changeHold, holdLines, holdMessage, holdsIn, leasePort, startService } from "./checkoutRuntime.ts";
 import { dirname, join, resolve } from "node:path";
@@ -33,7 +33,7 @@ function refuseBadCap(data: Bag, keys: string[], glob: boolean) {
   if (keys.some((k, i) => k !== target[i])) return;
   const cap = target.reduce<unknown>((node, k) => (node && typeof node === "object" ? (node as Bag)[k] : undefined), data);
   if (cap !== undefined && !validCheckoutCap(cap))
-    throw Error("checkout_policy.max_checkouts: expected a whole number, 0 for no cap (got " + JSON.stringify(cap) + ")");
+    throw Error(`checkout_policy.max_checkouts: ${CHECKOUT_CAP_RULE} (got ${JSON.stringify(cap)})`);
 }
 
 export function config(cfg: Bag, a: Bag, effortOnly = false) {

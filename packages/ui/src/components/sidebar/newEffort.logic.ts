@@ -14,10 +14,15 @@ export function recentCheckouts(homes: EffortHome[], max = 8): string[] {
   return [...new Set(rows.map((r) => r.cwd))].slice(0, max);
 }
 
-/** Why `name` can't be a new effort, before asking the CLI (which checks again); null when it can. */
-export function newEffortProblem(name: string, efforts: EffortSummary[]): string | null {
+/**
+ * Why `name` can't be a new effort, before asking the CLI (which checks again); null when it can. `starting` is the
+ * name this form has sent to be started: the portfolio lists that effort as soon as the engine announces it, while the
+ * start is still running, and it is the form's own effort, not another one holding the name.
+ */
+export function newEffortProblem(name: string, efforts: EffortSummary[], starting: string | null = null): string | null {
   if (!name) return null; // nothing typed yet
   if (name !== name.trim() || !NEW_EFFORT_NAME.test(name)) return NEW_EFFORT_RULE;
+  if (name === starting) return null;
   const config = name.replace(/[^A-Za-z0-9_.-]+/g, "-");
   const owner = efforts.find((e) => e.session === name || e.name === config || e.name === name);
   // An archived effort keeps its name and there is no unarchive: say whose it is and what frees it.
