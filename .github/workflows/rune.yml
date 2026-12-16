@@ -1,0 +1,42 @@
+name: Rune desktop
+
+on:
+  pull_request:
+    paths:
+      - 'rune/**'
+      - 'tests/fixtures/rune/**'
+      - '.github/workflows/rune.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'rune/**'
+      - 'tests/fixtures/rune/**'
+      - '.github/workflows/rune.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: macos-15
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: rune
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Verify Apple Silicon runner
+        run: test "$(uname -m)" = arm64
+      - name: Install pinned Rust toolchain
+        run: rustup install --no-self-update
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Lint
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --locked
+      - name: Scripted headless smoke
+        run: bash scripts/headless-smoke.sh
