@@ -64,6 +64,8 @@ jobs:
       - run: pnpm --dir packages/ui typecheck
       - run: pnpm --dir packages/ui test
       - run: pnpm --dir apps/web build
+      - name: Verify browser tabs share one event stream and never fall back to sample data
+        run: CHROMIUM_PATH="$(command -v google-chrome)" node --test apps/web/scripts/browser-tabs.test.mjs
       - run: pnpm --dir apps/desktop typecheck
       - run: pnpm --dir apps/desktop build
       - run: node --test apps/desktop/scripts/renderer-assets.test.mjs
