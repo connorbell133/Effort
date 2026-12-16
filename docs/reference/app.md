@@ -324,7 +324,8 @@ Sidebar actions (a ⋯ button on hover, right-click, or a long press on touch): 
 finished work, Make this an effort (a plain session) and Archive effort (a dry run first, uncommitted work named file by
 file, then what it keeps on disk: each worktree, local and pushed branch, and the effort config; the success toast
 lists each step and kept item on its own line; the bridge's `closeEffort` runs `archive`; it works on an effort whose
-session is already gone too). A new effort can't reuse an archived effort's name: the form says which archived effort
+session is already gone too; its preview loads again when the effort's blocks, queue or checkouts change, and a
+refusal or failure is said in the dialog). A new effort can't reuse an archived effort's name: the form says which archived effort
 holds it and that removing its config and state folder frees it. Archived
 efforts move to an Archived section at the bottom of the sidebar; expanded, an archived effort or one whose session is
 gone lists its orchestrator and block chats, read only. A block row has Open in Rex, Mark read / unread, Copy block id, and

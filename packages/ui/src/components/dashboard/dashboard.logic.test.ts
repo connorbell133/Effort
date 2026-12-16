@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Block, EffortHome, InboxItem, PR, Ticket } from "../../shared/effort";
-import { agentRows, burstDraftProblem, editText, effortKpis, engineMetric, needsYou, otherBlocks, pageOf, profileKey, upkeepPlan, GONE_HOLDS } from "./dashboard.logic.ts";
+import { agentRows, burstDraftProblem, editText, effortKpis, engineMetric, needsYou, otherBlocks, pageOf, profileKey, upkeepInputs, upkeepPlan, GONE_HOLDS } from "./dashboard.logic.ts";
 import { ticketStage, workTree } from "../../lib/effortWork.ts";
 
 const b = (id: string, role: Block["role"], state = "idle", parent: string | null = null) =>
@@ -142,4 +142,15 @@ test("a project profile's edit box says why the engine would refuse its text (EF
   assert.equal(burstDraftProblem("burst.profiles.ui.prompt", "ui.md"), null);
   assert.equal(burstDraftProblem("burst.profiles.ui.prompt", ""), null, "an empty box resets");
   assert.equal(burstDraftProblem("since_days", "../x"), null, "not a burst key");
+});
+
+test("a cleanup preview reloads when the effort's blocks, queue or checkouts change, not when a block's status flips", () => {
+  const block = (id: string, status: string) => ({ id, role: "agent", name: id, status }) as unknown as EffortHome["blocks"][number];
+  const home = (blocks: EffortHome["blocks"], changes = 0) =>
+    ({ blocks, queue: [], checkouts: [{ path: "/w", branch: "main", head: "a", changes, blocks: blocks.map((b) => b.id) }] }) as unknown as EffortHome;
+  const before = upkeepInputs(home([block("block:lead", "working"), block("block:qa", "idle")]));
+  assert.equal(upkeepInputs(home([block("block:qa", "working"), block("block:lead", "idle")])), before);
+  assert.notEqual(upkeepInputs(home([block("block:lead", "idle")])), before);
+  assert.notEqual(upkeepInputs(home([block("block:lead", "working"), block("block:qa", "idle")], 1)), before);
+  assert.equal(upkeepInputs(null), null);
 });
