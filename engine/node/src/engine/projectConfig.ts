@@ -311,14 +311,16 @@ function validate(data: Bag) {
 }
 
 /**
- * The profile names that already exist at a layer a project profile overrides: the project itself, the member effort,
- * burst.json or the built-in starter. A name saved before the name rule is not a new name (PR 280 review).
+ * The profile names that already exist at a layer a project profile overrides: the project itself, this effort, any
+ * member effort whose legacy profiles the project promotes, burst.json or the built-in starter. A name saved before the
+ * name rule is not a new name (PR 280 review).
  */
-function knownProfiles(data: Bag, cfg: Bag): string[] {
+function knownProfiles(data: Bag, cfg: Bag, identity: { key: string }): string[] {
   const names = (layer: unknown) => object(layer) && object(layer.profiles) ? Object.keys(layer.profiles) : [];
   const file = (path: string) => { try { return existsSync(path) ? readJson(path) : null; } catch { return null; } };
+  const members = memberProjectValues(cfg, identity).flatMap(({ key }) => /^burst\.profiles\.([^.]+)/.exec(key)?.[1] ?? []);
   return [...new Set([data.burst, cfg.burst, file(join(effortHome, "burst.json")), file(join(engineResources, "starter", "burst.json"))]
-    .flatMap(names))];
+    .flatMap(names).concat(members))];
 }
 
 /**
@@ -345,7 +347,7 @@ export function projectConfigUpdate(cfg: Bag, changes: Record<string, string | n
       // A new profile's name is checked by the profile rule first, so its refusal names the rule, not the key. A profile
       // saved before the rule keeps working: only a name this change brings is judged.
       const profile = /^burst\.profiles\.([^.]*)/.exec(key)?.[1];
-      const known = profile !== undefined && raw !== null ? knownProfiles(data, cfg) : [];
+      const known = profile !== undefined && raw !== null ? knownProfiles(data, cfg, current) : [];
       const added = profile !== undefined && raw !== null && !known.includes(profile);
       const problem = added ? configNameProblem(profile, { project: true, taken: known }) : null;
       if (problem) throw Error(`Profile name ${JSON.stringify(profile)}: ${problem}`);

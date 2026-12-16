@@ -332,3 +332,20 @@ test("a new profile or harness name must differ by more than case from a known o
   const saved = await request("project.config.update", { effort: "Project", changes: { "burst.profiles.ui.agent": '"codex"' } });
   assert.equal(saved.burst.profiles.ui.agent, "codex");
 });
+
+test("a profile or harness that exists is edited by its name even while member efforts conflict (PR 298 review)", async t => {
+  const { env, home, request } = isolated(t);
+  const root = join(home, "repo");
+  // Two member efforts disagree on backend.model, and one holds a legacy profile named UI from before the case rule.
+  writeFileSync(join(home, "efforts", "Project.json"), JSON.stringify({ session: "Project", project: { host: "local", root }, burst: { profiles: { backend: { model: "one" } } } }));
+  writeFileSync(join(home, "efforts", "Other.json"), JSON.stringify({ session: "Other", project: { host: "local", root }, burst: { profiles: { backend: { model: "two" }, UI: { model: "old" } } } }));
+  // `rex-effort config set` on the effort (the settings routes then list rows, which the conflict itself refuses).
+  const cli = `import {config} from ${JSON.stringify(new URL("./localCommands.ts", import.meta.url).href)};
+    import {loadConfig} from ${JSON.stringify(new URL("./core.ts", import.meta.url).href)};
+    config(loadConfig("Project"), {op:"set",key:"burst.agents.codex.cmd",value:"codex --fast"});`;
+  await execute(process.execPath, ["--input-type=module", "-e", cli], { env });
+  assert.equal(JSON.parse(readFileSync(join(home, "efforts", "Project.json"), "utf8")).burst.agents.codex.cmd, "codex --fast");
+  const saved = await request("project.config.update", { effort: "Project", changes: { "burst.profiles.UI.model": '"new"' } });
+  assert.equal(saved.burst.profiles.UI.model, "new");
+  await assert.rejects(request("project.config.update", { effort: "Project", changes: { "burst.profiles.Ui.model": '"x"' } }), /names must differ by more than case/);
+});

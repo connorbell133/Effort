@@ -77,12 +77,14 @@ export function config(cfg: Bag, a: Bag, effortOnly = false) {
     // (an effort's override of a global profile) is not new.
     // A new name must also differ by more than case from every known one (configNameProblem).
     const names = (layer: unknown) => object(layer) && object(layer[named[0]!]) ? Object.keys(layer[named[0]!]) : [];
-    const known = () => [a.glob ? data : data.burst, starter, loadBurst(cfg, undefined, { initialize: false })].flatMap(names);
+    // A name at this file or the starter is known without resolving the layers, which refuses while member efforts
+    // conflict: an edit of such a profile or harness must not depend on an unrelated conflict (PR 298 review).
+    const near = [a.glob ? data : data.burst, starter].flatMap(names);
     const naming = a.op !== "unset" && ["profiles", "agents"].includes(named[0]!) && named[1] !== undefined;
-    const taken = naming ? known() : [];
-    if (naming && !taken.includes(named[1]!)) {
+    if (naming && !near.includes(named[1]!)) {
+      const taken = [...near, ...names(loadBurst(cfg, undefined, { initialize: false }))];
       const noun = named[0] === "profiles" ? "profile" : "harness";
-      const problem = configNameProblem(named[1]!, { noun, taken });
+      const problem = taken.includes(named[1]!) ? null : configNameProblem(named[1]!, { noun, taken });
       if (problem) throw Error(`${noun === "profile" ? "Profile" : "Harness"} name ${JSON.stringify(named[1])}: ${problem}`);
     }
     let node = data;
