@@ -4,6 +4,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { UnknownDelivery, type DeliveryResult, type LocalCaller, type SignalOperations } from "../shared/signalProtocol.ts";
 import { sendGuard, typingIn } from "./blockControl.ts";
+import { recordSentFor } from "../adapters/sentLedger.ts";
+import type { MessageSender } from "../shared/effort.ts";
 import {
   recordedSession, acquireLock, configFiles, findBlock, loadConfig, loadState, rawBlocks, rex, record,
   effortSessionId, snapshotArgs, staleAcceptanceWhenUnlocked, successor, workLockPath, type Bag,
@@ -74,6 +76,19 @@ function recordDelivery(cfg: Bag, block: Bag, text: string, actor: Awaited<Retur
   }
 }
 
+/** Who the recipient's chat names as the sender: the calling block, Effort itself, or no one (the person, from the app). */
+function sentBy(actor: Awaited<ReturnType<typeof sender>>, live: Bag[], by?: string): MessageSender | undefined {
+  if (actor) {
+    // `live` is the recipient's effort: a sender in another effort is named from its own state.
+    let name = live.find(row => row.id === actor.block)?.name;
+    if (typeof name !== "string") {
+      try { name = loadState(actor.cfg).spawned?.[actor.block]?.name; } catch { /* named by the chat instead */ }
+    }
+    return { kind: "block", effort: actor.cfg.name, block: actor.block, ...(typeof name === "string" && { name }) };
+  }
+  return by === "engine" ? { kind: "effort", purpose: "notice" } : undefined;
+}
+
 export function environmentCaller(): LocalCaller {
   const block = process.env.REX_BLOCK, actor = process.env.REX_EFFORT_BY;
   return {
@@ -113,6 +128,8 @@ export async function sendFromCli(
         }
         await work.mark();
         signal?.throwIfAborted();
+        const from = sentBy(actor, live, by ?? input.caller?.actor);
+        if (from) recordSentFor(cfg.state, block.id, input.text, from);
         await terminalDelivery(shell, ["-b", block.id, "--", input.text], ["-b", block.id, "enter"],
           String(latest.app).toLowerCase() === "codex" ? 300 : 0);
         try { recordDelivery(cfg, latest, input.text, actor, by ?? input.caller?.actor); }

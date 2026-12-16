@@ -1,5 +1,5 @@
 import { fill } from "./burst.ts";
-import { api, rex, sendText, staleAcceptance, updateState, type Bag } from "./core.ts";
+import { api, deliverText, rex, sendText, staleAcceptance, updateState, type Bag } from "./core.ts";
 
 export function jump(sid: string, b: Bag) {
   if (b.placed) {
@@ -32,5 +32,5 @@ export function itemAction(cfg: Bag, block: Bag, kind: "ask" | "done", reply?: s
 }
 
 export function sendKickoff(cfg: Bag, block: Bag, ticket: string) {
-  sendText(block.id, fill(cfg.kickoff, { ticket: ticket.toUpperCase() }), block.app);
+  deliverText(cfg, block.id, fill(cfg.kickoff, { ticket: ticket.toUpperCase() }), block.app, { kind: "effort", purpose: "kickoff" });
 }

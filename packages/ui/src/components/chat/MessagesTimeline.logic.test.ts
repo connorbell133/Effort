@@ -92,3 +92,12 @@ test("the top of a fully loaded conversation says where it starts, or that earli
   assert.equal(historyMarker(0, [m("t1", "tool", "Bash"), m("u1", "user"), m("a1", "assistant")]), "Start of the conversation");
   assert.equal(historyMarker(0, [m("a1", "assistant"), m("u1", "user")]), "Earlier history isn’t available");
 });
+
+test("a user turn Effort or another block sent is its own row, never grouped with the person's bubbles (EFT-68)", () => {
+  const kickoff: ChatMessage = { ...m("k", "user"), sender: { kind: "effort", purpose: "kickoff" } };
+  const nudge: ChatMessage = { ...m("n", "user"), sender: { kind: "effort", purpose: "nudge" } };
+  const rows = deriveTimelineRows([kickoff, m("you", "user"), nudge, m("a", "assistant")]);
+  assert.deepEqual(rows.map((r) => r.kind), ["sent", "message", "sent", "message"]);
+  const yours = rows[1]!;
+  assert.ok(yours.kind === "message" && !yours.groupedWithPrevious && !yours.groupedWithNext);
+});

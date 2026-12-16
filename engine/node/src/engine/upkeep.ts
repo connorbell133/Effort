@@ -34,6 +34,7 @@ import { verdictMark } from "./verdicts.ts";
 import { ignoredNote, sweepPlannedForks } from "./forks.ts";
 import { archiveLeftovers, doneLine, leftoverLine } from "./archiveLeftovers.ts";
 import { checkoutChanges, ownChanges } from "./checkoutStart.ts";
+import { recallShown, rememberShown } from "./upkeepShown.ts";
 import { gitCleanupState, observedGitHead, StaleUpkeep, upkeepFingerprint, upkeepMessage, UpkeepPlan } from "./upkeepPlan.ts";
 
 function currentUpkeepSession(cfg: Bag, expected: string | null): Bag[] {
@@ -252,6 +253,15 @@ function fileIdentity(path: string): string[] | null {
   const info = lstatSync(path, { bigint: true, throwIfNoEntry: false });
   return info ? [String(info.size), String(info.mtimeNs), String(info.ctimeNs)] : null;
 }
+/** What Archive acts on (see closePlanned): sorted ids and fingerprints, so a record of it reads back unchanged. */
+export interface ArchiveView { fixed: string; blocks: string[]; bursts: string[]; uncommitted: string[] }
+
+/** Whether archiving now does nothing the person was not shown: the same guards and queue, and no new block, burst or file change. */
+export function archiveCovers(shown: ArchiveView, now: ArchiveView): boolean {
+  const within = (a: string[], b: string[]) => a.every(item => b.includes(item));
+  return shown.fixed === now.fixed && within(now.blocks, shown.blocks) && within(now.bursts, shown.bursts)
+    && within(now.uncommitted, shown.uncommitted);
+}
 function closePreviewLines(cfg: Bag, d: Bag): string[] {
   const st = loadState(cfg),
     did = "would ",
@@ -298,15 +308,24 @@ export async function closePlanned(
   const guardRecords = new Map(policyGuards(st));
   for (const { dir, registry } of guards()) guardRecords.set(dir, registry.checkout);
   const pending = (state: Bag) => queueOf(state).some(entry => entry.claim?.running || entry.claim?.dispatching);
-  // What the preview tells about checkouts: each burst's own uncommitted changes (and its files' sizes and times, so
-  // work still going on shows) and what archive keeps on disk.
-  // Archive changes no checkout, so build output, caches and the person's own files there are not part of it.
-  const observation = (state: Bag, blocks: Bag[]) => upkeepFingerprint([
-    blocks.map(cleanupBlockIdentity).sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
-    ownUncommitted(state).map(row => [row.dir, row.code, row.path, fileIdentity(join(row.dir, row.path))]),
-    archiveLeftovers(cfg, state), state.spawned, state.checkout_policy, pending(state), guards(),
-  ]);
-  const expected = observation(st, d.blocks);
+  // What Archive acts on, as the preview shows it: the blocks it closes, the bursts it files, each burst's own
+  // uncommitted files (with their sizes and times, so work still being written shows), the checkout guards it puts
+  // back and whether a queue launch is running. A block's state, a burst's verdict and what Archive leaves on disk are
+  // not in it: none of them changes what Archive does.
+  const observe = (state: Bag, blocks: Bag[]): ArchiveView => ({
+    fixed: upkeepFingerprint([state.checkout_policy ?? null, pending(state), guards()]),
+    blocks: blocks.map(b => String(b.id)).sort(),
+    bursts: Object.keys(state.spawned).sort(),
+    uncommitted: ownUncommitted(state)
+      .map(row => upkeepFingerprint([row.dir, row.code, row.path, fileIdentity(join(row.dir, row.path))])).sort(),
+  });
+  const now = observe(st, d.blocks);
+  // Apply holds to what the person was shown. A block or burst in it that has gone since (an orchestrator retired
+  // its burst) is still agreed to; anything new or changed needs a new preview.
+  const shown = plan.dry ? now
+    : recallShown<ArchiveView>(cfg, plan.confirmed("close"), view => plan.fingerprintOf("close", view) === plan.confirmed("close"));
+  const expected = shown && archiveCovers(shown, now) ? shown : now;
+  if (plan.dry) rememberShown(cfg, plan.fingerprintOf("close", now), now);
   const lines = closePreviewLines(cfg, d);
   if (plan.dry) plan.lines.push(...lines.filter(line => !st.closed || d.sid || !line.startsWith("would mark it archived")));
   const label = cfg.session + " effort";
@@ -325,7 +344,7 @@ export async function closePlanned(
       const verify = () => {
         const current = readSession(cfg, d.sid);
         const state = loadState(cfg);
-        if (pending(state) || observation(state, current) !== expected)
+        if (pending(state) || !archiveCovers(expected, observe(state, current)))
           throw new StaleUpkeep("its Rex blocks, claims, or checkout files changed");
       };
       verify();

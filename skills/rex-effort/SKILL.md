@@ -101,8 +101,9 @@ Rex has no hidden sessions, so a session Effort creates (a new lead, the standin
 Rex lost it) is collapsed to its header line in each connected Rex app's sidebar; the Terminal tab and **Open in Rex**
 still reach it. `collapse_in_rex: false` in `burst.json` (or an effort's `burst`) leaves new sessions expanded.
 
-**Add project…** uses the harness in the project’s default burst profile. From an existing effort, its configured
-`agent_cmd` takes precedence. Pass `--agent codex` or `--agent claude` to either form of `project-lead` to choose
+**Add project…** uses the harness in the project’s default burst profile, also when opened from an existing effort:
+that effort’s `agent_cmd` never decides the lead’s harness. A replacement keeps the harness its previous lead started
+with, and a lead that failed to start is replaced once the project’s harness differs from the failed one. Pass `--agent codex` or `--agent claude` to either form of `project-lead` to choose
 the harness for a new or replacement lead. A healthy existing lead keeps its harness. With `--json`, a known
 startup failure writes a recovery code and message to stderr and exits nonzero.
 
@@ -355,6 +356,8 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
 - List blocks: `rex-effort blocks` (role, state, DONE/ASK, ticket or task, PR, holds, now). Read one: `rex-effort capture <block> [-n 200]` (scrollback included). Type into one: `rex-effort send <block> '<text>'`; it refuses while
   someone's unsent text sits at the block's prompt (`--queue` waits for it, `--force` overrides: only when the human said so).
   When Effort cannot confirm delivery, check the target conversation before sending again.
+  The recipient's chat shows your message as from you (its block), not from the person; Effort's own kickoffs and
+  nudges show as from Effort. Run `send` from your own block so it is named.
   Wait for one instead of polling `capture`: `rex-effort wait <block> [--until idle|done|ask] [--timeout S]` (exit 124 on timeout).
   Answer a dialog on its screen: `rex-effort key <block> down enter` (enter, esc, up, down, tab, y, n, 1, ctrl+c, …).
   If a key press is unconfirmed, inspect the dialog before repeating it. The installed CLI needs a running engine to read a screen.
@@ -394,7 +397,9 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
   report and PRs, readable in the Mac app.
 - `rex-effort archive` keeps the effort's worktrees, their local and pushed branches and its config file, and lists each
   in its preview and result. Sweep first to remove merged ones. An archived effort's name stays taken until its config
-  and state folder are removed (which deletes its archived chats).
+  and state folder are removed (which deletes its archived chats). A confirmed archive still applies when a block or
+  burst in its preview has closed since; a new block or burst, or a burst's own files changing, needs a new preview.
+  It waits for another cleanup of the effort (your own `retire`) to finish first.
 
 ## Commands
 
