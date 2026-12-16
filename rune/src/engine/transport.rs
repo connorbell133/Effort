@@ -1,0 +1,219 @@
+//! One installed relay process per host, all feeding one queue that [`Client`] drains, so view
+//! updates are applied one at a time on the owner's thread.
+
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::process::Child;
+use std::process::{ChildStdin, Command, Stdio};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::Duration;
+
+use super::{Reads, Update};
+use crate::model::Target;
+
+const RECONNECT: Duration = Duration::from_millis(500);
+
+enum Incoming {
+    /// The queue of lines for this relay's writer thread.
+    Opened(Sender<String>),
+    Line(String),
+    Closed,
+}
+
+/// The desktop's executable order: an explicit executable, an explicit Node entry, then PATH.
+pub fn installed_relay() -> Vec<String> {
+    let var = |name| std::env::var(name).ok().filter(|v| !v.is_empty());
+    let mut argv = match (
+        var("REX_EFFORT_ENGINE_EXECUTABLE"),
+        var("REX_EFFORT_ENGINE_ENTRY"),
+    ) {
+        (Some(executable), _) => vec![executable],
+        (None, Some(entry)) => vec!["node".into(), entry],
+        (None, None) => vec!["rex-effort-engine".into()],
+    };
+    argv.extend(["serve", "--connect"].map(String::from));
+    argv
+}
+
+pub struct Client {
+    reads: Reads,
+    writers: HashMap<String, Sender<String>>,
+    incoming: Receiver<(String, Incoming)>,
+    connections: Vec<Arc<Connection>>,
+}
+
+/// The relay process one host currently runs. Shutting it down is final.
+#[derive(Default)]
+struct Connection(Mutex<Process>);
+
+#[derive(Default)]
+struct Process {
+    child: Option<Child>,
+    shut_down: bool,
+}
+
+impl Connection {
+    fn lock(&self) -> MutexGuard<'_, Process> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Kills and reaps the relay. A stalled one would never notice its stdin closing.
+    fn stop(process: &mut Process) {
+        if let Some(mut child) = process.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        for connection in &self.connections {
+            let mut process = connection.lock();
+            process.shut_down = true;
+            Connection::stop(&mut process);
+        }
+    }
+}
+
+impl Client {
+    /// `hosts` are `(host, relay argv)`. `wake` runs on a reader thread when something arrived.
+    pub fn connect(
+        hosts: Vec<(String, Vec<String>)>,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
+        let (send, incoming) = channel();
+        let wake = Arc::new(wake);
+        let reads = Reads::new(hosts.iter().map(|(host, _)| host.clone()));
+        let connections = hosts
+            .into_iter()
+            .map(|(host, argv)| {
+                let connection = Arc::new(Connection::default());
+                let (owned, send, wake) = (connection.clone(), send.clone(), wake.clone());
+                thread::spawn(move || relay(host, argv, &owned, send, &*wake));
+                connection
+            })
+            .collect();
+        Self {
+            reads,
+            writers: HashMap::new(),
+            incoming,
+            connections,
+        }
+    }
+
+    pub fn select(&mut self, target: Target) -> Vec<Update> {
+        let updates = self.reads.select(target);
+        self.flush();
+        updates
+    }
+
+    /// Applies everything that has arrived, without blocking.
+    pub fn poll(&mut self) -> Vec<Update> {
+        let mut updates = vec![];
+        while let Ok((host, incoming)) = self.incoming.try_recv() {
+            updates.extend(self.apply(host, incoming));
+        }
+        updates
+    }
+
+    /// Blocks for the next arrival, for headless checks. `None` when nothing came in time.
+    pub fn wait(&mut self, timeout: Duration) -> Option<Vec<Update>> {
+        let (host, incoming) = self.incoming.recv_timeout(timeout).ok()?;
+        Some(self.apply(host, incoming))
+    }
+
+    fn apply(&mut self, host: String, incoming: Incoming) -> Vec<Update> {
+        let updates = match incoming {
+            Incoming::Opened(writer) => {
+                self.writers.insert(host, writer);
+                vec![]
+            }
+            Incoming::Line(line) => self.reads.line(&host, &line),
+            Incoming::Closed => {
+                self.writers.remove(&host);
+                self.reads.closed(&host)
+            }
+        };
+        self.flush();
+        updates
+    }
+
+    /// Never blocks: a full pipe stalls only that host's writer thread.
+    fn flush(&mut self) {
+        for (host, line) in self.reads.take_outgoing() {
+            // A missing writer means the relay is gone; its `Closed` is already on the way.
+            // shortcut: no request timeout, so a silent owner leaves a view loading until reselected.
+            if let Some(writer) = self.writers.get(&host) {
+                let _ = writer.send(line);
+            }
+        }
+    }
+}
+
+fn write_lines(mut stdin: ChildStdin) -> Sender<String> {
+    let (send, lines) = channel::<String>();
+    thread::spawn(move || {
+        for line in lines {
+            if writeln!(stdin, "{line}").is_err() {
+                break;
+            }
+        }
+    });
+    send
+}
+
+/// Runs the relay, and runs it again after it ends, until its connection is shut down.
+fn relay(
+    host: String,
+    argv: Vec<String>,
+    connection: &Connection,
+    send: Sender<(String, Incoming)>,
+    wake: &dyn Fn(),
+) {
+    let deliver = |incoming| {
+        let delivered = send.send((host.clone(), incoming)).is_ok();
+        wake();
+        delivered
+    };
+    loop {
+        // Spawned under the lock, so a shutdown can never miss a new child.
+        let pipes = {
+            let mut process = connection.lock();
+            if process.shut_down {
+                return;
+            }
+            Command::new(&argv[0])
+                .args(&argv[1..])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .map(|mut child| {
+                    let stdin = child.stdin.take().expect("stdin is piped");
+                    let stdout = child.stdout.take().expect("stdout is piped");
+                    process.child = Some(child);
+                    (stdin, stdout)
+                })
+        };
+        match pipes {
+            Ok((stdin, stdout)) => {
+                if deliver(Incoming::Opened(write_lines(stdin))) {
+                    for line in BufReader::new(stdout).lines() {
+                        let Ok(line) = line else { break };
+                        if !deliver(Incoming::Line(line)) {
+                            break;
+                        }
+                    }
+                }
+                Connection::stop(&mut connection.lock());
+            }
+            Err(error) => eprintln!("{host}: could not start {}: {error}", argv[0]),
+        }
+        if !deliver(Incoming::Closed) {
+            return;
+        }
+        thread::sleep(RECONNECT);
+    }
+}

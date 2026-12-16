@@ -1,0 +1,318 @@
+//! Drives the engine client with controlled frames: replies are delivered in the order the test
+//! chooses, and every outgoing line is checked.
+//!
+//! The modules are included by path because the package is one binary crate.
+
+#![allow(dead_code)]
+
+#[path = "../src/engine/mod.rs"]
+mod engine;
+#[path = "../src/model.rs"]
+mod model;
+
+use std::time::{Duration, Instant};
+
+use engine::transport::Client;
+use engine::{HostStatus, Read, Reads, Update};
+use model::Target;
+use serde_json::{Value, json};
+
+const UP: &str = r#"{"version":1,"engine":"typescript","link":"up"}"#;
+const DOWN: &str = r#"{"version":1,"engine":"typescript","link":"down"}"#;
+const ALL: [&str; 3] = ["portfolio", "board", "transcript.slice"];
+
+/// Everything sent so far, checked to be a read.
+fn sent(reads: &mut Reads) -> Vec<(String, Value)> {
+    let sent: Vec<(String, Value)> = reads
+        .take_outgoing()
+        .into_iter()
+        .map(|(host, line)| (host, serde_json::from_str(&line).unwrap()))
+        .collect();
+    for (_, frame) in &sent {
+        let op = frame["op"].as_str().unwrap();
+        assert!(
+            op == "ping" || ALL.contains(&op),
+            "{op} is not a read this view may send"
+        );
+    }
+    sent
+}
+
+fn id_of(sent: &[(String, Value)], op: &str) -> u64 {
+    let mut found = sent.iter().filter(|(_, f)| f["op"] == op);
+    let id = found.next().expect(op).1["id"].as_u64().unwrap();
+    assert!(found.next().is_none(), "{op} was sent twice");
+    id
+}
+
+fn reply(reads: &mut Reads, host: &str, id: u64, result: Value) -> Vec<Update> {
+    reads.line(
+        host,
+        &json!({"version": 1, "id": id, "result": result}).to_string(),
+    )
+}
+
+/// Greets and negotiates; returns the reads the host was then sent.
+fn connect(reads: &mut Reads, host: &str, operations: &[&str]) -> Vec<(String, Value)> {
+    reads.line(host, UP);
+    let ping = id_of(&sent(reads), "ping");
+    let protocol = json!({"version": 1, "operations": operations, "audiences": ["app"]});
+    reply(
+        reads,
+        host,
+        ping,
+        json!({"runtime": "typescript", "protocol": protocol}),
+    );
+    sent(reads)
+}
+
+fn slice(text: &str) -> Value {
+    json!({"messages": [{"id": "m", "role": "user", "text": text}]})
+}
+
+fn texts(updates: &[Update]) -> Vec<&str> {
+    updates
+        .iter()
+        .filter_map(|u| match u {
+            Update::Transcript { messages, .. } => Some(messages[0].text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_late_reply_for_an_earlier_selection_never_lands() {
+    let mut reads = Reads::new(["local".to_owned()]);
+    connect(&mut reads, "local", &ALL);
+    let a = Target::worker("local", "Atlas", "block:a");
+    let b = Target::worker("local", "Atlas", "block:b");
+    let ask = |reads: &mut Reads, target: &Target| {
+        reads.select(target.clone());
+        id_of(&sent(reads), "transcript.slice")
+    };
+    let first = ask(&mut reads, &a);
+    let middle = ask(&mut reads, &b);
+    let last = ask(&mut reads, &a);
+
+    assert_eq!(
+        texts(&reply(&mut reads, "local", last, slice("final"))),
+        ["final"]
+    );
+    assert!(reply(&mut reads, "local", middle, slice("b")).is_empty());
+    assert!(reply(&mut reads, "local", first, slice("oldest")).is_empty());
+
+    // A session-only selection sends no transcript read, and still retires the worker's.
+    let open = ask(&mut reads, &b);
+    reads.select(Target::session("local", "Atlas"));
+    assert!(reply(&mut reads, "local", open, slice("left")).is_empty());
+}
+
+#[test]
+fn a_retired_selection_neither_succeeds_nor_fails_into_the_view() {
+    let mut reads = Reads::new(["local".to_owned()]);
+    connect(&mut reads, "local", &ALL);
+    let ask = |reads: &mut Reads, block: &str| {
+        reads.select(Target::worker("local", "Atlas", block));
+        id_of(&sent(reads), "transcript.slice")
+    };
+    let failed_blocks = |updates: &[Update]| -> Vec<String> {
+        updates
+            .iter()
+            .filter_map(|u| match u {
+                Update::Failed {
+                    read: Read::Transcript { block, .. },
+                    ..
+                } => Some(block.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let retired_a = ask(&mut reads, "block:a");
+    let retired_b = ask(&mut reads, "block:b");
+    ask(&mut reads, "block:a");
+
+    let refusal = json!({"version": 1, "id": retired_b, "code": "operation_failed", "error": "no"});
+    assert!(reads.line("local", &refusal.to_string()).is_empty());
+    assert!(reply(&mut reads, "local", retired_a, slice("late")).is_empty());
+
+    ask(&mut reads, "block:b");
+    ask(&mut reads, "block:c");
+    // Only the open conversation's read is reported lost.
+    assert_eq!(failed_blocks(&reads.closed("local")), ["block:c"]);
+}
+
+/// Waits until `done` accepts an update.
+fn until(client: &mut Client, done: impl Fn(&Update) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !client
+        .wait(Duration::from_secs(5))
+        .unwrap_or_default()
+        .iter()
+        .any(&done)
+    {
+        assert!(Instant::now() < deadline, "the update never came");
+    }
+}
+
+#[test]
+fn a_stalled_owner_blocks_neither_selection_nor_shutdown() {
+    // Negotiates, records its pid, then never reads again.
+    let pid_file = std::env::temp_dir().join(format!("rune-stalled-{}", std::process::id()));
+    let script = format!(
+        r#"echo $$ > '{}'
+        echo '{{"version":1,"engine":"typescript","link":"up"}}'
+        read ping
+        echo '{{"id":1,"result":{{"runtime":"typescript"}}}}'
+        exec sleep 60"#,
+        pid_file.display()
+    );
+    let relay = ["sh", "-c", &script].map(String::from).to_vec();
+    let mut client = Client::connect(vec![("local".into(), relay)], || {});
+    until(&mut client, |u| {
+        matches!(
+            u,
+            Update::Host {
+                status: HostStatus::Ready,
+                ..
+            }
+        )
+    });
+
+    // Far more than a pipe holds; a write on this thread would hang for the full minute.
+    let started = Instant::now();
+    for _ in 0..5_000 {
+        client.select(Target::worker("local", "Atlas", "block:a"));
+    }
+    drop(client);
+    assert!(started.elapsed() < Duration::from_secs(30));
+
+    let pid = std::fs::read_to_string(&pid_file).unwrap();
+    std::fs::remove_file(pid_file).unwrap();
+    let alive = std::process::Command::new("kill")
+        .args(["-0", pid.trim()])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert!(!alive.success(), "the relay outlived its client");
+}
+
+#[test]
+fn an_unknown_or_unavailable_host_is_sent_nothing() {
+    let mut reads = Reads::new(["local".to_owned(), "studio".to_owned()]);
+    connect(&mut reads, "local", &ALL);
+    for host in ["studio", "nowhere"] {
+        assert!(
+            reads
+                .select(Target::worker(host, "Atlas", "block:a"))
+                .is_empty()
+        );
+        assert!(
+            sent(&mut reads).is_empty(),
+            "{host} or its namesake was asked"
+        );
+    }
+    // The selection made while a host was away is read when it arrives.
+    reads.select(Target::worker("studio", "Atlas", "block:a"));
+    let asked = connect(&mut reads, "studio", &ALL);
+    assert!(asked.iter().all(|(host, _)| host == "studio"));
+    id_of(&asked, "transcript.slice");
+}
+
+#[test]
+fn inventory_follows_the_portfolio_and_only_advertised_operations_are_sent() {
+    let mut reads = Reads::new(["local".to_owned()]);
+    let asked = connect(&mut reads, "local", &["portfolio", "board"]);
+    assert_eq!(asked[0].1["audience"], "app");
+    let portfolio = id_of(&asked, "portfolio");
+    reply(
+        &mut reads,
+        "local",
+        portfolio,
+        json!([{"name": "Atlas", "effort": true, "live": true},
+               {"name": "Gone", "effort": true, "live": false}]),
+    );
+    let asked = sent(&mut reads);
+    let board = id_of(&asked, "board");
+    assert_eq!(asked[0].1["params"], json!({"effort": "Atlas"}));
+    let updates = reply(
+        &mut reads,
+        "local",
+        board,
+        json!({"blocks": [{"id": "block:a", "name": "A", "state": "working"}]}),
+    );
+    assert!(
+        matches!(&updates[..], [Update::Workers { workers, .. }] if workers[0].state == "working")
+    );
+
+    let updates = reads.select(Target::worker("local", "Atlas", "block:a"));
+    assert!(
+        matches!(&updates[..], [Update::Failed { code, .. }] if code == "unsupported_operation")
+    );
+    let board = id_of(&sent(&mut reads), "board");
+    let updates = reply(&mut reads, "local", board, json!({}));
+    assert!(matches!(&updates[..], [Update::Failed { code, .. }] if code == "invalid_result"));
+}
+
+#[test]
+fn rex_down_keeps_transcripts_and_a_reconnect_reads_afresh() {
+    let mut reads = Reads::new(["local".to_owned()]);
+    let asked = connect(&mut reads, "local", &ALL);
+    let portfolio = id_of(&asked, "portfolio");
+    let updates = reads.line("local", DOWN);
+    assert!(updates.contains(&Update::Failed {
+        host: "local".into(),
+        read: Read::Portfolio,
+        code: "unavailable".into()
+    }));
+    reads.select(Target::worker("local", "Atlas", "block:a"));
+    let lost = id_of(&sent(&mut reads), "transcript.slice");
+
+    let updates = reads.closed("local");
+    assert!(updates.contains(&Update::Host {
+        host: "local".into(),
+        status: HostStatus::Disconnected
+    }));
+    assert!(sent(&mut reads).is_empty());
+
+    let asked = connect(&mut reads, "local", &ALL);
+    let ops: Vec<_> = asked.iter().map(|(_, f)| f["op"].clone()).collect();
+    assert_eq!(ops, ["portfolio", "board", "transcript.slice"]);
+    let fresh = id_of(&asked, "transcript.slice");
+    assert!(fresh > lost && fresh > portfolio);
+    assert!(reply(&mut reads, "local", lost, slice("stale")).is_empty());
+
+    // A change event re-reads the open conversation, and the older read is then dropped.
+    reads.line(
+        "local",
+        r#"{"version":1,"event":{"event":"transcript.changed","effort":"Atlas","block":"block:a"}}"#,
+    );
+    let changed = id_of(&sent(&mut reads), "transcript.slice");
+    assert!(reply(&mut reads, "local", fresh, slice("older")).is_empty());
+    assert_eq!(
+        texts(&reply(&mut reads, "local", changed, slice("newer"))),
+        ["newer"]
+    );
+}
+
+#[test]
+fn the_client_starts_the_relay_again_after_it_ends() {
+    // A relay that greets, answers the ping and exits.
+    let script = r#"echo '{"version":1,"engine":"typescript","link":"up"}'
+        read ping
+        id=${ping#*\"id\":}; id=${id%%,*}; id=${id%\}}
+        echo "{\"id\":$id,\"result\":{\"runtime\":\"typescript\"}}""#;
+    let relay = ["sh", "-c", script].map(String::from).to_vec();
+    let mut client = Client::connect(vec![("local".into(), relay)], || {});
+    let mut seen = vec![];
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while seen.len() < 4 {
+        assert!(Instant::now() < deadline, "only saw {seen:?}");
+        for update in client.wait(Duration::from_secs(5)).unwrap_or_default() {
+            if let Update::Host { status, .. } = update {
+                seen.push(status);
+            }
+        }
+    }
+    use HostStatus::{Disconnected, Ready};
+    assert_eq!(seen[..4], [Ready, Disconnected, Ready, Disconnected]);
+}
