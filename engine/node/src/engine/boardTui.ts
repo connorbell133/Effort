@@ -7,7 +7,7 @@ import { StringDecoder } from "node:string_decoder";
 import { emitKeypressEvents, type Key } from "node:readline";
 import { promisify, stripVTControlCharacters } from "node:util";
 import { DIRECT_ENGINE_ENV } from "../shared/engineProtocol.ts";
-import { api, effortHome, engineExecutable, engineOf, engineResources, loadConfig, loadState, rawBlocks, rex, sendText, sendWork, updateState, type Bag } from "./core.ts";
+import { api, effortHome, engineExecutable, engineOf, engineResources, loadConfig, loadState, rawBlocks, rex, deliverText, sendWork, updateState, type Bag } from "./core.ts";
 import { autoAct, detachMemo, holdEngine } from "./acting.ts";
 import { fill, settings, splitArgs } from "./burst.ts";
 import { collect, held, mapSource, patchBlocks, roles } from "./model.ts";
@@ -543,7 +543,7 @@ export async function tuiCommand(initial: Bag): Promise<void> {
     }
     if (box.kind === "Kick off") {
       const o = orch();
-      sendText(o.id, fill(cfg.kickoff, { ticket: value.toUpperCase() }), o.app);
+      deliverText(cfg, o.id, fill(cfg.kickoff, { ticket: value.toUpperCase() }), o.app, { kind: "effort", purpose: "kickoff" });
     }
     if (box.kind === "Burst") {
       const args = splitArgs(value);

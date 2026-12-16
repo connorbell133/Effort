@@ -119,6 +119,8 @@ Use the eye beside **Efforts** to see working orchestrators and bursts across th
 
 A new Codex lead records its daemon thread. A new Claude lead loads Effort’s bundled transcript hook. If a lead needs authentication, choose **Sign in to Codex** or **Sign in to Claude**, finish in Terminal, then choose **Retry**. For a missing built-in harness, the dialog offers **Set up Codex** or **Set up Claude** for the requested executable. When creating a lead, you can choose **Try Codex** or **Try Claude** if that harness is installed. For a saved conversation, sign in to its existing harness and retry. Use the sidebar **+** to create a separate named effort.
 
+In chat, the person's own messages are the only bubbles. A kickoff, a nudge, a notice from Effort, or a message another agent sent with `rex-effort send` shows as a labelled row (**Kickoff from Effort**, **Message from Team Lead**), and a kickoff is folded until you open it. [Sent ledger](docs/reference/engine.md#sent-ledger-who-typed-a-chat-message)
+
 In chat, select **From** on a received card to open the sender’s conversation, or **To** on a sent card to open the recipient’s.
 The dashboard and `rex-effort send` share the host's delivery path. If Effort cannot confirm delivery, check the conversation before sending again. [Sending and signals](docs/reference/engine.md#signals-done-and-needs-you)
 

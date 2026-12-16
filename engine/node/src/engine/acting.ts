@@ -1,6 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { acquireLock, actions, api, sendText, serveLockPath, updateState, type Bag } from "./core.ts";
+import { acquireLock, actions, api, deliverText, serveLockPath, updateState, type Bag } from "./core.ts";
 import { typing } from "./blockControl.ts";
 import { fill } from "./burst.ts";
 import { seen, unmet } from "./model.ts";
@@ -133,7 +133,7 @@ export function autoCheckouts(cfg: Bag, d: Bag) {
     for (const [key, names, msg] of due) {
       const to = [...(orch && cfg.notify_orchestrator ? [orch] : []), ...d.agent_blocks.filter((b: Bag) => names.includes(b.name) && b !== orch)];
       try {
-        for (const b of to) sendText(b.id, msg, b.app);
+        for (const b of to) deliverText(cfg, b.id, msg, b.app, { kind: "effort", purpose: "notice" });
       } catch (error) {
         console.error(String(error));
         continue;
@@ -151,7 +151,7 @@ export function autoNotify(cfg: Bag, d: Bag) {
     // Persist delivered notices even if a later send fails.
     for (const [key, at, msg] of notices) {
       try {
-        sendText(orch.id, msg, orch.app);
+        deliverText(cfg, orch.id, msg, orch.app, { kind: "effort", purpose: "notice" });
       } catch (error) {
         console.error(String(error));
         break;
@@ -198,7 +198,7 @@ export async function autoAct(cfg: Bag, d: Bag, memo: DetachMemo, full = true, s
     for (const [b, msg] of dueNudges(cfg, d.agent_blocks, st, d.conf)) {
       try {
         if (typing(b.id, cfg.typing_marker)) continue;
-        sendText(b.id, msg, b.app);
+        deliverText(cfg, b.id, msg, b.app, { kind: "effort", purpose: "nudge" });
         st.nudged[b.id] = { n: (st.nudged[b.id]?.n || 0) + 1, at: new Date().toISOString() };
       } catch (error) {
         console.error(String(error));
