@@ -158,12 +158,15 @@ test("a burst whose harness stops at a picker Effort won't answer blind gets an 
     const program = `
       import { createBurst } from ${JSON.stringify(new URL("./launch.ts", import.meta.url).href)};
       import { loadConfig } from ${JSON.stringify(new URL("./core.ts", import.meta.url).href)};
-      await createBurst(loadConfig(${JSON.stringify(config)}), { prompt: "Reply OK", name: "plain", dir: ".", approved: true },
+      const r = await createBurst(loadConfig(${JSON.stringify(config)}), { prompt: "Reply OK", name: "plain", dir: ".", approved: true },
         { requestId: "fixture-picker", cwd: ${JSON.stringify(dir)}, actor: "fixture" });
+      console.log(JSON.stringify(r));
     `;
-    await promisify(execFile)(process.execPath, ["--input-type=module", "-e", program], {
+    const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", program], {
       env: { ...process.env, PATH: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir },
     });
+    // The receipt says it waits on you, as the Burst dialog shows a waiting start.
+    assert.equal(JSON.parse(stdout).harness, "waiting");
     const calls = readFileSync(log, "utf8").trimEnd().split("\n").map((line) => JSON.parse(line) as string[]);
     // On main Enter went into the picker, on "Quit".
     assert.deepEqual(calls.filter((c) => c[0] === "send-key"), []);

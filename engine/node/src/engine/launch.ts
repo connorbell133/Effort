@@ -1062,7 +1062,7 @@ async function startBlock(
     }
     const firstTurn = turn;
     turn = null;
-    let readiness: "settled" | "waiting" = "settled";
+    let readiness: "settled" | "waiting" = settled.waiting ? "waiting" : "settled";
     if (firstTurn) {
       try {
         await firstTurn.start();
