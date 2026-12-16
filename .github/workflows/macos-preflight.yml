@@ -1,11 +1,11 @@
 name: macOS preflight
 on:
+  # Not `edited`: a title or description edit does not change what is packaged, and it took a scarce macOS runner.
   pull_request:
-    types: [opened, reopened, synchronize, edited]
 permissions:
   contents: read
 # GitHub runs only a few macOS jobs at once per account, and macOS arm64 runners are often short. A run a newer push
-# superseded, or an edit restarted, would otherwise keep its place in that queue, or hold a runner, until it finished.
+# superseded would otherwise keep its place in that queue, or hold a runner, until it finished.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
   cancel-in-progress: true
