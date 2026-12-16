@@ -15,14 +15,14 @@ export interface Claim {
   what: string;
   /** A pinned path claims the checkout it lies in, as any claim does, and also every checkout inside it. */
   covers?: boolean;
-  /** A closed block's record: history, which does not beat this effort's own closed burst that made the worktree. */
+  /** A closed block that only worked there (no `dir`): history, which does not beat a closed burst that made the worktree. */
   closed?: boolean;
 }
 
 /**
  * How far this effort's records prove it made a checkout. made: a live record (a burst, fork or own checkout), so no
- * other effort's record counts. closed: a closed burst's record, so other efforts' live records still win, their closed
- * ones do not. none: nothing proves it, so any other effort's record wins.
+ * other effort's record counts. closed: a closed burst's record, so other efforts' live records and the closed bursts that
+ * made the same path still win, their closed blocks that only worked there do not. none: any other effort's record wins.
  */
 export type Proof = "made" | "closed" | "none";
 export const proofOf = (r: Bag): Proof => (!r.by_effort || r.inferred ? "none" : r.closed ? "closed" : "made");
@@ -75,8 +75,11 @@ export function otherEffortClaims(cfg: Bag): Claim[] {
     add(config.own_checkout?.path, "its own checkout");
     for (const sp of Object.values<Bag>(st.spawned ?? {})) add(sp.dir, "its burst " + (sp.name || "?"));
     for (const a of Object.values<Bag>(st.archived ?? {})) {
-      add(a.cwd, "its closed block " + (a.name || "?"), false, true);
-      if (a.dir && a.dir !== a.cwd) add(a.dir, "its closed burst " + (a.name || "?"), false, true);
+      // A closed burst that made its worktree still claims it against this effort's own closed records: when two efforts'
+      // closed bursts both made the same path, neither can tell whose worktree is there now, so neither removes it.
+      // A closed block that only worked there is history that never beats the burst that made it.
+      if (a.dir) add(a.dir, "its closed burst " + (a.name || "?"));
+      if (a.cwd && a.cwd !== a.dir) add(a.cwd, "its closed block " + (a.name || "?"), false, true);
     }
     for (const f of Object.values<Bag>(st.forks ?? {})) if (!f.removed && !f.abandoned) add(f.path, "its fork " + (f.name || "?"));
     for (const path of Object.keys(st.checkout_policy ?? {})) add(path, "its checkout policy");
