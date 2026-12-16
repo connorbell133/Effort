@@ -142,7 +142,10 @@ as Server-Sent Events. The independent gateway also reports its package version 
 A call about a Rex session, effort or block the host does not have answers 404 with `{"error", "code": "not_found"}`,
 not 500, so a stale link reads differently from a failing engine. Asking a plain Rex session for its project
 (`inspectProject`) is the same case: the session has no effort config, so it answers 404. The app then shows "Session not found" with a
-way home, and unknown pages, Settings sections and project links get their own not-found pages.
+way home, and unknown pages, Settings sections and project links get their own not-found pages. A `/<host>/<effort>`
+link opens only when its host segment is the host its ids name (`main@studio` is studio's, `main` This Mac's): an
+unconnected host shows "Host not found", and This Mac's effort under another host's name shows "Session not found",
+never that effort's page and actions.
 Both bridges listen on loopback, validate Host and Origin, and require JSON for POST requests. Configure a bridge
 password with `rex-effort serve --password show` or `REX_EFFORT_BRIDGE_PASSWORD`. Browser sign-in uses a
 session cookie and named peers send a bearer password. The dev server proxies `/bridge` to the listening
@@ -165,7 +168,9 @@ Linear key and setup commands in Terminal.
 
 The bridge serves the built renderer (the supplied web root or the desktop's `apps/desktop/out/renderer`; its own page's Origin
 `http://localhost:5199` passes too): any GET outside `/bridge` is a file from it, or `index.html` for an app route like
-`/local/<Effort>/<block>`; `..` and dotfiles are refused, hashed `assets/` are cached for a year, `index.html` is
+`/local/<Effort>/<block>`. What is a file comes from the build, not from the path: a missing file is a 404 only under one
+of the build's folders (`assets/`, unless the browser is opening a page there) or when the browser fetches a subresource
+(`Sec-Fetch-Dest`), so `/local/v1.2` and a link with broken percent-encoding open the app. `..` and dotfiles are refused, hashed `assets/` are cached for a year, `index.html` is
 revalidated. Responses over 1 KB are compressed (brotli, else gzip, when the browser accepts it); the event stream is
 not. For another device, prefer it to the dev server (about 16 requests and 420 KB on first load, not 290 and 18.5 MB):
 run `pnpm live` in `apps/desktop` instead of `pnpm dev`: the built app, rebuilt on every change and pull (about 1.5 s; reload
