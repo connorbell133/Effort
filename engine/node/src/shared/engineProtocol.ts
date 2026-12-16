@@ -96,7 +96,7 @@ type Operations = DiagnosticsRequests & TranscriptRequests & FinishOperations & 
   "setup.skills": [{ kind: "claude" | "codex" }, boolean];
   "effort.diagnosis": [Effort, { session: string; problems: string[] }];
   "hosts.routes.set": [{ routes: { name: string; url: string }[] }, { ok: true }];
-  "project.config.update": [{ effort: string; changes: Record<string, string | null> }, ProjectConfig];
+  "project.config.update": [{ effort: string; changes: Record<string, string | null>; setup_revision?: string }, ProjectConfig];
   "prompt.read": [PromptTarget, PromptFile];
   "prompt.write": [PromptTarget & { text: string | null }, PromptFile];
   "notes.append": [{ effort: string; requestId: string; text: string }, Note[]];
@@ -494,7 +494,10 @@ const validators: Validators = {
   "settings.set": { ...settingTarget, value: finishText },
   "settings.patch": { ...settingTarget, fields: value => editFields(value, false) },
   "settings.unset": settingTarget,
-  "project.config.update": { effort: validEffort, changes: value => editFields(value, true) },
+  "project.config.update": {
+    effort: validEffort, changes: value => editFields(value, true),
+    setup_revision: optional(value => typeof value === "string" && /^[0-9a-f]{16}$/.test(value)),
+  },
   "prompt.read": promptTarget,
   "prompt.write": { ...promptTarget, text: value => value === null || finishText(value) },
   "notes.append": { effort: validEffort, requestId: validOperationId, text: value => finishText(value) && value !== "" },

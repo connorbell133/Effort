@@ -63,7 +63,7 @@ export function runWorkflowOperation(op: Edit, params: EngineParams<Edit>, signa
   const request = { op, params } as Extract<EngineRequest, { op: Edit }>;
   switch (request.op) {
     case "project.config.update":
-      return projectConfigUpdate(configured(request.params.effort), request.params.changes);
+      return projectConfigUpdate(configured(request.params.effort), request.params.changes, request.params.setup_revision);
     case "prompt.read":
       return prompt(request.params.effort, request.params.name);
     case "prompt.write":

@@ -668,6 +668,9 @@
             "additionalProperties": true
           }
         },
+        "setup_revision": {
+          "type": "string"
+        },
         "bootstrap": {
           "type": "object",
           "properties": {

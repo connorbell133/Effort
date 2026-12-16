@@ -1208,13 +1208,6 @@ export async function serveCommand(args: string[]) {
               return runWorkflowInWorker(new URL("./localOperations.ts", import.meta.url), request.op, request.params, {
                 pool: "configuration",
               });
-            case "settings.editor.set":
-            case "settings.editor.patch":
-            case "settings.editor.unset":
-            case "settings.set":
-            case "settings.patch":
-            case "settings.unset":
-            case "project.config.update":
             case "prompt.read":
             case "prompt.write":
             case "notes.append":
@@ -1222,6 +1215,21 @@ export async function serveCommand(args: string[]) {
               // land, in the order they were made.
               return runWorkflowInWorker(new URL("./configEdits.ts", import.meta.url), request.op, request.params, {
                 pool: "configuration", lane: "configuration-edits",
+              });
+            case "settings.editor.set":
+            case "settings.editor.patch":
+            case "settings.editor.unset":
+            case "settings.set":
+            case "settings.patch":
+            case "settings.unset":
+            case "project.config.update":
+              // Every client is told, so a Settings page or Project setup open elsewhere shows the saved value rather
+              // than the one it loaded, and a field being edited there can say the value changed (EFT-290, EFT-307).
+              return runWorkflowInWorker(new URL("./configEdits.ts", import.meta.url), request.op, request.params, {
+                pool: "configuration", lane: "configuration-edits",
+              }).then(result => {
+                broadcast({ event: { event: "effort.config_changed" } });
+                return result;
               });
             case "caller.resolve":
             case "profiles":

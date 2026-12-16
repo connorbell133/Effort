@@ -21,6 +21,29 @@
           "conflicts": []
         }
       }
+    },
+    {
+      "request": {
+        "id": 2,
+        "version": 1,
+        "op": "project.config.update",
+        "params": {"effort":"Fixture","changes":{"name":"Project"},"setup_revision":"0123456789abcdef"}
+      },
+      "reply": {
+        "id": 2,
+        "version": 1,
+        "result": {
+          "key": "local/demo",
+          "host": "local",
+          "root": "/work/demo",
+          "name": "Project",
+          "folders": [{"path":"/work/demo"}],
+          "linear_projects": [],
+          "burst": {},
+          "conflicts": [],
+          "setup_revision": "fedcba9876543210"
+        }
+      }
     }
   ],
   "rejected": [
@@ -39,6 +62,15 @@
         "version": 1,
         "op": "project.config.update",
         "params": {"effort":"Fixture","changes":{"name":"Project","jj_enabled":null},"remote":true}
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "id": 1,
+        "version": 1,
+        "op": "project.config.update",
+        "params": {"effort":"Fixture","changes":{"name":"Project"},"setup_revision":"stale"}
       },
       "code": "invalid_request"
     }

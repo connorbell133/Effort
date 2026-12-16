@@ -12,6 +12,7 @@ test("project settings share legacy profiles across efforts, preserve data and r
     mkdirSync(join(home, "efforts"));
     const folder = join(home, "repo");
     mkdirSync(folder);
+    mkdirSync(join(home, "other")); // a new context folder must exist on the host (EFT-296)
     for (const name of ["one", "two"]) {
       writeFileSync(join(home, "efforts", name + ".json"), JSON.stringify({
         session: name,
@@ -62,7 +63,7 @@ test("project settings share legacy profiles across efforts, preserve data and r
       assert.deepEqual(a.tickets,['one']);
       assert.equal(projectConfig({project:{host:'local',root:${JSON.stringify(join(home,'other'))}}}).key,before.key);
       assert.notEqual(projectConfig({project:{host:'remote',root:${JSON.stringify(folder)}}}).key,before.key);
-      assert.throws(()=>projectConfigUpdate(a,{'folders':'[{"path":"relative"}]'}),/absolute/);
+      assert.throws(()=>projectConfigUpdate(a,{'folders':'[{"path":"relative"}]'}),/full path that starts with/);
       assert.throws(()=>projectConfigUpdate(a,{'burst.profiles.backend.api_key':'secret'}),/profile|unsupported/i);
       // readonly is a profile key a project may set, as shared and proof are.
       projectConfigUpdate(a,{'burst.profiles.backend.readonly':'true'});
@@ -111,6 +112,7 @@ test("normal CLI resolves legacy live cwd/worktrees and shares edits and resets 
   try {
     const repo = join(home, "repo"), tree = join(home, "tree");
     mkdirSync(repo);
+    mkdirSync(join(home, "docs")); // a new context folder must exist on the host (EFT-296)
     mkdirSync(join(home, "efforts"));
     const git = (...args: string[]) => execFileSync("git",["-C",repo,...args],{stdio:"pipe"});
     git("init", "-q");
@@ -296,6 +298,77 @@ test("a project's checkout bootstrap is validated, saved and found from any chec
       assert.equal(bootstrapSettings(${JSON.stringify(home)}), null);
       projectConfigUpdate(a,{'bootstrap.setup':null,'bootstrap.copy':null});
       assert.equal(bootstrapSettings(${JSON.stringify(repo)}), null);
+    `;
+    execFileSync(process.execPath, ["--input-type=module", "-e", program], {
+      env: { ...process.env, REX_EFFORT_HOME: home, REX_EFFORT_STATE: join(home, "state") },
+      stdio: "pipe",
+    });
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("a Project setup save based on an older setup is refused, and what is saved is normalised (EFT-290, EFT-296)", () => {
+  const home = mkdtempSync(join(tmpdir(), "effort-project-setup-"));
+  try {
+    mkdirSync(join(home, "efforts"));
+    const repo = join(home, "repo");
+    const docs = join(home, "docs");
+    mkdirSync(repo);
+    mkdirSync(docs);
+    writeFileSync(join(home, "efforts", "one.json"), JSON.stringify({ session: "one", project: { host: "local", root: repo } }));
+    const module = new URL("./projectConfig.ts", import.meta.url).href;
+    const core = new URL("./core.ts", import.meta.url).href;
+    const program = `import assert from 'node:assert/strict';
+      import {readFileSync, readdirSync} from 'node:fs';
+      import {projectConfig,projectConfigUpdate,STALE_SETUP} from ${JSON.stringify(module)};
+      import {loadConfig} from ${JSON.stringify(core)};
+      const a = loadConfig("one");
+      const stored = () => JSON.parse(readFileSync(${JSON.stringify(join(home, "projects"))} + "/" + readdirSync(${JSON.stringify(join(home, "projects"))})[0], "utf8"));
+
+      // Two forms load the same setup. B saves first; A, still based on the setup it loaded, is refused.
+      const loaded = projectConfig(a).setup_revision;
+      assert.match(loaded, /^[0-9a-f]{16}$/);
+      const b = projectConfigUpdate(a, {name: 'qa-s1-B'}, loaded);
+      assert.notEqual(b.setup_revision, loaded);
+      assert.throws(() => projectConfigUpdate(a, {name: 'qa-s1-A'}, loaded), {message: STALE_SETUP});
+      assert.equal(projectConfig(a).name, 'qa-s1-B');
+      // Based on the newer setup, the same save lands. A save of another key does not move the setup revision.
+      projectConfigUpdate(a, {name: 'qa-s1-A'}, b.setup_revision);
+      const named = projectConfig(a).setup_revision;
+      assert.equal(projectConfigUpdate(a, {jj_enabled: 'true'}).setup_revision, named);
+      projectConfigUpdate(a, {name: 'after jj'}, named);
+      assert.equal(stored().setup_revision, undefined, 'the revision is computed, never stored');
+
+      // Names are trimmed text: a number-like name stays a name.
+      assert.equal(projectConfigUpdate(a, {name: '  qa-s1-pad  '}).name, 'qa-s1-pad');
+      assert.equal(projectConfigUpdate(a, {name: '2027'}).name, '2027');
+      assert.equal(stored().name, '2027');
+
+      // The same folder twice, with a trailing slash, is refused; so is a missing folder and an unbounded ID.
+      const folders = (list) => ({folders: JSON.stringify(list)});
+      assert.throws(() => projectConfigUpdate(a, folders([{path: ${JSON.stringify(repo)}}, {path: ${JSON.stringify(repo + "/")}}])),
+        /Context folder 2 path: Same folder as context folder 1/);
+      assert.throws(() => projectConfigUpdate(a, folders([{path: ${JSON.stringify(repo)}}, {path: '/nonexistent/qa-s1/'}])),
+        /Context folder 2 path: No folder exists at .nonexistent.qa-s1[.]$/);
+      assert.throws(() => projectConfigUpdate(a, {linear_projects: JSON.stringify([{id: 'x'.repeat(2000)}])}),
+        /Linear project 1 ID: Use 128 characters or fewer/);
+      assert.throws(() => projectConfigUpdate(a, {linear_projects: JSON.stringify([{id: 'p1'}, {id: 'p1'}])}),
+        /Linear project 2 ID: Same project as Linear project 1/);
+      assert.throws(() => projectConfigUpdate(a, {linear_projects: JSON.stringify([{id: 'p1', name: 'n'.repeat(1000)}])}),
+        /Linear project 1 name: Use 128 characters or fewer/);
+
+      // What is stored is the normalised setup: trailing slash gone, prefixes once each, empty optional fields dropped.
+      const saved = projectConfigUpdate(a, {
+        ...folders([{path: ${JSON.stringify(repo + "/")}, repo: ' me/repo ', prefixes: ['APP', ' APP', '', 'WEB']}, {path: ${JSON.stringify(docs)}, repo: ''}]),
+        linear_projects: JSON.stringify([{id: ' p1 ', name: '  '}]),
+      });
+      const expected = [{path: ${JSON.stringify(repo)}, repo: 'me/repo', prefixes: ['APP', 'WEB']}, {path: ${JSON.stringify(docs)}}];
+      assert.deepEqual(saved.folders, expected);
+      assert.deepEqual(stored().folders, expected);
+      assert.deepEqual(saved.linear_projects, [{id: 'p1'}]);
+      // A saved folder that has since gone does not block another edit.
+      projectConfigUpdate(a, folders([...expected, {path: ${JSON.stringify(join(home, "gone"))}}].slice(0, 2)));
     `;
     execFileSync(process.execPath, ["--input-type=module", "-e", program], {
       env: { ...process.env, REX_EFFORT_HOME: home, REX_EFFORT_STATE: join(home, "state") },

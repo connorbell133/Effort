@@ -47,6 +47,17 @@ export const localOnlyFrom = (value: unknown): readonly string[] | undefined =>
   Array.isArray(value) ? value.filter((m): m is string => typeof m === "string") : undefined;
 
 /**
+ * A call's arguments as JSON sends them. An optional argument left out is `undefined`, which JSON writes as null, and the
+ * host checks null as a value: the trailing ones are dropped, so `f(a, b, undefined)` arrives as `f(a, b)` as it does over
+ * desktop IPC.
+ */
+export function wireArgs(args: readonly unknown[]): unknown[] {
+  let end = args.length;
+  while (end > 0 && args[end - 1] === undefined) end--;
+  return args.slice(0, end);
+}
+
+/**
  * In a browser with no preload (another device, through `tailscale serve` and the dev server's /bridge proxy): the
  * host's HTTP bridge, with the methods it lists. It keeps trying while the host does not answer, and says so through
  * `onStatus`. null only when the page has no bridge at all, or `?sample` asked for sample data instead.
@@ -75,7 +86,7 @@ export async function httpBridge(onStatus: (status: BridgeStatus) => void = show
     const res = await fetch(`/bridge/${name}`, {
       method: "POST",
       headers: { "content-type": "application/json" }, // the server refuses anything else (CSRF)
-      body: JSON.stringify(args),
+      body: JSON.stringify(wireArgs(args)),
     });
     const out = await res.json();
     // The host's password changed, or this browser was signed out: the page itself is the sign-in page now.

@@ -194,6 +194,60 @@ test("a harness override refused in the scoped API says where it can be changed 
   await assert.rejects(request("settings.set", { scope, key: "state", value: "x" }), /^Error: This setting is outside the selected scope\.$/m);
 });
 
+test("a Project setup save carries the setup it was based on, and a stale one is refused over the wire (EFT-290)", async t => {
+  const { request } = isolated(t);
+  const project = { effort: "Project" };
+  const loaded = (await request("project.config", project)).setup_revision;
+  const newer = await request("project.config.update", { ...project, changes: { name: "B" }, setup_revision: loaded });
+  await assert.rejects(request("project.config.update", { ...project, changes: { name: "A" }, setup_revision: loaded }),
+    /changed elsewhere after this form loaded/);
+  assert.equal((await request("project.config", project)).name, "B");
+  await request("project.config.update", { ...project, changes: { name: "A" }, setup_revision: newer.setup_revision });
+  assert.equal((await request("project.config", project)).name, "A");
+  // Clients from before EFT-290 send no revision and are not checked; a malformed one is refused before dispatch.
+  await request("project.config.update", { ...project, changes: { name: "C" } });
+  await assert.rejects(request("project.config.update", { ...project, changes: { name: "D" }, setup_revision: "stale" }),
+    /setup_revision|invalid/i);
+});
+
+test("the owner tells every client after a settings or project setup save (EFT-290, EFT-307)", { timeout: 30_000 }, async t => {
+  const { env } = isolated(t);
+  const entry = fileURLToPath(new URL("../../bin/rex-effort-engine", import.meta.url));
+  const socket = join(env.REX_EFFORT_STATE, "engine.sock");
+  mkdirSync(env.REX_EFFORT_STATE, { recursive: true });
+  const { spawn } = await import("node:child_process");
+  const { createInterface } = await import("node:readline");
+  const child = spawn(process.execPath, [entry, "serve"], {
+    env: { ...env, REX_EFFORT_ENGINE_SOCKET: socket }, stdio: ["pipe", "pipe", "pipe"],
+  });
+  let stderr = "";
+  child.stderr.setEncoding("utf8").on("data", chunk => { stderr += chunk; });
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  t.after(() => { child.kill(); });
+  const events: string[] = [];
+  const next = async (matches: (message: any) => boolean) => {
+    for (;;) {
+      const row = await lines.next();
+      assert.equal(row.done, false, stderr);
+      const message = JSON.parse(row.value);
+      if (message.event?.event) events.push(message.event.event);
+      if (matches(message)) return message;
+    }
+  };
+  const request = async (id: number, op: string, params: object) => {
+    child.stdin.write(JSON.stringify({ version: 1, id, op, params }) + "\n");
+    const reply = await next(message => message.id === id);
+    assert.ok(reply.result, String(reply.error ?? stderr));
+    return reply.result;
+  };
+  // The owner pushes the event before its reply, so each is in `events` once the reply is in.
+  await request(1, "settings.set", { scope, key: "theme", value: "light" });
+  assert.deepEqual(events, ["effort.config_changed"]);
+  await request(2, "project.config.update", { effort: "Project", changes: { name: "Saved" } });
+  await request(3, "settings", { effort });
+  assert.equal(events.filter(event => event === "effort.config_changed").length, 2, "a read tells nobody");
+});
+
 test("a profile name the engine refuses names its rule on every write route, never the key (EFT-291)", async t => {
   const { home, request } = isolated(t);
   const global = { kind: "global" };
