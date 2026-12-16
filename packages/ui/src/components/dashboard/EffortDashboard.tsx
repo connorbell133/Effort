@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ComponentType, type CSSProperties, type ReactNode } from "react";
 
-import { usePageTitle } from "../../hooks/usePageTitle";
+import { usePageTitleUnless } from "../../hooks/usePageTitle";
 
 import type { Block, EffortHome, InboxItem, PR, TerminalPrompt } from "../../shared/effort";
 import { api, useEffortHomeState, useEfforts } from "../../lib/api";
@@ -637,11 +637,11 @@ export function EffortDashboard({ host, effort }: { host: string; effort: string
   const label = home?.session ?? summary?.session ?? effort;
   const orchestrator = home?.blocks.find((b) => b.id === home.orchestrator) ?? null;
   const pageToggle = orchestrator && !summary?.isProjectLead;
-  usePageTitle(label);
-
   // A link to a session this host does not have (a typo, an old link): say so, not the engine's error (EFT-263).
   // An engine that is not running says so instead (EFT-277): its host's efforts are not listed while it is away.
-  if (!home && !hostUnavailableCode(errorCode) && effortMissing(host, effort, error, portfolio)) return <SessionNotFound host={host} effort={effort} />;
+  const missing = !home && !hostUnavailableCode(errorCode) && effortMissing(host, effort, error, portfolio);
+  usePageTitleUnless(missing, label);
+  if (missing) return <SessionNotFound host={host} effort={effort} />;
   // Archived, or its Rex session is gone: one state, what it left behind, and a way out.
   if (closed)
     return <ClosedEffortPage host={host} effort={effort} label={label} home={home ?? null} summary={summary} />;
