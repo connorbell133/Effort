@@ -6,15 +6,42 @@ output="$(mktemp -d)"
 trap 'rm -rf -- "$output"' EXIT
 
 export RUNE_CPU_FIRST=only
+unset EFFORT_RUNE_ENGINE
 run() { cargo run --locked -- --scale 1 --scene observed "$@"; }
 run --tree "$output/initial.json"
 run --script scripts/navigate-workers.json --at 0.8 --tree "$output/studio.json"
 run --script scripts/navigate-workers.json --at 1.2 --tree "$output/local.json"
+run --script scripts/navigate-workers.json --at 1.5 --tree "$output/menu.json"
+run --script scripts/navigate-workers.json --at 2.0 --size 1280x800 --tree "$output/dock.json"
+run --script scripts/navigate-workers.json --at 2.4 --tree "$output/sheet-inbox.json"
+run --script scripts/navigate-workers.json --at 2.8 --tree "$output/sheet-bursts.json"
 
 python3 -I - "$output" <<'PY'
 import json
 import sys
 from pathlib import Path
+
+
+SCROLL_ACTIONS = {
+    "scroll-into-view", "scroll-up", "scroll-down", "scroll-left",
+    "scroll-right", "set-scroll-offset",
+}
+# Enabled controls must expose the actions needed to operate their Rune role.
+CONTROL_ACTIONS = {
+    "button": {"click"},
+    "list-box-option": {"click", "focus"},
+    "menu-item": {"click", "focus"},
+    "tab": {"click", "focus"},
+    "multiline-text-input": {
+        "click", "focus", "set-value", "replace-selected-text", "set-text-selection",
+    },
+}
+# Include Rune's other widget roles even when disabled and exposing no actions.
+CONTROL_ROLES = CONTROL_ACTIONS.keys() | {
+    "check-box", "combo-box", "default-button", "editable-combo-box", "link",
+    "menu-item-check-box", "menu-item-radio", "menu-list-option", "password-input",
+    "radio-button", "search-input", "slider", "spin-button", "switch", "text-input", "tree-item",
+}
 
 
 def nodes(node):
@@ -28,32 +55,73 @@ def rects(name):
     return {e["key"]: e["rect"] for e in tree["elements"] if e.get("key")}
 
 
-def read(name):
-    tree = json.loads((Path(sys.argv[1]) / name).read_text(encoding="utf-8"))
-    by_key = {}
-    for node in nodes(tree["accessibility"]):
-        if "key" in node:
-            assert node["key"] not in by_key, f"duplicate key {node['key']}"
-            by_key[node["key"]] = node
-    return by_key
-
-
 def states(node):
     return node.get("states", [])
 
 
+def audit_control(snapshot, node, modal_anchor):
+    key = node.get("key")
+    role = node["role"]
+    actions = set(node.get("actions", [])) - SCROLL_ACTIONS
+    # Rune maps the disabled, non-editable search chrome to a group. Static
+    # descendants can inherit "disabled", so the state alone is insufficient.
+    search_placeholder = key == "sidebar-search"
+    if role not in CONTROL_ROLES and not actions and not search_placeholder:
+        return False
+
+    context = f"{snapshot}: {role} {node.get('name')!r} (key {key!r})"
+    for field in ("key", "name", "description"):
+        value = node.get(field)
+        assert isinstance(value, str) and value.strip(), f"{context}: missing {field}"
+    if search_placeholder:
+        assert role == "group" and "disabled" in states(node), context
+    if key == modal_anchor:
+        # Rune leaves the popup's anchor in the tree but suppresses its actions.
+        assert role == "button" and "expanded" in states(node) and not actions, context
+    elif "disabled" in states(node):
+        assert role in CONTROL_ROLES or search_placeholder, context
+        assert actions <= {"focus"}, f"{context}: disabled control exposes {sorted(actions)}"
+    else:
+        assert role in CONTROL_ACTIONS, f"{context}: add role/action expectations for {sorted(actions)}"
+        missing = CONTROL_ACTIONS[role] - actions
+        assert not missing, f"{context}: missing actions {sorted(missing)}, found {sorted(actions)}"
+    return True
+
+
+def read(name, *, modal_anchor=None):
+    tree = json.loads((Path(sys.argv[1]) / name).read_text(encoding="utf-8"))
+    by_key = {}
+    count = 0
+    for node in nodes(tree["accessibility"]):
+        if "key" in node:
+            key = node["key"]
+            assert key not in by_key, (
+                f"{name}: duplicate key {key!r} for {by_key[key].get('name')!r} and {node.get('name')!r}"
+            )
+            by_key[key] = node
+        count += audit_control(name, node, modal_anchor)
+    print(f"{name}: audited {count} controls")
+    return by_key
+
+
+def expect(tree, key, role, *expected_states):
+    node = tree.get(key)
+    assert node is not None, f"missing {key!r} ({role})"
+    assert node["role"] == role and set(expected_states) <= set(states(node)), node
+    return node
+
+
 def opened(tree, host, other):
-    row = tree[f"worker:{host}:atlas:b"]
-    assert "selected" in states(row) and "focused" in states(row), row
+    expect(tree, f"worker:{host}:atlas:b", "list-box-option", "selected", "focused")
     assert "selected" not in states(tree[f"worker:{other}:atlas:b"])
     assert tree["conversation-subtitle"]["name"] == f"Atlas · {host}", tree["conversation-subtitle"]
     assert tree["conversation-status"]["name"] == "working"
-    send = tree[f"send:{host}:atlas:b"]
-    assert send["role"] == "button" and "disabled" in states(send) and send["actions"] == ["focus"], send
+    send = expect(tree, f"send:{host}:atlas:b", "button", "disabled")
+    assert send["actions"] == ["focus"], send
     assert send["description"].startswith(f"Send the draft to Worker B in Atlas on host {host}."), send
     assert f"send:{other}:atlas:b" not in tree and f"transcript:{other}:atlas:b" not in tree
     lines = [n["name"] for n in nodes(tree[f"transcript:{host}:atlas:b"]) if n.get("key", "").startswith(f"message:{host}:atlas:b:")]
-    return lines, tree[f"composer:{host}:atlas:b"].get("value", "")
+    return lines, expect(tree, f"composer:{host}:atlas:b", "multiline-text-input").get("value", "")
 
 
 initial = read("initial.json")
@@ -67,6 +135,12 @@ assert initial["conversation-empty"]["name"] == "Select a session or worker in t
 assert initial["sidebar-list"]["role"] == "list-box" and initial["sidebar-list"]["name"] == "Sessions and workers", initial["sidebar-list"]
 assert initial["row-menu:local:atlas"]["name"] == "Atlas: actions" and "row-menu:local:scratch" not in initial
 assert "make-effort:local:scratch" in initial and "disabled" in states(initial["make-effort:local:scratch"])
+expect(initial, "sidebar-search", "group", "disabled")
+expect(initial, "right-panel-toggle", "button", "disabled")
+trigger = expect(initial, "row-menu:local:atlas", "button", "collapsed")
+assert "expand" in trigger["actions"], trigger
+session = expect(initial, "session:local:atlas", "list-box-option")
+assert "context-menu" in session["actions"], session
 
 # Focusing Studio's Worker B, below the list's end, reveals it inside the list's viewport.
 _, top, _, height = rects("studio.json")["sidebar-list"]
@@ -78,5 +152,39 @@ assert opened(read("local.json"), "local", "studio") == (
     ["Local B started.", "Local B is still streaming."],
     "Local B's unsent draft.",
 )
-print("Headless smoke passed: keyboard opened each Worker B by host-qualified ID; the local draft and transcript came back.")
+
+menu = read("menu.json", modal_anchor="row-menu:local:atlas")
+expect(menu, "row-menu:local:atlas", "button", "expanded")
+expect(menu, "row-menu-popup:local:atlas", "menu")
+assert "row-menu-popup:studio:atlas" not in menu
+for action, focus_actions in (("open-in-rex", []), ("sweep", ["focus"]), ("archive-effort", ["focus"])):
+    item = expect(menu, f"{action}:local:atlas", "menu-item", "disabled")
+    assert item.get("actions", []) == focus_actions, item
+    assert "Atlas on host local" in item["description"], item
+expect(menu, "sweep:local:atlas", "menu-item", "focused")
+
+for snapshot, role, selected_tab in (
+    ("dock.json", "complementary", "session"),
+    ("sheet-inbox.json", "dialog", "inbox"),
+    ("sheet-bursts.json", "dialog", "bursts"),
+):
+    panel = read(snapshot)
+    inspector = expect(panel, "inspector:studio:atlas:b", role)
+    assert "inspector:local:atlas:b" not in panel
+    for tab in ("session", "inbox", "work", "blocks", "bursts"):
+        state = "selected" if tab == selected_tab else "unselected"
+        expect(panel, f"inspector-tab:{tab}", "tab", state)
+    expect(panel, f"inspector-{selected_tab}", "tab-panel")
+    toggle = expect(panel, "right-panel-toggle", "button", "checked")
+    assert {"focus", "click"} <= set(toggle["actions"]), toggle
+    assert any(n.get("key") == "right-panel-toggle" for n in nodes(inspector)) == (role == "dialog")
+    if selected_tab == "inbox":
+        for filter_id in ("read", "archive", "kind"):
+            expect(panel, f"inbox-filter:{filter_id}", "button", "disabled")
+    if selected_tab == "bursts":
+        config = expect(panel, "burst-config:studio:atlas:b", "button", "expanded", "focused")
+        assert {"focus", "click", "collapse"} <= set(config["actions"]), config
+        assert expect(panel, "burst:studio:atlas:b", "button")["current"] == "page"
+
+print("Headless smoke passed: host-qualified navigation, draft restoration and control metadata.")
 PY

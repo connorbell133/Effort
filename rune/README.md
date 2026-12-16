@@ -46,7 +46,9 @@ cargo test --locked
 bash scripts/headless-smoke.sh
 ```
 
-The smoke script uses Bash and Python 3. It runs the executable with Rune's CPU headless renderer in the `observed` scene (the fixture's board observations applied: a worker inserted above Local B and more output). It drives the keyboard through Rune's scripting CLI: Tab and Down to Local B, Return, a typed draft, then each Worker B by its host-qualified ID. It then checks the accessibility tree: Studio's composer is empty, and Local B's draft and transcript come back. `cargo test` replays every step of the fixture through the real window state, view and key routing, and checks transcript scroll restoration per host.
+The smoke script uses Bash and Python 3. It runs the executable with Rune's CPU headless renderer in the `observed` scene (the fixture's board observations applied: a worker inserted above Local B and more output). It drives the keyboard through Rune's scripting CLI: Tab and Down to Local B, Return, a typed draft, then each Worker B by its host-qualified ID. The tree confirms that Studio's composer is empty and that Local B's draft and transcript come back. The script also opens the effort actions menu with Shift+F10 and inspects the docked Session panel and the narrow Inbox and Bursts sheet. `cargo test` replays every step of the navigation fixture through the real window state, view and key routing, and checks transcript scroll restoration per host.
+
+The smoke test audits Rune's exported accessibility tree. It checks key uniqueness throughout each snapshot and requires a key, name and description on controls. A widget role counts even when disabled and query-only. Any operation other than scrolling or scrolling into view also identifies a control, so static text and scroll containers can remain readable without action descriptions. Enabled widgets must expose the actions their role requires. Disabled controls may expose focus. The open menu trigger retains its metadata while the modal owns interaction. Add snapshots for new surfaces to the same script, and record the expected actions for any new widget role.
 
 ## Compare with Effort's renderer
 
