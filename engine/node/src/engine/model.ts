@@ -393,7 +393,8 @@ export function triage(cfg: Bag, bl: Bag[], st: Bag, conf: Bag = {}): [Bag[], Ba
 }
 
 export function boardQuestionKey(block: Bag) {
-  const at = block.signal?.action === "ask" ? block.signal.at : null;
+  // A harness failure has no signal: its occurrence tells a retry's failure from the one a client still shows.
+  const at = block.signal?.action === "ask" ? block.signal.at : (block.question_id ?? null);
   return createHash("sha256").update(JSON.stringify([block.id, block.work_round, at, block.question])).digest("hex");
 }
 

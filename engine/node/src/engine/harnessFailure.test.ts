@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { lastTurnError, recordedFailure } from "./harnessFailure.ts";
-import { currentBoardItem, harnessFailures, role, triage } from "./model.ts";
+import { boardQuestionKey, currentBoardItem, harnessFailures, role, triage } from "./model.ts";
 import { starter } from "./burst.ts";
 import type { Bag } from "./core.ts";
 
@@ -98,7 +98,10 @@ test("answering one harness failure does not hide a later failure with the same 
     assert.deepEqual(look(), [], "the dismissed failure stays dismissed");
     // The person sent it again, and the retry failed the same way.
     appendFileSync(rollout, [codexEvent({ type: "task_started" }, "2026-12-16T06:00:00Z"), codexEvent({ type: "error", message: rejected }, "2026-12-16T06:00:01Z")].join("\n") + "\n");
-    assert.equal(look().length, 1, "the new failure asks again");
+    const [again] = look();
+    assert.ok(again, "the new failure asks again");
+    // A reply chosen on the first failure is stale for the second: same words, another occurrence.
+    assert.notEqual(boardQuestionKey(again), boardQuestionKey(first));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
