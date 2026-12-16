@@ -363,22 +363,25 @@ function applyTriage(cfg: Bag, b: Bag, st: Bag, left: [string, string][]) {
  */
 export function harnessFailures(bl: Bag[], st: Bag, texts: Bag) {
   for (const b of bl) {
+    delete b.question_id; // a block a refresh reuses: last refresh's failure is not this one's
     if (b.role !== "agent" || !Object.keys(b.spawn ?? {}).length || b.state === "working" || b.question) continue;
     const t = st.transcripts?.[b.id];
-    const error =
+    const failure =
       b.state === "error"
-        ? b.now || b.msg || "its harness reported an error"
+        ? { text: b.now || b.msg || "its harness reported an error", occurrence: "rex:" + (b.since || "") }
         : recordedFailure(t?.kind || b.spawn?.kind || "claude", t?.transcript_path);
-    if (!error) continue;
-    b.failed = error;
-    b.question = fill(texts.harness_failed, { name: b.name, error });
+    if (!failure) continue;
+    b.failed = failure.text;
+    b.question = fill(texts.harness_failed, { name: b.name, error: failure.text });
+    // Answering or dismissing it answers this failure, not a later one with the same words.
+    b.question_id = "failure:" + failure.occurrence;
     b.sure = true;
   }
 }
 
 function triagedRows(bl: Bag[], st: Bag): [Bag[], Bag[]] {
   return [
-    bl.filter(b => b.question && ![b.question, b.signal?.at ?? b.question].includes(st.answered[b.id])),
+    bl.filter(b => b.question && ![b.question_id ?? b.question, b.signal?.at ?? b.question_id ?? b.question].includes(st.answered[b.id])),
     bl.filter(b => b.role === "agent" && b.done && !seen(st.done_seen[b.id], b.signal)
       && !(b.prs?.length && b.prs.every((p: Bag) => ["MERGED", "CLOSED"].includes(p.state)))),
   ];
@@ -885,7 +888,7 @@ export function inbox(d: Bag): Bag[] {
     ...d.asks.map((b: Bag) => ({
       id: "ask:" + b.id,
       kind: "ask",
-      ...(b.signal?.action === "ask" && b.signal.at ? { generation: b.signal.at } : b.since ? { generation: b.since } : {}),
+      ...(b.signal?.action === "ask" && b.signal.at ? { generation: b.signal.at } : b.question_id ? { generation: b.question_id } : b.since ? { generation: b.since } : {}),
       block: b.id,
       title: "ASK " + b.name,
       text: b.question,

@@ -4,11 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { lastTurnError, recordedFailure } from "./harnessFailure.ts";
-import { currentBoardItem, harnessFailures, role } from "./model.ts";
+import { currentBoardItem, harnessFailures, role, triage } from "./model.ts";
 import { starter } from "./burst.ts";
 import type { Bag } from "./core.ts";
 
-const codexEvent = (payload: object) => JSON.stringify({ timestamp: "2026-12-16T05:40:00Z", type: "event_msg", payload });
+const codexEvent = (payload: object, timestamp = "2026-12-16T05:40:00Z") => JSON.stringify({ timestamp, type: "event_msg", payload });
 const rejected = "The 'gpt-nope' model is not supported when using Codex with a ChatGPT account.";
 const claudeError = JSON.stringify({
   type: "assistant",
@@ -18,15 +18,15 @@ const claudeError = JSON.stringify({
 
 test("a Codex turn that failed on its model is read from the rollout, and a later turn clears it (EFT-324)", () => {
   const failed = [codexEvent({ type: "task_started" }), codexEvent({ type: "error", message: rejected }), codexEvent({ type: "task_complete" })];
-  assert.equal(lastTurnError("codex", failed), rejected);
-  assert.equal(lastTurnError("codex", [codexEvent({ type: "task_started" }), codexEvent({ type: "task_complete", error: { message: rejected } })]), rejected);
+  assert.deepEqual(lastTurnError("codex", failed), { text: rejected, occurrence: "2026-12-16T05:40:00Z" });
+  assert.equal(lastTurnError("codex", [codexEvent({ type: "task_started" }), codexEvent({ type: "task_complete", error: { message: rejected } })])?.text, rejected);
   // Codex retrying a stream is not a failed turn.
   assert.equal(lastTurnError("codex", [codexEvent({ type: "task_started" }), codexEvent({ type: "stream_error", message: "Reconnecting 1/5" })]), null);
   assert.equal(lastTurnError("codex", [...failed, codexEvent({ type: "task_started" }), codexEvent({ type: "agent_message", message: "OK" })]), null);
 });
 
 test("a Claude Code API error ends the transcript until the agent speaks again", () => {
-  assert.equal(lastTurnError("claude", [claudeError]), "There's an issue with the selected model (nope).");
+  assert.equal(lastTurnError("claude", [claudeError])?.text, "There's an issue with the selected model (nope).");
   assert.equal(lastTurnError("claude", [claudeError, JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "OK" }] } })]), null);
 });
 
@@ -76,6 +76,29 @@ test("an answer to a harness failure is checked against the same question the Bo
     // On the first push this came back undefined: the Board showed the question, and its answer was refused as stale.
     const item = currentBoardItem(cfg, block(), { prs: [], work_round: 0 }, st, "ask", "recorded");
     assert.match(item?.question ?? "", /gpt's harness stopped on an error/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("answering one harness failure does not hide a later failure with the same error", () => {
+  const dir = mkdtempSync(join(tmpdir(), "rex-effort-failure-"));
+  try {
+    const rollout = join(dir, "rollout.jsonl");
+    writeFileSync(rollout, [codexEvent({ type: "task_started" }), codexEvent({ type: "error", message: rejected })].join("\n") + "\n");
+    const st: Bag = { transcripts: { "block:g": { kind: "codex", transcript_path: rollout } }, answered: {} };
+    const look = () => {
+      const b: Bag = { id: "block:g", name: "gpt", role: "agent", state: "idle", spawn: { kind: "codex" } };
+      harnessFailures([b], st, starter.texts);
+      return triage({}, [b], st)[0];
+    };
+    const [first] = look();
+    assert.ok(first, "the failure asks");
+    st.answered["block:g"] = first.question_id; // what itemAction records when you dismiss it
+    assert.deepEqual(look(), [], "the dismissed failure stays dismissed");
+    // The person sent it again, and the retry failed the same way.
+    appendFileSync(rollout, [codexEvent({ type: "task_started" }, "2026-12-16T06:00:00Z"), codexEvent({ type: "error", message: rejected }, "2026-12-16T06:00:01Z")].join("\n") + "\n");
+    assert.equal(look().length, 1, "the new failure asks again");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

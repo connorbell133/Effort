@@ -25,7 +25,7 @@ export function itemAction(cfg: Bag, block: Bag, kind: "ask" | "done", reply?: s
     staleAcceptance(cfg, block.id);
     sendText(block.id, reply, block.app);
   }
-  const value = block.signal?.at || (kind === "ask" ? block.question : block.done);
+  const value = block.signal?.at || (kind === "ask" ? block.question_id || block.question : block.done);
   updateState(cfg, st => {
     st[kind === "ask" ? "answered" : "done_seen"][block.id] = value;
   });
