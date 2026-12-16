@@ -169,6 +169,10 @@ dictation still works in every box.
 
 Desktop message delivery, terminal keys, prompt choices, approvals, reopen, reviews, and confirmed cleanup run through the local engine. The engine checks the exact block and current prompt or harness question before acting. The engine can preview and revalidate cleanup using its own Rex commands when the Rex event link is down. A lost delivery acknowledgement remains uncertain. Check the block before sending again. An older Node engine can use the supplied engine's pre-dispatch helper for supported checkout and harness changes. When the engine is unavailable or is another implementation, desktop shows the error instead. Operations requiring exact confirmation or delivery binding ask for a compatible engine when the current host lacks them.
 
+A message Effort or another block typed into a block (its kickoff, a nudge, a notice, a `rex-effort send`) shows as a
+labelled row, not the person's bubble: the transcript read names its sender from the effort's sent ledger (engine.md,
+Sent ledger). A kickoff or handoff is folded to its first line until opened.
+
 A file an agent names in its chat (an absolute, `~/` or cwd-relative path, in text, `inline code` or a markdown link)
 is a link when it is there: the bridge's `findFiles` checks a chat's paths in one batch. A click opens it in the right
 panel's File tab (a sheet on a phone; `?file=PATH` in the block's URL): markdown rendered, with a rendered / source

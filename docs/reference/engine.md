@@ -19,6 +19,7 @@ The service (`serve`), its link to Rex, the action log, signals, and what the ho
 - Link requests
 - Closed blocks and archive
 - Action log
+- Sent ledger: who typed a chat message
 - Signals: DONE and NEEDS YOU
 - Inbox and completion reports
 
@@ -464,6 +465,25 @@ card belongs in that chat), or in the new effort's own log when run from outside
 | `defer` | `queue defer BLOCK --after OTHER` | `block`, `name`, `after`, `text` |
 
 The Mac app does not show the `accept` … `defer` actions as cards yet.
+
+## Sent ledger: who typed a chat message
+
+A harness records everything typed into its block as the person's turn, so a transcript alone cannot tell the person's
+message from a kickoff, a nudge or another block's `rex-effort send`. Every message the engine types into a block that
+the person did not write is first appended to the effort's sent ledger (`<state>/sent.jsonl`): `at`, `block` (null for a
+launch's first message, written before Rex gives the block its id), `from` and the SHA-256 of the text with whitespace
+runs collapsed (`digest`, and `head` for the first 160 characters of a longer text). The text itself is not kept.
+`from` is `{"kind":"effort","purpose":…}` (`kickoff`: a launch's or burst's first message, or a ticket kickoff;
+`handoff`: a harness switch's first message; `nudge`; `notice`: signal, checkout and recording notices; `review`: a
+rejection) or `{"kind":"block","effort","block","name"}` (`rex-effort send` from another block; `REX_EFFORT_BY=engine`
+counts as Effort). Messages the person sends (the app's composer, the Board's reply) are not recorded.
+
+The transcript read (`transcript.slice`) sets `sender` on a user turn whose digest matches a ledger line for that block
+or one it ran in before (any block, for a null `block`), recorded no more than 5 s after the turn. The chat shows such a
+turn as a labelled row ("Kickoff from Effort", "Message from Team Lead"), a kickoff or handoff folded to its first line,
+never as the person's bubble. The ledger is written before the text is typed, so the delta that brings the turn already
+names its sender. At 1 MB `sent.jsonl` becomes `sent.1.jsonl`; both are read. A turn whose ledger line has rotated out of
+both, or whose harness recorded a text that matches neither digest, shows as the person's.
 
 ## Signals: DONE and NEEDS YOU
 

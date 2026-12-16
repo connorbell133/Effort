@@ -8,7 +8,7 @@ import {
   loadState,
   rawBlocks,
   record,
-  sendText,
+  deliverText,
   sessionId,
   successor,
   updateState,
@@ -132,7 +132,7 @@ function sendRejection(cfg: Bag, b: Bag, verdict: Verdict, message: string, sign
   try {
     signal?.throwIfAborted();
     attempted = true;
-    sendText(b.id, message, b.app, () => { typed = true; });
+    deliverText(cfg, b.id, message, b.app, { kind: "effort", purpose: "review" }, () => { typed = true; });
   } catch (error) {
     const failure = error as NodeJS.ErrnoException;
     const beforeDelivery = !attempted || (!typed && failure?.syscall === "spawnSync rex"

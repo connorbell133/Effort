@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { blockChain } from "../shared/blockChain.ts";
 import { harnessName, type ChatMessage, type TranscriptQuery, type TranscriptSlice } from "../shared/effort.ts";
 import { harnessFor } from "./harness/index.ts";
+import { readSent, senderOf } from "./sentLedger.ts";
 import { pageRange, readTranscript, sliceOf } from "./transcript.ts";
 
 type Json = Record<string, any>;
@@ -32,7 +33,7 @@ const readHistory = (stateDir: string, blockId: string, effortState?: string) =>
           switchModel: typeof r?.switch_model === "string" ? r.switch_model : null });
       }
     }
-    return sessions.length ? { sessions, dir, current: chain.at(-1)! } : null;
+    return sessions.length ? { sessions, dir, chain, current: chain.at(-1)! } : null;
   };
   if (effortState) return readFile(effortState, "utf8").then(data => read(JSON.parse(data), dirname(effortState)), error => {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
@@ -145,7 +146,12 @@ export async function chatSlice(stateDir: string, blockId: string, query: Transc
     offset: last.offset,
     digest: last.digest,
   } : undefined;
-  const qualify = (m: ChatMessage, i: number): ChatMessage => {
+  // Who typed each user turn: the transcript records Effort's and other blocks' messages as the person's.
+  const ledger = history ? readSent(history.dir) : null;
+  const chain = new Set(history?.chain ?? []);
+  const qualify = (raw: ChatMessage, i: number): ChatMessage => {
+    const sender = ledger && senderOf(raw, ledger, chain);
+    const m = sender ? { ...raw, sender } : raw;
     if (sessions.length === 1) return m;
     const images = m.tool?.images?.map(img => ({ ...img, tool: `${i}:${img.tool}` }));
     return { ...m, id: `${i}:${m.id}`, ...(images && { tool: { ...m.tool!, images } }) };
