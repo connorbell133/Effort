@@ -423,8 +423,9 @@ that changes nothing is not made, so serve's file watch wakes only for real chan
 
 Whenever rex-effort closes a block (`retire`, `sweep`, `close`), and when `sweep` forgets a burst whose block is gone,
 it keeps the block in the effort's state (`archived`, by block id): name, role, profile, task, cwd, transcript path,
-the scrollback it saved under `archive/`, report and PRs, and when. Transcripts are never deleted, so a closed block's
-chat stays readable. `close` also marks the effort closed: doctor then takes its missing session as meant, and the
+the scrollback it saved under `archive/`, report and PRs, the burst that started it (`parent`, absent for the
+orchestrator's), and when. Transcripts are never deleted, so a closed block's chat stays readable, and its breadcrumb
+still names the block that started it. `close` also marks the effort closed: doctor then takes its missing session as meant, and the
 config stays, so the app lists the effort as closed with its archive.
 
 ## Action log

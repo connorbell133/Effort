@@ -286,7 +286,8 @@ pick the corresponding effort skill. The README shows how to link `skills/effort
   Change it with `rex-effort config set burst.profiles.<p>.<key> <value>` (`--global` for every effort). `rex-effort settings` lists every setting, where its value comes from, and what is broken (e.g. a model or effort on a harness that takes none, as opencode's TUI: `burst` warns, the burst runs on opencode's own). `--agent codex` on a profile with a Claude model runs Codex's default model, and `burst` says so: pass `--model gpt-…` for another.
 - A burst is finished when its finish checks pass (PR open, checks green, report written, proof current), not when it prints DONE;
   the engine nudges idle unfinished bursts and raises them as asks after `nudge_max` nudges. `rex-effort blocks` shows `LEFT` for them. A burst the orchestrator accepted (`rex-effort accept`) is finished whatever its checks say, and is not nudged, until new work makes the acceptance stale.
-  A burst in a checkout with no GitHub origin finishes on its commits and report (its PR checks are dropped). When the
+  A burst in a checkout with no GitHub origin finishes on its commits and report (its PR checks are dropped). So does
+  a burst that changed nothing (no commit and no file change of its own since it started). When the
   human takes a burst's local commit as the handoff ("no PR"), accept it. Effort records the effective checks and PR intent
   at launch and tracks verified outcomes per work round.
 - A `readonly` profile (the starter `researcher`) may not change its checkout: `rex-effort done` is refused while the
@@ -375,7 +376,8 @@ For an interactive artifact, link a self-contained HTML file in the checkout or 
   Proof files are read relative to the directory where you run `rex-effort proof post`. If the push times out or the
   engine loses its reply, check the current branch and PR before retrying. The remote may already have accepted the write.
   In a checkout with no GitHub origin there is no PR: its `pr`, `green` and `proof` checks are dropped, so commit, write
-  your report and run `rex-effort done`. Do not add a remote or ask for one.
+  your report and run `rex-effort done`. Do not add a remote or ask for one. If your task was to look and change
+  nothing, and you changed nothing, there is no PR either: write your report and run `rex-effort done`.
 - Proof video: `rex-effort record PR [--recorder NAME]` (PR is `N` or `owner/repo#N`, without a leading `#`) sends a recorder
   `RECORD #<pr> <worktree> <tickets>` by default and records the request, exactly as the Board's `R` and auto-record do.
   The request line comes from `texts.record_request` unless the effort defines `recorder.request`. As a
