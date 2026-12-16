@@ -20,6 +20,7 @@ import { defaults, effortHome, engineExecutable, engineResources, root, type Bag
 import { selectSkills, type Skill } from "./skills.ts";
 import { nodePath } from "./ownership.ts";
 import type { Profile, SettingRow } from "../shared/effort.ts";
+import { checkoutPolicyFieldProblem, profileFieldProblem } from "../shared/configRules.ts";
 
 const starterDir = join(engineResources, "starter");
 export const starter: Bag = JSON.parse(readFileSync(join(starterDir, "burst.json"), "utf8"));
@@ -376,9 +377,17 @@ export function problems(c: Bag): Bag {
       continue;
     }
     for (const [k, fn] of Object.entries({
-      prompt: () => p.prompt && promptFile(c, p.prompt),
+      // A value saved before the content rules (shared/configRules.ts) still loads; its row says what to change.
+      dir: () => { const problem = profileFieldProblem("dir", p.dir); if (problem) throw Error(problem); },
+      prompt: () => {
+        const problem = profileFieldProblem("prompt", p.prompt);
+        if (problem) throw Error(problem);
+        return p.prompt && promptFile(c, p.prompt);
+      },
       plugin: () => pluginDir(c, p),
       skills: () => {
+        const repeated = profileFieldProblem("skills", c.profiles[n]?.skills);
+        if (repeated) throw Error(repeated);
         // Profiles are app-wide: judged with no checkout, so only user and global folders count here; a checkout's
         // own .agents/skills is looked at when a burst starts in it.
         const bad = selectSkills(c, { ...p, skills: p.skills.filter((s: string) => !s.startsWith(".")) }, null)
@@ -413,6 +422,7 @@ export function problems(c: Bag): Bag {
     const v = c.checkout_policy?.[k];
     if (v !== undefined && typeof v !== "string" && !(Array.isArray(v) && v.every((s) => typeof s === "string")))
       out["checkout_policy." + k] = "expected a list of checkout paths";
+    else if (Array.isArray(v) && checkoutPolicyFieldProblem(k, v)) out["checkout_policy." + k] = checkoutPolicyFieldProblem(k, v);
   }
   try {
     promptFile(c, c.conventions);
