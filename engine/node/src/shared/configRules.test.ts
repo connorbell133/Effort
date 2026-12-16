@@ -12,7 +12,9 @@ test("a profile name follows one rule, and its refusal says which (EFT-291)", ()
   assert.equal(configNameProblem("project_lead", { project: true }), "project_lead is reserved for the effort's own project lead.");
   assert.equal(configNameProblem("orchestrator"), null, "only a project profile reserves it");
   assert.equal(configNameProblem("ui", { taken: ["ui", "backend"] }), "A profile named ui already exists.");
-  assert.equal(configNameProblem("UI", { taken: ["ui"] }), null, "config keys are case-sensitive");
+  // Keys are exact, but UI beside ui reads as one profile: a new name must differ by more than case.
+  assert.equal(configNameProblem("UI", { taken: ["ui"] }), "A profile named ui already exists; names must differ by more than case.");
+  assert.equal(configNameProblem("Ui-2", { noun: "harness", taken: ["ui"] }), null);
   assert.equal(configNameProblem("x".repeat(64)), null);
   assert.equal(configNameProblem("x".repeat(500)), "64 characters at most.");
   assert.equal(configNameProblem(""), "Name the profile.");

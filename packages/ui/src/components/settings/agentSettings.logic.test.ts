@@ -85,6 +85,7 @@ test("copies, names and drafts", () => {
     dialogs: { "Allow external CLAUDE.md file imports?": "enter", Mine: "y" },
   });
   assert.equal(copyName("ui", ["ui", "ui-copy"]), "ui-copy-2");
+  assert.equal(copyName("ui", ["ui", "UI-Copy"]), "ui-copy-2", "a copy's name follows the case-blind name rule");
   assert.equal(nameProblem("a.b", []), "Letters, digits, - and _ only: profile names can't contain “.”.");
   assert.equal(nameProblem("ui", ["ui"]), "A profile named ui already exists.");
   assert.equal(nameProblem("x y", [], "harness"), "Letters, digits, - and _ only: harness names can't contain spaces.");

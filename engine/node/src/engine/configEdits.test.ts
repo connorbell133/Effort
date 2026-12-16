@@ -316,3 +316,19 @@ test("a project override of a global profile saved before the name rule is not r
   assert.equal(saved.burst.profiles[long].model, "opus");
   await assert.rejects(request("project.config.update", { effort: "Project", changes: { [`burst.profiles.${"y".repeat(65)}.model`]: "opus" } }), /64 characters at most/);
 });
+
+test("a new profile or harness name must differ by more than case from a known one, on every write route", async t => {
+  const { home, request } = isolated(t);
+  const global = { kind: "global" };
+  // The starter has profile ui and harness codex; UI beside ui would read as one profile in every list.
+  await assert.rejects(request("settings.editor.set", { scope: global, key: "burst.profiles.UI", value: '{"agent":"claude"}' }), /Profile name "UI": A profile named ui already exists; names must differ by more than case/);
+  await assert.rejects(request("settings.editor.patch", { scope, key: "burst.profiles.Backend", fields: { agent: "claude" } }), /A profile named backend already exists/);
+  await assert.rejects(request("settings.editor.set", { scope: global, key: "burst.agents.Codex", value: '{"cmd":"x"}' }), /Harness name "Codex": A harness named codex already exists/);
+  await assert.rejects(request("project.config.update", { effort: "Project", changes: { "burst.profiles.UI": '{"agent":"codex"}' } }), /A profile named ui already exists/);
+  assert.equal(readdirSync(home).includes("burst.json"), false);
+  // A project profile added under one case is matched under another too, and the profile itself still edits.
+  await request("project.config.update", { effort: "Project", changes: { "burst.profiles.qa": '{"agent":"claude"}' } });
+  await assert.rejects(request("project.config.update", { effort: "Project", changes: { "burst.profiles.QA.agent": '"codex"' } }), /A profile named qa already exists/);
+  const saved = await request("project.config.update", { effort: "Project", changes: { "burst.profiles.ui.agent": '"codex"' } });
+  assert.equal(saved.burst.profiles.ui.agent, "codex");
+});
