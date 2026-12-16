@@ -45,6 +45,7 @@ Then run the gateway and rebuild watcher from the checkout. Reload http://127.0.
     pnpm --dir apps/desktop build:watch     # rebuilds the desktop shell and renderer in apps/desktop/out/
 
 Rebuild the gateway with `pnpm --dir apps/desktop build:gateway` before restarting it after a gateway change.
+A checkout's desktop keeps its own profile (`rex-effort-mac-dev`), apart from the installed app's (docs/reference/app.md).
 Restart the engine separately after an engine change. Run the gateway and watcher for browser development.
 The desktop bridge also listens on the same port, so run one HTTP listener at a time.
 

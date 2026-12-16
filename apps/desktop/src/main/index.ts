@@ -8,17 +8,28 @@ import { registerDesktopIncidents } from "./desktopIncidents";
 import { desktopDiagnostics } from "./desktopDiagnostics";
 import { desktopOwner } from "./rexConnection";
 import { isAppUrl, isExternalUrl } from "./links";
+import { desktopUserData, profileInUse } from "./profile";
 
 // The app is not a block: started from a Rex terminal it inherits REX_BLOCK, which `rex-effort burst` would record
 // as the new burst's parent. The parent is only ever what the renderer asks for.
 delete process.env.REX_BLOCK;
 process.env.REX_EFFORT_BY = "app"; // who the effort's action log says ran what the app does (README: Action log)
 
-// A second instance can keep its own localStorage. Set the path before Electron becomes ready.
-if (process.env.REX_EFFORT_USER_DATA) app.setPath("userData", process.env.REX_EFFORT_USER_DATA);
-
 // Private bridge services opt in with REX_EFFORT_WINDOWLESS_BRIDGE=1; normal desktop launches keep their windows.
 const windowlessBridge = process.env.REX_EFFORT_WINDOWLESS_BRIDGE === "1";
+
+// One desktop per profile (profile.ts): a checkout's run keeps its own folder, REX_EFFORT_USER_DATA picks another, and
+// a second desktop on a folder already open hands over to the first. Set before Electron becomes ready: the
+// single-instance lock lives in the userData folder.
+const userData = desktopUserData({
+  packaged: app.isPackaged, override: process.env.REX_EFFORT_USER_DATA, appData: app.getPath("appData"), name: app.name,
+});
+app.setPath("userData", userData);
+const ownsProfile = app.requestSingleInstanceLock();
+if (!ownsProfile) {
+  console.error(profileInUse(userData, windowlessBridge));
+  app.exit(windowlessBridge ? 1 : 0);
+}
 if (windowlessBridge) app.setActivationPolicy("prohibited");
 
 const indexHtml = join(__dirname, "../renderer/index.html");
@@ -100,10 +111,18 @@ ipcMain.handle("desktop:notify", (e, id: unknown, title: unknown, body: unknown)
 });
 
 app.whenReady().then(() => {
+  if (!ownsProfile) return;
   if (enableUpdates) registerDesktopUpdates(appUrl);
   if (!windowlessBridge) watchIncidents = registerDesktopIncidents(appUrl, diagnostics);
   registerBridge(diagnostics);
   if (!windowlessBridge) open();
+});
+// A second desktop started on this profile exits (above); this one comes forward in its place.
+app.on("second-instance", () => {
+  if (windowlessBridge) return;
+  const [win] = BrowserWindow.getAllWindows();
+  if (win) reveal(win);
+  else if (app.isReady()) open();
 });
 app.on("activate", () => !windowlessBridge && (BrowserWindow.getAllWindows().length || open()));
 app.on("window-all-closed", () => process.platform === "darwin" || app.quit());
