@@ -3,7 +3,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { actions, findBlock, loadState, rawBlocks, rex, run, sessionId, sessions, successor, type Bag } from "./core.ts";
+import { actions, findBlock, loadState, rawBlocks, rex, run, effortSessionId, sessions, successor, type Bag } from "./core.ts";
 import { fill } from "./burst.ts";
 import type { Until } from "../shared/signalProtocol.ts";
 
@@ -48,7 +48,7 @@ export async function waitFor(
   signal?: AbortSignal, snapshot?: () => Promise<Bag[]>, screen: "observe" | "recorded" = "observe",
 ) {
   const { roles, signals } = await import("./model.ts");
-  const sid = snapshot ? undefined : sessionId(cfg.session);
+  const sid = snapshot ? undefined : effortSessionId(cfg);
   const read = snapshot ?? (async () => rawBlocks(sid!, cfg));
   const deadline = Date.now() + timeoutS * 1000;
   let working = false,

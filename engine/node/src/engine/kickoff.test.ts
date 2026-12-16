@@ -169,7 +169,7 @@ test("new --kickoff in an effort's block records that block as the source, and k
         args[0]==="session" ? {sessions:all}
         : args[2]==="session.create" ? {session_id:"session:kid",initial_windows:[{block_ids:["block:kid"]}]}
         : args[0]==="do" && sid ? {blocks:[sid==="session:kid"?kid:lead]}
-        : args[0]==="do" ? {sid:(all.find(s=>s.label===asked.name)||{session_id:asked.session}).session_id, here:asked.session}
+        : args[0]==="do" ? {sid:(all.find(s=>s.label===asked.name||s.session_id===asked.name)||{session_id:asked.session}).session_id, here:asked.session}
         : {}));`,
     );
     mkdirSync(join(dir, "efforts"));

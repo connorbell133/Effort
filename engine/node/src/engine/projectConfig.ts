@@ -8,7 +8,7 @@ import {
   loadConfig,
   rawBlocks,
   readJson,
-  sessionId,
+  effortSessionId,
   withLock,
   writeJson,
   type Bag,
@@ -67,7 +67,7 @@ function jjWorkspace(path: string) {
 }
 
 /** The named config often has no checkout. Read the actual orchestrator cwd, never this process's cwd. */
-export function projectIdentity(cfg: Bag, blocks?: Bag[], readBlocks = () => rawBlocks(sessionId(cfg.session), cfg)) {
+export function projectIdentity(cfg: Bag, blocks?: Bag[], readBlocks = () => rawBlocks(effortSessionId(cfg), cfg)) {
   const cache = resolution.getStore();
   const cacheKey = JSON.stringify([cfg.project, cfg.checkout, cfg.orchestrator, cfg.session]);
   if (!blocks && cache?.identities.has(cacheKey)) return cache.identities.get(cacheKey)!;

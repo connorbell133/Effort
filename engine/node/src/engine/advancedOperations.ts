@@ -2,7 +2,7 @@ import type { Checkout } from "../shared/effort.ts";
 import type { CheckoutCaller } from "../shared/advancedWorkflow.ts";
 import { checkoutActionRequest, checkoutIdentity, CHECKOUT_ACTIONS } from "../shared/checkoutActions.ts";
 import type { EngineParams } from "../shared/engineProtocol.ts";
-import { loadConfig, sessionId } from "./core.ts";
+import { loadConfig, effortSessionId } from "./core.ts";
 import { context, runCheckoutCommand } from "./forks.ts";
 import { switchCheck, switchHarness } from "./switch.ts";
 
@@ -39,11 +39,11 @@ export async function runWorkflowOperation(op: AdvancedRequest["op"], params: Ad
     }
     case "switch.check": {
       const { target, agent, model, level, without, exact } = request.params;
-      return switchCheck(cfg, sessionId(cfg.session), target, agent, model, level, without, exact);
+      return switchCheck(cfg, effortSessionId(cfg), target, agent, model, level, without, exact);
     }
     case "switch.harness": {
       const { target, agent, model, level, interrupt, without, exact } = request.params;
-      return switchHarness(cfg, sessionId(cfg.session), target, agent, model, level, interrupt, without, { exact, signal });
+      return switchHarness(cfg, effortSessionId(cfg), target, agent, model, level, interrupt, without, { exact, signal });
     }
   }
 }

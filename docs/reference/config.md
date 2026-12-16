@@ -13,7 +13,8 @@ Every config key, project settings and dedicated leads, remote hosts, and where 
 
 | key | meaning |
 | --- | --- |
-| `session` | Rex session label |
+| `session` | Rex session label. Effort keeps it in step when the session is renamed in Rex |
+| `session_id` | the Rex session's id, written when the effort creates or first finds its session. The effort follows this id, not the label: a renamed session stays the effort's, and another session given the old label does not become it. A config without it is matched by label once and then gets it |
 | `orchestrator` | label of the effort's one orchestrator block: it stays placed and receives kickoffs and DONE / NEEDS YOU notices. An old `orchestrators` list still loads (its first entry) |
 | `kickoff` | message for `k`, default `Work through {ticket} and all its subtickets.` |
 | `ask_marker` | the printed line read off a screen as the fallback for `rex-effort ask` (Signals), default `NEEDS YOU:` |

@@ -67,14 +67,18 @@ import {
   actions,
   configFiles,
   effortHome,
+  effortSession,
   engineOf,
+  followSession,
   loadConfig,
   loadState,
   projectBlocks,
   engineResources,
+  recordedSession,
   run,
   serveLockPath,
   serveSocketPath,
+  sessionRef,
   stateDir,
   successor,
   workLockPath,
@@ -102,6 +106,25 @@ import { autoAct, autoNotify, detachMemo, holdEngine, startDue } from "./acting.
 import { WorkTimingRecorder } from "./workTiming.ts";
 
 const log = (e: unknown) => console.error("rex-effort serve: " + String(e).slice(-350));
+
+/** Which effort owns each live Rex session, keyed by session id (EFT-299). A recorded id binds first and is the only
+ * thing that binds its effort; a label binds only a config that has no id yet, to a session no id claims. With a
+ * complete session list, each owner records its session's id and follows a rename into its config. */
+export function sessionOwners(cfgs: Bag[], live: Bag[], follow: boolean): Map<string, Bag> {
+  const owners = new Map<string, Bag>();
+  for (const recorded of [true, false])
+    for (const cfg of cfgs) {
+      if (!!recordedSession(cfg) !== recorded) continue;
+      const session = effortSession(cfg, live);
+      if (session && !owners.has(session.session_id)) owners.set(session.session_id, cfg);
+    }
+  if (follow)
+    for (const [id, cfg] of owners) {
+      try { followSession(cfg, live.find((s) => s.session_id === id)!, cfgs); }
+      catch (error) { log(error); } // The id still links an effort whose config cannot be written now.
+    }
+  return owners;
+}
 const state = (up: boolean): EngineUpdate => ({ link: up ? "up" : "down", engine: "typescript" });
 const changed = (old: Bag, next: Bag) => Object.fromEntries(Object.entries(next).filter(([k, v]) => !equal(old[k], v)));
 const omits = (old: Bag, next: Bag) => Object.keys(old).some((key) =>
@@ -549,7 +572,7 @@ class Live {
     if (full) {
       try {
         this.problems = [
-          ...(await doctor(cfg, this.model.labels(), bl, false)),
+          ...(await doctor(cfg, this.model.sessionRows, bl, false)),
           ...(d.prs_stale ? [d.prs_stale] : []),
           ...(await leadProblems(cfg, loadState(cfg), bl)),
         ];
@@ -576,6 +599,8 @@ export class ServiceModel {
   lives = new Map<string, Live>();
   offline: Bag[] = [];
   plain: string[] = [];
+  /** Rex's session list as last observed: doctor matches each effort to its session by id. */
+  sessionRows: Bag[] = [];
   files: string | null = null;
   ready = false;
   closed = false;
@@ -607,9 +632,6 @@ export class ServiceModel {
       ...patch, revision: revision(base + index + 1), ...("home" in patch ? { home: snapshot } : {}),
     } }));
     return snapshot;
-  }
-  labels() {
-    return new Set<string>([...this.plain, ...Array.from(this.lives.values(), (lv) => lv.cfg.session as string)]);
   }
   resync() {
     this.files = null;
@@ -688,15 +710,16 @@ export class ServiceModel {
           return [];
         }
       });
-      const byLabel = new Map(cfgs.map((c) => [c.session, c]));
+      const owners = sessionOwners(cfgs, sessions, observedSessions);
       const sessionsAt = Date.now();
       const liveIds = new Set(sessions.map(session => session.session_id));
-      this.plain = sessions.filter((s) => !byLabel.has(s.label)).map((s) => s.label);
-      const labels = new Set(sessions.map((s) => s.label));
-      this.offline = cfgs.filter((c) => !labels.has(c.session));
+      this.sessionRows = sessions;
+      this.plain = sessions.filter((s) => !owners.has(s.session_id)).map((s) => s.label);
+      const owned = new Set(owners.values());
+      this.offline = cfgs.filter((c) => !owned.has(c));
       const live = new Map<string, Live>();
       for (const s of sessions) {
-        const cfg = byLabel.get(s.label);
+        const cfg = owners.get(s.session_id);
         if (!cfg) continue;
         let lv = this.lives.get(s.session_id);
         if (!lv || !equal(cfg, lv.cfg)) {
@@ -880,9 +903,8 @@ export class ServiceModel {
           out.push([lv.cfg._path, lv.info || (await summary(lv.cfg, true))]);
         }
         return withProjectResolution(() => {
-          const labels = this.labels();
           for (const cfg of this.offline)
-            out.push([cfg._path, summary(cfg, false, undefined, doctor(cfg, labels, [], false))]);
+            out.push([cfg._path, summary(cfg, false, undefined, doctor(cfg, this.sessionRows, [], false))]);
           return [
             ...out.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, s]) => s),
             ...this.plain.map((label) => summary(loadConfig(label), true)),
@@ -902,10 +924,10 @@ export class ServiceModel {
       }
       case "handoff": {
         const cfg = loadConfig(q.effort),
-          lv = this.find(cfg.session);
-        if (!this.link.up || this.offline.some((c) => c.session === cfg.session)) return handoff(cfg, false);
+          lv = this.find(cfg.name);
+        if (!this.link.up || this.offline.some((c) => c._path === cfg._path)) return handoff(cfg, false);
         if (lv?.d) return handoff(cfg, true, lv.d);
-        const { sid } = await this.link.request("snap", { args: { name: cfg.session } });
+        const { sid } = await this.link.request("snap", { args: { name: sessionRef(cfg) } });
         if (!sid) return handoff(cfg, false);
         const raw = await this.link.request("snap", { args: { sid } });
         const data = await collect(cfg, { sid, blocks: projectBlocks(raw, cfg) });
@@ -914,16 +936,16 @@ export class ServiceModel {
       case "archived.inventory": {
         const cfg = loadConfig(q.effort, { allowPath: false });
         const read = this.link.request.bind(this.link);
-        const session = (await sessionInventory(read)).find(s => s.session_id === cfg.session || s.label === cfg.session)?.session_id ?? null;
+        const session = effortSession(cfg, await sessionInventory(read))?.session_id ?? null;
         const blocks = session ? await blockInventory(read, session) : [];
         return { session, observedAt: new Date().toISOString(), rows: archived(cfg, new Set(blocks.map(b => b.block_id))) };
       }
       case "archived": {
         const cfg = loadConfig(q.effort),
-          live = this.find(cfg.session);
+          live = this.find(cfg.name);
         if (live?.d) return archived(cfg, new Set<string>(live.d.blocks.map((b: Bag) => b.id)));
         if (!this.link.up) return archived(cfg);
-        const { sid } = await this.link.request("snap", { args: { name: cfg.session } });
+        const { sid } = await this.link.request("snap", { args: { name: sessionRef(cfg) } });
         const ids = sid
           ? (await this.link.request("call", { method: "session.list_blocks", args: { session_id: sid } })).blocks
           : [];

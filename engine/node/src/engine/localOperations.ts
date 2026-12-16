@@ -2,7 +2,7 @@ import { homedir } from "node:os";
 import type { EngineParams, EngineRequest } from "../shared/engineProtocol.ts";
 import { claudeCommands, codexCommands } from "../adapters/commands.ts";
 import { loadBurst, settings } from "./burst.ts";
-import { loadConfig, sessions } from "./core.ts";
+import { loadConfig, sessions, type Bag } from "./core.ts";
 import { withProjectResolution } from "./projectConfig.ts";
 
 /** Whether the default harness can see the Effort skills. Setup reads this from the owner on the same machine. */
@@ -21,9 +21,9 @@ export function effortDiagnosis(effort: string): Promise<{ session: string; prob
     const cfg = loadConfig(effort, { allowPath: false });
     if (!cfg._path) throw Error("Select a configured effort.");
     const { doctor } = await import("./model.ts");
-    let live: Set<string>;
+    let live: Bag[];
     try {
-      live = new Set(sessions().map(session => session.label));
+      live = sessions();
     } catch {
       const problems = settings(cfg, { initialize: false }).filter(row => row.problem)
         .map(row => `setting ${row.key}: ${row.problem}`);

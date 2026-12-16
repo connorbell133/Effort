@@ -16,7 +16,7 @@ import { checkoutsOf } from "./checkouts.ts";
 import { policyOf } from "./checkoutPolicy.ts";
 import { inArea } from "./ownership.ts";
 import { bootstrapSettings } from "./projectConfig.ts";
-import { acquireLock, loadState, rawBlocks, record, run, sendWork, sessionId, updateState, withLock, type Bag } from "./core.ts";
+import { acquireLock, loadState, rawBlocks, record, run, sendWork, effortSessionId, updateState, withLock, type Bag } from "./core.ts";
 import { branch, jjOnly, repoOf, topLevel, worktrees } from "./gitinfo.ts";
 import { jj, jjApply, jjChangePaths, jjExactFile, jjPaths, refreshJjWorkspace, revision, revisions, snapshot, workspaceName } from "./jjCheckouts.ts";
 
@@ -188,7 +188,7 @@ export async function context(cfg: Bag, conf?: Bag, blocks?: Bag[]): Promise<Con
     if (cfg.session)
       try {
         const { roles } = await import("./model.ts");
-        blocks = roles(cfg, rawBlocks(sessionId(cfg.session), cfg));
+        blocks = roles(cfg, rawBlocks(effortSessionId(cfg), cfg));
       } catch {
         /* not in Rex: no live blocks */
       }

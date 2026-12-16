@@ -1,6 +1,6 @@
 import { dirname, join } from "node:path";
 import type { UpkeepPreview, UpkeepRequest, UpkeepResult, UpkeepSelection } from "../shared/upkeep.ts";
-import { acquireLock, findBlock, loadConfig, loadState, record, sessions, successor, type Bag } from "./core.ts";
+import { effortSession, acquireLock, findBlock, loadConfig, loadState, record, sessions, successor, type Bag } from "./core.ts";
 import { collect } from "./model.ts";
 import { closePlanned, retirePlanned, sweep } from "./upkeep.ts";
 import { UpkeepPlan } from "./upkeepPlan.ts";
@@ -10,7 +10,7 @@ export { UPKEEP_TIMEOUT_MS } from "../shared/upkeep.ts";
 async function run(cfg: Bag, req: UpkeepRequest, plan: UpkeepPlan) {
   if (req.block && req.action !== "retire") throw Error("A block can only be selected for retirement.");
   if (req.skip?.length && req.action !== "sweep") throw Error("Only sweep can skip resources.");
-  const sid = sessions().find(s => s.label === cfg.session || s.session_id === cfg.session)?.session_id ?? null;
+  const sid = effortSession(cfg, sessions())?.session_id ?? null;
   plan.session = sid;
   const d = sid ? await collect(cfg, { sid }) : { sid: null, blocks: [], retire: [] };
   if (plan.actor?.startsWith("block:") && !d.blocks.some((b: Bag) => b.id === plan.actor)) plan.actor = null;

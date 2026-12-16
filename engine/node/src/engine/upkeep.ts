@@ -4,7 +4,7 @@ import type { UpkeepAction } from "../shared/upkeep.ts";
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import {
-  acquireLock,
+  effortSession, acquireLock,
   api,
   configFiles,
   loadConfig,
@@ -37,7 +37,7 @@ import { checkoutChanges, ownChanges } from "./checkoutStart.ts";
 import { gitCleanupState, observedGitHead, StaleUpkeep, upkeepFingerprint, upkeepMessage, UpkeepPlan } from "./upkeepPlan.ts";
 
 function currentUpkeepSession(cfg: Bag, expected: string | null): Bag[] {
-  const sid = sessions().find(s => s.label === cfg.session || s.session_id === cfg.session)?.session_id ?? null;
+  const sid = effortSession(cfg, sessions())?.session_id ?? null;
   if (sid !== expected) throw new StaleUpkeep("its Rex session changed since the preview");
   return sid ? roles(cfg, rawBlocks(sid, cfg), loadState(cfg)) : [];
 }
@@ -680,7 +680,7 @@ export function boardText(d: Bag) {
 const asJson = (v: unknown) => console.log(JSON.stringify(v));
 /** A failed Rex inventory cannot establish that a recorded block has closed. */
 export function archivedForDesktop(cfg: Bag) {
-  const sid = sessions().find(s => s.label === cfg.session || s.session_id === cfg.session)?.session_id;
+  const sid = effortSession(cfg, sessions())?.session_id;
   const ids = sid ? (api(sid, "session.list_blocks").blocks || []).map((b: Bag) => b.block_id) : [];
   return archived(cfg, new Set(ids));
 }

@@ -58,9 +58,9 @@ export async function requireFreshBurstCaller(
 ) {
   if (!block) return;
   if (mode === "effort" || mode === "session") {
-    const { rawBlocks, sessionId } = await import("./core.ts");
+    const { effortSessionId, rawBlocks } = await import("./core.ts");
     const cfg = selectedConfig();
-    if (rawBlocks(sessionId(cfg.session), cfg).some(row => row.id === block)) return;
+    if (rawBlocks(effortSessionId(cfg), cfg).some(row => row.id === block)) return;
   }
   throw new EngineError("invalid_request", "The calling Rex block is no longer in the selected burst session.");
 }

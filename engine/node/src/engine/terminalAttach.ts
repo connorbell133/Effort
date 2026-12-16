@@ -1,7 +1,7 @@
 import { lstat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { EngineError, engineRecord, type TerminalAttachParams, type TerminalAttachment } from "../shared/engineProtocol.ts";
-import { loadConfig } from "./core.ts";
+import { sessionRef, loadConfig } from "./core.ts";
 import { rexOutput } from "./signalDelivery.ts";
 
 const nativeRevision = 31;
@@ -44,9 +44,9 @@ export async function authorizeTerminalAttach(
     if (!engineRecord(result)) throw new EngineError("operation_failed", "Rex returned invalid terminal metadata.");
     return result;
   };
-  const [session, status] = await Promise.all([inspect("session", "inspect", cfg.session), inspect("server", "status")]);
+  const [session, status] = await Promise.all([inspect("session", "inspect", sessionRef(cfg)), inspect("server", "status")]);
   const sid = session.session_id;
-  if (!validSession(sid) || validSession(cfg.session) && sid !== cfg.session || expectedSession && sid !== expectedSession)
+  if (!validSession(sid) || validSession(sessionRef(cfg)) && sid !== sessionRef(cfg) || expectedSession && sid !== expectedSession)
     throw new EngineError("operation_failed", "The selected Rex terminal session changed.");
   if (status.api_revision !== nativeRevision || typeof status.host_id !== "string" || !status.host_id)
     throw new EngineError("operation_failed", "This Rex terminal needs a compatible local server.");

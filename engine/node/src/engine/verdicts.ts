@@ -9,7 +9,7 @@ import {
   rawBlocks,
   record,
   sendText,
-  sessionId,
+  effortSessionId,
   successor,
   updateState,
   workLockPath,
@@ -65,7 +65,7 @@ export function verdictMark(b: Bag): "" | "ACC" | "REJ" {
 function target(cfg: Bag, st: Bag, spec: string, live: boolean): Bag {
   let blocks: Bag[] = [];
   try {
-    blocks = roles(cfg, rawBlocks(sessionId(cfg.session), cfg), st);
+    blocks = roles(cfg, rawBlocks(effortSessionId(cfg), cfg), st);
   } catch (e) {
     if (live) throw e;
   }

@@ -112,8 +112,64 @@ export function sessionId(name = ""): string {
   throw new Error(name ? `no Rex session named ${name}` : "not in a Rex session; name one with -e");
 }
 export const sessionLabel = (id: string): string => sessions().find((s) => s.session_id === id)?.label ?? id;
+
+// An effort's link to its Rex session (EFT-299). A label is display text that anyone can rename in Rex; the session's id
+// is fixed for its life. An effort records the id when it creates or first finds its session and follows that id after
+// it. `session` stays the current label (what people see and type), kept in step by followSession.
+const isSessionId = (value: unknown): value is string => typeof value === "string" && value.startsWith("session:");
+/** The Rex session id this effort recorded, if it has one. Older configs only have a label. */
+export function recordedSession(cfg: Bag): string | undefined {
+  for (const id of [cfg.session_id, cfg._provisioning?.session, cfg.session]) if (isSessionId(id)) return id;
+}
+/** What names this effort's session to Rex: its id when recorded, else its label. snap.lua and sessionId take either. */
+export const sessionRef = (cfg: Bag): string => recordedSession(cfg) ?? cfg.session;
+/** This effort's live Rex session among `live` (session.list rows), or undefined when Rex has no such session.
+ * A recorded id is the only identity: another session that now carries the old label is not this effort's. */
+export function effortSession(cfg: Bag, live: Bag[]): Bag | undefined {
+  const id = recordedSession(cfg);
+  if (id) return live.find((s) => s.session_id === id);
+  return cfg.session ? live.find((s) => s.label === cfg.session) : undefined;
+}
+/** Record the session's id and follow its current label into the effort's config. The label stays put when another
+ * effort's config already uses the new one: the id still links this effort. */
+export function followSession(cfg: Bag, session: Bag, configs?: Bag[]): boolean {
+  if (!cfg._path || !isSessionId(session.session_id)) return false;
+  const recorded = recordedSession(cfg);
+  if (recorded && recorded !== session.session_id) return false;
+  const label = typeof session.label === "string" && session.label ? session.label : undefined;
+  const needsId = cfg.session_id !== session.session_id;
+  const relabel = !!label && label !== cfg.session;
+  if (!needsId && !relabel) return false;
+  const others = (configs ?? configFiles().flatMap((path) => {
+    try { return [{ ...readJson(path), _path: path }]; } catch { return []; }
+  })).filter((other) => other._path !== cfg._path);
+  const takeLabel = relabel && !others.some((other) => other.session === label);
+  if (!needsId && !takeLabel) return false;
+  const next = withLock(cfg._path + ".lock", () => {
+    const raw = readJson(cfg._path);
+    const id = recordedSession(raw);
+    if (id && id !== session.session_id) return null; // The config now names another session: leave it.
+    const updated = { ...raw, session_id: session.session_id, ...(takeLabel && { session: label }) };
+    if (updated.session === raw.session && raw.session_id === session.session_id) return raw;
+    writeJson(cfg._path, updated);
+    return updated;
+  });
+  if (!next) return false;
+  cfg.session_id = next.session_id;
+  cfg.session = next.session;
+  return true;
+}
+/** This effort's live Rex session id, following a rename. Throws when Rex has no session for it. */
+export function effortSessionId(cfg: Bag): string {
+  if (!cfg._path || isSessionId(cfg.session)) return sessionId(cfg.session);
+  // One Rex call, as a label lookup was: snap.lua checks a session id against Rex's list and answers its label.
+  const { sid, label } = locate(sessionRef(cfg));
+  if (!sid) throw new Error(`no Rex session named ${cfg.session}`);
+  followSession(cfg, { session_id: sid, label });
+  return sid;
+}
 export function scope(cfg: Bag) {
-  const { sid, here } = locate(cfg.session);
+  const { sid, here } = locate(sessionRef(cfg));
   if (sid && sid !== here) {
     const block = process.env.REX_BLOCK;
     process.env.REX_SESSION = sid;
@@ -154,9 +210,18 @@ export function loadConfig(spec = "", { allowPath = true }: { allowPath?: boolea
     path = spec;
   else if (spec && existsSync(named)) path = named;
   let label = spec;
+  let found: Bag | undefined;
   if (!path) {
-    if (!spec || /^(session|block):/.test(spec)) label = sessionLabel(sessionId(spec));
-    path = configFiles().find((f) => readJson(f).session === label);
+    const files = configFiles();
+    const owner = (match: (raw: Bag) => boolean) => files.find((file) => match(readJson(file)));
+    if (!spec || /^(session|block):/.test(spec)) {
+      // A block runs `rex-effort` with its own session: find the effort by the session's id first, so a renamed
+      // session still belongs to its effort (EFT-299), then by its current label for configs that predate the id.
+      const sid = sessionId(spec);
+      found = sessions().find((s) => s.session_id === sid) ?? { session_id: sid, label: sid };
+      label = found.label;
+      path = owner((raw) => recordedSession(raw) === sid) ?? owner((raw) => !recordedSession(raw) && raw.session === label);
+    } else path = owner((raw) => raw.session === label);
   }
   const raw = path ? readJson(path) : {};
   if ("orchestrators" in raw) {
@@ -176,6 +241,7 @@ export function loadConfig(spec = "", { allowPath = true }: { allowPath?: boolea
   if (path) cfg._path = path;
   cfg.state ??= join(stateDir, cfg.name, "state.json");
   cfg.archive ??= join(stateDir, cfg.name, "archive");
+  if (path && found && found.label !== found.session_id) followSession(cfg, found);
   return cfg;
 }
 export function initConfig(label: string, name = label.replace(/[^A-Za-z0-9_.-]+/g, "-"), fields: Bag = {}) {

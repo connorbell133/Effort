@@ -1,6 +1,6 @@
 import type { BurstCliSelection, EngineParams } from "../shared/engineProtocol.ts";
 import { loadBurst } from "./burst.ts";
-import { defaults, loadConfig, rawBlocks, sessionId, type Bag } from "./core.ts";
+import { defaults, loadConfig, rawBlocks, effortSessionId, type Bag } from "./core.ts";
 
 const globalConfig = () => ({ ...structuredClone(defaults), session: "", name: "" });
 
@@ -9,7 +9,7 @@ export function selectBurstScope({ effort, block, session, check }: EngineParams
   const spec = effort || block || session;
   const cfg: Bag = spec ? loadConfig(spec, { allowPath: false }) : globalConfig();
   if (cfg._path || effort) {
-    const sid = block ? sessionId(cfg.session) : undefined;
+    const sid = block ? effortSessionId(cfg) : undefined;
     const inEffort = sid && rawBlocks(sid, cfg).some(row => row.id === block);
     return { effort: cfg.name, mode: cfg._path ? "effort" : "session", block: inEffort ? block : undefined };
   }

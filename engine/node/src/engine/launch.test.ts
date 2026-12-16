@@ -628,7 +628,7 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
           status:{records:session.starting?[]:[{app:'claude',state:session.status || 'idle'}]}, process:{foreground:{cwd:${JSON.stringify(tree)}}}
         }],view:{windows:[]}};
       }
-      else { const args=JSON.parse(a.at(-1)); out={sid:sessions.find(s=>s.label===args.name)?.session_id}; }
+      else { const args=JSON.parse(a.at(-1)), s=sessions.find(s=>s.label===args.name||s.session_id===args.name); out={sid:s?.session_id,label:s?.label}; }
     }
     console.log(JSON.stringify(out));`);
   chmodSync(join(dir, "rex"), 0o700);
@@ -645,7 +645,10 @@ test("project lead creation is intentional, durable and concurrent-safe, with cl
   assert.notEqual(made.name, "legacy");
   assert.match(made.session, /^Shared-repo lead-[a-f0-9]{8}$/);
   assert.equal(made.orchestrator, "block:lead");
-  assert.equal(readFileSync(config, "utf8"), legacy);
+  // The legacy effort keeps its settings. Finding its session may record that session's id there (EFT-299).
+  const { session_id: legacyId, ...legacyNow } = JSON.parse(readFileSync(config, "utf8"));
+  assert.deepEqual(legacyNow, JSON.parse(legacy));
+  assert.ok(legacyId === undefined || legacyId === "session:legacy", String(legacyId));
   const lead = JSON.parse(readFileSync(made.path, "utf8"));
   assert.equal(lead.project.root, repo);
   assert.equal(lead.project_lead, JSON.stringify(["local", repo]));

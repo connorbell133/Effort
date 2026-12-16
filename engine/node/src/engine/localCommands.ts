@@ -14,7 +14,7 @@ import {
   readJson,
   record,
   rex,
-  sessionId,
+  effortSessionId,
   type scope,
   successor,
   updateState,
@@ -160,7 +160,7 @@ export function finishTexts(cfg: Bag, path?: string): Bag {
 export function callerBlock(cfg: Bag, cmd: string, texts: Bag = finishTexts(cfg), block = process.env.REX_BLOCK): { id: string; name: string; rec: Bag | null } {
   if (!block) throw Error(texts.no_block || "run rex-effort " + cmd + " in the agent's block ($REX_BLOCK is not set)");
   const { id, rec } = callerBurst(cfg, texts, block);
-  const name = rec?.name || rawBlocks(sessionId(cfg.session), cfg).find((b) => b.id === id)?.name;
+  const name = rec?.name || rawBlocks(effortSessionId(cfg), cfg).find((b) => b.id === id)?.name;
   if (!name) throw Error(id + " is not in " + cfg.session);
   return { id, name, rec };
 }
@@ -188,7 +188,7 @@ export async function blockCommand(cmd: string, cfg: Bag, a: Bag, caller: Return
     return result.message;
   }
   if (cmd === "place") return (await changePlacement(cfg, false)).join("\n") || "nothing detached";
-  const sid = sessionId(cfg.session);
+  const sid = effortSessionId(cfg);
   const bl = rawBlocks(sid, cfg);
   const st = loadState(cfg);
   if (cmd === "service") {
