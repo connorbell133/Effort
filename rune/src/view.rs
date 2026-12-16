@@ -386,6 +386,25 @@ fn row_menu(target: &Target, session: &Session, p: &Palette) -> El {
             color: rune::Color::BLACK.alpha(if p.dark { 0.8 } else { 0.55 }),
             inset: false,
         })
+        // `Sidebar.tsx`'s effort actions: Open in Rex (the lead's block), Sweep, then Archive.
+        .child(
+            menu_item(
+                target.key("open-in-rex"),
+                "Open in Rex",
+                format!("Opens the {on} effort's lead block in Rex. {UNAVAILABLE}"),
+                &theme::REX,
+                p.fg,
+                // `RexIcon` is an image, so the item's `[&>svg]:opacity-80` does not dim it.
+                if p.dark {
+                    rune::Color::WHITE
+                } else {
+                    rune::Color::BLACK
+                },
+                p,
+            )
+            // Out of the menu's focus order, which starts at Sweep.
+            .focusable(false),
+        )
         .child(
             menu_item(
                 target.key("sweep"),
@@ -393,22 +412,25 @@ fn row_menu(target: &Target, session: &Session, p: &Palette) -> El {
                 format!("Preview cleaning up merged work in the {on} effort before anything changes. {UNAVAILABLE}"),
                 &theme::BRUSH_CLEANING,
                 p.fg,
+                p.fg.alpha(0.8),
                 p,
             )
             .autofocus(),
         )
-        .child(row().h(1.0).mx(-4.0).my(4.0).fill(p.border).a11y_hidden())
+        // `MenuSeparator`: `mx-2 my-1 h-px bg-border`.
+        .child(row().h(1.0).mx(8.0).my(4.0).fill(p.border).a11y_hidden())
         .child(menu_item(
             target.key("archive-effort"),
             "Archive effort…",
             format!("Preview archiving the {on} effort and what it leaves on disk. {UNAVAILABLE}"),
             &theme::ARCHIVE,
             p.destructive,
+            p.destructive.alpha(0.8),
             p,
         ))
 }
 
-/// A `MenuItem` (`min-h-7 px-2 py-1 gap-2 text-sm`, icon `size-4` at 80 %), disabled
+/// A `MenuItem` (`min-h-7 px-2 py-1 gap-2 text-sm`, icon `size-4`), disabled
 /// (`opacity-64`). It stays focusable so its target can be read, but cannot be activated.
 fn menu_item(
     key: String,
@@ -416,6 +438,7 @@ fn menu_item(
     description: String,
     glyph: &'static Icon,
     color: rune::Color,
+    icon_color: rune::Color,
     p: &Palette,
 ) -> El {
     row()
@@ -433,7 +456,7 @@ fn menu_item(
         .center_y()
         .radius(6.0)
         .opacity(0.64)
-        .child(icon(glyph, 16.0).color(color.alpha(0.8)).mx(-2.0))
+        .child(icon(glyph, 16.0).color(icon_color).mx(-2.0))
         .child(text(label).font(SM).color(color))
 }
 
