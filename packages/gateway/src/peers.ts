@@ -353,6 +353,8 @@ export class HostConnection {
       const reason = this.error ?? `${this.name} is not reachable`;
       const message = this.state === "locked" ? `${reason} ${PASSWORD_HOME}` : reason;
       if (method === "runReceipt") throw new PeerRunUnavailable(message);
+      // A host that is down is away (503); one that wants its password answered, so its refusal stays as it is.
+      if (this.state === "locked") throw new Error(message);
       throw new HostUnavailable("unreachable", { message });
     }
     const forwarded = (this.opts.forwardArgs ?? argsToHost)(method, args, this.name);
