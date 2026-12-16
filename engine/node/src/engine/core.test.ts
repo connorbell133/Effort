@@ -393,3 +393,27 @@ test("a state whose known keys have the wrong type is damaged, named by field, a
   assert.match(repairState(cfg)!, /no good copy/);
   assert.deepEqual(loadState(cfg).notes, []);
 });
+
+test("a state entry of the wrong shape is damaged, named by key and entry, and repaired (EFT-346)", (t) => {
+  const dir = mkdtempSync("/tmp/rex-core-entry-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cfg = { state: join(dir, "state.json"), name: "entry" };
+  for (const [text, said] of [
+    ['{"queue":[1]}', '"queue" entry item 1 holds a number, not an object'],
+    ['{"spawned":{"block:x":"str"}}', '"spawned" entry "block:x" holds a string, not an object'],
+    ['{"notes":["ok",null]}', '"notes" entry item 2 holds null, not a string'],
+    ['{"holds":{"block:x":["db:x",3]}}', '"holds" entry "block:x" holds a list with a number, not a list of strings'],
+    ['{"predecessors":{"block:b":{}}}', '"predecessors" entry "block:b" holds an object, not a string'],
+  ]) {
+    writeFileSync(cfg.state, text);
+    assert.throws(() => loadState(cfg), (e: unknown) => e instanceof DamagedStateError && e.message.includes(said), said);
+  }
+  // Keys whose entries vary by version stay open, and good entries load as before.
+  writeFileSync(cfg.state, JSON.stringify({ answered: { a: "x", b: { at: "y" } }, queue: [{ name: "q" }], notes: ["n"],
+    holds: { "block:a": ["port:1"] }, spawned: { "block:a": { name: "A" } }, predecessors: { "block:b": "block:a" } }));
+  assert.equal(loadState(cfg).queue[0].name, "q");
+  writeFileSync(cfg.state + ".prev", '{"notes":["kept"]}');
+  writeFileSync(cfg.state, '{"queue":[1]}');
+  assert.match(repairState(cfg)!, /restored .* from the last good copy/);
+  assert.deepEqual(loadState(cfg).notes, ["kept"]);
+});
