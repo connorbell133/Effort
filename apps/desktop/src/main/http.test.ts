@@ -214,6 +214,10 @@ test("staticFile: what is a file comes from the build, not from a dot in the pat
   assert.equal(await staticFile(root, "/local/v1.2", "script"), null);
   assert.equal(await staticFile(root, "/local/v1.2", "document"), page);
   assert.equal(await staticFile(root, "/apple-touch-icon.png", "image"), join(root, "apple-touch-icon.png"));
+  // A navigation is a page even under the build's folder: a connection may be named "assets".
+  assert.equal(await staticFile(root, "/assets/v1.2%40assets", "document"), page);
+  assert.equal(await staticFile(root, "/assets/gone-123.js", "script"), null);
+  assert.equal(await staticFile(root, "/assets/index-abc.js", "document"), join(root, "assets/index-abc.js"));
 });
 
 test("serves the built renderer: types, cache headers, SPA fallback, compression, same checks as /bridge", async (t) => {

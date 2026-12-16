@@ -136,8 +136,8 @@ desktop: Keychain writes for the Linear key and setup commands in Terminal.
 The bridge serves the built renderer (the supplied web root or the desktop's `apps/desktop/out/renderer`; its own page's Origin
 `http://localhost:5199` passes too): any GET outside `/bridge` is a file from it, or `index.html` for an app route like
 `/local/<Effort>/<block>`. What is a file comes from the build, not from the path: a missing file is a 404 only under one
-of the build's folders (`assets/`) or when the browser fetches a subresource (`Sec-Fetch-Dest`), so `/local/v1.2` and a
-link with broken percent-encoding open the app. `..` and dotfiles are refused, hashed `assets/` are cached for a year, `index.html` is
+of the build's folders (`assets/`, unless the browser is opening a page there) or when the browser fetches a subresource
+(`Sec-Fetch-Dest`), so `/local/v1.2` and a link with broken percent-encoding open the app. `..` and dotfiles are refused, hashed `assets/` are cached for a year, `index.html` is
 revalidated. Responses over 1 KB are compressed (brotli, else gzip, when the browser accepts it); the event stream is
 not. For another device, prefer it to the dev server (about 16 requests and 420 KB on first load, not 290 and 18.5 MB):
 run `pnpm live` in `apps/desktop` instead of `pnpm dev`: the built app, rebuilt on every change and pull (about 1.5 s; reload

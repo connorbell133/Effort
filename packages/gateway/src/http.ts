@@ -101,20 +101,23 @@ export async function staticFile(root: string, path: string, dest?: string): Pro
   } catch {
     // Not a name any file has. Under a build folder it is a broken asset URL; anywhere else, a page's link.
     const [first = ""] = path.split("/").filter(Boolean);
-    return unsafe([first]) || (first && (await isDir(first))) ? null : page();
+    return unsafe([first]) || (!NAVIGATIONS.has(dest ?? "") && first && (await isDir(first))) ? null : page();
   }
   if (unsafe(p.split(/[\\/]/))) return null;
   const file = resolve(base, "." + p);
   if (file !== base && !file.startsWith(base + sep)) return null;
   if (await stat(file).then((s) => s.isFile(), () => false)) return file;
-  // Only a folder the build made (assets/) holds assets: a page path like /local/v1.2 is never under one.
+  // Only a folder the build made (assets/) holds assets: a page path like /local/v1.2 is never under one. A
+  // navigation is always a page, so even a connection named "assets" opens.
   const segments = p.split("/").filter(Boolean);
-  if (segments.length > 1 && (await isDir(segments[0]!))) return null;
+  if (!NAVIGATIONS.has(dest ?? "") && segments.length > 1 && (await isDir(segments[0]!))) return null;
   return page();
 }
 
 /** Sec-Fetch-Dest values of a request for a page: a navigation, a frame, or a script's fetch (which may ask for one). */
 const PAGE_DESTS = new Set(["document", "iframe", "frame", "embed", "object", "empty"]);
+/** Sec-Fetch-Dest values of a browser opening a page at the path: never an asset, whatever folder it names. */
+const NAVIGATIONS = new Set(["document", "iframe", "frame"]);
 
 /** True when a GET for `path` is answered with the app's page (index.html), not one of its files. */
 export async function isAppPage(root: string, path: string, dest?: string): Promise<boolean> {
