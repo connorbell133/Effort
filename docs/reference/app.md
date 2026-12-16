@@ -415,7 +415,10 @@ The desktop keeps the original request ID when a setup or note reply is lost. Re
 
 `apps/desktop/scripts/live-rex-check.mjs` checks, against your real Rex session, that the desktop and the browser
 fail cleanly while the engine is stopped and recover when it starts. It needs macOS, Node 24, Rex open with an effort
-in it, and the Effort app quit (agents' block supervisors, which run the app's executable as Node, may keep running).
+in it, and the Effort app quit, along with any desktop run from a checkout (`electron-vite preview` or `dev`). Agents'
+block supervisors, which run the app's executable as Node, may keep running. Quit those apps before the run, never
+during it: a checkout's desktop and the check's own desktop are both called Electron in the app switcher and the Dock,
+so a Quit meant for one can close the other.
 From a checkout:
 
     for d in packages/client-ts packages/ui apps/desktop; do pnpm --dir $d install --frozen-lockfile; done
@@ -435,7 +438,8 @@ hooks also start an owner on demand, so the check queues a blocking `flock` on `
 holds it for the window. Those calls wait or fail for that time. Before each down-window action it pings the socket and
 stops, sending nothing more, if an engine answers. From each surface it saves
 `nudge_after` at its current value, sends a burst and reads a block's screen. Each must fail cleanly: an error, or a
-burst receipt with `phase: "failed"`. It also opens the block view and saves a screenshot. Every engine command other
+burst receipt with `phase: "failed"`. An error that says the client itself is gone (Playwright's "Target page, context
+or browser has been closed", or "fetch failed" from a bridge nobody serves) is not a refusal and fails. It also opens the block view and saves a screenshot. Every engine command other
 than `serve` is a private helper and fails the check, as does a desktop call to `rex capture` or `rex events`, or
 any such process in `ps` that descends from the check's desktop or gateway. One from another client (an older gateway
 left running, say) is listed as a note with its parents, not failed. The Setup probe's `rex session list` and opening a block in Rex stay native and are
@@ -449,5 +453,10 @@ effort, including when the run stops early. `--launch` also starts one real burs
 (`com.rex-effort.serve`) is unloaded for the run and loaded again afterwards. The check stops the engine its desktop started
 and leaves any other owner running. It sends `SIGKILL` to an engine that is still alive 12 s after `SIGTERM`, because an
 engine with leftover workflow workers removes its socket but keeps `serve.lock`, and then no engine can start. It writes `report.json` with every engine and `rex` invocation, and the
-screenshots, to `./live-rex-check-<time>` (`--out DIR`). It exits with 0 when every check passes, 1 when a check
-fails, and 2 when the result is inconclusive.
+screenshots, to `./live-rex-check-<time>` (`--out DIR`). The desktop's stdout and stderr go to `desktop.log` in the same
+folder, each line stamped, ending with its exit code or signal; `report.json` names the file and the exit under
+`desktop`. If the check's desktop exits before the check closes it, the run fails with "the desktop closed" and how:
+exit code 0 means something quit it (Cmd+Q, the app switcher, the Dock or a Quit AppleEvent), a signal means it was
+killed, and any other code means it failed. Without a desktop nothing starts the engine again, so the run stops there
+instead of waiting for the engine. It exits with 0 when every check passes, 1 when a check fails or the desktop
+closed, and 2 when the result is inconclusive.
