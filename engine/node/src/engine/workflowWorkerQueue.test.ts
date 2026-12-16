@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import type { EngineError } from "../shared/engineProtocol.ts";
 import { runWorkflowInWorker, stopWorkflowWorkers } from "./workflowWorker.ts";
 
 // Its own file: the last test stops the host, which is final for the process's worker module.
@@ -27,11 +28,37 @@ test("configuration commands wait for a slot when the pool is full instead of fa
     ["held 0", "held 1", "held 2", "held 3", "queued 0", "queued 1", "queued 2"]);
 });
 
-test("other pools still answer busy when full", async () => {
+test("every pool queues: more commands than its slots all complete, in the order they arrived", async () => {
+  const pools = { workflow: 4, fork: 4, delivery: 2, wait: 8, hook: 8, configuration: 4, provisioning: 2 };
+  await Promise.all(Object.entries(pools).map(async ([pool, slots]) => {
+    // Three times the pool's slots, all at once, as when agents archive many efforts side by side.
+    const replies = await Promise.all(Array.from({ length: slots * 3 }, (_, n) =>
+      runWorkflowInWorker(entry, "settings.set", { holdMs: 60, value: pool + " " + n } as never,
+        { pool: pool as "workflow", workerEntry })));
+    assert.deepEqual(replies.map(reply => (reply as unknown as { value: string }).value),
+      Array.from({ length: slots * 3 }, (_, n) => pool + " " + n));
+  }));
+});
+
+test("a command that waits out its share of the deadline is refused as busy, and never runs", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "effort-busy-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "ran");
   const holders = Array.from({ length: 2 }, () =>
-    runWorkflowInWorker(entry, "settings.set", { holdMs: 200 } as never, { pool: "delivery", workerEntry }));
-  await assert.rejects(runWorkflowInWorker(entry, "settings.set", {} as never, { pool: "delivery", workerEntry }),
-    /engine is busy running commands/);
+    runWorkflowInWorker(entry, "settings.set", { holdMs: 400 } as never, { pool: "delivery", workerEntry }));
+  // A 300 ms deadline may spend 150 ms waiting; the slots free only at 400 ms.
+  await assert.rejects(
+    runWorkflowInWorker(entry, "settings.set", { file, value: "late" } as never, { pool: "delivery", workerEntry, timeoutMs: 300 }),
+    (error: EngineError) => error.code === "busy" && !error.afterDispatch && /did not start/.test(error.message));
+  await Promise.all(holders);
+  assert.equal(existsSync(file), false);
+});
+
+test("a hook that finds its pool full answers at once instead of waiting", async () => {
+  const holders = Array.from({ length: 8 }, () =>
+    runWorkflowInWorker(entry, "settings.set", { holdMs: 200 } as never, { pool: "hook", workerEntry }));
+  assert.deepEqual(await runWorkflowInWorker(entry, "settings.set", {} as never,
+    { pool: "hook", workerEntry, onBusy: () => ({ status: "use-local" }) as never }), { status: "use-local" });
   await Promise.all(holders);
 });
 
@@ -39,7 +66,7 @@ test("a queued command that gets no slot before its deadline fails as busy", asy
   const holders = Array.from({ length: capacity }, () =>
     runWorkflowInWorker(entry, "settings.set", { holdMs: 400 } as never, { pool: "configuration", workerEntry }));
   await assert.rejects(runWorkflowInWorker(entry, "settings.set", {} as never, { pool: "configuration", workerEntry, timeoutMs: 50 }),
-    /engine is busy running commands/);
+    (error: EngineError) => error.code === "busy" && /engine is busy running commands/.test(error.message));
   await Promise.all(holders);
 });
 

@@ -1,5 +1,6 @@
 // Stale or mistyped links: say what is not there instead of loading forever (EFT-262, EFT-263).
 import type { EffortSummary } from "../shared/effort";
+import { validHostName } from "../shared/hostIds.ts";
 
 type Listed = Pick<EffortSummary, "name" | "session" | "host">;
 
@@ -10,6 +11,34 @@ type Listed = Pick<EffortSummary, "name" | "session" | "host">;
 export function effortMissing(host: string, effort: string, boardError: string | null | undefined, portfolio: readonly Listed[] | null | undefined): boolean {
   if (!boardError || !portfolio) return false;
   return !portfolio.some((e) => e.host === host && (e.name === effort || e.session === effort));
+}
+
+/**
+ * The host an effort or block id names, read as the gateway reads it (hostIds.ts `hostOf`): the connection after its
+ * last "@" when one by that name is configured ("main@studio", "block:ab12@studio"), else this machine. A plain Rex
+ * session may be named "release@qa" with no connection "qa": it is This Mac's. The id, not a link's host segment,
+ * decides whose effort a page reads and acts on, since the gateway routes every call by it. null: the id carries a
+ * suffix that could name a connection and the connections are not known yet.
+ */
+export function idHost(id: string, hosts: readonly string[] | null): string | null {
+  const at = id.lastIndexOf("@");
+  const suffix = at < 1 ? "" : id.slice(at + 1);
+  if (!validHostName(suffix)) return "local";
+  if (!hosts) return null;
+  return hosts.includes(suffix) ? suffix : "local";
+}
+
+/**
+ * Whether a /$host/$effort(/$block) link can be opened as it is (EFT-317). "ok": the host segment and every id name
+ * the same host. "host": the segment can name no host ("LOCAL", "Other Host"). "mismatch": the ids belong to another
+ * host than the segment says (/otherhost/Effort App is This Mac's effort), so opening it would show, and act on,
+ * the wrong host's effort. "pending": not known until the connections are (`hosts` null). Only "ok" may render the page.
+ */
+export function linkHost(host: string, ids: readonly (string | null | undefined)[], hosts: readonly string[] | null): "ok" | "host" | "mismatch" | "pending" {
+  if (host !== "local" && !validHostName(host)) return "host";
+  const named = ids.filter((id): id is string => id != null).map((id) => idHost(id, hosts));
+  if (named.some((h) => h !== null && h !== host)) return "mismatch";
+  return named.includes(null) ? "pending" : "ok";
 }
 
 /** A project link's key: the JSON pair [host, checkout root] the engine gives (model.ts). null when it is not one. */
@@ -30,28 +59,21 @@ export interface NotFoundCopy {
   heading: string;
   title: string;
   description: string;
-  action?: { label: string; to: "/settings/archived" | "/settings/connections" };
+  action?: { label: string; to: "/settings/archived" };
   back?: { label: string; to: "/settings" };
 }
 
 /**
- * What a link to `/$host/$effort[/$block]` that leads nowhere says (EFT-322). The route's parts are a host, an
- * effort and a block, so the copy names them as such: an unknown host is a missing connection, not a session.
- * `hosts` are the connections this app has (null while they load: the host is not judged unknown yet).
+ * What a link to `/$host/$effort[/$block]` whose effort is not on its host says (EFT-322). The route's parts are a
+ * host, an effort and a block, so the copy names them as such. A host this app has no connection to never gets here:
+ * HostLink shows HostNotFound for it (EFT-317).
  */
-export function sessionNotFoundCopy(host: string, effort: string, hosts: readonly string[] | null): NotFoundCopy {
+export function sessionNotFoundCopy(host: string, effort: string): NotFoundCopy {
   // /settings/nope falls through to the effort routes (a connection may be named "settings", so no route claims
   // the path): with no such host, it was a Settings section that does not exist (EFT-263).
-  if (host === "settings" && !hosts?.includes(host))
+  if (host === "settings")
     return { heading: "Settings", title: "No such settings section", description: `Settings has no section named “${effort}”.`,
       back: { label: "Open Settings", to: "/settings" } };
-  if (host !== "local" && hosts && !hosts.includes(host))
-    return {
-      heading: "Host not found",
-      title: `No host named “${host}”`,
-      description: `This link is for an effort on “${host}”, and this app has no connection by that name. The link may be mistyped, or the connection was removed.`,
-      action: { label: "Connections", to: "/settings/connections" },
-    };
   const where = host === "local" ? "this Mac" : `“${host}”`;
   return {
     heading: "Effort not found",

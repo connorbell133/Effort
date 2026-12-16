@@ -57,10 +57,18 @@ try {
 
   // Not-found copy names the parts of the link as what they are.
   {
+    const { page, close } = await open("/local/NoSuchEffort");
+    const text = await page.locator("main, [data-slot=sidebar-inset]").first().innerText();
+    await shot(page, "322-unknown-effort");
+    expect(/No effort named “NoSuchEffort”/.test(text) && !/No session named/.test(text), `322: a missing effort is not named as an effort: ${JSON.stringify(text.slice(0, 200))}`);
+    await close();
+  }
+  {
     const { page, close } = await open("/nonexistent/path/zzz");
     const text = await page.locator("main, [data-slot=sidebar-inset]").first().innerText();
     await shot(page, "322-unknown-host");
-    expect(/No host named “nonexistent”/.test(text), `322: /nonexistent/path/zzz does not say the host is unknown: ${JSON.stringify(text.slice(0, 200))}`);
+    // HostLink's page (EFT-317): the host is what's unknown.
+    expect(/No connection named nonexistent/.test(text), `322: /nonexistent/path/zzz does not say the host is unknown: ${JSON.stringify(text.slice(0, 200))}`);
     expect(!/session named path/i.test(text), "322: /nonexistent/path/zzz calls the effort a session");
     await close();
   }

@@ -17,6 +17,7 @@ import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/men
 import { EnvironmentRow } from "./EnvironmentRow";
 import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
 import { SetupStatusRow } from "./SetupStatusRow";
+import { canReadHostSetup, connectionsAccess, EDIT_ELSEWHERE, lockedRemedy, type ConnectionsAccess } from "./connections.logic";
 
 const STATE: Record<HostStatus["state"], { label: string; color: string }> = {
   up: { label: "Connected", color: "" },
@@ -116,14 +117,17 @@ function ConnectionDialog({ open, target, hosts, onOpenChange, onList }: {
   );
 }
 
-function HostRow({ host, onList, onEdit }: { host: HostStatus; onList: (list: HostStatus[]) => void; onEdit: (host: HostStatus) => void }) {
+function HostRow({ host, access, onList, onEdit }: { host: HostStatus; access: ConnectionsAccess; onList: (list: HostStatus[]) => void; onEdit: (host: HostStatus) => void }) {
   const [showSetup, setShowSetup] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const { label, color } = STATE[host.state];
   const reachable = host.state === "up" || host.state === "outdated";
+  // A bridge that answers setup for its own host only (the browser's) has none to show for a connection.
+  const setupHere = canReadHostSetup(api);
   // The host's own setup checks (Rex, GitHub, harnesses), read there; a command is copied, to run in its terminal.
-  const setup = useLiveState(showSetup && reachable ? `setup@${host.name}` : null, () => api.setupStatus(false, host.name), { onFocus: true });
+  const setup = useLiveState(setupHere && showSetup && reachable ? `setup@${host.name}` : null, () => api.setupStatus(false, host.name), { onFocus: true });
+  const remedy = lockedRemedy(host, access);
   const efforts = host.efforts === 1 ? "1 effort or session" : `${host.efforts} efforts and sessions`;
   const remove = async () => {
     setBusy(true);
@@ -151,10 +155,10 @@ function HostRow({ host, onList, onEdit }: { host: HostStatus; onList: (list: Ho
             {[host.version ? `Effort ${host.version}` : "", host.efforts > 0 ? `${efforts}${reachable ? "" : " when last seen"}` : ""].filter(Boolean).join(" · ")}
           </p>
         ) : null}
-        {host.error ? <p className="whitespace-pre-wrap break-words pt-0.5 text-xs text-muted-foreground">{host.error}</p> : null}
+        {host.error || remedy ? <p className="whitespace-pre-wrap break-words pt-0.5 text-xs text-muted-foreground">{[host.error, remedy].filter(Boolean).join(" ")}</p> : null}
       </>}
       detail={<>
-        {showSetup && reachable && (
+        {setupHere && showSetup && reachable && (
           <div className="mt-2 border-t border-border/50 pt-1">
             {!setup.value && !setup.error && <p role="status" className="py-1 text-xs text-muted-foreground">Checking setup on {host.name}…</p>}
             {setup.error && <p role="alert" className="py-1 text-xs">Could not check setup on {host.name}: {message(setup.error)}</p>}
@@ -164,23 +168,25 @@ function HostRow({ host, onList, onEdit }: { host: HostStatus; onList: (list: Ho
         <p role="status" aria-live="polite" className={cn("whitespace-pre-wrap break-words text-xs text-destructive", note && "pt-2")}>{note}</p>
       </>}
     >
-      <Menu>
+      {setupHere || access === "edit" ? <Menu>
         <MenuTrigger render={<Button type="button" variant="ghost-muted" size="icon-xs" disabled={busy} aria-label={`More actions for ${host.name}`} />}>
           <EllipsisIcon className="size-3.5" />
         </MenuTrigger>
         <MenuPopup align="end">
-          <MenuItem disabled={!reachable} onClick={() => setShowSetup(!showSetup)}>
+          {setupHere ? <MenuItem disabled={!reachable} onClick={() => setShowSetup(!showSetup)}>
             <ListChecksIcon />
             {showSetup ? "Hide setup" : "Setup"}
-          </MenuItem>
-          <MenuItem onClick={() => onEdit(host)}>
-            <PencilIcon />
-            Edit connection…
-          </MenuItem>
-          <MenuSeparator />
-          <MenuItem variant="destructive" onClick={() => void remove()}>Remove from this Effort</MenuItem>
+          </MenuItem> : null}
+          {access === "edit" ? <>
+            <MenuItem onClick={() => onEdit(host)}>
+              <PencilIcon />
+              Edit connection…
+            </MenuItem>
+            <MenuSeparator />
+            <MenuItem variant="destructive" onClick={() => void remove()}>Remove from this Effort</MenuItem>
+          </> : null}
         </MenuPopup>
-      </Menu>
+      </Menu> : null}
     </EnvironmentRow>
   );
 }
@@ -190,21 +196,25 @@ export function ConnectionsSettingsPanel() {
   const [dialog, setDialog] = useState<{ open: boolean; target: HostStatus | null }>({ open: false, target: null });
   const hosts = (value ?? []).filter((h) => h.name);
   const problems = (value ?? []).filter((h) => !h.name);
-  if (!api.hosts || !api.hostSet)
-    return <SettingsPageContainer><SettingsSection title="Connections"><p role="status" className="p-4 text-sm">This bridge has no connections to other hosts. Update Effort on the machine serving this page.</p></SettingsSection></SettingsPageContainer>;
+  // Reading connections and changing them are separate: a bridge that lists them but cannot change them (the
+  // browser's) shows the same list read-only. Only one with no list at all is too old to show any.
+  const access = connectionsAccess(api);
+  if (access === "none")
+    return <SettingsPageContainer><SettingsSection title="Connections"><p role="status" className="p-4 text-sm">This bridge does not list connections to other hosts. Update Effort on the machine serving this page.</p></SettingsSection></SettingsPageContainer>;
+  const about = "Other machines that run Rex and Effort. Their projects join the sidebar; agents, files and settings stay on the host.";
   return <SettingsPageContainer>
     <SettingsSection
       title="Connections"
-      description="Other machines that run Rex and Effort. Their projects join the sidebar; agents, files and settings stay on the host."
+      description={access === "edit" ? about : `${about} ${EDIT_ELSEWHERE}`}
       headerAction={<div className="flex items-center gap-1">
         <Button size="xs" variant="ghost-muted" onClick={retry}>
           <RefreshCwIcon className="size-3" />
           <span>Check again</span>
         </Button>
-        <Button size="xs" variant="ghost-muted" onClick={() => setDialog({ open: true, target: null })}>
+        {access === "edit" ? <Button size="xs" variant="ghost-muted" onClick={() => setDialog({ open: true, target: null })}>
           <PlusIcon className="size-3" />
           <span>Add connection</span>
-        </Button>
+        </Button> : null}
       </div>}
     >
       {loading && !value && <p role="status" className="p-4 text-sm">Reading connections…</p>}
@@ -214,13 +224,15 @@ export function ConnectionsSettingsPanel() {
           <EmptyMedia variant="icon"><ChevronsLeftRightEllipsisIcon /></EmptyMedia>
           <EmptyHeader>
             <EmptyTitle>No connections</EmptyTitle>
-            <EmptyDescription>Everything shown is on this machine. Click “Add connection” to show another host's projects.</EmptyDescription>
+            <EmptyDescription>{access === "edit"
+              ? "Everything shown is on this machine. Click “Add connection” to show another host's projects."
+              : "Everything shown is on the machine serving this page. Connections are added in the Effort desktop app there."}</EmptyDescription>
           </EmptyHeader>
         </Empty>
       )}
-      {hosts.map((host) => <HostRow key={host.name} host={host} onList={set} onEdit={(target) => setDialog({ open: true, target })} />)}
+      {hosts.map((host) => <HostRow key={host.name} host={host} access={access} onList={set} onEdit={(target) => setDialog({ open: true, target })} />)}
       {problems.map((p) => <p key={p.error} role="alert" className="px-4 py-2 text-sm">{p.error}</p>)}
     </SettingsSection>
-    <ConnectionDialog open={dialog.open} target={dialog.target} hosts={hosts} onOpenChange={(open) => setDialog((d) => ({ ...d, open }))} onList={set} />
+    {access === "edit" ? <ConnectionDialog open={dialog.open} target={dialog.target} hosts={hosts} onOpenChange={(open) => setDialog((d) => ({ ...d, open }))} onList={set} /> : null}
   </SettingsPageContainer>;
 }

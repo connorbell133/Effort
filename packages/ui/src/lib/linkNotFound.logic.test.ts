@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { effortMissing, parseProjectKey } from "./linkNotFound.logic.ts";
+import { effortMissing, idHost, linkHost, parseProjectKey } from "./linkNotFound.logic.ts";
 
 const portfolio = [
   { name: "Effort-lead-1", session: "Effort lead-1", host: "local" },
@@ -31,21 +31,44 @@ test("a project link's key is the engine's [host, root] pair, anything else is n
     assert.equal(parseProjectKey(key), null, key);
 });
 
-test("EFT-322: a link to a host this app has no connection to says the host is unknown, not a session", async () => {
+test("a link opens only when its host segment and its ids name the same host (EFT-317)", () => {
+  const hosts = ["studio"];
+  assert.equal(idHost("Effort App", hosts), "local");
+  assert.equal(idHost("main@studio", hosts), "studio");
+  assert.equal(idHost("block:ab12@studio", hosts), "studio");
+  assert.equal(idHost("v1.2", null), "local"); // no suffix: This Mac's before the connections are known
+  assert.equal(idHost("a@Not A Host", null), "local"); // no connection can be named so
+  // A plain Rex session named with "@" and no such connection is This Mac's, as the gateway routes it.
+  assert.equal(idHost("release@qa", hosts), "local");
+  assert.equal(idHost("release@qa", null), null);
+  assert.equal(linkHost("local", ["release@qa"], hosts), "ok");
+  assert.equal(linkHost("local", ["release@qa"], null), "pending");
+  assert.equal(linkHost("qa", ["release@qa"], hosts), "mismatch");
+  assert.equal(linkHost("local", ["Effort App"], null), "ok");
+  assert.equal(linkHost("local", ["Effort App", "block:ab12"], hosts), "ok");
+  assert.equal(linkHost("local", ["v1.2", null], hosts), "ok");
+  assert.equal(linkHost("studio", ["main@studio", "block:ab12@studio"], hosts), "ok");
+  assert.equal(linkHost("studio", ["main@studio"], null), "pending");
+  // This Mac's effort under another host's name: its page would read and act on This Mac.
+  assert.equal(linkHost("otherhost", ["Effort App"], null), "mismatch");
+  assert.equal(linkHost("studio", ["main"], hosts), "mismatch");
+  assert.equal(linkHost("local", ["main@studio"], hosts), "mismatch");
+  assert.equal(linkHost("studio", ["main@studio", "block:ab12"], hosts), "mismatch"); // This Mac's block in studio's effort
+  assert.equal(linkHost("settings", ["nope"], hosts), "mismatch");
+  // Segments no host can have.
+  assert.equal(linkHost("LOCAL", ["Effort App"], hosts), "host");
+  assert.equal(linkHost("Other Host", ["x@studio"], hosts), "host");
+});
+
+test("EFT-322: a missing effort is named as an effort, with its host, never as a session", async () => {
   const { sessionNotFoundCopy } = await import("./linkNotFound.logic.ts");
-  // /nonexistent/path/zzz: host "nonexistent", effort "path", block "zzz".
-  const copy = sessionNotFoundCopy("nonexistent", "path", ["studio"]);
-  assert.equal(copy.title, "No host named “nonexistent”");
-  assert.doesNotMatch(copy.description, /session named path/);
-  assert.equal(copy.action?.to, "/settings/connections");
-  // While the connections load, the host is not judged unknown yet.
-  assert.equal(sessionNotFoundCopy("nonexistent", "path", null).title, "No effort named “path”");
-  // A known host, or this Mac: the effort is what's missing, named as an effort.
-  assert.equal(sessionNotFoundCopy("studio", "path", ["studio"]).title, "No effort named “path”");
-  assert.match(sessionNotFoundCopy("local", "path", []).description, /on this Mac/);
-  // /settings/nope is still a Settings section, unless a connection is named "settings".
-  assert.equal(sessionNotFoundCopy("settings", "nope", []).title, "No such settings section");
-  assert.equal(sessionNotFoundCopy("settings", "nope", ["settings"]).title, "No effort named “nope”");
+  const copy = sessionNotFoundCopy("studio", "path");
+  assert.equal(copy.title, "No effort named “path”");
+  assert.match(copy.description, /on “studio”/);
+  assert.doesNotMatch(copy.title, /session/i);
+  assert.match(sessionNotFoundCopy("local", "path").description, /on this Mac/);
+  // /settings/nope is still a Settings section (EFT-263).
+  assert.equal(sessionNotFoundCopy("settings", "nope").title, "No such settings section");
 });
 
 test("EFT-322: a project link that parses but names no known project says the project is unknown", async () => {

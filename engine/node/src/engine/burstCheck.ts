@@ -37,6 +37,7 @@ export interface BurstCheckOptions extends BurstRunOptions {
   from_orchestrator?: boolean;
   approved?: boolean;
   as?: "writer" | "helper";
+  owns?: string[];
 }
 
 type ReplacementRun = {
@@ -143,9 +144,9 @@ export function burstCheck(cfg: Bag, a: BurstCheckOptions, snapshot?: BurstCheck
     }
     const { p, modelOverride } = resolveBurstRun(c, a, replacing);
     const fallback = cfg.agent_cmd || "claude";
-    let after: string | undefined;
+    let after: string | undefined, takeover: string[] = [];
     if (a.after) {
-      const { queueRows, resolveAfter } = await import("./queue.ts");
+      const { queueRows, resolveAfter, takenOver } = await import("./queue.ts");
       const st = stateNow();
       const blocks = blocksNow();
       const [id, name] = resolveAfter(st, blocks, a.after);
@@ -153,6 +154,8 @@ export function burstCheck(cfg: Bag, a: BurstCheckOptions, snapshot?: BurstCheck
         ?? st.spawned[id]?.dir ?? st.archived[id]?.cwd;
       if (!after || !directory(after)) throw Error(name + " has no available checkout");
       after = topLevel(after) || after;
+      // As the queue starts it: the block at the head of its queue hands the checkout over (queue.ts).
+      takeover = takenOver(st, id);
     }
     const existing = after ?? replacing?.target;
     const { source: where, useDir } = existing
@@ -168,10 +171,13 @@ export function burstCheck(cfg: Bag, a: BurstCheckOptions, snapshot?: BurstCheck
         if (nameProblem) throw Error("'" + a.name + "': " + nameProblem);
         const st = stateNow(), blocks = blocksNow();
         const placement = replacing
-          ? { ...a, dir: replacing.target, replaces: { id: replacing.old.id, shared: !!replacing.sp.shared } }
-          : after ? { ...a, dir: after } : a;
-        const { useDir: _u, src: _s, ...plan } = planCheckout({
-          c, p, a: placement, src: at, useDir, blocks, elsewhere: otherBlocks(cfg, sidOf()), spawned: st.spawned,
+          ? { ...a, dir: replacing.target, replaces: {
+            id: replacing.old.id, shared: !!replacing.sp.shared, owns: a.move_to ? undefined : replacing.sp.owns,
+          } }
+          : after ? { ...a, dir: after, takeover } : a;
+        // `refusal` stays inside the engine: the wire contract carries the reason (`refused`), not the rule.
+        const { useDir: _u, src: _s, owns: _o, refusal: _r, ...plan } = planCheckout({
+          c, p, a: placement, src: at, useDir, blocks, elsewhere: otherBlocks(cfg, sidOf()), spawned: st.spawned, state: st,
           name: a.name || nextName(structuredClone(st), blocks.map((b) => b.name)),
           worktrees: expand(c.worktrees), fetch: false,
         });

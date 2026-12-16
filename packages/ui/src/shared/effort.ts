@@ -554,6 +554,11 @@ export interface Bridge extends EffortActions {
    * client writes every key (the desktop app falls back to the local editor operations). See lib/settingWrites.ts.
    */
   readonly settingsWrites?: "scoped";
+  /**
+   * Methods this client's bridge answers for its own host only, never for a connection's (its /bridge/info
+   * `localOnly`; `rex-effort serve --http` lists them). Absent: any method that takes a host can name a connection.
+   */
+  readonly localOnly?: readonly string[];
   openSetupTerminal?(id: string): Promise<void>;
   /** host: another host's setup, for Settings → Connections; its own by default. */
   setupStatus(explicit?: boolean, host?: Host): Promise<import("./setup").SetupSnapshot>;
