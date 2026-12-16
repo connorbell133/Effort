@@ -102,7 +102,9 @@ export function assemble(input: CheckoutInput): Bag[] {
   const closed = new Map<string, Bag>();
   for (const a of Object.values<Bag>(input.archived ?? {})) {
     const dir = a.dir || a.cwd;
-    if (dir && a.branch && !made.has(dir)) closed.set(dir, a);
+    if (!dir || !a.branch || made.has(dir)) continue;
+    // The burst that made it (its entry names dir) wins over a --dir burst that only worked there, whatever the order.
+    if (!closed.get(dir)?.dir) closed.set(dir, a);
   }
   const own = new Set<string>(); // the effort's own checkout: no burst made it, so no burst's name removes it
   for (const m of input.made ?? [])

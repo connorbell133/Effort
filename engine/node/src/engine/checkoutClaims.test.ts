@@ -224,3 +224,15 @@ test("a closed --dir burst in another effort's worktree does not make it this ef
   await assert.rejects(abandon(cfg, "helper", { force: true }, stale), /belongs to effort b \(its burst two\)/);
   assert.ok(existsSync(join(theirs, "wip.txt")));
 });
+
+test("the closed burst that made a worktree keeps it, whatever order its --dir helper's entry was archived in", async (t) => {
+  const { dir, repo, cfg, conf, theirs, orchestrator } = setup();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const base_commit = git(repo, "rev-parse", "HEAD");
+  updateState(cfg, (s) => {
+    s.archived["block:a"] = { name: "owner", role: "agent", cwd: theirs, dir: theirs, branch: "b", base: "main", base_commit, closed_at: "x" };
+    s.archived["block:h"] = { name: "helper", role: "agent", cwd: theirs, branch: "b", closed_at: "y" };
+  });
+  const row = (await context(cfg, conf, [orchestrator], nobody)).rows.find((r) => r.path === theirs)!;
+  assert.deepEqual([row.made_by, row.inferred, row.base], ["owner", undefined, "main"]);
+});
