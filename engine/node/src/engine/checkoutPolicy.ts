@@ -163,9 +163,6 @@ export function forkRefusal(c: Bag, blocks: Bag[], spawned: Bag, name: string, c
   return refusal(c, policy, why, layout, name, { inUse });
 }
 
-/** Who reads a refusal: an agent or person at the CLI (flags), or a person in the app (its dialog's choices). */
-export type Audience = "cli" | "app";
-
 /** Where a burst works, as `burst --check` reports it and as the policy judges it. */
 export interface Layout {
   policy: Mode;
@@ -222,8 +219,6 @@ export function planCheckout(o: {
   worktrees: string;
   fetch: boolean;
   warn?: (s: string) => void;
-  /** Whose words a refusal is in. The CLI's by default. */
-  audience?: Audience;
 }): Layout & { useDir: boolean; src: string; owns: string[] } {
   const { c, p, a, spawned, name } = o;
   // A replacement's predecessor leaves the checkout as it starts: it is no other block there.
@@ -317,7 +312,7 @@ export function planCheckout(o: {
   });
   if (why) {
     layout.refusal = why;
-    layout.refused = refusal(c, policy, why, layout, name, { inUse, clash, owns }, o.audience);
+    layout.refused = refusal(c, policy, why, layout, name, { inUse, clash, owns });
   }
   return { ...layout, useDir, src, owns };
 }
@@ -336,18 +331,13 @@ export function layoutText(c: Bag, l: Layout, name: string): string {
   });
 }
 
-/**
- * The refusal in its reader's words: `texts.checkout_reasons` and `checkout_refused` for the CLI, and
- * `checkout_reasons_app` and `checkout_refused_app` for the app, whose dialog has no flags. One rule, two wordings.
- */
+/** The refusal in the policy's words: `texts.checkout_reasons` inside `texts.checkout_refused`. */
 export function refusal(
-  c: Bag, policy: Policy, why: Refusal, l: Layout, name: string,
-  facts: { inUse: number; clash?: Member[]; owns?: string[] }, audience: Audience = "cli",
+  c: Bag, policy: Policy, why: Refusal, l: Layout, name: string, facts: { inUse: number; clash?: Member[]; owns?: string[] },
 ): string {
-  const t = c.texts,
-    app = audience === "app";
+  const t = c.texts;
   const clash = facts.clash ?? [];
-  const reason = fill((app ? t.checkout_reasons_app : t.checkout_reasons)[why], {
+  const reason = fill(t.checkout_reasons[why], {
     layout: layoutText(c, l, name),
     checkout: l.checkout,
     others: l.others.join(", "),
@@ -357,7 +347,7 @@ export function refusal(
     n: facts.inUse,
     max: policy.max_checkouts,
   });
-  return fill(app ? t.checkout_refused_app : t.checkout_refused, { mode: policy.mode, reason });
+  return fill(t.checkout_refused, { mode: policy.mode, reason });
 }
 
 /** What the orchestrator is told about the policy when it starts. */

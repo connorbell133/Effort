@@ -36,8 +36,6 @@ const effort = "Baseline";
 const profile = "fixture";
 const task = "- preserve this literal task";
 const denied = /Checkout policy .* refuses this burst: .* is protected/;
-// The same refusal from the app: its own words, with no CLI flags (EFT-288).
-const deniedInApp = /is protected: no burst may write there\. Choose Automatic or New worktree from a repo/;
 const failed = /Failed exited right after starting/;
 const recovery = process.argv.includes("--recovery");
 const clientRecovery = process.argv.includes("--client-recovery");
@@ -737,7 +735,7 @@ async function browserTests(browser) {
       await open("Denied");
       await pick("Checkout", "Use another directory");
       await dialog.getByLabel("Directory path").fill(f.repo);
-      await dialog.getByText(deniedInApp).waitFor();
+      await dialog.getByText(denied).waitFor();
       assert.ok(await dialog.getByRole("button", { name: "Start burst", exact: true }).isDisabled());
       await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
       const deniedAt = performance.now();
@@ -745,8 +743,7 @@ async function browserTests(browser) {
       measurements.denied = { responseMs: performance.now() - deniedAt };
       assert.equal(direct.status, 200);
       assert.equal(direct.body.phase, "failed");
-      assert.match(direct.body.message, deniedInApp);
-      assert.doesNotMatch(direct.body.message, /\s--[a-z]/);
+      assert.match(direct.body.message, denied);
 
       await open("Failed");
       measurements.failed = await submit({ name: "Failed", toast: null, description: failed, phase: "failed" });

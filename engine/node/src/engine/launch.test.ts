@@ -406,25 +406,10 @@ test("Mac burst check and launch use the selected orchestrator and the profile's
   // EFT-288: burst --check and burst decide by one rule. What the launch refuses, the check refuses first, in the same words.
   const checkJoin = (...more: string[]) => JSON.parse(run(["-e", "target", "burst", "-p", "tree", "--in", "Lead", ...more, "--name", "Joiner", "--check"])).layout;
   const refusedJoin = checkJoin("--owns", "docs");
-  assert.equal(refusedJoin.refusal, "writer");
+  assert.match(refusedJoin.refused, /already the checkout of Lead, and Lead writes the whole checkout/);
   assert.throws(() => joinLead("--owns", "docs"), (e: Error) => e.message.includes(refusedJoin.refused));
-  assert.equal(checkJoin().refusal, "writer", "the orchestrator writes the whole checkout");
+  assert.match(checkJoin().refused, /Lead writes the whole checkout/, "the orchestrator writes the whole checkout");
   assert.equal(checkJoin("--as", "helper").refused, null);
-  // The app's request gets the same rule in the app's words: its check and its launch, with no CLI flags.
-  const fromApp = `
-    import { createBurst } from ${JSON.stringify(new URL("./launch.ts", import.meta.url).href)};
-    import { burstCheck } from ${JSON.stringify(new URL("./burstCheck.ts", import.meta.url).href)};
-    import { loadConfig } from ${JSON.stringify(new URL("./core.ts", import.meta.url).href)};
-    const a = { profile: "tree", dir: ${JSON.stringify(checkout)}, name: "Joiner", approved: true };
-    const checked = await burstCheck(loadConfig("target"), { ...a, audience: "app" });
-    const launched = await createBurst(loadConfig("target"), { ...a, prompt: "task" }, { requestId: "app-join", cwd: ${JSON.stringify(root)}, actor: "app" })
-      .then(() => "started", (e) => e.message);
-    console.log(JSON.stringify({ checked: checked.layout, launched }));
-  `;
-  const app = JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", fromApp], { cwd: root, env, encoding: "utf8" }));
-  assert.equal(app.checked.refusal, "writer");
-  assert.doesNotMatch(app.checked.refused, /\s--[a-z]|\brex-effort [a-z]/);
-  assert.equal(app.launched, app.checked.refused, "the launch refuses with the words the check showed");
   assert.throws(() => joinLead("--owns", "../x", "--as", "writer"), /an area stays inside the checkout/);
   assert.equal(check({ profile: "folder" }).checkout, join(checkout, "relative-folder"));
   assert.equal(existsSync(join(checkout, "relative-folder")), false);

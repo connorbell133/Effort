@@ -51,7 +51,7 @@ async function dispatch(request: EngineRequest) {
       const { effort, profile, name, repo, dir, base, after, skills, without } = request.params;
       checkDependentPlacement(request.params);
       return withCommandDeadline(Date.now() + 25_000, () => burstCheck(loadConfig(effort, { allowPath: false }), {
-        profile, name, repo, dir, base, after, skill: skills, without_skill: without, approved: true, from_orchestrator: !after, audience: "app",
+        profile, name, repo, dir, base, after, skill: skills, without_skill: without, approved: true, from_orchestrator: !after,
       }));
     }
     case "burst.create": {

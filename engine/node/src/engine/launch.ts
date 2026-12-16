@@ -79,7 +79,7 @@ import { recorderConf } from "./recorder.ts";
 import { effortNameTaken } from "./archiveLeftovers.ts";
 import { kickoffLine, kickoffSource, kickoffText, writeKickoff } from "./kickoff.ts";
 import { brief } from "./tickets.ts";
-import { burstFlagClash, effortStart, forkRefusal, makeEffortCheckout, ownCheckoutText, planCheckout, policyOf, policyText, removeEffortCheckout, type Audience, type OwnCheckout } from "./checkoutPolicy.ts";
+import { burstFlagClash, effortStart, forkRefusal, makeEffortCheckout, ownCheckoutText, planCheckout, policyOf, policyText, removeEffortCheckout, type OwnCheckout } from "./checkoutPolicy.ts";
 import { checkExistingCodex, serverStart, interruptThread, threadHold, type FirstTurn } from "./codex.ts";
 import { burstCheck, burstLocation, otherBlocks, replacementTarget, resolveBurstRun, type BurstCheckOptions } from "./burstCheck.ts";
 import { settle, switchCheck, switchHarness } from "./switch.ts";
@@ -743,7 +743,6 @@ async function startBlock(
     c, p, a, src, useDir, blocks, elsewhere: otherBlocks(cfg, sid), spawned: st.spawned, state: st,
     name: name || nextName(structuredClone(st), names),
     worktrees: expand(c.worktrees), fetch: true, warn: (s) => context.report?.("diagnostic", "warning: " + s),
-    audience: a.audience,
   });
   if (layout.refused) throw Error(layout.refused);
   const asked = src;
@@ -1065,7 +1064,7 @@ async function startBlock(
     throw e;
   }
 }
-async function ticketText(cfg: Bag, id: string, audience?: Audience) {
+async function ticketText(cfg: Bag, id: string) {
   const assets = join(dirname(cfg.state), "briefs");
   let result = await brief(id, cfg.tickets_dir, assets);
   if (!result && !(await linearCredential.read()) && existsSync(join(effortHome, ".env.onepass"))) {
@@ -1080,10 +1079,7 @@ async function ticketText(cfg: Bag, id: string, audience?: Audience) {
       /* same missing-source message as a direct lookup */
     }
   }
-  if (!result)
-    throw Error(audience === "app"
-      ? "No ticket source has " + id + ". Write the task out instead, or add a Linear key in Settings, Setup."
-      : "no ticket source has " + id + ": give --brief FILE, or set tickets_dir or LINEAR_API_KEY");
+  if (!result) throw Error("no ticket source has " + id + ": give --brief FILE, or set tickets_dir or LINEAR_API_KEY");
   return result.text;
 }
 export async function launchCommand(cmd: string, a: Bag, cfg: Bag, explicitEffort = false, queueLaunch?: QueueLaunch) {
@@ -1144,8 +1140,6 @@ export function createBurst(cfg: Bag, a: BurstCreateOptions, context: BurstCreat
 }
 
 async function createBurstResolved(cfg: Bag, c: Bag, a: BurstCreateOptions, context: BurstCreateContext, isRecorder: boolean) {
-  // A request from the app is answered in the app's words, also when its burst is queued and starts later.
-  if (context.actor === "app") a.audience ??= "app";
   // --replace: read the block it replaces; it stops just before its successor starts where it worked, from its profile.
   if (!isRecorder) {
     const clash = burstFlagClash(a);
@@ -1179,7 +1173,7 @@ async function createBurstResolved(cfg: Bag, c: Bag, a: BurstCreateOptions, cont
       text = context.briefText ?? readFileSync(resolve(context.cwd, expand(a.brief)), "utf8");
     const id = !a.brief && !replacing && (task || blockName);
     if (id && new RegExp("^(?:" + cfg.ticket + ")$").test(id) && ticketIds(cfg.ticket, id).length) {
-      text = await ticketText(cfg, id, a.audience);
+      text = await ticketText(cfg, id);
       blockName ||= id;
       task = "";
     }

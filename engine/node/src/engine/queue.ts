@@ -289,7 +289,7 @@ export function queueBurst(
     if (taken.has(name)) throw Error("a block or queued burst named " + name + " already exists");
     if (queueOf(s).some((entry) => entry.name === name)) throw Error("a queued burst named " + name + " already exists");
     const args: Bag = {};
-    for (const k of ["prompt", "task", "profile", "brief", "agent", "model", "level", "until", "skill", "without_skill", "holds", "owns", "approved", "audience"])
+    for (const k of ["prompt", "task", "profile", "brief", "agent", "model", "level", "until", "skill", "without_skill", "holds", "owns", "approved"])
       if (a[k] != null && a[k] !== "" && a[k] !== false && !(Array.isArray(a[k]) && !a[k].length)) args[k] = a[k];
     if (briefText !== undefined) {
       // --brief -: stdin is gone by the time the burst starts.

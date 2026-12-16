@@ -205,12 +205,10 @@ A refused burst fails with `texts.checkout_refused` (the mode and the reason fro
 `writer`, `manual`, `ask`, `cap`, each saying what is allowed). `writer` is a second writer of a checkout's area: a
 checkout's writers split it by file area (`--owns`), and the orchestrator and an unshared burst write the whole
 checkout (`checkout_writer`, `checkout_overlap` and `checkout_own` fill it in). `burst --check` and `burst` judge it by
-the same rule, so the check refuses whatever the launch would. A request from the app (its burst dialog) gets the same
-reasons in the dialog's own words, with no CLI flags: `texts.checkout_refused_app` and `texts.checkout_reasons_app`,
-also when the burst was queued from the app and starts later. A burst's state record carries `base` (the ref), `base_commit`,
+the same rule, so the check refuses whatever the launch would. A burst's state record carries `base` (the ref), `base_commit`,
 `parent_checkout`, and `approved` or `pinned` when they applied. `burst --check` prints `layout`: `policy`, `checkout`
 (a new worktree's path before it exists), `new`, `role` (`writer` or `helper`), `branch`, `base`, `base_commit`, `others`
-(blocks already there), `pinned`, `approved` and `refused` (the reason, or `null`) with `refusal` (`protected`, `writer`, `manual`, `ask` or `cap`) when it is refused. The check reads live Rex
+(blocks already there), `pinned`, `approved` and `refused` (the reason, or `null`). The check reads live Rex
 snapshots, existing effort state and local Git refs. On a fresh setup it uses the starter defaults before a settings
 file exists. A burst the policy refuses whatever the layout (`ask` without `--approved`, or at the cap with nothing
 pinned) also skips fetching.

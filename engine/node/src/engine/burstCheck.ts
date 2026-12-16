@@ -2,7 +2,7 @@ import { resolve, isAbsolute } from "node:path";
 import { realpathSync, statSync } from "node:fs";
 import { burstNameProblem, type BurstLayout, type SkillCheck } from "../shared/effort.ts";
 import { burstChecks, expand, kind, loadBurst, modelChoice, nextName, resolveProfile } from "./burst.ts";
-import { burstFlagClash, planCheckout, type Audience } from "./checkoutPolicy.ts";
+import { burstFlagClash, planCheckout } from "./checkoutPolicy.ts";
 import { findBlock, loadState, projectBlocks, rawBlocks, sessionId, sessions, successor, type Bag } from "./core.ts";
 import { jjOnly, topLevel } from "./gitinfo.ts";
 import { noRemote, PR_CHECKS, roles } from "./model.ts";
@@ -38,8 +38,6 @@ export interface BurstCheckOptions extends BurstRunOptions {
   approved?: boolean;
   as?: "writer" | "helper";
   owns?: string[];
-  /** Whose words a refusal is in: the app's dialog, or the CLI's flags (the default). Set by the caller, never the wire. */
-  audience?: Audience;
 }
 
 type ReplacementRun = {
@@ -93,10 +91,7 @@ export function burstLocation(p: Bag, a: Bag, blocks: () => Bag[], cwd = process
   } else {
     source = path ? resolve(cwd, path) : a.check ? null : cwd;
   }
-  if (source && !useDir && jjOnly(source))
-    throw Error(a.audience === "app"
-      ? source + " is a jj workspace with no Git checkout of its own. Choose Use another directory to work in it."
-      : "Use --dir for an existing non-colocated jj workspace.");
+  if (source && !useDir && jjOnly(source)) throw Error("Use --dir for an existing non-colocated jj workspace.");
   return { source, useDir };
 }
 
@@ -180,10 +175,11 @@ export function burstCheck(cfg: Bag, a: BurstCheckOptions, snapshot?: BurstCheck
             id: replacing.old.id, shared: !!replacing.sp.shared, owns: a.move_to ? undefined : replacing.sp.owns,
           } }
           : after ? { ...a, dir: after, takeover } : a;
-        const { useDir: _u, src: _s, owns: _o, ...plan } = planCheckout({
+        // `refusal` stays inside the engine: the wire contract carries the reason (`refused`), not the rule.
+        const { useDir: _u, src: _s, owns: _o, refusal: _r, ...plan } = planCheckout({
           c, p, a: placement, src: at, useDir, blocks, elsewhere: otherBlocks(cfg, sidOf()), spawned: st.spawned, state: st,
           name: a.name || nextName(structuredClone(st), blocks.map((b) => b.name)),
-          worktrees: expand(c.worktrees), fetch: false, audience: a.audience,
+          worktrees: expand(c.worktrees), fetch: false,
         });
         layout = plan;
       } catch (e) {

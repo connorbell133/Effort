@@ -56,7 +56,7 @@ if (!isMainThread) {
     const legacy = cli ? undefined : params as EngineParams<"burst.check">;
     if (legacy) checkDependentPlacement(legacy);
     const options = cli?.options ?? {
-      ...legacy, skill: legacy?.skills, without_skill: legacy?.without, approved: true, from_orchestrator: !legacy?.after, audience: "app" as const,
+      ...legacy, skill: legacy?.skills, without_skill: legacy?.without, approved: true, from_orchestrator: !legacy?.after,
     };
     const { after, repo, dir } = options;
     const result = await withCommandDeadline(deadline, async () => {
