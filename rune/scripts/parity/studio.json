@@ -1,0 +1,5 @@
+[
+  { "t": 0.05, "focus_key": "worker:studio:atlas:b" },
+  { "t": 0.10, "type": "key", "name": "Enter" },
+  { "t": 0.15, "focus_key": "worker:studio:atlas:b" }
+]

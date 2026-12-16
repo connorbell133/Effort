@@ -23,6 +23,11 @@ def nodes(node):
         yield from nodes(child)
 
 
+def rects(name):
+    tree = json.loads((Path(sys.argv[1]) / name).read_text(encoding="utf-8"))
+    return {e["key"]: e["rect"] for e in tree["elements"] if e.get("key")}
+
+
 def read(name):
     tree = json.loads((Path(sys.argv[1]) / name).read_text(encoding="utf-8"))
     by_key = {}
@@ -47,7 +52,8 @@ def opened(tree, host, other):
     assert send["role"] == "button" and "disabled" in states(send) and send["actions"] == ["focus"], send
     assert send["description"].startswith(f"Send the draft to Worker B in Atlas on host {host}."), send
     assert f"send:{other}:atlas:b" not in tree and f"transcript:{other}:atlas:b" not in tree
-    return [line["name"] for line in tree[f"transcript:{host}:atlas:b"]["children"]], tree[f"composer:{host}:atlas:b"].get("value", "")
+    lines = [n["name"] for n in nodes(tree[f"transcript:{host}:atlas:b"]) if n.get("key", "").startswith(f"message:{host}:atlas:b:")]
+    return lines, tree[f"composer:{host}:atlas:b"].get("value", "")
 
 
 initial = read("initial.json")
@@ -58,6 +64,14 @@ for row in namesakes:
     assert row["description"] == f"Open the conversation with Worker B (worker b) in Atlas on host {host}. Status: working.", row
     assert "click" in row["actions"] and "focus" in row["actions"], row
 assert initial["conversation-empty"]["name"] == "Select a session or worker in the sidebar."
+assert initial["sidebar-list"]["role"] == "list-box" and initial["sidebar-list"]["name"] == "Sessions and workers", initial["sidebar-list"]
+assert initial["row-menu:local:atlas"]["name"] == "Atlas: actions" and "row-menu:local:scratch" not in initial
+assert "make-effort:local:scratch" in initial and "disabled" in states(initial["make-effort:local:scratch"])
+
+# Focusing Studio's Worker B, below the list's end, reveals it inside the list's viewport.
+_, top, _, height = rects("studio.json")["sidebar-list"]
+_, y, _, h = rects("studio.json")["worker:studio:atlas:b"]
+assert top <= y and y + h <= top + height, (y, top, height)
 
 assert opened(read("studio.json"), "studio", "local") == (["Studio B started."], "")
 assert opened(read("local.json"), "local", "studio") == (

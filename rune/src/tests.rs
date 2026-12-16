@@ -10,11 +10,38 @@ use fixture::{array, str};
 use model::Selection;
 
 fn window() -> Runtime<Shell> {
-    let spec = shell();
-    let size = spec.size;
-    let mut rt = rune::App::new(spec).headless_runtime(size, Env::new(false, 1.0));
+    window_sized(shell().size)
+}
+
+fn window_sized(size: (f32, f32)) -> Runtime<Shell> {
+    let mut rt = rune::App::new(shell()).headless_runtime(size, Env::new(false, 1.0));
     rt.frame(0.0);
     rt
+}
+
+/// The window after every board observation in the trace, as `--scene observed` starts.
+fn observed(size: (f32, f32)) -> Runtime<Shell> {
+    let mut rt = window_sized(size);
+    rt.update(|s, _| {
+        for step in array(&fixture::trace()["steps"]) {
+            fixture::observe(&mut s.nav, &step["action"]);
+        }
+    });
+    rt.frame(0.0);
+    rt
+}
+
+/// The transcript's lines, read from its `message:` rows.
+fn transcript_lines(nodes: &[Value], target: &Target) -> Option<Vec<Value>> {
+    let mut log = Vec::new();
+    flatten(&node(nodes, &target.key("transcript"))?, &mut log);
+    let prefix = format!("{}:", target.key("message"));
+    Some(
+        log.iter()
+            .filter(|n| n["key"].as_str().is_some_and(|k| k.starts_with(&prefix)))
+            .map(|n| n["name"].clone())
+            .collect(),
+    )
 }
 
 fn press(rt: &mut Runtime<Shell>, key: Key) {
@@ -175,7 +202,10 @@ fn replays_the_navigation_fixture_through_the_window() {
         }
         if let Some(order) = expect["workerOrder"].as_array() {
             let session = open.as_ref().unwrap();
-            let prefix = format!("{}:", session.session_target().key("worker"));
+            let prefix = format!(
+                "{}:",
+                Target::session(&session.host, &session.session).key("worker")
+            );
             let rows: Vec<_> = nodes
                 .iter()
                 .filter_map(|n| n["key"].as_str()?.strip_prefix(&prefix).map(Value::from))
@@ -183,13 +213,7 @@ fn replays_the_navigation_fixture_through_the_window() {
             assert_eq!(&rows, order, "step {i}: worker order");
         }
         if let Some(output) = expect["output"].as_array() {
-            let log = node(&nodes, &open.as_ref().unwrap().key("transcript")).expect("transcript");
-            let lines: Vec<_> = log["children"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|m| m["name"].clone())
-                .collect();
+            let lines = transcript_lines(&nodes, open.as_ref().unwrap()).expect("transcript");
             assert_eq!(&lines, output, "step {i}: transcript");
         }
         if let Some(draft) = expect["draft"].as_str() {
@@ -207,46 +231,45 @@ fn replays_the_navigation_fixture_through_the_window() {
             );
         }
 
-        // Only the controls valid for what is open exist, and none of them can mutate.
-        let controls = conversation_controls(&rt);
-        let effort_actions = controls
-            .iter()
-            .any(|k| k.starts_with("sweep:") || k.starts_with("archive-effort:"));
+        // Only the controls valid for what is open exist, and none of them can mutate. Effort
+        // upkeep lives in the effort row's actions menu, as the renderer keeps it.
+        let open_session = open.as_ref().map(|t| Target::session(&t.host, &t.session));
+        let effort_actions = open_session
+            .as_ref()
+            .is_some_and(|t| node(&nodes, &t.key("row-menu")).is_some());
         if let Some(expected) = expect["effortActions"].as_bool() {
-            assert_eq!(
-                effort_actions, expected,
-                "step {i}: effort actions {controls:?}"
-            );
+            assert_eq!(effort_actions, expected, "step {i}: effort actions");
         }
-        let expected_controls: Vec<String> = match (
-            &selection,
-            read(&mut rt, |s| s.nav.open_session().map(|s| s.kind)),
-        ) {
-            (Selection::Open(t), Some(model::SessionKind::Plain)) => vec![t.key("make-effort")],
-            (Selection::Open(t), Some(model::SessionKind::Effort)) => {
-                let mut keys = vec![
-                    t.session_target().key("sweep"),
-                    t.session_target().key("archive-effort"),
-                ];
-                if t.worker.is_some() {
-                    keys.extend([t.key("composer"), t.key("send")]);
-                }
-                keys
-            }
+        let expected_controls: Vec<String> = match &selection {
+            Selection::Open(t) if t.worker.is_some() => vec![t.key("composer"), t.key("send")],
             _ => vec![],
         };
-        assert_eq!(controls, expected_controls, "step {i}: controls");
+        assert_eq!(
+            conversation_controls(&rt),
+            expected_controls,
+            "step {i}: controls"
+        );
         if expect["sessionKind"] == "session" {
             assert!(!effort_actions);
+            let promote =
+                node(&nodes, &open_session.unwrap().key("make-effort")).expect("make-effort");
+            assert!(has_state(&promote, "disabled"), "step {i}: {promote}");
         }
         assert_eq!(expect["outboundCommands"], 0);
         for n in nodes.iter().filter(|n| n["role"] == "button") {
+            // Only an effort row's menu trigger acts, and it only opens the menu.
+            if n["key"]
+                .as_str()
+                .is_some_and(|k| k.starts_with("row-menu:"))
+            {
+                continue;
+            }
             assert!(
                 has_state(n, "disabled")
                     && !n["actions"]
                         .as_array()
-                        .unwrap()
-                        .iter()
+                        .into_iter()
+                        .flatten()
                         .any(|a| a == "click"),
                 "step {i}: {n} can dispatch"
             );
@@ -312,14 +335,8 @@ fn namesakes_are_targeted_by_host_qualified_id_after_reordering() {
         "focused"
     ));
     assert_eq!(selected_rows(&nodes), [studio.key("worker")]);
-    let log = node(&nodes, &studio.key("transcript")).unwrap();
     assert_eq!(
-        log["children"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|m| m["name"].clone())
-            .collect::<Vec<_>>(),
+        transcript_lines(&nodes, &studio).unwrap(),
         ["Studio B started.", "Studio B keeps going."]
     );
     assert!(node(&nodes, &local.key("transcript")).is_none());
@@ -338,6 +355,15 @@ fn namesakes_are_targeted_by_host_qualified_id_after_reordering() {
         node(&nodes, "conversation-subtitle").unwrap()["name"],
         "Atlas · studio"
     );
+    let rex = node(&nodes, &studio.key("open-in-rex")).unwrap();
+    assert_eq!(rex["name"], "Open in Rex");
+    assert!(
+        rex["description"]
+            .as_str()
+            .unwrap()
+            .starts_with("Opens the Rex block for Worker B in Atlas on host studio.")
+    );
+    assert!(node(&nodes, &local.key("open-in-rex")).is_none());
 }
 
 #[test]
@@ -365,8 +391,10 @@ fn arrow_keys_move_through_the_sidebar_and_return_opens() {
         read(&mut rt, |s| s.nav.open_target().cloned()),
         Some(Target::worker("local", "atlas", "b"))
     );
-    press(&mut rt, Key::Down);
-    press(&mut rt, Key::Down);
+    // Hosts in order: local's Atlas and Scratch, then studio's Atlas and its worker.
+    for _ in 0..3 {
+        press(&mut rt, Key::Down);
+    }
     press(&mut rt, Key::Enter);
     assert_eq!(focused(&rt), ["worker:studio:atlas:b"]);
     assert_eq!(
@@ -375,7 +403,7 @@ fn arrow_keys_move_through_the_sidebar_and_return_opens() {
     );
     // Tab leaves the list for the conversation's controls, in reading order.
     press(&mut rt, Key::Tab);
-    assert_eq!(focused(&rt), ["sweep:studio:atlas"]);
+    assert_eq!(focused(&rt), ["composer:studio:atlas:b"]);
 }
 
 #[test]
@@ -404,9 +432,10 @@ fn transcript_scroll_positions_are_kept_per_host() {
         rt.settle_all();
         rt.frame(0.0);
         let bottom = offset(&rt, target);
+        let end = rt.scroll_max_f64(&target.key("transcript")).unwrap().1;
         assert!(
-            bottom > 1000.0,
-            "a new transcript opens at its end ({bottom})"
+            bottom > 800.0 && (bottom - end).abs() < 0.5,
+            "a new transcript opens at its end ({bottom} of {end})"
         );
         // shortcut: headless wheel input left the viewport still, so this scrolls as Tx does.
         rt.update(|_, tx| {
@@ -447,4 +476,210 @@ fn transcript_scroll_positions_are_kept_per_host() {
         "{} not at end {end}",
         offset(&rt, &local)
     );
+}
+
+#[test]
+fn effort_upkeep_is_in_the_effort_rows_actions_menu() {
+    let mut rt = window();
+    let atlas = Target::session("local", "atlas");
+    let nodes = tree(&rt);
+    let trigger = node(&nodes, &atlas.key("row-menu")).expect("menu trigger");
+    assert_eq!(trigger["name"], "Atlas: actions");
+    assert!(node(&nodes, &Target::session("local", "scratch").key("row-menu")).is_none());
+    assert!(
+        node(&nodes, &atlas.key("sweep")).is_none(),
+        "closed until opened"
+    );
+
+    act(&mut rt, &atlas.key("row-menu"), Action::Click);
+    rt.settle_all();
+    rt.frame(0.0);
+    let nodes = tree(&rt);
+    assert!(has_state(
+        &node(&nodes, &atlas.key("row-menu")).unwrap(),
+        "expanded"
+    ));
+    let sweep = node(&nodes, &atlas.key("sweep")).expect("sweep");
+    let archive = node(&nodes, &atlas.key("archive-effort")).expect("archive");
+    assert_eq!(sweep["name"], "Sweep finished work…");
+    assert_eq!(sweep["role"], "menu-item");
+    assert_eq!(archive["name"], "Archive effort…");
+    assert!(sweep["description"].as_str().unwrap().starts_with(
+        "Preview cleaning up merged work in the Atlas on host local effort before anything changes."
+    ));
+    assert!(archive["description"].as_str().unwrap().starts_with(
+        "Preview archiving the Atlas on host local effort and what it leaves on disk."
+    ));
+    for item in [&sweep, &archive] {
+        assert!(has_state(item, "disabled"), "{item}");
+        assert!(
+            !item["actions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|a| a == "click")
+        );
+    }
+    assert!(
+        has_state(&sweep, "focused"),
+        "the menu focuses its first item"
+    );
+
+    press(&mut rt, Key::Escape);
+    rt.settle_all();
+    rt.frame(0.0);
+    let nodes = tree(&rt);
+    assert!(node(&nodes, &atlas.key("sweep")).is_none());
+    assert!(has_state(
+        &node(&nodes, &atlas.key("session")).unwrap(),
+        "focused"
+    ));
+}
+
+fn rect(rt: &Runtime<Shell>, key: &str) -> [f32; 4] {
+    let found: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| e.key.as_deref() == Some(key))
+        .collect();
+    assert_eq!(found.len(), 1, "{key}");
+    found[0].rect
+}
+
+fn assert_rects(rt: &Runtime<Shell>, expected: &[(&str, [f32; 4])]) {
+    let wrong: Vec<_> = expected
+        .iter()
+        .map(|(key, want)| (*key, *want, rect(rt, key)))
+        .filter(|(_, want, got)| want.iter().zip(got).any(|(a, b)| (a - b).abs() > 0.01))
+        .collect();
+    assert!(wrong.is_empty(), "(key, React, Rune): {wrong:#?}");
+}
+
+/// Rects measured in the React renderer at 960 × 600 and 1280 × 800, scale 1, with the same
+/// fixture and the open worker's row focused (the evidence folder's `eft-parity-react-*.json`).
+#[test]
+fn matches_the_renderer_geometry() {
+    let local = Target::worker("local", "atlas", "b");
+    let studio = Target::worker("studio", "atlas", "b");
+    let mut rt = observed((960.0, 600.0));
+    open_by_keyboard(&mut rt, &local);
+    rt.settle_all();
+    rt.frame(0.0);
+    assert_rects(
+        &rt,
+        &[
+            ("sidebar", [0.0, 0.0, 256.0, 600.0]),
+            ("sidebar-toggle", [8.0, 10.0, 32.0, 32.0]),
+            ("wordmark", [50.0, 16.0, 5089.0 * 20.0 / 1495.0, 20.0]),
+            ("project-scope", [8.0, 60.0, 239.0, 32.0]),
+            ("sidebar-list", [0.0, 136.0, 255.0, 368.0]),
+            ("shelf:local", [10.0, 136.0, 235.0, 32.0]),
+            ("session:local:atlas", [8.0, 177.0, 239.0, 32.0]),
+            ("collapse:local:atlas", [193.0, 181.0, 24.0, 24.0]),
+            ("row-menu:local:atlas", [217.0, 181.0, 24.0, 24.0]),
+            ("bursts-section:local:atlas", [36.0, 210.0, 211.0, 32.0]),
+            ("worker:local:atlas:a", [8.0, 243.0, 239.0, 36.0]),
+            ("worker:local:atlas:inserted", [8.0, 280.0, 239.0, 36.0]),
+            ("worker:local:atlas:b", [8.0, 317.0, 239.0, 36.0]),
+            ("session:local:scratch", [8.0, 362.0, 239.0, 32.0]),
+            ("no-blocks:local:scratch", [8.0, 395.0, 239.0, 32.0]),
+            ("make-effort:local:scratch", [8.0, 428.0, 239.0, 34.0]),
+            ("shelf:studio", [10.0, 463.0, 235.0, 32.0]),
+            ("setup-guide", [8.0, 508.0, 239.0, 44.0]),
+            ("settings", [8.0, 560.0, 32.0, 32.0]),
+            ("conversation-header", [256.0, 0.0, 704.0, 52.0]),
+            ("right-panel-toggle", [919.0, 12.0, 28.0, 28.0]),
+            ("message:local:atlas:b:0", [308.0, 78.0, 600.0, 22.75]),
+            ("message:local:atlas:b:1", [308.0, 108.75, 600.0, 22.75]),
+            ("composer-row:local:atlas:b", [304.0, 472.0, 608.0, 108.0]),
+            ("composer:local:atlas:b", [317.0, 485.0, 582.0, 50.0]),
+            ("send:local:atlas:b", [871.0, 539.0, 32.0, 32.0]),
+        ],
+    );
+    assert_eq!(rect(&rt, "conversation-title")[0], 348.0);
+    assert!(
+        rt.elements()
+            .iter()
+            .all(|e| !e.key.as_deref().unwrap_or("").starts_with("inspector"))
+    );
+
+    // Opening Studio's Worker B, below the list's end, scrolls it into view as Chromium's
+    // focus() does: centred if needed, so the list stops at its end (110 points down). The
+    // reveal reads the presented frame, so it lands on a later one, before Return opens the row.
+    act(&mut rt, &studio.key("worker"), Action::Focus);
+    rt.frame(0.25);
+    rt.frame(0.5);
+    press(&mut rt, Key::Enter);
+    assert_rects(
+        &rt,
+        &[
+            ("worker:studio:atlas:b", [8.0, 460.0, 239.0, 36.0]),
+            ("shelf:local", [10.0, 26.0, 235.0, 32.0]),
+            ("message:studio:atlas:b:0", [308.0, 78.0, 600.0, 22.75]),
+        ],
+    );
+
+    // Wide enough to dock it, the session inspector opens at 380 points and the chat narrows.
+    let mut rt = observed((1280.0, 800.0));
+    open_by_keyboard(&mut rt, &studio);
+    rt.settle_all();
+    rt.frame(0.0);
+    assert_rects(
+        &rt,
+        &[
+            ("sidebar-list", [0.0, 136.0, 255.0, 568.0]),
+            ("worker:studio:atlas:b", [8.0, 570.0, 239.0, 36.0]),
+            ("conversation-header", [256.0, 0.0, 644.0, 52.0]),
+            ("inspector:studio:atlas:b", [900.0, 0.0, 380.0, 800.0]),
+            (
+                "inspector-tab:session",
+                [909.0, 14.0, rect(&rt, "inspector-tab:session")[2], 24.0],
+            ),
+            ("right-panel-toggle", [1239.0, 12.0, 28.0, 28.0]),
+            ("composer-row:studio:atlas:b", [304.0, 672.0, 548.0, 108.0]),
+            ("composer:studio:atlas:b", [317.0, 685.0, 522.0, 50.0]),
+            ("send:studio:atlas:b", [811.0, 739.0, 32.0, 32.0]),
+        ],
+    );
+    let toggle = node(&tree(&rt), "right-panel-toggle").unwrap();
+    assert!(has_state(&toggle, "checked"), "{toggle}");
+}
+
+#[test]
+fn the_inspector_docks_by_the_renderers_rule() {
+    use view::inspector_width;
+    assert_eq!(inspector_width(960.0), None);
+    assert_eq!(inspector_width(1015.0), None, "a 759-point row is a sheet");
+    assert_eq!(
+        inspector_width(1016.0),
+        Some(320.0),
+        "docked at its narrowest"
+    );
+    assert_eq!(
+        inspector_width(1060.0),
+        Some(364.0),
+        "the chat keeps 27.5rem"
+    );
+    assert_eq!(inspector_width(1280.0), Some(380.0));
+}
+
+#[test]
+fn the_rex_mark_draws_the_renderers_outline() {
+    let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let source = theme::REX_SOURCE;
+    let shapes = &source[source.find("<path").unwrap()..source.find("</g>").unwrap()];
+    assert!(squash(theme::REX.body).contains(&squash(shapes)));
+}
+
+#[test]
+fn the_wordmark_copy_draws_the_renderers_paths() {
+    let paths = |svg: &str| -> Vec<String> {
+        svg.split("<path")
+            .skip(1)
+            .map(|p| p.split("/>").next().unwrap().to_owned())
+            .collect()
+    };
+    let copy = include_str!("../assets/effort-wordmark.svg");
+    assert!(!paths(theme::WORDMARK_SOURCE).is_empty());
+    assert_eq!(paths(copy), paths(theme::WORDMARK_SOURCE));
 }

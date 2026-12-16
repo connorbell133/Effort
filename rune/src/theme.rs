@@ -1,0 +1,327 @@
+//! Effort's renderer tokens and icons, from `packages/ui/src/index.css` and lucide-react 0.564.
+//! Each value names the CSS token or class it comes from, so a change on the React side can be
+//! followed here. Where CSS mixes colours, the comment gives the mix and the hex is its result.
+
+use rune::tok::TextStyle;
+use rune::{Color, Icon, hex, oklch};
+
+/// `--font-sans` starts with `-apple-system`: SF on macOS. Only that name: given the CSS list with
+/// Inter in it, Rune drew the bundled Inter (2% wider than the renderer's text).
+pub const FONT_SANS: &str = "-apple-system";
+
+/// Tailwind `text-sm` (14/20) and `text-xs` (12/16), at `font-normal` and `font-medium`.
+pub const SM: TextStyle = TextStyle::new(14.0, 400.0).lh(20.0);
+pub const SM_MEDIUM: TextStyle = TextStyle::new(14.0, 500.0).lh(20.0);
+pub const XS: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
+pub const XS_MEDIUM: TextStyle = TextStyle::new(12.0, 500.0).lh(16.0);
+/// Assistant prose: `text-sm leading-relaxed` (14 × 1.625).
+pub const MESSAGE: TextStyle = TextStyle::new(14.0, 400.0).lh(22.75);
+/// The composer textarea: `--font-size-prompt` falls back to `text-sm`, at a 21 pt line.
+pub const PROMPT: TextStyle = TextStyle::new(14.0, 400.0).lh(21.0);
+
+/// `--chat-content-max-width` (46rem).
+pub const CHAT_MAX_W: f32 = 736.0;
+/// `.chat-composer-lane` and `.messages-timeline-scroll` inline padding at `sm` and up (3rem).
+pub const CHAT_LANE_INSET: f32 = 48.0;
+/// `--workspace-topbar-height`.
+pub const TOPBAR_H: f32 = 52.0;
+/// The sidebar's default width (`threadSidebarWidth`), its 1 px `border-r` included.
+pub const SIDEBAR_W: f32 = 256.0;
+/// `rightPanelLayout.ts`: the inspector docks, open, when the row beside the sidebar is at
+/// least `(20 + 27.5)rem`, at `23.75rem` wide, capped at 70 % of the window and at what leaves
+/// the chat `27.5rem`.
+pub const INSPECTOR_DOCK_ROW: f32 = (20.0 + 27.5) * 16.0;
+pub const INSPECTOR_W: f32 = 23.75 * 16.0;
+pub const INSPECTOR_MIN_W: f32 = 20.0 * 16.0;
+pub const CHAT_MIN_W: f32 = 27.5 * 16.0;
+
+pub struct Palette {
+    pub dark: bool,
+    pub bg: Color,
+    pub fg: Color,
+    pub muted: Color,
+    pub border: Color,
+    /// `bg-sidebar`, under the [`GRAIN_RGBA`] tile.
+    pub sidebar: Color,
+    /// `--sidebar-icon-color`: 85 % muted over the sidebar.
+    pub sidebar_icon: Color,
+    pub row_hover: Color,
+    pub row_active: Color,
+    /// The light theme's `ring-1 ring-inset ring-sidebar-border/70` on the active row.
+    pub row_active_ring: Option<Color>,
+    pub ring: Color,
+    pub info: Color,
+    pub destructive: Color,
+    /// `bg-muted`, the setup guide's progress track.
+    pub muted_surface: Color,
+    /// `--chat-composer-glass-surface` at `--glass-opacity` (80 %) over the page.
+    pub composer: Color,
+    pub composer_outline: Color,
+    /// `bg-accent`: the open inspector tab and the pressed panel toggle.
+    pub accent: Color,
+    /// `dropdown-glass`: `--popover` at 18 % + 80 % of the rest, unblurred, and its 1 px border.
+    pub popover: Color,
+    pub popover_border: Color,
+}
+
+impl Palette {
+    pub fn new(dark: bool) -> Self {
+        let c = |s| hex(s).expect("palette colour");
+        if dark {
+            let fg = c("#f5f5f5");
+            Self {
+                dark,
+                bg: c("#171717"),
+                fg,
+                muted: c("#a3a3a3"),
+                border: c("#303030"),
+                sidebar: c("#1c1c1c"),
+                // 85 % #a3a3a3 over #1c1c1c
+                sidebar_icon: c("#8f8f8f"),
+                row_hover: fg.alpha(0.08),
+                row_active: fg.alpha(0.11),
+                row_active_ring: None,
+                ring: oklch(0.571, 0.21, 264.0),
+                // `--color-blue-400`
+                info: oklch(0.707, 0.165, 254.624),
+                // `color-mix(in srgb, var(--color-red-500) 90%, white)`
+                destructive: c("#fb414a"),
+                muted_surface: Color::WHITE.alpha(0.03),
+                // `--surface-raised` (#212121) at 80 % over #171717
+                composer: c("#1f1f1f"),
+                composer_outline: Color::WHITE.alpha(0.05),
+                accent: Color::WHITE.alpha(0.04),
+                // `--card` #212121
+                popover: c("#212121").alpha(0.836),
+                popover_border: fg.alpha(0.1),
+            }
+        } else {
+            let (fg, border) = (c("#171717"), c("#e5e5e5"));
+            Self {
+                dark,
+                bg: c("#ffffff"),
+                fg,
+                muted: c("#707070"),
+                border,
+                sidebar: c("#f5f5f5"),
+                // 85 % #707070 over #f5f5f5
+                sidebar_icon: c("#848484"),
+                row_hover: c("#fafafa"),
+                row_active: c("#ffffff"),
+                row_active_ring: Some(border.alpha(0.7)),
+                ring: oklch(0.488, 0.217, 264.0),
+                // `--color-blue-700`
+                info: oklch(0.488, 0.243, 264.376),
+                // `--color-red-500`
+                destructive: c("#fb2c36"),
+                muted_surface: c("#fafafa"),
+                // `--card` (#fafafa) at 80 % over white
+                composer: c("#fbfbfb"),
+                composer_outline: Color::BLACK.alpha(0.08),
+                // `--sidebar`
+                accent: c("#f5f5f5"),
+                // `--card` #fafafa
+                popover: c("#fafafa").alpha(0.836),
+                popover_border: fg.alpha(0.1),
+            }
+        }
+    }
+}
+
+/// `surface-grain`: Chromium's rendering of the CSS fractal-noise tile at 1x, captured from the
+/// reference renderer, as 256 × 256 straight-alpha sRGB RGBA8 (the PNG's pixels, undecoded so the
+/// shell needs no PNG decoder). Tiled at 256 pt, as `--surface-grain-size` sets it.
+pub const GRAIN_RGBA: &[u8] = include_bytes!("../assets/surface-grain-1x.rgba");
+pub const GRAIN_TILE: u32 = 256;
+
+macro_rules! lucide {
+    ($name:ident, $id:literal, $stroke:literal, $body:literal) => {
+        pub static $name: Icon = Icon {
+            name: $id,
+            view: 24.0,
+            body: concat!(
+                r#"<g fill="none" stroke="currentColor" stroke-width=""#,
+                $stroke,
+                r#"" stroke-linecap="round" stroke-linejoin="round">"#,
+                $body,
+                "</g>"
+            ),
+        };
+    };
+}
+
+lucide!(
+    ACTIVITY,
+    "activity",
+    "2",
+    r#"<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/>"#
+);
+lucide!(
+    INBOX,
+    "inbox",
+    "2",
+    r#"<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>"#
+);
+lucide!(
+    LIST_TODO,
+    "list-todo",
+    "2",
+    r#"<path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><rect x="3" y="4" width="6" height="6" rx="1"/>"#
+);
+lucide!(
+    BOXES,
+    "boxes",
+    "2",
+    r#"<path d="M2.97 12.92A2 2 0 0 0 2 14.63v3.24a2 2 0 0 0 .97 1.71l3 1.8a2 2 0 0 0 2.06 0L12 19v-5.5l-5-3-4.03 2.42Z"/><path d="m7 16.5-4.74-2.85"/><path d="m7 16.5 5-3"/><path d="M7 16.5v5.17"/><path d="M12 13.5V19l3.97 2.38a2 2 0 0 0 2.06 0l3-1.8a2 2 0 0 0 .97-1.71v-3.24a2 2 0 0 0-.97-1.71L17 10.5l-5 3Z"/><path d="m17 16.5-5-3"/><path d="m17 16.5 4.74-2.85"/><path d="M17 16.5v5.17"/><path d="M7.97 4.42A2 2 0 0 0 7 6.13v4.37l5 3 5-3V6.13a2 2 0 0 0-.97-1.71l-3-1.8a2 2 0 0 0-2.06 0l-3 1.8Z"/><path d="M12 8 7.26 5.15"/><path d="m12 8 4.74-2.85"/><path d="M12 13.5V8"/>"#
+);
+lucide!(
+    ZAP,
+    "zap",
+    "2",
+    r#"<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>"#
+);
+lucide!(
+    ELLIPSIS,
+    "ellipsis",
+    "2",
+    r#"<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>"#
+);
+lucide!(
+    BRUSH_CLEANING,
+    "brush-cleaning",
+    "2",
+    r#"<path d="m16 22-1-4"/><path d="M19 14a1 1 0 0 0 1-1v-1a2 2 0 0 0-2-2h-3a1 1 0 0 1-1-1V4a2 2 0 0 0-4 0v5a1 1 0 0 1-1 1H6a2 2 0 0 0-2 2v1a1 1 0 0 0 1 1"/><path d="M19 14H5l-1.973 6.767A1 1 0 0 0 4 22h16a1 1 0 0 0 .973-1.233z"/><path d="m8 22 1-4"/>"#
+);
+lucide!(
+    ARCHIVE,
+    "archive",
+    "2",
+    r#"<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>"#
+);
+lucide!(
+    PANEL_LEFT_CLOSE,
+    "panel-left-close",
+    "2",
+    r#"<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m16 15-3-3 3-3"/>"#
+);
+lucide!(
+    PANEL_RIGHT,
+    "panel-right",
+    "2",
+    r#"<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/>"#
+);
+lucide!(
+    CHEVRON_DOWN,
+    "chevron-down",
+    "2",
+    r#"<path d="m6 9 6 6 6-6"/>"#
+);
+lucide!(
+    SEARCH,
+    "search",
+    "2",
+    r#"<path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/>"#
+);
+lucide!(
+    PLUS,
+    "plus",
+    "2",
+    r#"<path d="M5 12h14"/><path d="M12 5v14"/>"#
+);
+lucide!(
+    BOT,
+    "bot",
+    "1.5",
+    r#"<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>"#
+);
+lucide!(
+    CIRCLE_DASHED,
+    "circle-dashed",
+    "2",
+    r#"<path d="M10.1 2.182a10 10 0 0 1 3.8 0"/><path d="M13.9 21.818a10 10 0 0 1-3.8 0"/><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7"/><path d="M2.182 13.9a10 10 0 0 1 0-3.8"/><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69"/><path d="M21.818 10.1a10 10 0 0 1 0 3.8"/><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69"/><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7"/>"#
+);
+lucide!(
+    TERMINAL,
+    "terminal",
+    "2",
+    r#"<path d="M12 19h8"/><path d="m4 17 6-6-6-6"/>"#
+);
+lucide!(
+    TERMINAL_THIN,
+    "terminal-1.5",
+    "1.5",
+    r#"<path d="M12 19h8"/><path d="m4 17 6-6-6-6"/>"#
+);
+lucide!(
+    CHECK_CHECK,
+    "check-check",
+    "2",
+    r#"<path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/>"#
+);
+lucide!(
+    LIST_FILTER,
+    "list-filter",
+    "2",
+    r#"<path d="M2 5h20"/><path d="M6 12h12"/><path d="M9 19h6"/>"#
+);
+lucide!(
+    CIRCLE_ALERT,
+    "circle-alert",
+    "2",
+    r#"<circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/>"#
+);
+lucide!(
+    SETTINGS,
+    "settings",
+    "2",
+    r#"<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/>"#
+);
+lucide!(
+    LOADER_CIRCLE,
+    "loader-circle",
+    "2",
+    r#"<path d="M21 12a9 9 0 1 1-6.219-8.56"/>"#
+);
+lucide!(
+    PAPERCLIP,
+    "paperclip",
+    "2",
+    r#"<path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/>"#
+);
+lucide!(
+    MIC,
+    "mic",
+    "2",
+    r#"<path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/>"#
+);
+// `sidebar/EffortIcon.tsx`: the ▱ effort silhouette.
+lucide!(EFFORT, "effort", "1.5", r#"<path d="M7 5h15l-5 14H2Z"/>"#);
+
+/// The send button's arrow, drawn inline in `ChatComposer.tsx` on a 14 pt grid.
+pub static ARROW_UP: Icon = Icon {
+    name: "send-arrow",
+    view: 14.0,
+    body: r#"<path d="M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+/// `RexIcon`: the mascot outline (`packages/ui/src/assets/logo-outline-*.svg`) at the
+/// `stroke-width="14"` the button mark gives it, white in dark and black in light.
+pub static REX: Icon = Icon {
+    name: "rex",
+    view: 168.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="14" stroke-linejoin="round"><path d="M79 17 C93 16 111 17 127 23 C148 31 160 47 159 65 C158 88 137 109 109 118 C100 121 88 123 73 124 C86 128 100 129 111 129 C106 148 93 158 76 159 C56 160 42 150 35 136 C32 131 22 131 21 125 C19 119 28 116 29 112 C31 106 13 105 12 98 C11 92 23 88 26 82 C31 73 25 69 17 64 C8 59 11 52 20 51 C29 50 36 46 34 39 C33 34 29 28 35 25 C41 22 50 31 56 27 C61 24 57 13 64 10 C70 6 75 13 79 17 Z"/> <ellipse cx="68" cy="94" rx="10.5" ry="13"/></g>"#,
+};
+#[cfg(test)]
+pub const REX_SOURCE: &str = include_str!("../../packages/ui/src/assets/logo-outline-white.svg");
+
+/// The renderer's wordmark (`packages/ui/src/assets/effort-wordmark.svg`), masked in the text
+/// colour as `SidebarWordmark` draws it. Rune caps an icon's viewBox at 4096, so this copy halves
+/// the 5089 × 1495 viewBox and scales the same paths by 0.5; a test keeps the paths in step.
+#[cfg(test)]
+pub const WORDMARK_SOURCE: &str = include_str!("../../packages/ui/src/assets/effort-wordmark.svg");
+pub static WORDMARK: Icon = Icon::svg(
+    "effort-wordmark",
+    include_str!("../assets/effort-wordmark.svg"),
+);
+/// `aspect-[5089/1495] h-5`.
+pub const WORDMARK_SIZE: (f32, f32) = (20.0 * 5089.0 / 1495.0, 20.0);

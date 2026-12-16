@@ -2,11 +2,12 @@
 
 mod fixture;
 mod model;
+mod theme;
 mod view;
 
 use std::collections::HashMap;
 
-use rune::{AppSpec, TextEdit, Tx};
+use rune::{AppSpec, Pixels, TextEdit, Tx};
 
 use model::{Navigator, Target};
 
@@ -16,6 +17,10 @@ pub struct Shell {
     drafts: HashMap<Target, TextEdit>,
     /// Where each transcript was left above its end, restored when it mounts again.
     scroll: HashMap<Target, f32>,
+    /// The effort row whose actions menu is open.
+    menu: Option<Target>,
+    /// The sidebar's `surface-grain` texture, decoded once.
+    grain: Pixels,
 }
 
 impl Shell {
@@ -24,6 +29,21 @@ impl Shell {
             nav: fixture::navigator(&fixture::trace()),
             drafts: HashMap::new(),
             scroll: HashMap::new(),
+            menu: None,
+            grain: Pixels::from_rgba(
+                theme::GRAIN_TILE,
+                theme::GRAIN_TILE,
+                theme::GRAIN_RGBA.to_vec(),
+            ),
+        }
+    }
+
+    /// Opens or closes an effort row's actions menu; closing returns focus to the row.
+    fn toggle_menu(&mut self, session: Target, tx: &mut Tx) {
+        if self.menu.take().as_ref() != Some(&session) {
+            self.menu = Some(session);
+        } else {
+            tx.focus(session.key("session"), false);
         }
     }
 
@@ -58,6 +78,7 @@ fn shell() -> AppSpec<Shell> {
                 fixture::observe(&mut s.nav, &step["action"]);
             }
         })],
+        families: (theme::FONT_SANS, "ui-monospace"),
         ..AppSpec::new("Effort", (960.0, 600.0), Shell::from_fixture, view::view)
     }
 }

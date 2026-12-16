@@ -63,6 +63,15 @@ permission to expand a port ticket into a cross-client refactor.
   For repeated controls, verify an agent selects the correct host and resource even when
   labels match or the rows reorder. Verify native macOS accessibility on a live window.
 
+## Match the renderer by measurement
+
+Compare every screen against Effort's React renderer (`packages/ui`) in the same viewport
+size, backing scale, theme, fixture and interaction state (what is open, focused, typed and
+scrolled), never by eye across mismatched states. Take sizes, colours and assets from the
+renderer's source and tokens, and measure both renders. Keep a geometry regression test for
+the screen's critical components, and record any remaining difference in the PR rather than
+calling the screen identical.
+
 ## Review gate
 
 For every PR, identify the concrete behavior and affected domain, check the dependency

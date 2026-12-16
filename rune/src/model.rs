@@ -34,27 +34,39 @@ impl Target {
     /// Each ID is percent-encoded, so a `:` inside an engine ID can't shift the tuple and two
     /// different targets never share a key. `/` is encoded too: Rune reads it as a key path.
     pub fn key(&self, purpose: &str) -> String {
-        let mut key = purpose.to_owned();
-        for id in [Some(&self.host), Some(&self.session), self.worker.as_ref()]
-            .into_iter()
-            .flatten()
-        {
-            key.push(':');
-            for c in id.chars() {
-                match c {
-                    '%' => key.push_str("%25"),
-                    ':' => key.push_str("%3A"),
-                    '/' => key.push_str("%2F"),
-                    c => key.push(c),
-                }
-            }
-        }
-        key
+        encode_key(
+            purpose,
+            [Some(&self.host), Some(&self.session), self.worker.as_ref()]
+                .into_iter()
+                .flatten(),
+        )
     }
 
+    #[cfg(test)]
     pub fn session_target(&self) -> Self {
         Self::session(&self.host, &self.session)
     }
+}
+
+/// The key of a control or region for a whole host, encoded as [`Target::key`] encodes IDs.
+pub fn host_key(purpose: &str, host: &str) -> String {
+    encode_key(purpose, [&host.to_owned()])
+}
+
+fn encode_key<'a>(purpose: &str, ids: impl IntoIterator<Item = &'a String>) -> String {
+    let mut key = purpose.to_owned();
+    for id in ids {
+        key.push(':');
+        for c in id.chars() {
+            match c {
+                '%' => key.push_str("%25"),
+                ':' => key.push_str("%3A"),
+                '/' => key.push_str("%2F"),
+                c => key.push(c),
+            }
+        }
+    }
+    key
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
