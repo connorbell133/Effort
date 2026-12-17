@@ -311,16 +311,22 @@ try {
   if ((await node(k("cap-input")))?.value !== String(savedCap() ?? "")) await press("Escape");
   await act(k("cap-reset"));
   await until("Rune's reset", () => savedCap() === undefined);
-  await until("the renderer to show the reset", async () => (await webCap.inputValue()) === "");
+  // With the override gone both clients show the inherited built-in 0 (measured live), and no Reset.
+  const inherited = "0";
+  const webReset = page.getByRole("button", { name: `Reset ${CAP}` });
+  await runeSees("the reset in Rune", st => !by(st, k("cap-reset")) && by(st, k("cap-input"))?.value === inherited);
+  await until("the renderer to show the reset", async () => (await webCap.inputValue()) === inherited && (await webReset.count()) === 0);
   await webCap.fill("2");
   await webCap.press("Enter");
   await until("the renderer's 2", () => savedCap() === 2);
   await runeSees("the renderer's 2 in Rune", st => by(st, k("cap-input"))?.value === "2");
   await page.getByRole("button", { name: `Reset ${CAP}` }).click();
   await until("the renderer's reset", () => savedCap() === undefined);
-  await runeSees("the renderer's reset in Rune", st => by(st, k("cap-input"))?.value === "" && !by(st, k("cap-reset")));
+  await runeSees("the renderer's reset in Rune", st => by(st, k("cap-input"))?.value === inherited && !by(st, k("cap-reset")));
+  await until("the renderer's own Reset gone", async () => (await webCap.inputValue()) === inherited && (await webReset.count()) === 0);
   await phase(7, "reset");
-  log("reset", { saved: savedCap() ?? null });
+  log("reset", { saved: savedCap() ?? null, rune: (await node(k("cap-input"))).value, runeReset: !!(await node(k("cap-reset"))),
+    electron: await webCap.inputValue(), electronReset: await webReset.count() });
 
   // 8. EFT-290: the renderer saves the project setup while Rune holds an edit; Rune asks first.
   const before = project();
