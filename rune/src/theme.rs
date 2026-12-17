@@ -406,6 +406,66 @@ lucide!(
     r#"<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/>"#
 );
 lucide!(
+    FILE_PLUS,
+    "file-plus",
+    "2",
+    r#"<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M9 15h6"/><path d="M12 18v-6"/>"#
+);
+lucide!(
+    FILE_MINUS,
+    "file-minus",
+    "2",
+    r#"<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M9 15h6"/>"#
+);
+lucide!(
+    FILE_DIFF,
+    "file-diff",
+    "2",
+    r#"<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M9 10h6"/><path d="M12 13V7"/><path d="M9 17h6"/>"#
+);
+lucide!(
+    FILE_PEN,
+    "file-pen",
+    "2",
+    r#"<path d="M12.659 22H18a2 2 0 0 0 2-2V8a2.4 2.4 0 0 0-.706-1.706l-3.588-3.588A2.4 2.4 0 0 0 14 2H6a2 2 0 0 0-2 2v9.34"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10.378 12.622a1 1 0 0 1 3 3.003L8.36 20.637a2 2 0 0 1-.854.506l-2.867.837a.5.5 0 0 1-.62-.62l.836-2.869a2 2 0 0 1 .506-.853z"/>"#
+);
+lucide!(
+    FILE_SYMLINK,
+    "file-symlink",
+    "2",
+    r#"<path d="M4 11V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.706.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h7"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="m10 18 3-3-3-3"/>"#
+);
+lucide!(
+    CHEVRONS_DOWN_UP,
+    "chevrons-down-up",
+    "2",
+    r#"<path d="m7 20 5-5 5 5"/><path d="m7 4 5 5 5-5"/>"#
+);
+lucide!(
+    CHEVRONS_UP_DOWN,
+    "chevrons-up-down",
+    "2",
+    r#"<path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/>"#
+);
+lucide!(
+    COLUMNS_2,
+    "columns-2",
+    "2",
+    r#"<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M12 3v18"/>"#
+);
+lucide!(
+    ROWS_3,
+    "rows-3",
+    "2",
+    r#"<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M21 9H3"/><path d="M21 15H3"/>"#
+);
+lucide!(
+    TEXT_WRAP,
+    "text-wrap",
+    "2",
+    r#"<path d="m16 16-3 3 3 3"/><path d="M3 12h14.5a1 1 0 0 1 0 7H13"/><path d="M3 19h6"/><path d="M3 5h18"/>"#
+);
+lucide!(
     GIT_BRANCH,
     "git-branch",
     "2",

@@ -49,6 +49,7 @@ async function owner(label) {
       return { messages: [{ id: "m", role: "user", text: `${label} mail@${label}` }] };
     }),
     capture: record("capture", () => "screen"),
+    diff: record("diff", () => ({ source: "checkout", base: null, branch: label, files: [], note: null })),
   };
   const listeners = new Set();
   const server = serveBridge(handlers, listener => (listeners.add(listener), () => listeners.delete(listener)), undefined, undefined, {
@@ -130,6 +131,20 @@ test("namesakes stay on their own owner, with ids and text as the owner wrote th
   assert.equal(a.frames.some(f => f.patch || f.event), false);
 });
 
+test("changes are read from the named host's bridge and wrapped as the engine answers them", { timeout: 5000 }, async t => {
+  const [studio, attic] = [await owner("studio"), await owner("attic")];
+  t.after(() => (studio.close(), attic.close()));
+  const a = start("studio", studio);
+  t.after(a.end);
+  await a.greeted();
+  const answer = await a.ask("block.diff", { effort: "Atlas", block: "block:a" });
+  assert.deepEqual(answer.result, { status: "ready", diff: { source: "checkout", base: null, branch: "studio", files: [], note: null } });
+  await a.ask("block.diff", { effort: "Atlas", block: "block:a", recorded: true });
+  assert.deepEqual(studio.calls.filter(([method]) => method === "diff"),
+    [["diff", "Atlas", "block:a", false], ["diff", "Atlas", "block:a", true]]);
+  assert.equal(attic.calls.length, 0);
+});
+
 test("only the bridge's positive answer is delivered; everything else is reported once", { timeout: 5000 }, async t => {
   const studio = await owner("studio");
   t.after(studio.close);
@@ -177,7 +192,7 @@ test("a host is offered only what its bridge lists", { timeout: 5000 }, async t 
   t.after(a.end);
   await a.greeted();
   const { result } = await a.ask("ping");
-  assert.deepEqual(result.protocol.operations, ["portfolio", "board", "transcript.slice", "screen"]);
+  assert.deepEqual(result.protocol.operations, ["portfolio", "board", "transcript.slice", "screen", "block.diff"]);
 });
 
 test("a dropped host ends the relay; the next one reads afresh and repeats nothing", { timeout: 5000 }, async t => {

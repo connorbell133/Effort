@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod changes;
 mod dashboard;
 mod engine;
 mod fixture;
@@ -43,6 +44,8 @@ pub struct Shell {
     burst_config: bool,
     /// Set when the window reads from installed engines instead of the fixture.
     live: Option<live::Live>,
+    /// The open worker's Changes tab.
+    changes: changes::Changes,
     /// Inbox marks and filters, and what this window sent.
     operator: operator::Operator,
     /// Inbox items shown as macOS notifications, and their clicks.
@@ -68,6 +71,7 @@ pub enum Panel {
     Work,
     Blocks,
     Bursts,
+    Changes,
 }
 
 impl Shell {
@@ -79,6 +83,7 @@ impl Shell {
             scroll: HashMap::new(),
             menu: None,
             live: None,
+            changes: changes::Changes::default(),
             operator: operator::Operator::default(),
             notes: Default::default(),
             attachments: HashMap::new(),
