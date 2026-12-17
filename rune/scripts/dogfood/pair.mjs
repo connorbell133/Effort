@@ -190,6 +190,7 @@ async function openRune(tag) {
     stdio: ["pipe", "pipe", "pipe"],
   });
   child.stderr.on("data", d => writeFileSync(join(out, `rune-${tag}.log`), d, { flag: "a" }));
+  child.stdin.on("error", () => {}); // a call after Rune exited fails by its own timeout, not by crashing the driver
   log("rune-started", { tag, pid: child.pid });
   const pending = new Map();
   let next = 0;
@@ -242,6 +243,9 @@ async function openRune(tag) {
     });
     const quitError = await Promise.race([asked, delay(0).then(() => "no reply before exit")]);
     log(killed ? "rune-killed" : "rune-quit", { tag, pid: child.pid, exit: child.exitCode, signal: child.signalCode, quitError });
+    // Only exit 0 with no signal counts as the graceful quit the rehearsal claims.
+    assert.ok(!killed && child.exitCode === 0 && child.signalCode === null,
+      `Rune ${tag} did not quit cleanly: exit ${child.exitCode}, signal ${child.signalCode}, killed ${killed}`);
   };
   return { child, rpc, tree, node, press, type, snap, quit };
 }
@@ -386,8 +390,10 @@ try {
     log("rune-draft-after-restart", { kept, same: kept === R_DRAFT });
     await receipt("2-after-restart", { restart, runeDraftAfterRestart: kept === R_DRAFT });
 
-    // 4. Rune quits and opens again on the same owner.
-    await rune.quit();
+    // 4. Rune quits and opens again on the same owner. Unset first, so a failed quit is not tried twice.
+    const first = rune;
+    rune = null;
+    await first.quit();
     rune = await openRune("2");
     await until("Rune's question for A", async () => (await runeText(rune)).includes(QUESTION), 40000);
     await rune.press(`worker:${target(B)}`);
@@ -395,8 +401,9 @@ try {
     const relaunched = await composerValue(rune, B);
     await rune.snap("b-relaunched");
     log("rune-draft-after-relaunch", { value: relaunched, same: relaunched === R_DRAFT });
-    await rune.quit();
+    const second = rune;
     rune = null;
+    await second.quit();
     await receipt("3-after-rune", { runeDraftAfterRelaunch: relaunched === R_DRAFT });
 
     // 5. The rollback: Electron again, same owner and profile, and work.
