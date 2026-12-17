@@ -6,6 +6,10 @@
 //
 //   SIDEBAR_RUNE=/abs/effort-rune SIDEBAR_PLAYWRIGHT=/abs/dir-with-playwright-core SIDEBAR_CDP_PORT=N \
 //     SIDEBAR_BRIDGE_PORT=N [SIDEBAR_RECEIPT=/abs/receipt.json] node scripts/sidebar/pair.mjs
+//
+// SIDEBAR_ONLY=electron runs Electron's motion alone (drag, ⌘B, relaunch, ⌘B) and records it by CDP
+// screencast. SIDEBAR_ONLY=settings runs Rune alone: Settings opened from the sidebar over a resized rail,
+// Tab and a drag behind the modal, and Escape back to the same width.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -57,6 +61,8 @@ const before = { user: userState(), front: front(), pasteboard: pasteboard() };
 log("before", before);
 
 const results = { electron: {}, rune: {} };
+// Every window this run opened, so a failed step still closes it.
+const opened = new Set();
 const record = (client, step, m) => { results[client][step] = m; log("step", { client, step, ...m }); };
 
 // ---- Electron, over CDP: the shared renderer in its desktop shell, on its own profile.
@@ -65,10 +71,24 @@ async function openElectron(tag) {
   delete env.ELECTRON_RUN_AS_NODE;
   const child = spawn(join(electronApp, "Contents/MacOS/Effort"), [`--remote-debugging-port=${cdpPort}`],
     { env, stdio: "ignore", detached: true });
+  opened.add(child);
   log("electron-started", { tag, pid: child.pid, mainJs: sha(join(electronApp, "Contents/Resources/app/out/main/index.js")) });
   const browser = await until("Electron's CDP", () => chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`).catch(() => null));
   const page = await until("Electron's window", () => browser.contexts().flatMap(c => c.pages()).find(p => p.url().startsWith("file:")));
   await page.waitForLoadState("domcontentloaded");
+  // SIDEBAR_ONLY=electron: the window as CDP screencasts it, each frame lasting until the next (dogfood/pair.mjs's recording).
+  const cast = env0.SIDEBAR_ONLY === "electron";
+  const frames = join(out, `electron-${tag}-frames`);
+  if (cast) mkdirSync(frames, { recursive: true });
+  const cdp = cast && await page.context().newCDPSession(page);
+  const stamps = [];
+  if (cast) cdp.on("Page.screencastFrame", async ({ data, metadata, sessionId }) => {
+    const file = `f${String(stamps.length + 1).padStart(5, "0")}.jpg`;
+    writeFileSync(join(frames, file), Buffer.from(data, "base64"));
+    stamps.push([file, metadata.timestamp]);
+    await cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
+  });
+  if (cast) await cdp.send("Page.startScreencast", { format: "jpeg", quality: 70, maxWidth: 1280, maxHeight: 820 });
   await page.evaluate(r => { location.hash = r; }, `#/local/${encodeURIComponent(effort)}/${encodeURIComponent(A)}`);
   await until("Electron's sidebar toggle", () => page.locator("[data-sidebar=trigger]").count());
   const measure = () => page.evaluate(() => {
@@ -87,10 +107,18 @@ async function openElectron(tag) {
     await page.mouse.up(); await delay(300);
   };
   const quit = async () => {
+    if (cast) await cdp.send("Page.stopScreencast").catch(() => {});
     await browser.close().catch(() => {});
     process.kill(child.pid, "SIGTERM");
     await until("Electron quitting", () => child.exitCode !== null || child.signalCode !== null, 20000);
-    log("electron-quit", { tag, pid: child.pid, exit: child.exitCode, signal: child.signalCode });
+    if (stamps.length > 1) {
+      const list = stamps.map(([file, t], i) => `file '${file}'\nduration ${Math.max(0.01, (stamps[i + 1]?.[1] ?? t + 1) - t).toFixed(3)}`).join("\n");
+      writeFileSync(join(frames, "list.txt"), `${list}\nfile '${stamps.at(-1)[0]}'\n`);
+      execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", join(frames, "list.txt"),
+        "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p", "-r", "24", join(out, `electron-${tag}.mp4`)]);
+    }
+    if (cast) rmSync(frames, { recursive: true, force: true });
+    log("electron-quit", { tag, pid: child.pid, exit: child.exitCode, signal: child.signalCode, frames: stamps.length });
   };
   return {
     measure, quit, snap: name => page.screenshot({ path: join(out, `electron-${tag}-${name}.png`) }),
@@ -112,6 +140,7 @@ async function openRune(tag, size) {
       EFFORT_RUNE_LINK: `/local/${encodeURIComponent(effort)}/${encodeURIComponent(A)}` },
     stdio: ["pipe", "pipe", "pipe"],
   });
+  opened.add(child);
   child.stderr.on("data", d => writeFileSync(join(out, `rune-${tag}.log`), d, { flag: "a" }));
   child.stdin.on("error", () => {});
   log("rune-started", { tag, pid: child.pid, state: runeState });
@@ -149,7 +178,7 @@ async function openRune(tag, size) {
     assert.ok(child.exitCode === 0 && child.signalCode === null, "Rune quit cleanly");
   };
   return {
-    pid: child.pid, measure, quit,
+    pid: child.pid, measure, quit, tree,
     snap: async name => {
       const raw = join(stage, `snap-380-${tag}-${name}.png`);
       await rpc("snap", { path: raw });
@@ -160,9 +189,14 @@ async function openRune(tag, size) {
     dragTo: async to => { const x = await railX(); await input({ type: "drag", x, y: 300, dx: to - x, dy: 0, dur: 0.3 }); await delay(200); },
     dblclick: async () => { await input({ type: "double-click", x: await railX(), y: 300 }); await delay(300); },
     toggle: async () => { await input({ type: "key", name: "b", cmd: true }); await delay(300); },
-    click: async () => {
-      const t = await tree();
-      await rpc("action", { revision: t.revision, key: "sidebar-toggle", action: "click", awaitFrame: true });
+    key: async name => { await input({ type: "key", name }); await delay(150); },
+    click: async (key = "sidebar-toggle") => {
+      // An action names the tree revision it read; a frame in between makes it stale, so read again.
+      for (let attempt = 0; ; attempt++) {
+        const t = await tree();
+        try { await rpc("action", { revision: t.revision, key, action: "click", awaitFrame: true }); break; }
+        catch (error) { if (attempt > 8 || !error.message.includes("stale tree revision")) throw error; await delay(80); }
+      }
       await delay(300);
     },
   };
@@ -210,11 +244,66 @@ async function steps(client, open) {
   await w.quit();
 }
 
+/** SIDEBAR_ONLY=electron: Electron's motion alone, for the side-by-side with Rune's recorded clips. */
+async function motion(open) {
+  let w = await open("motion-first");
+  record("electron", "launch", await w.measure());
+  await w.dragBy(150);
+  record("electron", "drag+150", await w.measure());
+  await w.toggle();
+  record("electron", "cmd-b-collapse", await w.measure());
+  await delay(600);
+  await w.quit();
+  w = await open("motion-relaunch");
+  record("electron", "relaunch", await w.measure());
+  await w.toggle();
+  record("electron", "cmd-b-restore", await w.measure());
+  await delay(600);
+  await w.quit();
+}
+
+/** SIDEBAR_ONLY=settings: Rune alone, Settings (EFT-381's modal) opened from the sidebar over a resized rail. */
+async function settings(size) {
+  const w = await openRune("settings", size);
+  const focused = t => t.nodes.filter(n => n.states?.includes("focused")).map(n => n.key);
+  await w.dragBy(128);
+  const resized = await w.measure();
+  record("rune", "drag+128", resized);
+  await w.click("settings");
+  let t = await w.tree();
+  const open = { focused: focused(t), rail: t.nodes.some(n => n.key === "sidebar-rail"), modal: t.nodes.some(n => n.key === "settings-page") };
+  await w.snap("open");
+  const tabbed = [];
+  for (let i = 0; i < 10; i++) { await w.key("Tab"); tabbed.push(...focused(await w.tree())); }
+  await w.dragBy(150);
+  const afterDrag = await w.measure();
+  await w.key("Escape");
+  await delay(300);
+  t = await w.tree();
+  const closed = { ...(await w.measure()), focused: focused(t), settings: t.nodes.some(n => n.key === "settings-page") };
+  await w.snap("closed");
+  const ok = open.modal && open.focused.includes("settings-page") && !open.rail
+    && !tabbed.includes("sidebar-rail") && !tabbed.some(k => k === "settings" || k.startsWith("session:"))
+    && afterDrag.saved?.chat_thread_sidebar_width === resized.saved?.chat_thread_sidebar_width
+    && !closed.settings && closed.focused.includes("settings")
+    && closed.sidebar?.[2] === resized.sidebar?.[2] && closed.ax?.range?.[0] === resized.ax?.range?.[0];
+  log("settings-check", { ok, pid: w.pid, open, tabbed: [...new Set(tabbed)], savedDuring: afterDrag.saved, closed: { focused: closed.focused, sidebar: closed.sidebar, range: closed.ax?.range, saved: closed.saved } });
+  await w.quit();
+  assert.ok(ok, "Settings over the rail");
+}
+
 try {
+  if (env0.SIDEBAR_ONLY === "settings") { await settings([1280, 820]); process.exitCode = 0; }
+  else if (env0.SIDEBAR_ONLY === "electron") { await motion(openElectron); process.exitCode = 0; }
+  else {
   await steps("electron", openElectron);
   const size = results.electron.launch.window;
   await steps("rune", tag => openRune(tag, size));
+  }
 } finally {
+  for (const child of opened) {
+    if (child.exitCode === null && child.signalCode === null) { child.kill(); log("killed-after-error", { pid: child.pid }); }
+  }
   const after = { user: userState(), front: front(), pasteboard: pasteboard() };
   if (after.front !== before.front && before.front) {
     execFileSync("osascript", ["-e", `tell application id "${before.front}" to activate`], { stdio: "ignore" });
@@ -225,7 +314,7 @@ try {
     pasteboardUnchanged: after.pasteboard === before.pasteboard, sidebarJsonInStage: written,
     evidence: readdirSync(out).length });
   // Per step: the same open state, sidebar rect and saved width (Electron's string, Rune's number) in both.
-  const parity = Object.keys(results.electron).map(step => {
+  const parity = env0.SIDEBAR_ONLY ? [] : Object.keys(results.electron).map(step => {
     const [e, r] = [results.electron[step], results.rune[step]];
     const same = !!r && e.state === r.state && JSON.stringify(e.sidebar) === JSON.stringify(r.sidebar)
       && String(e.saved.width ?? null) === String(r.saved?.chat_thread_sidebar_width ?? null);
