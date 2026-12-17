@@ -10,7 +10,7 @@
 # window is never opened, and the copy is removed afterwards.
 # Usage: proof.sh PREVIEW.dmg ENGINE_DIST   (ENGINE_DIST: pnpm --dir engine/node build --engine-only)
 #        proof.sh PREVIEW.dmg --released EFFORT.dmg
-set -Eeuo pipefail
+set -euo pipefail
 # A command that fails on its own says which one it was, even when it printed nothing.
 trap 'status=$?; echo "FAIL: line $LINENO exited $status: $BASH_COMMAND" >&2' ERR
 # https://github.com/connorbell133/Effort/releases/download/v0.1.4-rc.3/Effort-0.1.4-rc.3-arm64.dmg
