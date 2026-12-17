@@ -10,9 +10,7 @@ use crate::model::{Target, item_key};
 use crate::theme::{self, Palette, XS};
 
 const XXS: TextStyle = TextStyle::new(11.0, 400.0).lh(16.0);
-const CODE: TextStyle = TextStyle::new(11.0, 400.0)
-    .lh(17.0)
-    .family(Family::Named("Menlo"));
+const CODE: TextStyle = TextStyle::new(11.0, 400.0).lh(17.0).family(Family::Mono);
 
 /// The tab's surface for the open worker.
 pub fn surface(s: &Shell, target: &Target, p: &Palette) -> El {
@@ -284,7 +282,7 @@ fn stat(additions: u64, deletions: u64, key: String, font: TextStyle, p: &Palett
             format!("{}k", (v as f64 / 100.0).round() / 10.0)
         }
     };
-    let mono = font.family(Family::Named("Menlo"));
+    let mono = font.family(Family::Mono);
     row()
         .key(key)
         .role("group")

@@ -10,11 +10,6 @@ use crate::Shell;
 use crate::model::{Target, encode_key};
 use crate::theme::{self, Palette};
 
-/// `font-mono` at `--font-size-code` (13 px by default) in the frame's `leading-snug` (1.375).
-// shortcut: the default code size; read Settings → Appearance's saved size once EFT-382 lands.
-const CODE: TextStyle = TextStyle::new(13.0, 400.0)
-    .lh(13.0 * 1.375)
-    .family(Family::Mono);
 /// The header's `font-mono text-2xs`.
 const TITLE: TextStyle = TextStyle::new(11.0, 400.0).lh(16.0).family(Family::Mono);
 /// `.chat-markdown pre`'s `margin: 0.65rem 0`, between blocks and the text around them.
@@ -60,6 +55,17 @@ pub fn message(
         });
     }
     out
+}
+
+/// `font-mono` at `--font-size-code`, Settings → Appearance's code size, in the frame's `leading-snug`
+/// (1.375). The renderer sets it in pixels, so the interface size, which Rune applies as a zoom of
+/// the whole window, does not grow it: it is drawn at that size over the interface scale.
+fn code_font(s: &Shell) -> TextStyle {
+    let prefs = &s.appearance.prefs;
+    let size = f32::from(prefs.size_code) / prefs.text_scale();
+    TextStyle::new(size, 400.0)
+        .lh(size * 1.375)
+        .family(Family::Mono)
 }
 
 fn prose(body: &str, key: String, p: &Palette) -> El {
@@ -129,7 +135,7 @@ fn block(s: &Shell, key: String, language: &str, code: &str, to: &str, p: &Palet
         );
     let code = text(code.to_owned())
         .key(format!("{key}:code"))
-        .font(CODE)
+        .font(code_font(s))
         .color(p.fg);
     let code = if wrapped {
         col().px(14.4).py(12.8).child(code.wrap())

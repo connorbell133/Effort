@@ -4,6 +4,7 @@
 //! (EFT-290). The engine validates and stores every value; this module only decides when a
 //! write is sent and what the page says about it.
 
+pub mod appearance;
 pub mod view;
 
 use rune::{TextEdit, Tx};
@@ -253,6 +254,40 @@ pub enum Leave {
     Pick(Target),
     /// A session or worker from the sidebar.
     Open(Target),
+    /// Another section in the section nav.
+    Section(Section),
+}
+
+/// The sections with a page in this build; the nav draws the rest unavailable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Section {
+    /// `/settings` opens it, as the renderer's index route redirects there.
+    Appearance,
+    /// Its Checkout policy, with Project setup.
+    Agents,
+}
+
+impl Section {
+    pub fn id(self) -> &'static str {
+        match self {
+            Section::Appearance => "appearance",
+            Section::Agents => "agents",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Section::Appearance => "Appearance",
+            Section::Agents => "Agents",
+        }
+    }
+}
+
+/// The page shown, and what it keeps while it shows (dropped when another section opens).
+#[derive(Debug)]
+pub enum Page {
+    Appearance(Box<appearance::Page>),
+    Agents,
 }
 
 /// The discard dialog's two buttons, `Keep editing` first as the renderer focuses it.
@@ -265,6 +300,7 @@ pub struct State {
     pub opener: String,
     /// Leaving waits on the discard dialog while this is set.
     pub leaving: Option<Leave>,
+    pub page: Page,
     /// The effort shown, on its own host. Writes go there and nowhere else.
     pub target: Option<Target>,
     pub rows: Option<Result<Vec<SettingRow>, String>>,
@@ -279,10 +315,11 @@ pub struct State {
 }
 
 impl State {
-    fn new(opener: String, target: Option<Target>) -> Self {
+    fn new(opener: String, target: Option<Target>, page: Page) -> Self {
         Self {
             opener,
             leaving: None,
+            page,
             target,
             rows: None,
             rows_id: 0,
@@ -291,6 +328,13 @@ impl State {
             cap_refused: None,
             setup: Setup::default(),
             project_error: None,
+        }
+    }
+
+    pub fn section(&self) -> Section {
+        match self.page {
+            Page::Appearance(_) => Section::Appearance,
+            Page::Agents => Section::Agents,
         }
     }
 
@@ -335,7 +379,8 @@ impl Shell {
         // As `Shell::go`: the renderer swaps its route at once, and a fading page would stay painted
         // under the modal in a window that stops drawing frames.
         tx.instant();
-        self.settings = Some(State::new(opener.into(), None));
+        let page = Page::Appearance(Box::new(appearance::Page::new(&self.appearance.prefs)));
+        self.settings = Some(State::new(opener.into(), None, page));
         if let Some(target) = target {
             self.pick_settings(target);
         }
@@ -403,6 +448,56 @@ impl Shell {
                 self.pick_settings(target);
             }
             Leave::Open(target) => self.open(target, tx),
+            Leave::Section(section) => self.show_section(section, tx),
+        }
+    }
+
+    /// A section picked in the nav: its page replaces the shown one, which asks first while the
+    /// project setup holds an edit. The new page's drafts start from the saved values.
+    pub fn choose_section(&mut self, section: Section, tx: &mut Tx) {
+        let shown = self.settings.as_ref().map(State::section);
+        if shown == Some(section) || self.ask_leave(Leave::Section(section), tx) {
+            return;
+        }
+        self.show_section(section, tx);
+    }
+
+    fn show_section(&mut self, section: Section, tx: &mut Tx) {
+        let page = match section {
+            Section::Appearance => {
+                Page::Appearance(Box::new(appearance::Page::new(&self.appearance.prefs)))
+            }
+            Section::Agents => Page::Agents,
+        };
+        let Some(state) = &mut self.settings else {
+            return;
+        };
+        // A route change: the previous page is gone at once, as in `Shell::go`.
+        tx.instant();
+        state.page = page;
+        tx.focus(format!("settings-section-{}", section.id()), false);
+    }
+
+    /// Escape in Settings: an open select closes, then a field's edit is discarded, and only
+    /// then does Settings close.
+    pub fn settings_escape(&mut self, tx: &mut Tx) {
+        let (menu, appearance) = match self.settings.as_ref().map(|s| &s.page) {
+            None => return,
+            Some(Page::Agents) => (false, false),
+            Some(Page::Appearance(page)) => (page.menu.is_some(), true),
+        };
+        if !appearance {
+            return self.cap_escape(tx);
+        }
+        if menu {
+            return self.close_menu_of(tx);
+        }
+        let focused = tx.focused().map(str::to_owned);
+        let font = [appearance::Font::Sans, appearance::Font::Code]
+            .into_iter()
+            .find(|f| focused.as_deref() == Some(appearance::view::family_key(*f)));
+        if !font.is_some_and(|f| self.escape_font(f)) {
+            self.close_settings(tx);
         }
     }
 
@@ -440,7 +535,8 @@ impl Shell {
             return;
         };
         let opener = std::mem::take(&mut state.opener);
-        *state = State::new(opener, Some(target));
+        let page = std::mem::replace(&mut state.page, Page::Agents);
+        *state = State::new(opener, Some(target), page);
         self.read_settings();
     }
 

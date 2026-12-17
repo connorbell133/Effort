@@ -279,3 +279,57 @@ fn block_state_follows_the_message_id_across_prepends_and_truncation() {
             .all(|n| !n["key"].as_str().unwrap_or("").contains(":row:"))
     );
 }
+
+/// Settings → Appearance's code size reaches code blocks only, at its pixel size: the message
+/// around a block, the block's language and its buttons keep theirs, and the interface size (a
+/// zoom of the whole window in Rune) does not grow code twice.
+#[test]
+fn the_saved_code_size_sets_code_only() {
+    let mut rt = window_sized((960.0, 600.0));
+    let local = Target::worker("local", "atlas", "b");
+    rt.update(|s, _| {
+        s.nav
+            .append_output(&local, "Run:\n```sh\necho one\n```\nDone.")
+    });
+    rt.frame(0.0);
+    crate::tests::open_by_keyboard(&mut rt, &local);
+    let i = crate::tests::read(&mut rt, |s| {
+        s.nav
+            .session("local", "atlas")
+            .unwrap()
+            .workers
+            .iter()
+            .find(|w| w.id == "b")
+            .unwrap()
+            .output
+            .len()
+            - 1
+    });
+    let block = format!("{}:row:{i}:0", local.key("code-block"));
+    let prose = format!("{}:{i}:0", local.key("message"));
+    // Laid-out heights of one line of code and of the message's text, and the Copy button.
+    let measure = |rt: &mut rune::Runtime<crate::Shell>, code: u8, interface: u8| {
+        rt.update(|s, _| {
+            s.appearance.prefs.size_code = code;
+            s.appearance.prefs.size_interface = interface;
+        });
+        rt.frame(0.0);
+        [
+            rect(rt, &format!("{block}:code"))[3],
+            rect(rt, &prose)[3],
+            rect(rt, &format!("{block}:copy"))[3],
+        ]
+    };
+    let near =
+        |got: [f32; 3], want: [f32; 3]| got.iter().zip(want).all(|(g, w)| (g - w).abs() < 0.5);
+    let default = measure(&mut rt, 13, 16);
+    assert!(near(default, [13.0 * 1.375, 22.75, 24.0]), "{default:?}");
+    let larger = measure(&mut rt, 18, 16);
+    assert!(near(larger, [18.0 * 1.375, 22.75, 24.0]), "{larger:?}");
+    // At interface 20 the window draws 20/16 larger: 16 px code lays out at 16 / 1.25 points.
+    let zoomed = measure(&mut rt, 16, 20);
+    assert!(
+        near(zoomed, [16.0 / 1.25 * 1.375, 22.75, 24.0]),
+        "{zoomed:?}"
+    );
+}

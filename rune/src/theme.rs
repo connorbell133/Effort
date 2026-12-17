@@ -670,6 +670,13 @@ lucide!(
     "2",
     r#"<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>"#
 );
+// `SettingResetButton`'s icon.
+lucide!(
+    UNDO_2,
+    "undo-2",
+    "2",
+    r#"<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/>"#
+);
 // `MarkdownCodeBlock`'s Copy, and Copied after it.
 lucide!(
     COPY,

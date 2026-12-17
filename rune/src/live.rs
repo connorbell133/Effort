@@ -124,6 +124,7 @@ impl Shell {
         }
         self.operator.use_marks(dir.join("inbox.json"));
         self.sidebar.use_saved(dir.join("sidebar.json"));
+        self.appearance.use_saved(dir.join("client-settings.json"));
         self.live = Some(Live {
             client,
             transcripts: HashMap::new(),

@@ -29,10 +29,14 @@ pub(crate) const UNAVAILABLE: &str = "Unavailable in this build, so nothing is s
 const NOT_CONNECTED: &str = "Shown as Effort shows it, but not connected in this build.";
 
 pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
-    let p = Palette::new(cx.system_dark());
-    // Electron's page zoom times the system's text size, as rem-sized layout scales with both:
-    // the window lays out in fewer points, so the panel turns into a sheet as a narrow one does.
-    cx.zoom(crate::navigation::zoom_factor(s.zoom_level) * cx.system_text_scale());
+    let prefs = &s.appearance.prefs;
+    let p = Palette::new(prefs.mode.dark(cx.system_dark()));
+    // Electron's page zoom times the system's text size and the interface font size, as
+    // rem-sized layout scales with all three: the window lays out in fewer points, so the panel
+    // turns into a sheet as a narrow one does.
+    cx.zoom(
+        crate::navigation::zoom_factor(s.zoom_level) * cx.system_text_scale() * prefs.text_scale(),
+    );
     let window = cx.window_size().0;
     // The workspace panel belongs to an open worker: docked beside it where the window is wide
     // enough (open until toggled closed), else a sheet over the window (closed until opened).
@@ -1420,9 +1424,9 @@ fn checkout_chip(target: &Target, worker: &Worker, shown: &Presentation, p: &Pal
         .child(icon(&theme::FOLDER_GIT_2, 12.0).color(p.muted).a11y_hidden())
         .child(
             text(name.to_owned())
-                // `font-mono`: Chromium resolves its `ui-monospace, "SF Mono", …, Menlo` list to
-                // Menlo, not the SF Mono Rune's mono slot loads.
-                .font(XS.family(rune::tok::Family::Named("Menlo")))
+                // `font-mono`: Chromium resolves its list to Menlo, which the mono slot holds
+                // unless Settings → Appearance names another family.
+                .font(XS.family(rune::tok::Family::Mono))
                 .color(p.muted)
                 .shrink()
                 .truncate()
@@ -1612,7 +1616,10 @@ fn status(s: &Shell, p: &Palette) -> El {
 /// that the transcript does not show yet, and the working line.
 fn transcript(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &Palette) -> El {
     let messages = target.key("message");
-    let mut lane = col().w_full().max_w(theme::CHAT_MAX_W).self_center();
+    let mut lane = col()
+        .w_full()
+        .max_w(s.appearance.prefs.chat_width.max_w())
+        .self_center();
     let last = worker.output.len().saturating_sub(1);
     for (i, line) in worker.output.iter().enumerate() {
         // `px-1 py-0.5`; a row grouped with the next takes `pb-1`, the last keeps its hover
@@ -1693,7 +1700,7 @@ fn screen(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &Pa
         Some(role) => format!("{state} · {role}"),
         None => state.to_owned(),
     };
-    let mono = XS.family(rune::tok::Family::Named("Menlo"));
+    let mono = XS.family(rune::tok::Family::Mono);
     let mut head = row()
         .key(target.key("screen-header"))
         .pb(8.0)
@@ -1723,7 +1730,7 @@ fn screen(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &Pa
     }
     let mut lane = col()
         .w_full()
-        .max_w(theme::CHAT_MAX_W)
+        .max_w(s.appearance.prefs.chat_width.max_w())
         .self_center()
         .grow(1.0)
         .min_h(0.0)
@@ -2144,7 +2151,7 @@ fn composer(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &
         .child(
             col()
                 .w_full()
-                .max_w(theme::CHAT_MAX_W)
+                .max_w(s.appearance.prefs.chat_width.max_w())
                 .self_center()
                 // ChatView offers the peek only where it has no native terminal.
                 .children(
