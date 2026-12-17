@@ -1848,6 +1848,284 @@ fn attachments_keep_the_draft_and_a_notification_click_opens_its_worker() {
     std::fs::remove_dir_all(integrations::attachments::state_root()).unwrap();
 }
 
+/// The installed app's dictation helper, for EFT-375's checks: `hello` with the protocol in
+/// argv 2; `state` answers what `<log>.state` holds (`ready` without it); `transcribe` waits
+/// while `<log>.hold` exists, then answers `heard N`. Each request's op, `start` and `model`
+/// are logged, so a check reads what was asked without answering anything itself.
+const DICTATE_HELPER: &str = r#"
+import json, os, sys, time
+log, protocol = sys.argv[1], int(sys.argv[2])
+def say(a):
+    print("@effort-dictate " + json.dumps(a), flush=True)
+heard = 0
+print("ggml_metal_init: a native line, not an answer", flush=True)
+for line in sys.stdin:
+    r = json.loads(line)
+    with open(log, "a") as out:
+        out.write("%s %s %s\n" % (r["op"], r.get("start", ""), r.get("model", "")))
+    if r["op"] == "hello":
+        say({"id": r["id"], "ok": {"protocol": protocol, "ops": ["hello", "state", "models", "transcribe"], "version": "0.1.3"}})
+    elif r["op"] == "state":
+        try:
+            state = json.load(open(log + ".state"))
+        except OSError:
+            state = {"state": "ready", "bytes": 1}
+        say({"id": r["id"], "ok": state})
+    elif r["op"] == "transcribe":
+        while os.path.exists(log + ".hold"):
+            time.sleep(0.01)
+        heard += 1
+        say({"id": r["id"], "ok": {"text": "heard %d" % heard}})
+"#;
+
+/// A live window on the operator relay whose mic runs [`DICTATE_HELPER`] speaking `protocol`,
+/// with worker A open; the helper's log; A and B.
+fn dictating(name: &str, protocol: u64) -> (Runtime<Shell>, std::path::PathBuf, Target, Target) {
+    let dir = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (log, helper_log) = (dir.join("relay"), dir.join("helper"));
+    std::fs::write(dir.join("relay.lost"), "").unwrap(); // every send is delivered
+    let relay = [
+        "python3",
+        "-c",
+        OPERATOR_RELAY,
+        log.to_str().unwrap(),
+        OPERATOR_REPLAY,
+    ]
+    .map(String::from);
+    let helper = [
+        "python3",
+        "-c",
+        DICTATE_HELPER,
+        helper_log.to_str().unwrap(),
+        &protocol.to_string(),
+    ]
+    .map(String::from);
+    let mut rt = window_sized((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.connect(
+            vec![("local".into(), relay.to_vec())],
+            std::sync::Arc::new(|| {}),
+        );
+        s.mic.found = Some(integrations::dictation::Found::Helper(helper.to_vec()));
+        s.mic.wake = Some(std::sync::Arc::new(|| {}));
+        s.history
+            .set_folder(Target::session("local", "Atlas").key("session"), true);
+    });
+    let a = Target::worker("local", "Atlas", "block:a");
+    let b = Target::worker("local", "Atlas", "block:b");
+    pump(&mut rt, "the board", |n| {
+        node(n, &a.key("worker")).is_some()
+    });
+    open_by_keyboard(&mut rt, &a);
+    (rt, helper_log, a, b)
+}
+
+/// [`pump`] with the mic's poll too.
+fn pump_mic(rt: &mut Runtime<Shell>, what: &str, done: impl Fn(&Shell, &[Value]) -> bool) {
+    let start = std::time::Instant::now();
+    loop {
+        rt.update(|s, tx| {
+            let now = start.elapsed().as_secs_f64();
+            s.poll(now, tx);
+            s.poll_mic(now, tx);
+        });
+        rt.frame(0.0);
+        let nodes = tree(rt);
+        if read(rt, |s| done(s, &nodes)) {
+            return;
+        }
+        assert!(start.elapsed().as_secs() < 20, "never saw {what}");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+/// A synthetic microphone recording into `target`'s draft: 2.5 s of speech then a pause, so one
+/// segment closes.
+fn speak(rt: &mut Runtime<Shell>, target: &Target) -> rune::AudioInputFeeder {
+    let config =
+        rune::AudioInputConfig::new(16_000, 1).buffer_duration(std::time::Duration::from_secs(5));
+    let (stream, feeder) = rune::AudioInputStream::open_synthetic(config).unwrap();
+    let target = target.clone();
+    rt.update(move |s, _| s.mic.recorded(target, stream));
+    rt.frame(0.0);
+    feeder.push_sine(440.0, 0.2, 40_000);
+    feeder.push_samples(&[0.0; 11_200]);
+    feeder
+}
+
+fn draft(rt: &mut Runtime<Shell>, target: &Target) -> String {
+    read(rt, |s| {
+        s.drafts
+            .get(target)
+            .map(|d| d.text.clone())
+            .unwrap_or_default()
+    })
+}
+
+fn transcribed(log: &std::path::Path) -> usize {
+    std::fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| l.starts_with("transcribe"))
+        .count()
+}
+
+/// EFT-375: the live composer's mic, from the installed app's helper. Its text lands at the
+/// caret of the draft it was recorded for; Return stops the recording and sends nothing; and an
+/// answer still out when the person opens B and comes back to A (A→B→A) is dropped, so it never
+/// lands in either draft, while the next recording's text does.
+#[test]
+fn dictation_types_into_its_own_draft_and_drops_an_answer_from_before_a_switch() {
+    let (mut rt, log, a, b) = dictating("rune-dictate", integrations::dictation::PROTOCOL);
+    pump_mic(&mut rt, "the mic", |_, n| {
+        node(n, &a.key("dictate")).is_some()
+    });
+    let mic = node(&tree(&rt), &a.key("dictate")).unwrap();
+    assert_eq!(
+        (&mic["role"], &mic["name"]),
+        (&"button".into(), &"Dictate".into())
+    );
+    let what = mic["description"].as_str().unwrap();
+    assert!(
+        what.contains("the draft for") && what.contains("on host local"),
+        "{what}"
+    );
+    assert!(!has_state(&mic, "checked") && !has_state(&mic, "disabled"));
+    // The effort's settings: this relay does not offer them, so the desktop's defaults.
+    assert!(
+        std::fs::read_to_string(&log)
+            .unwrap()
+            .contains("state False whisper")
+    );
+
+    rt.update(|s, _| {
+        let mut edit = rune::TextEdit::new("Note:");
+        edit.set_caret(5);
+        s.drafts.insert(a.clone(), edit);
+    });
+    let _mic = speak(&mut rt, &a);
+    let on = node(&tree(&rt), &a.key("dictate")).unwrap();
+    assert!(has_state(&on, "checked"), "{on}");
+    assert_eq!(on["name"], "Stop dictating (Enter); Esc discards");
+    pump_mic(&mut rt, "the first text", |s, _| {
+        s.drafts.get(&a).is_some_and(|d| d.text == "Note: heard 1")
+    });
+    // Return in the draft stops the recording; nothing is sent.
+    act(&mut rt, &a.key("composer"), Action::Focus);
+    press(&mut rt, Key::Enter);
+    let off = node(&tree(&rt), &a.key("dictate")).unwrap();
+    assert!(!has_state(&off, "checked"), "{off}");
+    assert_eq!(draft(&mut rt, &a), "Note: heard 1");
+
+    // A→B→A while the second segment is out: its answer is late and goes nowhere.
+    let hold = std::path::PathBuf::from(format!("{}.hold", log.display()));
+    std::fs::write(&hold, "").unwrap();
+    let _mic = speak(&mut rt, &a);
+    pump_mic(&mut rt, "the second segment out", |_, _| {
+        transcribed(&log) == 2
+    });
+    open_by_keyboard(&mut rt, &b);
+    assert!(
+        !read(&mut rt, |s| s.mic.recording(&a)),
+        "opening B let the microphone go"
+    );
+    open_by_keyboard(&mut rt, &a);
+    std::fs::remove_file(&hold).unwrap();
+    // The next recording's text can only go once the late answer is in: one is out at a time.
+    let _mic = speak(&mut rt, &a);
+    pump_mic(&mut rt, "the third text", |s, _| {
+        s.drafts.get(&a).is_some_and(|d| d.text.contains("heard 3"))
+    });
+    assert_eq!(draft(&mut rt, &a), "Note: heard 1 heard 3");
+    assert_eq!(draft(&mut rt, &b), "", "B's draft never takes A's words");
+}
+
+/// EFT-375: a microphone the system refuses (a preview without the audio-input entitlement
+/// reads as Denied) says why, as `DictateButton` does, keeps the draft and records nothing;
+/// Dismiss closes the notice and the caret goes back to the draft.
+#[test]
+fn a_denied_microphone_says_why_and_keeps_the_draft() {
+    rune::FakeMicrophone::silence()
+        .permission(rune::MicPermission::Undetermined)
+        .answers(rune::MicPermission::Denied)
+        .install();
+    let (mut rt, _log, a, _) = dictating("rune-dictate-deny", integrations::dictation::PROTOCOL);
+    pump_mic(&mut rt, "the mic", |_, n| {
+        node(n, &a.key("dictate")).is_some()
+    });
+    rt.update(|s, _| {
+        s.drafts.insert(a.clone(), rune::TextEdit::new("Keep this"));
+    });
+    act(&mut rt, &a.key("dictate"), Action::Click);
+    pump_mic(&mut rt, "the notice", |_, n| {
+        node(n, &a.key("dictate-error")).is_some()
+    });
+    let nodes = tree(&rt);
+    let notice = node(&nodes, &a.key("dictate-error")).unwrap();
+    assert_eq!(notice["role"], "alert");
+    assert_eq!(notice["name"], integrations::mic::DENIED);
+    let mic = node(&nodes, &a.key("dictate")).unwrap();
+    assert_eq!(mic["name"], integrations::mic::DENIED);
+    assert!(!has_state(&mic, "checked"));
+    assert!(!read(&mut rt, |s| s.mic.recording(&a)));
+    assert_eq!(draft(&mut rt, &a), "Keep this");
+    let dismiss = node(&nodes, &a.key("dictate-error-dismiss")).unwrap();
+    assert_eq!(
+        (&dismiss["role"], &dismiss["name"]),
+        (&"button".into(), &"Dismiss".into())
+    );
+    act(&mut rt, &a.key("dictate-error-dismiss"), Action::Click);
+    let nodes = tree(&rt);
+    assert!(node(&nodes, &a.key("dictate-error")).is_none());
+    assert!(has_state(
+        &node(&nodes, &a.key("composer")).unwrap(),
+        "focused"
+    ));
+    assert_eq!(draft(&mut rt, &a), "Keep this");
+    rune::FakeMicrophone::uninstall();
+}
+
+/// EFT-375: a model download that failed offers to try again, and the press asks the helper to
+/// download it (`state` with `start`); an app whose helper speaks another protocol, as an older
+/// or newer Effort app's would, has no mic, and the composer works without it.
+#[test]
+fn a_failed_model_retries_and_another_helper_version_has_no_mic() {
+    let (mut rt, log, a, _) = dictating("rune-dictate-retry", integrations::dictation::PROTOCOL);
+    let state = format!("{}.state", log.display());
+    std::fs::write(
+        &state,
+        r#"{"state": "error", "error": "Download failed: HTTP 500", "bytes": 1}"#,
+    )
+    .unwrap();
+    pump_mic(&mut rt, "the retry", |_, n| {
+        node(n, &a.key("dictate"))
+            .is_some_and(|m| m["name"] == "Download failed: HTTP 500 Press to try again.")
+    });
+    std::fs::remove_file(&state).unwrap();
+    act(&mut rt, &a.key("dictate"), Action::Click);
+    pump_mic(&mut rt, "the model ready", |_, n| {
+        node(n, &a.key("dictate")).is_some_and(|m| m["name"] == "Dictate")
+    });
+    assert!(
+        std::fs::read_to_string(&log)
+            .unwrap()
+            .contains("state True whisper")
+    );
+
+    let (mut rt, _, a, _) = dictating("rune-dictate-old", integrations::dictation::PROTOCOL + 1);
+    pump_mic(&mut rt, "the helper refused", |s, _| {
+        s.mic.found
+            == Some(integrations::dictation::Found::Unavailable(
+                integrations::dictation::TOO_OLD,
+            ))
+    });
+    let nodes = tree(&rt);
+    assert!(node(&nodes, &a.key("dictate")).is_none());
+    assert!(node(&nodes, &a.key("send")).is_some());
+}
+
 /// EFT-362: a session opens its dashboard. Two efforts share /r/app; each checkout row names
 /// its owners and each agent its own effort. A plain session and an unresolved link offer no
 /// effort action. Archive confirms only the preview it shows, for the effort it was read for.

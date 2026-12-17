@@ -1,0 +1,631 @@
+//! The composer's mic in a live window, as `DictateButton` runs it: the installed Effort app's
+//! helper ([`super::dictation`]) and the selected model decide whether it shows and what it
+//! offers; a press asks for the microphone, records at 16 kHz, and each segment's text lands at
+//! the caret of the draft it was recorded for. Opening another worker, or Esc, cancels.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use rune::{AudioInputConfig, AudioInputError, AudioInputState, AudioInputStream, MicPermission};
+use rune::{Recorder, Tx, Waker};
+use serde_json::Value;
+
+use super::dictation::{
+    Ask, Dictation, Found, Helper, Model, SAMPLE_RATE, Segmenter, WHISPER, board_terms,
+    insert_dictated,
+};
+use crate::Shell;
+use crate::engine::Update;
+use crate::engine::config::{Call, Reply};
+use crate::model::Target;
+
+/// How long a segment waits for its effort's settings before it goes with the defaults, as the
+/// desktop's glossary leaves out a part that takes over 3 s.
+const SETTINGS_WAIT: f64 = 3.0;
+pub const DENIED: &str = "Microphone permission denied: allow Effort Rune Preview in System Settings > Privacy & Security > Microphone";
+pub const STOPPED: &str = "The dictation helper stopped.";
+
+/// What an effort's settings say for dictation.
+#[derive(Clone, Debug, PartialEq)]
+enum Settings {
+    /// Read at this time; no answer yet.
+    Asked(f64),
+    Read {
+        model: String,
+        vocabulary: Vec<String>,
+    },
+}
+
+/// An error notice over the composer, as `DictateButton`'s toasts: its title and text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Notice {
+    pub target: Target,
+    pub title: &'static str,
+    pub why: String,
+}
+
+#[derive(Default)]
+pub struct Mic {
+    /// The installed app's helper, or why there is none. `None` in the fixture: no mic.
+    pub found: Option<Found>,
+    helper: Option<Helper>,
+    hello: Option<u64>,
+    /// The helper speaks this build's protocol.
+    compatible: bool,
+    next_id: u64,
+    /// The `state` request out: its id and the model it asks about.
+    state_out: Option<(u64, String)>,
+    /// The last state of a model, and when it was asked (a download is asked again each second).
+    pub model: Option<(String, Model, f64)>,
+    pub fence: Dictation,
+    stream: Option<AudioInputStream>,
+    seg: Segmenter,
+    /// When the recording started, on the poll's clock.
+    pub since: Option<f64>,
+    /// The input level, smoothed as the renderer's ring.
+    pub level: f32,
+    /// The microphone was asked for this worker; the answer comes from another thread.
+    asking: Option<Target>,
+    answer: Arc<Mutex<Option<MicPermission>>>,
+    /// A stop while asking applies once answered.
+    want_stop: bool,
+    /// Why the last start could not record; shown on the mic until one does.
+    pub denied: Option<String>,
+    pub notice: Option<Notice>,
+    pub wake: Option<Waker>,
+    settings: HashMap<(String, String), Settings>,
+    /// Each effort's Board, for the glossary.
+    boards: HashMap<(String, String), Value>,
+    /// The poll's clock: when a recording starts, and its timer.
+    now: f64,
+}
+
+fn key(target: &Target) -> (String, String) {
+    (target.host.clone(), target.session.clone())
+}
+
+impl Mic {
+    pub fn now(&self) -> f64 {
+        self.now
+    }
+
+    /// The model the mic shows for `target`'s effort, once its settings and the helper answered.
+    pub fn shown(&self, target: &Target) -> Option<&Model> {
+        let model = self.selected(target)?;
+        match &self.model {
+            Some((m, state, _)) if self.compatible && *m == model => Some(state),
+            _ => None,
+        }
+    }
+
+    /// Recording for `target`, or asking for the microphone to.
+    pub fn recording(&self, target: &Target) -> bool {
+        let recording = self
+            .fence
+            .recording
+            .as_ref()
+            .is_some_and(|(t, _)| t == target);
+        (self.recording_any() && recording) || self.asking.as_ref() == Some(target)
+    }
+
+    fn recording_any(&self) -> bool {
+        self.stream.is_some()
+    }
+
+    /// Segments of the current recording still waiting for text.
+    pub fn transcribing(&self) -> bool {
+        self.fence.pending() > 0
+    }
+
+    fn selected(&self, target: &Target) -> Option<String> {
+        match self.settings.get(&key(target))? {
+            Settings::Read { model, .. } => Some(model.clone()),
+            Settings::Asked(_) => None,
+        }
+    }
+
+    fn id(&mut self) -> u64 {
+        self.next_id += 1;
+        self.next_id
+    }
+
+    fn send(&mut self, id: u64, ask: &Ask) -> bool {
+        let sent = self
+            .helper
+            .as_mut()
+            .is_some_and(|h| h.send(id, ask).is_ok());
+        if !sent {
+            self.helper_stopped();
+        }
+        sent
+    }
+
+    /// The helper is gone: what was out is never answered. The next look starts it again.
+    fn helper_stopped(&mut self) {
+        let target = self.fence.recording.as_ref().map(|(t, _)| t.clone());
+        self.helper = None;
+        self.hello = None;
+        self.compatible = false;
+        self.state_out = None;
+        self.model = None;
+        self.stop_stream();
+        if let Some(target) = target.or(self.asking.take()) {
+            self.notice = Some(Notice {
+                target,
+                title: "Dictation failed",
+                why: STOPPED.into(),
+            });
+        }
+        self.fence.cancel();
+        self.fence.unsent();
+    }
+
+    fn stop_stream(&mut self) -> Option<Vec<f32>> {
+        let stream = self.stream.take()?;
+        stream.stop();
+        self.since = None;
+        self.level = 0.0;
+        self.seg.flush()
+    }
+
+    /// Takes `samples` of the open recording: closed segments go to the fence, and a long quiet
+    /// or the 5-minute cap stops it, as the renderer's tap does.
+    pub fn feed(&mut self, samples: &[f32]) {
+        let chunk_rms = super::dictation::rms(samples);
+        self.level = self.level * 0.8 + chunk_rms * 0.2;
+        if let Some(segment) = self.seg.feed(samples) {
+            self.fence.segment(&segment);
+        }
+        if self.seg.should_stop() {
+            self.stop();
+        }
+    }
+
+    /// Stops recording; the last segment is still transcribed into its own draft.
+    pub fn stop(&mut self) {
+        if self.asking.is_some() {
+            self.want_stop = true;
+            return;
+        }
+        let last = self.stop_stream();
+        if let (Some(target), Some(last)) = (self.fence.stop(), last) {
+            self.fence.last_segment(&target, &last);
+        }
+    }
+
+    /// Esc, another worker opened, or the window's effort changed: the microphone is let go and
+    /// every answer still to come is dropped.
+    pub fn cancel(&mut self) {
+        self.asking = None;
+        self.want_stop = false;
+        self.stop_stream();
+        self.seg = Segmenter::default();
+        self.fence.cancel();
+    }
+
+    /// The microphone's answer: record for the worker it was asked for, or say why not.
+    pub fn permitted(&mut self, permission: MicPermission) {
+        let Some(target) = self.asking.take() else {
+            return;
+        };
+        if permission != MicPermission::Granted {
+            return self.cannot_record(target, DENIED.into());
+        }
+        let config =
+            AudioInputConfig::new(SAMPLE_RATE as u32, 1).buffer_duration(Duration::from_secs(5));
+        let config = match &self.wake {
+            Some(wake) => config.waker(wake.clone()),
+            None => config,
+        };
+        match AudioInputStream::open(config) {
+            Ok(stream) => self.recorded(target, stream),
+            Err(AudioInputError::PermissionDenied(_)) => self.cannot_record(target, DENIED.into()),
+            Err(AudioInputError::DeviceNotFound(_)) => {
+                self.cannot_record(target, "No microphone found".into())
+            }
+            Err(e) => self.cannot_record(target, e.to_string()),
+        }
+    }
+
+    /// Records into `target`'s draft from `stream` (the device's, or a test's).
+    pub fn recorded(&mut self, target: Target, stream: AudioInputStream) {
+        self.denied = None;
+        self.seg = Segmenter::default();
+        self.stream = Some(stream);
+        self.since = Some(self.now);
+        self.fence.start(&target);
+        if std::mem::take(&mut self.want_stop) {
+            self.stop();
+        }
+    }
+
+    fn cannot_record(&mut self, target: Target, why: String) {
+        self.want_stop = false;
+        self.denied = Some(why.clone());
+        self.notice = Some(Notice {
+            target,
+            title: "Cannot record",
+            why,
+        });
+    }
+
+    /// The glossary groups for a segment of `target`, as the desktop's: the Board's names, the
+    /// effort's `dictation_vocabulary`, then the block's own and the files it changed.
+    fn terms(
+        &self,
+        target: &Target,
+        files: &[String],
+        vocabulary: Vec<String>,
+    ) -> Vec<Vec<String>> {
+        let [general, others, own] = self
+            .boards
+            .get(&key(target))
+            .map(|b| board_terms(b, target.worker.as_deref()))
+            .unwrap_or_else(|| [vec![target.session.clone()], vec![], vec![]]);
+        vec![
+            general,
+            others,
+            vocabulary,
+            own,
+            files.iter().take(40).cloned().collect(),
+        ]
+    }
+}
+
+/// Only `whisper` or an `ollama/` model, as the desktop's selection; anything else is whisper.
+fn model_of(rows: &[crate::engine::config::SettingRow]) -> Settings {
+    let row = |k: &str| rows.iter().find(|r| r.key == k).map(|r| &r.value);
+    let model = row("dictation_model")
+        .and_then(Value::as_str)
+        .filter(|m| m.starts_with("ollama/"))
+        .unwrap_or(WHISPER)
+        .to_owned();
+    let vocabulary = row("dictation_vocabulary")
+        .and_then(Value::as_array)
+        .map(|v| {
+            v.iter()
+                .filter_map(|t| t.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    Settings::Read { model, vocabulary }
+}
+
+impl Shell {
+    /// The installed app's helper, looked for once per window.
+    pub(crate) fn listen_for_dictation(&mut self, wake: Waker) {
+        use crate::engine::transport::{desktop_folders, is_desktop};
+        self.mic.found = Some(super::dictation::find(&desktop_folders(), is_desktop));
+        self.mic.wake = Some(wake);
+    }
+
+    /// A press on the mic: the model's action when it is not ready (download, or check again),
+    /// else start or stop recording into `target`'s draft.
+    pub fn press_mic(&mut self, target: &Target) {
+        let mic = &mut self.mic;
+        if mic.recording(target) {
+            return mic.stop();
+        }
+        match mic.shown(target).cloned() {
+            Some(Model::Ready) => {}
+            Some(Model::Downloading { .. }) | None => return,
+            // Missing downloads it; an error tries again; unavailable checks again.
+            Some(model) => {
+                let start = !matches!(model, Model::Unavailable(_));
+                let selected = mic.selected(target).unwrap_or(WHISPER.into());
+                let id = mic.id();
+                if mic.send(
+                    id,
+                    &Ask::State {
+                        start,
+                        model: selected.clone(),
+                    },
+                ) {
+                    mic.state_out = Some((id, selected));
+                }
+                return;
+            }
+        }
+        if mic.recording_any() || mic.asking.is_some() {
+            return;
+        }
+        mic.notice = None;
+        mic.asking = Some(target.clone());
+        match Recorder::permission() {
+            MicPermission::Undetermined => {
+                let (answer, wake) = (mic.answer.clone(), mic.wake.clone());
+                Recorder::request_permission(move |p| {
+                    *answer.lock().unwrap_or_else(PoisonError::into_inner) = Some(p);
+                    if let Some(wake) = wake {
+                        wake();
+                    }
+                });
+            }
+            known => mic.permitted(known),
+        }
+    }
+
+    /// Esc while recording discards it.
+    pub fn escape_mic(&mut self) -> bool {
+        let recording = self.mic.recording_any() || self.mic.asking.is_some();
+        if recording {
+            self.mic.cancel();
+        }
+        recording
+    }
+
+    /// What the helper, the microphone and the engine's settings brought. True when the mic's
+    /// look changed. `open` is the worker whose composer shows.
+    pub(crate) fn poll_mic(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let open = self
+            .nav
+            .open_target()
+            .filter(|t| t.worker.is_some())
+            .cloned();
+        let mic = &mut self.mic;
+        mic.now = now;
+        let Some(Found::Helper(argv)) = mic.found.clone() else {
+            return false;
+        };
+        let mut changed = false;
+        // Another worker opened: as the renderer's mic unmounts, the recording is let go.
+        let held = mic
+            .fence
+            .recording
+            .as_ref()
+            .map(|(t, _)| t.clone())
+            .or(mic.asking.clone());
+        if held.is_some() && held != open {
+            mic.cancel();
+            changed = true;
+        }
+        if mic.helper.is_none() && open.is_some() {
+            let wake = mic.wake.clone();
+            match Helper::spawn(&argv, move || {
+                if let Some(wake) = &wake {
+                    wake();
+                }
+            }) {
+                Ok(helper) => {
+                    mic.helper = Some(helper);
+                    let id = mic.id();
+                    if mic.send(id, &Ask::Hello) {
+                        mic.hello = Some(id);
+                    }
+                }
+                Err(why) => {
+                    eprintln!("dictation: {why}");
+                    mic.found = Some(Found::Unavailable("The dictation helper did not start."));
+                    return true;
+                }
+            }
+        }
+        changed |= self.mic_answers();
+        let mic = &mut self.mic;
+        let answer = mic
+            .answer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(answer) = answer {
+            mic.permitted(answer);
+            changed = true;
+        }
+        // The recording's samples, in the order captured.
+        if let Some(stream) = &mic.stream {
+            let mut buf = vec![0.0; stream.available_samples()];
+            let n = stream.try_read_samples(&mut buf);
+            let lost = matches!(stream.state(), AudioInputState::DeviceLost(_));
+            if n > 0 {
+                mic.feed(&buf[..n]);
+            }
+            if lost {
+                let target = mic.fence.recording.as_ref().map(|(t, _)| t.clone());
+                mic.stop();
+                if let Some(target) = target {
+                    mic.notice = Some(Notice {
+                        target,
+                        title: "Cannot record",
+                        why: "The microphone went away.".into(),
+                    });
+                }
+            }
+            // The timer and the level ring, as the renderer's 100 ms tick.
+            tx.wake_after(Duration::from_millis(100));
+            changed = true;
+        }
+        if let Some(open) = &open {
+            changed |= self.ask_settings(open, now);
+        }
+        changed |= self.send_segment(now, tx);
+        // The model's state for the open effort: asked once per model, and each second while
+        // it downloads.
+        let mic = &mut self.mic;
+        if let (Some(open), true, None) = (&open, mic.compatible, &mic.state_out)
+            && let Some(selected) = mic.selected(open)
+        {
+            let stale = match &mic.model {
+                Some((m, Model::Downloading { .. }, at)) => *m != selected || now - at >= 1.0,
+                Some((m, _, _)) => *m != selected,
+                None => true,
+            };
+            if stale {
+                let id = mic.id();
+                let ask = Ask::State {
+                    start: false,
+                    model: selected.clone(),
+                };
+                if mic.send(id, &ask) {
+                    mic.state_out = Some((id, selected));
+                }
+            }
+            if matches!(mic.model, Some((_, Model::Downloading { .. }, _))) {
+                tx.wake_after(Duration::from_secs(1));
+            }
+        }
+        changed
+    }
+
+    /// Reads `target`'s effort settings when they are not known yet.
+    fn ask_settings(&mut self, target: &Target, now: f64) -> bool {
+        let key = key(target);
+        if self.mic.settings.contains_key(&key) {
+            return false;
+        }
+        let Some(live) = &mut self.live else {
+            return false;
+        };
+        self.mic.settings.insert(key, Settings::Asked(now));
+        let refused = live
+            .client
+            .config(|r| r.config_read(&target.host, &target.session, Call::Settings));
+        if let Some(update) = refused {
+            self.mic_update(&update);
+        }
+        true
+    }
+
+    /// Sends the next segment when none is out and its effort's settings are read (or waited
+    /// for long enough).
+    fn send_segment(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let mic = &mut self.mic;
+        let Some(target) = mic.fence.next_for().filter(|_| mic.compatible).cloned() else {
+            return false;
+        };
+        let (model, vocabulary) = match mic.settings.get(&key(&target)) {
+            Some(Settings::Read { model, vocabulary }) => (model.clone(), vocabulary.clone()),
+            Some(Settings::Asked(at)) if now - at < SETTINGS_WAIT => {
+                tx.wake_after(Duration::from_millis(250));
+                return false;
+            }
+            _ => (WHISPER.into(), vec![]),
+        };
+        let files: Vec<String> = match self.changes.of(&target) {
+            (Some(diff), _) => diff.files.iter().map(|f| f.path.clone()).collect(),
+            _ => vec![],
+        };
+        let mic = &mut self.mic;
+        let terms = mic.terms(&target, &files, vocabulary);
+        let id = mic.id();
+        let Some((_, pcm)) = mic.fence.next(id) else {
+            return false;
+        };
+        mic.send(id, &Ask::Transcribe { pcm, terms, model })
+    }
+
+    /// The helper's answers: hello, the model's state, and text for a draft.
+    fn mic_answers(&mut self) -> bool {
+        let mut changed = false;
+        loop {
+            let Some(helper) = &self.mic.helper else {
+                return changed;
+            };
+            let Ok((id, result)) = helper.answers.try_recv() else {
+                return changed;
+            };
+            changed = true;
+            let mic = &mut self.mic;
+            let Some(id) = id else {
+                // Only a helper that exited answers without an id.
+                mic.helper_stopped();
+                continue;
+            };
+            if mic.hello == Some(id) {
+                mic.hello = None;
+                mic.compatible = result.as_ref().is_ok_and(Helper::compatible);
+                if !mic.compatible {
+                    mic.helper = None;
+                    mic.found = Some(Found::Unavailable(super::dictation::TOO_OLD));
+                }
+                continue;
+            }
+            if let Some((out, model)) = mic.state_out.clone()
+                && out == id
+            {
+                mic.state_out = None;
+                let state = match result {
+                    Ok(state) => Model::parse(&state),
+                    Err(why) => Some(Model::Error(why)),
+                };
+                // A download that fails says so, as the renderer's toast does.
+                let failed = matches!(mic.model, Some((_, Model::Downloading { .. }, _)));
+                mic.model = state.map(|s| (model, s, mic.now));
+                if let (true, Some((_, Model::Error(why), _)), Some(target)) =
+                    (failed, &mic.model, self.nav.open_target())
+                {
+                    mic.notice = Some(Notice {
+                        target: target.clone(),
+                        title: "Speech model",
+                        why: why.clone(),
+                    });
+                }
+                continue;
+            }
+            let text = result.map(|ok| ok["text"].as_str().unwrap_or_default().to_owned());
+            match mic.fence.answer(id, text) {
+                Some((target, Ok(text))) => {
+                    let draft = self.drafts.entry(target).or_default();
+                    let (a, b) = draft.range();
+                    let (value, caret) = insert_dictated(&draft.text, a, b, &text);
+                    if value != draft.text {
+                        let tail = draft.text.len() - b;
+                        draft.insert(&value[a..value.len() - tail]);
+                        draft.set_selection(caret, caret);
+                    }
+                }
+                Some((target, Err(why))) => {
+                    mic.notice = Some(Notice {
+                        target,
+                        title: "Dictation failed",
+                        why,
+                    });
+                    // The model may have gone (deleted, or Ollama stopped): ask again.
+                    mic.model = None;
+                }
+                None => {}
+            }
+        }
+    }
+
+    /// Settings replies and Boards for the glossary, and a saved setting read again.
+    pub(crate) fn mic_update(&mut self, update: &Update) {
+        let mic = &mut self.mic;
+        match update {
+            Update::Workers {
+                host,
+                session,
+                rows,
+            } => {
+                mic.boards
+                    .insert((host.clone(), session.clone()), rows.board.clone());
+            }
+            Update::Config {
+                host,
+                session,
+                reply,
+                ..
+            } => {
+                let key = (host.clone(), session.clone());
+                let read = match reply {
+                    Reply::Settings(rows) => model_of(rows),
+                    // A host that cannot say: the defaults, as the desktop's glossary leaves
+                    // out a part that fails.
+                    Reply::Refused {
+                        call: Call::Settings,
+                        ..
+                    }
+                    | Reply::Lost {
+                        call: Call::Settings,
+                    } => model_of(&[]),
+                    _ => return,
+                };
+                if mic.settings.contains_key(&key) {
+                    mic.settings.insert(key, read);
+                }
+            }
+            Update::ConfigChanged { host } => mic.settings.retain(|(h, _), _| h != host),
+            _ => {}
+        }
+    }
+}

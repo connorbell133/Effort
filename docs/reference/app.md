@@ -216,6 +216,13 @@ recording can work (a secure context, so `https://*.ts.net` or localhost, with `
 window grants the microphone to its own page only, and no camera or screen capture. The operating system's own
 dictation still works in every box.
 
+A native client on this Mac (the Rune preview) uses the same transcriber through the app's private dictation helper,
+`out/main/dictate-helper.js` (`dictateHelper.ts`), run as `ELECTRON_RUN_AS_NODE=1 Effort.app/Contents/MacOS/Effort
+…/dictate-helper.js`. It reads one JSON request per line on stdin (`hello`, `state`, `models`, `transcribe` with the
+client's PCM, glossary terms and `dictation_model`) and answers each on stdout after an `@effort-dictate ` marker. It
+validates every field, logs no audio, glossary or text, and is not part of the engine's protocol. `hello` names helper
+protocol 1; a client refuses any other, and an app without the helper offers no dictation to it.
+
 ## Chat
 
 Desktop message delivery, terminal keys, prompt choices, approvals, reopen, reviews, and confirmed cleanup run through the local engine. The engine checks the exact block and current prompt or harness question before acting. The engine can preview and revalidate cleanup using its own Rex commands when the Rex event link is down. A lost delivery acknowledgement remains uncertain. Check the block before sending again. An older Node engine can use the supplied engine's pre-dispatch helper for supported checkout and harness changes. When the engine is unavailable or is another implementation, desktop shows the error instead. Operations requiring exact confirmation or delivery binding ask for a compatible engine when the current host lacks them.

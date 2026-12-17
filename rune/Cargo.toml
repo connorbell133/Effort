@@ -9,7 +9,8 @@ name = "rex-terminal"
 test = true
 
 [dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "0c088668f4ddad92ceab898561adced221d9dfbe", default-features = false, features = ["accessibility", "cpu-boot", "embedded-sans", "metal-backend", "native-file-dialog", "text-edit", "tooling"] }
+# macos-media: the microphone (AudioInputStream) and its permission (MicPermission), for dictation.
+rune = { git = "https://github.com/anomalyco/rune", rev = "0c088668f4ddad92ceab898561adced221d9dfbe", default-features = false, features = ["accessibility", "cpu-boot", "embedded-sans", "macos-media", "metal-backend", "native-file-dialog", "text-edit", "tooling"] }
 # Inbox notifications through UNUserNotificationCenter, from the same Rune revision.
 rune-notify = { git = "https://github.com/anomalyco/rune", rev = "0c088668f4ddad92ceab898561adced221d9dfbe" }
 # Decodes the shared navigation fixture; Rune's tooling already builds it.

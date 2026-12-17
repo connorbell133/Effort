@@ -400,6 +400,24 @@ lucide!(
     r#"<path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/>"#
 );
 lucide!(
+    MIC_OFF,
+    "mic-off",
+    "2",
+    r#"<path d="M12 19v3"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M16.95 16.95A7 7 0 0 1 5 12v-2"/><path d="M18.89 13.23A7 7 0 0 0 19 12v-2"/><path d="m2 2 20 20"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/>"#
+);
+/// lucide `square` as `DictateButton` draws it, `fill-current`.
+pub static SQUARE_FILLED: Icon = Icon {
+    name: "square",
+    view: 24.0,
+    body: r#"<rect width="18" height="18" x="3" y="3" rx="2" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>"#,
+};
+lucide!(
+    DOWNLOAD,
+    "download",
+    "2",
+    r#"<path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/>"#
+);
+lucide!(
     FILE,
     "file",
     "2",

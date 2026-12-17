@@ -15,6 +15,7 @@ use rune::{
 use crate::engine::recovery::State;
 use crate::fixture::Presentation;
 use crate::integrations::attachments::{Attachment, format_size};
+use crate::integrations::dictation::Model;
 use crate::model::{
     Author, InboxItem, InboxKind, Selection, Session, SessionKind, Status, Target, Worker,
     host_key, item_key,
@@ -106,7 +107,36 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         .open_target()
         .and_then(|t| s.operator.refused.get(t).map(|w| (t, w)))
     {
-        shell = shell.child(send_toast(target, why, &p));
+        let dismiss = target.clone();
+        shell = shell.child(toast(
+            target,
+            "send-error",
+            "Could not send",
+            why,
+            "Could not send. The draft and its files are kept.",
+            "Closes this notice. Nothing is sent.",
+            // Clears only the notice: the draft and its files stay, and nothing is sent.
+            move |s: &mut Shell| {
+                s.operator.refused.remove(&dismiss);
+            },
+            &p,
+        ));
+    } else if let Some(notice) = s
+        .mic
+        .notice
+        .as_ref()
+        .filter(|n| s.nav.open_target() == Some(&n.target))
+    {
+        shell = shell.child(toast(
+            &notice.target,
+            "dictate-error",
+            notice.title,
+            &notice.why,
+            "Dictation stopped. The draft is kept as it was.",
+            "Closes this notice. The draft is kept.",
+            |s: &mut Shell| s.mic.notice = None,
+            &p,
+        ));
     }
     shell.children(toggle)
 }
@@ -1772,10 +1802,17 @@ fn composer(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &
         ))
         .placeholder(format!("Message {}…", worker.name), p.muted)
         .on_edit(move |s: &mut Shell| s.drafts.entry(edits.clone()).or_default())
-        // Return sends, Shift+Return starts a new line, as in `ChatComposer`.
+        // Return sends, Shift+Return starts a new line, as in `ChatComposer`. While the mic
+        // records, Return stops it instead (`DictateButton`), and nothing is sent.
         .on_submit({
             let target = target.clone();
-            move |s: &mut Shell, _: &mut Tx| s.send(&target)
+            move |s: &mut Shell, _: &mut Tx| {
+                if s.mic.recording(&target) {
+                    s.mic.stop();
+                } else {
+                    s.send(&target)
+                }
+            }
         })
         .no_focus_ring()
         .w_full()
@@ -1856,7 +1893,7 @@ fn composer(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &
                 .center_y()
                 // `ChatComposer` offers the paperclip only where the client can upload, and the
                 // mic only where it can dictate. The fixture renderer's bridge offers both, so the
-                // fixture draws them, not connected; a live window has no dictation to offer.
+                // fixture draws them, not connected; a live window asks the installed app.
                 .children(fixture.then(|| {
                     tool(
                         target.key("attach"),
@@ -1889,14 +1926,16 @@ fn composer(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &
                         .get(target)
                         .map(|shown| model_picker(target, &to, shown, p)),
                 )
-                .children(fixture.then(|| {
-                    tool(
+                .children(if fixture {
+                    Some(tool(
                         target.key("dictate"),
                         "Dictate",
                         format!("Dictates into the draft for {to}."),
                         &theme::MIC,
-                    )
-                }))
+                    ))
+                } else {
+                    mic_button(s, target, &to, blocked.as_deref(), p)
+                })
                 .child(send),
         );
     card = if p.dark {
@@ -1949,17 +1988,27 @@ fn composer(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &
         .child(row().h(20.0)) // sm:h-[calc(env(safe-area-inset-bottom)+1.25rem)]
 }
 
-/// The `Could not send` error toast `ChatComposer` raises, top right over the window (measured
-/// from the renderer at 1280 × 800). It stays until dismissed or the next send goes.
+/// The error toast `ChatComposer` and `DictateButton` raise (`Could not send`, `Cannot record`,
+/// `Dictation failed`, `Speech model`), top right over the window (measured from the renderer at
+/// 1280 × 800). It stays until dismissed; dismissing returns the caret to the draft.
 /// shortcut: no Copy error button and no timeout, until Rune has the app's toast stack.
-fn send_toast(target: &Target, why: &str, p: &Palette) -> El {
+#[allow(clippy::too_many_arguments)]
+fn toast(
+    target: &Target,
+    name: &str,
+    title: &'static str,
+    why: &str,
+    what: &'static str,
+    dismissing: &'static str,
+    dismiss: impl Fn(&mut Shell) + 'static,
+    p: &Palette,
+) -> El {
     let close_to = target.key("composer");
-    let dismiss = target.clone();
     col()
-        .key(target.key("send-error"))
+        .key(target.key(name))
         .role("alert")
         .label(why.to_owned())
-        .description_static("Could not send. The draft and its files are kept.")
+        .description_static(what)
         .pin(None, Some(85.0), Some(32.0), None)
         .w(360.0)
         .gap(2.0)
@@ -1981,21 +2030,20 @@ fn send_toast(target: &Target, why: &str, p: &Palette) -> El {
                 .gap(8.0)
                 .center_y()
                 .child(icon(&theme::CIRCLE_ALERT, 16.0).color(p.destructive))
-                .child(text("Could not send").font(SM_MEDIUM).color(p.fg)),
+                .child(text(title).font(SM_MEDIUM).color(p.fg)),
         )
         .child(text(why.to_owned()).font(SM).color(p.muted).wrap())
         .child(
             icon_button(row(), &theme::X, 22.0, 12.0, p.muted)
-                .key(target.key("send-error-dismiss"))
+                .key(target.key(&format!("{name}-dismiss")))
                 .role("button")
                 .label("Dismiss")
-                .description("Closes this notice. Nothing is sent.")
+                .description(dismissing)
                 .focusable(true)
                 .focus_ring(2.0, -2.0, p.ring)
                 .hover_fill(p.accent)
-                // Clears only the notice: the draft and its files stay, and nothing is sent.
                 .on_press(move |s: &mut Shell, tx: &mut Tx| {
-                    s.operator.refused.remove(&dismiss);
+                    dismiss(s);
                     tx.focus(close_to.clone(), false);
                 })
                 .pin(None, Some(-6.0), Some(-6.0), None)
@@ -2004,6 +2052,145 @@ fn send_toast(target: &Target, why: &str, p: &Palette) -> El {
                 .border(1.0, p.popover_border)
                 .border_layout(),
         )
+}
+
+/// `DictateButton`, beside Send: hidden until the installed Effort app's helper and the effort's
+/// model answer. Before the model is ready it offers the model's action (download, try again,
+/// check again); then it starts and stops a recording into this worker's draft, a toggle that
+/// shows its timer and level while on, and a spinner while text is still coming.
+fn mic_button(
+    s: &Shell,
+    target: &Target,
+    to: &str,
+    blocked: Option<&str>,
+    p: &Palette,
+) -> Option<El> {
+    let model = s.mic.shown(target)?;
+    let recording = s.mic.recording(target);
+    let mut el = row()
+        .key(target.key("dictate"))
+        .role("button")
+        .focusable(true)
+        .focus_ring(2.0, -2.0, p.ring)
+        .h(28.0)
+        .min_w(28.0)
+        .center()
+        .gap(6.0)
+        .radius(8.0);
+    let into = format!("the draft for {to}");
+    let (label, what) = match model {
+        Model::Missing { bytes } => {
+            let mb = (*bytes as f64 / 1e6).round();
+            el = el.child(icon(&theme::DOWNLOAD, 16.0).color(p.muted));
+            (
+                format!("Download speech model ({mb} MB)"),
+                format!(
+                    "Downloads the speech model to this Mac; then the mic dictates into {into}."
+                ),
+            )
+        }
+        Model::Downloading { progress } => {
+            let pct = (progress * 100.0).round();
+            el = el
+                .px(9.0)
+                .child(
+                    icon(&theme::LOADER_CIRCLE, 14.0)
+                        .color(p.muted)
+                        .looping(LoopSpec::rotation(1.0))
+                        .a11y_hidden(),
+                )
+                .child(text(format!("{pct}%")).font(XS).color(p.fg));
+            (
+                format!("Downloading the speech model: {pct}%"),
+                format!("The mic dictates into {into} once the model is here."),
+            )
+        }
+        Model::Error(why) | Model::Unavailable(why) => {
+            let retry = matches!(model, Model::Error(_));
+            el = el.child(icon(&theme::MIC_OFF, 16.0).color(p.error_fg));
+            (
+                format!(
+                    "{why} {}",
+                    if retry {
+                        "Press to try again."
+                    } else {
+                        "Press to refresh."
+                    }
+                ),
+                format!(
+                    "{} The draft for {to} is kept.",
+                    if retry {
+                        "Tries the speech model's download again."
+                    } else {
+                        "Checks the selected dictation model again."
+                    }
+                ),
+            )
+        }
+        Model::Ready if recording => {
+            let secs = s.mic.since.map_or(0.0, |at| (s.mic.now() - at).max(0.0)) as u64;
+            let ring = (1.0 + s.mic.level * 60.0).min(8.0);
+            el = el
+                .px(9.0)
+                .radius(14.0) // rounded-full
+                .fill(p.destructive)
+                .box_shadow(Shadow {
+                    x: 0.0,
+                    y: 0.0,
+                    blur: 0.0,
+                    spread: ring,
+                    color: p.destructive.alpha(0.28),
+                    inset: false,
+                })
+                .child(icon(&theme::SQUARE_FILLED, 12.0).color(rune::Color::WHITE))
+                .child(
+                    text(format!("{}:{:02}", secs / 60, secs % 60))
+                        .font(XS)
+                        .color(rune::Color::WHITE),
+                );
+            (
+                "Stop dictating (Enter); Esc discards".to_owned(),
+                format!("Recording into {into}. Stopping keeps what was said; Esc discards it."),
+            )
+        }
+        Model::Ready => {
+            let (glyph, color) = if s.mic.transcribing() {
+                (&theme::LOADER_CIRCLE, p.muted)
+            } else if s.mic.denied.is_some() {
+                (&theme::MIC_OFF, p.muted)
+            } else {
+                (&theme::MIC, p.muted)
+            };
+            let mut glyph = icon(glyph, 16.0).color(color);
+            if s.mic.transcribing() {
+                glyph = glyph.looping(LoopSpec::rotation(1.0));
+            }
+            el = el.child(glyph);
+            (
+                s.mic.denied.clone().unwrap_or_else(|| "Dictate".to_owned()),
+                format!(
+                    "Records with this Mac's microphone and types what is said into {into}. Return stops; Esc discards."
+                ),
+            )
+        }
+    };
+    el = el.label(label.clone()).help(label);
+    if matches!(model, Model::Ready) {
+        el = el.checked(recording);
+    }
+    if !recording {
+        el = el.hover_fill(p.accent);
+    }
+    Some(if let (Some(why), false) = (blocked, recording) {
+        el.description(format!("{what} {why}")).aria_disabled(true)
+    } else {
+        let target = target.clone();
+        el.description(what)
+            .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                s.press_mic(&target);
+                tx.focus(target.key("composer"), false);
+            })
+    })
 }
 
 /// `ChatComposer`'s file rows: each file's icon, name and size, and its Remove button.
