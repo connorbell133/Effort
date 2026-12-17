@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod dashboard;
 mod engine;
 mod fixture;
 mod live;
@@ -43,6 +44,8 @@ pub struct Shell {
     live: Option<live::Live>,
     /// Inbox marks and filters, and what this window sent.
     operator: operator::Operator,
+    /// Each session's dashboard: Boards by host and effort, folds and the archive preview.
+    dashboard: dashboard::Dashboard,
     /// Back and Forward.
     history: navigation::History,
     /// Electron's `zoomLevel` (View > Zoom In, Zoom Out, Actual Size): 0 is unzoomed.
@@ -72,6 +75,7 @@ impl Shell {
             menu: None,
             live: None,
             operator: operator::Operator::default(),
+            dashboard: dashboard::Dashboard::from_fixture(),
             settings: None,
             grain: Pixels::from_rgba(
                 theme::GRAIN_TILE,

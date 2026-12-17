@@ -22,7 +22,7 @@ use crate::operator::{FILTERS, Operator};
 use crate::theme::{self, Palette, SM, SM_MEDIUM, XS, XS_MEDIUM};
 use crate::{Panel, Shell};
 
-const UNAVAILABLE: &str = "Unavailable in this build, so nothing is sent.";
+pub(crate) const UNAVAILABLE: &str = "Unavailable in this build, so nothing is sent.";
 const NOT_CONNECTED: &str = "Shown as Effort shows it, but not connected in this build.";
 
 pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
@@ -55,7 +55,7 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
             .child(crate::settings::view::page(s, state, &p))
             .children(crate::settings::view::discard_dialog(state, &p));
     }
-    shell = shell.child(conversation(s, docked.is_some(), &p));
+    shell = shell.child(conversation(s, docked.is_some(), window, &p));
     if let (Some(width), Some(target)) = (docked, &worker) {
         shell = shell.child(inspector_panel(s, target, width, false, &p));
     }
@@ -77,6 +77,21 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
             .map(|session| (t, session))
     }) {
         shell = shell.child(row_menu(menu.0, menu.1, &p));
+    }
+    if let Some(menu) = s.dashboard.menu.as_ref().and_then(|t| {
+        s.nav
+            .session(&t.host, &t.session)
+            .map(|session| (t, session))
+    }) {
+        shell = shell.child(crate::dashboard::more_menu(
+            &s.dashboard,
+            menu.0,
+            menu.1,
+            &p,
+        ));
+    }
+    if let Some(dialog) = crate::dashboard::archive_dialog(s, &p) {
+        shell = shell.child(dialog);
     }
     if let (Some(n), true, Some(_)) = (
         s.operator.filter_menu,
@@ -967,7 +982,7 @@ fn sidebar_footer(live: bool, p: &Palette) -> El {
 
 // ---- Conversation --------------------------------------------------------------------------
 
-fn conversation(s: &Shell, docked: bool, p: &Palette) -> El {
+fn conversation(s: &Shell, docked: bool, window: f32, p: &Palette) -> El {
     let pane = col()
         .key("conversation")
         .role("main")
@@ -1046,13 +1061,26 @@ fn conversation(s: &Shell, docked: bool, p: &Palette) -> El {
                         .child(composer(s, target, session, worker, p))
                 }
                 None => {
-                    let mut crumbs = breadcrumb(
-                        host_label(&session.host).to_owned(),
-                        format!("Session {} · {}", session.id, session.host),
-                        &session.name,
-                        None,
-                        p,
-                    );
+                    // `EffortDashboard`'s breadcrumb: the session's label, then Dashboard, or
+                    // the Dashboard and Orchestrator tabs where the effort has a lead.
+                    let named = format!("{} · {}", session.name, host_label(&session.host));
+                    let mut crumbs = match crate::dashboard::view_toggle(s, target, p) {
+                        Some(toggle) => row()
+                            .gap(12.0)
+                            .center_y()
+                            .child(
+                                text(session.name.clone())
+                                    .key("conversation-subtitle")
+                                    .label(named)
+                                    .font(SM_MEDIUM)
+                                    .color(p.muted)
+                                    .min_w(40.0)
+                                    .shrink()
+                                    .truncate(),
+                            )
+                            .child(toggle),
+                        None => breadcrumb(session.name.clone(), named, "Dashboard", None, p),
+                    };
                     if session.kind == SessionKind::Plain {
                         // ChatView's badge for a plain session (`bg-muted/60 px-1 text-xs`).
                         crumbs = crumbs.child(
@@ -1064,7 +1092,13 @@ fn conversation(s: &Shell, docked: bool, p: &Palette) -> El {
                                 .fill(p.muted_surface),
                         );
                     }
-                    pane.child(header(Some(crumbs), docked))
+                    let bar = row()
+                        .gap(12.0)
+                        .center_y()
+                        .child(crumbs.grow(1.0).min_w(0.0))
+                        .child(crate::dashboard::actions(s, target, session, p));
+                    pane.child(header(Some(bar), docked))
+                        .child(crate::dashboard::page(s, target, session, window, p))
                 }
             }
         }
@@ -1105,7 +1139,7 @@ fn harness_name(harness: &str) -> &str {
 }
 
 /// A harness's mark: Claude Code's own, or `BotIcon` for one with no mark here.
-fn harness_mark(harness: &str, size: f32, p: &Palette) -> El {
+pub(crate) fn harness_mark(harness: &str, size: f32, p: &Palette) -> El {
     match harness {
         "claude" => icon(&theme::CLAUDE, size).color(theme::claude_color()),
         _ => icon(&theme::BOT, size).color(p.muted),
@@ -1676,7 +1710,7 @@ fn text_owned(line: &str, key: String, p: &Palette) -> El {
 }
 
 /// `Button size="xs" variant="outline"` (`h-6 gap-1.5 px-[7px] text-xs`, icon `size-3.5`).
-fn small_button(
+pub(crate) fn small_button(
     key: String,
     label: &str,
     description: String,
@@ -2465,7 +2499,7 @@ fn panel_section(key: String, title: &str, p: &Palette) -> El {
 }
 
 /// `StatusDot` (`size-1.5 rounded-full`, `STATUS_TONE`) for a worker's shared status.
-fn status_dot(status: Status, p: &Palette) -> El {
+pub(crate) fn status_dot(status: Status, p: &Palette) -> El {
     let tone = match status {
         Status::Working => p.info,
         Status::NeedsYou | Status::Unfinished => p.warning,

@@ -240,15 +240,34 @@ fn replays_the_navigation_fixture_through_the_window() {
         if let Some(expected) = expect["effortActions"].as_bool() {
             assert_eq!(effort_actions, expected, "step {i}: effort actions");
         }
-        let expected_controls: Vec<String> = match &selection {
-            Selection::Open(t) if t.worker.is_some() => vec![t.key("composer"), t.key("send")],
-            _ => vec![],
-        };
-        assert_eq!(
-            conversation_controls(&rt),
-            expected_controls,
-            "step {i}: controls"
-        );
+        let controls = conversation_controls(&rt);
+        match &selection {
+            Selection::Open(t) if t.worker.is_some() => {
+                assert_eq!(
+                    controls,
+                    [t.key("composer"), t.key("send")],
+                    "step {i}: controls"
+                )
+            }
+            // A session opens its dashboard: effort upkeep only for an effort (EFT-318).
+            Selection::Open(t) => {
+                let effort = expect["sessionKind"] != "session";
+                for purpose in ["dashboard-sweep", "dashboard-retire", "dashboard-more"] {
+                    assert_eq!(
+                        controls.contains(&t.key(purpose)),
+                        effort,
+                        "step {i}: {purpose}"
+                    );
+                }
+                assert_eq!(
+                    controls.contains(&t.key("dashboard-make-effort")),
+                    !effort,
+                    "step {i}: make-effort"
+                );
+            }
+            // A link that resolves to nothing offers no action at all (EFT-317).
+            _ => assert!(controls.is_empty(), "step {i}: controls {controls:?}"),
+        }
         if expect["sessionKind"] == "session" {
             assert!(!effort_actions);
             let promote =
@@ -258,12 +277,23 @@ fn replays_the_navigation_fixture_through_the_window() {
         assert_eq!(expect["outboundCommands"], 0);
         for n in nodes.iter().filter(|n| n["role"] == "button") {
             // Only local presentation acts: an effort row's menu trigger, the workspace panel's
-            // toggle and its Config disclosure and burst rows (which open a worker), Back and Forward,
-            // and Settings, which reads and writes nothing without an engine.
+            // toggle and its Config disclosure, and burst rows, the dashboard's tabs and Blocks
+            // rows (which open a worker), Back and Forward, and
+            // Settings, which reads and writes nothing without an engine.
             if n["key"].as_str().is_some_and(|k| {
-                ["row-menu:", "burst-config:", "burst:", "collapse:"]
-                    .iter()
-                    .any(|p| k.starts_with(p))
+                [
+                    "row-menu:",
+                    "burst-config:",
+                    "burst:",
+                    "collapse:",
+                    "dashboard-more:",
+                    "dashboard-tab-",
+                    "dashboard-block:",
+                    "checkouts-scope-",
+                    "checkout-fold-toggle:",
+                ]
+                .iter()
+                .any(|p| k.starts_with(p))
                     || [
                         "right-panel-toggle",
                         "history-back",
@@ -1626,6 +1656,778 @@ fn the_inbox_is_styled_as_the_renderers() {
     assert_eq!(count.text.as_deref(), Some("1"));
     assert_eq!(count.text_color, Some(p.muted));
     assert_eq!(count.text_style.unwrap().weight, 400.0);
+}
+
+/// EFT-362: a session opens its dashboard. Two efforts share /r/app; each checkout row names
+/// its owners and each agent its own effort. A plain session and an unresolved link offer no
+/// effort action. Archive confirms only the preview it shows, for the effort it was read for.
+/// The dashboard as `EffortDashboard` lays it out: the Dashboard and Orchestrator tabs, the
+/// project row and the lead's task, eight metrics on one line at 1280 points and four to a line
+/// below 1280, the Board's observation, Needs you and the nested Blocks.
+#[test]
+fn the_dashboard_lays_out_its_sections_and_metric_grid_as_the_renderer() {
+    let bounds = |n: &Value| -> [f64; 4] {
+        let b = n["bounds"].as_array().expect("bounds");
+        std::array::from_fn(|i| b[i].as_f64().unwrap())
+    };
+    let atlas = Target::session("local", "atlas");
+    let labels = [
+        "working",
+        "needs-you",
+        "done",
+        "ready-to-merge",
+        "live-bursts",
+        "last-activity",
+        "prs-checked",
+        "engine",
+    ];
+    for (width, columns) in [(1280.0, 8), (1000.0, 4)] {
+        let mut rt = window_sized((width, 800.0));
+        act(&mut rt, &atlas.key("session"), Action::Focus);
+        press(&mut rt, Key::Enter);
+        let nodes = tree(&rt);
+        let cells: Vec<[f64; 4]> = labels
+            .iter()
+            .map(|l| bounds(&node(&nodes, &atlas.key(&format!("metric-{l}"))).expect(l)))
+            .collect();
+        let glance = bounds(&node(&nodes, &atlas.key("dashboard-glance")).unwrap());
+        for (i, c) in cells.iter().enumerate() {
+            let (line, column) = (i / columns, i % columns);
+            let first = cells[line * columns];
+            assert_eq!(c[1], first[1], "{width}: {} shares its line", labels[i]);
+            if column > 0 {
+                let left = cells[i - 1];
+                assert!(left[0] + left[2] <= c[0], "{width}: {} overlaps", labels[i]);
+            }
+            if line > 0 {
+                let above = cells[i - columns];
+                assert_eq!(c[0], above[0], "{width}: {} keeps its column", labels[i]);
+                assert!(above[1] + above[3] < c[1], "{width}: {} wraps", labels[i]);
+            }
+            assert!(c[2] >= 48.0, "{width}: {} is {}pt wide", labels[i], c[2]);
+            assert!(
+                c[0] >= glance[0] && c[0] + c[2] <= glance[0] + glance[2] + 0.5,
+                "{width}: {} stays in the grid",
+                labels[i]
+            );
+        }
+        assert!(
+            glance[0] + glance[2] <= width as f64,
+            "{width}: the grid fits the window"
+        );
+        if width < 1280.0 {
+            continue;
+        }
+
+        // The tabs replace the Dashboard crumb, side by side.
+        let tab = |k: &str| node(&nodes, &atlas.key(k)).expect(k);
+        let (shown, lead) = (
+            tab("dashboard-tab-dashboard"),
+            tab("dashboard-tab-orchestrator"),
+        );
+        assert_eq!(shown["current"], "page");
+        assert_eq!(lead["name"], "Orchestrator");
+        assert_eq!(lead["description"], "Opens Atlas lead's chat.");
+        let (a, b) = (bounds(&shown), bounds(&lead));
+        assert!(a[1] == b[1] && a[3] == 32.0 && a[0] + a[2] <= b[0]);
+
+        let project = node(&nodes, &atlas.key("dashboard-project")).unwrap();
+        assert_eq!(project["name"], "app");
+        assert!(has_state(
+            &node(&nodes, &atlas.key("dashboard-project-open")).unwrap(),
+            "disabled"
+        ));
+        assert_eq!(
+            node(&nodes, &atlas.key("dashboard-task")).unwrap()["name"],
+            "Ship login and search."
+        );
+        assert!(
+            node(&nodes, &atlas.key("metric-prs-checked")).unwrap()["name"]
+                .as_str()
+                .unwrap()
+                .starts_with("PRs checked: ")
+        );
+        assert!(
+            node(&nodes, &atlas.key("dashboard-observed")).unwrap()["name"]
+                .as_str()
+                .unwrap()
+                .starts_with("Board observed on this Mac ")
+        );
+        assert_eq!(
+            node(&nodes, &atlas.key("dashboard-needs-you")).unwrap()["name"],
+            "Needs you, 1"
+        );
+        let merge = "pr:https://example.test/o/app/pull/7";
+        assert_eq!(
+            node(&nodes, &model::item_key("needs-you-item", &atlas, merge)).unwrap()["name"],
+            "MERGE app#7"
+        );
+        assert!(node(&nodes, &model::item_key("needs-you-open", &atlas, merge)).is_none());
+
+        // Blocks: the lead, then Worker A and the burst it started, one under another.
+        let rows: Vec<Value> = ["lead", "a", "b"]
+            .iter()
+            .map(|id| node(&nodes, &model::item_key("dashboard-block", &atlas, id)).expect(id))
+            .collect();
+        // Each row names its checkout as `CheckoutChip` does; a block with none names nothing.
+        assert_eq!(
+            rows[0]["description"],
+            "Idle. Ship login and search. Checkout app · main · writer"
+        );
+        assert_eq!(
+            rows[1]["description"],
+            "Working. Writing the login form. Checkout login · login · writer"
+        );
+        assert_eq!(rows[2]["description"], "Idle. Search");
+        for pair in rows.windows(2) {
+            let (top, next) = (bounds(&pair[0]), bounds(&pair[1]));
+            assert!(top[0] == next[0] && top[1] + top[3] <= next[1]);
+        }
+        // `OpenInRexButton` ends each row, 16 points in from the card's right edge, after the
+        // row's own button; nothing is sent from it in this build.
+        let card = bounds(&node(&nodes, &atlas.key("dashboard-blocks")).unwrap());
+        for (row, (id, name)) in
+            rows.iter()
+                .zip([("lead", "Atlas lead"), ("a", "Worker A"), ("b", "Worker B")])
+        {
+            let rex = node(&nodes, &model::item_key("dashboard-block-rex", &atlas, id)).expect(id);
+            assert_eq!(rex["name"], format!("Open {name} in Rex"));
+            assert!(has_state(&rex, "disabled"));
+            let (r, b) = (bounds(&rex), bounds(row));
+            assert_eq!(r[2], 24.0);
+            assert!(
+                b[0] + b[2] + 16.0 <= r[0] + 0.5,
+                "{id}: Rex follows the row"
+            );
+            let gap = card[0] + card[2] - (r[0] + r[2]);
+            assert!(
+                (16.0..=17.5).contains(&gap),
+                "{id}: Rex is {gap}pt from the edge"
+            );
+        }
+        act(
+            &mut rt,
+            &model::item_key("dashboard-block", &atlas, "a"),
+            Action::Click,
+        );
+        assert_eq!(
+            read(&mut rt, |s| s.nav.open_target().cloned()),
+            Some(Target::worker("local", "atlas", "a"))
+        );
+    }
+}
+
+/// A host that stops answering keeps its last Board, says so, and offers no actions on it, as
+/// `EffortDashboard` does with an away host since EFT-373.
+#[test]
+fn an_away_hosts_dashboard_keeps_its_last_board_without_actions() {
+    let mut rt = window_sized((1280.0, 800.0));
+    let atlas = Target::session("local", "atlas");
+    act(&mut rt, &atlas.key("session"), Action::Focus);
+    press(&mut rt, Key::Enter);
+    assert!(node(&tree(&rt), &atlas.key("dashboard-away")).is_none());
+    rt.update(|s, _| {
+        for (host, state) in &mut s.nav.hosts {
+            if host == "local" {
+                *state = model::HostState::Unavailable;
+            }
+        }
+    });
+    rt.frame(0.0);
+    let nodes = tree(&rt);
+    let away = node(&nodes, &atlas.key("dashboard-away")).expect("the away alert");
+    assert_eq!(away["role"], "alert");
+    assert_eq!(away["name"], "Showing the last Board of Atlas");
+    for gone in ["dashboard-more", "dashboard-burst", "dashboard-sweep"] {
+        assert!(
+            node(&nodes, &atlas.key(gone)).is_none(),
+            "{gone} is offered"
+        );
+    }
+    for kept in [
+        "metric-working",
+        "dashboard-blocks",
+        "dashboard-tab-orchestrator",
+    ] {
+        assert!(node(&nodes, &atlas.key(kept)).is_some(), "{kept} is gone");
+    }
+    let lane = model::item_key("checkout-lane", &atlas, "local:/w/handover");
+    assert!(
+        node(&nodes, &lane).is_some(),
+        "the map keeps the sibling's lane"
+    );
+}
+
+/// An engine for Archive's Confirm: the dashboard fixture's Boards, a preview whose fingerprint
+/// follows `LOG.phase` (`first`, `changed`: Worker C starts, `silent`: the engine's state moves
+/// with no Board change), and an `upkeep.apply` that applies only that fingerprint.
+const ARCHIVE_RELAY: &str = r#"
+import json, os, sys, threading, time
+log, fixture = sys.argv[1], json.loads(sys.argv[2])
+phase_file, lock, seq = log + ".phase", threading.Lock(), [1]
+ID, FP = "a" * 64, {"first": "1" * 64, "changed": "2" * 64, "silent": "3" * 64}
+def say(frame):
+    with lock:
+        print(json.dumps(frame), flush=True)
+def phase():
+    try:
+        return open(phase_file).read().strip()
+    except OSError:
+        return "first"
+def revision():
+    return {"host": "local", "epoch": "e%d" % os.getpid(), "sequence": seq[0], "observedAt": "2026-12-16T10:00:00Z"}
+def home(name):
+    board = next(b for b in fixture["boards"] if b["host"] == "local" and b["name"] == name)
+    board = json.loads(json.dumps(board))
+    if name == "atlas" and phase() != "first":
+        board["blocks"].append({"id": "c", "name": "Worker C", "role": "agent", "state": "working"})
+    return dict(board, revision=revision())
+def watch():
+    shown = phase()
+    while True:
+        time.sleep(0.02)
+        if phase() != shown:
+            shown = phase()
+            seq[0] += 1
+            say({"version": 1, "patch": {"effort": "atlas", "home": home("atlas"), "revision": revision()}})
+threading.Thread(target=watch, daemon=True).start()
+say({"version": 1, "engine": "typescript", "link": "up"})
+for line in sys.stdin:
+    request = json.loads(line)
+    op, params = request["op"], request.get("params", {})
+    answer = lambda result: say({"version": 1, "id": request["id"], "result": result})
+    if op == "ping":
+        ops = ["portfolio", "board", "upkeep.preview", "upkeep.apply"]
+        say({"id": request["id"], "result": {"runtime": "typescript", "protocol": {"version": 1, "operations": ops, "audiences": ["app"]}}})
+    elif op == "portfolio":
+        answer([{"name": n, "effort": True, "live": True, "projectKey": "app"} for n in ("atlas", "beacon")])
+    elif op == "board":
+        answer(home(params["effort"]))
+    elif op == "upkeep.preview" and params["effort"] == "beacon":
+        with open(log + ".reads", "a") as out:
+            out.write("beacon\n")
+        answer({"lines": ["would close Beacon lead (orchestrator)"], "resources": [{"id": "b" * 64, "fingerprint": "9" * 64, "label": "Beacon"}]})
+    elif op == "upkeep.preview":
+        with open(log + ".reads", "a") as out:
+            out.write("atlas\n")
+        lines = ["would close Atlas lead (orchestrator)", "would close Worker A (agent)"]
+        if phase() != "first":
+            lines.append("would close Worker C (agent)")
+        answer({"lines": lines + ["would keep worktree login (/w/login)"], "resources": [{"id": ID, "fingerprint": FP[phase()], "label": "Atlas"}]})
+    elif op == "upkeep.apply":
+        with open(log, "a") as out:
+            out.write(json.dumps(params, sort_keys=True) + "\n")
+        # `LOG.hold` keeps the answer back until it is removed; `LOG.stale` makes it stale.
+        def later(rid=request["id"], params=params):
+            answer = lambda result: say({"version": 1, "id": rid, "result": result})
+            while os.path.exists(log + ".hold"):
+                time.sleep(0.02)
+            fresh = params.get("expected") == [{"id": ID, "fingerprint": FP[phase()]}]
+            if fresh and not os.path.exists(log + ".stale"):
+                answer({"lines": ["closed Atlas lead (orchestrator)", "kept worktree login (/w/login)"], "resources": [{"id": ID, "label": "Atlas", "status": "applied"}]})
+            else:
+                answer({"lines": [], "resources": [{"id": ID, "label": "Atlas", "status": "stale", "reason": "changed since the preview"}]})
+        threading.Thread(target=later, daemon=True).start()
+"#;
+
+/// Archive's answer belongs to the dialog that confirmed it. Atlas confirms, and while its
+/// `upkeep.apply` is out the operator opens Beacon's preview: Atlas's stale answer neither shows
+/// in Beacon's dialog nor reads Atlas's preview again over it. Reopened while its write is out,
+/// Atlas's own dialog keeps Confirm off, sends nothing more, and shows the answer when it lands.
+#[test]
+fn an_archives_answer_stays_with_the_dialog_that_confirmed_it() {
+    let log = std::env::temp_dir().join(format!("rune-archive-cross-{}", std::process::id()));
+    let side = |ext: &str| std::path::PathBuf::from(format!("{}.{ext}", log.display()));
+    let clean = || {
+        let _ = std::fs::remove_file(&log);
+        for ext in ["phase", "reads", "hold", "stale"] {
+            let _ = std::fs::remove_file(side(ext));
+        }
+    };
+    clean();
+    let relay = [
+        "python3",
+        "-c",
+        ARCHIVE_RELAY,
+        log.to_str().unwrap(),
+        crate::dashboard::FIXTURE,
+    ]
+    .map(String::from);
+    let applies = || {
+        std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    // The engine logs a write after Rune shows it sent: wait for it to have arrived.
+    let arrived = |rt: &mut Runtime<Shell>, n: usize| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while applies() < n {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "write {n} never arrived"
+            );
+            pump(rt, "a frame", |_| true);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    let reads = |who: &str| {
+        std::fs::read_to_string(side("reads"))
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| *l == who)
+            .count()
+    };
+    let mut rt = window_sized((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.connect(
+            vec![("local".into(), relay.to_vec())],
+            std::sync::Arc::new(|| {}),
+        )
+    });
+    let atlas = Target::session("local", "atlas");
+    let beacon = Target::session("local", "beacon");
+    let open_archive = |rt: &mut Runtime<Shell>, t: &Target| {
+        pump(rt, "the session row", |n| {
+            node(n, &t.key("session")).is_some()
+        });
+        act(rt, &t.key("session"), Action::Focus);
+        press(rt, Key::Enter);
+        pump(rt, "the dashboard", |n| {
+            node(n, &t.key("dashboard-more")).is_some()
+        });
+        act(rt, &t.key("dashboard-more"), Action::Click);
+        act(rt, &t.key("dashboard-menu-archive-effort"), Action::Click);
+        pump(rt, "its live preview", |n| {
+            node(n, &t.key("archive-confirm")).is_some_and(|c| !has_state(&c, "disabled"))
+        });
+    };
+    let steps = |n: &[Value], t: &Target| -> Vec<String> {
+        n.iter()
+            .filter(|x| {
+                x["key"].as_str().is_some_and(|k| {
+                    k.starts_with(&format!("archive-step:{}:{}:", t.host, t.session))
+                })
+            })
+            .map(|x| x["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let outcomes = |n: &[Value]| {
+        n.iter()
+            .filter(|x| {
+                x["key"]
+                    .as_str()
+                    .is_some_and(|k| k.starts_with("archive-outcome"))
+            })
+            .count()
+    };
+
+    // Atlas confirms; its answer is held back.
+    open_archive(&mut rt, &atlas);
+    std::fs::write(side("hold"), "").unwrap();
+    std::fs::write(side("stale"), "").unwrap();
+    act(&mut rt, &atlas.key("archive-confirm"), Action::Click);
+    pump(&mut rt, "Atlas archiving", |n| {
+        node(n, &atlas.key("archive-confirm")).is_some_and(|c| c["name"] == "Archiving…")
+    });
+    arrived(&mut rt, 1);
+    act(&mut rt, &atlas.key("archive-cancel"), Action::Click);
+
+    // Beacon's preview opens while Atlas's write is out: none of Atlas's state shows in it.
+    open_archive(&mut rt, &beacon);
+    let shown = tree(&rt);
+    assert_eq!(steps(&shown, &beacon), ["Close Beacon lead (orchestrator)"]);
+    let confirm = node(&shown, &beacon.key("archive-confirm")).unwrap();
+    assert_eq!(confirm["name"], "Archive effort");
+    assert!(
+        confirm["description"]
+            .as_str()
+            .unwrap()
+            .starts_with("Archives beacon on host local")
+    );
+    let atlas_reads = reads("atlas");
+
+    // Atlas's stale answer lands while Beacon's dialog is open.
+    std::fs::remove_file(side("hold")).unwrap();
+    for _ in 0..2000 {
+        if read(&mut rt, |s| {
+            s.dashboard.applied(&atlas).is_some_and(|a| a.id.is_none())
+        }) {
+            break;
+        }
+        pump(&mut rt, "a frame", |_| true);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    for _ in 0..20 {
+        pump(&mut rt, "a frame", |_| true);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let after = tree(&rt);
+    assert_eq!(
+        read(&mut rt, |s| s
+            .dashboard
+            .applied(&atlas)
+            .map(|a| a.outcomes.clone())),
+        Some(vec!["Atlas · changed since the preview".to_owned()]),
+        "the answer is kept as Atlas's"
+    );
+    assert!(read(&mut rt, |s| s.dashboard.applied(&beacon).is_none()));
+    assert_eq!(
+        outcomes(&after),
+        0,
+        "Atlas's outcome shows in Beacon's dialog"
+    );
+    assert_eq!(steps(&after, &beacon), ["Close Beacon lead (orchestrator)"]);
+    assert!(steps(&after, &atlas).is_empty());
+    assert!(!has_state(
+        &node(&after, &beacon.key("archive-confirm")).unwrap(),
+        "disabled"
+    ));
+    assert_eq!(
+        reads("atlas"),
+        atlas_reads,
+        "Atlas's preview was read over Beacon's dialog"
+    );
+    assert_eq!(applies(), 1, "nothing more was sent");
+
+    // Atlas's dialog reopened while its write is out: Confirm stays off, a press sends nothing,
+    // and the answer, when it lands, shows here.
+    act(&mut rt, &beacon.key("archive-cancel"), Action::Click);
+    std::fs::remove_file(side("stale")).unwrap();
+    open_archive(&mut rt, &atlas);
+    std::fs::write(side("hold"), "").unwrap();
+    act(&mut rt, &atlas.key("archive-confirm"), Action::Click);
+    pump(&mut rt, "Atlas archiving", |n| {
+        node(n, &atlas.key("archive-confirm")).is_some_and(|c| c["name"] == "Archiving…")
+    });
+    act(&mut rt, &atlas.key("archive-cancel"), Action::Click);
+    act(&mut rt, &atlas.key("dashboard-more"), Action::Click);
+    act(
+        &mut rt,
+        &atlas.key("dashboard-menu-archive-effort"),
+        Action::Click,
+    );
+    let reopened = node(&tree(&rt), &atlas.key("archive-confirm")).unwrap();
+    assert_eq!(reopened["name"], "Archiving…");
+    assert!(has_state(&reopened, "disabled"));
+    arrived(&mut rt, 2);
+    rt.update(|s, _| s.confirm_archive(&atlas));
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert_eq!(
+        applies(),
+        2,
+        "one write per confirmed preview, none replayed"
+    );
+    std::fs::remove_file(side("hold")).unwrap();
+    pump(&mut rt, "Archive effort done in Atlas's dialog", |n| {
+        node(n, &atlas.key("archive-done")).is_some()
+    });
+    assert_eq!(applies(), 2);
+    clean();
+}
+
+/// Confirm sends `upkeep.apply` once per press, only for the preview on screen, bound to its
+/// host and Board: a changed Board refuses before anything is sent, an engine-side change comes
+/// back stale and is previewed again, and the fresh preview archives.
+#[test]
+fn archive_confirm_sends_only_the_fresh_preview_it_shows() {
+    let log = std::env::temp_dir().join(format!("rune-archive-{}", std::process::id()));
+    let phase_path = std::path::PathBuf::from(format!("{}.phase", log.display()));
+    for f in [&log, &phase_path] {
+        let _ = std::fs::remove_file(f);
+    }
+    let _ = std::fs::remove_file(format!("{}.reads", log.display()));
+    let relay = [
+        "python3",
+        "-c",
+        ARCHIVE_RELAY,
+        log.to_str().unwrap(),
+        crate::dashboard::FIXTURE,
+    ]
+    .map(String::from);
+    let applies = || -> Vec<Value> {
+        std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    };
+    let mut rt = window_sized((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.connect(
+            vec![("local".into(), relay.to_vec())],
+            std::sync::Arc::new(|| {}),
+        )
+    });
+    let atlas = Target::session("local", "atlas");
+    pump(&mut rt, "the Atlas Board", |n| {
+        node(n, &atlas.key("session")).is_some()
+    });
+    act(&mut rt, &atlas.key("session"), Action::Focus);
+    press(&mut rt, Key::Enter);
+    pump(&mut rt, "the dashboard", |n| {
+        node(n, &atlas.key("dashboard-more")).is_some()
+    });
+    act(&mut rt, &atlas.key("dashboard-more"), Action::Click);
+    act(
+        &mut rt,
+        &atlas.key("dashboard-menu-archive-effort"),
+        Action::Click,
+    );
+    let enabled = |n: &[Value]| {
+        node(n, &atlas.key("archive-confirm"))
+            .is_some_and(|c| !has_state(&c, "disabled") && c["name"] == "Archive effort")
+    };
+    pump(&mut rt, "the live preview", enabled);
+    let confirm = node(&tree(&rt), &atlas.key("archive-confirm")).unwrap();
+    assert!(confirm["description"].as_str().unwrap().starts_with(
+        "Archives atlas on host local: sends upkeep.apply once, with only the 1 resource"
+    ));
+
+    // The Board changes under the preview: Confirm refuses before anything is sent.
+    rt.update(|s, _| {
+        let home = s
+            .dashboard
+            .homes
+            .get_mut(&("local".into(), "atlas".into()))
+            .unwrap();
+        home.checkouts.as_mut().unwrap().pop();
+        s.confirm_archive(&atlas);
+        assert!(
+            s.dashboard.applied(&atlas).is_none(),
+            "a stale preview was confirmed"
+        );
+    });
+    assert!(applies().is_empty());
+    // A real Board change: the dialog reads the preview again and shows Worker C. The preview can
+    // answer before the Board's patch lands, and the patch then retires it: wait for both.
+    std::fs::write(&phase_path, "changed").unwrap();
+    for _ in 0..2000 {
+        let has_c = read(&mut rt, |s| {
+            s.dashboard
+                .home(&atlas)
+                .is_some_and(|h| h.blocks.iter().any(|b| b.name == "Worker C"))
+        });
+        if has_c {
+            break;
+        }
+        pump(&mut rt, "a frame", |_| true);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    pump(&mut rt, "the re-read preview", |n| {
+        enabled(n)
+            && keyed(n, "archive-step:")
+                .iter()
+                .any(|s| s["name"] == "Close Worker C (agent)")
+    });
+    assert!(
+        applies().is_empty(),
+        "nothing was sent while previews changed"
+    );
+
+    // The engine moved on without a Board change: the apply comes back stale and is previewed again.
+    std::fs::write(&phase_path, "silent").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    act(&mut rt, &atlas.key("archive-confirm"), Action::Click);
+    pump(&mut rt, "the stale outcome", |n| {
+        node(n, &model::item_key("archive-outcome", &atlas, "0"))
+            .is_some_and(|o| o["name"] == "Atlas · changed since the preview")
+    });
+    pump(&mut rt, "the fresh preview", enabled);
+    act(&mut rt, &atlas.key("archive-confirm"), Action::Click);
+    pump(&mut rt, "Archive effort done", |n| {
+        node(n, &atlas.key("archive-done")).is_some()
+    });
+    let fp = |c: char| serde_json::json!([{"id": "a".repeat(64), "fingerprint": c.to_string().repeat(64)}]);
+    assert_eq!(
+        applies(),
+        [
+            serde_json::json!({"action": "close", "effort": "atlas", "expected": fp('2')}),
+            serde_json::json!({"action": "close", "effort": "atlas", "expected": fp('3')}),
+        ],
+        "one apply per press, each with exactly the preview it confirmed"
+    );
+    let nodes = tree(&rt);
+    let done: Vec<_> = keyed(&nodes, "archive-done-item:")
+        .iter()
+        .map(|n| n["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        done,
+        [
+            "Closed Atlas lead (orchestrator)",
+            "Worktree login (/w/login)"
+        ]
+    );
+    assert!(node(&nodes, &atlas.key("archive-confirm")).is_none());
+    act(&mut rt, &atlas.key("archive-close"), Action::Click);
+    assert!(node(&tree(&rt), &atlas.key("archive-dialog")).is_none());
+    for f in [&log, &phase_path] {
+        let _ = std::fs::remove_file(f);
+    }
+}
+
+#[test]
+fn the_dashboard_shows_owners_and_binds_archive_to_its_preview() {
+    let mut rt = window_sized((1280.0, 800.0));
+    let atlas = Target::session("local", "atlas");
+    act(&mut rt, &atlas.key("session"), Action::Focus);
+    press(&mut rt, Key::Enter);
+    let nodes = tree(&rt);
+    let lane = |nodes: &[Value], path: &str| {
+        node(
+            nodes,
+            &model::item_key("checkout-lane", &atlas, &format!("local:{path}")),
+        )
+    };
+    let described = |nodes: &[Value], path: &str| {
+        lane(nodes, path).expect(path)["description"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert!(
+        described(&nodes, "/r/app")
+            .ends_with("Known to atlas, beacon; no burst of these efforts made it.")
+    );
+    assert!(described(&nodes, "/w/login").ends_with("Made by a burst of atlas. Known to atlas."));
+    assert!(
+        described(&nodes, "/w/handover")
+            .ends_with("Known to beacon; no burst of these efforts made it.")
+    );
+    assert!(
+        described(&nodes, "/w/handover").contains("Merge back and Abandon run in beacon."),
+        "nothing on Beacon's lane runs in Atlas"
+    );
+    assert!(
+        lane(&nodes, "/w/old-fix").is_none(),
+        "a closed burst's merged worktree is folded"
+    );
+    let api = Target::worker("local", "beacon", "api");
+    let dot = node(
+        &nodes,
+        &model::item_key("checkout-agent", &api, "local:/w/api"),
+    )
+    .expect("Beacon's agent on the project map");
+    assert_eq!(dot["name"], "api");
+    assert!(
+        dot["description"]
+            .as_str()
+            .unwrap()
+            .starts_with("api of beacon on host local, writer in api: needs you.")
+    );
+    assert!(has_state(&dot, "disabled"));
+
+    // Unfold the finished checkout: it is Atlas's closed burst's.
+    act(
+        &mut rt,
+        &model::item_key("checkout-fold-toggle", &atlas, "local:/r/app"),
+        Action::Click,
+    );
+    let nodes = tree(&rt);
+    assert!(described(&nodes, "/w/old-fix").ends_with("Made by a burst of atlas. Known to atlas."));
+    // This effort's lanes only: Beacon's own checkouts leave.
+    act(&mut rt, &atlas.key("checkouts-scope-effort"), Action::Click);
+    let nodes = tree(&rt);
+    assert!(lane(&nodes, "/w/api").is_none() && lane(&nodes, "/w/handover").is_none());
+    assert!(lane(&nodes, "/w/login").is_some());
+
+    // Archive effort: the preview names Atlas's own worktrees, never Beacon's.
+    act(&mut rt, &atlas.key("dashboard-more"), Action::Click);
+    rt.settle_all();
+    rt.frame(0.0);
+    for purpose in ["dashboard-menu-sweep", "dashboard-menu-retire"] {
+        assert!(has_state(
+            &node(&tree(&rt), &atlas.key(purpose)).unwrap(),
+            "disabled"
+        ));
+    }
+    act(
+        &mut rt,
+        &atlas.key("dashboard-menu-archive-effort"),
+        Action::Click,
+    );
+    rt.settle_all();
+    rt.frame(0.0);
+    let nodes = tree(&rt);
+    let kept: Vec<_> = nodes
+        .iter()
+        .filter(|n| {
+            n["key"]
+                .as_str()
+                .is_some_and(|k| k.starts_with("archive-kept-item:"))
+        })
+        .map(|n| n["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(kept.contains(&"Worktree old-fix (/w/old-fix)".to_owned()));
+    assert!(
+        kept.iter()
+            .all(|k| !k.contains("/w/handover") && !k.contains("/w/api"))
+    );
+    let confirm = node(&nodes, &atlas.key("archive-confirm")).unwrap();
+    assert!(has_state(&confirm, "disabled"));
+    assert!(confirm["description"].as_str().unwrap().starts_with(
+        "Would send upkeep.apply for atlas on host local with the 1 resource this preview listed."
+    ));
+
+    // The effort changes under the open preview: it confirms nothing until read again.
+    rt.update(|s, _| {
+        let home = s
+            .dashboard
+            .homes
+            .get_mut(&("local".into(), "atlas".into()))
+            .unwrap();
+        home.checkouts.as_mut().unwrap().pop();
+    });
+    rt.frame(0.0);
+    let nodes = tree(&rt);
+    assert!(node(&nodes, &atlas.key("archive-stale")).is_some());
+    assert!(
+        node(&nodes, &atlas.key("archive-confirm")).unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .starts_with("The effort changed since this preview.")
+    );
+    // `DialogPopup`'s Close (32 points at `end-2 top-2`) does what Cancel does.
+    let bounds = |n: &Value| -> [f64; 4] {
+        let b = n["bounds"].as_array().expect("bounds");
+        std::array::from_fn(|i| b[i].as_f64().unwrap())
+    };
+    let dialog = bounds(&node(&nodes, &atlas.key("archive-dialog")).unwrap());
+    let close = node(&nodes, &atlas.key("archive-dialog-close")).unwrap();
+    assert_eq!(close["name"], "Close");
+    let x = bounds(&close);
+    assert_eq!((x[2], x[3]), (32.0, 32.0));
+    assert!((dialog[0] + dialog[2] - (x[0] + x[2]) - 8.0).abs() <= 1.0);
+    assert!((x[1] - dialog[1] - 8.0).abs() <= 1.0);
+    act(&mut rt, &atlas.key("archive-dialog-close"), Action::Click);
+    rt.settle_all();
+    rt.frame(0.0);
+    let nodes = tree(&rt);
+    assert!(node(&nodes, &atlas.key("archive-dialog")).is_none());
+    assert!(has_state(
+        &node(&nodes, &atlas.key("dashboard-more")).unwrap(),
+        "focused"
+    ));
+
+    // A plain session's dashboard: no effort upkeep, only its promotion (EFT-318).
+    let scratch = Target::session("local", "scratch");
+    act(&mut rt, &scratch.key("session"), Action::Focus);
+    press(&mut rt, Key::Enter);
+    let nodes = tree(&rt);
+    for purpose in ["dashboard-sweep", "dashboard-retire", "dashboard-more"] {
+        assert!(node(&nodes, &scratch.key(purpose)).is_none(), "{purpose}");
+    }
+    assert!(node(&nodes, &scratch.key("dashboard-make-effort")).is_some());
+    // A link to a host this window does not know: no dashboard, nothing to act on (EFT-317).
+    rt.update(|s, tx| s.open(Target::session("unknown", "atlas"), tx));
+    rt.frame(0.0);
+    let nodes = tree(&rt);
+    assert!(nodes.iter().all(|n| {
+        !n["key"]
+            .as_str()
+            .is_some_and(|k| k.starts_with("dashboard"))
+    }));
 }
 
 mod navigation;

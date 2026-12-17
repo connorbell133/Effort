@@ -53,6 +53,7 @@ fn read_worker(client: &mut Client, block: &str) -> Value {
                 Update::Failed { read, code, .. } => eprintln!("failed {read:?}: {code}"),
                 Update::Sessions { .. }
                 | Update::Screen { .. }
+                | Update::Preview { .. }
                 | Update::Submissions
                 | Update::Config { .. }
                 | Update::ConfigChanged { .. } => {}

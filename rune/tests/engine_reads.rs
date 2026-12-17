@@ -31,7 +31,7 @@ fn sent(reads: &mut Reads) -> Vec<(String, Value)> {
     for (_, frame) in &sent {
         let op = frame["op"].as_str().unwrap();
         assert!(
-            op == "ping" || ALL.contains(&op),
+            op == "ping" || op == "upkeep.preview" || ALL.contains(&op),
             "{op} is not a read this view may send"
         );
     }
@@ -548,4 +548,49 @@ fn a_gap_seen_during_an_older_board_read_is_resynced_if_its_reply_misses_the_gap
         matches!(&updates[..], [Update::Workers { rows: Rows { workers, .. }, .. }] if workers[0].state == "blocked")
     );
     assert!(sent(&mut reads).is_empty());
+}
+
+/// Archive's dry run is read on the effort's own host, with exactly the `close` params, and its
+/// reply carries every resource's id and fingerprint. A host without it is asked nothing.
+#[test]
+fn archive_preview_is_read_on_its_own_host_with_close_params() {
+    let ops = ["portfolio", "board", "upkeep.preview"];
+    let mut reads = Reads::new(["local".to_owned(), "studio".to_owned()]);
+    connect(&mut reads, "local", &ops);
+    connect(&mut reads, "studio", &["portfolio", "board"]);
+    sent(&mut reads);
+    assert!(reads.read_preview("local", "Atlas").is_empty());
+    let asked = sent(&mut reads);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].0, "local");
+    assert_eq!(
+        asked[0].1["params"],
+        json!({"effort": "Atlas", "action": "close"})
+    );
+    let id = id_of(&asked, "upkeep.preview");
+    let (a, f) = ("a".repeat(64), "f".repeat(64));
+    let updates = reply(
+        &mut reads,
+        "local",
+        id,
+        json!({"lines": ["would close Worker A (agent)"], "resources": [{"id": a, "fingerprint": f, "label": "Atlas"}]}),
+    );
+    assert!(matches!(&updates[..],
+        [Update::Preview { host, session, lines, resources }]
+            if host == "local" && session == "Atlas" && lines.len() == 1 && resources == &[(a.clone(), f.clone())]));
+    let updates = reads.read_preview("studio", "Atlas");
+    assert!(matches!(&updates[..],
+        [Update::Failed { read: Read::Preview { .. }, code, .. }] if code == "unsupported_operation"));
+    assert!(sent(&mut reads).is_empty(), "studio or local was asked");
+    // A reply missing a fingerprint is not a preview.
+    reads.read_preview("local", "Atlas");
+    let id = id_of(&sent(&mut reads), "upkeep.preview");
+    let updates = reply(
+        &mut reads,
+        "local",
+        id,
+        json!({"lines": [], "resources": [{"id": a}]}),
+    );
+    assert!(matches!(&updates[..],
+        [Update::Failed { read: Read::Preview { .. }, code, .. }] if code == "invalid_result"));
 }

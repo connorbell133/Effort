@@ -74,7 +74,7 @@ const SENT_FOR: Duration = Duration::from_secs(60);
 
 /// Milliseconds since the epoch of an RFC 3339 time, `YYYY-MM-DDTHH:MM:SS[.fff]` then `Z` or a
 /// `±HH:MM` offset, as `Date.parse` reads it: the engine passes Rex's `updated_at` through as is.
-fn iso_ms(iso: &str) -> Option<u64> {
+pub(crate) fn iso_ms(iso: &str) -> Option<u64> {
     let b = iso.as_bytes();
     let num = |r: std::ops::Range<usize>| iso.get(r)?.parse::<i64>().ok();
     if b.len() < 20 || b[10] != b'T' {

@@ -1,0 +1,114 @@
+{
+  "version": 1,
+  "note": "Dashboards for the navigation fixture's sessions. Atlas and Beacon on local share the repository /r/app (one project). Atlas's closed burst old-fix keeps its merged worktree; its closed burst handover made /w/handover, where Beacon's live burst now works, so the engine marks it elsewhere in Atlas's Board. Beacon is not in the sidebar: the map reads it as Atlas's project sibling, as the renderer reads it from the portfolio. Atlas's archive preview names only Atlas's own worktrees.",
+  "portfolio": [
+    { "host": "local", "name": "atlas", "session": "Atlas", "effort": true, "projectKey": "app", "projectName": "app", "last_activity": "2026-12-16T10:00:00Z", "live": true, "archived": false },
+    { "host": "local", "name": "beacon", "session": "Beacon", "effort": true, "projectKey": "app", "live": true, "archived": false },
+    { "host": "studio", "name": "atlas", "session": "Atlas", "effort": true, "projectKey": "app", "live": true, "archived": false },
+    { "host": "local", "name": "scratch", "session": "Scratch", "effort": false, "projectKey": null, "live": true, "archived": false }
+  ],
+  "boards": [
+    {
+      "name": "atlas",
+      "session": "Atlas",
+      "host": "local",
+      "engine": "serve",
+      "at": "2026-12-16T10:00:00Z",
+      "prs_at": "2026-12-16T10:00:00Z",
+      "revision": { "host": "local", "epoch": "e1", "sequence": 1, "observedAt": "2026-12-16T10:00:00Z" },
+      "orchestrator": "lead",
+      "blocks": [
+        { "id": "lead", "name": "Atlas lead", "role": "orchestrator", "state": "idle", "task": "Ship login and search.", "harness": "claude", "checkout": "/r/app", "branch": "main", "checkout_role": "writer" },
+        { "id": "a", "name": "Worker A", "role": "agent", "state": "working", "parent": "lead", "task": "Login", "now": "Writing the login form", "checkout": "/w/login", "branch": "login", "checkout_role": "writer" },
+        { "id": "b", "name": "Worker B", "role": "agent", "state": "idle", "parent": "a", "task": "Search" }
+      ],
+      "inbox": [
+        { "id": "pr:https://example.test/o/app/pull/7", "kind": "merge", "block": null, "title": "MERGE app#7", "text": "Login" }
+      ],
+      "prs": [
+        { "repo": "o/app", "n": 7, "url": "https://example.test/o/app/pull/7", "title": "Login", "state": "open", "ci": "pass", "merge_ready": true },
+        { "repo": "o/app", "n": 3, "url": "https://example.test/o/app/pull/3", "title": "Old fix", "state": "merged", "ci": "pass", "merge_ready": false }
+      ],
+      "checkouts": [
+        { "path": "/r/app", "main": "/r/app", "kind": "main", "branch": "main", "head": "1111111", "base": null, "base_commit": null, "parent": null, "made_by": null, "writer": "Atlas lead", "helpers": [], "writers": 1, "blocks": ["lead"], "changes": 0, "pr": null, "orphan": false, "missing": false },
+        { "path": "/w/login", "main": "/r/app", "kind": "worktree", "branch": "login", "head": "2222222", "base": "main", "base_commit": "1111111", "parent": "/r/app", "made_by": "Worker A", "writer": "Worker A", "helpers": [], "writers": 1, "blocks": ["a"], "changes": 3, "pr": { "repo": "o/app", "n": 7, "state": "open", "url": "https://example.test/o/app/pull/7" }, "orphan": false, "missing": false },
+        { "path": "/w/search", "main": "/r/app", "kind": "worktree", "branch": "search", "head": "3333333", "base": "main", "base_commit": "1111111", "parent": "/r/app", "made_by": "Worker B", "writer": "Worker B", "helpers": [], "writers": 1, "blocks": ["b"], "changes": 0, "pr": null, "orphan": false, "missing": false },
+        { "path": "/w/old-fix", "main": "/r/app", "kind": "worktree", "branch": "old-fix", "head": "4444444", "base": "main", "base_commit": "1111111", "parent": "/r/app", "made_by": "old-fix", "closed": true, "writer": null, "helpers": [], "writers": 0, "blocks": [], "changes": 0, "pr": { "repo": "o/app", "n": 3, "state": "merged", "url": "https://example.test/o/app/pull/3" }, "orphan": false, "missing": false },
+        { "path": "/w/handover", "main": "/r/app", "kind": "worktree", "branch": "handover", "head": "5555555", "base": "main", "base_commit": "1111111", "parent": "/r/app", "made_by": "handover", "closed": true, "writer": null, "helpers": [], "writers": 0, "blocks": [], "changes": 1, "pr": null, "orphan": false, "missing": false, "elsewhere": { "effort": "beacon", "what": "its burst handover-2" } }
+      ]
+    },
+    {
+      "name": "beacon",
+      "session": "Beacon",
+      "host": "local",
+      "engine": "serve",
+      "at": "2026-12-16T10:00:00Z",
+      "orchestrator": "beacon-lead",
+      "blocks": [
+        { "id": "beacon-lead", "name": "Beacon lead", "role": "orchestrator", "state": "working" },
+        { "id": "api", "name": "api", "role": "agent", "state": "idle" },
+        { "id": "handover-2", "name": "handover-2", "role": "agent", "state": "working" }
+      ],
+      "inbox": [
+        { "id": "ask:api", "kind": "ask", "block": "api", "title": "ASK api", "text": "Which schema?", "generation": "g1" }
+      ],
+      "prs": [],
+      "checkouts": [
+        { "path": "/r/app", "main": "/r/app", "kind": "main", "branch": "main", "head": "1111111", "base": null, "base_commit": null, "parent": null, "made_by": null, "writer": "Beacon lead", "helpers": [], "writers": 1, "blocks": ["beacon-lead"], "changes": 0, "pr": null, "orphan": false, "missing": false },
+        { "path": "/w/api", "main": "/r/app", "kind": "worktree", "branch": "api", "head": "6666666", "base": "main", "base_commit": "1111111", "parent": "/r/app", "made_by": "api", "writer": "api", "helpers": [], "writers": 1, "blocks": ["api"], "changes": 2, "pr": null, "orphan": false, "missing": false },
+        { "path": "/w/handover", "main": "/r/app", "kind": "worktree", "branch": "handover", "head": "5555555", "base": null, "base_commit": null, "parent": null, "made_by": null, "writer": "handover-2", "helpers": [], "writers": 1, "blocks": ["handover-2"], "changes": 1, "pr": null, "orphan": false, "missing": false }
+      ]
+    },
+    {
+      "name": "atlas",
+      "session": "Atlas",
+      "host": "studio",
+      "engine": "serve",
+      "at": "2026-12-16T10:00:00Z",
+      "orchestrator": null,
+      "blocks": [
+        { "id": "b", "name": "Worker B", "role": "agent", "state": "working" }
+      ],
+      "inbox": [],
+      "prs": [],
+      "checkouts": [
+        { "path": "/r/app", "main": "/r/app", "kind": "main", "branch": "main", "head": "aaaaaaa", "base": null, "base_commit": null, "parent": null, "made_by": null, "writer": null, "helpers": [], "writers": 0, "blocks": [], "changes": 0, "pr": null, "orphan": false, "missing": false },
+        { "path": "/w/login", "main": "/r/app", "kind": "worktree", "branch": "studio-login", "head": "bbbbbbb", "base": "main", "base_commit": "aaaaaaa", "parent": "/r/app", "made_by": "Worker B", "writer": "Worker B", "helpers": [], "writers": 1, "blocks": ["b"], "changes": 0, "pr": null, "orphan": false, "missing": false }
+      ]
+    },
+    {
+      "name": "scratch",
+      "session": "Scratch",
+      "host": "local",
+      "engine": null,
+      "at": "2026-12-16T10:00:00Z",
+      "orchestrator": null,
+      "blocks": [],
+      "inbox": [],
+      "prs": [],
+      "checkouts": []
+    }
+  ],
+  "previews": [
+    {
+      "host": "local",
+      "effort": "atlas",
+      "action": "close",
+      "lines": [
+        "would close Atlas lead (orchestrator)",
+        "would close Worker A (agent)",
+        "would close Worker B (agent)",
+        "would write the final handoff",
+        "would kill the Rex session Atlas",
+        "would keep worktree Worker A (/w/login)",
+        "would keep worktree Worker B (/w/search)",
+        "would keep worktree old-fix (/w/old-fix)",
+        "would keep local branch login",
+        "would keep the effort config /fixture/.rex-effort/efforts/atlas.json"
+      ],
+      "resources": [
+        { "id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "fingerprint": "f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1", "label": "Atlas" }
+      ]
+    }
+  ]
+}
