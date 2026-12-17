@@ -1,0 +1,178 @@
+// The dictation proof's driver, run by run.sh with DICTATE_LIVE=yes inside a fresh stage.
+// 1. Ready, with no microphone: the Electron reference (the staged Effort.app's windowless bridge in
+//    headless Chromium) and Rune (the throwaway bundle, through LaunchServices) both open Worker A
+//    and show their idle mic. Rune's PID, receipt and idle AX go to evidence/; then it waits for a
+//    "go" file in the stage, which only a person's direct confirmation creates.
+// 2. On go: the reference dictates the synthetic speech through Chromium's fake microphone (no
+//    prompt, no hardware), then Rune's mic is pressed. macOS asks once for this bundle; nothing
+//    here answers. On Allow, the speech plays from the speakers (afplay) and the text must land in
+//    Worker A's draft; on Don't Allow, the denied notice and the kept draft are the result.
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { createConnection, createServer } from "node:net";
+import { createInterface } from "node:readline";
+import { existsSync, readFileSync, writeFileSync, readdirSync, openSync } from "node:fs";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+
+const env = process.env;
+const { OPERATOR_STAGE: stage, OPERATOR_EFFORT: effort, OPERATOR_BLOCK: block, DICTATE_APP: bundle, DICTATE_BUNDLES_DIR: dir } = env;
+assert.match(stage ?? "", /^\/tmp\/effort-notify\.[^/]+$/);
+const out = join(stage, "evidence");
+const minutes = Number(env.WAIT_MINUTES ?? 30);
+const binary = join(bundle, "Contents/MacOS/effort-rune");
+const socket = join(stage, "inspect.sock");
+const wav = join(dir, "speech.wav");
+const words = /atlas/i; // the synthetic sentence's own word: "Fix the login redirect in Atlas, ..."
+const started = Date.now();
+const log = (event, fields = {}) => console.log(JSON.stringify({ t: +((Date.now() - started) / 1000).toFixed(1), event, ...fields }));
+const result = { stage, effort, block, bundle, bundleId: env.DICTATE_BUNDLE_ID };
+const done = () => writeFileSync(join(out, "dictate-result.json"), JSON.stringify(result, null, 2));
+
+// The reference: the staged Effort.app's own bridge, windowless, on a free port other than 5199.
+const port = await new Promise(ok => { const s = createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => ok(p)); }); });
+assert.notEqual(port, 5199);
+const electron = spawn(join(dir, "apps/Effort.app/Contents/MacOS/Effort"), [], {
+  env: { ...env, REX_EFFORT_WINDOWLESS_BRIDGE: "1", REX_EFFORT_USER_DATA: join(stage, "electron-profile"), REX_EFFORT_HTTP_PORT: String(port) },
+  stdio: ["ignore", openSync(join(out, "electron.log"), "a"), openSync(join(out, "electron.log"), "a")],
+});
+const pw = readdirSync(join(env.HOME, ".npm/_npx")).map(d => join(env.HOME, ".npm/_npx", d, "node_modules/playwright")).find(existsSync);
+const { chromium } = await import(join(pw, "index.mjs"));
+let browser, conn, pid;
+const alive = () => { try { return pid && process.kill(pid, 0); } catch { return false; } };
+const go = () => existsSync(join(stage, "go"));
+try {
+  for (let i = 0; i < 150; i++) { try { if ((await fetch(`http://127.0.0.1:${port}/`)).ok) break; } catch {} await delay(200); }
+  browser = await chromium.launch({ args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", `--use-file-for-fake-audio-capture=${wav}`] });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: "dark", recordVideo: { dir: join(out, "electron-video"), size: { width: 1280, height: 800 } } });
+  const page = await context.newPage();
+  await page.goto(`http://127.0.0.1:${port}/local/${encodeURIComponent(effort)}/${encodeURIComponent(block)}`);
+  const refMic = page.getByRole("button", { name: /^(Dictate|Stop dictating|Download|Downloading|Speech|Microphone)/ }).first();
+  await refMic.waitFor({ timeout: 30000 });
+  result.reference = { port, idle: await refMic.ariaSnapshot(), label: await refMic.getAttribute("aria-label") };
+  await page.screenshot({ path: join(out, "electron-0-idle.png") });
+  log("reference-ready", result.reference);
+
+  // Rune, through LaunchServices so macOS can attribute the microphone to this bundle.
+  const runeEnv = { EFFORT_RUNE_ENGINE: "installed", EFFORT_RUNE_STATE: join(stage, "rune-state"), EFFORT_RUNE_APPS: join(dir, "apps"),
+    REX_EFFORT_ENGINE_EXECUTABLE: join(stage, "engine") };
+  const all = { ...env, ...runeEnv };
+  const pass = ["PATH", "HOME", "REX_SERVER", "REX_CONFIG", "REX_EFFORT_HOME", "REX_EFFORT_STATE", "OPERATOR_ENGINE_ENTRY", ...Object.keys(runeEnv)];
+  execFileSync("open", ["-n", "-a", bundle, "--stdout", "/dev/null", "--stderr", join(out, "rune-stderr.log"),
+    ...pass.filter(k => all[k] !== undefined).flatMap(k => ["--env", `${k}=${all[k]}`]), "--args", "--inspect-socket", socket, "--size", "1280x800", "--theme", "dark"]);
+  for (let i = 0; i < 100 && !pid; i++) {
+    try { pid = Number(execFileSync("pgrep", ["-nf", `${binary} --inspect-socket ${socket}`], { encoding: "utf8" }).trim()); } catch { await delay(100); }
+  }
+  assert.ok(pid > 1, "Rune launched through open");
+  for (let i = 0; i < 100 && !existsSync(socket); i++) await delay(100);
+  conn = createConnection(socket);
+  await new Promise((ok, fail) => { conn.once("connect", ok); conn.once("error", fail); });
+  const pending = new Map();
+  let next = 0;
+  createInterface({ input: conn }).on("line", line => { try { const r = JSON.parse(line); pending.get(r.id)?.(r); } catch {} });
+  const rpc = (method, params = {}) => new Promise((ok, fail) => {
+    const id = ++next;
+    const stop = setTimeout(() => { pending.delete(id); fail(Error(`${method} timed out`)); }, 8000);
+    pending.set(id, r => { pending.delete(id); clearTimeout(stop); r.error ? fail(Error(`${method}: ${r.error.message}`)) : ok(r.result); });
+    conn.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+  });
+  const flatten = n => [n, ...(n.children ?? []).flatMap(flatten)];
+  const nodes = async () => flatten((await rpc("tree")).tree.accessibility);
+  const node = async key => (await nodes()).find(n => n.key === key);
+  const press = async key => { const { revision } = await rpc("tree"); return rpc("action", { revision, key, action: "click", awaitFrame: true }); };
+  const suffix = `local:${encodeURIComponent(effort)}:${encodeURIComponent(block)}`;
+  const k = purpose => `${purpose}:${suffix}`;
+  await rpc("hello");
+  // Open Worker A: its folder starts closed.
+  for (let i = 0; i < 200 && !(await node(k("worker"))); i++) {
+    const toggle = await node(`collapse:local:${encodeURIComponent(effort)}`);
+    if (toggle?.name?.startsWith("Expand")) await press(toggle.key).catch(() => {});
+    await delay(100);
+  }
+  await press(k("worker"));
+  let mic;
+  for (let i = 0; i < 100 && !(mic = await node(k("dictate"))); i++) await delay(100);
+  assert.ok(mic, "Rune shows Worker A's mic");
+  const ids = [k("worker"), k("composer"), k("dictate"), k("send")];
+  const receipt = { pid, binary, bundleId: env.DICTATE_BUNDLE_ID, stage, effort, block, ids, axProxy: "/tmp/effort-port-review.0mCE5N/trusted-ax-proxy" };
+  writeFileSync(join(out, "pid-receipt.json"), JSON.stringify(receipt, null, 2));
+  const ax = name => {
+    if (!env.DICTATE_AX) return null;
+    let json;
+    try { json = execFileSync(env.DICTATE_AX, [String(pid), ...ids], { encoding: "utf8", timeout: 15000 }); }
+    catch (e) { json = e.stdout || JSON.stringify({ code: e.status ?? -1, stderr: String(e.stderr ?? "") }); }
+    writeFileSync(join(out, `ax-${name}.json`), json);
+    return join(out, `ax-${name}.json`);
+  };
+  result.rune = { pid, idle: { name: mic.name, description: mic.description, role: mic.role, states: mic.states, actions: mic.actions }, axIdle: ax("idle") };
+  await rpc("snap", { path: join(out, "rune-0-idle.png") });
+  log("READY", { pid, receipt: join(out, "pid-receipt.json"), runeMic: result.rune.idle, referenceMic: result.reference.label,
+    next: `touch ${join(stage, "go")} once a person is at the Mac to answer the microphone prompt` });
+  done();
+
+  const deadline = Date.now() + minutes * 60_000;
+  while (!go() && Date.now() < deadline && alive()) await delay(500);
+  if (!go()) { log("no-go", { minutes }); result.live = false; done(); process.exitCode = 3; throw Error("no go"); }
+  result.live = true;
+
+  // The reference, on Chromium's fake microphone: the same sentence, no hardware.
+  await rpc("record.start", { path: join(out, "rune.mp4"), fps: 24, maxDuration: 240 }).catch(e => log("rune-record-failed", { message: e.message }));
+  const area = page.getByRole("textbox").last();
+  await refMic.click();
+  await page.waitForFunction(() => /atlas/i.test([...document.querySelectorAll("textarea")].map(t => t.value).join(" ")), null, { timeout: 60000 })
+    .catch(() => log("reference-no-text"));
+  await page.screenshot({ path: join(out, "electron-1-recording.png") });
+  const stopRef = page.getByRole("button", { name: /^Stop dictating/ });
+  result.reference.recording = await stopRef.ariaSnapshot().catch(() => null);
+  await stopRef.click().catch(() => {});
+  await delay(1500);
+  result.reference.draft = await area.inputValue();
+  await page.screenshot({ path: join(out, "electron-2-done.png") });
+  log("reference-done", { draft: result.reference.draft });
+
+  // Rune: the one prompt. Nothing here answers it.
+  writeFileSync(join(out, "prompted"), new Date().toISOString());
+  await press(k("dictate"));
+  log("PROMPT", { app: env.DICTATE_APP_NAME, bundleId: env.DICTATE_BUNDLE_ID, pid, ask: "Click Allow on macOS's microphone prompt for this app" });
+  let state;
+  for (let i = 0; i < 1200; i++) {
+    const n = await nodes();
+    const m = n.find(x => x.key === k("dictate"));
+    const notice = n.find(x => x.key === k("dictate-error"));
+    if (m?.states?.includes("checked")) { state = "recording"; result.rune.recording = m; break; }
+    if (notice) { state = "denied"; result.rune.denied = { notice, mic: m, draft: n.find(x => x.key === k("composer"))?.value ?? "" }; break; }
+    await delay(250);
+  }
+  log("permission", { state: state ?? "no answer in 5 min" });
+  if (state === "recording") {
+    result.rune.axRecording = ax("recording");
+    await rpc("snap", { path: join(out, "rune-1-recording.png") });
+    execFileSync("afplay", [wav]);
+    let draft = "";
+    for (let i = 0; i < 120 && !words.test(draft); i++) { draft = (await node(k("composer")))?.value ?? ""; await delay(250); }
+    await press(k("dictate"));
+    await delay(1000);
+    result.rune.draft = (await node(k("composer")))?.value ?? "";
+    result.rune.stopped = await node(k("dictate"));
+    result.pass = words.test(result.rune.draft) && words.test(result.reference.draft ?? "");
+  } else if (state === "denied") {
+    result.rune.axDenied = ax("denied");
+    result.pass = true; // the denial path, as asked: notice, no crash, draft kept
+  }
+  await rpc("snap", { path: join(out, "rune-2-done.png") });
+  await rpc("record.stop").catch(() => {});
+  log(result.pass ? "PASS" : "FAIL", { state, rune: result.rune.draft, reference: result.reference.draft });
+} finally {
+  done();
+  if (conn) conn.end();
+  if (pid && alive()) { try { process.kill(pid); } catch {} }
+  await browser?.close().catch(() => {});
+  electron.kill();
+  // Side by side, for review: the reference left, Rune right.
+  try {
+    const ref = readdirSync(join(out, "electron-video")).find(f => f.endsWith(".webm"));
+    if (ref && existsSync(join(out, "rune.mp4")))
+      execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", join(out, "electron-video", ref), "-i", join(out, "rune.mp4"),
+        "-filter_complex", "[0:v]scale=-2:800[a];[1:v]scale=-2:800[b];[a][b]hstack", join(out, "side-by-side.mp4")]);
+  } catch (e) { log("side-by-side-failed", { message: e.message }); }
+}
