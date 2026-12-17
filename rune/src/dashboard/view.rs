@@ -693,10 +693,11 @@ fn lane_row(
         .role("listitem")
         .label(l.name.clone())
         .description(format!(
-            "{} on host {}: {origin}; {}. {}",
+            "{} on host {}: {origin}; {}. Merge back and Abandon run in {}. {}",
             c.path,
             l.host,
             tip.join(", "),
+            map::lane_effort(l, &target.session, true),
             owners(l)
         ))
         .min_h(44.0)
