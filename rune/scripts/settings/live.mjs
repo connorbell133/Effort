@@ -167,6 +167,9 @@ const phase = async (n, name, at = page) => {
   const id = `${String(n).padStart(2, "0")}-${name}`;
   await rpc("snap", { path: join(out, `rune-${id}.png`) });
   writeFileSync(join(out, `rune-${id}-tree.json`), JSON.stringify((await rpc("tree")).tree, null, 2));
+  // The parity scope is checkout policy and project setup: on the agents page, show checkout policy.
+  const policy = at.getByRole("heading", { name: "Checkout policy", exact: true });
+  if (await policy.count()) await policy.first().evaluate(h => h.scrollIntoView({ block: "start" }));
   await at.screenshot({ path: join(out, `electron-${id}.png`) });
   writeFileSync(join(out, `electron-${id}-aria.yml`), await at.locator("body").ariaSnapshot());
   phases.push(id);
