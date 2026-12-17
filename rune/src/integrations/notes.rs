@@ -45,6 +45,8 @@ pub struct Notes {
     pub visible: bool,
     /// Which kinds notify; change it with [`Notes::set_prefs`].
     prefs: Prefs,
+    /// The Dock badge's count as last set ([`crate::Shell::update_badge`]).
+    pub badge: Option<u32>,
     /// Why the last test from Settings was not shown, until the page clears it.
     pub test_failed: Option<String>,
     tests: u64,

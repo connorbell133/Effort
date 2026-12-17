@@ -708,3 +708,65 @@ fn on_this_mac_the_installed_app_and_a_real_helper() {
         eprintln!("{} <- {:?}", to.key("composer"), text);
     }
 }
+
+/// `needsYouTotal`: every host's and effort's actionable questions and fresh merge decisions;
+/// completions and a stale merge decision do not count, nor does Settings → Notifications.
+#[test]
+fn the_dock_badge_counts_what_needs_you_everywhere() {
+    use crate::model::{HostState, Navigator};
+    let stale = InboxItem {
+        actionable: false,
+        ..item(InboxKind::Merge, "merge-8", None, "PR 8")
+    };
+    let nav = |sessions| {
+        Navigator::new(
+            vec![
+                ("local".into(), HostState::Available),
+                ("studio".into(), HostState::Available),
+            ],
+            sessions,
+        )
+    };
+    let full = nav(vec![
+        effort(
+            "local",
+            "e",
+            vec![
+                ask("a", "q"),
+                item(InboxKind::Merge, "merge-7", None, "PR 7"),
+                item(InboxKind::Done, "done-b", Some("b"), "Done"),
+                stale,
+            ],
+        ),
+        effort("studio", "e", vec![ask("a", "q")]),
+    ]);
+    assert_eq!(super::needs_you_total(&full), 3);
+    assert_eq!(super::needs_you_total(&nav(vec![])), 0);
+}
+
+/// The window sets the badge when the count changes, also with System notifications off, and
+/// clears it (records zero) once nothing needs you.
+#[test]
+fn the_window_follows_the_count_whatever_notifications_say() {
+    use crate::model::{HostState, Navigator};
+    use crate::settings::notifications::Prefs;
+    let mut rt = crate::tests::window_sized((960.0, 600.0));
+    let badge = |rt: &mut rune::Runtime<crate::Shell>, inbox: Vec<InboxItem>| {
+        let mut out = None;
+        rt.update(|s, _| {
+            s.notes.set_prefs(Prefs {
+                on: false,
+                ..Prefs::default()
+            });
+            s.nav = Navigator::new(
+                vec![("local".into(), HostState::Available)],
+                vec![effort("local", "e", inbox)],
+            );
+            s.update_badge();
+            out = s.notes.badge;
+        });
+        out
+    };
+    assert_eq!(badge(&mut rt, vec![ask("a", "q"), ask("b", "r")]), Some(2));
+    assert_eq!(badge(&mut rt, vec![]), Some(0));
+}

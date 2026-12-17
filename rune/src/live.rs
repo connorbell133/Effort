@@ -470,6 +470,7 @@ impl Shell {
             self.operator.visit(session, worker);
         }
         self.notify(&boards);
+        self.update_badge();
     }
 }
 
