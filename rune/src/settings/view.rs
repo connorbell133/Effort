@@ -626,7 +626,9 @@ pub fn discard_dialog(state: &State, p: &Palette) -> Option<El> {
         ))
         .w(512.0)
         .radius(16.0)
-        .fill(p.popover)
+        // `dialog-glass` is see-through only behind a backdrop blur, which Rune does not draw; its
+        // fallback without one is `--background`.
+        .fill(p.bg)
         .border(1.0, p.popover_border)
         .border_layout()
         .modal_tx(false, |s: &mut Shell, tx: &mut Tx| s.keep_editing(tx))
@@ -653,7 +655,8 @@ pub fn discard_dialog(state: &State, p: &Palette) -> Option<El> {
                 .px(24.0)
                 .py(16.0)
                 .gap(8.0)
-                .fill(p.muted_surface.alpha(0.72))
+                // `bg-muted/72`: 72 % of `--muted`'s own alpha (`alpha` sets it outright).
+                .fill(p.muted_surface.alpha(p.muted_surface.a * 0.72))
                 .border_sides([1.0, 0.0, 0.0, 0.0], p.border)
                 .child(row().grow(1.0))
                 .child(keep)

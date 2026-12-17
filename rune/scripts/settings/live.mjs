@@ -371,6 +371,7 @@ try {
   await page.getByRole("button", { name: "Settings", exact: true }).first().click();
   const webLeave = page.getByRole("alertdialog", { name: "Discard project setup edits?" });
   await webLeave.waitFor({ timeout: 10000 });
+  await delay(400); // both dialogs fade in: the still shows them settled
   await phase(9, "leave-prompt");
   await audit("09-leave-prompt");
   const runeLeave = by(await tree(), "settings-discard-dialog");
