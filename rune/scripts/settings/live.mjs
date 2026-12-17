@@ -10,6 +10,7 @@
 // works there) and which has apps/desktop's playwright-core. SETTINGS_AX names the read-only macOS
 // AX helper, run on this Rune's own PID at three phases; SETTINGS_AX_OUT is where its JSON goes;
 // SETTINGS_AX_WAIT is how long (seconds) to hold the saved-value phase for an independent probe.
+// SETTINGS_FROM=7 skips phases 2-6 (and the AX hold) on a fresh stage, seeding the value phase 6 leaves.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -140,6 +141,7 @@ const audit = async phase => {
   return result;
 };
 const AX = env.SETTINGS_AX;
+const FROM = Number(env.SETTINGS_FROM ?? 1);
 const ax = (phase, ids) => {
   if (!AX) return log("ax-skipped", { phase });
   const run = spawnSync(AX, [String(app.pid), ...ids], { encoding: "utf8", timeout: 20000 });
@@ -202,101 +204,111 @@ try {
   await phase(1, "open");
   await audit("01-open");
 
-  // 2. EFT-331: Rune holds a draft while the renderer saves; leaving the field writes nothing.
-  await typeInto(k("cap-input"), "5");
-  await webCap.fill("3");
-  await webCap.press("Enter");
-  await until("the renderer's 3 saved", () => savedCap() === 3);
-  await runeSees("the changed-elsewhere notice", st => by(st, k("cap-elsewhere")));
-  const runeNotice = (await node(k("cap-elsewhere"))).name;
-  await focus("settings-heading");
-  await delay(1500);
-  const blurred = await tree();
-  assert.equal(savedCap(), 3, "leaving the field wrote nothing");
-  assert.equal(by(blurred, k("cap-input")).value, "5", "the draft stays");
-  assert.ok(by(blurred, k("cap-elsewhere")), "the notice stays");
-  await phase(2, "stale-draft");
-  await audit("02-stale-draft");
-  ax("02-stale-draft", ["settings-heading", k("cap-input"), k("cap-elsewhere"), k("cap-reset")]);
-  log("blur-kept-newer", { saved: savedCap(), runeDraft: "5", runeNotice });
-
-  // 3. Enter writes the draft over it.
-  await focus(k("cap-input"));
-  await press("Enter");
-  await until("Rune's 5 saved by Enter", () => savedCap() === 5);
-  await until("the renderer to show 5", async () => (await webCap.inputValue()) === "5");
-  await phase(3, "saved");
-  await audit("03-saved");
-  const axIds = ["settings", "settings-heading", "settings-back", k("settings-effort"), s("settings-effort"),
-    k("cap-input"), k("cap-reset"), k("project-name"), k("setup-save")];
-  ax("03-saved", axIds);
-  const receipt = join(out, "ax-ready.json");
-  writeFileSync(receipt, JSON.stringify({ pid: app.pid, ids: axIds, at: new Date().toISOString(), done: join(out, "ax-done") }, null, 2));
-  log("ax-ready", { receipt, pid: app.pid, ids: axIds, waitSeconds: Number(env.SETTINGS_AX_WAIT ?? 0) });
-  await rpc("record.stop");
-  const axDeadline = performance.now() + 1000 * Number(env.SETTINGS_AX_WAIT ?? 0);
-  while (performance.now() < axDeadline && !existsSync(join(out, "ax-done"))) await delay(500);
-  await rpc("record.start", { path: join(out, "rune-2.mp4"), fps: 24, maxDuration: 300 });
-
-  // 4. The mirror: the renderer holds a draft while Rune saves.
-  await webCap.click();
-  await webCap.fill("7");
-  await typeInto(k("cap-input"), "4");
-  await press("Enter");
-  await until("Rune's 4 saved", () => savedCap() === 4);
-  const webNotice = page.getByRole("status").filter({ hasText: "Changed elsewhere to 4" });
-  await webNotice.waitFor({ timeout: 20000 });
-  const electronNotice = (await webNotice.innerText()).trim();
-  await webCap.press("Tab");
-  await delay(1500);
-  assert.equal(savedCap(), 4, "the renderer's Tab wrote nothing either");
-  await phase(4, "mirror");
-  await webCap.click();
-  await webCap.press("Escape");
-  assert.equal(await webCap.inputValue(), "4");
-  log("mirror", { saved: savedCap(), electronNotice, runeNotice,
-    sameWords: electronNotice.replace(/\d+/g, "N") === runeNotice.replace(/\d+/g, "N") });
-
-  // 5. Invalid input: refused by each client with the same words, never sent.
-  await typeInto(k("cap-input"), "-1");
-  await press("Enter");
-  await runeSees("the invalid-input problem", st => by(st, k("cap-problem")));
-  const runeInvalid = (await node(k("cap-problem"))).name;
-  await webCap.fill("-1");
-  await webCap.press("Enter");
-  const webInvalid = page.getByText("-1 is below 0").first();
-  await webInvalid.waitFor();
-  const electronInvalid = (await webInvalid.innerText()).trim();
-  assert.equal(savedCap(), 4);
-  await phase(5, "invalid");
-  await audit("05-invalid");
-  log("invalid", { runeInvalid, electronInvalid, same: runeInvalid === electronInvalid, saved: savedCap() });
-
-  // 6. A save the engine refuses: the effort's config cannot be written.
-  const dir = join(stage, "a/config/efforts");
-  chmodSync(effortFile("a", effort), 0o400);
-  chmodSync(dir, 0o500);
-  let runeRefused, electronRefused;
-  try {
-    await typeInto(k("cap-input"), "6");
-    await press("Enter");
-    await runeSees("the engine's refusal", st => by(st, k("cap-problem"))?.name?.startsWith(`Could not change ${CAP}:`));
-    runeRefused = (await node(k("cap-problem"))).name;
-    await webCap.fill("6");
+  // SETTINGS_FROM=7 resumes on a fresh stage after a run whose phases 1-6 passed.
+  if (FROM < 7) {
+    // 2. EFT-331: Rune holds a draft while the renderer saves; leaving the field writes nothing.
+    await typeInto(k("cap-input"), "5");
+    await webCap.fill("3");
     await webCap.press("Enter");
-    const toast = page.getByText(`Could not change ${CAP}`).first();
-    await toast.waitFor({ timeout: 20000 });
-    electronRefused = (await toast.locator("xpath=..").innerText()).trim();
-    await phase(6, "refused");
-  } finally {
-    chmodSync(dir, 0o700);
-    chmodSync(effortFile("a", effort), 0o600);
-  }
-  assert.equal(savedCap(), 4, "the refused save left the value");
-  log("refused", { runeRefused, electronRefused, saved: savedCap() });
+    await until("the renderer's 3 saved", () => savedCap() === 3);
+    await runeSees("the changed-elsewhere notice", st => by(st, k("cap-elsewhere")));
+    const runeNotice = (await node(k("cap-elsewhere"))).name;
+    await focus("settings-heading");
+    await delay(1500);
+    const blurred = await tree();
+    assert.equal(savedCap(), 3, "leaving the field wrote nothing");
+    assert.equal(by(blurred, k("cap-input")).value, "5", "the draft stays");
+    assert.ok(by(blurred, k("cap-elsewhere")), "the notice stays");
+    await phase(2, "stale-draft");
+    await audit("02-stale-draft");
+    ax("02-stale-draft", ["settings-heading", k("cap-input"), k("cap-elsewhere"), k("cap-reset")]);
+    log("blur-kept-newer", { saved: savedCap(), runeDraft: "5", runeNotice });
 
-  // 7. Reset, from each client in turn.
-  await press("Escape");
+    // 3. Enter writes the draft over it.
+    await focus(k("cap-input"));
+    await press("Enter");
+    await until("Rune's 5 saved by Enter", () => savedCap() === 5);
+    await until("the renderer to show 5", async () => (await webCap.inputValue()) === "5");
+    await phase(3, "saved");
+    await audit("03-saved");
+    const axIds = ["settings", "settings-heading", "settings-back", k("settings-effort"), s("settings-effort"),
+      k("cap-input"), k("cap-reset"), k("project-name"), k("setup-save")];
+    ax("03-saved", axIds);
+    const receipt = join(out, "ax-ready.json");
+    writeFileSync(receipt, JSON.stringify({ pid: app.pid, ids: axIds, at: new Date().toISOString(), done: join(out, "ax-done") }, null, 2));
+    log("ax-ready", { receipt, pid: app.pid, ids: axIds, waitSeconds: Number(env.SETTINGS_AX_WAIT ?? 0) });
+    await rpc("record.stop");
+    const axDeadline = performance.now() + 1000 * Number(env.SETTINGS_AX_WAIT ?? 0);
+    while (performance.now() < axDeadline && !existsSync(join(out, "ax-done"))) await delay(500);
+    await rpc("record.start", { path: join(out, "rune-2.mp4"), fps: 24, maxDuration: 300 });
+
+    // 4. The mirror: the renderer holds a draft while Rune saves.
+    await webCap.click();
+    await webCap.fill("7");
+    await typeInto(k("cap-input"), "4");
+    await press("Enter");
+    await until("Rune's 4 saved", () => savedCap() === 4);
+    const webNotice = page.getByRole("status").filter({ hasText: "Changed elsewhere to 4" });
+    await webNotice.waitFor({ timeout: 20000 });
+    const electronNotice = (await webNotice.innerText()).trim();
+    await webCap.press("Tab");
+    await delay(1500);
+    assert.equal(savedCap(), 4, "the renderer's Tab wrote nothing either");
+    await phase(4, "mirror");
+    await webCap.click();
+    await webCap.press("Escape");
+    assert.equal(await webCap.inputValue(), "4");
+    log("mirror", { saved: savedCap(), electronNotice, runeNotice,
+      sameWords: electronNotice.replace(/\d+/g, "N") === runeNotice.replace(/\d+/g, "N") });
+
+    // 5. Invalid input: refused by each client with the same words, never sent.
+    await typeInto(k("cap-input"), "-1");
+    await press("Enter");
+    await runeSees("the invalid-input problem", st => by(st, k("cap-problem")));
+    const runeInvalid = (await node(k("cap-problem"))).name;
+    await webCap.fill("-1");
+    await webCap.press("Enter");
+    const webInvalid = page.getByText("-1 is below 0").first();
+    await webInvalid.waitFor();
+    const electronInvalid = (await webInvalid.innerText()).trim();
+    assert.equal(savedCap(), 4);
+    await phase(5, "invalid");
+    await audit("05-invalid");
+    log("invalid", { runeInvalid, electronInvalid, same: runeInvalid === electronInvalid, saved: savedCap() });
+
+    // 6. A save the engine refuses: the effort's config cannot be written.
+    const dir = join(stage, "a/config/efforts");
+    chmodSync(effortFile("a", effort), 0o400);
+    chmodSync(dir, 0o500);
+    let runeRefused, electronRefused;
+    try {
+      await typeInto(k("cap-input"), "6");
+      await press("Enter");
+      await runeSees("the engine's refusal", st => by(st, k("cap-problem"))?.name?.startsWith(`Could not change ${CAP}:`));
+      runeRefused = (await node(k("cap-problem"))).name;
+      await webCap.fill("6");
+      await webCap.press("Enter");
+      const toast = page.getByText(`Could not change ${CAP}`).first();
+      await toast.waitFor({ timeout: 20000 });
+      electronRefused = (await toast.locator("xpath=..").innerText()).trim();
+      await phase(6, "refused");
+    } finally {
+      chmodSync(dir, 0o700);
+      chmodSync(effortFile("a", effort), 0o600);
+    }
+    assert.equal(savedCap(), 4, "the refused save left the value");
+    log("refused", { runeRefused, electronRefused, saved: savedCap() });
+  } else {
+    // Where phase 6 leaves it: the effort holds its own 4.
+    await webCap.fill("4");
+    await webCap.press("Enter");
+    await until("the seeded 4", () => savedCap() === 4);
+    await runeSees("the seeded 4 in Rune", st => by(st, k("cap-input"))?.value === "4" && by(st, k("cap-reset")));
+    log("resumed", { from: FROM, saved: savedCap() });
+  }
+
+  // 7. Reset, from each client in turn. Escape only drops an edit Rune still holds: with none it closes Settings.
+  if ((await node(k("cap-input")))?.value !== String(savedCap() ?? "")) await press("Escape");
   await act(k("cap-reset"));
   await until("Rune's reset", () => savedCap() === undefined);
   await until("the renderer to show the reset", async () => (await webCap.inputValue()) === "");
