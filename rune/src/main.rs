@@ -159,9 +159,15 @@ fn shell() -> AppSpec<Shell> {
                 .map_or(engine::transport::bundled(), |v| v == "installed");
             if installed && s.live.is_none() {
                 let mut hosts = vec![("local".into(), engine::transport::installed_relay())];
-                hosts.extend(engine::transport::staged_hosts(
-                    std::env::var("EFFORT_RUNE_HOSTS").ok(),
-                ));
+                // A staged proof's host replaces a configured one of the same name: one relay each.
+                let staged =
+                    engine::transport::staged_hosts(std::env::var("EFFORT_RUNE_HOSTS").ok());
+                hosts.extend(
+                    engine::transport::host_relays()
+                        .into_iter()
+                        .filter(|(name, _)| staged.iter().all(|(s, _)| s != name)),
+                );
+                hosts.extend(staged);
                 s.connect(hosts, wake);
             }
         }),
