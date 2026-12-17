@@ -4,7 +4,9 @@ mod engine;
 mod fixture;
 mod live;
 mod model;
+mod navigation;
 mod operator;
+mod route;
 mod theme;
 mod view;
 
@@ -14,7 +16,7 @@ use rune::{AppSpec, Pixels, TextEdit, Tx};
 
 use fixture::Presentation;
 
-use model::{Navigator, Target};
+use model::{Navigator, Selection, Target};
 
 /// The window's state: the navigator plus what the view keeps per host-qualified worker.
 pub struct Shell {
@@ -40,6 +42,10 @@ pub struct Shell {
     live: Option<live::Live>,
     /// Inbox marks and filters, and what this window sent.
     operator: operator::Operator,
+    /// Back and Forward.
+    history: navigation::History,
+    /// Electron's `zoomLevel` (View > Zoom In, Zoom Out, Actual Size): 0 is unzoomed.
+    zoom_level: f32,
 }
 
 /// `RightPanelTabs`'s surfaces.
@@ -78,6 +84,8 @@ impl Shell {
             dock_closed: false,
             sheet_open: false,
             burst_config: false,
+            history: navigation::History::default(),
+            zoom_level: 0.0,
         }
     }
 
@@ -90,12 +98,25 @@ impl Shell {
         }
     }
 
-    /// Opens a target, first saving where the open transcript is scrolled to.
+    /// Opens a target as a new entry: Back returns to what was open before.
     fn open(&mut self, target: Target, tx: &mut Tx) {
+        if self.nav.open_target() != Some(&target) {
+            self.remember(tx);
+        }
+        self.go(Selection::Open(target), tx);
+    }
+
+    /// Shows `to`, first saving where the open transcript is scrolled to. A target is resolved
+    /// against the board again; a link the route refused stays refused and reads nothing.
+    fn go(&mut self, to: Selection, tx: &mut Tx) {
+        let next = match &to {
+            Selection::Open(t) | Selection::Unresolved(t, _) => Some(t),
+            Selection::None => None,
+        };
         if let Some(left) = self
             .nav
             .open_target()
-            .filter(|t| t.worker.is_some() && **t != target)
+            .filter(|t| t.worker.is_some() && Some(*t) != next)
             .cloned()
         {
             tx.read_scroll_offset(left.key("transcript"), move |s: &mut Shell, at, _| {
@@ -110,7 +131,16 @@ impl Shell {
         // which would paint the previous conversation (or the empty state) under this one, and
         // keep it there in a window that stops drawing frames.
         tx.instant();
+        let target = match to {
+            Selection::Open(target) => target,
+            Selection::Unresolved(target, error) if !error.is_final() => target,
+            other => {
+                self.nav.selection = other;
+                return;
+            }
+        };
         self.nav.open(target.clone());
+        self.history.reveal(&target);
         self.read_selection(target);
         if let Some(open) = self
             .nav
@@ -148,7 +178,8 @@ fn shell() -> AppSpec<Shell> {
                 s.connect(hosts, wake);
             }
         }),
-        poll: Some(|s, now, tx| s.poll(now, tx)),
+        poll: Some(|s, now, tx| s.follow_launch_link(tx) | s.poll(now, tx)),
+        on_key: Some(navigation::on_key),
         ..AppSpec::new(
             if engine::transport::bundled() {
                 "Effort Rune Preview"

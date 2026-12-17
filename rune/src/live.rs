@@ -497,7 +497,10 @@ impl Live {
             }
         }
         // The same identity may now resolve differently: a host left or came back.
-        if let Selection::Open(target) | Selection::Unresolved(target, _) = &nav.selection {
+        // A link the route refused is refused whatever the hosts say, so it is left as it is.
+        if let Selection::Open(target) | Selection::Unresolved(target, _) = &nav.selection
+            && !matches!(&nav.selection, Selection::Unresolved(_, e) if e.is_final())
+        {
             nav.open(target.clone());
         }
     }
