@@ -18,7 +18,7 @@ dmg="dist/Effort-Rune-Preview-$version-arm64.dmg"
 rm -rf dist
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp target/release/effort-rune "$app/Contents/MacOS/effort-rune"
-cp ../LICENSE "$app/Contents/Resources/"
+cp ../LICENSE relay/host-relay.mjs "$app/Contents/Resources/"
 sips -s format icns ../packages/ui/public/icon-512.png --out "$app/Contents/Resources/icon.icns" >/dev/null
 # The identifier is what keeps this app's macOS preferences and window state apart from Electron's.
 cat > "$app/Contents/Info.plist" <<PLIST

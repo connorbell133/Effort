@@ -346,7 +346,7 @@ On current hosts, the effort dashboard shows when that host last observed its Bo
 
 **Outside a tailnet.** A host on another private network (a VPN, a cloud network) works the same way with three things of your own: an HTTPS proxy in front of `127.0.0.1:5199` that keeps the request’s Host, that name in the host’s `bridgeNames`, and a bridge password. A connection’s address outside the tailnet must be `https`. Connections’ passwords are kept in `~/.rex-effort/host-passwords.json`, readable by you only, never in `burst.json`.
 
-An effort or block on another host carries the connection’s name after its id, as in `main@studio`. While a host is unreachable, its last known efforts stay listed as not live, and actions on them say the host is not reachable. A host that runs another Effort version still connects; Settings → Connections says so.
+An effort or block on another host carries the connection’s name after its id, as in `main@studio`. While a host is unreachable, its last known efforts stay listed as not live, a dashboard keeps the last Board it showed, and actions on them say the host is not reachable. A host that runs another Effort version still connects; Settings → Connections says so.
 
 In a browser (`rex-effort serve --http`), Settings → Connections lists that bridge's connections and their state read-only. Connections and their passwords are added and changed in the desktop app on the machine serving the page, and a connection's Setup checks are shown there too.
 

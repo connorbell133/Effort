@@ -151,10 +151,9 @@ fn shell() -> AppSpec<Shell> {
                 .map_or(engine::transport::bundled(), |v| v == "installed");
             if installed && s.live.is_none() {
                 s.notes.listen(wake.clone());
-                s.connect(
-                    vec![("local".into(), engine::transport::installed_relay())],
-                    wake,
-                );
+                let mut hosts = vec![("local".into(), engine::transport::installed_relay())];
+                hosts.extend(engine::transport::host_relays());
+                s.connect(hosts, wake);
             }
         }),
         poll: Some(|s, now, tx| s.open_clicked(tx) | s.poll(now, tx)),
