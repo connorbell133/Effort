@@ -7,7 +7,9 @@
 
 use rune::{El, LiveRegion, ScrollSpec, Tx, col, icon, row, text, text_input};
 
-use super::{CAP_KEY, CAP_TITLE, HEADING, State, name_problem, value_text};
+use super::{
+    CAP_KEY, CAP_TITLE, DISCARD_EDITS, HEADING, KEEP_EDITING, State, name_problem, value_text,
+};
 use crate::Shell;
 use crate::engine::config::{READS, SETTING_WRITES, SETUP_WRITE};
 use crate::model::Target;
@@ -147,8 +149,9 @@ fn picker(s: &Shell, shown: &Target, p: &Palette) -> El {
         if current {
             b = b.fill(p.accent);
         }
-        list = list
-            .child(b.on_press(move |s: &mut Shell, _: &mut Tx| s.pick_settings(target.clone())));
+        list = list.child(
+            b.on_press(move |s: &mut Shell, tx: &mut Tx| s.choose_settings(target.clone(), tx)),
+        );
     }
     list
 }
@@ -569,6 +572,101 @@ fn project_setup(s: &Shell, state: &State, target: &Target, p: &Palette) -> El {
         );
     }
     section.child(actions.child(row().grow(1.0)).child(cancel).child(save))
+}
+
+/// `AlertDialogTitle`: `text-xl font-semibold leading-snug`.
+const DIALOG_TITLE: rune::tok::TextStyle = rune::tok::TextStyle::new(20.0, 600.0).lh(27.5);
+
+/// `ProjectSetup`'s leave dialog (`AlertDialog`): over the whole window (`bg-background/60`
+/// backdrop), a `max-w-lg rounded-2xl border` popup with its header (`p-6 gap-2`, `text-xl
+/// font-semibold` title) and a footer (`border-t bg-muted/72 px-6 py-4 gap-2 justify-end`).
+/// Escape keeps editing; a press outside does nothing, as Base UI's AlertDialog.
+pub fn discard_dialog(state: &State, p: &Palette) -> Option<El> {
+    state.leaving.as_ref()?;
+    let name = state
+        .setup
+        .baseline
+        .as_ref()
+        .map_or("this project", |b| b.name.as_str());
+    let keep = button(
+        KEEP_EDITING.into(),
+        "Keep editing",
+        "Closes this dialog and keeps the unsaved project setup edits.".into(),
+        p,
+    )
+    .h(32.0)
+    .px(11.0)
+    .on_press(|s: &mut Shell, tx: &mut Tx| s.keep_editing(tx));
+    let discard = row()
+        .key(DISCARD_EDITS)
+        .role("button")
+        .label("Discard edits")
+        .description(format!(
+            "Discards the unsaved edits to {name}'s project setup and leaves this page."
+        ))
+        .focusable(true)
+        .focus_ring(2.0, -2.0, p.ring)
+        .h(32.0)
+        .px(11.0)
+        .center_y()
+        .radius(8.0)
+        .fill(p.destructive)
+        .child(
+            text("Discard edits")
+                .font(SM_MEDIUM)
+                .color(rune::Color::WHITE),
+        )
+        .on_press(|s: &mut Shell, tx: &mut Tx| s.discard_edits(tx));
+    let popup = col()
+        .key("settings-discard-dialog")
+        .role("alertdialog")
+        .label("Discard project setup edits?")
+        .description(format!(
+            "Your changes to {name}\u{2019}s setup are not saved. Leaving this page discards them."
+        ))
+        .w(512.0)
+        .radius(16.0)
+        .fill(p.popover)
+        .border(1.0, p.popover_border)
+        .border_layout()
+        .modal_tx(false, |s: &mut Shell, tx: &mut Tx| s.keep_editing(tx))
+        .child(
+            col()
+                .padding(24.0)
+                .gap(8.0)
+                .child(
+                    text("Discard project setup edits?")
+                        .font(DIALOG_TITLE)
+                        .color(p.fg),
+                )
+                .child(
+                    text(format!(
+                        "Your changes to {name}\u{2019}s setup are not saved. Leaving this page discards them."
+                    ))
+                    .wrap()
+                    .font(SM)
+                    .color(p.muted),
+                ),
+        )
+        .child(
+            row()
+                .px(24.0)
+                .py(16.0)
+                .gap(8.0)
+                .fill(p.muted_surface.alpha(0.72))
+                .border_sides([1.0, 0.0, 0.0, 0.0], p.border)
+                .child(row().grow(1.0))
+                .child(keep)
+                .child(discard),
+        );
+    Some(
+        col()
+            .key("settings-discard-backdrop")
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .fill(p.bg.alpha(0.6))
+            .center()
+            .child(popup),
+    )
 }
 
 /// `SettingsRow`: title, description and status on the left, the control on the right.

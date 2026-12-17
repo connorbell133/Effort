@@ -497,3 +497,116 @@ fn a_write_answer_keeps_the_rows_it_does_not_name() {
     });
     assert_eq!((cap.as_str(), kept), ("4", Some(Value::from("ask"))));
 }
+
+/// `ProjectSetup`'s leave rule: with an unsaved name, Escape, Back, another effort and the
+/// sidebar each ask "Discard project setup edits?" first. Keep editing (or Escape there) keeps the
+/// edit; Discard edits drops it and goes on. Nothing is ever sent by leaving.
+#[test]
+fn leaving_with_an_unsaved_project_name_asks_first() {
+    let log = std::env::temp_dir().join(format!("rune-settings-leave-{}", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let relay = |host: &str, mode: &str| {
+        ["python3", "-c", RELAY, log.to_str().unwrap(), host, mode]
+            .map(String::from)
+            .to_vec()
+    };
+    let mut rt = window_sized((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.connect(
+            vec![
+                ("local".into(), relay("local", "full")),
+                ("studio".into(), relay("studio", "reads")),
+            ],
+            std::sync::Arc::new(|| {}),
+        );
+    });
+    let local = Target::session("local", "Atlas");
+    let studio = Target::session("studio", "Atlas");
+    pump(&mut rt, "both namesakes", |n| {
+        node(n, &local.key("session")).is_some() && node(n, &studio.key("session")).is_some()
+    });
+    act(&mut rt, "settings", Action::Click);
+    pump(&mut rt, "the picker", |n| {
+        node(n, &local.key("settings-effort")).is_some()
+    });
+    act(&mut rt, &local.key("settings-effort"), Action::Click);
+    let name_key = local.key("project-name");
+    pump(&mut rt, "the setup", |n| {
+        node(n, &name_key).is_some_and(|_| value(n, &name_key) == "Atlas project")
+    });
+    let dialog = "settings-discard-dialog";
+    let asked = |rt: &mut Runtime<Shell>| {
+        let nodes = tree(rt);
+        let d = node(&nodes, dialog).expect("the discard dialog");
+        assert_eq!(d["role"], "alert-dialog");
+        assert_eq!(d["name"], "Discard project setup edits?");
+        assert!(has_state(&node(&nodes, KEEP_EDITING).unwrap(), "focused"));
+        assert!(read(rt, |s| s.settings.is_some()), "still in Settings");
+    };
+    let kept = |rt: &mut Runtime<Shell>| {
+        let nodes = tree(rt);
+        assert!(node(&nodes, dialog).is_none());
+        assert_eq!(value(&nodes, &name_key), "Renamed");
+        assert!(has_state(&node(&nodes, &name_key).unwrap(), "focused"));
+    };
+
+    // Escape in the name field asks; Escape in the dialog keeps editing.
+    act(&mut rt, &name_key, Action::Focus);
+    set_value(&mut rt, &name_key, "Renamed");
+    press(&mut rt, Key::Escape);
+    asked(&mut rt);
+    press(&mut rt, Key::Escape);
+    kept(&mut rt);
+
+    // Back asks; Keep editing keeps the edit.
+    act(&mut rt, "settings-back", Action::Click);
+    asked(&mut rt);
+    act(&mut rt, KEEP_EDITING, Action::Click);
+    kept(&mut rt);
+
+    // The sidebar asks too, and the conversation stays closed until the edit is discarded.
+    act(&mut rt, &local.key("session"), Action::Click);
+    asked(&mut rt);
+    assert!(node(&tree(&rt), "conversation").is_none());
+    act(&mut rt, KEEP_EDITING, Action::Click);
+    kept(&mut rt);
+
+    // Another effort asks; Discard edits drops the edit and shows that effort.
+    act(&mut rt, &studio.key("settings-effort"), Action::Click);
+    asked(&mut rt);
+    act(&mut rt, DISCARD_EDITS, Action::Click);
+    pump(&mut rt, "studio's settings", |n| {
+        node(n, &studio.key("setup-on-host")).is_some()
+    });
+    assert!(has_state(
+        &node(&tree(&rt), &studio.key("settings-effort")).unwrap(),
+        "checked"
+    ));
+
+    // With no unsaved name, leaving asks nothing; with one, Discard edits opens the session.
+    act(&mut rt, &local.key("settings-effort"), Action::Click);
+    pump(&mut rt, "the local setup", |n| {
+        node(n, &name_key).is_some_and(|_| value(n, &name_key) == "Atlas project")
+    });
+    set_value(&mut rt, &name_key, "Renamed");
+    act(&mut rt, &local.key("session"), Action::Click);
+    asked(&mut rt);
+    act(&mut rt, DISCARD_EDITS, Action::Click);
+    pump(&mut rt, "the conversation", |n| {
+        node(n, "conversation").is_some()
+    });
+    assert!(read(&mut rt, |s| s.settings.is_none()));
+    act(&mut rt, "settings", Action::Click);
+    pump(&mut rt, "the picker", |n| node(n, HEADING).is_some());
+    press(&mut rt, Key::Escape);
+    assert!(
+        node(&tree(&rt), dialog).is_none(),
+        "nothing unsaved: no question"
+    );
+    assert!(read(&mut rt, |s| s.settings.is_none()));
+    assert!(
+        writes(&log).is_empty(),
+        "leaving sends nothing: {:?}",
+        writes(&log)
+    );
+}

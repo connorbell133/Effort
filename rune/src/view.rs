@@ -48,7 +48,9 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         .child(sidebar(s, grain, &p));
     // Settings takes the conversation's place, and the workspace panel's, while open.
     if let Some(state) = &s.settings {
-        return shell.child(crate::settings::view::page(s, state, &p));
+        return shell
+            .child(crate::settings::view::page(s, state, &p))
+            .children(crate::settings::view::discard_dialog(state, &p));
     }
     shell = shell.child(conversation(s, docked.is_some(), &p));
     if let (Some(width), Some(target)) = (docked, &worker) {

@@ -116,6 +116,9 @@ impl Shell {
     /// Opens a target, first saving where the open transcript is scrolled to. Settings closes,
     /// as leaving its page does in the renderer.
     fn open(&mut self, target: Target, tx: &mut Tx) {
+        if self.ask_leave(settings::Leave::Open(target.clone()), tx) {
+            return;
+        }
         self.settings = None;
         self.keep_scroll(Some(&target), tx);
         // The renderer swaps its route at once. Rune fades out what an input's commit removes,

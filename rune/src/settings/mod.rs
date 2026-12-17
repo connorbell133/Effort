@@ -244,10 +244,27 @@ impl Setup {
 }
 
 /// Settings while open. Nothing else marks it open.
+/// Where leaving Settings was going when an unsaved project setup edit stopped it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Leave {
+    /// Back or Escape.
+    Close,
+    /// Another effort in the picker.
+    Pick(Target),
+    /// A session or worker from the sidebar.
+    Open(Target),
+}
+
+/// The discard dialog's two buttons, `Keep editing` first as the renderer focuses it.
+pub const KEEP_EDITING: &str = "settings-keep-editing";
+pub const DISCARD_EDITS: &str = "settings-discard-edits";
+
 #[derive(Debug)]
 pub struct State {
     /// The control that opened Settings, focused again when it closes.
     pub opener: String,
+    /// Leaving waits on the discard dialog while this is set.
+    pub leaving: Option<Leave>,
     /// The effort shown, on its own host. Writes go there and nowhere else.
     pub target: Option<Target>,
     pub rows: Option<Result<Vec<SettingRow>, String>>,
@@ -265,6 +282,7 @@ impl State {
     fn new(opener: String, target: Option<Target>) -> Self {
         Self {
             opener,
+            leaving: None,
             target,
             rows: None,
             rows_id: 0,
@@ -318,11 +336,70 @@ impl Shell {
     }
 
     /// Closes Settings (Escape and Back), leaving the conversation's selection and scroll as they
-    /// were, and focuses the control that opened it. An unsaved edit is dropped, unsent.
+    /// were, and focuses the control that opened it. An unsaved project setup edit asks first
+    /// ([`Shell::ask_leave`]); an unsent cap edit is dropped.
     pub fn close_settings(&mut self, tx: &mut Tx) {
+        if self.ask_leave(Leave::Close, tx) {
+            return;
+        }
         if let Some(state) = self.settings.take() {
             tx.focus(state.opener, false);
         }
+    }
+
+    /// Whether leaving must wait: the project setup holds an unsaved edit, so the discard dialog
+    /// asks first, as the renderer's `useBlocker` does for in-app navigation (`ProjectSetup.tsx`).
+    /// The desktop never holds its window open for it, and neither does Rune.
+    pub fn ask_leave(&mut self, leave: Leave, tx: &mut Tx) -> bool {
+        let Some(state) = &mut self.settings else {
+            return false;
+        };
+        if !state.setup.dirty() {
+            return false;
+        }
+        state.leaving = Some(leave);
+        tx.focus(KEEP_EDITING, false);
+        true
+    }
+
+    /// `Keep editing` (or Escape in the dialog): nothing leaves, and the name field has focus.
+    pub fn keep_editing(&mut self, tx: &mut Tx) {
+        let Some(state) = &mut self.settings else {
+            return;
+        };
+        state.leaving = None;
+        if let Some(target) = &state.target {
+            tx.focus(target.key("project-name"), false);
+        }
+    }
+
+    /// `Discard edits`: drops the unsaved setup and goes where leaving was going.
+    pub fn discard_edits(&mut self, tx: &mut Tx) {
+        let Some(state) = &mut self.settings else {
+            return;
+        };
+        let Some(leave) = state.leaving.take() else {
+            return;
+        };
+        state.setup.take_saved();
+        match leave {
+            Leave::Close => self.close_settings(tx),
+            Leave::Pick(target) => {
+                tx.focus(target.key("settings-effort"), false);
+                self.pick_settings(target);
+            }
+            Leave::Open(target) => self.open(target, tx),
+        }
+    }
+
+    /// An effort picked in Settings: the shown one stays as it is, another asks first when the
+    /// project setup holds an edit.
+    pub fn choose_settings(&mut self, target: Target, tx: &mut Tx) {
+        let shown = self.settings.as_ref().and_then(|s| s.target.as_ref());
+        if shown == Some(&target) || self.ask_leave(Leave::Pick(target.clone()), tx) {
+            return;
+        }
+        self.pick_settings(target);
     }
 
     /// The efforts Settings offers, on every host: `settingsEfforts` leaves out plain sessions,

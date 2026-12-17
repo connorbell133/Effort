@@ -327,9 +327,32 @@ try {
   log("setup", { revisions: [before.setup_revision, after.setup_revision, project().setup_revision],
     runeSetupNotice, electronSetupNotice: (await webSetup.innerText()).trim(), saved: project().name });
 
-  // 9. The connection: each client's controls and writes go to studio's own owner.
+  // 9. Leaving with an unsaved name asks first in both (ProjectSetup's useBlocker).
+  await typeInto(k("project-name"), "Leaving");
+  await press("Escape");
+  await runeSees("Rune's discard dialog", st => by(st, "settings-discard-dialog")
+    && by(st, "settings-keep-editing")?.states?.includes("focused"));
+  await page.getByRole("button", { name: "Settings", exact: true }).first().click();
+  const webLeave = page.getByRole("alertdialog", { name: "Discard project setup edits?" });
+  await webLeave.waitFor({ timeout: 10000 });
+  await phase(9, "leave-prompt");
+  await audit("09-leave-prompt");
+  const runeLeave = by(await tree(), "settings-discard-dialog");
+  await press("Escape");
+  await runeSees("the kept edit", st => !by(st, "settings-discard-dialog") && by(st, k("project-name"))?.value === "Leaving");
+  await webLeave.getByRole("button", { name: "Keep editing" }).click();
+  assert.equal(await webName.inputValue(), "Electron draft", "the renderer kept its edit too");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  assert.ok(project().name === "Rune again", "leaving sent nothing");
+  log("leave", { rune: { role: runeLeave.role, name: runeLeave.name, description: runeLeave.description },
+    electron: (await webLeave.count()) === 0 ? "closed after Keep editing" : "still open" });
+
+  // 10. The connection: each client's controls and writes go to studio's own owner. Rune still
+  // holds "Leaving", so picking studio asks, and Discard edits goes on.
   await focus("settings-heading");
   await act(s("settings-effort"));
+  await runeSees("the discard dialog for the picker", st => by(st, "settings-discard-dialog"));
+  await act("settings-discard-edits");
   await runeSees("studio's settings", st => by(st, s("cap-input")) && by(st, s("setup-on-host")), 30000);
   await typeInto(s("cap-input"), "8");
   await press("Enter");
@@ -353,17 +376,17 @@ try {
   } catch (error) {
     electronStudio = { error: error.message };
   }
-  await phase(9, "studio");
-  await audit("09-studio");
-  ax("09-studio", [s("settings-effort"), s("cap-input"), s("setup-on-host"), k("settings-effort")]);
+  await phase(10, "studio");
+  await audit("10-studio");
+  ax("10-studio", [s("settings-effort"), s("cap-input"), s("setup-on-host"), k("settings-effort")]);
   log("studio", { runeSaved: 8, runeOnHost, electronStudio, local: savedCap() ?? null, studio: studioCap() });
 
-  // 10. Escape leaves Settings; focus returns to the Settings button.
+  // 11. Escape leaves Settings; focus returns to the Settings button.
   await focus("settings-heading");
   await press("Escape");
   await runeSees("Settings closed", st => !by(st, "settings-page") && by(st, "settings")?.states?.includes("focused"));
-  await phase(10, "closed");
-  await audit("10-closed");
+  await phase(11, "closed");
+  await audit("11-closed");
   log("closed");
 } finally {
   await rpc("record.stop").catch(e => log("record-stop-error", { message: e.message }));
