@@ -69,6 +69,10 @@ pub struct SessionRow {
     pub live: bool,
     /// `projectKey`: efforts with the same key on a host share a project's checkouts.
     pub project: Option<String>,
+    /// `projectName` and `last_activity`, as the dashboard shows them.
+    pub project_name: Option<String>,
+    pub last_activity: Option<String>,
+    pub project_lead: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -630,6 +634,9 @@ fn sessions(result: &Value) -> Option<Vec<SessionRow>> {
                 effort: s["effort"].as_bool()?,
                 live: s["live"].as_bool()?,
                 project: string(&s["projectKey"]),
+                project_name: string(&s["projectName"]),
+                last_activity: string(&s["last_activity"]),
+                project_lead: s["isProjectLead"] == true,
             })
         })
         .collect()

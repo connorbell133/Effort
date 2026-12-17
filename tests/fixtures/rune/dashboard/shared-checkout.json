@@ -2,7 +2,7 @@
   "version": 1,
   "note": "Dashboards for the navigation fixture's sessions. Atlas and Beacon on local share the repository /r/app (one project). Atlas's closed burst old-fix keeps its merged worktree; its closed burst handover made /w/handover, where Beacon's live burst now works, so the engine marks it elsewhere in Atlas's Board. Beacon is not in the sidebar: the map reads it as Atlas's project sibling, as the renderer reads it from the portfolio. Atlas's archive preview names only Atlas's own worktrees.",
   "portfolio": [
-    { "host": "local", "name": "atlas", "session": "Atlas", "effort": true, "projectKey": "app", "live": true, "archived": false },
+    { "host": "local", "name": "atlas", "session": "Atlas", "effort": true, "projectKey": "app", "projectName": "app", "last_activity": "2026-12-16T10:00:00Z", "live": true, "archived": false },
     { "host": "local", "name": "beacon", "session": "Beacon", "effort": true, "projectKey": "app", "live": true, "archived": false },
     { "host": "studio", "name": "atlas", "session": "Atlas", "effort": true, "projectKey": "app", "live": true, "archived": false },
     { "host": "local", "name": "scratch", "session": "Scratch", "effort": false, "projectKey": null, "live": true, "archived": false }
@@ -14,11 +14,13 @@
       "host": "local",
       "engine": "serve",
       "at": "2026-12-16T10:00:00Z",
+      "prs_at": "2026-12-16T10:00:00Z",
+      "revision": { "host": "local", "epoch": "e1", "sequence": 1, "observedAt": "2026-12-16T10:00:00Z" },
       "orchestrator": "lead",
       "blocks": [
-        { "id": "lead", "name": "Atlas lead", "role": "orchestrator", "state": "idle" },
-        { "id": "a", "name": "Worker A", "role": "agent", "state": "working" },
-        { "id": "b", "name": "Worker B", "role": "agent", "state": "idle" }
+        { "id": "lead", "name": "Atlas lead", "role": "orchestrator", "state": "idle", "task": "Ship login and search." },
+        { "id": "a", "name": "Worker A", "role": "agent", "state": "working", "parent": "lead", "task": "Login", "now": "Writing the login form" },
+        { "id": "b", "name": "Worker B", "role": "agent", "state": "idle", "parent": "a", "task": "Search" }
       ],
       "inbox": [
         { "id": "pr:https://example.test/o/app/pull/7", "kind": "merge", "block": null, "title": "MERGE app#7", "text": "Login" }

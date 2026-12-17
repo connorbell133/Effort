@@ -3,14 +3,14 @@
 //! comments name the renderer's Tailwind classes. Every row and control is keyed by its purpose
 //! and the engine's host, effort and checkout IDs ([`item_key`]), never by a name.
 
-use rune::{El, Icon, ScrollSpec, Shadow, Tx, col, icon, row, text};
+use rune::{Current, El, Icon, ScrollSpec, Shadow, Tx, col, icon, row, text};
 
 use super::map::{self, AgentState, Lane, Origin, RowKind, Trouble};
 use super::{Upkeep, archive, engine_metric, kpis, upkeeps};
 use crate::Shell;
-use crate::model::{Session, SessionKind, Target, item_key};
+use crate::model::{Session, SessionKind, Status, Target, item_key};
 use crate::theme::{self, Palette, SM, SM_MEDIUM, XS, XS_MEDIUM};
-use crate::view::{UNAVAILABLE, small_button};
+use crate::view::{UNAVAILABLE, small_button, status_dot};
 
 const H2: rune::tok::TextStyle = rune::tok::TextStyle::new(16.0, 600.0).lh(24.0);
 const METRIC: rune::tok::TextStyle = rune::tok::TextStyle::new(16.0, 500.0).lh(24.0);
@@ -29,6 +29,10 @@ fn upkeep_text(u: Upkeep) -> (&'static str, &'static str, &'static Icon) {
 /// session has none of them but Burst. Archive effort opens its preview; the rest, and the
 /// preview's confirmation, are unavailable in this build.
 pub fn actions(s: &Shell, target: &Target, session: &Session, p: &Palette) -> El {
+    // An away host's last Board offers nothing to act on (`HeaderActions` needs a current one).
+    if away(s, &session.host) {
+        return row();
+    }
     let on = format!("{} on host {}", session.name, session.host);
     let all = upkeeps(session.kind);
     let mut bar = row().gap(4.0).center_y();
@@ -211,7 +215,7 @@ fn section(key: String, title: &str, description: Option<String>, p: &Palette) -
 
 /// The page under the header: `SettingsPageContainer width="expanded"` (`max-w-6xl px-6 pt-6
 /// pb-12 gap-8`) with the intro, the metrics and the checkout map.
-pub fn page(s: &Shell, target: &Target, session: &Session, p: &Palette) -> El {
+pub fn page(s: &Shell, target: &Target, session: &Session, window: f32, p: &Palette) -> El {
     let mut body = col()
         .w_full()
         .max_w(1152.0)
@@ -245,8 +249,96 @@ pub fn page(s: &Shell, target: &Target, session: &Session, p: &Palette) -> El {
             ),
         );
     }
+    if away(s, &session.host) && s.dashboard.home(target).is_some() {
+        // `LoadError` over the last Board when its host stops answering (EFT-277, EFT-373).
+        body = body.child(
+            col()
+                .key(target.key("dashboard-away"))
+                .role("alert")
+                .label(format!("Showing the last Board of {}", session.name))
+                .description(format!(
+                    "Host {} stopped answering. Nothing here is current until it is back.",
+                    session.host
+                ))
+                .mx(16.0)
+                .px(14.0)
+                .py(12.0)
+                .gap(2.0)
+                .radius(10.0)
+                .border(1.0, p.warning.alpha(0.32))
+                .fill(p.warning.alpha(0.04))
+                .child(
+                    text(format!("Showing the last Board of {}", session.name))
+                        .font(SM_MEDIUM)
+                        .color(p.fg)
+                        .a11y_hidden(),
+                )
+                .child(
+                    text(format!(
+                        "Host {} stopped answering. Nothing here is current until it is back.",
+                        session.host
+                    ))
+                    .font(XS)
+                    .color(p.muted)
+                    .wrap()
+                    .a11y_hidden(),
+                ),
+        );
+    }
+    let listing = s.dashboard.listing(target);
+    if let Some(project) = listing.filter(|l| l.project.is_some()) {
+        // `SettingsRow`: the project's name, then a way to its page, which Rune does not have yet.
+        let name = project.project_name.as_deref().unwrap_or("Project");
+        head = head.child(
+            row()
+                .key(target.key("dashboard-project"))
+                .role("group")
+                .label(name.to_owned())
+                .px(16.0)
+                .py(12.0)
+                .gap(16.0)
+                .center_y()
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(2.0)
+                        .child(text(name.to_owned()).font(SM_MEDIUM).color(p.fg).truncate())
+                        .child(
+                            text("Shared context folders and burst profiles")
+                                .font(XS)
+                                .color(p.muted)
+                                .truncate(),
+                        ),
+                )
+                .child(
+                    small_button(
+                        target.key("dashboard-project-open"),
+                        "Project dashboard",
+                        format!("Opens the {name} project's dashboard. {UNAVAILABLE}"),
+                        None,
+                        p,
+                    )
+                    .aria_disabled(true)
+                    .opacity(0.64),
+                ),
+        );
+    }
+    let home = s.dashboard.home(target);
+    let lead = home.and_then(|h| lead(h));
+    if let Some(task) = lead.map(|(_, d)| &d.task).filter(|t| !t.is_empty()) {
+        head = head.child(
+            text(task.clone())
+                .key(target.key("dashboard-task"))
+                .font(SM)
+                .color(p.fg)
+                .wrap()
+                .px(16.0)
+                .py(12.0),
+        );
+    }
     body = body.child(head);
-    match s.dashboard.home(target) {
+    match home {
         None => {
             body = body.child(
                 text("Loading…")
@@ -257,7 +349,20 @@ pub fn page(s: &Shell, target: &Target, session: &Session, p: &Palette) -> El {
             )
         }
         Some(home) => {
-            body = body.child(metrics(target, home, session.kind, p));
+            let last = listing.and_then(|l| l.last_activity.as_deref());
+            body = body.child(metrics(target, home, last, session.kind, window, p));
+            if let Some((host, at)) = &home.observed {
+                let place = if host == "local" { "this Mac" } else { host };
+                body = body.child(
+                    text(format!("Board observed on {place} {}", ago(Some(at))))
+                        .key(target.key("dashboard-observed"))
+                        .font(XS)
+                        .color(p.muted)
+                        .px(16.0),
+                );
+            }
+            body = body.child(needs_you(target, home, p));
+            body = body.child(blocks(target, home, p));
             if home.checkouts.is_some() {
                 body = body.child(checkout_map(s, target, p));
             }
@@ -273,9 +378,17 @@ pub fn page(s: &Shell, target: &Target, session: &Session, p: &Palette) -> El {
         .child(body)
 }
 
-/// `Kpis` (`grid grid-cols-4 gap-x-6 gap-y-4 px-4 py-1`): Working, Needs you, Done, Ready to
-/// merge, Live bursts and Engine. Each value says its count without colour.
-fn metrics(target: &Target, home: &super::home::Home, kind: SessionKind, p: &Palette) -> El {
+/// `Kpis` (`grid grid-cols-3 gap-x-6 gap-y-4 px-4 py-1 md:grid-cols-4 xl:grid-cols-8`): Working,
+/// Needs you, Done, Ready to merge, Live bursts, Last activity, PRs checked and Engine. Each value
+/// says its count without colour.
+fn metrics(
+    target: &Target,
+    home: &super::home::Home,
+    last: Option<&str>,
+    kind: SessionKind,
+    window: f32,
+    p: &Palette,
+) -> El {
     let k = kpis(home);
     let mut cells: Vec<(&str, String, Option<rune::Color>)> = vec![
         (
@@ -299,7 +412,11 @@ fn metrics(target: &Target, home: &super::home::Home, kind: SessionKind, p: &Pal
             (k.merge_ready > 0).then_some(p.success_fg),
         ),
         ("Live bursts", k.live_bursts.to_string(), None),
+        ("Last activity", ago(last.or(home.at.as_deref())), None),
     ];
+    if let Some(at) = &home.prs_at {
+        cells.push(("PRs checked", ago(at.as_deref()), None));
+    }
     if let Some((value, warn)) = engine_metric(home, kind) {
         cells.push(("Engine", value.into(), warn.then_some(p.warning_fg)));
     }
@@ -310,7 +427,8 @@ fn metrics(target: &Target, home: &super::home::Home, kind: SessionKind, p: &Pal
         .px(16.0)
         .py(4.0)
         .gap(16.0);
-    for chunk in cells.chunks(4) {
+    let columns = grid_columns(window);
+    for chunk in cells.chunks(columns) {
         let mut line = row().gap(24.0);
         for (label, value, tone) in chunk {
             let purpose = format!("metric-{}", label.to_lowercase().replace(' ', "-"));
@@ -331,12 +449,259 @@ fn metrics(target: &Target, home: &super::home::Home, kind: SessionKind, p: &Pal
                     ),
             );
         }
-        for _ in chunk.len()..4 {
+        for _ in chunk.len()..columns {
             line = line.child(row().grow(1.0).flex_basis(0.0));
         }
         grid = grid.child(line);
     }
     grid
+}
+
+/// Its host stopped answering: what the dashboard shows is the last Board it sent.
+fn away(s: &Shell, host: &str) -> bool {
+    s.nav
+        .hosts
+        .iter()
+        .any(|(h, state)| h == host && *state == crate::model::HostState::Unavailable)
+}
+
+/// The metric grid's columns at Tailwind's `md` (768) and `xl` (1280) viewport breakpoints.
+pub fn grid_columns(window: f32) -> usize {
+    match window {
+        w if w >= 1280.0 => 8,
+        w if w >= 768.0 => 4,
+        _ => 3,
+    }
+}
+
+/// `ago`: "4m ago" from an ISO time, "—" without one.
+fn ago(iso: Option<&str>) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    let Some(at) = iso.and_then(crate::operator::iso_ms) else {
+        return "—".into();
+    };
+    match now.saturating_sub(at) / 1000 {
+        s if s < 60 => "just now".into(),
+        s if s < 3600 => format!("{}m ago", s / 60),
+        s if s < 86_400 => format!("{}h ago", s / 3600),
+        s => format!("{}d ago", s / 86_400),
+    }
+}
+
+/// The effort's lead and what the Board says of it.
+fn lead(home: &super::home::Home) -> Option<(&crate::model::Worker, &super::home::Detail)> {
+    let id = home.orchestrator.as_ref()?;
+    Some((
+        home.blocks.iter().find(|b| &b.id == id)?,
+        home.details.get(id)?,
+    ))
+}
+
+/// `EffortViewToggle`: Dashboard, current, and Orchestrator, which opens the lead's chat. Only an
+/// effort with a lead that is not its project's lead has the tabs.
+pub fn view_toggle(s: &Shell, target: &Target, p: &Palette) -> Option<El> {
+    let home = s.dashboard.home(target)?;
+    if s.dashboard.listing(target).is_some_and(|l| l.project_lead) {
+        return None;
+    }
+    let (orchestrator, _) = lead(home)?;
+    let status = home.status(orchestrator);
+    let item = |key: String, label: &str| {
+        row()
+            .key(key)
+            .role("button")
+            .label(label.to_owned())
+            .focusable(true)
+            .focus_ring(2.0, -2.0, p.ring)
+            .h(32.0)
+            .px(7.0)
+            .gap(8.0)
+            .center_y()
+            .radius(8.0)
+            .hover_fill(p.accent)
+            .child(
+                text(label.to_owned())
+                    .font(SM_MEDIUM)
+                    .color(p.fg)
+                    .a11y_hidden(),
+            )
+    };
+    let open = crate::model::Target::worker(&target.host, &target.session, &orchestrator.id);
+    let mut lead = item(target.key("dashboard-tab-orchestrator"), "Orchestrator")
+        .description(format!("Opens {}'s chat.", orchestrator.name))
+        .on_press(move |s: &mut Shell, tx: &mut Tx| s.open(open.clone(), tx));
+    if status != Status::Idle {
+        lead = lead
+            .label(format!("Orchestrator, {}", status.label()))
+            .child(status_dot(status, p));
+    }
+    Some(
+        row()
+            .key(target.key("dashboard-tabs"))
+            .role("group")
+            .label("Effort page")
+            .gap(2.0)
+            .child(
+                item(target.key("dashboard-tab-dashboard"), "Dashboard")
+                    .current(Current::Page)
+                    .description("The effort's dashboard, shown.")
+                    // `onValueChange` ignores the shown tab.
+                    .on_press(|_: &mut Shell, _: &mut Tx| {})
+                    .fill(p.input.alpha(p.input.a * 0.64)),
+            )
+            .child(lead),
+    )
+}
+
+/// `InboxSection`: asks and merge decisions, asks first, each with its block's chat a press away.
+/// Replies, choices and the merge buttons are the Inbox's, not here yet.
+fn needs_you(target: &Target, home: &super::home::Home, p: &Palette) -> El {
+    let count = home.needs.iter().filter(|n| n.actionable).count();
+    let mut out = section(target.key("dashboard-needs-you"), "Needs you", None, p)
+        .label(format!("Needs you, {count}"));
+    if home.needs.is_empty() {
+        return out.child(text("Nothing needs you.").font(SM).color(p.muted).px(16.0));
+    }
+    for need in &home.needs {
+        let mut title = row().gap(8.0).center_y().child(
+            text(need.title.clone())
+                .font(SM_MEDIUM)
+                .color(p.fg)
+                .shrink()
+                .truncate(),
+        );
+        if let Some(block) = need
+            .block
+            .as_ref()
+            .filter(|b| home.blocks.iter().any(|w| &w.id == *b))
+        {
+            let open = crate::model::Target::worker(&target.host, &target.session, block);
+            title = title.child(
+                text("Open chat")
+                    .key(item_key("needs-you-open", target, &need.id))
+                    .role("link")
+                    .label(format!("Open chat for {}", need.title))
+                    .focusable(true)
+                    .focus_ring(2.0, -2.0, p.ring)
+                    .font(XS)
+                    .color(p.muted)
+                    .on_press(move |s: &mut Shell, tx: &mut Tx| s.open(open.clone(), tx)),
+            );
+        }
+        out = out.child(
+            col()
+                .key(item_key("needs-you-item", target, &need.id))
+                .role("group")
+                .label(need.title.clone())
+                .description(need.text.clone())
+                .px(16.0)
+                .py(12.0)
+                .gap(8.0)
+                .child(title)
+                .child(
+                    text(need.text.clone())
+                        .font(XS)
+                        .color(p.muted)
+                        .wrap()
+                        .a11y_hidden(),
+                ),
+        );
+    }
+    out
+}
+
+/// `BlocksSection`: the orchestrator, then every burst nested under whoever started it (13rem
+/// name, 6.5rem state, then what it is doing). A row opens its chat.
+fn blocks(target: &Target, home: &super::home::Home, p: &Palette) -> El {
+    let mut out = section(
+        target.key("dashboard-blocks"),
+        "Blocks",
+        Some("The orchestrator and every burst, nested under whoever started it. A row opens its chat.".into()),
+        p,
+    );
+    let rows = home.agent_rows();
+    if rows.is_empty() {
+        return out.child(
+            text("No orchestrator or bursts.")
+                .font(SM)
+                .color(p.muted)
+                .px(16.0),
+        );
+    }
+    for (block, depth) in rows {
+        let status = home.status(block);
+        let detail = home.details.get(&block.id).cloned().unwrap_or_default();
+        // `statusLine`
+        let now = match &detail.unfinished {
+            Some(u) if status == Status::Unfinished => format!("Unfinished: {u}"),
+            _ if block.state == "blocked" && status != Status::NeedsYou => detail.task.clone(),
+            _ if !detail.now.is_empty() => detail.now.clone(),
+            _ => detail.task.clone(),
+        };
+        let tone = match status {
+            Status::Working => p.info,
+            Status::NeedsYou | Status::Unfinished => p.warning_fg,
+            Status::Done | Status::Accepted => p.success_fg,
+            _ => p.muted,
+        };
+        let open = crate::model::Target::worker(&target.host, &target.session, &block.id);
+        out = out.child(
+            row()
+                .key(item_key("dashboard-block", target, &block.id))
+                .role("button")
+                .label(block.name.clone())
+                .description(format!(
+                    "{}. {}",
+                    status.label(),
+                    if now.is_empty() {
+                        "Nothing reported."
+                    } else {
+                        &now
+                    }
+                ))
+                .focusable(true)
+                .focus_ring(2.0, -2.0, p.ring)
+                .hover_fill(p.accent)
+                .px(16.0)
+                .py(8.0)
+                .gap(16.0)
+                .center_y()
+                .on_press(move |s: &mut Shell, tx: &mut Tx| s.open(open.clone(), tx))
+                .child(
+                    row().w(208.0).pl(depth as f32 * 16.0).child(
+                        text(block.name.clone())
+                            .font(SM_MEDIUM)
+                            .color(p.fg)
+                            .truncate()
+                            .a11y_hidden(),
+                    ),
+                )
+                .child(
+                    row().w(104.0).child(
+                        text(status.label())
+                            .font(XS_MEDIUM)
+                            .color(tone)
+                            .a11y_hidden(),
+                    ),
+                )
+                .child(
+                    text(if now.is_empty() { "—".into() } else { now })
+                        .font(XS)
+                        .color(if status == Status::Unfinished {
+                            p.warning_fg
+                        } else {
+                            p.fg.alpha(0.8)
+                        })
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate()
+                        .a11y_hidden(),
+                ),
+        );
+    }
+    out
 }
 
 /// `CheckoutMapSection`: the project's checkouts on this host (or only this effort's), as a

@@ -2,7 +2,7 @@
 //! blocks, PRs, checkouts and which blocks the inbox names. Pure; the engine's fields keep their
 //! meaning and nothing is inferred from names.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::Value;
 
@@ -28,6 +28,37 @@ pub struct Home {
     pub needs_you: usize,
     /// Queued bursts as (name, status): a cleanup preview reads them.
     pub queue: Vec<(String, String)>,
+    /// `home.orchestrator`: the lead's block ID.
+    pub orchestrator: Option<String>,
+    /// `home.at`, the Board's last activity when the portfolio does not say.
+    pub at: Option<String>,
+    /// `home.prs_at`: absent on a Board that does not check PRs (no metric), else when it last did.
+    pub prs_at: Option<Option<String>>,
+    /// `revision`: the host that observed this Board and when.
+    pub observed: Option<(String, String)>,
+    /// Asks and merge decisions, in `needsYou` order (asks first).
+    pub needs: Vec<Need>,
+    /// What the Blocks table says of each block beyond its row: its parent, task and `now`.
+    pub details: HashMap<String, Detail>,
+}
+
+/// One `needsYou` row.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Need {
+    pub id: String,
+    pub merge: bool,
+    pub block: Option<String>,
+    pub title: String,
+    pub text: String,
+    pub actionable: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Detail {
+    pub parent: Option<String>,
+    pub task: String,
+    pub now: String,
+    pub unfinished: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -102,6 +133,38 @@ impl Home {
                 })
             })
             .collect::<Option<Vec<_>>>()?;
+        let details = board["blocks"]
+            .as_array()?
+            .iter()
+            .filter_map(|b| {
+                let text = |k: &str| string(&b[k]).unwrap_or_default();
+                Some((
+                    string(&b["id"])?,
+                    Detail {
+                        parent: string(&b["parent"]),
+                        task: text("task"),
+                        now: text("now"),
+                        unfinished: string(&b["unfinished"]).filter(|u| !u.is_empty()),
+                    },
+                ))
+            })
+            .collect();
+        let item = |i: &Value| {
+            Some(Need {
+                id: string(&i["id"])?,
+                merge: i["kind"] == "merge",
+                block: string(&i["block"]),
+                title: string(&i["title"]).unwrap_or_default(),
+                text: string(&i["text"]).unwrap_or_default(),
+                actionable: i.get("confirmed_at").is_none(),
+            })
+        };
+        let inbox = board["inbox"].as_array().cloned().unwrap_or_default();
+        let needs = ["ask", "merge"]
+            .iter()
+            .flat_map(|k| inbox.iter().filter(move |i| i["kind"] == *k))
+            .filter_map(item)
+            .collect();
         let mut asks = HashSet::new();
         let mut reported = HashSet::new();
         let mut needs_you = 0;
@@ -147,7 +210,65 @@ impl Home {
                 .flatten()
                 .filter_map(|q| Some((string(&q["name"])?, string(&q["status"])?)))
                 .collect(),
+            orchestrator: string(&board["orchestrator"]),
+            at: string(&board["at"]),
+            prs_at: board.get("prs_at").map(string),
+            observed: string(&board["revision"]["host"])
+                .zip(string(&board["revision"]["observedAt"])),
+            needs,
+            details,
         })
+    }
+
+    /// `agentRows`: the orchestrator, then every agent burst after its parent, with its depth.
+    pub fn agent_rows(&self) -> Vec<(&Worker, usize)> {
+        let agents: Vec<&Worker> = self
+            .blocks
+            .iter()
+            .filter(|b| b.role.as_deref() == Some("agent"))
+            .collect();
+        let ids: HashSet<&str> = agents.iter().map(|b| b.id.as_str()).collect();
+        // `blockHierarchy`: a parent outside the agents, or one on a cycle, makes a root.
+        let parent = |id: &str| {
+            self.details
+                .get(id)
+                .and_then(|d| d.parent.as_deref())
+                .filter(|p| ids.contains(p))
+        };
+        let on_cycle = |id: &str| {
+            let mut seen = HashSet::new();
+            let mut at = Some(id);
+            while let Some(x) = at {
+                if !seen.insert(x) {
+                    return true;
+                }
+                at = parent(x);
+            }
+            false
+        };
+        let root = |b: &Worker| parent(&b.id).is_none() || on_cycle(&b.id);
+        let mut rows: Vec<(&Worker, usize)> = self
+            .orchestrator
+            .as_ref()
+            .and_then(|o| self.blocks.iter().find(|b| &b.id == o))
+            .map(|b| (b, 0))
+            .into_iter()
+            .collect();
+        let mut stack: Vec<(&Worker, usize)> = agents
+            .iter()
+            .rev()
+            .filter(|b| root(b))
+            .map(|b| (*b, 0))
+            .collect();
+        while let Some((b, depth)) = stack.pop() {
+            rows.push((b, depth));
+            let children = agents
+                .iter()
+                .rev()
+                .filter(|c| !root(c) && parent(&c.id) == Some(b.id.as_str()));
+            stack.extend(children.map(|c| (*c, depth + 1)));
+        }
+        rows
     }
 
     /// The block's one status (`statusIn`), as the sidebar and Inbox show it.

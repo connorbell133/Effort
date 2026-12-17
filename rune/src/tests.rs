@@ -277,13 +277,16 @@ fn replays_the_navigation_fixture_through_the_window() {
         assert_eq!(expect["outboundCommands"], 0);
         for n in nodes.iter().filter(|n| n["role"] == "button") {
             // Only local presentation acts: an effort row's menu trigger, the workspace panel's
-            // toggle and its Config disclosure and burst rows (which open a worker).
+            // toggle and its Config disclosure, and burst rows, the dashboard's tabs and Blocks
+            // rows (which open a worker).
             if n["key"].as_str().is_some_and(|k| {
                 [
                     "row-menu:",
                     "burst-config:",
                     "burst:",
                     "dashboard-more:",
+                    "dashboard-tab-",
+                    "dashboard-block:",
                     "checkouts-scope-",
                     "checkout-fold-toggle:",
                 ]
@@ -1612,6 +1615,173 @@ fn the_inbox_is_styled_as_the_renderers() {
 /// EFT-362: a session opens its dashboard. Two efforts share /r/app; each checkout row names
 /// its owners and each agent its own effort. A plain session and an unresolved link offer no
 /// effort action. Archive confirms only the preview it shows, for the effort it was read for.
+/// The dashboard as `EffortDashboard` lays it out: the Dashboard and Orchestrator tabs, the
+/// project row and the lead's task, eight metrics on one line at 1280 points and four to a line
+/// below 1280, the Board's observation, Needs you and the nested Blocks.
+#[test]
+fn the_dashboard_lays_out_its_sections_and_metric_grid_as_the_renderer() {
+    let bounds = |n: &Value| -> [f64; 4] {
+        let b = n["bounds"].as_array().expect("bounds");
+        std::array::from_fn(|i| b[i].as_f64().unwrap())
+    };
+    let atlas = Target::session("local", "atlas");
+    let labels = [
+        "working",
+        "needs-you",
+        "done",
+        "ready-to-merge",
+        "live-bursts",
+        "last-activity",
+        "prs-checked",
+        "engine",
+    ];
+    for (width, columns) in [(1280.0, 8), (1000.0, 4)] {
+        let mut rt = window_sized((width, 800.0));
+        act(&mut rt, &atlas.key("session"), Action::Focus);
+        press(&mut rt, Key::Enter);
+        let nodes = tree(&rt);
+        let cells: Vec<[f64; 4]> = labels
+            .iter()
+            .map(|l| bounds(&node(&nodes, &atlas.key(&format!("metric-{l}"))).expect(l)))
+            .collect();
+        let glance = bounds(&node(&nodes, &atlas.key("dashboard-glance")).unwrap());
+        for (i, c) in cells.iter().enumerate() {
+            let (line, column) = (i / columns, i % columns);
+            let first = cells[line * columns];
+            assert_eq!(c[1], first[1], "{width}: {} shares its line", labels[i]);
+            if column > 0 {
+                let left = cells[i - 1];
+                assert!(left[0] + left[2] <= c[0], "{width}: {} overlaps", labels[i]);
+            }
+            if line > 0 {
+                let above = cells[i - columns];
+                assert_eq!(c[0], above[0], "{width}: {} keeps its column", labels[i]);
+                assert!(above[1] + above[3] < c[1], "{width}: {} wraps", labels[i]);
+            }
+            assert!(c[2] >= 48.0, "{width}: {} is {}pt wide", labels[i], c[2]);
+            assert!(
+                c[0] >= glance[0] && c[0] + c[2] <= glance[0] + glance[2] + 0.5,
+                "{width}: {} stays in the grid",
+                labels[i]
+            );
+        }
+        assert!(
+            glance[0] + glance[2] <= width as f64,
+            "{width}: the grid fits the window"
+        );
+        if width < 1280.0 {
+            continue;
+        }
+
+        // The tabs replace the Dashboard crumb, side by side.
+        let tab = |k: &str| node(&nodes, &atlas.key(k)).expect(k);
+        let (shown, lead) = (
+            tab("dashboard-tab-dashboard"),
+            tab("dashboard-tab-orchestrator"),
+        );
+        assert_eq!(shown["current"], "page");
+        assert_eq!(lead["name"], "Orchestrator");
+        assert_eq!(lead["description"], "Opens Atlas lead's chat.");
+        let (a, b) = (bounds(&shown), bounds(&lead));
+        assert!(a[1] == b[1] && a[3] == 32.0 && a[0] + a[2] <= b[0]);
+
+        let project = node(&nodes, &atlas.key("dashboard-project")).unwrap();
+        assert_eq!(project["name"], "app");
+        assert!(has_state(
+            &node(&nodes, &atlas.key("dashboard-project-open")).unwrap(),
+            "disabled"
+        ));
+        assert_eq!(
+            node(&nodes, &atlas.key("dashboard-task")).unwrap()["name"],
+            "Ship login and search."
+        );
+        assert!(
+            node(&nodes, &atlas.key("metric-prs-checked")).unwrap()["name"]
+                .as_str()
+                .unwrap()
+                .starts_with("PRs checked: ")
+        );
+        assert!(
+            node(&nodes, &atlas.key("dashboard-observed")).unwrap()["name"]
+                .as_str()
+                .unwrap()
+                .starts_with("Board observed on this Mac ")
+        );
+        assert_eq!(
+            node(&nodes, &atlas.key("dashboard-needs-you")).unwrap()["name"],
+            "Needs you, 1"
+        );
+        let merge = "pr:https://example.test/o/app/pull/7";
+        assert_eq!(
+            node(&nodes, &model::item_key("needs-you-item", &atlas, merge)).unwrap()["name"],
+            "MERGE app#7"
+        );
+        assert!(node(&nodes, &model::item_key("needs-you-open", &atlas, merge)).is_none());
+
+        // Blocks: the lead, then Worker A and the burst it started, one under another.
+        let rows: Vec<Value> = ["lead", "a", "b"]
+            .iter()
+            .map(|id| node(&nodes, &model::item_key("dashboard-block", &atlas, id)).expect(id))
+            .collect();
+        assert_eq!(rows[1]["description"], "Working. Writing the login form");
+        assert_eq!(rows[2]["description"], "Idle. Search");
+        for pair in rows.windows(2) {
+            let (top, next) = (bounds(&pair[0]), bounds(&pair[1]));
+            assert!(top[0] == next[0] && top[1] + top[3] <= next[1]);
+        }
+        act(
+            &mut rt,
+            &model::item_key("dashboard-block", &atlas, "a"),
+            Action::Click,
+        );
+        assert_eq!(
+            read(&mut rt, |s| s.nav.open_target().cloned()),
+            Some(Target::worker("local", "atlas", "a"))
+        );
+    }
+}
+
+/// A host that stops answering keeps its last Board, says so, and offers no actions on it, as
+/// `EffortDashboard` does with an away host since EFT-373.
+#[test]
+fn an_away_hosts_dashboard_keeps_its_last_board_without_actions() {
+    let mut rt = window_sized((1280.0, 800.0));
+    let atlas = Target::session("local", "atlas");
+    act(&mut rt, &atlas.key("session"), Action::Focus);
+    press(&mut rt, Key::Enter);
+    assert!(node(&tree(&rt), &atlas.key("dashboard-away")).is_none());
+    rt.update(|s, _| {
+        for (host, state) in &mut s.nav.hosts {
+            if host == "local" {
+                *state = model::HostState::Unavailable;
+            }
+        }
+    });
+    rt.frame(0.0);
+    let nodes = tree(&rt);
+    let away = node(&nodes, &atlas.key("dashboard-away")).expect("the away alert");
+    assert_eq!(away["role"], "alert");
+    assert_eq!(away["name"], "Showing the last Board of Atlas");
+    for gone in ["dashboard-more", "dashboard-burst", "dashboard-sweep"] {
+        assert!(
+            node(&nodes, &atlas.key(gone)).is_none(),
+            "{gone} is offered"
+        );
+    }
+    for kept in [
+        "metric-working",
+        "dashboard-blocks",
+        "dashboard-tab-orchestrator",
+    ] {
+        assert!(node(&nodes, &atlas.key(kept)).is_some(), "{kept} is gone");
+    }
+    let lane = model::item_key("checkout-lane", &atlas, "local:/w/handover");
+    assert!(
+        node(&nodes, &lane).is_some(),
+        "the map keeps the sibling's lane"
+    );
+}
+
 /// An engine for Archive's Confirm: the dashboard fixture's Boards, a preview whose fingerprint
 /// follows `LOG.phase` (`first`, `changed`: Worker C starts, `silent`: the engine's state moves
 /// with no Board change), and an `upkeep.apply` that applies only that fingerprint.
@@ -1743,8 +1913,21 @@ fn archive_confirm_sends_only_the_fresh_preview_it_shows() {
         );
     });
     assert!(applies().is_empty());
-    // A real Board change: the dialog reads the preview again and shows Worker C.
+    // A real Board change: the dialog reads the preview again and shows Worker C. The preview can
+    // answer before the Board's patch lands, and the patch then retires it: wait for both.
     std::fs::write(&phase_path, "changed").unwrap();
+    for _ in 0..2000 {
+        let has_c = read(&mut rt, |s| {
+            s.dashboard
+                .home(&atlas)
+                .is_some_and(|h| h.blocks.iter().any(|b| b.name == "Worker C"))
+        });
+        if has_c {
+            break;
+        }
+        pump(&mut rt, "a frame", |_| true);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     pump(&mut rt, "the re-read preview", |n| {
         enabled(n)
             && keyed(n, "archive-step:")

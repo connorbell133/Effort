@@ -177,7 +177,12 @@ Run `cargo run --locked -- --tree /tmp/effort-rune-tree.json` to export the head
 | `inspector-tab:{session,inbox,work,blocks,bursts}` | `tab` | The panel's tabs; `inspector-{tab}` is the open `tab-panel` and `inspector-tab-count:{tab}` a tab's count, amber on Inbox while a question waits |
 | `burst:HOST:SESSION:WORKER`, `burst-config:HOST:SESSION:WORKER` | `button` | Under Bursts: a running burst (opens its conversation; the open one is `current`) and the open burst's Config disclosure |
 | `conversation-status` | `status` | The worker's state, or a link error such as `host-not-found` |
-| `dashboard:HOST:SESSION` | `main` | A session's dashboard; `dashboard-intro:…`, `dashboard-glance:…` and `metric-NAME:…` (`metric-needs-you`) are its intro, At a glance and each metric |
+| `dashboard:HOST:SESSION` | `main` | A session's dashboard; `dashboard-intro:…`, `dashboard-glance:…` and `metric-NAME:…` (`metric-needs-you`, `metric-last-activity`, `metric-prs-checked`) are its intro, At a glance and each metric, eight to a line from 1280 points, four from 768, else three |
+| `dashboard-tabs:HOST:SESSION`, `dashboard-tab-{dashboard,orchestrator}:…` | `group`, `button` | The Dashboard and Orchestrator tabs of an effort with a lead; Orchestrator opens the lead's chat |
+| `dashboard-project:HOST:SESSION`, `dashboard-project-open:…`, `dashboard-task:…`, `dashboard-observed:…` | `group`, `button`, text | The project row (its Project dashboard button is not connected), the lead's task and when the Board was observed |
+| `dashboard-needs-you:HOST:SESSION`, `needs-you-item:HOST:SESSION:ID`, `needs-you-open:…:ID` | `group`, `link` | Needs you: asks, then merge decisions, each with Open chat where its block is listed |
+| `dashboard-blocks:HOST:SESSION`, `dashboard-block:HOST:SESSION:BLOCK` | `group`, `button` | Blocks: the lead, then each burst under the one that started it; a row opens its chat |
+| `dashboard-away:HOST:SESSION` | `alert` | Showing the last Board of a session whose host stopped answering; the header then offers no actions |
 | `dashboard-{sweep,retire,burst,make-effort}:HOST:SESSION` | `button` | Header actions, disabled in this build; Sweep and Retire only for an effort, Make this an effort only for a plain session |
 | `dashboard-more:HOST:SESSION`, `dashboard-menu-{sweep,retire,archive-effort}:…` | `button`, `menu-item` | More actions and its items; Archive effort opens the preview where one can be read |
 | `checkouts-scope-{project,effort}:HOST:SESSION` | `button` | Project or This effort on the checkout map |

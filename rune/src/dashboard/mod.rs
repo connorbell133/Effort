@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
-pub use view::{actions, archive_dialog, more_menu, page};
+pub use view::{actions, archive_dialog, more_menu, page, view_toggle};
 
 use crate::model::{SessionKind, Status, Target};
 use archive::{Preview, Resource};
@@ -29,6 +29,10 @@ pub struct Listing {
     pub host: String,
     pub name: String,
     pub project: Option<String>,
+    pub project_name: Option<String>,
+    pub last_activity: Option<String>,
+    /// `isProjectLead`: its dashboard is the project's, with no Orchestrator tab.
+    pub project_lead: bool,
     pub live: bool,
 }
 
@@ -81,6 +85,9 @@ impl Dashboard {
                     host: e["host"].as_str()?.into(),
                     name: e["name"].as_str()?.into(),
                     project: e["projectKey"].as_str().map(str::to_owned),
+                    project_name: e["projectName"].as_str().map(str::to_owned),
+                    last_activity: e["last_activity"].as_str().map(str::to_owned),
+                    project_lead: e["isProjectLead"] == true,
                     live: e["live"] == true && e["archived"] != true,
                 })
             })
@@ -114,6 +121,13 @@ impl Dashboard {
             d.previews.insert((host.into(), effort.into()), preview);
         }
         d
+    }
+
+    /// The portfolio row of `target`'s effort.
+    pub fn listing(&self, target: &Target) -> Option<&Listing> {
+        self.portfolio
+            .iter()
+            .find(|e| e.host == target.host && e.name == target.session)
     }
 
     pub fn home(&self, target: &Target) -> Option<&Home> {
@@ -231,6 +245,9 @@ impl Dashboard {
             host: host.into(),
             name: s.id.clone(),
             project: s.project.clone(),
+            project_name: s.project_name.clone(),
+            last_activity: s.last_activity.clone(),
+            project_lead: s.project_lead,
             live: s.live,
         }));
     }

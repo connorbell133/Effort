@@ -644,6 +644,9 @@ fn a_live_dashboard_reads_its_project_and_follows_its_preview() {
         effort: true,
         live: true,
         project: Some(project.into()),
+        project_name: None,
+        last_activity: None,
+        project_lead: false,
     };
     d.listed("local", &[row("atlas", "app"), row("beacon", "app")]);
     let names: Vec<&str> = d
@@ -699,4 +702,51 @@ fn a_live_dashboard_reads_its_project_and_follows_its_preview() {
     d.preview_failed("local", "atlas", "unavailable");
     assert_eq!(d.archive_error.as_deref(), Some("unavailable"));
     assert!(!d.reading && d.stale_preview().is_none());
+}
+
+#[test]
+fn blocks_nest_bursts_under_their_parent_after_the_orchestrator() {
+    let board = json!({
+        "host": "local", "name": "e", "orchestrator": "lead",
+        "blocks": [
+            {"id": "lead", "name": "Lead", "role": "orchestrator", "state": "idle"},
+            {"id": "c", "name": "C", "role": "agent", "state": "idle", "parent": "a"},
+            {"id": "a", "name": "A", "role": "agent", "state": "idle", "parent": "lead"},
+            {"id": "svc", "name": "Svc", "role": "service", "state": "idle"},
+            {"id": "b", "name": "B", "role": "agent", "state": "idle"},
+            {"id": "x", "name": "X", "role": "agent", "state": "idle", "parent": "y"},
+            {"id": "y", "name": "Y", "role": "agent", "state": "idle", "parent": "x"}
+        ],
+        "inbox": [
+            {"id": "m", "kind": "merge", "block": null, "title": "MERGE", "text": ""},
+            {"id": "q", "kind": "ask", "block": "a", "title": "ASK", "text": "Which?"}
+        ]
+    });
+    let home = Home::parse(&board).unwrap();
+    let rows: Vec<(&str, usize)> = home
+        .agent_rows()
+        .iter()
+        .map(|(b, d)| (b.name.as_str(), *d))
+        .collect();
+    // A parent outside the agents or on a cycle makes a root, as `blockHierarchy` does.
+    assert_eq!(
+        rows,
+        [
+            ("Lead", 0),
+            ("A", 0),
+            ("C", 1),
+            ("B", 0),
+            ("X", 0),
+            ("Y", 0)
+        ]
+    );
+    let needs: Vec<&str> = home.needs.iter().map(|n| n.title.as_str()).collect();
+    assert_eq!(
+        needs,
+        ["ASK", "MERGE"],
+        "asks first, as needsYou orders them"
+    );
+    assert_eq!(view::grid_columns(1280.0), 8);
+    assert_eq!(view::grid_columns(1279.0), 4);
+    assert_eq!(view::grid_columns(767.0), 3);
 }
