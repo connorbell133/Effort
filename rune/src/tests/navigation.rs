@@ -412,3 +412,34 @@ fn a_live_windows_folders_start_closed() {
     assert!(!h.folder_open("session:local:x", true));
     assert!(h.folder_open("session:local:x", false));
 }
+
+/// `threadSidebarWidth.ts`: 256 by default; at 200 % text a 1600-point window lays out 772 points
+/// wide, where the sidebar gives the chat its `40rem` and stops at `13rem`. The dock rule reads
+/// the row beside the sidebar it actually has.
+#[test]
+fn the_sidebar_narrows_as_the_renderers_at_200_percent() {
+    assert_eq!(theme::sidebar_width(1600.0), 256.0);
+    assert_eq!(theme::sidebar_width(896.0), 256.0);
+    assert_eq!(theme::sidebar_width(880.0), 240.0);
+    assert_eq!(theme::sidebar_width(772.0), 208.0);
+    assert_eq!(theme::sidebar_width(512.0), 208.0);
+    // Below 896 points the row beside the sidebar is 640, under the dock's 760: always a sheet.
+    assert_eq!(crate::view::inspector_width(880.0), None);
+
+    let studio = Target::worker("studio", "atlas", "b");
+    let mut rt = observed((1600.0, 1000.0));
+    open_by_keyboard(&mut rt, &studio);
+    assert_eq!(rect(&rt, "sidebar")[2], 256.0);
+    for _ in 0..8 {
+        command(&mut rt, '=');
+    }
+    let window = 1600.0 / 1.2f32.powi(4);
+    let narrow = rect(&rt, "sidebar")[2];
+    assert!(
+        (narrow - 208.0).abs() < 0.01,
+        "{narrow} at {window} points wide"
+    );
+    assert_usable(&mut rt, &studio, window);
+    command(&mut rt, '0');
+    assert_eq!(rect(&rt, "sidebar")[2], 256.0);
+}

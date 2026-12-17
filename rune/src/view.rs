@@ -48,7 +48,7 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         .w_full()
         .h_full()
         .fill(p.bg)
-        .child(sidebar(s, grain, &p))
+        .child(sidebar(s, grain, theme::sidebar_width(window), &p))
         .child(conversation(s, docked.is_some(), &p));
     if let (Some(width), Some(target)) = (docked, &worker) {
         shell = shell.child(inspector_panel(s, target, width, false, &p));
@@ -106,7 +106,7 @@ fn sheet_backdrop(p: &Palette) -> El {
 /// The docked inspector's width in a `window` points wide, or `None` where React makes it a sheet
 /// (closed until opened) instead (`rightPanelLayout.ts`).
 pub fn inspector_width(window: f32) -> Option<f32> {
-    let row = window - theme::SIDEBAR_W;
+    let row = window - theme::sidebar_width(window);
     if row < theme::INSPECTOR_DOCK_ROW {
         return None;
     }
@@ -145,12 +145,12 @@ fn chevron(p: &Palette) -> El {
 
 // ---- Sidebar -------------------------------------------------------------------------------
 
-fn sidebar(s: &Shell, grain: &Pixels, p: &Palette) -> El {
+fn sidebar(s: &Shell, grain: &Pixels, width: f32, p: &Palette) -> El {
     col()
         .key("sidebar")
         .role("navigation")
         .label("Sidebar")
-        .w(theme::SIDEBAR_W)
+        .w(width)
         .h_full()
         .min_h(0.0)
         .fill(p.sidebar)

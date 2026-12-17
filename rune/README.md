@@ -36,7 +36,7 @@ A live window reads no harness session, so its workspace panel has no Session ta
 
 The workspace panel's tabs are a tab list: Tab reaches the open tab, Left and Right (and Home and End) move between tabs and wrap, and Return or Space opens one, as Base UI's tabs do.
 
-⌘=, ⌘− and ⌘0 zoom the window as Electron's View menu does: a factor of 1.2 per half step, from 25 % to 500 %. The zoom is multiplied by the system text size (`RUNE_TEXT_SCALE` sets it for headless runs). The window lays out in fewer points, so at 200 % text a 1440-point window docks no panel and opens it as a sheet, as the renderer's rem layout does. The block's title keeps its whole name while the harness name and checkout chip give way. Below 768 points (1024 at 200 %), the renderer moves the sidebar into a drawer; Rune has no drawer yet, so its chat column there is too narrow for the title. The zoom is not saved between launches.
+⌘=, ⌘− and ⌘0 zoom the window as Electron's View menu does: a factor of 1.2 per half step, from 25 % to 500 %. The zoom is multiplied by the system text size (`RUNE_TEXT_SCALE` sets it for headless runs). The window lays out in fewer points, so at 200 % text a 1440-point window docks no panel and opens it as a sheet, as the renderer's rem layout does. The sidebar narrows as the renderer's does (`threadSidebarWidth.ts`): 256 points, at most what leaves the chat 640, never under 208, so a 1600-point window at 200 % has a 208-point sidebar. The block's title keeps its whole name while the harness name and checkout chip give way. Below 768 points (1024 at 200 %), the renderer moves the sidebar into a drawer; Rune has no drawer yet, so its chat column there is too narrow for the title. The zoom is not saved between launches.
 
 
 ```sh

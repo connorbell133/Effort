@@ -7,7 +7,7 @@
 //   node scripts/navigation/reference.mjs PORT
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { createWriteStream, mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -29,11 +29,17 @@ const log = (event, fields = {}) => {
 };
 const link = host => `http://127.0.0.1:${port}/${host}/${encodeURIComponent(effort)}/${encodeURIComponent(blocks[0])}`;
 
-const gateway = spawn(join(root, "bin/rex-effort"), ["serve", "--http"], {
-  env: { ...process.env, REX_EFFORT_HTTP_PORT: String(port), REX_EFFORT_WEB_ROOT: join(root, "apps/desktop/out/renderer") },
-  stdio: ["ignore", "pipe", "pipe"], detached: true, // its own group, so everything it starts stops with it
-});
 const require = createRequire(join(root, "apps/desktop/package.json"));
+// The built desktop as a windowless bridge (no window, no Dock, its own profile) on the stage's
+// owner: its handlers read a block's screen through the owner (`screenTail`), as Electron does.
+const desktopEnv = { ...process.env, REX_EFFORT_WINDOWLESS_BRIDGE: "1", REX_EFFORT_HTTP_PORT: String(port),
+  REX_EFFORT_USER_DATA: join(stage, "electron-profile") };
+delete desktopEnv.ELECTRON_RUN_AS_NODE;
+const gateway = spawn(require("electron"), [join(root, "apps/desktop")], {
+  env: desktopEnv, stdio: ["ignore", "pipe", "pipe"], detached: true, // its own group, so everything it starts stops with it
+});
+gateway.stdout.pipe(createWriteStream(join(out, "desktop.log")));
+gateway.stderr.pipe(createWriteStream(join(out, "desktop.log"), { flags: "a" }));
 const { chromium } = require("playwright-core");
 let browser;
 try {
@@ -48,7 +54,10 @@ try {
   const row = id => page.locator(`[data-sidebar-row="${id}"]`).first();
   const active = () => page.evaluate(() => document.activeElement?.getAttribute("data-sidebar-row")
     ?? document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent?.trim().slice(0, 40));
-  const scrolled = () => page.evaluate(() => document.querySelector("[data-slot=sidebar-content]")?.scrollTop ?? null);
+  // SidebarContent wraps its rows in ScrollArea's viewport: that element scrolls, not the content.
+  const scrolled = () => page.evaluate(id =>
+    document.querySelector(`[data-sidebar-row="${id}"]`)?.closest("[data-slot=scroll-area-viewport]")?.scrollTop ?? null,
+  blocks[0]);
   const still = async label => {
     await page.screenshot({ path: join(out, `electron-${label}.png`) });
     writeFileSync(join(out, `electron-${label}-aria.yml`), await page.locator("body").ariaSnapshot());
@@ -80,16 +89,19 @@ try {
   await page.goto(link("local"));
   await row(blocks[0]).waitFor({ timeout: 30000 });
   await page.getByText("Worker A").first().waitFor();
-  assert.ok(!(await page.getByRole("tab", { name: /^Session/ }).count()), "no Session tab without a session read");
+  // The worker's own output, read through the owner: the pair is only compared once it shows.
+  await page.getByText("Worker A is idle.").first().waitFor({ timeout: 20000 });
   await still("2-link");
-  log("link", { url: page.url().replace(/^http:\/\/[^/]+/, "") });
+  log("link", { url: page.url().replace(/^http:\/\/[^/]+/, ""), output: "Worker A is idle.",
+    sessionTab: await page.getByRole("tab", { name: /^Session/ }).count() });
   await audit("link");
 
   // 3. Keyboard: from A's row down to H's, open it, then Back.
   await row(blocks[0]).focus();
-  for (let i = 0; i < 12 && (await active()) !== blocks.at(-1); i++) await page.keyboard.press("ArrowDown");
+  for (let i = 0; i < blocks.length + 2 && (await active()) !== blocks.at(-1); i++) await page.keyboard.press("ArrowDown");
   assert.equal(await active(), blocks.at(-1));
   const top = await scrolled();
+  assert.ok(top > 0, `the list scrolled to the last row (${top})`);
   const box = await row(blocks.at(-1)).boundingBox();
   await page.keyboard.press("Enter");
   await page.waitForURL(u => u.pathname.endsWith(encodeURIComponent(blocks.at(-1))));
@@ -98,7 +110,10 @@ try {
   await page.waitForURL(u => u.pathname.endsWith(encodeURIComponent(blocks[0])));
   await delay(300);
   await still("4-back");
-  log("back", { focused: await active(), scroll: [top, await scrolled()], row: [box, await row(blocks.at(-1)).boundingBox()] });
+  const back = { focused: await active(), scroll: [top, await scrolled()], row: [box, await row(blocks.at(-1)).boundingBox()] };
+  log("back", back);
+  assert.equal(back.focused, blocks.at(-1), "focus stays on the row");
+  assert.equal(back.scroll[1], top, "the list is scrolled where it was");
   await audit("back");
   await page.goForward();
   await page.waitForURL(u => u.pathname.endsWith(encodeURIComponent(blocks.at(-1))));
@@ -138,6 +153,7 @@ try {
   await composer.click();
   await composer.pressSequentially("still usable");
   assert.equal(await composer.inputValue(), "still usable");
+  assert.ok(await page.getByText("Worker A is idle.").first().isVisible(), "the output at 200 %");
   await still("7-zoomed");
   log("zoom", { title, composer: await composer.boundingBox(), drawer: await page.locator("[data-mobile=true]").count() });
   await audit("zoomed");

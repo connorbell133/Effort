@@ -18,7 +18,12 @@ source "$stage/env.sh"
 export NAVIGATION_RUNE="$rune" NAVIGATION_AX="$ax"
 # Bounded: each half gets five minutes at most.
 timeout 300 node "$here/reference.mjs" "$port" 2>&1 | tee "$stage/raw/reference.log"
-timeout 300 node "$here/rune-stage.mjs" 2>&1 | tee "$stage/raw/rune.log"
+# A foreground Rune window takes the front: the app that had it gets it back.
+front="$(lsappinfo info -only bundleid "$(lsappinfo front)" | sed -n 's/.*="\(.*\)"/\1/p')"
+timeout "${NAVIGATION_RUNE_LIMIT:-300}" node "$here/rune-stage.mjs" 2>&1 | tee "$stage/raw/rune.log"
+# NAVIGATION_ACTIVATE: a helper that activates a running app by bundle ID (NSRunningApplication).
+if [[ "${NAVIGATION_FOREGROUND:-}" == 1 && -n "$front" && -n "${NAVIGATION_ACTIVATE:-}" ]]; then "$NAVIGATION_ACTIVATE" "$front" || echo "front not restored"; fi
+echo "front: $front"
 "$stage/cleanup.sh"
 trap - EXIT
 python3 -I "$here/sanitize.py" "$stage/raw" "${out:-$stage/sanitized}"

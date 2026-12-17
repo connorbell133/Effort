@@ -42,6 +42,24 @@ ffmpeg("-i", out + "/electron.mp4", "-i", out + "/rune.mp4", "-filter_complex",
        "[0:v]scale=960:600[l];[1:v]scale=960:600[r];[l][r]hstack=inputs=2:shortest=0[v]",
        "-map", "[v]", *h264, out + "/paired-electron-left-rune-right.mp4")
 
+# Phase-aligned pairs: the stills both halves took at the same step, each scaled to the same
+# 960 x 600 half, so the renderer's 772-point zoomed page reads at the size of Rune's.
+phases = [("1-refused", "rune-refused-1-refused"), ("2-link", "rune-main-2-link"), ("3-opened", "rune-main-3-opened"),
+          ("4-back", "rune-main-4-back"), ("5-tabs", "rune-main-5-tabs"), ("6-folded", "rune-main-6-folded"),
+          ("7-zoomed", "rune-main-7-zoomed")]
+half = "scale=960:600:force_original_aspect_ratio=decrease,pad=960:600:(ow-iw)/2:(oh-ih)/2,setsar=1"
+pairs = []
+for phase, rune in phases:
+    e, r = out + f"/electron-{phase}.png", out + f"/{rune}.png"
+    if os.path.exists(e) and os.path.exists(r):
+        pair = out + f"/pair-{phase}-electron-left-rune-right.jpg"
+        ffmpeg("-i", e, "-i", r, "-filter_complex", f"[0:v]{half}[l];[1:v]{half}[r];[l][r]hstack", pair)
+        pairs.append(pair)
+ffmpeg(*sum((["-loop", "1", "-t", "2.5", "-i", p] for p in pairs), []), "-filter_complex",
+       "".join(f"[{i}:v]fps=24,setsar=1[v{i}];" for i in range(len(pairs)))
+       + "".join(f"[v{i}]" for i in range(len(pairs))) + f"concat=n={len(pairs)}:v=1[v]",
+       "-map", "[v]", *h264, out + "/paired-phases-electron-left-rune-right.mp4")
+
 left = [f for f in glob.glob(out + "/*") if f.endswith((".json", ".jsonl", ".yml"))
         and any(re.search(re.escape(s), open(f).read(), re.I) for s in secrets)]
 print("secrets left in text:", left)

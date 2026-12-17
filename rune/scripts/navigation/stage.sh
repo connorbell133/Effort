@@ -46,9 +46,9 @@ chmod 700 "$stage/engine"
 owner=$!
 for _ in {1..50}; do [[ -S "$REX_EFFORT_STATE/serve.sock" ]] && break; kill -0 "$owner"; sleep 0.15; done
 [[ -S "$REX_EFFORT_STATE/serve.sock" ]]
-# Idle workers, enough that the sidebar scrolls in a short window.
+# Idle workers, enough that the sidebar list scrolls in a 1000-point window.
 blocks=()
-for n in A B C D E F G H; do
+for n in A $(seq 2 "${NAVIGATION_WORKERS:-30}"); do
   blocks+=("$(rex --autostart=false api call session.new_block "$(jq -nc --arg sid "$sid" --arg n "$n" --arg cwd "$stage" \
     '{session_id:$sid,flavor:"com.superlogical.terminal.shell",label:("Worker " + $n),
       options:{command:["/bin/sh","-c",("echo Worker " + $n + " is idle.; exec sleep 3600")],cwd:$cwd,login:false,interactive:false}}')" \

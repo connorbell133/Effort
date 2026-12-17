@@ -27,6 +27,12 @@ pub const CHAT_LANE_INSET: f32 = 48.0;
 pub const TOPBAR_H: f32 = 52.0;
 /// The sidebar's default width (`threadSidebarWidth`), its 1 px `border-r` included.
 pub const SIDEBAR_W: f32 = 256.0;
+
+/// `threadSidebarWidth.ts`: the default width, at most what leaves the chat `40rem`, and never
+/// under `13rem`. A window that lays out in fewer points (200 % text) gets a narrower sidebar.
+pub fn sidebar_width(window: f32) -> f32 {
+    SIDEBAR_W.min((window.floor() - 640.0).max(208.0))
+}
 /// `rightPanelLayout.ts`: the inspector docks, open, when the row beside the sidebar is at
 /// least `(20 + 27.5)rem`, at `23.75rem` wide, capped at 70 % of the window and at what leaves
 /// the chat `27.5rem`.
