@@ -125,6 +125,8 @@ impl Shell {
         self.operator.use_marks(dir.join("inbox.json"));
         self.sidebar.use_saved(dir.join("sidebar.json"));
         self.appearance.use_saved(dir.join("client-settings.json"));
+        let notify = crate::settings::notifications::Prefs::read(self.appearance.saved());
+        self.notes.set_prefs(notify);
         self.live = Some(Live {
             client,
             transcripts: HashMap::new(),
@@ -280,6 +282,10 @@ impl Shell {
             // `BlockScreen` pauses while the live terminal covers it.
             .is_some_and(|t| !self.terminal_shown(t));
         let Some(live) = &mut self.live else {
+            // No engine (the fixture), but Settings' test still waits for permission and posts.
+            if self.notes.deliver(now, &self.nav) {
+                tx.wake_after(std::time::Duration::from_secs(1));
+            }
             return false;
         };
         let mut updates = live.client.poll();
@@ -465,6 +471,7 @@ impl Shell {
             self.operator.visit(session, worker);
         }
         self.notify(&boards);
+        self.update_badge();
     }
 }
 
