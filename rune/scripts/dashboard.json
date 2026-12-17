@@ -2,7 +2,6 @@
   { "t": 0.05, "focus_key": "session:local:atlas" },
   { "t": 0.10, "type": "key", "name": "Enter" },
   { "t": 0.50, "focus_key": "dashboard-more:local:atlas" },
-  { "t": 0.55, "type": "key", "name": "Enter" },
-  { "t": 0.70, "focus_key": "dashboard-menu-archive-effort:local:atlas" },
-  { "t": 0.75, "type": "key", "name": "Enter" }
+  { "t": 0.55, "type": "key", "name": " " },
+  { "t": 0.70, "type": "tap", "key": "dashboard-menu-archive-effort:local:atlas" }
 ]
