@@ -44,6 +44,12 @@ for _ in {1..80}; do
   sleep 0.15
 done
 [[ -S "$stage/rex/server.sock" ]]
+# Every rex the stage runs, and any its owners' workers spawn, reaches only this server: a stage-only
+# rex first on PATH names the socket itself, since a worker's sanitized environment drops REX_SERVER.
+mkdir -p "$stage/bin"
+printf '#!/bin/sh\nexec %q --autostart=false --server %q "$@"\n' "$rex_bin" "$REX_SERVER" > "$stage/bin/rex"
+chmod 700 "$stage/bin/rex"
+export PATH="$stage/bin:$PATH"
 
 # owner DIR EFFORT HOSTS_JSON: a private owner with one effort, its project repo and one idle block.
 owner() {
@@ -51,7 +57,7 @@ owner() {
   mkdir -p "$dir/config/efforts" "$dir/state" "$dir/repo"
   git -C "$dir/repo" init -q
   local sid
-  sid="$("$rex_bin" --autostart=false api call session.create "$(jq -nc --arg label "$effort" '{label:$label}')" | jq -er '.session_id')"
+  sid="$(rex api call session.create "$(jq -nc --arg label "$effort" '{label:$label}')" | jq -er '.session_id')"
   jq -n --argjson hosts "$hosts" 'if $hosts == {} then {} else {hosts:$hosts} end' > "$dir/config/burst.json"
   jq -n --arg label "$effort" --arg sid "$sid" --arg root "$dir/repo" \
     '{session:$label,session_id:$sid,orchestrator:null,recorder:null,roles:[{match:"^Worker A$",role:"agent"}],project:{host:"local",root:$root}}' \
@@ -61,6 +67,7 @@ owner() {
 set -euo pipefail
 export REX_EFFORT_HOME=$(printf %q "$dir/config") REX_EFFORT_STATE=$(printf %q "$dir/state")
 export REX_EFFORT_ENGINE_EXECUTABLE=$(printf %q "$dir/engine") REX_SERVER=$(printf %q "$REX_SERVER")
+export PATH=$(printf %q "$stage/bin"):\$PATH
 case "\${2:-}" in
   --daemon) exec node $(printf %q "$engine") serve --daemon ;;
   --connect-only|--connect) exec node $(printf %q "$engine") serve --connect-only ;;
@@ -78,7 +85,7 @@ ENGINE
     sleep 0.15
   done
   [[ -S "$dir/state/serve.sock" ]]
-  "$rex_bin" --autostart=false api call session.new_block "$(jq -nc --arg sid "$sid" --arg cwd "$dir/repo" \
+  rex api call session.new_block "$(jq -nc --arg sid "$sid" --arg cwd "$dir/repo" \
     '{session_id:$sid,flavor:"com.superlogical.terminal.shell",label:"Worker A",options:{command:["/bin/sh","-c","echo idle; exec sleep 7200"],cwd:$cwd,login:false,interactive:false}}')" \
     | jq -er '.block_id' > "$dir/block"
   printf '%s\n' "$sid" > "$dir/session"
