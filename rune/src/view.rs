@@ -14,6 +14,7 @@ use rune::{
 
 use crate::engine::recovery::State;
 use crate::fixture::Presentation;
+use crate::integrations::attachments::{Attachment, format_size};
 use crate::model::{
     Author, InboxItem, InboxKind, Selection, Session, SessionKind, Status, Target, Worker,
     host_key, item_key,
@@ -99,6 +100,13 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         &worker,
     ) {
         shell = shell.child(filter_menu(s, n, &p));
+    }
+    if let Some((target, why)) = s
+        .nav
+        .open_target()
+        .and_then(|t| s.operator.refused.get(t).map(|w| (t, w)))
+    {
+        shell = shell.child(send_toast(target, why, &p));
     }
     shell.children(toggle)
 }
@@ -1749,7 +1757,8 @@ pub(crate) fn small_button(
 fn composer(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &Palette) -> El {
     let empty = TextEdit::default();
     let draft = s.drafts.get(target).unwrap_or(&empty);
-    let has_draft = !draft.text.trim().is_empty();
+    let attached = s.attachments.get(target).map_or(&[][..], Vec::as_slice);
+    let has_draft = !draft.text.trim().is_empty() || !attached.is_empty();
     let to = format!(
         "{} in {} on host {}",
         worker.name, session.name, session.host
@@ -1773,6 +1782,7 @@ fn composer(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &
         .min_h(50.0) // 2lh + --spacing(2)
         .padding(4.0)
         .color(p.fg);
+    let fixture = s.live.is_none();
     let tool = |key: String, label: &'static str, what: String, glyph: &'static Icon| {
         icon_button(chrome(key, label, &what), glyph, 28.0, 16.0, p.muted)
     };
@@ -1831,33 +1841,62 @@ fn composer(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &
         .border(1.0, p.composer_outline)
         .padding(1.0)
         // body: px-4 pt-4 pb-2, less the textarea's -m-1
-        .child(col().px(12.0).pt(12.0).pb(4.0).child(field))
+        .child(
+            col()
+                .px(12.0)
+                .pt(12.0)
+                .pb(4.0)
+                .children((!attached.is_empty()).then(|| attachment_rows(target, attached, p)))
+                .child(field),
+        )
         .child(
             row()
                 .px(8.0)
                 .pb(8.0)
                 .center_y()
-                .child(
+                // `ChatComposer` offers the paperclip only where the client can upload, and the
+                // mic only where it can dictate. The fixture renderer's bridge offers both, so the
+                // fixture draws them, not connected; a live window has no dictation to offer.
+                .children(fixture.then(|| {
                     tool(
                         target.key("attach"),
                         "Attach files",
                         format!("Attaches files to the draft for {to}."),
                         &theme::PAPERCLIP,
                     )
-                    .pt(1.0), // translate-y-px
-                )
+                    .pt(1.0) // translate-y-px
+                }))
+                .children(s.can_attach(target).then(|| {
+                    let target = target.clone();
+                    icon_button(row(), &theme::PAPERCLIP, 28.0, 16.0, p.muted)
+                        .key(target.key("attach"))
+                        .role("button")
+                        .label("Attach files")
+                        .description(format!(
+                            "Choose files on this Mac to send with the draft for {to}."
+                        ))
+                        .focusable(true)
+                        .focus_ring(2.0, -2.0, p.ring)
+                        .hover_fill(p.accent)
+                        .pt(1.0) // translate-y-px
+                        .on_press(move |_: &mut Shell, tx: &mut Tx| {
+                            Shell::pick_attachments(&target, tx)
+                        })
+                }))
                 .child(row().grow(1.0))
                 .children(
                     s.presentation
                         .get(target)
                         .map(|shown| model_picker(target, &to, shown, p)),
                 )
-                .child(tool(
-                    target.key("dictate"),
-                    "Dictate",
-                    format!("Dictates into the draft for {to}."),
-                    &theme::MIC,
-                ))
+                .children(fixture.then(|| {
+                    tool(
+                        target.key("dictate"),
+                        "Dictate",
+                        format!("Dictates into the draft for {to}."),
+                        &theme::MIC,
+                    )
+                }))
                 .child(send),
         );
     card = if p.dark {
@@ -1905,19 +1944,116 @@ fn composer(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &
                         .child(text("Terminal").font(XS_MEDIUM).color(p.muted)),
                     ),
                 )
-                .children(s.operator.refused.get(target).map(|why| {
-                    text(why.clone())
-                        .key(target.key("send-error"))
-                        .role("alert")
-                        .font(XS)
-                        .color(p.warning_fg)
-                        .wrap()
-                        .px(16.0)
-                        .pb(6.0)
-                }))
                 .child(card),
         )
         .child(row().h(20.0)) // sm:h-[calc(env(safe-area-inset-bottom)+1.25rem)]
+}
+
+/// The `Could not send` error toast `ChatComposer` raises, top right over the window (measured
+/// from the renderer at 1280 × 800). It stays until dismissed or the next send goes.
+/// shortcut: no Copy error button and no timeout, until Rune has the app's toast stack.
+fn send_toast(target: &Target, why: &str, p: &Palette) -> El {
+    let close_to = target.key("composer");
+    let dismiss = target.clone();
+    col()
+        .key(target.key("send-error"))
+        .role("alert")
+        .label(why.to_owned())
+        .description_static("Could not send. The draft and its files are kept.")
+        .pin(None, Some(85.0), Some(32.0), None)
+        .w(360.0)
+        .gap(2.0)
+        .padding(14.0) // p-3.5, inside the 1 pt border
+        .radius(8.0)
+        .fill(p.popover)
+        .border(1.0, p.popover_border)
+        .border_layout()
+        .box_shadow(Shadow {
+            x: 0.0,
+            y: 10.0,
+            blur: 30.0,
+            spread: 0.0,
+            color: rune::Color::BLACK.alpha(0.25),
+            inset: false,
+        })
+        .child(
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(icon(&theme::CIRCLE_ALERT, 16.0).color(p.destructive))
+                .child(text("Could not send").font(SM_MEDIUM).color(p.fg)),
+        )
+        .child(text(why.to_owned()).font(SM).color(p.muted).wrap())
+        .child(
+            icon_button(row(), &theme::X, 22.0, 12.0, p.muted)
+                .key(target.key("send-error-dismiss"))
+                .role("button")
+                .label("Dismiss")
+                .description("Closes this notice. Nothing is sent.")
+                .focusable(true)
+                .focus_ring(2.0, -2.0, p.ring)
+                .hover_fill(p.accent)
+                // Clears only the notice: the draft and its files stay, and nothing is sent.
+                .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                    s.operator.refused.remove(&dismiss);
+                    tx.focus(close_to.clone(), false);
+                })
+                .pin(None, Some(-6.0), Some(-6.0), None)
+                .radius(11.0)
+                .fill(p.popover)
+                .border(1.0, p.popover_border)
+                .border_layout(),
+        )
+}
+
+/// `ChatComposer`'s file rows: each file's icon, name and size, and its Remove button.
+fn attachment_rows(target: &Target, attached: &[Attachment], p: &Palette) -> El {
+    col()
+        .key(target.key("attachments"))
+        .role("list")
+        .label("Attached files")
+        .gap(4.0)
+        .mb(12.0)
+        .children(attached.iter().map(|a| {
+            let (id, name) = (a.id, a.name());
+            let remove = {
+                let target = target.clone();
+                icon_button(row(), &theme::X, 24.0, 16.0, p.fg)
+                    .key(item_key("attachment-remove", &target, &id.to_string()))
+                    .role("button")
+                    .label(format!("Remove {name}"))
+                    .description(
+                        "Takes this file out of the draft. The file itself stays where it is.",
+                    )
+                    .focusable(true)
+                    .focus_ring(2.0, -2.0, p.ring)
+                    .hover_fill(p.accent)
+                    .on_press(move |s: &mut Shell, _: &mut Tx| s.detach(&target, id))
+            };
+            row()
+                .key(item_key("attachment", target, &id.to_string()))
+                .role("listitem")
+                .label(name.clone())
+                .description(format!(
+                    "{} from {}",
+                    format_size(a.size),
+                    a.source.display()
+                ))
+                .gap(8.0)
+                .py(4.0)
+                .center_y()
+                .child(icon(&theme::FILE, 16.0).color(p.muted).a11y_hidden())
+                .child(
+                    text(name)
+                        .font(SM)
+                        .color(p.fg)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
+                )
+                .child(text(format_size(a.size)).font(XS).color(p.muted))
+                .child(remove)
+        }))
 }
 
 /// `ModelPicker`'s trigger (`h-7 px-2 gap-1.5 text-sm font-medium text-foreground/80`): the

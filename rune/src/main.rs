@@ -4,6 +4,7 @@ mod changes;
 mod dashboard;
 mod engine;
 mod fixture;
+mod integrations;
 mod live;
 mod model;
 mod navigation;
@@ -47,6 +48,10 @@ pub struct Shell {
     changes: changes::Changes,
     /// Inbox marks and filters, and what this window sent.
     operator: operator::Operator,
+    /// Inbox items shown as macOS notifications, and their clicks.
+    notes: integrations::notes::Notes,
+    /// The files attached to each draft, sent with it.
+    attachments: HashMap<Target, Vec<integrations::attachments::Attachment>>,
     /// Each session's dashboard: Boards by host and effort, folds and the archive preview.
     dashboard: dashboard::Dashboard,
     /// Back and Forward.
@@ -80,6 +85,8 @@ impl Shell {
             live: None,
             changes: changes::Changes::default(),
             operator: operator::Operator::default(),
+            notes: Default::default(),
+            attachments: HashMap::new(),
             dashboard: dashboard::Dashboard::from_fixture(),
             settings: None,
             grain: Pixels::from_rgba(
@@ -197,6 +204,7 @@ fn shell() -> AppSpec<Shell> {
             let installed = std::env::var("EFFORT_RUNE_ENGINE")
                 .map_or(engine::transport::bundled(), |v| v == "installed");
             if installed && s.live.is_none() {
+                s.notes.listen(wake.clone());
                 let mut hosts = vec![("local".into(), engine::transport::installed_relay())];
                 // A staged proof's host replaces a configured one of the same name: one relay each.
                 let staged =
@@ -210,7 +218,7 @@ fn shell() -> AppSpec<Shell> {
                 s.connect(hosts, wake);
             }
         }),
-        poll: Some(|s, now, tx| s.follow_launch_link(tx) | s.poll(now, tx)),
+        poll: Some(|s, now, tx| s.follow_launch_link(tx) | s.open_clicked(tx) | s.poll(now, tx)),
         on_key: Some(navigation::on_key),
         ..AppSpec::new(
             if engine::transport::bundled() {

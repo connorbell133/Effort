@@ -10,6 +10,7 @@ use serde_json::json;
 use crate::engine::recovery::{Rejected, State};
 use crate::engine::transport::Client;
 use crate::engine::{HostStatus, Message, Read, Update};
+use crate::integrations::{attachments, notes};
 use crate::model::{
     Author, HostState, Line, Navigator, Selection, Session, SessionKind, Target, Worker,
 };
@@ -178,14 +179,25 @@ impl Shell {
             return;
         };
         let text = draft.text.trim().to_owned();
-        if text.is_empty() {
+        let attached = self.attachments.get_mut(target).filter(|a| !a.is_empty());
+        if text.is_empty() && attached.is_none() {
             return;
         }
+        // Files go as paths after the text; one that cannot be copied keeps the draft as it is.
+        let text = match attached.map(|a| attachments::message(a, &target.session, worker, &text)) {
+            None => text,
+            Some(Ok(message)) => message,
+            Some(Err(why)) => {
+                self.operator.refused.insert(target.clone(), why);
+                return;
+            }
+        };
         let params = json!({"effort": target.session, "block": worker, "text": text});
         match live.client.submit(&target.host, "block.send", params) {
             Ok(id) => {
                 // A new model would lose the field's focus identity; this keeps the caret there.
                 draft.clear();
+                self.attachments.remove(target);
                 self.operator
                     .sent_at
                     .insert(target.clone(), std::time::SystemTime::now());
@@ -267,6 +279,7 @@ impl Shell {
             return false;
         };
         let mut updates = live.client.poll();
+        self.notes.visible = tx.window_visible();
         // A host that cannot read screens says so once; asking again would only repeat it.
         if screen && !live.screen_unsupported() {
             let every = if tx.window_visible() { 0.25 } else { 1.0 };
@@ -377,6 +390,7 @@ impl Shell {
         }
         let before = self.open_worker_state();
         let Some(live) = &mut self.live else { return };
+        let boards = notes::boards(&updates);
         live.apply(&mut self.nav, updates);
         // A board or host change for the open worker: its changes may be different now.
         if before != self.open_worker_state() {
@@ -439,6 +453,7 @@ impl Shell {
         {
             self.operator.visit(session, worker);
         }
+        self.notify(&boards);
     }
 }
 
