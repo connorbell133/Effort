@@ -12,8 +12,8 @@
 // BUILT_ROOT is a checkout with a built engine, gateway and renderer and apps/desktop's
 // playwright-core. EFFORT_RUNE is the bare binary (default: this tree's target/debug). SETTINGS_AX
 // names a read-only macOS AX helper run on Rune's PID at the popover and picker steps;
-// EFFORT_AX_WAIT holds the popover step that many seconds (or until <out>/ax-done) for an
-// independent collector, with a receipt in <out>/ax-ready.json.
+// EFFORT_AX_WAIT holds each of those steps that many seconds (or until <out>/ax-done-STEP) for an
+// independent collector, with a receipt (PID, binary, SHA-256, IDs) in <out>/ax-ready-STEP.json.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -111,7 +111,8 @@ const runeSees = (what, test, ms) => until(`Rune ${what}`, async () => test(awai
 const audits = [];
 const audit = async step => {
   const { nodes } = await tree();
-  const controls = nodes.filter(n => n.actions?.length);
+  // A control takes a press or focus; text and rows offer only scroll-into-view.
+  const controls = nodes.filter(n => n.actions?.some(a => a === "click" || a === "focus"));
   const keys = nodes.map(n => n.key).filter(Boolean);
   const duplicates = [...new Set(keys.filter((x, i) => keys.indexOf(x) !== i))];
   const incomplete = controls.filter(n => !n.key || !n.name || !n.role).map(n => n.key ?? n.name);
@@ -119,6 +120,16 @@ const audit = async step => {
     description: n.description, states: n.states, actions: n.actions })), null, 1));
   audits.push({ step, controls: controls.length, duplicates, incomplete });
   assert.deepEqual([duplicates, incomplete], [[], []], `step ${step}: duplicate or incomplete controls`);
+};
+// The step stays on screen while a trusted collector reads this PID's IDs, then the run goes on.
+const hold = async (step, ids) => {
+  const receipt = join(out, `ax-ready-${step}.json`), done = join(out, `ax-done-${step}`);
+  writeFileSync(receipt, JSON.stringify({ step, pid: app.pid, binary, sha256: build.sha256, head: build.head, ids, done,
+    at: new Date().toISOString() }, null, 1));
+  log("ax-ready", { step, receipt, pid: app.pid, waitSeconds: Number(env.EFFORT_AX_WAIT ?? 0) });
+  const deadline = performance.now() + 1000 * Number(env.EFFORT_AX_WAIT ?? 0);
+  while (performance.now() < deadline && !existsSync(done)) await delay(500);
+  log("ax-released", { step, collected: existsSync(done) });
 };
 const ax = (step, ids) => {
   if (!env.SETTINGS_AX) return log("ax-skipped", { step });
@@ -157,13 +168,14 @@ const runeMeasure = async (host, open) => {
     options: by(t, "settings-effort-picker-options") ? t.nodes.filter(n => n.role === "list-box-option" || n.key?.startsWith("settings-effort-option:")).map(n => n.name) : null,
   };
 };
-const webMeasure = open => page.evaluate(([open]) => {
+const WEB_PICKER = '[data-slot=select-trigger][aria-label="Effort"]';
+const webMeasure = open => page.evaluate(([open, PICKER]) => {
   const r = el => { const b = el?.getBoundingClientRect(); return b && b.width > 0 ? [b.x, b.y, b.width, b.height].map(v => +v.toFixed(2)) : null; };
   const q = s => document.querySelector(s);
   const row = q("#setting-interval");
   const pop = q("[data-slot=popover-popup]");
   return {
-    header: r(q("section#effort")), picker: r(q('[aria-label="Effort"]')), pickerText: q('[aria-label="Effort"]')?.textContent?.trim() ?? null,
+    header: r(q("section#effort")), picker: r(q(PICKER)), pickerText: q(PICKER)?.textContent?.trim() ?? null,
     group: r(q("section#area-Effort [data-slot=settings-group]")), row: r(row),
     value: row?.querySelector("span.font-mono.bg-muted, .bg-muted")?.textContent ?? null,
     marker: r(row?.querySelector("button[aria-label$='Show where this value comes from']")),
@@ -171,11 +183,12 @@ const webMeasure = open => page.evaluate(([open]) => {
     switch: r(q("#setting-notify_orchestrator [role=switch]")),
     problem: q("#setting-merge_ready .text-destructive-foreground")?.textContent?.trim() ?? null,
     popover: open ? r(pop) : null,
-    layers: open ? [...(pop?.querySelectorAll("li") ?? [])].map(li => li.textContent.trim()) : null,
+    // The name and value are separate flex items: innerText keeps them apart.
+    layers: open ? [...(pop?.querySelectorAll("li") ?? [])].map(li => li.innerText.trim().split(/\s*\n\s*/).join(" · ")) : null,
     layerRows: open ? [...(pop?.querySelectorAll("li") ?? [])].map(r) : null,
     options: [...document.querySelectorAll("[role=option]")].map(o => o.textContent.trim()),
   };
-}, [open]);
+}, [open, WEB_PICKER]);
 const steps = [];
 const step = async (n, name, host, open = null) => {
   const id = `${String(n).padStart(2, "0")}-${name}`;
@@ -223,11 +236,9 @@ try {
   await page.locator("#setting-interval button[aria-label$='Show where this value comes from']").click();
   await page.locator("[data-slot=popover-popup]").waitFor();
   const popover = await step(2, "popover-local", "local", "interval");
-  ax("02-popover", [k("sources-interval"), ...["project", "effort", "global", "built-in"].map(id => k(`source-layer-interval-${id}`))]);
-  writeFileSync(join(out, "ax-ready.json"), JSON.stringify({ pid: app.pid, binary, sha256: build.sha256,
-    ids: [k("sources-interval"), k("source-interval"), "settings-effort-picker"], done: join(out, "ax-done") }, null, 1));
-  const axDeadline = performance.now() + 1000 * Number(env.EFFORT_AX_WAIT ?? 0);
-  while (performance.now() < axDeadline && !existsSync(join(out, "ax-done"))) await delay(500);
+  const popoverIds = [k("sources-interval"), ...["project", "effort", "global", "built-in"].map(id => k(`source-layer-interval-${id}`))];
+  ax("02-popover", popoverIds);
+  await hold("02-popover", popoverIds);
 
   // 3. Escape closes it in both; focus goes back to the button.
   await press("Escape");
@@ -236,13 +247,20 @@ try {
   const webFocus = await page.evaluate(() => document.activeElement?.getAttribute("aria-label"));
   log("escape", { rune: k("source-interval"), electron: webFocus });
   await step(3, "escaped", "local");
+  // The page's own IDs: the section, the picker, a source button, the read-only switch and value.
+  const pageIds = ["settings-section-effort", "settings-effort-picker", k("source-interval"), k("source-tickets"),
+    k("value-notify_orchestrator"), k("value-interval")];
+  ax("03-page", pageIds);
+  await hold("03-page", pageIds);
 
   // 4. The picker open: Rune lists both namesakes by host; the renderer's options by name.
   await act("settings-effort-picker");
-  await page.locator('[aria-label="Effort"]').click();
+  await page.locator(WEB_PICKER).click();
   await page.getByRole("listbox").waitFor();
   await step(4, "picker", "local");
-  ax("04-picker", ["settings-effort-picker", k("settings-effort-option"), k("settings-effort-option", "studio")]);
+  const pickerIds = [k("settings-effort-option"), k("settings-effort-option", "studio")];
+  ax("04-picker", pickerIds);
+  await hold("04-picker", pickerIds);
   await page.keyboard.press("Escape");
 
   // 5. Studio's namesake, read from studio: its own values, problem and popover.
@@ -265,9 +283,9 @@ try {
   if (video) log("electron-video", { path: await video.path().catch(() => null) });
   await browser?.close().catch(() => {});
   gateways.forEach(g => g.kill());
-  await rpc("quit", { confirm: true }).catch(() => app.kill());
-  await delay(800);
-  if (app.exitCode === null) app.kill();
+  const quit = await rpc("quit", { confirm: true }).then(() => "confirmed", e => e.message);
+  await until("Rune quitting", () => app.exitCode !== null || app.signalCode !== null, 15000).catch(() => app.kill());
+  log("rune-quit", { pid: app.pid, quit, exit: app.exitCode, signal: app.signalCode });
   lines.close();
   if (foreground && before.front && before.front !== "com.apple.loginwindow" && frontApp() !== before.front) spawnSync("open", ["-b", before.front]);
   const after = { front: frontApp() ?? null, pasteboardUnchanged: pasteboard() === before.pasteboard,
