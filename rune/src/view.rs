@@ -1998,6 +1998,12 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
                 // Tabs swap their panel at once; a fading one would paint over the new surface.
                 tx.instant();
                 s.panel = panel;
+                // Recorded @ lasts while the tab is open; opening it reads afresh.
+                if panel == Panel::Changes {
+                    s.changes.stale = true;
+                } else {
+                    s.changes.set_recorded(false);
+                }
             })
             .h(24.0)
             .pl(6.0) // pl-1.5
@@ -2042,9 +2048,10 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
             empty_row("blocks-empty", "No services, recorders or shells.", p),
         ),
         Panel::Bursts => ("Bursts", bursts_surface(s, target, p)),
+        Panel::Changes => ("Changes", crate::changes::surface(s, target, p)),
     };
     // The other surfaces describe the fixture, so they must not speak for a real engine.
-    if s.live.is_some() && !matches!(shown, Panel::Bursts | Panel::Inbox) {
+    if s.live.is_some() && !matches!(shown, Panel::Bursts | Panel::Inbox | Panel::Changes) {
         surface = empty_row("panel-unread", "Not read from the engine in this build.", p);
     }
     let panel = col()
@@ -2073,7 +2080,25 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
                 .child(tab(Panel::Inbox, "inbox", "Inbox", &theme::INBOX, inbox))
                 .child(tab(Panel::Work, "work", "Work", &theme::LIST_TODO, 0))
                 .child(tab(Panel::Blocks, "blocks", "Blocks", &theme::BOXES, 0))
-                .child(tab(Panel::Bursts, "bursts", "Bursts", &theme::ZAP, bursts)),
+                .child(tab(Panel::Bursts, "bursts", "Bursts", &theme::ZAP, bursts))
+                .children(
+                    // `hasChanges`: a source or a jj project, or the tab already open.
+                    (shown == Panel::Changes
+                        || s.changes
+                            .of(target)
+                            .0
+                            .is_some_and(|d| d.source.is_some() || d.jj.is_some()))
+                    .then(|| {
+                        let files = s.changes.of(target).0.map_or(0, |d| d.files.len());
+                        tab(
+                            Panel::Changes,
+                            "changes",
+                            "Changes",
+                            &theme::FILE_DIFF,
+                            files,
+                        )
+                    }),
+                ),
         )
         .child(
             col()

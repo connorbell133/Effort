@@ -117,6 +117,13 @@ impl Client {
         updates
     }
 
+    /// See [`Reads::read_diff`].
+    pub fn read_diff(&mut self, recorded: bool) -> (bool, Vec<Update>) {
+        let read = self.reads.read_diff(recorded);
+        self.flush();
+        read
+    }
+
     /// See [`Reads::read_preview`].
     pub fn read_preview(&mut self, host: &str, session: &str) -> Vec<Update> {
         let updates = self.reads.read_preview(host, session);

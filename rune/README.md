@@ -70,6 +70,14 @@ The fixture (`tests/fixtures/rune/dashboard/shared-checkout.json`) adds Boards f
 
 Limits of this stage: confirming Archive, Sweep, Retire, Burst, lane actions and agent dots are unavailable, so nothing is sent. With the installed engine the map shows the open effort's checkouts and those of every live effort with the same portfolio `projectKey` on that host. Archive effort reads `upkeep.preview` (`close`) from the effort's own host; when the Board changes under an open preview it says the preview is stale and reads it again, as the renderer does. The Inbox, Blocks, Work, Services, Setup and Handoff sections, Last activity, the project dashboard and the closed-effort page are not ported yet.
 
+## Changes
+
+A live window's workspace panel adds **Changes** after Bursts, as `ChatRightPanel` does, once the open worker's `block.diff` names a source or a Jujutsu project. `src/changes/` holds it. The engine attributes and computes the diff; a configured host is asked through its relay as the desktop's `diff` call. The window reads it when the worker is opened, when that worker's board row or host changes, when the tab is opened and when the comparison changes. A reply is shown only for the worker and comparison now asked for.
+
+It draws the renderer's source row (**Live files** / **Recorded @**), file count and totals, expand or collapse all, the include / exclude file filter, unified or split layout, line wrapping, and each file's hunks. Tab enters each diff column, the arrows move by line and Page Up and Page Down by hunk. Every line the engine sends is drawn; `truncated` is the engine's (3,000 lines of whole hunks a file).
+
+Not as in Effort: no syntax or word highlighting; the filter is not kept across launches; **Jujutsu setup** is drawn and not connected; a deleted file's name is not struck through; the tab is not re-read when the window regains focus; rows are not windowed, so a full-size file is slow to draw.
+
 ## Answer a worker
 
 A worker's status comes from the engine's Board as in the renderer's `blockStatus`: **Needs you** while the Inbox holds an unconfirmed question from it, then Working, Accepted, Unfinished, Done, Exited and Idle. The sidebar row, its pill, the Bursts row and the Inbox agree because they read the same rows. The conversation's status line shows the block's own Rex state, as the renderer's header does.
@@ -202,6 +210,11 @@ Run `cargo run --locked -- --tree /tmp/effort-rune-tree.json` to export the head
 | `inspector:HOST:SESSION:WORKER` | `complementary` or `dialog` | The workspace panel: docked at 380 points when the window leaves the chat room for it (1016 points wide or more), else a sheet `min(42vw, 28rem)` wide that Escape closes |
 | `inspector-tab:{session,inbox,work,blocks,bursts}` | `tab` | The panel's tabs, in a `tablist` (`inspector-tabs`) that Left, Right, Home and End move through and Return or Space opens; `inspector-{tab}` is the open `tab-panel` and `inspector-tab-count:{tab}` a tab's count, amber on Inbox while a question waits |
 | `burst:HOST:SESSION:WORKER`, `burst-config:HOST:SESSION:WORKER` | `button` | Under Bursts: a running burst (opens its conversation; the open one is `current`) and the open burst's Config disclosure |
+| `changes:HOST:SESSION:WORKER`, `changes-state:…`, `changes-note:…`, `changes-comparison:…` | — , `status` | The Changes tab, its reading, empty or failure line, the engine's note and what is compared |
+| `changes-source-{live,recorded}:…`, `changes-read-recorded:…`, `changes-jj-setup:…`, `changes-pr:…` (`HOST:SESSION:WORKER`) | `button`, `link` | The comparison choice; setup is disabled, the link opens the pull request |
+| `changes-expand-all:…`, `changes-filter-toggle:…`, `changes-include:…`, `changes-exclude:…`, `changes-layout-{unified,split}:…`, `changes-wrap:…` | `button`, text inputs | The tab's toolbar and file filter for that worker |
+| `changes-file:HOST:SESSION:WORKER:PATH`, `changes-patch:…:PATH`, `diff-line:…:PATH:HUNK:SIDE:N` | `button`, `group`, `listitem` | A file row (expanded or not), its patch, and one line of it |
+| `inspector-tab:changes` | `tab` | Changes, with the file count |
 | `conversation-status` | `status` | The worker's state, or a link error: `host-not-found`, `host-unavailable`, `host-mismatch`, `page-not-found`, `session-not-found`, `worker-not-found` |
 | `link-error` | — | What the link named that the window cannot show |
 | `history-back`, `history-forward` | `button` | Go back and Go forward (⌘[ and ⌘]); `disabled` when there is nothing to return to |

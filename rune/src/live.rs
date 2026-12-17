@@ -130,6 +130,19 @@ impl Shell {
         });
     }
 
+    /// What would make the open worker's changes differ, as far as the window is told.
+    fn open_worker_state(&self) -> Option<(HostState, String, Option<String>, Option<String>)> {
+        let target = self.nav.open_target()?;
+        let worker = self.nav.worker(target)?;
+        let host = self.nav.hosts.iter().find(|(id, _)| *id == target.host)?.1;
+        Some((
+            host,
+            worker.state.clone(),
+            worker.since.clone(),
+            worker.cwd.clone(),
+        ))
+    }
+
     /// Why the draft for `target` cannot be sent now, or `None` when it can.
     pub fn send_blocked(&self, target: &Target) -> Option<String> {
         let live = self.live.as_ref()?;
@@ -231,6 +244,7 @@ impl Shell {
             // The next poll reads the new selection's screen at once, from nothing.
             live.screen_at = None;
             live.screen = None;
+            self.changes.follow(&target);
             let updates = live.client.select(target);
             self.apply(updates);
         }
@@ -257,6 +271,12 @@ impl Shell {
                 updates.extend(live.client.read_screen());
             }
             tx.wake_after(std::time::Duration::from_secs_f64(every));
+        }
+        // `useDiffState`: the open worker's changes, read on selection and when its row changes.
+        if self.changes.stale {
+            let (asked, read) = live.client.read_diff(self.changes.recorded);
+            self.changes.stale = !asked;
+            updates.extend(read);
         }
         // The same screen again, or the same failure, changes nothing to draw.
         let changed = updates.iter().any(|u| live.news(u));
@@ -302,6 +322,23 @@ impl Shell {
                     };
                 }
                 Update::Sessions { host, sessions } => self.dashboard.listed(host, sessions),
+                Update::Diff {
+                    target,
+                    recorded,
+                    diff,
+                } => self.changes.received(target, *recorded, diff),
+                Update::Failed {
+                    host,
+                    read:
+                        Read::Diff {
+                            session,
+                            block,
+                            recorded,
+                        },
+                    code,
+                } => self
+                    .changes
+                    .failed(&Target::worker(host, session, block), *recorded, code),
                 Update::Host { host, status } if *status != HostStatus::Ready => {
                     self.dashboard.host_left(host)
                 }
@@ -322,8 +359,14 @@ impl Shell {
             }
         }
         self.archive_follow_up();
+        let before = self.open_worker_state();
         let Some(live) = &mut self.live else { return };
         live.apply(&mut self.nav, updates);
+        // A board or host change for the open worker: its changes may be different now.
+        if before != self.open_worker_state() {
+            self.changes.stale = true;
+        }
+        let Some(live) = &mut self.live else { return };
         // A send settles off screen: a refusal gives the text back to an empty draft, and a
         // delivered one leaves once the conversation shows it.
         let mut done = vec![];
@@ -508,7 +551,7 @@ impl Live {
                         error: None,
                     });
                 }
-                Update::Submissions | Update::Preview { .. } => {}
+                Update::Submissions | Update::Preview { .. } | Update::Diff { .. } => {}
                 Update::Failed { host, read, code } => {
                     if self.news(&Update::Failed {
                         host: host.clone(),
