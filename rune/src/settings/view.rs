@@ -1,14 +1,19 @@
-//! The Settings page, in place of the conversation: the renderer's `SettingsPageContainer`,
+//! Settings as the renderer's modal route (`_chat.settings.tsx` in `AppRouteModal`) over an empty
+//! inset: its section nav, header and Close, and the page in it with `SettingsPageContainer`,
 //! `SettingsSection` and `SettingsRow` geometry (`settingsLayout.tsx`), the Checkout policy
 //! section of Settings → Agents and Project setup from the project dashboard.
 //!
 //! Every control is keyed by purpose and the shown effort's host and ID ([`Target::key`]), so
 //! the same control on a namesake effort on another host never shares a key.
 
-use rune::{El, LiveRegion, ScrollSpec, Tx, col, icon, row, text, text_input};
+use rune::{
+    BackdropBlur, Current, El, Icon, LiveRegion, ScrollSpec, Shadow, Tx, col, icon, row, text,
+    text_input,
+};
 
 use super::{
-    CAP_KEY, CAP_TITLE, DISCARD_EDITS, HEADING, KEEP_EDITING, State, name_problem, value_text,
+    CAP_KEY, CAP_TITLE, DISCARD_EDITS, HEADING, KEEP_EDITING, MODAL, State, name_problem,
+    value_text,
 };
 use crate::Shell;
 use crate::engine::config::{READS, SETTING_WRITES, SETUP_WRITE};
@@ -20,8 +25,282 @@ const BASE_SEMIBOLD: rune::tok::TextStyle = rune::tok::TextStyle::new(16.0, 600.
 /// `max-w-4xl`.
 const PAGE_MAX_W: f32 = 896.0;
 
-pub fn page(s: &Shell, state: &State, inset: f32, p: &Palette) -> El {
-    let mut body = col()
+/// Tailwind's `sm`, `md` and `lg` breakpoints, in laid-out points.
+const BP_SM: f32 = 640.0;
+const BP_MD: f32 = 768.0;
+const BP_LG: f32 = 1024.0;
+
+/// The `SidebarInset` the modal opens over, left empty as the renderer's Settings route leaves it.
+pub fn inset(p: &Palette) -> El {
+    col()
+        .key("settings-inset")
+        .grow(1.0)
+        .h_full()
+        .min_w(0.0)
+        .fill(p.bg)
+        .a11y_hidden()
+}
+
+/// `AppRouteModal` around `_chat.settings.tsx`'s layout, in a window `window` points wide: the
+/// `dialog-backdrop` viewport (`sm:p-6`, `lg:p-10`; Rune's native title bar holds the traffic
+/// lights, so the titlebar inset is the browser's 0) and a `max-w-[80rem] max-h-[60rem]
+/// rounded-2xl border shadow-2xl/40` popup that fills the window below `sm`. The popup takes
+/// focus when Settings opens. Escape, Close and a press on the backdrop close it.
+pub fn modal(s: &Shell, state: &State, window: f32, p: &Palette) -> El {
+    let full = window < BP_SM;
+    let main = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
+        .child(header(full, p))
+        .child(
+            col()
+                .key("settings-scroll")
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .child(body(s, state, p)),
+        );
+    let mut popup = row()
+        .key(MODAL)
+        .role("dialog")
+        .label("Settings")
+        .description(
+            "Settings for an effort on its own host: its checkout policy and project setup. Escape or Close returns to the conversation.",
+        )
+        // `initialFocus={popupRef}`: the surface, not its first control, so no ring shows.
+        .focusable(true)
+        .no_focus_ring()
+        .w_full()
+        .h_full()
+        .max_w(1280.0)
+        .max_h(960.0)
+        .min_w(0.0)
+        .min_h(0.0)
+        .fill(p.bg)
+        // A press outside is a pointer close: focus does not go back to the opener.
+        .modal_tx(true, |s: &mut Shell, tx: &mut Tx| s.close_settings(tx))
+        // Escape discards a cap edit first, as the renderer's field does, and only then closes.
+        .on_escape(|s: &mut Shell, tx: &mut Tx| s.cap_escape(tx))
+        .child(nav(window < BP_MD, p))
+        .child(main);
+    if !full {
+        popup = popup
+            .radius(16.0)
+            .clip_rounded(16.0)
+            .border(1.0, p.border)
+            .border_layout()
+            .box_shadow(Shadow {
+                x: 0.0,
+                y: 25.0,
+                blur: 50.0,
+                spread: -12.0,
+                color: rune::Color::BLACK.alpha(0.4),
+                inset: false,
+            });
+    }
+    let pad = if window >= BP_LG {
+        40.0
+    } else if full {
+        0.0
+    } else {
+        24.0
+    };
+    col()
+        .key("settings-backdrop")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .padding(pad)
+        .center()
+        // `dialog-backdrop`: --background at 60 % (64 % dark) over a 4 px blur.
+        .fill(p.bg.alpha(if p.dark { 0.64 } else { 0.6 }))
+        .backdrop_blur(BackdropBlur::new(4.0))
+        .child(popup)
+}
+
+/// `SettingsContentLayout`'s header: `h-12 border-b ps-5 pe-2 gap-3`, the breadcrumb, then Close.
+fn header(full: bool, p: &Palette) -> El {
+    row()
+        .key("settings-header")
+        .h(48.0)
+        .min_h(48.0)
+        .pl(20.0)
+        .pr(8.0)
+        .gap(12.0)
+        .center_y()
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.border)
+        .border_layout()
+        .child(row().grow(1.0).min_w(0.0).child(breadcrumb(full, p)))
+        .child(close(full, p))
+}
+
+/// `SettingsBreadcrumb` on Agents, the section this page's checkout policy comes from:
+/// `text-sm gap-2 sm:gap-3`, the parent muted, a `/` separator, the current section.
+fn breadcrumb(full: bool, p: &Palette) -> El {
+    row()
+        .key("settings-breadcrumb")
+        .role("navigation")
+        .label("Settings breadcrumb")
+        .min_w(0.0)
+        .gap(if full { 8.0 } else { 12.0 })
+        .center_y()
+        .child(text("Settings").font(SM_MEDIUM).color(p.muted))
+        .child(text("/").font(SM).color(p.muted).a11y_hidden())
+        .child(
+            text("Agents")
+                .key(HEADING)
+                .current(Current::Page)
+                .font(SM_MEDIUM)
+                .color(p.fg)
+                .min_w(0.0)
+                .truncate(),
+        )
+}
+
+/// `AppRouteModalClose`: `Button size="icon-sm" variant="ghost"` (`size-8 sm:size-7`, a
+/// `size-4.5 sm:size-4` X). It keeps the Back control's ID, as it closes Settings the same way.
+fn close(full: bool, p: &Palette) -> El {
+    let (size, glyph) = if full { (32.0, 18.0) } else { (28.0, 16.0) };
+    row()
+        .key("settings-back")
+        .role("button")
+        .label("Close")
+        .description(
+            "Close (Esc): closes Settings and returns to the conversation. An unsent cap edit is dropped; an unsaved project name asks first.",
+        )
+        .focusable(true)
+        .press_on_return()
+        .focus_ring(2.0, -2.0, p.ring)
+        .hover_fill(p.accent)
+        .size(size, size)
+        .center()
+        .radius(8.0)
+        .child(icon(&theme::X, glyph).color(p.muted).a11y_hidden())
+        .on_press(|s: &mut Shell, tx: &mut Tx| s.close_settings(tx))
+}
+
+/// A nav row: its ID, label and icon.
+type Section = (&'static str, &'static str, &'static Icon);
+
+/// `SettingsSidebarNav`'s sections, by group. Only Agents has a page in this build.
+const SECTIONS: [(&str, &[Section]); 2] = [
+    (
+        "This device",
+        &[
+            ("appearance", "Appearance", &theme::PALETTE),
+            ("notifications", "Notifications", &theme::BELL),
+            ("voice", "Voice", &theme::MIC),
+        ],
+    ),
+    (
+        "Effort",
+        &[
+            ("setup", "Setup", &theme::CLIPBOARD_CHECK),
+            ("connections", "Connections", &theme::NETWORK),
+            ("agents", "Agents", &theme::BOT_2),
+            ("effort", "Effort", &theme::ZAP),
+            ("archived", "Archived", &theme::ARCHIVE),
+        ],
+    ),
+];
+
+/// `SettingsSidebarNav`: a `w-60 border-e bg-sidebar` column (`max-md:w-14`, icons only, the
+/// group headings hidden and the groups ruled apart) of `SidebarMenuButton`s.
+fn nav(icons: bool, p: &Palette) -> El {
+    let mut groups = col().padding(8.0).gap(16.0);
+    for (i, (heading, items)) in SECTIONS.iter().enumerate() {
+        let mut group = col()
+            .key(format!("settings-nav-group-{i}"))
+            .role("group")
+            .label(*heading)
+            .gap(4.0);
+        if icons {
+            if i > 0 {
+                group = group
+                    .pt(16.0)
+                    .border_sides([1.0, 0.0, 0.0, 0.0], p.border)
+                    .border_layout();
+            }
+        } else {
+            group = group.child(
+                text(*heading)
+                    .font(XS_MEDIUM)
+                    .color(p.muted.alpha(0.8))
+                    .px(8.0)
+                    .a11y_hidden(),
+            );
+        }
+        let menu = col().gap(4.0).children(
+            items
+                .iter()
+                .map(|&(id, label, glyph)| nav_item(id, label, glyph, icons, p)),
+        );
+        groups = groups.child(group.child(menu));
+    }
+    col()
+        .key("settings-nav")
+        .role("navigation")
+        .label("Settings sections")
+        .w(if icons { 56.0 } else { 240.0 })
+        .h_full()
+        .min_h(0.0)
+        .fill(p.sidebar)
+        .border_sides([0.0, 1.0, 0.0, 0.0], p.border)
+        .border_layout()
+        .child(
+            col()
+                .key("settings-nav-scroll")
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .child(groups),
+        )
+}
+
+/// `SidebarMenuButton` (`h-8 px-2.5 gap-2 rounded-lg text-sm font-medium`): Agents current
+/// (`bg-sidebar-row-selected`); the sections with no page in this build drawn, but unavailable.
+fn nav_item(id: &str, label: &str, glyph: &'static Icon, icons: bool, p: &Palette) -> El {
+    let current = id == "agents";
+    let mut el = row()
+        .key(format!("settings-section-{id}"))
+        .role("button")
+        .label(label.to_owned())
+        .h(32.0)
+        .px(10.0)
+        .gap(8.0)
+        .center_y()
+        .radius(8.0)
+        .child(
+            icon(glyph, 16.0)
+                .color(if current { p.fg } else { p.sidebar_icon })
+                .a11y_hidden(),
+        );
+    if !icons {
+        el = el.child(
+            text(label.to_owned())
+                .font(SM_MEDIUM)
+                .color(if current { p.fg } else { p.muted.alpha(0.8) })
+                .min_w(0.0)
+                .truncate()
+                .a11y_hidden(),
+        );
+    }
+    if current {
+        el.description("Settings for the effort shown, on its own host: its checkout policy and project setup.")
+            .current(Current::Page)
+            .focusable(true)
+            .focus_ring(2.0, -2.0, p.ring)
+            .fill(if p.dark { p.fg.alpha(0.07) } else { p.bg })
+    } else {
+        el.description(format!(
+            "The {label} settings section. It has no page in this build, so it does not open."
+        ))
+        .aria_disabled(true)
+    }
+}
+
+/// `SettingsPageContainer` (`max-w-4xl px-6 pt-6 pb-12 gap-8`): Checkout policy and Project setup.
+fn body(s: &Shell, state: &State, p: &Palette) -> El {
+    let body = col()
         .w_full()
         .max_w(PAGE_MAX_W)
         .self_center()
@@ -29,7 +308,7 @@ pub fn page(s: &Shell, state: &State, inset: f32, p: &Palette) -> El {
         .pt(24.0)
         .pb(48.0)
         .gap(32.0);
-    body = match (&state.target, &s.live) {
+    match (&state.target, &s.live) {
         (None, _) => body.child(note("settings-empty", "No live effort to show settings for.", p)),
         (Some(target), None) => body.child(picker(s, target, p)).child(note(
             "settings-offline",
@@ -39,59 +318,7 @@ pub fn page(s: &Shell, state: &State, inset: f32, p: &Palette) -> El {
         (Some(target), Some(_)) => body
             .child(checkout_policy(s, state, target, p))
             .child(project_setup(s, state, target, p)),
-    };
-    col()
-        .key("settings-page")
-        .role("main")
-        .label("Settings")
-        .grow(1.0)
-        .h_full()
-        .min_w(0.0)
-        .min_h(0.0)
-        .fill(p.bg)
-        // Escape discards an edit first, as the renderer's field does, and only then closes.
-        .on_escape(|s: &mut Shell, tx: &mut Tx| s.cap_escape(tx))
-        .child(topbar(inset, p))
-        .child(
-            col()
-                .key("settings-scroll")
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(ScrollSpec::default())
-                .child(body),
-        )
-}
-
-/// The workspace top bar with Back and the page title, focused when Settings opens.
-/// `WorkspacePageHeader`: `px-5`, its left `inset` clear of the sidebar toggle while the sidebar
-/// is out of the row.
-fn topbar(inset: f32, p: &Palette) -> El {
-    row()
-        .key("settings-header")
-        .h(theme::TOPBAR_H)
-        .min_h(theme::TOPBAR_H)
-        .pl(inset)
-        .pr(20.0)
-        .gap(8.0)
-        .center_y()
-        .child(
-            button(
-                "settings-back".into(),
-                "Back",
-                "Closes Settings and returns to the conversation. An unsent cap edit is dropped; an unsaved project name asks first.".into(),
-                p,
-            )
-            .on_press(|s: &mut Shell, tx: &mut Tx| s.close_settings(tx)),
-        )
-        .child(
-            text("Settings")
-                .key(HEADING)
-                .role("heading")
-                .focusable(true)
-                .focus_ring(2.0, -2.0, p.ring)
-                .font(SM_MEDIUM)
-                .color(p.fg),
-        )
+    }
 }
 
 /// `SettingsSection`: the title with its action, then the description.
