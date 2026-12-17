@@ -91,12 +91,13 @@ fn bundled_terminal(folder: &Path, apps: &[PathBuf]) -> Option<Vec<String>> {
 /// installed Effort app's gateway, run by that app's runtime. An app without that gateway, or a
 /// preview without the script, gets This Mac only. The packaged app reads no checkout.
 // shortcut: the connections are read once at launch; watch burst.json if adding one should not need a restart.
-pub fn host_relays() -> Vec<(String, Vec<String>)> {
+pub fn host_relays() -> Option<Vec<(String, Vec<String>)>> {
     let home = var("HOME").unwrap_or_default();
     let names = host_names(&effort_home(var("REX_EFFORT_HOME"), &home));
-    let Some(launcher) = std::env::current_exe().ok().filter(|_| !names.is_empty()) else {
-        return vec![];
-    };
+    if names.is_empty() {
+        return Some(vec![]);
+    }
+    let launcher = std::env::current_exe().ok()?;
     let relay = if bundled() {
         launcher
             .parent()
@@ -107,18 +108,24 @@ pub fn host_relays() -> Vec<(String, Vec<String>)> {
                     .find_map(|apps| {
                         let contents = apps.join("Effort.app/Contents");
                         let mut node = desktop_engine(&contents)?;
-                        plist_value(&contents, "CFBundleShortVersionString")
+                        let version = plist_value(&contents, "CFBundleShortVersionString")
                             .filter(|version| reaches_hosts(version))?;
                         node.pop(); // the engine's entry: the same runtime runs the relay
                         Some((
                             node,
                             contents.join("Resources/node_modules/@effort/gateway"),
+                            version,
                         ))
                     }),
             )
-            .map(|(script, (node, gateway))| {
+            .map(|(script, (node, gateway, version))| {
                 let launch = [launcher.to_string_lossy().into_owned(), RELAY_FLAG.into()];
-                (launch.into_iter().chain(node).collect(), script, gateway)
+                (
+                    launch.into_iter().chain(node).collect(),
+                    script,
+                    gateway,
+                    version,
+                )
             })
     } else {
         let checkout = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -126,14 +133,14 @@ pub fn host_relays() -> Vec<(String, Vec<String>)> {
             vec!["node".into()],
             checkout.join("relay/host-relay.mjs"),
             checkout.join("../packages/gateway"),
+            String::new(),
         ))
     };
     if relay.is_none() {
         eprintln!("This Effort install cannot reach other hosts; showing This Mac only.");
     }
-    relay.map_or(vec![], |(node, script, gateway)| {
-        remote_relays(names, node, &script, &gateway)
-    })
+    let (node, script, gateway, version) = relay?;
+    remote_relays(names, node, &script, &gateway, &version)
 }
 
 fn remote_relays(
@@ -141,20 +148,24 @@ fn remote_relays(
     node: Vec<String>,
     script: &Path,
     gateway: &Path,
-) -> Vec<(String, Vec<String>)> {
+    version: &str,
+) -> Option<Vec<(String, Vec<String>)>> {
     if !script.is_file() || !gateway.join("dist/peers.js").is_file() {
         eprintln!("This Effort install cannot reach other hosts; showing This Mac only.");
-        return vec![];
+        return None;
     }
-    names
-        .into_iter()
-        .map(|name| {
-            let mut argv = node.clone();
-            argv.extend([script, gateway].map(|p| p.to_string_lossy().into_owned()));
-            argv.push(name.clone());
-            (name, argv)
-        })
-        .collect()
+    Some(
+        names
+            .into_iter()
+            .map(|name| {
+                let mut argv = node.clone();
+                argv.extend([script, gateway].map(|p| p.to_string_lossy().into_owned()));
+                argv.push(name.clone());
+                argv.push(version.to_owned());
+                (name, argv)
+            })
+            .collect(),
+    )
 }
 
 /// The first Effort whose bundled gateway can forward ids and replies as they are, which the relay
@@ -474,8 +485,16 @@ mod tests {
 
         let (script, gateway) = (root.join("relay.mjs"), root.join("gateway"));
         std::fs::write(&script, "").unwrap();
-        let relays = || remote_relays(host_names(&home), vec!["node".into()], &script, &gateway);
-        assert!(relays().is_empty(), "an app from before the gateway");
+        let relays = || {
+            remote_relays(
+                host_names(&home),
+                vec!["node".into()],
+                &script,
+                &gateway,
+                "0.1.4",
+            )
+        };
+        assert!(relays().is_none(), "an app from before the gateway");
         std::fs::create_dir_all(gateway.join("dist")).unwrap();
         std::fs::write(gateway.join("dist/peers.js"), "").unwrap();
         let argv = [
@@ -483,8 +502,9 @@ mod tests {
             script.to_string_lossy().into_owned(),
             gateway.to_string_lossy().into_owned(),
             "studio".into(),
+            "0.1.4".into(),
         ];
-        assert_eq!(relays(), [("studio".to_owned(), argv.to_vec())]);
+        assert_eq!(relays().unwrap(), [("studio".to_owned(), argv.to_vec())]);
         std::fs::remove_dir_all(root).unwrap();
     }
 

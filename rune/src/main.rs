@@ -231,11 +231,19 @@ fn shell() -> AppSpec<Shell> {
                 // A staged proof's host replaces a configured one of the same name: one relay each.
                 let staged =
                     engine::transport::staged_hosts(std::env::var("EFFORT_RUNE_HOSTS").ok());
-                hosts.extend(
-                    engine::transport::host_relays()
+                let connections = engine::transport::host_relays().map(|configured| {
+                    configured
                         .into_iter()
-                        .filter(|(name, _)| staged.iter().all(|(s, _)| s != name)),
-                );
+                        .filter(|(name, _)| staged.iter().all(|(s, _)| s != name))
+                });
+                let connection_status = connections.map(|configured| {
+                    let mut status = std::collections::BTreeMap::new();
+                    for (host, argv) in configured {
+                        status.insert(host.clone(), engine::ConnectionStatus::default());
+                        hosts.push((host, argv));
+                    }
+                    status
+                });
                 hosts.extend(staged);
                 s.terminal.core.wake = Some(wake.clone());
                 s.terminal.core.helper =
@@ -244,6 +252,9 @@ fn shell() -> AppSpec<Shell> {
                         owner: Some(engine::transport::installed_relay()),
                     });
                 s.connect(hosts, wake);
+                if let Some(live) = &mut s.live {
+                    live.connections = connection_status;
+                }
             }
         }),
         poll: Some(|s, now, tx| {

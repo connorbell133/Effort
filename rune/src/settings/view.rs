@@ -61,7 +61,7 @@ pub fn modal(s: &Shell, state: &State, window: f32, p: &Palette) -> El {
                 // `scrollbar-gutter: stable both-edges` with the app's 6 px scrollbar.
                 .px(6.0)
                 .scroll(ScrollSpec::default())
-                .child(body(s, state, p)),
+                .child(body(s, state, full, p)),
         );
     let mut popup = row()
         .key(MODAL)
@@ -120,7 +120,7 @@ pub fn modal(s: &Shell, state: &State, window: f32, p: &Palette) -> El {
         .child(popup)
         .children(match &state.page {
             Page::Appearance(page) => page.menu.map(|m| super::appearance::view::options(s, m, p)),
-            Page::Notifications | Page::Agents => None,
+            Page::Notifications | Page::Connections | Page::Agents => None,
         })
 }
 
@@ -193,7 +193,7 @@ fn close(full: bool, p: &Palette) -> El {
 /// A nav row: its ID, label and icon.
 type NavItem = (&'static str, &'static str, &'static Icon);
 
-/// `SettingsSidebarNav`'s sections, by group. Appearance and Agents have a page in this build.
+/// `SettingsSidebarNav`'s sections, by group.
 const SECTIONS: [(&str, &[NavItem]); 2] = [
     (
         "This device",
@@ -318,6 +318,9 @@ fn nav_item(
             Section::Notifications => {
                 "This device's notifications: whether new questions, completions and PRs ready to merge show as macOS notifications."
             }
+            Section::Connections => {
+                "Connections saved on this device and the status of each remote Effort host."
+            }
             Section::Agents => {
                 "Settings for the effort shown, on its own host: its checkout policy and project setup."
             }
@@ -335,7 +338,7 @@ fn nav_item(
 
 /// `SettingsPageContainer` (`max-w-4xl px-6 pt-6 pb-12 gap-8`): Appearance, or Checkout policy
 /// and Project setup.
-fn body(s: &Shell, state: &State, p: &Palette) -> El {
+fn body(s: &Shell, state: &State, compact: bool, p: &Palette) -> El {
     let body = col()
         .w_full()
         .max_w(PAGE_MAX_W)
@@ -347,6 +350,7 @@ fn body(s: &Shell, state: &State, p: &Palette) -> El {
     match &state.page {
         Page::Appearance(page) => return super::appearance::view::page(s, page, body, p),
         Page::Notifications => return body.child(super::notifications::view::page(s, p)),
+        Page::Connections => return body.child(super::connections::page(s, compact, p)),
         Page::Agents => {}
     }
     match (&state.target, &s.live) {
@@ -958,6 +962,10 @@ pub fn discard_dialog(state: &State, p: &Palette) -> Option<El> {
 /// `SettingsSection` around a `SettingsGroup` (`rounded-xl border border-border/60 bg-card/40 shadow-xs/5`), its rows ruled
 /// apart (`border-border/50`).
 pub(super) fn group(key: &str, title: &str, description: &str, rows: Vec<El>, p: &Palette) -> El {
+    section(key.to_owned(), title, description, None, p).child(group_rows(key, rows, p))
+}
+
+pub(super) fn group_rows(key: &str, rows: Vec<El>, p: &Palette) -> El {
     let mut card = col()
         .key(format!("{key}-group"))
         .radius(12.0)
@@ -975,7 +983,7 @@ pub(super) fn group(key: &str, title: &str, description: &str, rows: Vec<El>, p:
     for (i, r) in rows.into_iter().enumerate() {
         card = card.child(rule(i > 0, r, p));
     }
-    section(key.to_owned(), title, description, None, p).child(card)
+    card
 }
 
 /// `*:not-first:border-t *:not-first:border-border/50`.

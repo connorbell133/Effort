@@ -5,6 +5,7 @@
 //! write is sent and what the page says about it.
 
 pub mod appearance;
+mod connections;
 pub mod notifications;
 pub mod view;
 
@@ -265,17 +266,24 @@ pub enum Section {
     /// `/settings` opens it, as the renderer's index route redirects there.
     Appearance,
     Notifications,
+    Connections,
     /// Its Checkout policy, with Project setup.
     Agents,
 }
 
 impl Section {
-    pub const ALL: [Section; 3] = [Section::Appearance, Section::Notifications, Section::Agents];
+    pub const ALL: [Section; 4] = [
+        Section::Appearance,
+        Section::Notifications,
+        Section::Connections,
+        Section::Agents,
+    ];
 
     pub fn id(self) -> &'static str {
         match self {
             Section::Appearance => "appearance",
             Section::Notifications => "notifications",
+            Section::Connections => "connections",
             Section::Agents => "agents",
         }
     }
@@ -284,6 +292,7 @@ impl Section {
         match self {
             Section::Appearance => "Appearance",
             Section::Notifications => "Notifications",
+            Section::Connections => "Connections",
             Section::Agents => "Agents",
         }
     }
@@ -294,6 +303,7 @@ impl Section {
 pub enum Page {
     Appearance(Box<appearance::Page>),
     Notifications,
+    Connections,
     Agents,
 }
 
@@ -342,6 +352,7 @@ impl State {
         match self.page {
             Page::Appearance(_) => Section::Appearance,
             Page::Notifications => Section::Notifications,
+            Page::Connections => Section::Connections,
             Page::Agents => Section::Agents,
         }
     }
@@ -480,6 +491,7 @@ impl Shell {
                 self.notes.test_failed = None;
                 Page::Notifications
             }
+            Section::Connections => Page::Connections,
             Section::Agents => Page::Agents,
         };
         let Some(state) = &mut self.settings else {
@@ -496,8 +508,8 @@ impl Shell {
     pub fn settings_escape(&mut self, tx: &mut Tx) {
         let (menu, appearance) = match self.settings.as_ref().map(|s| &s.page) {
             None => return,
-            Some(Page::Agents | Page::Notifications) => (false, false),
             Some(Page::Appearance(page)) => (page.menu.is_some(), true),
+            Some(_) => (false, false),
         };
         if !appearance {
             return self.cap_escape(tx);
