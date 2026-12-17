@@ -188,7 +188,8 @@ try {
   context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2,
     colorScheme: "dark", recordVideo: { dir: out, size: { width: 1280, height: 800 } } });
   page = await context.newPage();
-  await rpc("record.start", { path: join(out, "rune.mp4"), fps: 24, maxDuration: 900 });
+  // The inspector records 300 s at most, so Rune is recorded in two parts, paused for the AX hold.
+  await rpc("record.start", { path: join(out, "rune-1.mp4"), fps: 24, maxDuration: 300 });
   const settingsOf = name => page.goto(`http://127.0.0.1:${port}/settings/agents?effort=${encodeURIComponent(name)}`);
   await settingsOf(effort);
   const webCap = page.getByRole("textbox", { name: CAP, exact: true });
@@ -232,8 +233,10 @@ try {
   const receipt = join(out, "ax-ready.json");
   writeFileSync(receipt, JSON.stringify({ pid: app.pid, ids: axIds, at: new Date().toISOString(), done: join(out, "ax-done") }, null, 2));
   log("ax-ready", { receipt, pid: app.pid, ids: axIds, waitSeconds: Number(env.SETTINGS_AX_WAIT ?? 0) });
+  await rpc("record.stop");
   const axDeadline = performance.now() + 1000 * Number(env.SETTINGS_AX_WAIT ?? 0);
   while (performance.now() < axDeadline && !existsSync(join(out, "ax-done"))) await delay(500);
+  await rpc("record.start", { path: join(out, "rune-2.mp4"), fps: 24, maxDuration: 300 });
 
   // 4. The mirror: the renderer holds a draft while Rune saves.
   await webCap.click();
