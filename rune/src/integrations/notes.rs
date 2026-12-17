@@ -1,6 +1,7 @@
 //! Inbox items as macOS notifications, as the renderer's `notifications.ts` shows them through
 //! the desktop's `desktop:notify`: which items notify (`inboxNotes`), posting off the UI thread,
 //! and a click that brings the window forward and opens the item's own host, effort and worker.
+//! Which kinds notify is this device's Settings → Notifications ([`Prefs`]).
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -11,6 +12,7 @@ use sha2::{Digest as _, Sha256};
 
 use crate::engine::Update;
 use crate::model::{HostState, InboxItem, InboxKind, Navigator, Session, Target};
+use crate::settings::notifications::Prefs;
 
 /// The most notes waiting to be posted; the oldest goes first.
 const PENDING_MAX: usize = 32;
@@ -21,13 +23,15 @@ const PENDING_SECS: f64 = 5.0 * 60.0;
 const SETTLE_SECS: f64 = 10.0;
 
 /// One notification, and where a click goes: the worker's conversation, or (no worker) the
-/// effort itself, which is where a merge decision lives.
+/// effort itself, which is where a merge decision lives. Settings' test has neither a kind nor
+/// a target: a click on it only brings the window forward.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Note {
     pub key: String,
+    pub kind: Option<InboxKind>,
     pub title: String,
     pub body: String,
-    pub target: Target,
+    pub target: Option<Target>,
 }
 
 /// What earlier Board reads held, and the targets of clicks not yet opened.
@@ -39,7 +43,12 @@ pub struct Notes {
     efforts: HashSet<(String, String)>,
     /// Whether the window is visible, as the last poll saw it; a hidden window shows nothing.
     pub visible: bool,
-    clicked: Arc<Mutex<Vec<Target>>>,
+    /// Which kinds notify; change it with [`Notes::set_prefs`].
+    prefs: Prefs,
+    /// Why the last test from Settings was not shown, until the page clears it.
+    pub test_failed: Option<String>,
+    tests: u64,
+    clicked: Arc<Mutex<Vec<Option<Target>>>>,
     /// Notes not yet posted: `rune_notify::post` silently drops one whose authorization request
     /// errors, as the first did after the person answered Allow.
     pending: Vec<Pending>,
@@ -79,21 +88,36 @@ impl Pending {
             .iter()
             .any(|i| i.generation == self.generation && key(session, i) == self.note.key)
     }
+
+    /// Settings' test, which no Board read or setting withdraws.
+    fn test(&self) -> bool {
+        self.note.target.is_none()
+    }
+}
+
+/// `macOS did not show it (…)`: what Settings says about a test that was not shown.
+fn test_failure(why: &str) -> String {
+    format!(
+        "macOS did not show it ({why}). Allow notifications for the app in System Settings > Notifications."
+    )
 }
 
 impl Notes {
     /// `inboxNotes` for one effort, whose inbox a Board read just reported. An effort's first read
     /// only seeds what is there; after that an item notifies once by host, effort, ID and text,
     /// so a block asking again with another question notifies again. Items whose target the
-    /// visible window has open are seen without notifying. Every kind is on, as the renderer's
-    /// default settings have them; Rune has no notification settings yet.
+    /// visible window has open, and items of a kind [`Prefs`] turns off, are seen without
+    /// notifying: turning a kind on later never shows what came while it was off.
     ///
     /// What it answers is also queued for [`Notes::deliver`]; queued notes whose item this
     /// inbox no longer holds are dropped.
     pub fn observe(&mut self, session: &Session, open: Option<&Target>) -> Vec<Note> {
         self.pending.retain(|p| {
-            let t = &p.note.target;
-            t.host != session.host || t.session != session.id || p.current(session)
+            p.note
+                .target
+                .as_ref()
+                .is_none_or(|t| t.host != session.host || t.session != session.id)
+                || p.current(session)
         });
         let effort = (session.host.clone(), session.id.clone());
         let known = self.efforts.contains(&effort);
@@ -112,12 +136,13 @@ impl Notes {
                 }
                 _ => Target::session(&session.host, &session.id),
             };
-            if known && on_screen != Some(&target) {
+            if known && self.prefs.allows(item.kind) && on_screen != Some(&target) {
                 let note = Note {
                     key,
+                    kind: Some(item.kind),
                     title: format!("{} · {}", item.title, session.name),
                     body: item.text.clone(),
-                    target,
+                    target: Some(target),
                 };
                 self.pending.push(Pending {
                     note: note.clone(),
@@ -128,12 +153,55 @@ impl Notes {
             }
         }
         self.efforts.insert(effort);
+        self.bound();
+        show
+    }
+
+    /// Keeps the newest [`PENDING_MAX`] notes.
+    fn bound(&mut self) {
         let over = self.pending.len().saturating_sub(PENDING_MAX);
         if over > 0 {
             self.pending.drain(..over);
             eprintln!("{over} notification(s) not shown: too many waiting");
         }
-        show
+    }
+
+    pub fn prefs(&self) -> Prefs {
+        self.prefs
+    }
+
+    /// Settings changed which kinds notify: a note still waiting for permission obeys it at once,
+    /// so one of a kind turned off is never shown, not even after it is turned on again.
+    pub fn set_prefs(&mut self, prefs: Prefs) {
+        self.prefs = prefs;
+        self.pending
+            .retain(|p| p.note.kind.is_none_or(|k| prefs.allows(k)));
+    }
+
+    /// Settings' `Send a test`: a sample question, shown even with notifications turned off and
+    /// whatever the window shows, once macOS allows it. Its click opens nothing.
+    pub fn test(&mut self) {
+        self.test_failed = None;
+        self.tests += 1;
+        self.pending.push(Pending {
+            note: Note {
+                key: format!("test {}", self.tests),
+                kind: None,
+                title: "ASK example · Effort".into(),
+                body: "This is how a block's question shows up.".into(),
+                target: None,
+            },
+            generation: None,
+            until: None,
+        });
+        self.bound();
+    }
+
+    /// Notes about to be dropped for `why`: a test among them says so on its page.
+    fn dropped(&mut self, why: &str, notes: impl IntoIterator<Item = bool>) {
+        if notes.into_iter().any(|test| test) {
+            self.test_failed = Some(test_failure(why));
+        }
     }
 
     /// Posts what waits, if macOS allows it now. True while something still waits, so the
@@ -149,27 +217,30 @@ impl Notes {
     }
 
     /// [`Notes::deliver`] with the permission request, read and post given, so a test needs no
-    /// macOS.
+    /// macOS. `post` answers whether the note could be posted.
     fn flush(
         &mut self,
         now: f64,
         nav: &Navigator,
         request: impl FnOnce(Answer),
         read: impl FnOnce(Answer),
-        mut post: impl FnMut(&Note),
+        mut post: impl FnMut(&Note) -> bool,
     ) -> bool {
         let answer = self.answer.lock().unwrap_or_else(|e| e.into_inner()).take();
         self.reading &= answer.is_none();
         if let Some(line) = answer.and_then(|p| self.status_change(p, SystemTime::now())) {
             eprintln!("{line}");
         }
+        let mut expired = vec![];
         self.pending.retain_mut(|p| {
             let live = now < *p.until.get_or_insert(now + PENDING_SECS);
             if !live {
                 eprintln!("notification not shown: permission was not given in time");
+                expired.push(p.test());
             }
             live
         });
+        self.dropped("permission was not given in time", expired);
         let response = *self.response.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(response) = response
             && self.responded.is_none()
@@ -192,19 +263,23 @@ impl Notes {
         match answer {
             Some(p) if p.is_allowed() => {
                 let on_screen = nav.open_target().filter(|_| self.visible);
-                for p in self.pending.drain(..) {
-                    let t = &p.note.target;
-                    let connected = nav
-                        .hosts
-                        .iter()
-                        .any(|(id, state)| *id == t.host && *state == HostState::Available);
-                    let current = nav
-                        .session(&t.host, &t.session)
-                        .is_some_and(|s| p.current(s));
-                    if connected && current && on_screen != Some(t) {
-                        post(&p.note);
+                let mut unposted = vec![];
+                for p in std::mem::take(&mut self.pending) {
+                    let wanted = p.note.target.as_ref().is_none_or(|t| {
+                        let connected = nav
+                            .hosts
+                            .iter()
+                            .any(|(id, state)| *id == t.host && *state == HostState::Available);
+                        let current = nav
+                            .session(&t.host, &t.session)
+                            .is_some_and(|s| p.current(s));
+                        connected && current && on_screen != Some(t)
+                    });
+                    if wanted && !post(&p.note) {
+                        unposted.push(p.test());
                     }
                 }
+                self.dropped("this app cannot post notifications", unposted);
                 return false;
             }
             Some(why @ (Permission::Denied | Permission::Unavailable))
@@ -214,7 +289,8 @@ impl Notes {
                     "{} notification(s) not shown: permission is {why:?}",
                     self.pending.len()
                 );
-                self.pending.clear();
+                let tests: Vec<bool> = self.pending.drain(..).map(|p| p.test()).collect();
+                self.dropped(&format!("permission is {why:?}"), tests);
                 return false;
             }
             _ => {}
@@ -260,12 +336,13 @@ impl Notes {
     pub fn on_click(&self, wake: rune::Waker) -> impl Fn(Click) + Send + Sync + 'static {
         let clicked = Arc::clone(&self.clicked);
         move |click: Click| {
-            let (Some(host), Some(session)) = (click.get(HOST), click.get(SESSION)) else {
-                return;
-            };
-            let target = match click.get(WORKER) {
-                Some(worker) => Target::worker(host, session, worker),
-                None => Target::session(host, session),
+            let target = match (click.get(HOST), click.get(SESSION), click.get(WORKER)) {
+                (Some(host), Some(session), Some(worker)) => {
+                    Some(Target::worker(host, session, worker))
+                }
+                (Some(host), Some(session), None) => Some(Target::session(host, session)),
+                _ if click.get(TEST).is_some() => None,
+                _ => return,
             };
             clicked
                 .lock()
@@ -275,8 +352,8 @@ impl Notes {
         }
     }
 
-    /// The targets clicked since the last call, oldest first.
-    pub fn take_clicked(&self) -> Vec<Target> {
+    /// What was clicked since the last call, oldest first: a target, or `None` for a test.
+    pub fn take_clicked(&self) -> Vec<Option<Target>> {
         std::mem::take(&mut *self.clicked.lock().unwrap_or_else(|e| e.into_inner()))
     }
 }
@@ -295,10 +372,14 @@ pub fn boards(updates: &[Update]) -> Vec<(String, String)> {
 const HOST: &str = "host";
 const SESSION: &str = "session";
 const WORKER: &str = "worker";
+const TEST: &str = "test";
 
-/// The user info `note` is posted with, which a click carries back: the exact target it opens.
+/// The user info `note` is posted with, which a click carries back: the exact target it opens,
+/// or that it is a test.
 pub fn info(note: &Note) -> Vec<(String, String)> {
-    let t = &note.target;
+    let Some(t) = &note.target else {
+        return vec![(TEST.into(), "1".into())];
+    };
     [
         (HOST, Some(&t.host)),
         (SESSION, Some(&t.session)),
@@ -332,10 +413,12 @@ fn log_line(what: &str, status: Permission, at: SystemTime) -> String {
 
 /// Posts `note`; a process that is not a bundled `.app` cannot, and says so as the desktop's
 /// `notify` does.
-fn post(note: &Note) {
-    if !rune_notify::post(&notification(note)) {
+fn post(note: &Note) -> bool {
+    let posted = rune_notify::post(&notification(note));
+    if !posted {
         eprintln!("notification not shown: this app cannot post notifications");
     }
+    posted
 }
 
 #[cfg(test)]

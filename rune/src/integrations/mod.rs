@@ -18,14 +18,17 @@ use crate::model::Target;
 use attachments::Attachment;
 
 impl Shell {
-    /// Brings the window forward and opens what the last notification clicked names. A target
-    /// no longer on its host's board opens as unresolved, as a link to it would.
+    /// Brings the window forward and opens what the last notification clicked names (a test
+    /// names nothing). A target no longer on its host's board opens as unresolved, as a link to
+    /// it would.
     pub fn open_clicked(&mut self, tx: &mut Tx) -> bool {
-        let Some(target) = self.notes.take_clicked().pop() else {
+        let Some(clicked) = self.notes.take_clicked().pop() else {
             return false;
         };
         rune_notify::bring_to_front();
-        self.open(target, tx);
+        if let Some(target) = clicked {
+            self.open(target, tx);
+        }
         true
     }
 
