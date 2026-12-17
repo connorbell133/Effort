@@ -94,9 +94,15 @@ const flatten = node => [node, ...(node.children ?? []).flatMap(flatten)];
 const tree = async () => { const s = await rpc("tree"); return { ...s, nodes: flatten(s.tree.accessibility) }; };
 const by = (state, key) => state.nodes.find(n => n.key === key);
 const node = async key => by(await tree(), key);
-const key = (purpose, host = "local", session = effort) => `${purpose}:${host}:${session}`;
-const k = purpose => key(purpose);
-const s = purpose => key(purpose, "studio", studioEffort);
+// Keys are `purpose:host:session`, each ID segment percent-encoded as `model.rs` `encode_key`
+// does (`%`, `:`, `/`), since work IDs such as `block:…` carry separators. The session IDs come
+// from the live tree (the staged sessions' rows), never from a guess.
+const encode = id => id.replace(/%/g, "%25").replace(/:/g, "%3A").replace(/\//g, "%2F");
+const ids = { local: `local:${encode(effort)}`, studio: `studio:${encode(studioEffort)}` };
+const sessionRow = (state, host, name) => state.nodes.find(n => n.key?.startsWith(`session:${host}:`)
+  && (n.name === name || n.key === `session:${host}:${encode(name)}`));
+const k = purpose => `${purpose}:${ids.local}`;
+const s = purpose => `${purpose}:${ids.studio}`;
 const input = event => rpc("input", { event, awaitFrame: true });
 const focus = id => rpc("input", { event: { focus_key: id }, awaitFrame: true });
 const press = name => input({ type: "key", name });
@@ -170,9 +176,12 @@ try {
   }
   await rpc("hello");
   // Stop before recording when the window does not show the staged session.
-  await runeSees("the staged session in the sidebar", st => by(st, k("session")), 30000)
+  await runeSees("the staged session in the sidebar", st => sessionRow(st, "local", effort), 30000)
     .catch(() => { throw Error("Rune's sidebar does not show the staged session: not recording."); });
-  await runeSees("the studio session in the sidebar", st => by(st, s("session")), 30000);
+  await runeSees("the studio session in the sidebar", st => sessionRow(st, "studio", studioEffort), 30000);
+  const rows = await tree();
+  ids.local = sessionRow(rows, "local", effort).key.slice("session:".length);
+  ids.studio = sessionRow(rows, "studio", studioEffort).key.slice("session:".length);
   log("sidebar", { local: k("session"), studio: s("session") });
 
   browser = await chromium.launch({ headless: true });
