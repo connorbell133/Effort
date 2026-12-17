@@ -104,5 +104,35 @@ class RunePreviewDiskImage(unittest.TestCase):
                 self.assertNotIn("stapler staple dist/Effort-Rune-Preview-1.2.3-arm64.dmg", self.xcrun)
 
 
+class DiskImageAttach(unittest.TestCase):
+    def attach(self, failures):
+        # hdiutil and sleep are shell functions here: nothing is mounted and nothing waits.
+        script = """
+source "$1"
+waited=0
+# A file: the helper runs hdiutil in a subshell.
+hdiutil() { echo x >> "$CALLS"; (( $(wc -l < "$CALLS") > FAILURES )) || { echo "Resource temporarily unavailable"; return 1; }; }
+sleep() { waited=$((waited + $1)); }
+status=0
+disk_image attach image.dmg || status=$?
+echo $status $(wc -l < "$CALLS") $waited
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            return subprocess.run(
+                ["bash", "-c", script, "bash", str(ROOT / "rune/scripts/preview/disk-image.sh")],
+                env={"PATH": "/usr/bin:/bin", "FAILURES": str(failures), "CALLS": f"{tmp}/calls"},
+                capture_output=True, text=True, timeout=60,
+            )
+
+    def test_succeeds_after_three_temporary_failures(self):
+        result = self.attach(failures=3)
+        self.assertEqual(result.stdout.split(), ["0", "4", "12"], result.stderr)
+
+    def test_stops_after_six_tries(self):
+        result = self.attach(failures=99)
+        self.assertEqual(result.stdout.split(), ["1", "6", "30"], result.stderr)
+        self.assertIn("(try 6 of 6, exit 1): Resource temporarily unavailable", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
