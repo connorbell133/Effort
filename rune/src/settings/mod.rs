@@ -5,6 +5,7 @@
 //! write is sent and what the page says about it.
 
 pub mod appearance;
+pub mod archived;
 pub mod notifications;
 pub mod view;
 
@@ -267,16 +268,24 @@ pub enum Section {
     Notifications,
     /// Its Checkout policy, with Project setup.
     Agents,
+    /// The blocks every effort closed, read-only.
+    Archived,
 }
 
 impl Section {
-    pub const ALL: [Section; 3] = [Section::Appearance, Section::Notifications, Section::Agents];
+    pub const ALL: [Section; 4] = [
+        Section::Appearance,
+        Section::Notifications,
+        Section::Agents,
+        Section::Archived,
+    ];
 
     pub fn id(self) -> &'static str {
         match self {
             Section::Appearance => "appearance",
             Section::Notifications => "notifications",
             Section::Agents => "agents",
+            Section::Archived => "archived",
         }
     }
 
@@ -285,6 +294,7 @@ impl Section {
             Section::Appearance => "Appearance",
             Section::Notifications => "Notifications",
             Section::Agents => "Agents",
+            Section::Archived => "Archived",
         }
     }
 }
@@ -295,6 +305,7 @@ pub enum Page {
     Appearance(Box<appearance::Page>),
     Notifications,
     Agents,
+    Archived(archived::Page),
 }
 
 /// The discard dialog's two buttons, `Keep editing` first as the renderer focuses it.
@@ -343,6 +354,7 @@ impl State {
             Page::Appearance(_) => Section::Appearance,
             Page::Notifications => Section::Notifications,
             Page::Agents => Section::Agents,
+            Page::Archived(_) => Section::Archived,
         }
     }
 
@@ -481,6 +493,7 @@ impl Shell {
                 Page::Notifications
             }
             Section::Agents => Page::Agents,
+            Section::Archived => Page::Archived(archived::Page::default()),
         };
         let Some(state) = &mut self.settings else {
             return;
@@ -489,6 +502,7 @@ impl Shell {
         tx.instant();
         state.page = page;
         tx.focus(format!("settings-section-{}", section.id()), false);
+        self.read_archive();
     }
 
     /// Escape in Settings: an open select closes, then a field's edit is discarded, and only
@@ -496,7 +510,7 @@ impl Shell {
     pub fn settings_escape(&mut self, tx: &mut Tx) {
         let (menu, appearance) = match self.settings.as_ref().map(|s| &s.page) {
             None => return,
-            Some(Page::Agents | Page::Notifications) => (false, false),
+            Some(Page::Agents | Page::Notifications | Page::Archived(_)) => (false, false),
             Some(Page::Appearance(page)) => (page.menu.is_some(), true),
         };
         if !appearance {
@@ -683,6 +697,16 @@ impl Shell {
 
     /// Applies an engine update that concerns Settings. Others are ignored.
     pub fn settings_update(&mut self, update: Update) {
+        // The archive is every effort's, read whichever effort the page shows.
+        match &update {
+            Update::Host {
+                host,
+                status: HostStatus::Ready,
+            } => self.reread_archive(host),
+            Update::Sessions { .. } => self.read_archive(),
+            u if archived::is_archived(u) => return self.archived_update(update),
+            _ => {}
+        }
         let Some(state) = &mut self.settings else {
             return;
         };
@@ -787,6 +811,7 @@ impl Shell {
 /// Whether `update` is for Settings alone, so the rest of the window need not see it.
 pub fn only_settings(update: &Update) -> bool {
     matches!(update, Update::Config { .. } | Update::ConfigChanged { .. })
+        || archived::is_archived(update)
 }
 
 #[cfg(test)]

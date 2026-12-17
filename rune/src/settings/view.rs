@@ -21,7 +21,8 @@ use crate::model::Target;
 use crate::theme::{self, Palette, SM, SM_MEDIUM, XS, XS_MEDIUM};
 
 /// `text-base font-semibold` section titles.
-const BASE_SEMIBOLD: rune::tok::TextStyle = rune::tok::TextStyle::new(16.0, 600.0).lh(24.0);
+pub(super) const BASE_SEMIBOLD: rune::tok::TextStyle =
+    rune::tok::TextStyle::new(16.0, 600.0).lh(24.0);
 /// `max-w-4xl`.
 const PAGE_MAX_W: f32 = 896.0;
 
@@ -68,7 +69,7 @@ pub fn modal(s: &Shell, state: &State, window: f32, p: &Palette) -> El {
         .role("dialog")
         .label("Settings")
         .description(
-            "Settings: this device's appearance and notifications, and an effort's checkout policy and project setup on its own host. Escape or Close returns to the conversation.",
+            "Settings: this device's appearance and notifications, an effort's checkout policy and project setup on its own host, and the blocks efforts closed. Escape or Close returns to the conversation.",
         )
         // `initialFocus={popupRef}`: the surface, not its first control, so no ring shows.
         .focusable(true)
@@ -120,7 +121,7 @@ pub fn modal(s: &Shell, state: &State, window: f32, p: &Palette) -> El {
         .child(popup)
         .children(match &state.page {
             Page::Appearance(page) => page.menu.map(|m| super::appearance::view::options(s, m, p)),
-            Page::Notifications | Page::Agents => None,
+            Page::Notifications | Page::Agents | Page::Archived(_) => None,
         })
 }
 
@@ -321,6 +322,9 @@ fn nav_item(
             Section::Agents => {
                 "Settings for the effort shown, on its own host: its checkout policy and project setup."
             }
+            Section::Archived => {
+                "The blocks each effort closed, read from the effort's own host and grouped by effort. Read-only."
+            }
         })
         .focusable(true)
         .focus_ring(2.0, -2.0, p.ring)
@@ -347,6 +351,7 @@ fn body(s: &Shell, state: &State, p: &Palette) -> El {
     match &state.page {
         Page::Appearance(page) => return super::appearance::view::page(s, page, body, p),
         Page::Notifications => return body.child(super::notifications::view::page(s, p)),
+        Page::Archived(page) => return body.children(super::archived::view::page(s, page, p)),
         Page::Agents => {}
     }
     match (&state.target, &s.live) {
@@ -958,6 +963,11 @@ pub fn discard_dialog(state: &State, p: &Palette) -> Option<El> {
 /// `SettingsSection` around a `SettingsGroup` (`rounded-xl border border-border/60 bg-card/40 shadow-xs/5`), its rows ruled
 /// apart (`border-border/50`).
 pub(super) fn group(key: &str, title: &str, description: &str, rows: Vec<El>, p: &Palette) -> El {
+    section(key.to_owned(), title, description, None, p).child(card(key, rows, p))
+}
+
+/// `SettingsGroup`'s card alone, keyed `{key}-group`.
+pub(super) fn card(key: &str, rows: Vec<El>, p: &Palette) -> El {
     let mut card = col()
         .key(format!("{key}-group"))
         .radius(12.0)
@@ -975,7 +985,7 @@ pub(super) fn group(key: &str, title: &str, description: &str, rows: Vec<El>, p:
     for (i, r) in rows.into_iter().enumerate() {
         card = card.child(rule(i > 0, r, p));
     }
-    section(key.to_owned(), title, description, None, p).child(card)
+    card
 }
 
 /// `*:not-first:border-t *:not-first:border-border/50`.

@@ -641,6 +641,7 @@ fn a_live_dashboard_reads_its_project_and_follows_its_preview() {
     let atlas = Target::session("local", "atlas");
     let row = |id: &str, project: &str| crate::engine::SessionRow {
         id: id.into(),
+        label: id.into(),
         effort: true,
         live: true,
         project: Some(project.into()),

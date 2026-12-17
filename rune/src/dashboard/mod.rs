@@ -28,6 +28,10 @@ pub const FIXTURE: &str =
 pub struct Listing {
     pub host: String,
     pub name: String,
+    /// The Rex session's label (`session`), as Settings → Archived titles the effort.
+    pub label: String,
+    /// False for a plain Rex session (`isEffort`).
+    pub effort: bool,
     pub project: Option<String>,
     pub project_name: Option<String>,
     pub last_activity: Option<String>,
@@ -91,9 +95,12 @@ impl Dashboard {
             .into_iter()
             .flatten()
             .filter_map(|e| {
+                let name: String = e["name"].as_str()?.into();
                 Some(Listing {
                     host: e["host"].as_str()?.into(),
-                    name: e["name"].as_str()?.into(),
+                    label: e["session"].as_str().unwrap_or(&name).into(),
+                    effort: e["effort"] != false,
+                    name,
                     project: e["projectKey"].as_str().map(str::to_owned),
                     project_name: e["projectName"].as_str().map(str::to_owned),
                     last_activity: e["last_activity"].as_str().map(str::to_owned),
@@ -256,6 +263,8 @@ impl Dashboard {
         self.portfolio.extend(sessions.iter().map(|s| Listing {
             host: host.into(),
             name: s.id.clone(),
+            label: s.label.clone(),
+            effort: s.effort,
             project: s.project.clone(),
             project_name: s.project_name.clone(),
             last_activity: s.last_activity.clone(),

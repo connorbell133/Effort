@@ -1,0 +1,61 @@
+# A stand-in engine relay for Rune's Settings → Archived test: one host's portfolio and the blocks
+# each effort closed, answered as the engine answers `archived` (engine/protocol/reads-archived-v1).
+#
+#   python3 archived-relay.py LOG HOST full|empty|none
+#
+# Both hosts list a live `Atlas`, so the two are namesakes, and their archives share a block ID.
+# `full` gives local's Atlas two closed blocks (one with a report and PRs) and a closed `Beacon` one;
+# `empty` lists the same efforts with nothing archived; `none` does not offer `archived` at all.
+# A plain session, `scratch`, is never an effort and must never be asked. Every request is appended
+# to LOG as "HOST OP PARAMS-JSON".
+import json, sys
+
+log, host, mode = sys.argv[1], sys.argv[2], sys.argv[3]
+
+HELPER = {
+    "id": "block:helper", "name": "helper", "role": "agent", "profile": "ui",
+    "task": "Port the archive page", "cwd": "/work/atlas", "transcript": "/t/helper.jsonl",
+    "screen": None, "report": "/work/reports/helper.md", "branch": "helper",
+    "prs": [
+        {"repo": "o/atlas", "n": 12, "url": "https://github.com/o/atlas/pull/12", "state": "MERGED"},
+        {"repo": "o/atlas", "n": 13, "url": "file:///etc/passwd", "state": "OPEN"},
+    ],
+    "closed_at": "2026-12-13T10:00:00Z",
+}
+SHELL = {
+    "id": "block:shell", "name": "shell", "role": "shell", "profile": None, "task": "",
+    "cwd": "/work/atlas", "transcript": None, "screen": "/s/shell.txt", "report": None,
+    "prs": [], "branch": None, "closed_at": "2026-12-12T21:05:00Z",
+}
+ARCHIVES = {
+    ("local", "Atlas"): [HELPER, SHELL],
+    ("local", "Beacon"): [dict(SHELL, id="block:old", name="old", closed_at="2026-12-01T08:30:00Z")],
+    ("studio", "Atlas"): [dict(HELPER, profile=None, task="", report=None, prs=[])],
+}
+
+def say(frame):
+    print(json.dumps(frame), flush=True)
+
+reads = ["portfolio", "board"] + ([] if mode == "none" else ["archived"])
+say({"version": 1, "engine": "typescript", "link": "up"})
+for line in sys.stdin:
+    request = json.loads(line)
+    op, params = request["op"], request.get("params", {})
+    with open(log, "a") as out:
+        out.write(f"{host} {op} {json.dumps(params, sort_keys=True)}\n")
+    if op == "ping":
+        say({"id": request["id"], "result": {"runtime": "typescript", "protocol": {"version": 1, "operations": reads}}})
+    elif op == "portfolio":
+        rows = [{"name": "Atlas", "session": "Atlas lead", "effort": True, "live": True},
+                {"name": "scratch", "session": "scratch", "effort": False, "live": True}]
+        if host == "local":
+            rows.append({"name": "Beacon", "session": "Beacon", "effort": True, "live": False})
+        say({"version": 1, "id": request["id"], "result": rows})
+    elif op == "board":
+        revision = {"host": host, "epoch": "e", "sequence": 1, "observedAt": "2026-12-16T10:00:00Z"}
+        say({"version": 1, "id": request["id"], "result": {"name": params["effort"], "host": host, "revision": revision, "blocks": []}})
+    elif op == "archived" and mode != "none":
+        blocks = [] if mode == "empty" else ARCHIVES.get((host, params["effort"]), [])
+        say({"version": 1, "id": request["id"], "result": blocks})
+    else:
+        say({"version": 1, "id": request["id"], "code": "unsupported_operation", "error": f"{op} is not offered"})
