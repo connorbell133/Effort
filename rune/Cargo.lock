@@ -112,6 +112,7 @@ name = "effort-rune"
 version = "0.1.0"
 dependencies = [
  "rune",
+ "rune-notify",
  "serde_json",
  "sha2",
 ]
@@ -395,6 +396,7 @@ dependencies = [
  "raw-window-handle",
  "rune-a11y",
  "rune-core",
+ "rune-dbus",
  "rune-edit",
  "rune-gpu",
  "rune-image",
@@ -565,6 +567,21 @@ dependencies = [
 name = "rune-motion"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=0c088668f4ddad92ceab898561adced221d9dfbe#0c088668f4ddad92ceab898561adced221d9dfbe"
+
+[[package]]
+name = "rune-notify"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=0c088668f4ddad92ceab898561adced221d9dfbe#0c088668f4ddad92ceab898561adced221d9dfbe"
+dependencies = [
+ "block2",
+ "js-sys",
+ "objc2",
+ "rune-core",
+ "rune-dbus",
+ "rune-win32",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+]
 
 [[package]]
 name = "rune-objc"

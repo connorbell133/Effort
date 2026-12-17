@@ -2,6 +2,7 @@
 
 mod engine;
 mod fixture;
+mod integrations;
 mod live;
 mod model;
 mod operator;
@@ -40,6 +41,10 @@ pub struct Shell {
     live: Option<live::Live>,
     /// Inbox marks and filters, and what this window sent.
     operator: operator::Operator,
+    /// Inbox items shown as macOS notifications, and their clicks.
+    notes: integrations::notes::Notes,
+    /// The files attached to each draft, sent with it.
+    attachments: HashMap<Target, Vec<integrations::attachments::Attachment>>,
 }
 
 /// `RightPanelTabs`'s surfaces.
@@ -63,6 +68,8 @@ impl Shell {
             menu: None,
             live: None,
             operator: operator::Operator::default(),
+            notes: Default::default(),
+            attachments: HashMap::new(),
             grain: Pixels::from_rgba(
                 theme::GRAIN_TILE,
                 theme::GRAIN_TILE,
@@ -143,13 +150,14 @@ fn shell() -> AppSpec<Shell> {
             let installed = std::env::var("EFFORT_RUNE_ENGINE")
                 .map_or(engine::transport::bundled(), |v| v == "installed");
             if installed && s.live.is_none() {
+                s.notes.listen(wake.clone());
                 s.connect(
                     vec![("local".into(), engine::transport::installed_relay())],
                     wake,
                 );
             }
         }),
-        poll: Some(|s, now, tx| s.poll(now, tx)),
+        poll: Some(|s, now, tx| s.open_clicked(tx) | s.poll(now, tx)),
         ..AppSpec::new(
             if engine::transport::bundled() {
                 "Effort Rune Preview"

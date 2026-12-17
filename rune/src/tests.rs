@@ -1582,3 +1582,143 @@ fn the_inbox_is_styled_as_the_renderers() {
     assert_eq!(count.text_color, Some(p.muted));
     assert_eq!(count.text_style.unwrap().weight, 400.0);
 }
+
+/// EFT-366: the live composer offers the paperclip as `ChatComposer` does where the client can
+/// upload, and no mic, as it does where `dictation` is not offered. Cancelling the Open panel and
+/// a file gone before the send both leave the draft as it was; a notification click opens its
+/// own host, effort and worker.
+#[test]
+fn attachments_keep_the_draft_and_a_notification_click_opens_its_worker() {
+    let log = std::env::temp_dir().join(format!("rune-attach-{}", std::process::id()));
+    let lost = std::path::PathBuf::from(format!("{}.lost", log.display()));
+    let _ = std::fs::remove_file(&log);
+    std::fs::write(&lost, "").unwrap(); // every send is delivered
+    let relay = [
+        "python3",
+        "-c",
+        OPERATOR_RELAY,
+        log.to_str().unwrap(),
+        OPERATOR_REPLAY,
+    ]
+    .map(String::from);
+    let mut rt = window_sized((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.connect(
+            vec![("local".into(), relay.to_vec())],
+            std::sync::Arc::new(|| {}),
+        )
+    });
+    let a = Target::worker("local", "Atlas", "block:a");
+    let b = Target::worker("local", "Atlas", "block:b");
+    pump(&mut rt, "the board", |n| {
+        node(n, &a.key("worker")).is_some()
+    });
+    open_by_keyboard(&mut rt, &a);
+    let nodes = tree(&rt);
+    let attach = node(&nodes, &a.key("attach")).expect("the paperclip");
+    assert_eq!(attach["name"], "Attach files");
+    assert!(!has_state(&attach, "disabled"));
+    assert!(
+        node(&nodes, &a.key("dictate")).is_none(),
+        "no mic without dictation"
+    );
+
+    let draft = "Look at these";
+    rt.update(|s, _| s.drafts.entry(a.clone()).or_default().text = draft.into());
+    let dir = std::env::temp_dir().join(format!("rune-attach-files-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (kept, gone) = (dir.join("kept.txt"), dir.join("gone.txt"));
+    std::fs::write(&kept, "kept").unwrap();
+    std::fs::write(&gone, "gone").unwrap();
+
+    // Cancel: nothing changes, and the caret is back in the draft.
+    act(&mut rt, &a.key("attach"), Action::Click);
+    assert!(rt.file_dialog().is_some(), "the Open panel is up");
+    rt.resolve_file_dialog_files(None).unwrap();
+    rt.frame(0.0);
+    let nodes = tree(&rt);
+    assert!(node(&nodes, &a.key("attachments")).is_none());
+    assert!(has_state(
+        &node(&nodes, &a.key("composer")).unwrap(),
+        "focused"
+    ));
+    assert_eq!(read(&mut rt, |s| s.drafts[&a].text.clone()), draft);
+
+    // Two files, one of which is gone before the send: refused by name, nothing sent or lost.
+    act(&mut rt, &a.key("attach"), Action::Click);
+    rt.resolve_file_dialog_files(Some(vec![kept.clone(), gone.clone()]))
+        .unwrap();
+    rt.frame(0.0);
+    let row = |n: usize| model::item_key("attachment", &a, &n.to_string());
+    let nodes = tree(&rt);
+    assert_eq!(node(&nodes, &row(0)).unwrap()["name"], "kept.txt");
+    assert_eq!(node(&nodes, &row(1)).unwrap()["name"], "gone.txt");
+    std::fs::remove_file(&gone).unwrap();
+    act(&mut rt, &a.key("send"), Action::Click);
+    let nodes = tree(&rt);
+    let error = node(&nodes, &a.key("send-error")).unwrap()["name"].clone();
+    assert!(
+        error
+            .as_str()
+            .unwrap()
+            .starts_with("Not sent: gone.txt is no longer available"),
+        "{error}"
+    );
+    assert_eq!(read(&mut rt, |s| s.drafts[&a].text.clone()), draft);
+    assert!(node(&nodes, &row(1)).is_some());
+    assert!(sends(&log).is_empty());
+
+    // Removing it sends the text and the kept file's copy, once, to this worker on this host.
+    let remove = model::item_key("attachment-remove", &a, "1");
+    assert_eq!(node(&nodes, &remove).unwrap()["name"], "Remove gone.txt");
+    act(&mut rt, &remove, Action::Click);
+    act(&mut rt, &a.key("send"), Action::Click);
+    pump(&mut rt, "the delivered message", |n| {
+        keyed(n, "pending:").is_empty()
+    });
+    let sent = sends(&log);
+    assert_eq!(sent.len(), 1);
+    let params: Value = serde_json::from_str(sent[0].trim_start_matches("block.send ")).unwrap();
+    assert_eq!(
+        (params["effort"].clone(), params["block"].clone()),
+        ("Atlas".into(), "block:a".into())
+    );
+    let (text, path) = params["text"].as_str().unwrap().split_once('\n').unwrap();
+    assert_eq!(text, draft);
+    assert!(
+        path.starts_with(&format!(
+            "{}/Atlas/uploads/a/",
+            integrations::attachments::state_root().display()
+        )),
+        "{path}"
+    );
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "kept");
+    let nodes = tree(&rt);
+    assert!(node(&nodes, &a.key("attachments")).is_none());
+    assert_eq!(read(&mut rt, |s| s.drafts[&a].text.clone()), "");
+
+    // A click on Worker B's notification, through the handler macOS calls, opens Worker B.
+    rt.update(|s, _| {
+        let click = s.notes.on_click(std::sync::Arc::new(|| {}));
+        let note = integrations::notes::Note {
+            key: "k".into(),
+            title: "Question · Atlas".into(),
+            body: "Which port?".into(),
+            target: b.clone(),
+        };
+        click(rune_notify::Click {
+            id: integrations::notes::id(&note),
+            info: integrations::notes::info(&note),
+        });
+    });
+    rt.update(|s, tx| assert!(s.open_clicked(tx)));
+    rt.frame(0.0);
+    assert_eq!(selected_rows(&tree(&rt)), [b.key("worker")]);
+    rt.update(|s, tx| assert!(!s.open_clicked(tx), "a click opens once"));
+
+    for f in [&log, &lost] {
+        std::fs::remove_file(f).unwrap();
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::remove_dir_all(integrations::attachments::state_root()).unwrap();
+}
