@@ -117,18 +117,23 @@ try {
     result.promptAt = new Date().toISOString();
     writeFileSync(join(out, "prompt-up"), result.promptAt);
     log("PROMPT", { bundleId: process.env.RUNE_BUNDLE_ID, app: appName, pid, at: result.promptAt, line: auth.prompt });
-    tell(`The macOS notification permission prompt is up for "${appName}" (bundle ${process.env.RUNE_BUNDLE_ID}, PID ${pid}, ${bundle}). Nothing here clicks it. Waiting up to ${minutes} min; on Allow a second question follows and its banner should open Worker A of ${effort}.`);
+    tell(`The macOS notification permission prompt is up for "${appName}" (bundle ${process.env.RUNE_BUNDLE_ID}, PID ${pid}, ${bundle}). Nothing here clicks it. Waiting up to ${minutes} min; on Allow ${process.env.NOTIFY_FIRST_ONLY === "1" ? "the first" : "a second question follows and its"} banner should open Worker A of ${effort}.`);
   }, 1000);
   // The question arrives; Rune posts it. Then a person clicks Allow (first run) and the banner.
   const deadline = Date.now() + minutes * 60_000;
   // An early refusal is not the end: a prompt may still come. On a grant, Worker A's first question
   // is answered in its own terminal, so it asks a second one after OPERATOR_ANSWER_SECS.
-  let answered = false;
+  // NOTIFY_FIRST_ONLY=1 answers nothing: the first question's own banner is the one to prove and click.
+  const firstOnly = process.env.NOTIFY_FIRST_ONLY === "1";
+  let answered = false, sent = false;
   while (Date.now() < deadline && !stopAsked() && alive()) {
     if (auth.granted && !answered) {
       answered = true;
       result.grantedAt = new Date().toISOString();
       log("GRANTED", { line: auth.granted });
+    }
+    if (auth.granted && !firstOnly && !sent) {
+      sent = true;
       execFileSync("rex", ["--autostart=false", "block", "send", "-b", block, "main\n"]);
       log("answered-1", { next: "Question 2 in about " + (process.env.OPERATOR_ANSWER_SECS ?? 5) + " s" });
       tell(`Notification permission granted for "${appName}". Question 2 comes in a few seconds; its banner should open Worker A of ${effort} on local.`);
