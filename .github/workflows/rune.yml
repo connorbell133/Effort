@@ -7,6 +7,13 @@ on:
       - 'tests/fixtures/rune/**'
       - 'engine/protocol/operations-v1.json'
       - '.github/workflows/rune.yml'
+      # What the preview bundles as its terminal helper (rune/scripts/terminal/bundle.mjs).
+      - 'apps/desktop/src/main/rexTerminal.ts'
+      - 'apps/desktop/src/main/sdkRelay.ts'
+      - 'apps/desktop/src/main/terminalDecoder.ts'
+      - 'apps/desktop/package.json'
+      - 'apps/desktop/pnpm-lock.yaml'
+      - 'packages/client-ts/**'
   push:
     branches: [main]
     paths:
@@ -14,6 +21,13 @@ on:
       - 'tests/fixtures/rune/**'
       - 'engine/protocol/operations-v1.json'
       - '.github/workflows/rune.yml'
+      # What the preview bundles as its terminal helper (rune/scripts/terminal/bundle.mjs).
+      - 'apps/desktop/src/main/rexTerminal.ts'
+      - 'apps/desktop/src/main/sdkRelay.ts'
+      - 'apps/desktop/src/main/terminalDecoder.ts'
+      - 'apps/desktop/package.json'
+      - 'apps/desktop/pnpm-lock.yaml'
+      - 'packages/client-ts/**'
   workflow_dispatch:
 
 permissions:
