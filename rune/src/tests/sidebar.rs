@@ -421,3 +421,52 @@ fn the_native_command_b_toggles_and_saves_the_sidebar() {
     );
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
+
+/// Settings over a resized sidebar (EFT-381's modal): opened from the sidebar's button, the modal
+/// holds focus and the rail behind it is inert, out of the tree, refusing focus, skipped by Tab
+/// and deaf to a drag. Escape gives focus back to the button, with the rail at the same width.
+#[test]
+fn settings_opens_over_the_rail_and_returns_to_it_at_its_width() {
+    let mut rt = observed((1280.0, 800.0));
+    drag(&mut rt, 272.0, 400.0);
+    assert_eq!(width(&rt), 400.0);
+
+    act(&mut rt, "settings", Action::Click);
+    let nodes = tree(&rt);
+    assert!(has_state(
+        &node(&nodes, settings::MODAL).expect("Settings opens"),
+        "focused"
+    ));
+    assert!(
+        node(&nodes, "sidebar-rail").is_none(),
+        "inert behind the modal"
+    );
+    assert!(!rt.accessibility_action("sidebar-rail", Action::Focus, None));
+    for _ in 0..10 {
+        press(&mut rt, Key::Tab);
+        assert!(!has_state(&rail_or_null(&rt), "focused"));
+    }
+    drag(&mut rt, 401.0, 600.0);
+    assert!(
+        read(&mut rt, |s| s.settings.is_some()),
+        "a press there stays in Settings"
+    );
+    assert_eq!(chosen(&mut rt), Some(400.0));
+
+    press(&mut rt, Key::Escape);
+    assert!(read(&mut rt, |s| s.settings.is_none()));
+    assert_eq!(
+        rt.elements()
+            .into_iter()
+            .find(|e| e.focused)
+            .and_then(|e| e.key)
+            .as_deref(),
+        Some("settings")
+    );
+    assert_eq!(width(&rt), 400.0);
+    assert_eq!(rail(&rt)["range"][0], 400.0);
+}
+
+fn rail_or_null(rt: &Runtime<Shell>) -> Value {
+    node(&tree(rt), "sidebar-rail").unwrap_or_default()
+}
