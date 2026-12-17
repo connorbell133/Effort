@@ -231,9 +231,17 @@ async function openRune(tag) {
   await rpc("record.start", { path: join(out, `rune-${tag}.mp4`), fps: 24, maxDuration: 300 }).catch(error => { quitEarly(); throw error; });
   const quit = async () => {
     await rpc("record.stop").catch(error => log("record-stop", { message: error.message }));
-    await rpc("quit").catch(() => child.kill());
-    await until("Rune quitting", () => child.exitCode !== null || child.signalCode !== null, 15000).catch(() => child.kill());
-    log("rune-quit", { tag, pid: child.pid, exit: child.exitCode });
+    // The inspector refuses quit without confirm. Its reply can be lost as the process exits, so the exit decides.
+    const asked = rpc("quit", { confirm: true }).then(() => null, error => error.message);
+    const exited = () => child.exitCode !== null || child.signalCode !== null;
+    let killed = false;
+    await until("Rune quitting", exited, 15000).catch(async () => {
+      killed = true;
+      child.kill();
+      await until("Rune killed", exited, 5000).catch(() => {});
+    });
+    const quitError = await Promise.race([asked, delay(0).then(() => "no reply before exit")]);
+    log(killed ? "rune-killed" : "rune-quit", { tag, pid: child.pid, exit: child.exitCode, signal: child.signalCode, quitError });
   };
   return { child, rpc, tree, node, press, type, snap, quit };
 }
