@@ -57,6 +57,19 @@ Limits of this stage:
 
 `tests/live_relay.rs` and `shows_one_live_worker_in_the_window` in `src/tests.rs` are ignored by default. They check one real worker against a private Effort stage; the header of `live_relay.rs` says how to run them.
 
+## The effort dashboard
+
+Opening a session from the sidebar (its row, `session:HOST:SESSION`) shows its dashboard, as the renderer's `/$host/$effort` route shows `EffortDashboard`. `src/dashboard/` holds it: `home.rs` reads one effort's Board, `map.rs` ports `shared/checkoutMap.ts`, `archive.rs` binds Archive effort to its preview, and `view.rs` draws the page.
+
+- The header shows the session's label / **Dashboard**, then Sweep, Retire, Burst and More actions. Sweep, Retire and Archive effort are an effort's only: a plain Rex session offers none of them and says "Not an effort" (EFT-318). A link that resolves to nothing shows no page and offers no action (EFT-317).
+- **At a glance** counts Working, Needs you, Done, Ready to merge and Live bursts from each block's one status, and says who acts for the effort (Engine).
+- **Checkouts** is the checkout map of every live effort of the project on that host, or only this effort's (**This effort**). A lane is one checkout on one host. Its description names the efforts that know it and the one whose burst made it. Another effort's worktree (`elsewhere` in this effort's Board) is that effort's lane, even when a closed burst of this effort made it. Agent dots carry their own effort and host. Finished checkouts (PR merged or closed, nobody working) fold under their parent.
+- **Archive effort** (More actions) shows the engine's preview: what it does, then what it leaves on disk. Confirming may send only `upkeep.apply` for the previewed effort and host, with the `expected` resources the preview listed. Once the effort's blocks, queue or checkouts change, the preview confirms nothing until it is read again. The engine leaves other efforts' worktrees out of the preview and refuses stale resources.
+
+The fixture (`tests/fixtures/rune/dashboard/shared-checkout.json`) adds Boards for the navigation fixture's sessions: Atlas and Beacon on this Mac share `/r/app`. Atlas has a closed burst's merged worktree and a worktree its closed burst made that Beacon now works in. Beacon is read as Atlas's project sibling, as the renderer reads it from the portfolio, and is not in the sidebar.
+
+Limits of this stage: confirming Archive, Sweep, Retire, Burst, lane actions and agent dots are unavailable, so nothing is sent. With the installed engine the map shows the open effort's checkouts and those of every live effort with the same portfolio `projectKey` on that host. Archive effort reads `upkeep.preview` (`close`) from the effort's own host; when the Board changes under an open preview it says the preview is stale and reads it again, as the renderer does. The Inbox, Blocks, Work, Services, Setup and Handoff sections, Last activity, the project dashboard and the closed-effort page are not ported yet.
+
 ## Answer a worker
 
 A worker's status comes from the engine's Board as in the renderer's `blockStatus`: **Needs you** while the Inbox holds an unconfirmed question from it, then Working, Accepted, Unfinished, Done, Exited and Idle. The sidebar row, its pill, the Bursts row and the Inbox agree because they read the same rows. The conversation's status line shows the block's own Rex state, as the renderer's header does.
@@ -192,5 +205,17 @@ Run `cargo run --locked -- --tree /tmp/effort-rune-tree.json` to export the head
 | `conversation-status` | `status` | The worker's state, or a link error: `host-not-found`, `host-unavailable`, `host-mismatch`, `page-not-found`, `session-not-found`, `worker-not-found` |
 | `link-error` | — | What the link named that the window cannot show |
 | `history-back`, `history-forward` | `button` | Go back and Go forward (⌘[ and ⌘]); `disabled` when there is nothing to return to |
+| `dashboard:HOST:SESSION` | `main` | A session's dashboard; `dashboard-intro:…`, `dashboard-glance:…` and `metric-NAME:…` (`metric-needs-you`, `metric-last-activity`, `metric-prs-checked`) are its intro, At a glance and each metric, eight to a line from 1280 points, four from 768, else three |
+| `dashboard-tabs:HOST:SESSION`, `dashboard-tab-{dashboard,orchestrator}:…` | `group`, `button` | The Dashboard and Orchestrator tabs of an effort with a lead; Orchestrator opens the lead's chat |
+| `dashboard-project:HOST:SESSION`, `dashboard-project-open:…`, `dashboard-task:…`, `dashboard-observed:…` | `group`, `button`, text | The project row (its Project dashboard button is not connected), the lead's task and when the Board was observed |
+| `dashboard-needs-you:HOST:SESSION`, `needs-you-item:HOST:SESSION:ID`, `needs-you-open:…:ID` | `group`, `link` | Needs you: asks, then merge decisions, each with Open chat where its block is listed |
+| `dashboard-blocks:HOST:SESSION`, `dashboard-block:HOST:SESSION:BLOCK`, `dashboard-block-rex:…:BLOCK` | `group`, `button` | Blocks: the lead, then each burst under the one that started it; a row opens its chat and names its checkout. Open in Rex ends each row, disabled in this build |
+| `dashboard-away:HOST:SESSION` | `alert` | Showing the last Board of a session whose host stopped answering; the header then offers no actions |
+| `dashboard-{sweep,retire,burst,make-effort}:HOST:SESSION` | `button` | Header actions, disabled in this build; Sweep and Retire only for an effort, Make this an effort only for a plain session |
+| `dashboard-more:HOST:SESSION`, `dashboard-menu-{sweep,retire,archive-effort}:…` | `button`, `menu-item` | More actions and its items; Archive effort opens the preview where one can be read |
+| `checkouts-scope-{project,effort}:HOST:SESSION` | `button` | Project or This effort on the checkout map |
+| `checkout-lane:HOST:SESSION:LANE`, `checkout-fold-toggle:HOST:SESSION:LANE` | `listitem`, `button` | A checkout row (`LANE` is `host:path`, percent-encoded); its description names its owners. The fold row under a lane unfolds its finished checkouts |
+| `checkout-agent:HOST:EFFORT:BLOCK:LANE` | `button` | An agent on a lane, keyed by its own effort, disabled in this build |
+| `archive-dialog:HOST:SESSION`, `archive-confirm:…`, `archive-cancel:…`, `archive-dialog-close:…`, `archive-stale:…`, `archive-error:…` | `dialog`, `button`, `alert` | Archive effort's preview; Confirm describes the exact request it would send, or why the preview confirms nothing now. The top-right Close does what Cancel does (Close, once it ran) |
 
 Names stay short (**Worker B**). Descriptions say what a control does and to which worker, session and host, for example “Open the conversation with Worker B (worker b) in Atlas on host studio. Status: working.” Rows report `selected` and `focused`, so an agent can focus a row by key, press Return, and confirm where the window went.

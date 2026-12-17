@@ -43,6 +43,10 @@ pub enum Read {
         session: String,
         block: String,
     },
+    /// `upkeep.preview` of Archive (`close`): a dry run, read-only.
+    Preview {
+        session: String,
+    },
 }
 
 impl Read {
@@ -52,6 +56,7 @@ impl Read {
             Self::Board { .. } => "board",
             Self::Transcript { .. } => "transcript.slice",
             Self::Screen { .. } => "screen",
+            Self::Preview { .. } => "upkeep.preview",
         }
     }
 }
@@ -62,6 +67,12 @@ pub struct SessionRow {
     pub id: String,
     pub effort: bool,
     pub live: bool,
+    /// `projectKey`: efforts with the same key on a host share a project's checkouts.
+    pub project: Option<String>,
+    /// `projectName` and `last_activity`, as the dashboard shows them.
+    pub project_name: Option<String>,
+    pub last_activity: Option<String>,
+    pub project_lead: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,6 +96,8 @@ pub struct WorkerRow {
 pub struct Rows {
     pub workers: Vec<WorkerRow>,
     pub inbox: Vec<InboxItem>,
+    /// The reconciled Board these rows came from, for the effort dashboard to read.
+    pub board: Value,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,6 +138,13 @@ pub enum Update {
         host: String,
         read: Read,
         code: String,
+    },
+    /// Archive's dry run for a session: its lines and the `(id, fingerprint)` it would close.
+    Preview {
+        host: String,
+        session: String,
+        lines: Vec<String>,
+        resources: Vec<(String, String)>,
     },
     /// A write or receipt lookup was answered or lost: [`Reads::submissions`] changed.
     Submissions,
@@ -250,6 +270,14 @@ impl Reads {
                 sessions,
             }),
             Read::Board { .. } => unreachable!("Board replies are reconciled above"),
+            Read::Preview { session } => {
+                preview(result).map(|(lines, resources)| Update::Preview {
+                    host: host.into(),
+                    session: session.clone(),
+                    lines,
+                    resources,
+                })
+            }
             Read::Transcript { .. } => messages(result)
                 .zip(target)
                 .map(|(messages, target)| Update::Transcript { target, messages }),
@@ -486,6 +514,14 @@ impl Reads {
             .collect()
     }
 
+    /// Reads Archive's dry run for `session` on `host`, as the dashboard's dialog asks.
+    pub fn read_preview(&mut self, host: &str, session: &str) -> Vec<Update> {
+        let read = Read::Preview {
+            session: session.into(),
+        };
+        self.request(host, read).into_iter().collect()
+    }
+
     /// Queues a read if the host can answer it. A missing capability is reported with no frame.
     fn request(&mut self, host: &str, read: Read) -> Option<Update> {
         let link = self.links.get_mut(host)?;
@@ -511,6 +547,7 @@ impl Reads {
             }
             // The desktop's `screenTail`: 64 KiB of the block's screen.
             Read::Screen { block, .. } => json!({"block": block, "bytes": 65536}),
+            Read::Preview { session } => json!({"effort": session, "action": "close"}),
         };
         let frame = if link.version == 0 {
             let mut frame = params;
@@ -596,9 +633,30 @@ fn sessions(result: &Value) -> Option<Vec<SessionRow>> {
                 id: string(&s["name"])?,
                 effort: s["effort"].as_bool()?,
                 live: s["live"].as_bool()?,
+                project: string(&s["projectKey"]),
+                project_name: string(&s["projectName"]),
+                last_activity: string(&s["last_activity"]),
+                project_lead: s["isProjectLead"] == true,
             })
         })
         .collect()
+}
+
+/// Archive's lines and the `(id, fingerprint)` of each resource it would close.
+type Dry = (Vec<String>, Vec<(String, String)>);
+
+fn preview(result: &Value) -> Option<Dry> {
+    let lines = result["lines"]
+        .as_array()?
+        .iter()
+        .map(string)
+        .collect::<Option<_>>()?;
+    let resources = result["resources"]
+        .as_array()?
+        .iter()
+        .map(|r| Some((string(&r["id"])?, string(&r["fingerprint"])?)))
+        .collect::<Option<_>>()?;
+    Some((lines, resources))
 }
 
 fn workers_update(host: &str, session: &str, rows: Rows) -> Update {

@@ -284,6 +284,7 @@ fn rows(home: &Value) -> Option<Rows> {
     Some(Rows {
         workers,
         inbox: inbox(&home["inbox"])?,
+        board: home.clone(),
     })
 }
 
