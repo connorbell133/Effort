@@ -2,12 +2,20 @@
 
 use rune::a11y::Action;
 
+use std::borrow::Cow;
+
+use serde_json::Value;
+
 use super::{Part, parts};
-use crate::model::Target;
+use crate::engine::Message;
+use crate::model::{Line, Target};
 use crate::tests::{act, has_state, node, rect, tree, window_sized};
 
 fn code<'a>(language: &'a str, code: &'a str) -> Part<'a> {
-    Part::Code { language, code }
+    Part::Code {
+        language,
+        code: Cow::Borrowed(code),
+    }
 }
 
 #[test]
@@ -46,7 +54,33 @@ fn fences_split_a_message() {
         parts("```js\n```\n``` py\n1\n```"),
         [code("js", ""), code("py", "1")]
     );
-    assert_eq!(parts("  ```txt\r\nx\r\n  ```\r\n"), [code("txt", "x\r")]);
+}
+
+/// The code each block's Copy writes is remark's for the renderer (`MarkdownCodeBlock`'s
+/// `handleCopy`), as `react-markdown` 10.1 gives it for these inputs: line endings kept as
+/// written, the last one dropped, and up to the fence's indentation taken off each line.
+#[test]
+fn copied_code_matches_the_renderers_parser() {
+    for (text, want) in [
+        (
+            "Run:\n\n```sh\nls -la\necho hi\n```\n\nDone.",
+            "ls -la\necho hi",
+        ),
+        ("  ```txt\r\nx\r\ny\r\n  ```\r\n", "x\r\ny"),
+        ("  ```\n  a\n    b\n c\n  ```", "a\n  b\nc"),
+        ("Here:\n```rust\nfn main() {\n", "fn main() {"),
+        ("```js\n```", ""),
+        ("```\r\nopen with CRLF\r\n", "open with CRLF"),
+    ] {
+        let copied: Vec<_> = parts(text)
+            .into_iter()
+            .filter_map(|p| match p {
+                Part::Code { code, .. } => Some(code.into_owned()),
+                Part::Prose(_) => None,
+            })
+            .collect();
+        assert_eq!(copied, [want], "{text:?}");
+    }
 }
 
 #[test]
@@ -82,7 +116,8 @@ fn code_blocks_are_keyed_per_host_wrap_and_copy() {
             .map(|w| w.output.len() - 1)
             .unwrap()
     });
-    let block = |t: &Target| format!("{}:{i}:1", t.key("code-block"));
+    // A fixture line has no message ID: its blocks are keyed by row, then by fence.
+    let block = |t: &Target| format!("{}:row:{i}:0", t.key("code-block"));
     crate::tests::open_by_keyboard(&mut rt, &local);
 
     let nodes = tree(&rt);
@@ -161,4 +196,82 @@ fn code_blocks_are_keyed_per_host_wrap_and_copy() {
     let w = node(&nodes, &format!("{}:wrap", block(&studio))).unwrap();
     assert!(has_state(&w, "checked"), "{w}");
     assert!(node(&nodes, &wrap).is_none());
+}
+
+fn live(id: &str, text: &str) -> Line {
+    crate::live::line(
+        Message {
+            id: id.into(),
+            role: "assistant".into(),
+            text: text.into(),
+            sender: Value::Null,
+        },
+        None,
+    )
+}
+
+/// A block's key and state follow its engine message ID, not its row, as earlier rows are
+/// loaded above it or dropped; the second fence of a message keeps its own ordinal.
+#[test]
+fn block_state_follows_the_message_id_across_prepends_and_truncation() {
+    let mut rt = window_sized((960.0, 600.0));
+    let local = Target::worker("local", "atlas", "b");
+    let two = "```sh\nfirst\n```\nbetween\n```sh\nsecond\n```";
+    let set = |rt: &mut rune::Runtime<crate::Shell>, lines: Vec<Line>| {
+        rt.update(|s, _| {
+            let w = s
+                .nav
+                .sessions
+                .iter_mut()
+                .find(|s| s.host == "local" && s.id == "atlas")
+                .and_then(|s| s.workers.iter_mut().find(|w| w.id == "b"))
+                .unwrap();
+            w.output = lines;
+        });
+        rt.frame(0.0);
+    };
+    set(&mut rt, vec![live("msg-7", two)]);
+    crate::tests::open_by_keyboard(&mut rt, &local);
+    let key = |k: usize| format!("{}:message:msg-7:{k}", local.key("code-block"));
+    act(&mut rt, &format!("{}:wrap", key(1)), Action::Click);
+
+    let checked = |rt: &rune::Runtime<crate::Shell>, k: usize| {
+        has_state(
+            &node(&tree(rt), &format!("{}:wrap", key(k))).expect("the block"),
+            "checked",
+        )
+    };
+    assert!(checked(&rt, 0) && !checked(&rt, 1));
+    // Earlier messages loaded above it, one with its own block; then everything before it dropped.
+    set(
+        &mut rt,
+        vec![
+            live("msg-5", "```sh\nolder\n```"),
+            live("msg-6", "plain"),
+            live("msg-7", two),
+        ],
+    );
+    assert!(checked(&rt, 0) && !checked(&rt, 1), "kept across a prepend");
+    let older = format!("{}:message:msg-5:0:wrap", local.key("code-block"));
+    assert!(has_state(&node(&tree(&rt), &older).unwrap(), "checked"));
+    set(&mut rt, vec![live("msg-7", two)]);
+    assert!(
+        checked(&rt, 0) && !checked(&rt, 1),
+        "kept across truncation"
+    );
+    // An ID with the key's separators stays one segment, and never meets the row namespace.
+    set(&mut rt, vec![live("a:b/c", two)]);
+    let nodes = tree(&rt);
+    assert!(
+        node(
+            &nodes,
+            &format!("{}:message:a%3Ab%2Fc:0", local.key("code-block"))
+        )
+        .is_some()
+    );
+    assert!(
+        nodes
+            .iter()
+            .all(|n| !n["key"].as_str().unwrap_or("").contains(":row:"))
+    );
 }

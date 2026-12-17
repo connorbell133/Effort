@@ -1629,6 +1629,7 @@ fn transcript(s: &Shell, target: &Target, session: &Session, worker: &Worker, p:
         let body = crate::code_block::view::message(
             s,
             target,
+            line.id.as_deref(),
             i,
             format!("{messages}:{i}"),
             &line.text,

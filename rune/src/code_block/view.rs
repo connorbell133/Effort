@@ -7,7 +7,7 @@ use rune::{El, Tx, col, icon, row, text};
 
 use super::{Part, parts};
 use crate::Shell;
-use crate::model::Target;
+use crate::model::{Target, encode_key};
 use crate::theme::{self, Palette};
 
 /// `font-mono` at `--font-size-code` (13 px by default) in the frame's `leading-snug` (1.375).
@@ -21,12 +21,16 @@ const TITLE: TextStyle = TextStyle::new(11.0, 400.0).lh(16.0).family(Family::Mon
 const BLOCK_GAP: f32 = 0.65 * 16.0;
 
 /// A message's text: one wrapping text keyed `key`, as before, when it has no fenced block;
-/// else its stretches of text (`key:n`) and code blocks, each block keyed from `code-block` on
-/// this worker's target with the message `index` and its place `n`. `to` names the worker for
-/// the blocks' descriptions.
+/// else its stretches of text (`key:n`, by place) and code blocks. Each block is keyed on this
+/// worker's target by the engine's message `id` and the block's ordinal among the message's
+/// fences (`code-block:…:message:<id>:<k>`), so state stays with it when rows before it come or
+/// go; a fixture line without an ID uses its row `index` (`code-block:…:row:<index>:<k>`).
+/// `to` names the worker for the blocks' descriptions.
+#[allow(clippy::too_many_arguments)]
 pub fn message(
     s: &Shell,
     target: &Target,
+    id: Option<&str>,
     index: usize,
     key: String,
     body: &str,
@@ -37,18 +41,22 @@ pub fn message(
     if !parts.iter().any(|part| matches!(part, Part::Code { .. })) {
         return prose(body, key, p);
     }
+    let base = match id {
+        Some(id) => encode_key(
+            &format!("{}:message", target.key("code-block")),
+            [&id.to_owned()],
+        ),
+        None => format!("{}:row:{index}", target.key("code-block")),
+    };
     let mut out = col().gap(BLOCK_GAP);
+    let mut fences = 0;
     for (n, part) in parts.into_iter().enumerate() {
         out = out.child(match part {
             Part::Prose(t) => prose(t, format!("{key}:{n}"), p),
-            Part::Code { language, code } => block(
-                s,
-                format!("{}:{index}:{n}", target.key("code-block")),
-                language,
-                code,
-                to,
-                p,
-            ),
+            Part::Code { language, code } => {
+                fences += 1;
+                block(s, format!("{base}:{}", fences - 1), language, &code, to, p)
+            }
         });
     }
     out
