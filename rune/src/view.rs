@@ -22,7 +22,7 @@ use crate::operator::{FILTERS, Operator};
 use crate::theme::{self, Palette, SM, SM_MEDIUM, XS, XS_MEDIUM};
 use crate::{Panel, Shell};
 
-const UNAVAILABLE: &str = "Unavailable in this build, so nothing is sent.";
+pub(crate) const UNAVAILABLE: &str = "Unavailable in this build, so nothing is sent.";
 const NOT_CONNECTED: &str = "Shown as Effort shows it, but not connected in this build.";
 
 pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
@@ -68,6 +68,21 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
             .map(|session| (t, session))
     }) {
         shell = shell.child(row_menu(menu.0, menu.1, &p));
+    }
+    if let Some(menu) = s.dashboard.menu.as_ref().and_then(|t| {
+        s.nav
+            .session(&t.host, &t.session)
+            .map(|session| (t, session))
+    }) {
+        shell = shell.child(crate::dashboard::more_menu(
+            &s.dashboard,
+            menu.0,
+            menu.1,
+            &p,
+        ));
+    }
+    if let Some(dialog) = crate::dashboard::archive_dialog(s, &p) {
+        shell = shell.child(dialog);
     }
     if let (Some(n), true, Some(_)) = (s.operator.filter_menu, s.panel == Panel::Inbox, &worker) {
         shell = shell.child(filter_menu(s, n, &p));
@@ -923,10 +938,11 @@ fn conversation(s: &Shell, docked: bool, p: &Palette) -> El {
                         .child(composer(s, target, session, worker, p))
                 }
                 None => {
+                    // `EffortDashboard`'s breadcrumb: the session's label, then Dashboard.
                     let mut crumbs = breadcrumb(
-                        host_label(&session.host).to_owned(),
-                        format!("Session {} · {}", session.id, session.host),
-                        &session.name,
+                        session.name.clone(),
+                        format!("{} · {}", session.name, host_label(&session.host)),
+                        "Dashboard",
                         None,
                         p,
                     );
@@ -941,7 +957,13 @@ fn conversation(s: &Shell, docked: bool, p: &Palette) -> El {
                                 .fill(p.muted_surface),
                         );
                     }
-                    pane.child(header(Some(crumbs), docked))
+                    let bar = row()
+                        .gap(12.0)
+                        .center_y()
+                        .child(crumbs.grow(1.0).min_w(0.0))
+                        .child(crate::dashboard::actions(s, target, session, p));
+                    pane.child(header(Some(bar), docked))
+                        .child(crate::dashboard::page(s, target, session, p))
                 }
             }
         }
@@ -1545,7 +1567,7 @@ fn text_owned(line: &str, key: String, p: &Palette) -> El {
 }
 
 /// `Button size="xs" variant="outline"` (`h-6 gap-1.5 px-[7px] text-xs`, icon `size-3.5`).
-fn small_button(
+pub(crate) fn small_button(
     key: String,
     label: &str,
     description: String,

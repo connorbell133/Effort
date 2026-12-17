@@ -457,3 +457,16 @@ pub static WORDMARK: Icon = Icon::svg(
 );
 /// `aspect-[5089/1495] h-5`.
 pub const WORDMARK_SIZE: (f32, f32) = (20.0 * 5089.0 / 1495.0, 20.0);
+
+lucide!(
+    POWER,
+    "power",
+    "2",
+    r#"<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>"#
+);
+lucide!(
+    TRIANGLE_ALERT,
+    "triangle-alert",
+    "2",
+    r#"<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>"#
+);

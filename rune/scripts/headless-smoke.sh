@@ -15,6 +15,8 @@ run --script scripts/navigate-workers.json --at 1.5 --tree "$output/menu.json"
 run --script scripts/navigate-workers.json --at 2.0 --size 1280x800 --tree "$output/dock.json"
 run --script scripts/navigate-workers.json --at 2.4 --tree "$output/sheet-inbox.json"
 run --script scripts/navigate-workers.json --at 2.8 --tree "$output/sheet-bursts.json"
+run --script scripts/dashboard.json --at 0.4 --size 1280x800 --tree "$output/dashboard.json"
+run --script scripts/dashboard.json --at 1.0 --size 1280x800 --tree "$output/archive.json"
 
 python3 -I - "$output" <<'PY'
 import json
@@ -187,6 +189,22 @@ for snapshot, role, selected_tab in (
         config = expect(panel, "burst-config:studio:atlas:b", "button", "expanded", "focused")
         assert {"focus", "click", "collapse"} <= set(config["actions"]), config
         assert expect(panel, "burst:studio:atlas:b", "button")["current"] == "page"
+
+# A session opens its dashboard: Atlas and Beacon share /r/app, each lane names its owners.
+dash = read("dashboard.json")
+for purpose in ("dashboard-sweep", "dashboard-retire", "dashboard-burst"):
+    expect(dash, f"{purpose}:local:atlas", "button", "disabled")
+expect(dash, "dashboard-more:local:atlas", "button", "collapsed")
+lane = dash["checkout-lane:local:atlas:local%3A%2Fw%2Fhandover"]
+assert lane["description"].endswith("Known to beacon; no burst of these efforts made it."), lane
+assert "checkout-agent:local:beacon:api:local%3A%2Fw%2Fapi" in dash
+assert "checkout-lane:local:atlas:local%3A%2Fw%2Fold-fix" not in dash, "a finished checkout is folded"
+
+archive = read("archive.json")
+confirm = expect(archive, "archive-confirm:local:atlas", "button", "disabled")
+assert confirm["description"].startswith("Would send upkeep.apply for atlas on host local with the 1 resource"), confirm
+kept = [n["name"] for k, n in archive.items() if k.startswith("archive-kept-item:local:atlas:")]
+assert "worktree old-fix (/w/old-fix)" in kept and not any("/w/handover" in k for k in kept), kept
 
 print("Headless smoke passed: host-qualified navigation, draft restoration and control metadata.")
 PY

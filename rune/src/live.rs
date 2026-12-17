@@ -112,6 +112,7 @@ impl Shell {
             .collect();
         self.nav = Navigator::new(inventory, vec![]);
         self.presentation.clear();
+        self.dashboard = crate::dashboard::Dashboard::default();
         let dir = state_dir();
         let mut client = Client::connect(hosts, move || wake());
         let journal = client.use_journal(dir.join("requests.json"));
@@ -275,6 +276,21 @@ impl Shell {
 
     fn apply(&mut self, updates: Vec<Update>) {
         let Some(live) = &mut self.live else { return };
+        // Each effort's dashboard reads its own Board on its own host, as the rows do.
+        for update in &updates {
+            if let Update::Workers {
+                host,
+                session,
+                rows,
+            } = update
+            {
+                let key = (host.clone(), session.clone());
+                match crate::dashboard::home::Home::parse(&rows.board) {
+                    Some(home) => self.dashboard.homes.insert(key, home),
+                    None => self.dashboard.homes.remove(&key),
+                };
+            }
+        }
         live.apply(&mut self.nav, updates);
         // A send settles off screen: a refusal gives the text back to an empty draft, and a
         // delivered one leaves once the conversation shows it.

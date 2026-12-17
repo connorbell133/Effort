@@ -1,0 +1,629 @@
+//! The checkout map's cases from `shared/checkoutMap.test.ts`, then the dashboard fixture's
+//! ownership, plain session and archive preview rules (EFT-362).
+
+use std::collections::HashSet;
+
+use serde_json::{Value, json};
+
+use super::archive::Refusal;
+use super::home::Home;
+use super::map::{self, AgentState, Origin, RowKind, Trouble};
+use super::*;
+use crate::model::Worker;
+
+fn co(path: &str, over: Value) -> Value {
+    let mut c = json!({
+        "path": path, "main": "/r/app", "kind": if path == "/r/app" { "main" } else { "worktree" },
+        "branch": null, "head": null, "base": null, "parent": null, "made_by": null, "writer": null,
+        "helpers": [], "writers": 0, "blocks": [], "changes": 0, "pr": null, "orphan": false, "missing": false,
+    });
+    for (k, v) in over.as_object().unwrap() {
+        c[k] = v.clone();
+    }
+    c
+}
+
+fn block(id: &str, name: &str, role: &str, state: &str) -> Value {
+    json!({ "id": id, "name": name, "role": role, "state": state })
+}
+
+fn home(
+    effort: &str,
+    checkouts: Vec<Value>,
+    blocks: Vec<Value>,
+    prs: Value,
+    asks: &[&str],
+) -> Home {
+    let inbox: Vec<Value> = asks
+        .iter()
+        .map(|b| json!({ "id": format!("ask:{b}"), "kind": "ask", "block": b, "title": "ASK", "text": "" }))
+        .collect();
+    Home::parse(&json!({
+        "host": "local", "name": effort, "blocks": blocks, "prs": prs, "inbox": inbox, "checkouts": checkouts,
+    }))
+    .unwrap()
+}
+
+fn alpha() -> Home {
+    home(
+        "alpha",
+        vec![
+            co(
+                "/r/app",
+                json!({ "branch": "main", "writer": "Orchestrator", "writers": 1, "blocks": ["b:o"] }),
+            ),
+            co(
+                "/w/login",
+                json!({ "branch": "login", "base": "main", "parent": "/r/app", "made_by": "login", "writer": "login",
+                "helpers": ["review"], "writers": 1, "blocks": ["b:l", "b:r"], "changes": 3,
+                "pr": { "repo": "o/app", "n": 7, "state": "open", "url": "u7" } }),
+            ),
+            co(
+                "/w/login-alt",
+                json!({ "branch": "login-alt", "base": "login", "parent": "/w/login", "made_by": "alt", "writer": "alt", "writers": 1, "blocks": ["b:a"] }),
+            ),
+            co(
+                "/w/old",
+                json!({ "branch": "old", "made_by": "old", "pr": { "repo": "o/app", "n": 3, "state": "merged", "url": "u3" } }),
+            ),
+            co("/w/stray", json!({ "branch": "stray", "orphan": true })),
+        ],
+        vec![
+            block("b:o", "Orchestrator", "orchestrator", "idle"),
+            block("b:l", "login", "agent", "working"),
+            block("b:r", "review", "agent", "idle"),
+            block("b:a", "alt", "agent", "idle"),
+        ],
+        json!([{ "url": "u7", "state": "open", "ci": "pass", "merge_ready": false }]),
+        &["b:a"],
+    )
+}
+
+fn names(rows: &[map::Row]) -> Vec<String> {
+    rows.iter()
+        .map(|r| match &r.kind {
+            RowKind::Fold { count, open, .. } => {
+                format!("fold {count}{}", if *open { " open" } else { "" })
+            }
+            RowKind::Lane(l) => l.name.clone(),
+        })
+        .collect()
+}
+
+fn lane<'a>(lanes: &'a [map::Lane], path: &str) -> &'a map::Lane {
+    lanes.iter().find(|l| l.checkout.path == path).unwrap()
+}
+
+#[test]
+fn a_fork_hangs_under_its_parent_any_other_checkout_under_the_main_checkout() {
+    let lanes = map::lanes(&[&alpha()]);
+    assert_eq!(lane(&lanes, "/r/app").origin, Origin::Root);
+    assert_eq!(
+        lane(&lanes, "/w/login").parent_key.as_deref(),
+        Some("local:/r/app")
+    );
+    assert_eq!(lane(&lanes, "/w/login").origin, Origin::Base);
+    assert_eq!(lane(&lanes, "/w/login-alt").origin, Origin::Fork);
+    assert_eq!(
+        map::origin_text(lane(&lanes, "/w/login-alt"), &lanes),
+        "forked from login"
+    );
+    assert_eq!(
+        map::origin_text(lane(&lanes, "/w/login"), &lanes),
+        "off main"
+    );
+}
+
+#[test]
+fn agents_carry_their_state_and_part_and_the_pr_its_checks() {
+    let lanes = map::lanes(&[&alpha()]);
+    let login = lane(&lanes, "/w/login");
+    let agents: Vec<_> = login
+        .agents
+        .iter()
+        .map(|a| (a.name.as_str(), a.state, a.writer))
+        .collect();
+    assert_eq!(
+        agents,
+        [
+            ("login", AgentState::Working, true),
+            ("review", AgentState::Idle, false)
+        ]
+    );
+    assert_eq!(
+        map::tip(login),
+        ["login", "3 uncommitted", "#7 open · checks pass"]
+    );
+    assert_eq!(
+        lane(&lanes, "/w/login-alt").agents[0].state,
+        AgentState::NeedsYou
+    );
+}
+
+#[test]
+fn agent_state_is_the_blocks_one_status() {
+    let state = |state: &str, f: fn(&mut Worker), asks: bool, reported: bool| {
+        let mut w = Worker {
+            state: state.into(),
+            ..Worker::default()
+        };
+        f(&mut w);
+        AgentState::of(crate::model::Status::of(&w, asks, reported))
+    };
+    assert_eq!(state("working", |_| {}, true, false), AgentState::NeedsYou);
+    // Rex's blocked state alone is not Needs you.
+    assert_eq!(state("blocked", |_| {}, false, false), AgentState::Idle);
+    assert_eq!(state("exited", |_| {}, false, false), AgentState::Done);
+    assert_eq!(
+        state("done", |w| w.unfinished = true, false, false),
+        AgentState::Unfinished
+    );
+    assert_eq!(state("idle", |_| {}, false, true), AgentState::Done);
+    assert_eq!(
+        state(
+            "done",
+            |w| {
+                w.unfinished = true;
+                w.accepted = true
+            },
+            false,
+            false
+        ),
+        AgentState::Done
+    );
+}
+
+#[test]
+fn trouble_missing_two_writers_orphan() {
+    let h = home(
+        "alpha",
+        vec![
+            co("/r/app", json!({})),
+            co("/w/x", json!({ "missing": true, "writers": 2 })),
+            co("/w/y", json!({ "orphan": true })),
+        ],
+        vec![],
+        json!([]),
+        &[],
+    );
+    let lanes = map::lanes(&[&h]);
+    assert_eq!(
+        lane(&lanes, "/w/x").trouble,
+        [Trouble::Missing, Trouble::TwoWriters]
+    );
+    assert_eq!(lane(&lanes, "/w/y").trouble, [Trouble::Orphan]);
+}
+
+#[test]
+fn the_same_checkout_in_two_efforts_is_one_lane() {
+    let beta = home(
+        "beta",
+        vec![
+            co(
+                "/r/app",
+                json!({ "branch": "main", "writer": "Lead", "writers": 1, "blocks": ["b:x"] }),
+            ),
+            co(
+                "/w/stray",
+                json!({ "branch": "stray", "blocks": ["b:y"], "writers": 1, "writer": "y" }),
+            ),
+        ],
+        vec![
+            block("b:x", "Lead", "orchestrator", "working"),
+            block("b:y", "y", "agent", "idle"),
+        ],
+        json!([]),
+        &[],
+    );
+    let a = alpha();
+    let lanes = map::lanes(&[&a, &beta]);
+    let main = lane(&lanes, "/r/app");
+    assert_eq!(main.efforts, ["alpha", "beta"]);
+    let who: Vec<_> = main
+        .agents
+        .iter()
+        .map(|a| format!("{}/{}", a.effort, a.name))
+        .collect();
+    assert_eq!(who, ["alpha/Orchestrator", "beta/Lead"]);
+    assert!(
+        main.trouble.is_empty(),
+        "each effort's orchestrator is not two writers"
+    );
+    assert!(
+        lane(&lanes, "/w/stray").trouble.is_empty(),
+        "another effort works in it"
+    );
+    let agent = home(
+        "beta",
+        vec![co(
+            "/r/app",
+            json!({ "writer": "y", "writers": 1, "blocks": ["b:y"] }),
+        )],
+        vec![block("b:y", "y", "agent", "idle")],
+        json!([]),
+        &[],
+    );
+    assert_eq!(
+        lane(&map::lanes(&[&a, &agent]), "/r/app").trouble,
+        [Trouble::TwoWriters]
+    );
+}
+
+#[test]
+fn a_checkouts_maker_commands_run_in_the_effort_whose_burst_made_it() {
+    let beta = home(
+        "beta",
+        vec![co(
+            "/w/login",
+            json!({ "branch": "login", "helpers": ["help"], "blocks": ["b:h"] }),
+        )],
+        vec![block("b:h", "help", "agent", "idle")],
+        json!([]),
+        &[],
+    );
+    let a = alpha();
+    let lanes = map::lanes(&[&beta, &a]);
+    let login = lane(&lanes, "/w/login");
+    assert_eq!(
+        (login.checkout.made_by.as_deref(), login.made_in.as_deref()),
+        (Some("login"), Some("alpha"))
+    );
+    assert_eq!(map::lane_effort(login, "beta", true), "alpha");
+    assert_eq!(map::lane_effort(login, "beta", false), "beta");
+    assert_eq!(map::lane_effort(login, "gamma", false), "beta");
+    assert_eq!(lane(&map::lanes(&[&a]), "/r/app").made_in, None);
+}
+
+#[test]
+fn finished_lanes_fold_under_their_parent_until_it_is_expanded() {
+    let lanes = map::lanes(&[&alpha()]);
+    assert_eq!(
+        names(&map::rows(&lanes, None, &HashSet::new())),
+        ["app", "login", "login-alt", "stray", "fold 1"]
+    );
+    let open = HashSet::from(["local:/r/app".to_owned()]);
+    assert_eq!(
+        names(&map::rows(&lanes, None, &open)),
+        ["app", "login", "login-alt", "stray", "old", "fold 1 open"]
+    );
+}
+
+#[test]
+fn a_cycle_of_parents_is_cut_never_looped() {
+    let h = home(
+        "alpha",
+        vec![
+            co("/w/a", json!({ "parent": "/w/b", "main": "/x" })),
+            co("/w/b", json!({ "parent": "/w/a", "main": "/x" })),
+        ],
+        vec![],
+        json!([]),
+        &[],
+    );
+    let lanes = map::lanes(&[&h]);
+    assert_eq!(lanes.iter().filter(|l| l.parent_key.is_none()).count(), 1);
+    assert_eq!(map::rows(&lanes, None, &HashSet::new()).len(), 2);
+}
+
+#[test]
+fn the_text_map_matches_rex_effort_board() {
+    let lines = map::lines(&map::lanes(&[&alpha()]), None, &HashSet::new());
+    assert_eq!(
+        lines[0],
+        "app  main checkout  main, clean  ○ Orchestrator idle"
+    );
+    assert_eq!(
+        lines[1],
+        "├─ login  off main  login, 3 uncommitted, #7 open · checks pass  ● login working  ○ (review) idle"
+    );
+    assert_eq!(
+        lines[2],
+        "│  └─ login-alt  forked from login  login-alt, clean  ▲ alt needs you"
+    );
+    assert_eq!(lines[3], "├─ stray  worktree  stray, clean  ORPHAN");
+    assert_eq!(lines[4], "└─ … 1 finished");
+}
+
+#[test]
+fn writers_sharing_a_checkout_by_area_are_not_two_writers() {
+    let shared = |over: Value| {
+        let mut c = json!({ "branch": "x", "parent": "/r/app", "base": "main", "made_by": "api", "writer": "api", "helpers": ["review"],
+            "writers": 2, "blocks": ["b:s", "b:d", "b:h"], "areas": { "api": ["src"], "docs": ["docs"] }, "overlap": false });
+        for (k, v) in over.as_object().unwrap() {
+            c[k] = v.clone();
+        }
+        let h = home(
+            "alpha",
+            vec![co("/r/app", json!({})), co("/w/x", c)],
+            vec![
+                block("b:s", "api", "agent", "working"),
+                block("b:d", "docs", "agent", "idle"),
+                block("b:h", "review", "agent", "idle"),
+            ],
+            json!([]),
+            &[],
+        );
+        map::lanes(&[&h])
+    };
+    let lanes = shared(json!({}));
+    assert!(lane(&lanes, "/w/x").trouble.is_empty());
+    assert_eq!(
+        map::lines(&lanes, None, &HashSet::new()).last().unwrap(),
+        "└─ x  off main  x, clean  ● api working  ○ docs idle  ○ (review) idle"
+    );
+    assert_eq!(
+        lane(&shared(json!({ "overlap": true })), "/w/x").trouble,
+        [Trouble::TwoWriters]
+    );
+    assert_eq!(
+        lane(&shared(json!({ "areas": { "api": [] } })), "/w/x").trouble,
+        [Trouble::TwoWriters]
+    );
+    assert_eq!(
+        lane(&shared(json!({ "areas": null })), "/w/x").trouble,
+        [Trouble::TwoWriters]
+    );
+}
+
+#[test]
+fn one_efforts_map_folds_what_only_another_effort_holds_open() {
+    let a = home(
+        "alpha",
+        vec![
+            co("/r/app", json!({ "branch": "main", "blocks": ["b:o"] })),
+            co(
+                "/w/a",
+                json!({ "branch": "a", "made_by": "a", "pr": { "repo": "o/app", "n": 3, "state": "merged", "url": "u3" } }),
+            ),
+        ],
+        vec![block("b:o", "Orchestrator", "orchestrator", "idle")],
+        json!([]),
+        &[],
+    );
+    let b = home(
+        "beta",
+        vec![
+            co("/r/app", json!({})),
+            co(
+                "/w/b",
+                json!({ "branch": "b", "parent": "/w/a", "made_by": "b", "writer": "b", "writers": 1, "blocks": ["b:b"] }),
+            ),
+        ],
+        vec![block("b:b", "b", "agent", "working")],
+        json!([]),
+        &[],
+    );
+    let lanes = map::lanes(&[&a, &b]);
+    let none = HashSet::new();
+    assert_eq!(names(&map::rows(&lanes, None, &none)), ["app", "a", "b"]);
+    assert_eq!(
+        names(&map::rows(&lanes, Some("alpha"), &none)),
+        ["app", "fold 1"]
+    );
+    assert_eq!(
+        names(&map::rows(&lanes, Some("beta"), &none)),
+        ["app", "a", "b"]
+    );
+}
+
+#[test]
+fn another_efforts_checkout_is_its_own_lane_eft_337() {
+    let theirs = co(
+        "/w/two",
+        json!({ "branch": "two", "elsewhere": { "effort": "beta", "what": "its burst two" } }),
+    );
+    let mut cs: Vec<Value> = vec![co("/r/app", json!({}))];
+    cs.push(theirs);
+    let a = home("alpha", cs, vec![], json!([]), &[]);
+    assert!(
+        map::lanes(&[&a])
+            .iter()
+            .all(|l| l.checkout.path != "/w/two")
+    );
+    let beta = home(
+        "beta",
+        vec![co("/w/two", json!({ "branch": "two", "made_by": "two" }))],
+        vec![],
+        json!([]),
+        &[],
+    );
+    let both = map::lanes(&[&a, &beta]);
+    assert_eq!(
+        (
+            both_efforts(&both, "/w/two"),
+            lane(&both, "/w/two").made_in.as_deref()
+        ),
+        (vec!["beta"], Some("beta"))
+    );
+}
+
+fn both_efforts<'a>(lanes: &'a [map::Lane], path: &str) -> Vec<&'a str> {
+    lane(lanes, path)
+        .efforts
+        .iter()
+        .map(String::as_str)
+        .collect()
+}
+
+// ---- The dashboard fixture (EFT-362) --------------------------------------------------------
+
+fn fixture() -> Dashboard {
+    Dashboard::from_fixture()
+}
+
+/// Two efforts share /r/app. Each lane names the efforts that know it and the one that made
+/// it; a closed burst's merged worktree stays its maker's and folds; the worktree an Atlas
+/// burst made before it closed belongs to Beacon, whose live burst works there now.
+#[test]
+fn two_efforts_sharing_a_repository_show_their_own_owners() {
+    let d = fixture();
+    let atlas = Target::session("local", "atlas");
+    let homes = d.map_efforts(&atlas);
+    assert_eq!(
+        homes.iter().map(|h| h.name.as_str()).collect::<Vec<_>>(),
+        ["atlas", "beacon"]
+    );
+    let lanes = map::lanes(&homes);
+    let owner = |path: &str| {
+        let l = lane(&lanes, path);
+        (
+            l.efforts.iter().map(String::as_str).collect::<Vec<_>>(),
+            l.made_in.as_deref(),
+        )
+    };
+    assert_eq!(owner("/r/app"), (vec!["atlas", "beacon"], None));
+    assert_eq!(owner("/w/login"), (vec!["atlas"], Some("atlas")));
+    assert_eq!(
+        owner("/w/old-fix"),
+        (vec!["atlas"], Some("atlas")),
+        "a closed burst's worktree stays its effort's"
+    );
+    assert_eq!(owner("/w/api"), (vec!["beacon"], Some("beacon")));
+    assert_eq!(
+        owner("/w/handover"),
+        (vec!["beacon"], None),
+        "Beacon's live records beat Atlas's closed history"
+    );
+    let handover = lane(&lanes, "/w/handover");
+    assert_eq!(
+        map::lane_effort(handover, "atlas", true),
+        "beacon",
+        "nothing on it runs in Atlas"
+    );
+    let agents: Vec<_> = lanes
+        .iter()
+        .flat_map(|l| &l.agents)
+        .map(|a| (a.name.as_str(), a.effort.as_str(), a.state))
+        .collect();
+    assert!(agents.contains(&("api", "beacon", AgentState::NeedsYou)));
+    assert!(agents.contains(&("handover-2", "beacon", AgentState::Working)));
+    assert!(lane(&lanes, "/w/old-fix").finished);
+    assert!(
+        lane(&lanes, "/r/app").trouble.is_empty(),
+        "two leads in the main checkout are not two writers"
+    );
+
+    let none = HashSet::new();
+    assert_eq!(
+        names(&map::rows(&lanes, None, &none)),
+        ["app", "api", "handover", "login", "search", "fold 1"]
+    );
+    assert_eq!(
+        names(&map::rows(&lanes, Some("atlas"), &none)),
+        ["app", "login", "search", "fold 1"]
+    );
+    // Studio's namesake reads only studio's Boards: one host's lanes never join another's.
+    let studio = map::lanes(&d.map_efforts(&Target::session("studio", "atlas")));
+    assert!(
+        studio
+            .iter()
+            .all(|l| l.host == "studio" && l.key.starts_with("studio:"))
+    );
+}
+
+/// A plain session offers no effort upkeep and says what it is; an effort offers all three.
+#[test]
+fn plain_sessions_offer_no_effort_actions() {
+    assert!(upkeeps(SessionKind::Plain).is_empty());
+    assert_eq!(
+        upkeeps(SessionKind::Effort),
+        [Upkeep::Sweep, Upkeep::Retire, Upkeep::Archive]
+    );
+    let d = fixture();
+    let scratch = d.home(&Target::session("local", "scratch")).unwrap();
+    assert_eq!(
+        engine_metric(scratch, SessionKind::Plain),
+        Some(("Watching", false))
+    );
+    assert_eq!(
+        engine_metric(scratch, SessionKind::Effort),
+        Some(("Stopped", true))
+    );
+}
+
+#[test]
+fn kpis_count_from_each_blocks_one_status() {
+    let d = fixture();
+    let k = kpis(d.home(&Target::session("local", "beacon")).unwrap());
+    assert_eq!(
+        k,
+        Kpis {
+            working: 2,
+            needs_you: 1,
+            done: 0,
+            merge_ready: 0,
+            live_bursts: 2
+        }
+    );
+    let k = kpis(d.home(&Target::session("local", "atlas")).unwrap());
+    assert_eq!(
+        k,
+        Kpis {
+            working: 1,
+            needs_you: 1,
+            done: 0,
+            merge_ready: 1,
+            live_bursts: 2
+        }
+    );
+}
+
+/// Archive confirms exactly what its preview listed, for the effort it was read for. After the
+/// effort changes the preview confirms nothing until it is read again, and it never names
+/// another effort's worktree.
+#[test]
+fn archive_confirms_only_its_own_preview() {
+    let mut d = fixture();
+    let atlas = Target::session("local", "atlas");
+    d.open_archive(&atlas);
+    let (_, Some(preview)) = d.archive.clone().unwrap() else {
+        panic!("a preview")
+    };
+    let (steps, kept) = preview.sentences();
+    assert_eq!(steps[0], "Close Atlas lead (orchestrator)");
+    assert!(kept.contains(&"worktree old-fix (/w/old-fix)".to_owned()));
+    assert!(
+        preview
+            .lines
+            .iter()
+            .all(|l| !l.contains("/w/handover") && !l.contains("/w/api")),
+        "no foreign worktree"
+    );
+    assert_eq!(
+        d.archive_request(&atlas),
+        Some(Ok(
+            json!({ "effort": "atlas", "action": "close", "expected": [{
+            "id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "fingerprint": "f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1" }] })
+        ))
+    );
+    // Another effort on the page (the studio namesake): the preview confirms nothing there.
+    assert_eq!(
+        d.archive_request(&Target::session("studio", "atlas")),
+        Some(Err(Refusal::OtherEffort))
+    );
+    // The effort changes after the preview: a burst starts writing in a new worktree.
+    let home = d.homes.get_mut(&("local".into(), "atlas".into())).unwrap();
+    home.blocks.push(Worker {
+        id: "c".into(),
+        name: "Worker C".into(),
+        state: "working".into(),
+        role: Some("agent".into()),
+        ..Worker::default()
+    });
+    assert_eq!(d.archive_request(&atlas), Some(Err(Refusal::Changed)));
+    // Reading it again binds it to the Board now shown.
+    d.open_archive(&atlas);
+    assert!(matches!(d.archive_request(&atlas), Some(Ok(_))));
+    // A status change alone is not a change to what Archive acts on.
+    let home = d.homes.get_mut(&("local".into(), "atlas".into())).unwrap();
+    home.blocks[1].state = "idle".into();
+    assert!(matches!(d.archive_request(&atlas), Some(Ok(_))));
+}
+
+#[test]
+fn a_board_without_its_identity_is_not_read() {
+    assert!(Home::parse(&json!({ "name": "x", "blocks": [] })).is_none());
+    let h = Home::parse(&json!({ "host": "local", "name": "x", "blocks": [] })).unwrap();
+    assert!(h.checkouts.is_none(), "an older owner: no map");
+}

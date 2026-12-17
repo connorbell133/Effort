@@ -240,15 +240,34 @@ fn replays_the_navigation_fixture_through_the_window() {
         if let Some(expected) = expect["effortActions"].as_bool() {
             assert_eq!(effort_actions, expected, "step {i}: effort actions");
         }
-        let expected_controls: Vec<String> = match &selection {
-            Selection::Open(t) if t.worker.is_some() => vec![t.key("composer"), t.key("send")],
-            _ => vec![],
-        };
-        assert_eq!(
-            conversation_controls(&rt),
-            expected_controls,
-            "step {i}: controls"
-        );
+        let controls = conversation_controls(&rt);
+        match &selection {
+            Selection::Open(t) if t.worker.is_some() => {
+                assert_eq!(
+                    controls,
+                    [t.key("composer"), t.key("send")],
+                    "step {i}: controls"
+                )
+            }
+            // A session opens its dashboard: effort upkeep only for an effort (EFT-318).
+            Selection::Open(t) => {
+                let effort = expect["sessionKind"] != "session";
+                for purpose in ["dashboard-sweep", "dashboard-retire", "dashboard-more"] {
+                    assert_eq!(
+                        controls.contains(&t.key(purpose)),
+                        effort,
+                        "step {i}: {purpose}"
+                    );
+                }
+                assert_eq!(
+                    controls.contains(&t.key("dashboard-make-effort")),
+                    !effort,
+                    "step {i}: make-effort"
+                );
+            }
+            // A link that resolves to nothing offers no action at all (EFT-317).
+            _ => assert!(controls.is_empty(), "step {i}: controls {controls:?}"),
+        }
         if expect["sessionKind"] == "session" {
             assert!(!effort_actions);
             let promote =
@@ -260,9 +279,16 @@ fn replays_the_navigation_fixture_through_the_window() {
             // Only local presentation acts: an effort row's menu trigger, the workspace panel's
             // toggle and its Config disclosure and burst rows (which open a worker).
             if n["key"].as_str().is_some_and(|k| {
-                ["row-menu:", "burst-config:", "burst:"]
-                    .iter()
-                    .any(|p| k.starts_with(p))
+                [
+                    "row-menu:",
+                    "burst-config:",
+                    "burst:",
+                    "dashboard-more:",
+                    "checkouts-scope-",
+                    "checkout-fold-toggle:",
+                ]
+                .iter()
+                .any(|p| k.starts_with(p))
                     || k == "right-panel-toggle"
             }) {
                 continue;
@@ -1581,4 +1607,149 @@ fn the_inbox_is_styled_as_the_renderers() {
     assert_eq!(count.text.as_deref(), Some("1"));
     assert_eq!(count.text_color, Some(p.muted));
     assert_eq!(count.text_style.unwrap().weight, 400.0);
+}
+
+/// EFT-362: a session opens its dashboard. Two efforts share /r/app; each checkout row names
+/// its owners and each agent its own effort. A plain session and an unresolved link offer no
+/// effort action. Archive confirms only the preview it shows, for the effort it was read for.
+#[test]
+fn the_dashboard_shows_owners_and_binds_archive_to_its_preview() {
+    let mut rt = window_sized((1280.0, 800.0));
+    let atlas = Target::session("local", "atlas");
+    act(&mut rt, &atlas.key("session"), Action::Focus);
+    press(&mut rt, Key::Enter);
+    let nodes = tree(&rt);
+    let lane = |nodes: &[Value], path: &str| {
+        node(
+            nodes,
+            &model::item_key("checkout-lane", &atlas, &format!("local:{path}")),
+        )
+    };
+    let described = |nodes: &[Value], path: &str| {
+        lane(nodes, path).expect(path)["description"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert!(
+        described(&nodes, "/r/app")
+            .ends_with("Known to atlas, beacon; no burst of these efforts made it.")
+    );
+    assert!(described(&nodes, "/w/login").ends_with("Made by a burst of atlas. Known to atlas."));
+    assert!(
+        described(&nodes, "/w/handover")
+            .ends_with("Known to beacon; no burst of these efforts made it.")
+    );
+    assert!(
+        lane(&nodes, "/w/old-fix").is_none(),
+        "a closed burst's merged worktree is folded"
+    );
+    let api = Target::worker("local", "beacon", "api");
+    let dot = node(
+        &nodes,
+        &model::item_key("checkout-agent", &api, "local:/w/api"),
+    )
+    .expect("Beacon's agent on the project map");
+    assert_eq!(dot["name"], "api");
+    assert!(
+        dot["description"]
+            .as_str()
+            .unwrap()
+            .starts_with("api of beacon on host local, writer in api: needs you.")
+    );
+    assert!(has_state(&dot, "disabled"));
+
+    // Unfold the finished checkout: it is Atlas's closed burst's.
+    act(
+        &mut rt,
+        &model::item_key("checkout-fold-toggle", &atlas, "local:/r/app"),
+        Action::Click,
+    );
+    let nodes = tree(&rt);
+    assert!(described(&nodes, "/w/old-fix").ends_with("Made by a burst of atlas. Known to atlas."));
+    // This effort's lanes only: Beacon's own checkouts leave.
+    act(&mut rt, &atlas.key("checkouts-scope-effort"), Action::Click);
+    let nodes = tree(&rt);
+    assert!(lane(&nodes, "/w/api").is_none() && lane(&nodes, "/w/handover").is_none());
+    assert!(lane(&nodes, "/w/login").is_some());
+
+    // Archive effort: the preview names Atlas's own worktrees, never Beacon's.
+    act(&mut rt, &atlas.key("dashboard-more"), Action::Click);
+    rt.settle_all();
+    rt.frame(0.0);
+    for purpose in ["dashboard-menu-sweep", "dashboard-menu-retire"] {
+        assert!(has_state(
+            &node(&tree(&rt), &atlas.key(purpose)).unwrap(),
+            "disabled"
+        ));
+    }
+    act(
+        &mut rt,
+        &atlas.key("dashboard-menu-archive-effort"),
+        Action::Click,
+    );
+    rt.settle_all();
+    rt.frame(0.0);
+    let nodes = tree(&rt);
+    let kept: Vec<_> = nodes
+        .iter()
+        .filter(|n| {
+            n["key"]
+                .as_str()
+                .is_some_and(|k| k.starts_with("archive-kept-item:"))
+        })
+        .map(|n| n["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(kept.contains(&"worktree old-fix (/w/old-fix)".to_owned()));
+    assert!(
+        kept.iter()
+            .all(|k| !k.contains("/w/handover") && !k.contains("/w/api"))
+    );
+    let confirm = node(&nodes, &atlas.key("archive-confirm")).unwrap();
+    assert!(has_state(&confirm, "disabled"));
+    assert!(confirm["description"].as_str().unwrap().starts_with(
+        "Would send upkeep.apply for atlas on host local with the 1 resource this preview listed."
+    ));
+
+    // The effort changes under the open preview: it confirms nothing until read again.
+    rt.update(|s, _| {
+        let home = s
+            .dashboard
+            .homes
+            .get_mut(&("local".into(), "atlas".into()))
+            .unwrap();
+        home.checkouts.as_mut().unwrap().pop();
+    });
+    rt.frame(0.0);
+    let nodes = tree(&rt);
+    assert!(node(&nodes, &atlas.key("archive-stale")).is_some());
+    assert!(
+        node(&nodes, &atlas.key("archive-confirm")).unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .starts_with("The effort changed since this preview.")
+    );
+    act(&mut rt, &atlas.key("archive-cancel"), Action::Click);
+    rt.settle_all();
+    rt.frame(0.0);
+    assert!(node(&tree(&rt), &atlas.key("archive-dialog")).is_none());
+
+    // A plain session's dashboard: no effort upkeep, only its promotion (EFT-318).
+    let scratch = Target::session("local", "scratch");
+    act(&mut rt, &scratch.key("session"), Action::Focus);
+    press(&mut rt, Key::Enter);
+    let nodes = tree(&rt);
+    for purpose in ["dashboard-sweep", "dashboard-retire", "dashboard-more"] {
+        assert!(node(&nodes, &scratch.key(purpose)).is_none(), "{purpose}");
+    }
+    assert!(node(&nodes, &scratch.key("dashboard-make-effort")).is_some());
+    // A link to a host this window does not know: no dashboard, nothing to act on (EFT-317).
+    rt.update(|s, tx| s.open(Target::session("unknown", "atlas"), tx));
+    rt.frame(0.0);
+    let nodes = tree(&rt);
+    assert!(nodes.iter().all(|n| {
+        !n["key"]
+            .as_str()
+            .is_some_and(|k| k.starts_with("dashboard"))
+    }));
 }

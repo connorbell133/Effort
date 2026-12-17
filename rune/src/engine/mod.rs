@@ -85,6 +85,8 @@ pub struct WorkerRow {
 pub struct Rows {
     pub workers: Vec<WorkerRow>,
     pub inbox: Vec<InboxItem>,
+    /// The reconciled Board these rows came from, for the effort dashboard to read.
+    pub board: Value,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
