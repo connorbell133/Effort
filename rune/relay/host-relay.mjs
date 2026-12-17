@@ -15,6 +15,7 @@ const OPERATIONS = {
   board: ["board", p => [p.effort]],
   "transcript.slice": ["transcriptSlice", p => [p.block, p.query ?? {}]],
   screen: ["capture", p => [p.block]],
+  "block.diff": ["diff", p => [p.effort, p.block, p.recorded === true]],
   "block.send": ["send", p => [p.effort, p.block, p.text]],
 };
 
@@ -97,7 +98,8 @@ export function relay({ config, password, HostConnection, bare, input, output, e
       const result = await connection.call(method, args(params));
       if (op === "block.send") return write({ version: 1, id, result: { status: "delivered" } });
       if (result === null) return refuse("unavailable", `${config.name} is still starting.`);
-      write({ version: 1, id, result });
+      // The bridge answers the renderer's BlockDiff; the engine's operation wraps it.
+      write({ version: 1, id, result: op === "block.diff" ? { status: "ready", diff: result } : result });
     } catch (error) {
       // Only a request the host rejected as invalid is known not to have run; a send that failed any other way may have.
       const code = error?.name === "BadRequest" ? "invalid_request" : "host_failed";

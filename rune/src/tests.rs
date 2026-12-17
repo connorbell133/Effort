@@ -2431,3 +2431,243 @@ fn the_dashboard_shows_owners_and_binds_archive_to_its_preview() {
 }
 
 mod navigation;
+
+/// Workers `a` and `b` change the same file name; `a`'s first diff is answered only after `b`'s
+/// has been, and the Board patch that follows shows the window has taken both replies. `e` has no
+/// changes, and reading `c`'s ends the host for good.
+const DIFF_RELAY: &str = r#"
+import json, os, sys, time
+log = sys.argv[1]
+gone = log + ".gone"
+if os.path.exists(gone):
+    time.sleep(60)
+def rev(sequence):
+    return {"host": "local", "epoch": "e", "sequence": sequence, "observedAt": "2026-12-16T10:00:00Z"}
+def say(frame):
+    print(json.dumps(frame), flush=True)
+def answer(request, result):
+    say({"version": 1, "id": request["id"], "result": result})
+def diff(request, text, source="checkout", files=True):
+    patch = "@@ -1,2 +1,2 @@\n ctx\n-old\n+" + text + "\n@@ -9 +9,2 @@\n tail\n+more\n"
+    value = {"source": source, "base": "origin/main", "branch": "w", "note": None,
+             "jj": {"projectKey": "k", "enabled": True, "colocated": True},
+             "files": [{"path": "src/same.txt", "old_path": None, "status": "modified", "additions": 2,
+                        "deletions": 1, "binary": False, "truncated": False, "patch": patch}] if files else []}
+    answer(request, {"status": "ready", "diff": value})
+say({"version": 1, "engine": "typescript", "link": "up"})
+held = None
+released = False
+for line in sys.stdin:
+    request = json.loads(line)
+    op, params = request["op"], request.get("params", {})
+    if op == "ping":
+        ops = ["portfolio", "board", "transcript.slice", "block.diff"]
+        answer_ping = {"id": request["id"], "result": {"runtime": "typescript", "protocol": {"version": 1, "operations": ops}}}
+        say(answer_ping)
+    elif op == "portfolio":
+        answer(request, [{"name": "Atlas", "effort": True, "live": True}])
+    elif op == "board":
+        answer(request, {"name": "Atlas", "host": "local", "revision": rev(1),
+                         "blocks": [{"id": "block:" + w, "name": "Worker", "state": "idle"} for w in "abec"]})
+    elif op == "transcript.slice":
+        answer(request, {"messages": []})
+    elif op == "block.diff":
+        with open(log, "a") as out:
+            out.write(params["block"] + " " + str(params["recorded"]) + "\n")
+        worker = params["block"][-1]
+        if worker == "a" and held is None:
+            held = request
+        elif worker == "b" and not params["recorded"]:
+            if released:
+                continue  # Answered once: a re-read would paper over a late reply that got in.
+            diff(request, "from b")
+            if held:
+                released = True
+                diff(held, "stale a")
+                # The marker is another worker's row, so nothing reads `b` again to paper over it.
+                say({"version": 1, "patch": {"effort": "Atlas", "block": "block:e", "fields": {"state": "working"}, "revision": rev(2)}})
+        elif params["recorded"]:
+            diff(request, "recorded " + worker, "jj")
+        elif worker == "e":
+            diff(request, "", files=False)
+        elif worker == "c":
+            open(gone, "w").close()
+            break
+        else:
+            diff(request, "from " + worker)
+"#;
+
+#[test]
+fn a_delayed_diff_never_replaces_the_selected_workers() {
+    let log = std::env::temp_dir().join(format!("rune-diff-{}", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let _ = std::fs::remove_file(format!("{}.gone", log.display()));
+    let relay = ["python3", "-c", DIFF_RELAY, log.to_str().unwrap()].map(String::from);
+    let mut rt = window_sized((1440.0, 900.0));
+    rt.update(|s, _| {
+        s.connect(
+            vec![("local".into(), relay.to_vec())],
+            std::sync::Arc::new(|| {}),
+        );
+        s.history
+            .set_folder(Target::session("local", "Atlas").key("session"), true);
+    });
+    let [a, b, e, c] =
+        ["a", "b", "e", "c"].map(|w| Target::worker("local", "Atlas", &format!("block:{w}")));
+    let file = |t: &Target| model::item_key("changes-file", t, "src/same.txt");
+    let lines = |nodes: &[Value]| {
+        nodes
+            .iter()
+            .filter(|n| {
+                n["key"]
+                    .as_str()
+                    .is_some_and(|k| k.starts_with("diff-line:") && !k.contains(":column:"))
+            })
+            .map(|n| n["name"].as_str().unwrap_or("").to_owned())
+            .collect::<Vec<_>>()
+    };
+    pump(&mut rt, "the board", |n| {
+        node(n, &a.key("worker")).is_some()
+    });
+    open_by_keyboard(&mut rt, &a);
+    rt.update(|s, _| s.panel = Panel::Changes);
+    pump(&mut rt, "a's diff being asked", |n| {
+        node(n, &a.key("changes-state")).is_some() && log.exists()
+    });
+    // Changes stays with the block it was picked on: B opens on Session.
+    let show = |rt: &mut Runtime<Shell>| {
+        assert!(
+            node(&tree(rt), "inspector-tab:changes").is_none_or(|t| !has_state(&t, "selected"))
+        );
+        pump(rt, "the Changes tab", |n| {
+            node(n, "inspector-tab:changes").is_some()
+        });
+        act(rt, "inspector-tab:changes", Action::Click);
+    };
+    open_by_keyboard(&mut rt, &b);
+    assert!(node(&tree(&rt), &b.key("changes")).is_none());
+    show(&mut rt);
+    pump(&mut rt, "b's diff and the late one for a", |n| {
+        node(n, &file(&b)).is_some()
+            && node(n, &e.key("worker")).is_some_and(|row| {
+                row["description"]
+                    .as_str()
+                    .is_some_and(|d| d.ends_with("Status: Working."))
+            })
+    });
+    act(&mut rt, &file(&b), Action::Click);
+    let nodes = tree(&rt);
+    assert!(node(&nodes, &file(&a)).is_none());
+    assert!(lines(&nodes).contains(&"Added line 2: from b".to_owned()));
+    assert!(!Value::from(nodes).to_string().contains("stale a"));
+
+    // Every control of the tab is named for this worker on this host, with help and a role.
+    let nodes = tree(&rt);
+    for purpose in [
+        "changes-source-live",
+        "changes-source-recorded",
+        "changes-expand-all",
+        "changes-filter-toggle",
+        "changes-layout-unified",
+        "changes-layout-split",
+        "changes-wrap",
+    ] {
+        let found = node(&nodes, &b.key(purpose)).unwrap_or_else(|| panic!("no {purpose}"));
+        for field in ["role", "name", "description"] {
+            assert!(
+                found[field].as_str().is_some_and(|v| !v.is_empty()),
+                "{purpose} has no {field}"
+            );
+        }
+    }
+    assert!(node(&nodes, "inspector-tab:changes").is_some());
+
+    // Page Down and Page Up move between hunks.
+    let first = format!(
+        "{}:0:all:0",
+        model::item_key("diff-line", &b, "src/same.txt")
+    );
+    let second = format!(
+        "{}:1:all:0",
+        model::item_key("diff-line", &b, "src/same.txt")
+    );
+    act(&mut rt, &first, Action::Focus);
+    press(&mut rt, Key::PageDown);
+    assert!(has_state(&node(&tree(&rt), &second).unwrap(), "focused"));
+    press(&mut rt, Key::PageUp);
+    assert!(has_state(&node(&tree(&rt), &first).unwrap(), "focused"));
+
+    act(&mut rt, &b.key("changes-layout-split"), Action::Click);
+    let shown = lines(&tree(&rt));
+    assert!(
+        shown.contains(&"Removed line 2: old".to_owned()),
+        "{shown:?}"
+    );
+    act(&mut rt, &b.key("changes-wrap"), Action::Click);
+
+    act(&mut rt, &b.key("changes-source-recorded"), Action::Click);
+    pump(&mut rt, "the recorded diff", |n| {
+        labelled(n, &b.key("changes-comparison"), "@ against its parents")
+            && lines(n).contains(&"Added line 2: recorded b".to_owned())
+    });
+
+    // Another worker starts in live mode with its files closed.
+    open_by_keyboard(&mut rt, &a);
+    show(&mut rt);
+    pump(&mut rt, "a's own diff", |n| node(n, &file(&a)).is_some());
+    assert!(lines(&tree(&rt)).is_empty() && node(&tree(&rt), &file(&b)).is_none());
+    assert!(
+        std::fs::read_to_string(&log)
+            .unwrap()
+            .ends_with("block:a False\n")
+    );
+
+    open_by_keyboard(&mut rt, &e);
+    show(&mut rt);
+    pump(&mut rt, "an empty diff", |n| {
+        labelled(n, &e.key("changes-state"), "No changes.")
+    });
+
+    // A host that goes away mid-read keeps no diff on screen, its own or another worker's.
+    open_by_keyboard(&mut rt, &c);
+    pump(&mut rt, "the lost host", |n| {
+        labelled(n, "conversation-status", "host-unavailable")
+    });
+    let nodes = tree(&rt);
+    assert!(node(&nodes, &c.key("changes")).is_none());
+    assert!(node(&nodes, &file(&e)).is_none() && node(&nodes, &file(&a)).is_none());
+    std::fs::remove_file(&log).unwrap();
+    std::fs::remove_file(format!("{}.gone", log.display())).unwrap();
+}
+
+/// A file at the engine's bound is drawn to its last line, and the truncation note is the
+/// engine's `truncated`, never this window's own count.
+#[test]
+fn an_open_file_shows_every_line_the_engine_sent() {
+    let mut rt = window_sized((1440.0, 900.0));
+    let target = Target::worker("local", "atlas", "a");
+    let files = [false, true].map(|cut| {
+        serde_json::json!({
+            "path": if cut { "cut" } else { "whole" }, "old_path": null, "status": "added",
+            "additions": 2999, "deletions": 0, "binary": false, "truncated": cut,
+            "patch": format!("@@ -0,0 +1,2999 @@\n{}", "+line\n".repeat(2999)),
+        })
+    });
+    let diff = serde_json::json!({"source": "checkout", "base": "main", "branch": null,
+        "note": null, "files": files});
+    rt.update(|s, tx| {
+        s.open(target.clone(), tx);
+        s.panel = Panel::Changes;
+        s.changes.follow(&target);
+        s.changes.received(&target, false, &diff);
+        s.changes.open = ["whole", "cut"].map(String::from).into();
+    });
+    rt.frame(0.0);
+    let nodes = tree(&rt);
+    for path in ["whole", "cut"] {
+        let last = format!("{}:0:all:2998", model::item_key("diff-line", &target, path));
+        assert!(node(&nodes, &last).is_some(), "{path} stops before its end");
+    }
+    let note = |path| node(&nodes, &model::item_key("changes-truncated", &target, path));
+    assert!(note("cut").is_some() && note("whole").is_none());
+}

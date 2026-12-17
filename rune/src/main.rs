@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod changes;
 mod dashboard;
 mod engine;
 mod fixture;
@@ -42,6 +43,8 @@ pub struct Shell {
     burst_config: bool,
     /// Set when the window reads from installed engines instead of the fixture.
     live: Option<live::Live>,
+    /// The open worker's Changes tab.
+    changes: changes::Changes,
     /// Inbox marks and filters, and what this window sent.
     operator: operator::Operator,
     /// Each session's dashboard: Boards by host and effort, folds and the archive preview.
@@ -63,6 +66,7 @@ pub enum Panel {
     Work,
     Blocks,
     Bursts,
+    Changes,
 }
 
 impl Shell {
@@ -74,6 +78,7 @@ impl Shell {
             scroll: HashMap::new(),
             menu: None,
             live: None,
+            changes: changes::Changes::default(),
             operator: operator::Operator::default(),
             dashboard: dashboard::Dashboard::from_fixture(),
             settings: None,

@@ -48,6 +48,12 @@ pub enum Read {
     Preview {
         session: String,
     },
+    /// `block.diff`: the selected worker's changes, live files or the recorded jj `@`.
+    Diff {
+        session: String,
+        block: String,
+        recorded: bool,
+    },
 }
 
 impl Read {
@@ -58,6 +64,7 @@ impl Read {
             Self::Transcript { .. } => "transcript.slice",
             Self::Screen { .. } => "screen",
             Self::Preview { .. } => "upkeep.preview",
+            Self::Diff { .. } => "block.diff",
         }
     }
 }
@@ -146,6 +153,12 @@ pub enum Update {
         session: String,
         lines: Vec<String>,
         resources: Vec<(String, String)>,
+    },
+    /// The engine's `BlockDiff` for the selected worker, asked with `recorded`.
+    Diff {
+        target: Target,
+        recorded: bool,
+        diff: Value,
     },
     /// A write or receipt lookup was answered or lost: [`Reads::submissions`] changed.
     Submissions,
@@ -274,15 +287,19 @@ impl Reads {
             return updates;
         }
         let target = match &read {
-            Read::Transcript { session, block } | Read::Screen { session, block } => {
-                Some(Target::worker(host, session, block))
-            }
+            Read::Transcript { session, block }
+            | Read::Screen { session, block }
+            | Read::Diff { session, block, .. } => Some(Target::worker(host, session, block)),
             _ => None,
         };
         if let Some(code) = frame["code"].as_str() {
             return vec![failed(host, read, code)];
         }
         let result = &frame["result"];
+        // `diffActions.ts`: a block the effort does not have is a failure, not an empty diff.
+        if matches!(read, Read::Diff { .. }) && result["reason"] == "block_unavailable" {
+            return vec![failed(host, read, "block_unavailable")];
+        }
         let update = match &read {
             Read::Portfolio => sessions(result).map(|sessions| Update::Sessions {
                 host: host.into(),
@@ -300,6 +317,13 @@ impl Reads {
             Read::Transcript { .. } => messages(result)
                 .zip(target)
                 .map(|(messages, target)| Update::Transcript { target, messages }),
+            Read::Diff { recorded, .. } => {
+                diff(result).zip(target).map(|(diff, target)| Update::Diff {
+                    target,
+                    recorded: *recorded,
+                    diff,
+                })
+            }
             Read::Screen { .. } => result.as_str().zip(target).map(|(text, target)| {
                 let lines: Vec<&str> = text.split('\n').collect();
                 let tail = lines[lines.len().saturating_sub(SCREEN_LINES)..].join("\n");
@@ -373,7 +397,7 @@ impl Reads {
                     board.disconnected(Disconnect::Rex);
                 }
                 let mut updates = link.fail(host, "unavailable", self.generation, |read| {
-                    !matches!(read, Read::Transcript { .. })
+                    !matches!(read, Read::Transcript { .. } | Read::Diff { .. })
                 });
                 updates.extend(set_status(link, host, HostStatus::RexDown));
                 if self.lose_writes(host, true) {
@@ -537,6 +561,35 @@ impl Reads {
             .collect()
     }
 
+    /// Reads the selected worker's changes, unless this selection already has that read in
+    /// flight. False when nothing was asked, so the caller asks again later.
+    pub fn read_diff(&mut self, recorded: bool) -> (bool, Vec<Update>) {
+        let Some(Target {
+            host,
+            session,
+            worker: Some(block),
+        }) = self.selection.clone()
+        else {
+            return (false, vec![]);
+        };
+        let read = Read::Diff {
+            session,
+            block,
+            recorded,
+        };
+        let Some(link) = self.links.get(&host) else {
+            return (false, vec![]);
+        };
+        let busy = link
+            .pending
+            .values()
+            .any(|(r, generation)| *r == read && *generation == self.generation);
+        if busy || !matches!(link.status, HostStatus::Ready | HostStatus::RexDown) {
+            return (false, vec![]);
+        }
+        (true, self.request(&host, read).into_iter().collect())
+    }
+
     /// Reads Archive's dry run for `session` on `host`, as the dashboard's dialog asks.
     pub fn read_preview(&mut self, host: &str, session: &str) -> Vec<Update> {
         let read = Read::Preview {
@@ -548,10 +601,11 @@ impl Reads {
     /// Queues a read if the host can answer it. A missing capability is reported with no frame.
     fn request(&mut self, host: &str, read: Read) -> Option<Update> {
         let link = self.links.get_mut(host)?;
-        let transcript = matches!(read, Read::Transcript { .. });
+        // Neither needs Rex (`operations-v1.json`, `needsRex`).
+        let without_rex = matches!(read, Read::Transcript { .. } | Read::Diff { .. });
         match link.status {
             HostStatus::Ready => {}
-            HostStatus::RexDown if transcript => {}
+            HostStatus::RexDown if without_rex => {}
             _ => return None,
         }
         if !link.operations.iter().any(|op| op == read.op()) {
@@ -571,6 +625,11 @@ impl Reads {
             // The desktop's `screenTail`: 64 KiB of the block's screen.
             Read::Screen { block, .. } => json!({"block": block, "bytes": 65536}),
             Read::Preview { session } => json!({"effort": session, "action": "close"}),
+            Read::Diff {
+                session,
+                block,
+                recorded,
+            } => json!({"effort": session, "block": block, "recorded": recorded}),
         };
         let frame = if link.version == 0 {
             let mut frame = params;
@@ -600,8 +659,10 @@ impl Link {
     /// asked for the same thing, and a conversation was asked for by the current selection.
     fn current(&self, read: &Read, id: u64, generation: u64, selected: u64) -> bool {
         self.latest.get(read) == Some(&id)
-            && (!matches!(read, Read::Transcript { .. } | Read::Screen { .. })
-                || generation == selected)
+            && (!matches!(
+                read,
+                Read::Transcript { .. } | Read::Screen { .. } | Read::Diff { .. }
+            ) || generation == selected)
     }
 
     /// Drops the matching reads in flight and reports only those that are still current.
@@ -663,6 +724,22 @@ fn sessions(result: &Value) -> Option<Vec<SessionRow>> {
             })
         })
         .collect()
+}
+
+/// The `BlockDiff` of a `block.diff` result. `diffActions.ts`: a PR that could not be read is
+/// an unavailable note, not a source.
+fn diff(result: &Value) -> Option<Value> {
+    let unavailable = match result["status"].as_str()? {
+        "ready" => false,
+        "unavailable" => true,
+        _ => return None,
+    };
+    let mut diff = result.get("diff")?.clone();
+    diff["files"].as_array()?;
+    if unavailable && diff["source"] == "pr" {
+        diff["source"] = Value::Null;
+    }
+    Some(diff)
 }
 
 /// Archive's lines and the `(id, fingerprint)` of each resource it would close.

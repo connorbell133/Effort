@@ -31,7 +31,7 @@ fn sent(reads: &mut Reads) -> Vec<(String, Value)> {
     for (_, frame) in &sent {
         let op = frame["op"].as_str().unwrap();
         assert!(
-            op == "ping" || op == "upkeep.preview" || ALL.contains(&op),
+            op == "ping" || op == "upkeep.preview" || op == "block.diff" || ALL.contains(&op),
             "{op} is not a read this view may send"
         );
     }
@@ -593,4 +593,85 @@ fn archive_preview_is_read_on_its_own_host_with_close_params() {
     );
     assert!(matches!(&updates[..],
         [Update::Failed { read: Read::Preview { .. }, code, .. }] if code == "invalid_result"));
+}
+
+fn diffs(updates: &[Update]) -> Vec<(&Target, bool, Option<&str>)> {
+    updates
+        .iter()
+        .filter_map(|u| match u {
+            Update::Diff {
+                target,
+                recorded,
+                diff,
+            } => Some((target, *recorded, diff["source"].as_str())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn ready(source: &str) -> Value {
+    json!({"status": "ready", "diff": {"source": source, "base": null, "branch": null, "files": [], "note": null}})
+}
+
+#[test]
+fn changes_are_read_for_the_open_worker_alone_on_its_own_host() {
+    let mut reads = Reads::new(["local".to_owned(), "studio".to_owned()]);
+    let ops = ["portfolio", "board", "transcript.slice", "block.diff"];
+    connect(&mut reads, "local", &ops);
+    connect(&mut reads, "studio", &ops);
+    let a = Target::worker("local", "Atlas", "block:a");
+    let namesake = Target::worker("studio", "Atlas", "block:a");
+
+    reads.select(a.clone());
+    sent(&mut reads);
+    assert!(reads.read_diff(false).0);
+    let first = sent(&mut reads);
+    assert_eq!(first[0].0, "local");
+    assert_eq!(
+        first[0].1["params"],
+        json!({"effort": "Atlas", "block": "block:a", "recorded": false})
+    );
+    // One read of a comparison at a time; the other comparison is its own.
+    assert!(!reads.read_diff(false).0);
+    assert!(reads.read_diff(true).0);
+    let recorded = sent(&mut reads);
+
+    reads.select(namesake.clone());
+    sent(&mut reads);
+    assert!(reads.read_diff(false).0);
+    let second = sent(&mut reads);
+    assert_eq!(second[0].0, "studio");
+
+    // The earlier selection's answers, late: neither lands.
+    let id = |sent: &[(String, Value)]| id_of(sent, "block.diff");
+    assert_eq!(
+        reply(&mut reads, "local", id(&first), ready("checkout")),
+        []
+    );
+    assert_eq!(reply(&mut reads, "local", id(&recorded), ready("jj")), []);
+    assert_eq!(
+        diffs(&reply(&mut reads, "studio", id(&second), ready("checkout"))),
+        [(&namesake, false, Some("checkout"))]
+    );
+
+    // A PR that could not be read is a note, not a source; a missing block is a failure.
+    reads.read_diff(false);
+    let pr = id(&sent(&mut reads));
+    let failed = json!({"status": "unavailable", "reason": "read_failed", "diff": {"source": "pr", "base": "u", "branch": null, "files": [], "note": "n"}});
+    assert_eq!(
+        diffs(&reply(&mut reads, "studio", pr, failed)),
+        [(&namesake, false, None)]
+    );
+    reads.read_diff(false);
+    let gone = id(&sent(&mut reads));
+    let missing = json!({"status": "unavailable", "reason": "block_unavailable", "diff": {"source": null, "base": null, "branch": null, "files": [], "note": "Block missing."}});
+    assert!(matches!(
+        &reply(&mut reads, "studio", gone, missing)[..],
+        [Update::Failed { code, .. }] if code == "block_unavailable"
+    ));
+
+    // A host that is gone is asked nothing, and no other host's namesake is asked for it.
+    reads.closed("studio");
+    assert!(!reads.read_diff(false).0);
+    assert!(sent(&mut reads).is_empty());
 }
