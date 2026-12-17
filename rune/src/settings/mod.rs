@@ -311,13 +311,15 @@ impl State {
     }
 }
 
-/// The page heading, focused when Settings opens.
+/// The breadcrumb's current section.
 pub const HEADING: &str = "settings-heading";
+/// The modal's popup, focused when Settings opens.
+pub const MODAL: &str = "settings-page";
 
 impl Shell {
-    /// Opens Settings on the open effort (else the first effort), and focuses its heading.
-    /// `opener` is the key of the control that opened it, focused again by
-    /// [`Shell::close_settings`].
+    /// Opens Settings on the open effort (else the first effort), and focuses the modal itself
+    /// (`AppRouteModal`'s `initialFocus`). `opener` is the key of the control that opened it,
+    /// focused again by [`Shell::close_settings`].
     pub fn open_settings(&mut self, opener: &str, tx: &mut Tx) {
         let open = self
             .nav
@@ -330,22 +332,32 @@ impl Shell {
         self.keep_scroll(None, tx);
         // `SidebarUtilityMenu` closes the drawer as it opens Settings.
         self.close_drawer(tx);
+        // As `Shell::go`: the renderer swaps its route at once, and a fading page would stay painted
+        // under the modal in a window that stops drawing frames.
+        tx.instant();
         self.settings = Some(State::new(opener.into(), None));
         if let Some(target) = target {
             self.pick_settings(target);
         }
-        tx.focus(HEADING, false);
+        tx.focus(MODAL, false);
     }
 
-    /// Closes Settings (Escape and Back), leaving the conversation's selection and scroll as they
-    /// were, and focuses the control that opened it. An unsaved project setup edit asks first
+    /// Closes Settings (Escape, Close, a press on the backdrop and Back), leaving the
+    /// conversation's selection and scroll as they were. An unsaved project setup edit asks first
     /// ([`Shell::ask_leave`]); an unsent cap edit is dropped.
     pub fn close_settings(&mut self, tx: &mut Tx) {
         if self.ask_leave(Leave::Close, tx) {
             return;
         }
         if let Some(state) = self.settings.take() {
-            tx.focus(state.opener, false);
+            // Gone at once, as the route it stands for, not left fading in a still window.
+            tx.instant();
+            // `AppRouteModal`'s `finalFocus`: the opener with its ring after a keyboard (or
+            // assistive) close. After a pointer press Rune's modal still gives the opener focus
+            // on its own, but without the ring, which is what the renderer avoids by not focusing.
+            if tx.press_activation().is_none() {
+                tx.focus(state.opener, true);
+            }
         }
     }
 

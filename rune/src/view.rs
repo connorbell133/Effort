@@ -58,11 +58,13 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
             tx.request_poll();
         });
     let inset = titlebar_inset(side.is_some(), window);
-    // Settings takes the conversation's place, and the workspace panel's, while open.
+    // Settings opens over an empty inset, in the conversation's and workspace panel's place; a
+    // drawer the sidebar opened stays under the modal.
     if let Some(state) = &s.settings {
         return shell
-            .child(crate::settings::view::page(s, state, inset, &p))
+            .child(crate::settings::view::inset(&p))
             .children(sidebar_overlay(s, grain, side.is_some(), window, &p))
+            .child(crate::settings::view::modal(s, state, window, &p))
             .children(crate::settings::view::discard_dialog(state, &p));
     }
     shell = shell.child(conversation(s, docked.is_some(), inset, window, &p));

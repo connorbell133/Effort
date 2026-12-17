@@ -230,13 +230,13 @@ fn settings_follow_the_hosts_capabilities_and_never_overwrite_a_newer_save() {
         node(n, &local.key("session")).is_some() && node(n, &studio.key("session")).is_some()
     });
 
-    // Settings opens from its button on the first effort, its heading focused.
+    // Settings opens from its button on the first effort, the modal itself focused.
     act(&mut rt, "settings", Action::Click);
     let cap = local.key("cap-input");
     pump(&mut rt, "the effort picker", |n| {
         node(n, &local.key("settings-effort")).is_some()
     });
-    assert!(has_state(&node(&tree(&rt), HEADING).unwrap(), "focused"));
+    assert!(has_state(&node(&tree(&rt), MODAL).unwrap(), "focused"));
     act(&mut rt, &local.key("settings-effort"), Action::Click);
     pump(&mut rt, "the local settings", |n| node(n, &cap).is_some());
     let nodes = tree(&rt);
@@ -262,15 +262,12 @@ fn settings_follow_the_hosts_capabilities_and_never_overwrite_a_newer_save() {
         "nothing of this effort's own to reset"
     );
 
-    // The renderer's geometry for the page's critical parts at 1280 × 800: the top bar
-    // (`--workspace-topbar-height`), the `max-w-4xl px-6` column beside the 272-point sidebar,
-    // `SettingsRow`'s `px-4`, and the `size="sm"` (26) and default (30) inputs at their widths.
-    assert_eq!(rect(&rt, "settings-header")[3], crate::theme::TOPBAR_H);
+    // The renderer's geometry for the page's critical parts at 1280 × 800: the `lg:p-10` modal's
+    // `h-12` header, the `max-w-4xl px-6` column beside the 240-point section nav inside its
+    // 1 px border, `SettingsRow`'s `px-4`, and the `size="sm"` (26) and default (30) inputs.
+    assert_eq!(rect(&rt, "settings-header"), [281.0, 41.0, 958.0, 48.0]);
     let [x, _, w, _] = rect(&rt, &local.key("setting-cap"));
-    assert_eq!(
-        (x, w),
-        (272.0 + (1008.0 - 896.0) / 2.0 + 24.0, 896.0 - 48.0)
-    );
+    assert_eq!((x, w), (281.0 + (958.0 - 896.0) / 2.0 + 24.0, 896.0 - 48.0));
     let [ix, _, iw, ih] = rect(&rt, &cap);
     assert_eq!((iw, ih), (224.0, 26.0));
     assert_eq!(ix + iw, x + w - 16.0, "the control ends at the row's px-4");
@@ -417,7 +414,7 @@ fn settings_follow_the_hosts_capabilities_and_never_overwrite_a_newer_save() {
     // Escape closes Settings and gives focus back to its button.
     press(&mut rt, Key::Escape);
     let nodes = tree(&rt);
-    assert!(node(&nodes, "settings-heading").is_none());
+    assert!(node(&nodes, MODAL).is_none());
     assert!(has_state(&node(&nodes, "settings").unwrap(), "focused"));
     assert!(read(&mut rt, |s| s.settings.is_none()));
     for file in [log.clone(), log.with_extension("local.elsewhere")] {
@@ -575,8 +572,13 @@ fn leaving_with_an_unsaved_project_name_asks_first() {
     act(&mut rt, KEEP_EDITING, Action::Click);
     kept(&mut rt);
 
-    // The sidebar asks too, and the conversation stays closed until the edit is discarded.
-    act(&mut rt, &local.key("session"), Action::Click);
+    // The sidebar is inert behind the modal, as the renderer's (`AppInertWhileOpen`). Opening a
+    // session another way (a notification, a link) asks too, and the conversation stays closed
+    // until the edit is discarded.
+    assert!(node(&tree(&rt), &local.key("session")).is_none());
+    let open = local.clone();
+    rt.update(move |s, tx| s.open(open, tx));
+    rt.frame(0.0);
     asked(&mut rt);
     assert!(node(&tree(&rt), "conversation").is_none());
     act(&mut rt, KEEP_EDITING, Action::Click);
@@ -600,7 +602,9 @@ fn leaving_with_an_unsaved_project_name_asks_first() {
         node(n, &name_key).is_some_and(|_| value(n, &name_key) == "Atlas project")
     });
     set_value(&mut rt, &name_key, "Renamed");
-    act(&mut rt, &local.key("session"), Action::Click);
+    let open = local.clone();
+    rt.update(move |s, tx| s.open(open, tx));
+    rt.frame(0.0);
     asked(&mut rt);
     act(&mut rt, DISCARD_EDITS, Action::Click);
     pump(&mut rt, "the conversation", |n| {
@@ -608,7 +612,7 @@ fn leaving_with_an_unsaved_project_name_asks_first() {
     });
     assert!(read(&mut rt, |s| s.settings.is_none()));
     act(&mut rt, "settings", Action::Click);
-    pump(&mut rt, "the picker", |n| node(n, HEADING).is_some());
+    pump(&mut rt, "the picker", |n| node(n, MODAL).is_some());
     press(&mut rt, Key::Escape);
     assert!(
         node(&tree(&rt), dialog).is_none(),
@@ -620,4 +624,167 @@ fn leaving_with_an_unsaved_project_name_asks_first() {
         "leaving sends nothing: {:?}",
         writes(&log)
     );
+}
+
+/// `AppRouteModal` at each breakpoint, measured against the renderer's classes: `lg:p-10` and
+/// `sm:p-6` around a popup of at most 80 × 60 rem that fills the window below `sm` (no border),
+/// the 240-point section nav (56, icons only, below `md`), the `h-12` header and its `size-7`
+/// Close (`size-8` below `sm`) at `pe-2`, and Agents, the current section.
+#[test]
+fn settings_is_the_renderers_modal_at_each_breakpoint() {
+    for (size, popup, nav) in [
+        ((1600.0, 1100.0), [160.0, 70.0, 1280.0, 960.0], 240.0),
+        ((1280.0, 800.0), [40.0, 40.0, 1200.0, 720.0], 240.0),
+        ((900.0, 700.0), [24.0, 24.0, 852.0, 652.0], 240.0),
+        ((700.0, 600.0), [24.0, 24.0, 652.0, 552.0], 56.0),
+        ((600.0, 600.0), [0.0, 0.0, 600.0, 600.0], 56.0),
+    ] {
+        let mut rt = window_sized(size);
+        rt.update(|s, tx| s.open_settings("settings", tx));
+        rt.frame(0.0);
+        let [x, y, w, h] = popup;
+        let b = if size.0 < 640.0 { 0.0 } else { 1.0 };
+        assert_eq!(rect(&rt, MODAL), popup, "{size:?}");
+        assert_eq!(
+            rect(&rt, "settings-nav"),
+            [x + b, y + b, nav, h - 2.0 * b],
+            "{size:?}"
+        );
+        let header = [x + b + nav, y + b, w - 2.0 * b - nav, 48.0];
+        assert_eq!(rect(&rt, "settings-header"), header, "{size:?}");
+        let close = if size.0 < 640.0 { 32.0 } else { 28.0 };
+        assert_eq!(
+            rect(&rt, "settings-back"),
+            [
+                header[0] + header[2] - 8.0 - close,
+                header[1] + (47.0 - close) / 2.0,
+                close,
+                close
+            ],
+            "{size:?}"
+        );
+        // `SidebarGroup`'s `p-2`, the headings (`text-xs`, hidden below `md`, where a rule and
+        // `pt-4` part the groups), `gap-4` between groups and `gap-1` between `h-8` rows.
+        let agents_y = if nav > 56.0 {
+            8.0 + (16.0 + 4.0 + 3.0 * 32.0 + 2.0 * 4.0) + 16.0 + 16.0 + 4.0 + 2.0 * 36.0
+        } else {
+            8.0 + (3.0 * 32.0 + 2.0 * 4.0) + 16.0 + 17.0 + 2.0 * 36.0
+        };
+        assert_eq!(
+            rect(&rt, "settings-section-agents"),
+            [x + b + 8.0, y + b + agents_y, nav - 1.0 - 16.0, 32.0],
+            "{size:?}"
+        );
+    }
+}
+
+/// The modal's semantics and focus, as `AppRouteModal`: the popup is a named dialog that takes
+/// focus on open and Tab stays inside it. A keyboard or assistive close (Escape, Return on Close)
+/// gives the opener focus with its ring; a pointer press on Close or the backdrop paints none.
+/// The other sections are drawn but unavailable.
+#[test]
+fn settings_focus_stays_in_the_modal_and_returns_after_a_keyboard_close() {
+    let mut rt = window_sized((1280.0, 800.0));
+    let ring = |rt: &Runtime<Shell>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("settings"))
+            .is_some_and(|e| e.focused && e.focus_visible)
+    };
+    let focused = |rt: &Runtime<Shell>| -> Vec<String> {
+        tree(rt)
+            .iter()
+            .filter(|n| has_state(n, "focused"))
+            .map(|n| n["key"].as_str().unwrap_or("").to_owned())
+            .collect()
+    };
+    // Opening and closing swap at once: no fading conversation under the modal, nor a fading
+    // modal over the conversation, which a background window would keep painted (EFT-381 live run).
+    let exiting = |rt: &Runtime<Shell>| -> Vec<String> {
+        rt.elements()
+            .into_iter()
+            .filter(|e| e.exiting)
+            .filter_map(|e| e.key)
+            .collect()
+    };
+    let open = |rt: &mut Runtime<Shell>| {
+        act(rt, "settings", Action::Click);
+        rt.frame(0.0);
+        assert_eq!(focused(rt), [MODAL]);
+        assert_eq!(exiting(rt), Vec::<String>::new());
+    };
+    open(&mut rt);
+    let nodes = tree(&rt);
+    let dialog = node(&nodes, MODAL).unwrap();
+    assert_eq!(dialog["role"], "dialog");
+    assert_eq!(dialog["name"], "Settings");
+    assert!(
+        dialog["description"]
+            .as_str()
+            .unwrap()
+            .contains("Escape or Close")
+    );
+    let close = node(&nodes, "settings-back").unwrap();
+    assert_eq!(close["role"], "button");
+    assert_eq!(close["name"], "Close");
+    assert!(
+        close["description"]
+            .as_str()
+            .unwrap()
+            .starts_with("Close (Esc)")
+    );
+    assert!(node(&nodes, HEADING).is_some());
+    assert!(has_state(
+        &node(&nodes, "settings-section-voice").unwrap(),
+        "disabled"
+    ));
+    assert!(!has_state(
+        &node(&nodes, "settings-section-agents").unwrap(),
+        "disabled"
+    ));
+    assert!(node(&nodes, "conversation").is_none());
+
+    // Tab cycles inside the modal and never reaches the sidebar behind it.
+    let mut seen = Vec::new();
+    for _ in 0..8 {
+        press(&mut rt, Key::Tab);
+        seen.extend(focused(&rt));
+    }
+    assert!(seen.iter().any(|k| k == "settings-back"), "{seen:?}");
+    assert!(
+        !seen
+            .iter()
+            .any(|k| k == "settings" || k.starts_with("session:")),
+        "{seen:?}"
+    );
+
+    // Escape: back to the opener.
+    press(&mut rt, Key::Escape);
+    assert!(read(&mut rt, |s| s.settings.is_none()));
+    assert_eq!(exiting(&rt), Vec::<String>::new());
+    assert_eq!(focused(&rt), ["settings"]);
+    assert!(ring(&rt));
+
+    // Close pressed by keyboard (Return on the focused button) also returns focus.
+    open(&mut rt);
+    act(&mut rt, "settings-back", Action::Focus);
+    press(&mut rt, Key::Enter);
+    assert!(read(&mut rt, |s| s.settings.is_none()));
+    assert_eq!(focused(&rt), ["settings"]);
+    assert!(ring(&rt));
+
+    // A pointer press on Close, or on the backdrop, closes with no ring on the opener.
+    for at in [None, Some((12.0, 12.0))] {
+        open(&mut rt);
+        let (x, y) = at.unwrap_or_else(|| {
+            let [x, y, w, h] = rect(&rt, "settings-back");
+            (x + w / 2.0, y + h / 2.0)
+        });
+        rt.pointer_down(x, y);
+        rt.frame(0.0);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert!(read(&mut rt, |s| s.settings.is_none()), "{at:?}");
+        assert!(!ring(&rt), "{at:?}");
+    }
 }
