@@ -59,6 +59,7 @@ pub fn worker(value: &Value) -> Worker {
         output: array(&value["output"])
             .map(|line| str(line).into())
             .collect(),
+        ..Worker::default()
     }
 }
 

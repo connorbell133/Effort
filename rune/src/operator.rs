@@ -349,6 +349,7 @@ mod tests {
             unfinished: false,
             since: None,
             output: vec![],
+            ..Default::default()
         };
         assert_eq!(local.status_of(&worker), crate::model::Status::NeedsYou);
 

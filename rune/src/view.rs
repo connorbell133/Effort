@@ -913,8 +913,13 @@ fn conversation(s: &Shell, docked: bool, p: &Palette) -> El {
                     if let Some(shown) = shown {
                         bar = bar.child(checkout_chip(target, worker, shown, p));
                     }
+                    let body = if s.live.is_some() && worker.shows_screen() {
+                        screen(s, target, session, worker, p)
+                    } else {
+                        transcript(s, target, session, worker, p)
+                    };
                     pane.child(header(Some(bar), docked))
-                        .child(transcript(s, target, session, worker, p))
+                        .child(body)
                         .child(composer(s, target, session, worker, p))
                 }
                 None => {
@@ -1283,6 +1288,116 @@ fn transcript(s: &Shell, target: &Target, session: &Session, worker: &Worker, p:
             .on_mount(move |_: &mut Shell, tx: &mut Tx| tx.scroll_to_instant(key.clone(), 0.0, y));
     }
     log
+}
+
+/// `BlockScreen`, which `ChatView` shows for a worker with no conversation: its state, role and
+/// folder (`pb-2 gap-x-3 text-xs text-muted-foreground`), then its terminal text read-only in a
+/// `rounded-lg` panel (`bg-secondary border-border/70`, dark `bg-input/32`) that follows the end.
+/// This window's unsettled sends stay under it, so a lost reply can still be checked here.
+fn screen(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &Palette) -> El {
+    let (text_now, error) = s.screen(target);
+    let state = if worker.state.is_empty() {
+        "idle"
+    } else {
+        worker.state.as_str()
+    };
+    // `StateDot`.
+    let dot = match state {
+        "working" => p.info,
+        "blocked" | "asking" => p.warning,
+        "done" => p.success,
+        "exited" => p.destructive,
+        _ => p.muted.alpha(p.muted.a * 0.4),
+    };
+    let said = match &worker.role {
+        Some(role) => format!("{state} · {role}"),
+        None => state.to_owned(),
+    };
+    let mono = XS.family(rune::tok::Family::Named("Menlo"));
+    let mut head = row()
+        .key(target.key("screen-header"))
+        .pb(8.0)
+        .gap(12.0)
+        .center_y()
+        .child(
+            row()
+                .key("conversation-status")
+                .role("status")
+                .label(state.to_owned())
+                .live_region(LiveRegion::Polite)
+                .gap(6.0)
+                .center_y()
+                .child(row().size(6.0, 6.0).radius(3.0).fill(dot).a11y_hidden())
+                .child(text(said).font(XS).color(p.muted)),
+        );
+    if let Some(cwd) = &worker.cwd {
+        head = head.child(
+            text(cwd.clone())
+                .key(target.key("screen-folder"))
+                .font(mono)
+                .color(p.muted)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate(),
+        );
+    }
+    let mut lane = col()
+        .w_full()
+        .max_w(theme::CHAT_MAX_W)
+        .self_center()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(head);
+    if let Some(code) = error {
+        lane = lane.child(
+            text(format!("Could not read {}'s screen ({code}).", worker.name))
+                .key(target.key("screen-error"))
+                .role("alert")
+                .font(XS)
+                .color(p.destructive)
+                .wrap()
+                .pb(8.0),
+        );
+    }
+    let mut panel = col()
+        .key(target.key("screen"))
+        .role("log")
+        .label(format!("{} screen", worker.name))
+        .description(format!(
+            "The terminal of {} in {} on host {}, read-only. Read again while it shows.",
+            worker.name, session.name, session.host
+        ))
+        .focusable(true)
+        .focus_ring(2.0, -2.0, p.ring)
+        .grow(1.0)
+        .min_h(0.0)
+        .radius(8.0)
+        .scroll(ScrollSpec { stick_bottom: true })
+        .child(
+            text(text_now.unwrap_or(if error.is_some() {
+                ""
+            } else {
+                "Reading the screen…"
+            }))
+            .key(target.key("screen-text"))
+            .font(mono.lh(19.5)) // `text-xs leading-relaxed`
+            .color(p.fg)
+            .padding(12.0),
+        );
+    panel = if p.dark {
+        panel.fill(p.input.alpha(p.input.a * 0.32))
+    } else {
+        panel.fill(p.card).border(1.0, p.border.alpha(0.7))
+    };
+    let lane = deliveries(s, target, worker, lane.child(panel), p);
+    col()
+        .key(target.key("transcript"))
+        .grow(1.0)
+        .min_h(0.0)
+        .px(theme::CHAT_LANE_INSET)
+        .pt(12.0)
+        .pb(8.0)
+        .child(lane)
 }
 
 /// `TimelineUserMessageRow`: right-aligned, `max-w-[80%] rounded-2xl bg-message p-3`, under

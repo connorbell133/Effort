@@ -95,7 +95,12 @@ try {
   assert.ok(!selected.tree.elements.some(e => e.key === "conversation-empty"));
   writeFileSync(join(out, "empty-state-rect.json"), JSON.stringify({ rect: empty.rect, scale: first.tree.scale ?? null }));
   log("selected", { status: status(selected) });
-  save("1-running", selected);
+  // No transcript and nothing said: the worker's terminal shows, as the renderer's BlockScreen.
+  const { state: screened, found: screen } = await wait("the worker's screen", s =>
+    s.nodes.find(n => n.key === k("screen-text") && (n.name ?? "").includes("Worker ready.")));
+  log("screen", { key: screen.key, panel: byKey(screened, k("screen"))?.name,
+    status: byKey(screened, "conversation-status")?.name });
+  save("1-running", screened);
 
   // Question: the worker asks through the owner; sidebar, Bursts and Inbox agree.
   const { state: asked } = await wait("Needs you", s => status(s) === "Needs you");
@@ -146,17 +151,32 @@ try {
 
   // The next question, answered on the reconnected relay, is delivered once.
   await wait("the second question", s => status(s) === "Needs you", 40000);
+  // This one goes by the Send button (the first went by Enter): enabled once there is text.
   const second = "Then open the PR.";
   await rpc("input", { event: { focus_key: k("composer") }, awaitFrame: true });
   await input({ type: "key", name: "a", cmd: true });
   await input({ type: "type", text: second, every: 0.01 });
-  await input({ type: "key", name: "Enter" });
+  const { state: ready, found: send } = await wait("Send enabled", s => {
+    const n = byKey(s, k("send"));
+    return n && !n.states?.includes("disabled") && n.actions?.includes("click") ? n : null;
+  });
+  log("send-enabled", { key: send.key, name: send.name, description: send.description, states: send.states });
+  save("5b-send-enabled", ready);
+  await press(k("send"));
   await wait("the second echo", () => capture().includes(`ANSWER 2: ${second}`), 20000);
-  const { state: done } = await wait("the second answer resolved", s => status(s) !== "Needs you");
+  // The worker's own signal settles it: Done, its report in the Inbox, and no question left.
+  const { state: done } = await wait("the worker's Done and its report", s =>
+    status(s) === "Done"
+    && s.nodes.some(n => n.key?.startsWith("inbox-item:") && /^Completion report/.test(n.description ?? ""))
+    && !s.nodes.some(n => n.key?.startsWith("inbox-item:") && /^Question/.test(n.description ?? "")), 30000);
   assert.equal(dispatched(), 2, "exactly two dispatches in all");
-  log("delivered", { status: status(done), dispatched: dispatched() });
+  const { state: shown } = await wait("the capture with the answer and no stale bubble", s =>
+    (byKey(s, k("screen-text"))?.name ?? "").includes(`ANSWER 2: ${second}`)
+    && !s.nodes.some(n => n.key?.startsWith(`pending:${suffix}:`) || n.key?.startsWith(`delivery:${suffix}:`)), 10000);
+  log("delivered", { status: status(done), dispatched: dispatched(),
+    reports: shown.nodes.filter(n => n.key?.startsWith("inbox-item:")).map(n => n.name) });
   await snap("6-delivered");
-  save("6-delivered", done);
+  save("6-delivered", shown);
   writeFileSync(join(out, "worker-capture.txt"), capture());
 } finally {
   if (record) await rpc("record.stop").catch(e => log("record-stop-error", { message: e.message }));

@@ -149,7 +149,7 @@ fn shell() -> AppSpec<Shell> {
                 );
             }
         }),
-        poll: Some(|s, _, _| s.poll()),
+        poll: Some(|s, now, tx| s.poll(now, tx)),
         ..AppSpec::new(
             if engine::transport::bundled() {
                 "Effort Rune Preview"

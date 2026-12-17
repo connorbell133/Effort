@@ -110,6 +110,13 @@ impl Client {
         updates
     }
 
+    /// See [`Reads::read_screen`].
+    pub fn read_screen(&mut self) -> Vec<Update> {
+        let updates = self.reads.read_screen();
+        self.flush();
+        updates
+    }
+
     /// See [`Reads::use_journal`] and its neighbours. The journal is written on its own thread,
     /// so no UI callback waits on the disk; a write is dispatched once its record is durable.
     pub fn use_journal(&mut self, path: PathBuf) -> Result<(), String> {

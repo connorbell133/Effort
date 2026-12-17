@@ -318,6 +318,7 @@ fn namesakes_are_targeted_by_host_qualified_id_after_reordering() {
                 unfinished: false,
                 since: None,
                 output: vec![],
+                ..Default::default()
             };
             // A namesake that is not `b`: same name, different ID, inserted above.
             s.nav.insert_worker(
@@ -737,10 +738,11 @@ for line in sys.stdin:
 
 /// Frames the window until `done`, applying updates the way `poll` does.
 fn pump(rt: &mut Runtime<Shell>, what: &str, done: impl Fn(&[Value]) -> bool) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let start = std::time::Instant::now();
+    let deadline = start + std::time::Duration::from_secs(20);
     loop {
-        rt.update(|s, _| {
-            s.poll();
+        rt.update(|s, tx| {
+            s.poll(start.elapsed().as_secs_f64(), tx);
         });
         rt.frame(0.0);
         if done(&tree(rt)) {
@@ -1162,12 +1164,14 @@ for line in sys.stdin:
     record(op if op != "block.send" else "block.send " + json.dumps(request["params"], sort_keys=True, separators=(",", ":")))
     answer = lambda result: say({"version": 1, "id": request["id"], "result": result})
     if op == "ping":
-        ops = ["portfolio", "board", "transcript.slice", "block.send"]
+        ops = ["portfolio", "board", "transcript.slice", "screen", "block.send"]
         say({"id": request["id"], "result": {"runtime": "typescript", "protocol": {"version": 1, "operations": ops, "audiences": ["app"]}}})
     elif op == "portfolio":
         answer([{"name": "Atlas", "effort": True, "live": True}])
     elif op == "board":
         answer(home())
+    elif op == "screen":
+        answer(fixture["screens"].get(request["params"]["block"], ""))
     elif op == "transcript.slice":
         answer({"messages": messages if request["params"]["block"] == "block:a" else []})
     elif op == "block.send" and not os.path.exists(lost):
@@ -1436,6 +1440,39 @@ fn needs_you_answer_and_a_lost_acknowledgement_agree_everywhere() {
         &model::item_key("inbox-state", &scope, "ask-2"),
         "Unread"
     ));
+    assert!(
+        node(&nodes, &a.key("screen")).is_none(),
+        "A has a transcript"
+    );
+
+    // Worker B has no transcript and has said nothing: `BlockScreen` shows its terminal, with
+    // its state, role and folder above it, and the composer still answers it.
+    open_by_keyboard(&mut rt, &b);
+    let screen = str(&replay["screens"]["block:b"]).to_owned();
+    let shows =
+        |n: &[Value]| node(n, &b.key("screen-text")).is_some_and(|t| t["name"] == screen.as_str());
+    pump(&mut rt, "B's screen", shows);
+    let nodes = tree(&rt);
+    assert!(labelled(&nodes, "conversation-status", "idle"));
+    assert_eq!(
+        node(&nodes, &b.key("screen")).unwrap()["name"],
+        "Worker B screen"
+    );
+    assert!(node(&nodes, &b.key("composer")).is_some());
+    // A send the owner confirms leaves no bubble waiting for a conversation B does not have;
+    // the screen stays.
+    let text = "Retry the harness.".to_owned();
+    rt.update({
+        let (b, text) = (b.clone(), text.clone());
+        move |s, _| s.drafts.entry(b).or_default().text = text
+    });
+    act(&mut rt, &b.key("composer"), Action::Focus);
+    press(&mut rt, Key::Enter);
+    pump(&mut rt, "B's send confirmed and retired", |n| {
+        keyed(n, "pending:").is_empty() && keyed(n, "delivery:").is_empty() && shows(n)
+    });
+    assert_eq!(sends(&log).len(), 3);
+    assert!(sends(&log)[2].contains("block:b") && sends(&log)[2].contains(&text));
 
     for f in [&log, &phase_path, &lost_path] {
         let _ = std::fs::remove_file(f);

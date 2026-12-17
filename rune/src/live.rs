@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use rune::Waker;
+use rune::{Tx, Waker};
 use serde_json::json;
 
 use crate::Shell;
@@ -21,6 +21,16 @@ pub struct Live {
     transcripts: HashMap<Target, Vec<Line>>,
     /// Why the write journal could not be opened: then nothing can be sent.
     journal: Result<(), String>,
+    /// The open worker's screen, kept for the target it was read for.
+    screen: Option<Screen>,
+    /// When the screen was last asked for (the poll clock), `None` to ask at once.
+    screen_at: Option<f64>,
+}
+
+struct Screen {
+    target: Target,
+    text: Option<String>,
+    error: Option<String>,
 }
 
 /// Where the write journal and the Inbox marks are kept: the preview's bundle identifier when
@@ -113,6 +123,8 @@ impl Shell {
             client,
             transcripts: HashMap::new(),
             journal,
+            screen: None,
+            screen_at: None,
         });
     }
 
@@ -214,20 +226,51 @@ impl Shell {
     /// Tells the engine what is now selected, so it reads that and retires earlier reads.
     pub fn read_selection(&mut self, target: Target) {
         if let Some(live) = &mut self.live {
+            // The next poll reads the new selection's screen at once, from nothing.
+            live.screen_at = None;
+            live.screen = None;
             let updates = live.client.select(target);
             self.apply(updates);
         }
     }
 
-    /// Applies whatever has arrived. True when something did.
-    pub fn poll(&mut self) -> bool {
+    /// Applies whatever has arrived, and reads the open worker's screen again when it shows one
+    /// (`useScreenState`: every 250 ms while shown; a hidden window, like a hidden Chromium
+    /// window's timers, every second). True when something arrived.
+    pub fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let screen = self
+            .nav
+            .open_target()
+            .filter(|t| self.nav.worker(t).is_some_and(Worker::shows_screen))
+            .is_some();
         let Some(live) = &mut self.live else {
             return false;
         };
-        let updates = live.client.poll();
-        let changed = !updates.is_empty();
+        let mut updates = live.client.poll();
+        // A host that cannot read screens says so once; asking again would only repeat it.
+        if screen && !live.screen_unsupported() {
+            let every = if tx.window_visible() { 0.25 } else { 1.0 };
+            if live.screen_at.is_none_or(|at| now - at >= every) {
+                live.screen_at = Some(now);
+                updates.extend(live.client.read_screen());
+            }
+            tx.wake_after(std::time::Duration::from_secs_f64(every));
+        }
+        // The same screen again, or the same failure, changes nothing to draw.
+        let changed = updates.iter().any(|u| live.news(u));
         self.apply(updates);
         changed
+    }
+
+    /// What the open worker's screen shows: its text once read (`None` while the first read
+    /// runs) and the last read's error. Only ever the open worker's.
+    pub fn screen(&self, target: &Target) -> (Option<&str>, Option<&str>) {
+        match self.live.as_ref().and_then(|l| l.screen.as_ref()) {
+            Some(screen) if screen.target == *target => {
+                (screen.text.as_deref(), screen.error.as_deref())
+            }
+            _ => (None, None),
+        }
     }
 
     fn apply(&mut self, updates: Vec<Update>) {
@@ -257,11 +300,15 @@ impl Shell {
                     self.operator.sent_at.remove(target);
                     done.push(id.clone());
                 }
+                // The owner confirmed it. A conversation shows it once recorded; a worker shown
+                // by its screen has no conversation to record it, so the receipt retires it.
+                // Its terminal text is never taken as an acknowledgement.
                 Some(State::Settled(_)) => {
                     let shown = self.nav.worker(target).is_some_and(|w| {
-                        w.output
-                            .iter()
-                            .any(|l| l.author == Author::You && l.text == *text)
+                        w.shows_screen()
+                            || w.output
+                                .iter()
+                                .any(|l| l.author == Author::You && l.text == *text)
                     });
                     if shown {
                         done.push(id.clone());
@@ -289,6 +336,30 @@ impl Shell {
 }
 
 impl Live {
+    /// The open screen failed because its host does not offer `screen`.
+    fn screen_unsupported(&self) -> bool {
+        self.screen
+            .as_ref()
+            .is_some_and(|s| s.error.as_deref() == Some("unsupported_operation"))
+    }
+
+    /// Whether `update` changes what the window shows: a screen read that returned the same
+    /// text, or failed the same way again, does not.
+    fn news(&self, update: &Update) -> bool {
+        let same = |target: &Target| self.screen.as_ref().filter(|s| s.target == *target);
+        match update {
+            Update::Screen { target, text } => same(target)
+                .is_none_or(|s| s.text.as_deref() != Some(text.as_str()) || s.error.is_some()),
+            Update::Failed {
+                host,
+                read: Read::Screen { session, block },
+                code,
+            } => same(&Target::worker(host, session, block))
+                .is_none_or(|s| s.error.as_deref() != Some(code.as_str())),
+            _ => true,
+        }
+    }
+
     fn apply(&mut self, nav: &mut Navigator, updates: Vec<Update>) {
         for update in updates {
             match update {
@@ -303,6 +374,11 @@ impl Live {
                         if *id == host {
                             *at = state;
                         }
+                    }
+                    // What the host offers is negotiated afresh: ask for its screen again.
+                    if self.screen.as_ref().is_some_and(|s| s.target.host == host) {
+                        self.screen = None;
+                        self.screen_at = None;
                     }
                     // Without Rex the last board is history, so it must not read as current.
                     if status == HostStatus::RexDown {
@@ -357,6 +433,9 @@ impl Live {
                                 accepted: row.accepted,
                                 unfinished: row.unfinished,
                                 since: row.since,
+                                role: row.role,
+                                transcript: row.transcript,
+                                cwd: row.cwd,
                             }
                         })
                         .collect();
@@ -374,9 +453,38 @@ impl Live {
                     let lines = messages.into_iter().map(|m| line(m, session)).collect();
                     self.show(nav, target, lines);
                 }
+                Update::Screen { target, text } => {
+                    self.screen = Some(Screen {
+                        target,
+                        text: Some(text),
+                        error: None,
+                    });
+                }
                 Update::Submissions => {}
                 Update::Failed { host, read, code } => {
-                    eprintln!("{host}: {read:?} failed: {code}");
+                    if self.news(&Update::Failed {
+                        host: host.clone(),
+                        read: read.clone(),
+                        code: code.clone(),
+                    }) {
+                        eprintln!("{host}: {read:?} failed: {code}");
+                    }
+                    // `useLiveState`: a failed read keeps the last screen, with the error beside it.
+                    if let Read::Screen { session, block } = &read {
+                        let target = Target::worker(&host, session, block);
+                        match &mut self.screen {
+                            Some(screen) if screen.target == target => {
+                                screen.error = Some(code.clone());
+                            }
+                            _ => {
+                                self.screen = Some(Screen {
+                                    target,
+                                    text: None,
+                                    error: Some(code.clone()),
+                                });
+                            }
+                        }
+                    }
                     // A conversation that could not be read must not look empty.
                     if let Read::Transcript { session, block } = read {
                         let target = Target::worker(&host, &session, &block);

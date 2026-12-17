@@ -275,6 +275,9 @@ fn rows(home: &Value) -> Option<Rows> {
                     && block["verdict"]["stale_at"].is_null(),
                 unfinished: block["unfinished"].as_str().is_some_and(|u| !u.is_empty()),
                 since: string(&block["since"]),
+                role: string(&block["role"]),
+                transcript: block["transcript"].as_str().is_some_and(|t| !t.is_empty()),
+                cwd: string(&block["cwd"]),
             })
         })
         .collect::<Option<_>>()?;

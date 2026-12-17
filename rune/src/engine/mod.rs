@@ -30,8 +30,19 @@ pub enum HostStatus {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Read {
     Portfolio,
-    Board { session: String },
-    Transcript { session: String, block: String },
+    Board {
+        session: String,
+    },
+    Transcript {
+        session: String,
+        block: String,
+    },
+    /// `screen`: the selected worker's terminal text, which the renderer's `BlockScreen` shows
+    /// in place of a conversation that has none. Read-only.
+    Screen {
+        session: String,
+        block: String,
+    },
 }
 
 impl Read {
@@ -40,6 +51,7 @@ impl Read {
             Self::Portfolio => "portfolio",
             Self::Board { .. } => "board",
             Self::Transcript { .. } => "transcript.slice",
+            Self::Screen { .. } => "screen",
         }
     }
 }
@@ -61,6 +73,11 @@ pub struct WorkerRow {
     pub unfinished: bool,
     /// When Rex last reported a change, as the engine's ISO string.
     pub since: Option<String>,
+    /// The Board's `role` (`agent`, `shell`, …).
+    pub role: Option<String>,
+    /// The Board names a transcript for it.
+    pub transcript: bool,
+    pub cwd: Option<String>,
 }
 
 /// One effort's Board, as far as the window shows it.
@@ -99,6 +116,11 @@ pub enum Update {
         target: Target,
         messages: Vec<Message>,
     },
+    /// The last [`SCREEN_LINES`] lines of the selected worker's terminal.
+    Screen {
+        target: Target,
+        text: String,
+    },
     Failed {
         host: String,
         read: Read,
@@ -127,6 +149,9 @@ struct Link {
     /// Unanswered writes and receipt lookups.
     writes: HashMap<u64, writes::Flight>,
 }
+
+/// The desktop keeps the last 400 lines of a screen.
+pub const SCREEN_LINES: usize = 400;
 
 /// Every host's link and the selection they read for.
 #[derive(Default)]
@@ -210,7 +235,9 @@ impl Reads {
             return updates;
         }
         let target = match &read {
-            Read::Transcript { session, block } => Some(Target::worker(host, session, block)),
+            Read::Transcript { session, block } | Read::Screen { session, block } => {
+                Some(Target::worker(host, session, block))
+            }
             _ => None,
         };
         if let Some(code) = frame["code"].as_str() {
@@ -226,6 +253,11 @@ impl Reads {
             Read::Transcript { .. } => messages(result)
                 .zip(target)
                 .map(|(messages, target)| Update::Transcript { target, messages }),
+            Read::Screen { .. } => result.as_str().zip(target).map(|(text, target)| {
+                let lines: Vec<&str> = text.split('\n').collect();
+                let tail = lines[lines.len().saturating_sub(SCREEN_LINES)..].join("\n");
+                Update::Screen { target, text: tail }
+            }),
         };
         let Some(update) = update else {
             return vec![failed(host, read, "invalid_result")];
@@ -429,6 +461,31 @@ impl Reads {
         updates
     }
 
+    /// Reads the selected worker's screen again, unless a screen read is still in flight on its
+    /// host: one at a time, as `useLiveState`'s loads never overlap. The reply counts only for
+    /// the host, session, block and selection it was asked for.
+    pub fn read_screen(&mut self) -> Vec<Update> {
+        let Some(Target {
+            host,
+            session,
+            worker: Some(block),
+        }) = self.selection.clone()
+        else {
+            return vec![];
+        };
+        let busy = self.links.get(&host).is_some_and(|link| {
+            link.pending
+                .values()
+                .any(|(read, _)| matches!(read, Read::Screen { .. }))
+        });
+        if busy {
+            return vec![];
+        }
+        self.request(&host, Read::Screen { session, block })
+            .into_iter()
+            .collect()
+    }
+
     /// Queues a read if the host can answer it. A missing capability is reported with no frame.
     fn request(&mut self, host: &str, read: Read) -> Option<Update> {
         let link = self.links.get_mut(host)?;
@@ -452,6 +509,8 @@ impl Reads {
             Read::Transcript { session, block } => {
                 json!({"effort": session, "block": block, "query": {"limit": 100}})
             }
+            // The desktop's `screenTail`: 64 KiB of the block's screen.
+            Read::Screen { block, .. } => json!({"block": block, "bytes": 65536}),
         };
         let frame = if link.version == 0 {
             let mut frame = params;
@@ -481,7 +540,8 @@ impl Link {
     /// asked for the same thing, and a conversation was asked for by the current selection.
     fn current(&self, read: &Read, id: u64, generation: u64, selected: u64) -> bool {
         self.latest.get(read) == Some(&id)
-            && (!matches!(read, Read::Transcript { .. }) || generation == selected)
+            && (!matches!(read, Read::Transcript { .. } | Read::Screen { .. })
+                || generation == selected)
     }
 
     /// Drops the matching reads in flight and reports only those that are still current.

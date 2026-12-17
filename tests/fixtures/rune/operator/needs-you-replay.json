@@ -3,18 +3,19 @@
   "host": "local",
   "effort": "Atlas",
   "order": ["running", "question", "answer", "failed-start"],
+  "screens": { "block:b": "Worker B ready.\nWaiting for the harness to start." },
   "phases": {
     "running": {
       "blocks": [
-        { "id": "block:a", "name": "Worker A", "state": "working", "now": "↑ 12 more lines above" },
-        { "id": "block:b", "name": "Worker B", "state": "idle", "now": "" }
+        { "id": "block:a", "role": "agent", "transcript": "/fixture/atlas/a.jsonl", "name": "Worker A", "state": "working", "now": "↑ 12 more lines above" },
+        { "id": "block:b", "role": "agent", "cwd": "/work/atlas-b", "name": "Worker B", "state": "idle", "now": "" }
       ],
       "inbox": []
     },
     "question": {
       "blocks": [
-        { "id": "block:a", "name": "Worker A", "state": "blocked", "now": "↓ scroll for more" },
-        { "id": "block:b", "name": "Worker B", "state": "idle", "now": "" }
+        { "id": "block:a", "role": "agent", "transcript": "/fixture/atlas/a.jsonl", "name": "Worker A", "state": "blocked", "now": "↓ scroll for more" },
+        { "id": "block:b", "role": "agent", "cwd": "/work/atlas-b", "name": "Worker B", "state": "idle", "now": "" }
       ],
       "inbox": [
         {
@@ -29,15 +30,15 @@
     },
     "answer": {
       "blocks": [
-        { "id": "block:a", "name": "Worker A", "state": "working", "now": "" },
-        { "id": "block:b", "name": "Worker B", "state": "idle", "now": "" }
+        { "id": "block:a", "role": "agent", "transcript": "/fixture/atlas/a.jsonl", "name": "Worker A", "state": "working", "now": "" },
+        { "id": "block:b", "role": "agent", "cwd": "/work/atlas-b", "name": "Worker B", "state": "idle", "now": "" }
       ],
       "inbox": []
     },
     "failed-start": {
       "blocks": [
-        { "id": "block:a", "name": "Worker A", "state": "working", "now": "" },
-        { "id": "block:b", "name": "Worker B", "state": "idle", "now": "" }
+        { "id": "block:a", "role": "agent", "transcript": "/fixture/atlas/a.jsonl", "name": "Worker A", "state": "working", "now": "" },
+        { "id": "block:b", "role": "agent", "cwd": "/work/atlas-b", "name": "Worker B", "state": "idle", "now": "" }
       ],
       "inbox": [
         {

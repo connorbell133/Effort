@@ -91,7 +91,7 @@ pub enum SessionKind {
     Plain,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Worker {
     pub id: String,
     pub name: String,
@@ -104,6 +104,24 @@ pub struct Worker {
     /// When Rex last reported a change (ISO 8601), if the engine said.
     pub since: Option<String>,
     pub output: Vec<Line>,
+    /// The Board's `role`; `None` where the engine named none (the fixture).
+    pub role: Option<String>,
+    /// The Board names a transcript for it.
+    pub transcript: bool,
+    pub cwd: Option<String>,
+}
+
+impl Worker {
+    /// `ChatView`'s choice of `BlockScreen` over the timeline: a block with no chat (`hasChat`),
+    /// or a chat block with no transcript and no messages (`terminalChat`). A block whose role
+    /// the engine did not say keeps its conversation: nothing is known to choose otherwise.
+    pub fn shows_screen(&self) -> bool {
+        match self.role.as_deref() {
+            None => false,
+            Some("agent" | "orchestrator") => !self.transcript && self.output.is_empty(),
+            Some(_) => true,
+        }
+    }
 }
 
 /// One transcript line and who wrote it, as the engine recorded it (never guessed from text).
@@ -395,6 +413,26 @@ impl Navigator {
 mod tests {
     use super::*;
 
+    /// `ChatView`: an agent with no transcript and nothing said shows its screen, as a shell
+    /// always does; an agent with a conversation, and a block of unknown role, keep it.
+    #[test]
+    fn the_screen_replaces_only_a_conversation_that_has_nothing() {
+        let block = |role: Option<&str>, transcript: bool, said: bool| Worker {
+            role: role.map(str::to_owned),
+            transcript,
+            output: if said { vec!["Hello.".into()] } else { vec![] },
+            ..Worker::default()
+        };
+        assert!(block(Some("shell"), false, false).shows_screen());
+        assert!(block(Some("shell"), true, true).shows_screen());
+        assert!(block(Some("agent"), false, false).shows_screen());
+        assert!(block(Some("orchestrator"), false, false).shows_screen());
+        assert!(!block(Some("agent"), true, false).shows_screen());
+        assert!(!block(Some("agent"), false, true).shows_screen());
+        assert!(!block(None, false, false).shows_screen(), "unknown role");
+        assert!(!block(None, true, true).shows_screen());
+    }
+
     fn worker(id: &str) -> Worker {
         Worker {
             id: id.into(),
@@ -404,6 +442,7 @@ mod tests {
             unfinished: false,
             since: None,
             output: vec![],
+            ..Default::default()
         }
     }
 

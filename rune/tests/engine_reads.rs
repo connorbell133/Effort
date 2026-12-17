@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 const UP: &str = r#"{"version":1,"engine":"typescript","link":"up"}"#;
 const DOWN: &str = r#"{"version":1,"engine":"typescript","link":"down"}"#;
-const ALL: [&str; 3] = ["portfolio", "board", "transcript.slice"];
+const ALL: [&str; 4] = ["portfolio", "board", "transcript.slice", "screen"];
 
 /// Everything sent so far, checked to be a read.
 fn sent(reads: &mut Reads) -> Vec<(String, Value)> {
@@ -194,6 +194,86 @@ fn a_stalled_owner_blocks_neither_selection_nor_shutdown() {
         .status()
         .unwrap();
     assert!(!alive.success(), "the relay outlived its client");
+}
+
+fn screens(updates: &[Update]) -> Vec<(&Target, &str)> {
+    updates
+        .iter()
+        .filter_map(|u| match u {
+            Update::Screen { target, text } => Some((target, text.as_str())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `useScreenState` over the desktop's `screen` read: one request at a time, and a capture asked
+/// for one worker never shows after the window moved to another, even while it is held.
+#[test]
+fn a_screen_is_read_for_its_selection_alone_one_at_a_time() {
+    let mut reads = Reads::new(["local".to_owned()]);
+    connect(&mut reads, "local", &ALL);
+    let a = Target::worker("local", "Atlas", "block:a");
+    let b = Target::worker("local", "Atlas", "block:b");
+    reads.select(a.clone());
+    sent(&mut reads);
+    assert!(reads.read_screen().is_empty());
+    let asked = sent(&mut reads);
+    let held = id_of(&asked, "screen");
+    assert_eq!(
+        asked[0].1["params"],
+        json!({"block": "block:a", "bytes": 65536})
+    );
+    // While A's capture is held, nothing more is asked, even for the next selection.
+    reads.read_screen();
+    assert!(
+        sent(&mut reads).is_empty(),
+        "a second read while one is in flight"
+    );
+    reads.select(b.clone());
+    sent(&mut reads);
+    reads.read_screen();
+    assert!(sent(&mut reads).is_empty(), "B asked over A's held read");
+    // A's capture comes back outdated: it is dropped, and B is read next.
+    assert!(reply(&mut reads, "local", held, json!("A's screen")).is_empty());
+    reads.read_screen();
+    let b_read = id_of(&sent(&mut reads), "screen");
+    let tall: Vec<String> = (0..450).map(|i| format!("line {i}")).collect();
+    let updates = reply(&mut reads, "local", b_read, json!(tall.join("\n")));
+    let shown = screens(&updates);
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].0, &b);
+    // The desktop keeps the last 400 lines.
+    assert!(shown[0].1.starts_with("line 50\n") && shown[0].1.ends_with("line 449"));
+    // Back on A, then away before its reply: nothing lands, and its failure is not reported.
+    reads.select(a);
+    reads.read_screen();
+    let late = id_of(&sent(&mut reads), "screen");
+    reads.select(b);
+    assert!(reply(&mut reads, "local", late, json!("late")).is_empty());
+    reads.read_screen();
+    let failing = id_of(&sent(&mut reads), "screen");
+    reads.select(Target::session("local", "Atlas"));
+    sent(&mut reads); // the session's Board
+    let code = json!({"version": 1, "id": failing, "code": "unavailable"}).to_string();
+    assert!(reads.line("local", &code).is_empty());
+    assert!(reads.read_screen().is_empty() && sent(&mut reads).is_empty());
+}
+
+/// A host that does not offer `screen` is never sent one: the view hears so once per ask.
+#[test]
+fn a_host_without_screen_is_not_asked_for_one() {
+    let mut reads = Reads::new(["local".to_owned()]);
+    connect(
+        &mut reads,
+        "local",
+        &["portfolio", "board", "transcript.slice"],
+    );
+    reads.select(Target::worker("local", "Atlas", "block:a"));
+    sent(&mut reads);
+    let updates = reads.read_screen();
+    assert!(matches!(&updates[..],
+        [Update::Failed { read: Read::Screen { .. }, code, .. }] if code == "unsupported_operation"));
+    assert!(sent(&mut reads).is_empty());
 }
 
 #[test]
