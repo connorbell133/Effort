@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::*;
 use fixture::{array, str};
-use model::Selection;
+use model::{InboxItem, InboxKind, Selection};
 
 fn window() -> Runtime<Shell> {
     window_sized(shell().size)
@@ -1474,4 +1474,74 @@ fn opening_a_worker_leaves_nothing_of_the_previous_view_painted() {
     assert!(painted(&rt, "session-note"));
     act(&mut rt, "inspector-tab:inbox", Action::Click);
     assert!(!painted(&rt, "session-note"), "the Session surface lingers");
+}
+
+/// The Inbox as `ChatRightPanel` and `InboxCompletion` draw it, in dark: the tab count is
+/// amber while a question waits, Mark read is an `outline` button and Archive a `ghost` one,
+/// and a completion report states Read or Unread above its text where a question states it below.
+#[test]
+fn the_inbox_is_styled_as_the_renderers() {
+    let replay: Value = serde_json::from_str(OPERATOR_REPLAY).unwrap();
+    let items: Vec<InboxItem> = array(&replay["phases"]["failed-start"]["inbox"])
+        .map(|i| InboxItem {
+            id: str(&i["id"]).into(),
+            kind: if str(&i["kind"]) == "ask" {
+                InboxKind::Ask
+            } else {
+                InboxKind::Done
+            },
+            block: Some(str(&i["block"]).into()),
+            title: str(&i["title"]).into(),
+            text: str(&i["text"]).into(),
+            generation: [&i["generation"], &i["at"]]
+                .into_iter()
+                .find_map(|g| g.as_str().map(str::to_owned)),
+            actionable: true,
+        })
+        .collect();
+    let mut rt = rune::App::new(shell()).headless_runtime((1280.0, 800.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let p = theme::Palette::new(true);
+    rt.update(move |s, _| {
+        s.nav
+            .sessions
+            .iter_mut()
+            .find(|x| x.id == "atlas")
+            .unwrap()
+            .inbox = items;
+        s.panel = Panel::Inbox;
+    });
+    open_by_keyboard(&mut rt, &Target::worker("local", "atlas", "a"));
+    let scope = Target::session("local", "atlas");
+    let key = |purpose: &str, id: &str| model::item_key(purpose, &scope, id);
+
+    let count = element(&rt, "inspector-tab-count:inbox");
+    assert_eq!(count.text.as_deref(), Some("2"));
+    assert_eq!(count.text_color, Some(p.warning_fg));
+    assert_eq!(count.text_style.unwrap().weight, 500.0);
+
+    let mark = element(&rt, &key("inbox-read", "ask-2"));
+    assert_eq!(mark.border_color, Some(p.input));
+    assert_eq!(mark.fill, p.input.alpha(p.input.a * 0.32), "bg-input/32");
+    let archive = element(&rt, &key("inbox-archive", "ask-2"));
+    assert!(archive.fill.a == 0.0 && archive.border_color.is_none_or(|c| c.a == 0.0));
+
+    let y = |purpose: &str, id: &str| element(&rt, &key(purpose, id)).rect[1];
+    assert!(
+        y("inbox-state", "done-1") < y("inbox-text", "done-1"),
+        "report"
+    );
+    assert!(
+        y("inbox-text", "ask-2") < y("inbox-state", "ask-2"),
+        "question"
+    );
+
+    // With the question archived, the count is the report alone and no longer needs attention.
+    act(&mut rt, &key("inbox-archive", "ask-2"), Action::Click);
+    rt.settle_all();
+    rt.frame(0.0);
+    let count = element(&rt, "inspector-tab-count:inbox");
+    assert_eq!(count.text.as_deref(), Some("1"));
+    assert_eq!(count.text_color, Some(p.muted));
+    assert_eq!(count.text_style.unwrap().weight, 400.0);
 }

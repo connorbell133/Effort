@@ -1451,7 +1451,12 @@ fn small_button(
         .radius(8.0)
         .border(1.0, p.input)
         .border_layout()
-        .fill(if p.dark { p.input.alpha(0.32) } else { p.bg })
+        // `dark:bg-input/32`: 32 % of the input colour's own alpha, not 32 % white.
+        .fill(if p.dark {
+            p.input.alpha(p.input.a * 0.32)
+        } else {
+            p.bg
+        })
         .hover_fill(p.accent);
     if let Some(glyph) = glyph {
         el = el.child(icon(glyph, 14.0).color(p.muted).a11y_hidden());
@@ -1701,6 +1706,12 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
     let session = s.nav.session(&target.host, &target.session);
     let bursts = session.map_or(0, |x| x.workers.len());
     let inbox = session.map_or(0, |x| s.operator.active(x));
+    // `ChatRightPanel`: the Inbox count needs attention while an active question waits.
+    let asking = session.is_some_and(|x| {
+        x.inbox
+            .iter()
+            .any(|i| i.kind == InboxKind::Ask && !s.operator.is_archived(x, i))
+    });
     let tab = |panel: Panel, id: &str, title: &'static str, glyph: &'static Icon, count: usize| {
         let active = s.panel == panel;
         let mut el = row()
@@ -1736,15 +1747,17 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
             }
         }
         if count > 0 {
-            // `text-3xs tabular-nums` (10 / 14)
+            // `text-3xs tabular-nums` (10 / 14); `font-medium text-warning-foreground` for attention.
+            let attention = panel == Panel::Inbox && asking;
             el = el.child(
                 text(count.to_string())
+                    .key(format!("inspector-tab-count:{id}"))
                     .font(
-                        rune::tok::TextStyle::new(10.0, 400.0)
+                        rune::tok::TextStyle::new(10.0, if attention { 500.0 } else { 400.0 })
                             .lh(14.0)
                             .features("'tnum' 1"),
                     )
-                    .color(p.muted),
+                    .color(if attention { p.warning_fg } else { p.muted }),
             );
         }
         el
@@ -2085,24 +2098,33 @@ fn inbox_item(s: &Shell, session: &Session, item: &InboxItem, p: &Palette) -> El
     if !markable {
         actions = actions.child(text("Archive unavailable").font(XS).color(p.muted));
     }
+    let body = meta(
+        text(item.text.clone())
+            .key(key("inbox-text"))
+            .font(XS)
+            .color(p.muted)
+            .wrap()
+            .grow(1.0)
+            .min_w(0.0),
+    );
+    let state = meta(
+        text(if read { "Read" } else { "Unread" })
+            .key(key("inbox-state"))
+            .font(XS)
+            .color(p.muted),
+    );
+    // `InboxCompletion` states a report's read state above its text; questions and merge
+    // decisions state it below.
+    let (first, second) = if item.kind == InboxKind::Done {
+        (state, body)
+    } else {
+        (body, state)
+    };
     col()
         .pb(6.0)
         .child(title)
-        .child(meta(
-            text(item.text.clone())
-                .key(key("inbox-text"))
-                .font(XS)
-                .color(p.muted)
-                .wrap()
-                .grow(1.0)
-                .min_w(0.0),
-        ))
-        .child(meta(
-            text(if read { "Read" } else { "Unread" })
-                .key(key("inbox-state"))
-                .font(XS)
-                .color(p.muted),
-        ))
+        .child(first)
+        .child(second)
         .child(actions)
 }
 

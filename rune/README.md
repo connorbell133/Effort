@@ -159,7 +159,7 @@ Run `cargo run --locked -- --tree /tmp/effort-rune-tree.json` to export the head
 | `make-effort:HOST:SESSION` | `button` | A plain session's promotion in the sidebar, disabled in this build (only `focus`) |
 | `right-panel-toggle` | `button` | Shows or hides the workspace panel of an open worker; inside the sheet while the sheet is open |
 | `inspector:HOST:SESSION:WORKER` | `complementary` or `dialog` | The workspace panel: docked at 380 points when the window leaves the chat room for it (1016 points wide or more), else a sheet `min(42vw, 28rem)` wide that Escape closes |
-| `inspector-tab:{session,inbox,work,blocks,bursts}` | `tab` | The panel's tabs; `inspector-{tab}` is the open `tab-panel` |
+| `inspector-tab:{session,inbox,work,blocks,bursts}` | `tab` | The panel's tabs; `inspector-{tab}` is the open `tab-panel` and `inspector-tab-count:{tab}` a tab's count, amber on Inbox while a question waits |
 | `burst:HOST:SESSION:WORKER`, `burst-config:HOST:SESSION:WORKER` | `button` | Under Bursts: a running burst (opens its conversation; the open one is `current`) and the open burst's Config disclosure |
 | `conversation-status` | `status` | The worker's state, or a link error such as `host-not-found` |
 
