@@ -45,6 +45,123 @@ pub fn installed_relay() -> Vec<String> {
     )
 }
 
+/// One relay per connection in `burst.json` `hosts`, as `(name, argv)`: `host-relay.mjs` over the
+/// installed Effort app's gateway, run by that app's runtime. An app without that gateway, or a
+/// preview without the script, gets This Mac only. The packaged app reads no checkout.
+// shortcut: the connections are read once at launch; watch burst.json if adding one should not need a restart.
+pub fn host_relays() -> Vec<(String, Vec<String>)> {
+    let home = var("HOME").unwrap_or_default();
+    let names = host_names(&effort_home(var("REX_EFFORT_HOME"), &home));
+    let Some(launcher) = std::env::current_exe().ok().filter(|_| !names.is_empty()) else {
+        return vec![];
+    };
+    let relay = if bundled() {
+        launcher
+            .parent()
+            .map(|macos| macos.join("../Resources/host-relay.mjs"))
+            .zip(
+                app_folders(var("EFFORT_RUNE_APPS"), &home)
+                    .iter()
+                    .find_map(|apps| {
+                        let contents = apps.join("Effort.app/Contents");
+                        let mut node = desktop_engine(&contents)?;
+                        plist_value(&contents, "CFBundleShortVersionString")
+                            .filter(|version| reaches_hosts(version))?;
+                        node.pop(); // the engine's entry: the same runtime runs the relay
+                        Some((
+                            node,
+                            contents.join("Resources/node_modules/@effort/gateway"),
+                        ))
+                    }),
+            )
+            .map(|(script, (node, gateway))| {
+                let launch = [launcher.to_string_lossy().into_owned(), RELAY_FLAG.into()];
+                (launch.into_iter().chain(node).collect(), script, gateway)
+            })
+    } else {
+        let checkout = Path::new(env!("CARGO_MANIFEST_DIR"));
+        Some((
+            vec!["node".into()],
+            checkout.join("relay/host-relay.mjs"),
+            checkout.join("../packages/gateway"),
+        ))
+    };
+    if relay.is_none() {
+        eprintln!("This Effort install cannot reach other hosts; showing This Mac only.");
+    }
+    relay.map_or(vec![], |(node, script, gateway)| {
+        remote_relays(names, node, &script, &gateway)
+    })
+}
+
+fn remote_relays(
+    names: Vec<String>,
+    node: Vec<String>,
+    script: &Path,
+    gateway: &Path,
+) -> Vec<(String, Vec<String>)> {
+    if !script.is_file() || !gateway.join("dist/peers.js").is_file() {
+        eprintln!("This Effort install cannot reach other hosts; showing This Mac only.");
+        return vec![];
+    }
+    names
+        .into_iter()
+        .map(|name| {
+            let mut argv = node.clone();
+            argv.extend([script, gateway].map(|p| p.to_string_lossy().into_owned()));
+            argv.push(name.clone());
+            (name, argv)
+        })
+        .collect()
+}
+
+/// The first Effort whose bundled gateway can forward ids and replies as they are, which the relay
+/// needs. An older app keeps This Mac only.
+const HOSTS_SINCE: (u32, u32, u32) = (0, 1, 4);
+
+/// A release candidate of `HOSTS_SINCE` counts: `0.1.4-rc.3` already has it.
+fn reaches_hosts(version: &str) -> bool {
+    let core = version.trim().split('-').next().unwrap_or_default();
+    let mut parts = core.split('.').map(|part| part.parse::<u32>().ok());
+    matches!(
+        (parts.next(), parts.next(), parts.next()),
+        (Some(Some(major)), Some(Some(minor)), Some(Some(patch))) if (major, minor, patch) >= HOSTS_SINCE
+    )
+}
+
+fn effort_home(only: Option<String>, home: &str) -> PathBuf {
+    match only {
+        Some(folder) => match folder.strip_prefix("~/") {
+            Some(rest) => Path::new(home).join(rest),
+            None => folder.into(),
+        },
+        None => Path::new(home).join(".rex-effort"),
+    }
+}
+
+/// The connection names in `burst.json`, by the gateway's `validHostName`: they become UI ids.
+/// The relay checks each address and reads the password itself; neither is read here.
+fn host_names(effort_home: &Path) -> Vec<String> {
+    let Ok(raw) = std::fs::read(effort_home.join("burst.json")) else {
+        return vec![];
+    };
+    let Ok(settings) = serde_json::from_slice::<serde_json::Value>(&raw) else {
+        eprintln!("burst.json is not JSON; showing This Mac only.");
+        return vec![];
+    };
+    let valid = |name: &&String| {
+        let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
+        name.as_str() != "local"
+            && name.len() <= 32
+            && name.starts_with(plain)
+            && name.chars().all(|c| plain(c) || c == '-')
+    };
+    let hosts = settings["hosts"].as_object();
+    hosts.map_or(vec![], |hosts| {
+        hosts.keys().filter(valid).cloned().collect()
+    })
+}
+
 /// Where `Effort.app` is looked for. `EFFORT_RUNE_APPS` names the only folder instead, so a check
 /// can point the preview at a controlled app without writing to anyone's Applications.
 fn app_folders(only: Option<String>, home: &str) -> Vec<PathBuf> {
@@ -84,12 +201,7 @@ fn desktop_engine(contents: &Path) -> Option<Vec<String>> {
     if !runtime.is_file() || !entry.is_file() {
         return None;
     }
-    let id = Command::new("/usr/bin/plutil")
-        .args(["-extract", "CFBundleIdentifier", "raw", "-o", "-"])
-        .arg(contents.join("Info.plist"))
-        .output()
-        .ok()?;
-    if !id.status.success() || String::from_utf8_lossy(&id.stdout).trim() != DESKTOP_ID {
+    if plist_value(contents, "CFBundleIdentifier")? != DESKTOP_ID {
         eprintln!("{}: not the Effort desktop app", contents.display());
         return None;
     }
@@ -99,6 +211,15 @@ fn desktop_engine(contents: &Path) -> Option<Vec<String>> {
         runtime.to_string_lossy().into_owned(),
         entry.to_string_lossy().into_owned(),
     ])
+}
+
+fn plist_value(contents: &Path, key: &str) -> Option<String> {
+    let out = Command::new("/usr/bin/plutil")
+        .args(["-extract", key, "raw", "-o", "-"])
+        .arg(contents.join("Info.plist"))
+        .output()
+        .ok()?;
+    (out.status.success()).then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
 /// Finder starts an app with launchd's bare PATH, and the owner the relay may start needs `rex`,
@@ -234,6 +355,45 @@ mod tests {
             [PathBuf::from("/h/Applications"), "/Applications".into()]
         );
         assert_eq!(app_folders(Some("/x".into()), "/h"), [PathBuf::from("/x")]);
+    }
+
+    #[test]
+    fn configured_hosts_get_a_relay_only_over_an_install_that_has_the_gateway() {
+        let root = scratch("connections");
+        let home = effort_home(Some("~/effort".into()), &root.to_string_lossy());
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(
+            home.join("burst.json"),
+            r#"{"hosts":{"studio":"https://s.ts.net","local":"x","Bad Name":"x","-a":"x"}}"#,
+        )
+        .unwrap();
+        for (version, able) in [
+            ("0.1.4-rc.3", true),
+            ("0.1.4", true),
+            ("1.0.0", true),
+            ("0.1.3", false),
+            ("0.0.9", false),
+            ("", false),
+        ] {
+            assert_eq!(reaches_hosts(version), able, "{version}");
+        }
+        assert_eq!(host_names(&home), ["studio"]);
+        assert!(host_names(&root.join("none")).is_empty());
+
+        let (script, gateway) = (root.join("relay.mjs"), root.join("gateway"));
+        std::fs::write(&script, "").unwrap();
+        let relays = || remote_relays(host_names(&home), vec!["node".into()], &script, &gateway);
+        assert!(relays().is_empty(), "an app from before the gateway");
+        std::fs::create_dir_all(gateway.join("dist")).unwrap();
+        std::fs::write(gateway.join("dist/peers.js"), "").unwrap();
+        let argv = [
+            "node".into(),
+            script.to_string_lossy().into_owned(),
+            gateway.to_string_lossy().into_owned(),
+            "studio".into(),
+        ];
+        assert_eq!(relays(), [("studio".to_owned(), argv.to_vec())]);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

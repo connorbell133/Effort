@@ -46,6 +46,10 @@ A worker's status comes from the engine's Board as in the renderer's `blockStatu
 
 `needs_you_answer_and_a_lost_acknowledgement_agree_everywhere` in `src/tests.rs` replays `tests/fixtures/rune/operator/needs-you-replay.json` (running, question, answer, failed startup) through a real relay process that dies after the engine has taken the first send. `scripts/operator/` runs the same flow live against a private owner and a disposable Rex worker: `stage.sh` builds the stage, `live.mjs` drives a background Rune window through its inspector (no global focus, no clipboard), `drop-ack.py` drops the first `block.send` reply after the owner answered it, and `reference.mjs` drives the same renderer in headless Chromium through a private gateway for comparison.
 
+## Other hosts
+
+The installed preview also reads each connection in `burst.json` `hosts`, one relay per host: `relay/host-relay.mjs` translates Rune's engine frames to the installed Effort app's gateway connection, so addresses, saved passwords (`host-passwords.json`, only read) and reconnects are the desktop's, and nothing listens. A host shows once it has answered. A host that drops ends its relay: its reads are dropped, its unanswered sends stay unconfirmed, and nothing is sent again or moved to This Mac. Other hosts are read, and take a composer message; nothing else is asked of them. An Effort app older than 0.1.4, or no app, means This Mac only. A composer message counts as delivered only on the host bridge's own success answer (HTTP 200, `null`); anything else stays unconfirmed, except a refusal of the input itself. Connections are read at launch: restart Rune after adding, removing or re-addressing a host (a locked one rereads its saved password every 30 seconds).
+
 ## Write recovery
 
 `src/engine/recovery.rs` and `writes.rs` hold the write path. The composer uses `block.send` through it; nothing else calls it yet.
@@ -74,7 +78,7 @@ A worker's status comes from the engine's Board as in the renderer's `blockStatu
 
 ## The installable preview
 
-An opt-in Apple Silicon build that installs beside Effort as **Effort Rune Preview** (`com.connorbell133.effort.rune-preview`). It is not part of any release or download. It has the limits of the engine mode above: it reads this Mac's engine, and its only write is a message from the composer (**Answer a worker**).
+An opt-in Apple Silicon build that installs beside Effort as **Effort Rune Preview** (`com.connorbell133.effort.rune-preview`). It is not part of any release or download. It has the limits of the engine mode above: it reads this Mac's engine and the configured hosts (**Other hosts**), and its only write is a message from the composer (**Answer a worker**).
 
 Build it from `rune/` on an Apple Silicon Mac, with the toolchain above:
 
