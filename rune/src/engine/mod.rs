@@ -133,6 +133,8 @@ pub struct ArchivedBlock {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArchivedPr {
+    /// `owner/name`: two repositories' PRs can share a number.
+    pub repo: String,
     pub n: u64,
     pub url: String,
     pub state: String,
@@ -838,6 +840,7 @@ fn archived(result: &Value) -> Option<Vec<ArchivedBlock>> {
                 .iter()
                 .map(|p| {
                     Some(ArchivedPr {
+                        repo: string(&p["repo"])?,
                         n: p["n"].as_u64()?,
                         url: string(&p["url"])?,
                         state: string(&p["state"])?,

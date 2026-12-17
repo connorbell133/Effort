@@ -149,7 +149,14 @@ fn block_row(block: &Target, b: &ArchivedBlock, p: &Palette) -> El {
     let control = row()
         .gap(8.0)
         .center_y()
-        .children(b.prs.iter().map(|pr| pr_link(block, &b.name, pr, p)))
+        .children(
+            b.prs
+                .iter()
+                .enumerate()
+                // The same PR listed twice is one link, as one key.
+                .filter(|(i, pr)| !b.prs[..*i].iter().any(|o| o.repo == pr.repo && o.n == pr.n))
+                .map(|(_, pr)| pr_link(block, &b.name, pr, p)),
+        )
         .child(open(block, &b.name, p));
     archived_row(
         block.key("archived-block"),
@@ -165,12 +172,13 @@ fn block_row(block: &Target, b: &ArchivedBlock, p: &Palette) -> El {
 fn pr_link(block: &Target, name: &str, pr: &ArchivedPr, p: &Palette) -> El {
     let label = format!("#{} {}", pr.n, pr.state);
     let mut link = text(label.clone())
-        .key(item_key("archived-pr", block, &pr.n.to_string()))
+        // The repository and number identify it: the same number in two repositories is two PRs.
+        .key(pr_key(block, pr))
         .role("link")
         .label(format!("PR {label}"))
         .description(format!(
-            "Opens pull request #{} of {name}, {}, in the browser.",
-            pr.n, pr.state
+            "Opens pull request #{} of {name} in {}, {}, in the browser.",
+            pr.n, pr.repo, pr.state
         ))
         .font(XS.family(rune::tok::Family::Mono))
         .color(p.muted)
@@ -184,6 +192,11 @@ fn pr_link(block: &Target, name: &str, pr: &ArchivedPr, p: &Palette) -> El {
         });
     }
     link
+}
+
+/// `archived-pr:HOST:EFFORT:BLOCK:REPO#N`, each part encoded as [`Target::key`] encodes IDs.
+pub fn pr_key(block: &Target, pr: &ArchivedPr) -> String {
+    item_key("archived-pr", block, &format!("{}#{}", pr.repo, pr.n))
 }
 
 /// `Button size="sm" variant="outline"` (`h-7 px-2.5 gap-1.5`, a `size-4` icon) with

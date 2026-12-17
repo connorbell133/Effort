@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::view::{format_local, icon_color, when};
 use super::*;
-use crate::model::{Selection, Target, item_key};
+use crate::model::{Selection, Target};
 use crate::settings::HEADING;
 use crate::tests::{act, has_state, node, pump, read, rect, tree, window_sized};
 
@@ -271,18 +271,60 @@ fn every_effort_archive_is_read_from_its_own_host_and_grouped() {
     );
     assert!(node(&nodes, &twin.key("archived-report")).is_none());
 
-    let pr = item_key("archived-pr", &helper, "12");
-    let link = node(&nodes, &pr).unwrap();
+    // The PRs are keyed by repository and number: #12 in two repositories is two links, each
+    // named and described as its own, and the same PR listed twice is one.
+    let pr = |repo: &str, n: u64| {
+        super::view::pr_key(
+            &helper,
+            &crate::engine::ArchivedPr {
+                repo: repo.into(),
+                n,
+                url: String::new(),
+                state: String::new(),
+            },
+        )
+    };
+    let (atlas12, beacon12) = (pr("o/atlas", 12), pr("o/beacon", 12));
     assert_eq!(
-        (link["role"].as_str(), link["name"].as_str()),
-        (Some("link"), Some("PR #12 MERGED"))
+        atlas12,
+        "archived-pr:local:Atlas:block%3Ahelper:o%2Fatlas#12"
     );
-    assert_eq!(
-        description(&nodes, &pr),
-        "Opens pull request #12 of helper, MERGED, in the browser."
+    assert_ne!(atlas12, beacon12);
+    for (key, name, help) in [
+        (
+            &atlas12,
+            "PR #12 MERGED",
+            "Opens pull request #12 of helper in o/atlas, MERGED, in the browser.",
+        ),
+        (
+            &beacon12,
+            "PR #12 OPEN",
+            "Opens pull request #12 of helper in o/beacon, OPEN, in the browser.",
+        ),
+    ] {
+        let link = node(&nodes, key).expect(key);
+        assert_eq!(
+            (link["role"].as_str(), link["name"].as_str()),
+            (Some("link"), Some(name))
+        );
+        assert_eq!(description(&nodes, key), help);
+    }
+    assert!(node(&nodes, &pr("o/atlas", 13)).is_some());
+    let links = nodes
+        .iter()
+        .filter(|n| {
+            n["key"]
+                .as_str()
+                .is_some_and(|k| k.starts_with("archived-pr:local:Atlas:block%3Ahelper:"))
+        })
+        .count();
+    assert_eq!(links, 3, "four listed, one a duplicate");
+    assert!(
+        !nodes.iter().any(|n| n["key"]
+            .as_str()
+            .is_some_and(|k| k.starts_with("archived-pr:studio:"))),
+        "the namesake on studio has no PRs"
     );
-    assert!(node(&nodes, &item_key("archived-pr", &helper, "13")).is_some());
-    assert!(node(&nodes, &item_key("archived-pr", &twin, "12")).is_none());
 
     for (b, name) in [(&helper, "helper"), (&twin, "helper")] {
         let key = b.key("archived-open");

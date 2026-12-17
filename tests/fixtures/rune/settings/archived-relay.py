@@ -19,6 +19,9 @@ HELPER = {
     "prs": [
         {"repo": "o/atlas", "n": 12, "url": "https://github.com/o/atlas/pull/12", "state": "MERGED"},
         {"repo": "o/atlas", "n": 13, "url": "file:///etc/passwd", "state": "OPEN"},
+        # The same number in another repository is another PR; the same PR twice is one link.
+        {"repo": "o/beacon", "n": 12, "url": "https://github.com/o/beacon/pull/12", "state": "OPEN"},
+        {"repo": "o/atlas", "n": 12, "url": "https://github.com/o/atlas/pull/12", "state": "MERGED"},
     ],
     "closed_at": "2026-12-13T10:00:00Z",
 }
