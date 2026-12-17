@@ -616,8 +616,6 @@ pub static WORDMARK: Icon = Icon::svg(
 /// `aspect-[5089/1495] h-5`.
 pub const WORDMARK_SIZE: (f32, f32) = (20.0 * 5089.0 / 1495.0, 20.0);
 
-// `SettingInheritance`'s effective layer.
-lucide!(CHECK, "check", "2", r#"<path d="M20 6 9 17l-5-5"/>"#);
 // `SettingInheritance`'s marker.
 lucide!(
     LAYERS,
