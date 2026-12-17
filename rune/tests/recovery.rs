@@ -370,6 +370,9 @@ fn a_refusal_is_final_only_when_the_command_never_started() {
     for (code, expected) in [
         ("busy", State::Refused("busy".into())),
         ("operation_failed", State::InspectTarget),
+        // The other hosts' relay: an unconfirmed send, and a refusal of the input itself.
+        ("host_failed", State::InspectTarget),
+        ("invalid_request", State::Refused("invalid_request".into())),
     ] {
         let id = reads
             .submit("local", "block.send", json!({"text": code}))
