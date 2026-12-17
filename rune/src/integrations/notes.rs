@@ -3,14 +3,18 @@
 //! and a click that brings the window forward and opens the item's own host, effort and worker.
 
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex, Once, mpsc};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex, Once};
 
 use rune_notify::{Click, Notification, Permission};
 use sha2::{Digest as _, Sha256};
 
 use crate::engine::Update;
-use crate::model::{InboxKind, Session, Target};
+use crate::model::{HostState, InboxItem, InboxKind, Navigator, Session, Target};
+
+/// The most notes waiting to be posted; the oldest goes first.
+const PENDING_MAX: usize = 32;
+/// Seconds a note waits for the person to allow notifications.
+const PENDING_SECS: f64 = 5.0 * 60.0;
 
 /// One notification, and where a click goes: the worker's conversation, or (no worker) the
 /// effort itself, which is where a merge decision lives.
@@ -32,6 +36,39 @@ pub struct Notes {
     /// Whether the window is visible, as the last poll saw it; a hidden window shows nothing.
     pub visible: bool,
     clicked: Arc<Mutex<Vec<Target>>>,
+    /// Notes not yet posted: `rune_notify::post` silently drops one whose authorization request
+    /// errors, as the first did after the person answered Allow.
+    pending: Vec<Pending>,
+    /// Whether a permission read is in flight, and when the next may start.
+    reading: bool,
+    next_read: f64,
+    answer: Arc<Mutex<Option<Permission>>>,
+    wake: Option<rune::Waker>,
+}
+
+struct Pending {
+    note: Note,
+    generation: Option<String>,
+    /// Set by the first [`Notes::flush`], which has the clock.
+    until: Option<f64>,
+}
+
+/// What a permission read answers with.
+type Answer = Box<dyn FnOnce(Permission) + Send>;
+
+/// An item's identity: once per host, effort, ID and text.
+fn key(session: &Session, item: &InboxItem) -> String {
+    serde_json::json!([session.host, session.id, item.id, item.text]).to_string()
+}
+
+impl Pending {
+    /// Whether `session`'s inbox still holds the item this note is about.
+    fn current(&self, session: &Session) -> bool {
+        session
+            .inbox
+            .iter()
+            .any(|i| i.generation == self.generation && key(session, i) == self.note.key)
+    }
 }
 
 impl Notes {
@@ -40,7 +77,14 @@ impl Notes {
     /// so a block asking again with another question notifies again. Items whose target the
     /// visible window has open are seen without notifying. Every kind is on, as the renderer's
     /// default settings have them; Rune has no notification settings yet.
+    ///
+    /// What it answers is also queued for [`Notes::deliver`]; queued notes whose item this
+    /// inbox no longer holds are dropped.
     pub fn observe(&mut self, session: &Session, open: Option<&Target>) -> Vec<Note> {
+        self.pending.retain(|p| {
+            let t = &p.note.target;
+            t.host != session.host || t.session != session.id || p.current(session)
+        });
         let effort = (session.host.clone(), session.id.clone());
         let known = self.efforts.contains(&effort);
         let on_screen = open.filter(|_| self.visible);
@@ -48,7 +92,7 @@ impl Notes {
         for item in &session.inbox {
             // shortcut: a merge item's PR head is not in Rune's InboxItem, so a push to a PR that
             // stays ready does not notify again (EFT-42); add `head` to the Board read to match.
-            let key = serde_json::json!([session.host, session.id, item.id, item.text]).to_string();
+            let key = key(session, item);
             if !self.items.insert(key.clone()) {
                 continue;
             }
@@ -59,21 +103,102 @@ impl Notes {
                 _ => Target::session(&session.host, &session.id),
             };
             if known && on_screen != Some(&target) {
-                show.push(Note {
+                let note = Note {
                     key,
                     title: format!("{} · {}", item.title, session.name),
                     body: item.text.clone(),
                     target,
+                };
+                self.pending.push(Pending {
+                    note: note.clone(),
+                    generation: item.generation.clone(),
+                    until: None,
                 });
+                show.push(note);
             }
         }
         self.efforts.insert(effort);
+        let over = self.pending.len().saturating_sub(PENDING_MAX);
+        if over > 0 {
+            self.pending.drain(..over);
+            eprintln!("{over} notification(s) not shown: too many waiting");
+        }
         show
+    }
+
+    /// Posts what waits, if macOS allows it now. True while something still waits, so the
+    /// caller polls again.
+    pub fn deliver(&mut self, now: f64, nav: &Navigator) -> bool {
+        self.flush(now, nav, read_permission, post)
+    }
+
+    /// [`Notes::deliver`] with the permission read and the post given, so a test needs no macOS.
+    fn flush(
+        &mut self,
+        now: f64,
+        nav: &Navigator,
+        read: impl FnOnce(Answer),
+        mut post: impl FnMut(&Note),
+    ) -> bool {
+        let answer = self.answer.lock().unwrap_or_else(|e| e.into_inner()).take();
+        self.reading &= answer.is_none();
+        self.pending.retain_mut(|p| {
+            let live = now < *p.until.get_or_insert(now + PENDING_SECS);
+            if !live {
+                eprintln!("notification not shown: permission was not given in time");
+            }
+            live
+        });
+        if self.pending.is_empty() {
+            return false;
+        }
+        match answer {
+            Some(p) if p.is_allowed() => {
+                let on_screen = nav.open_target().filter(|_| self.visible);
+                for p in self.pending.drain(..) {
+                    let t = &p.note.target;
+                    let connected = nav
+                        .hosts
+                        .iter()
+                        .any(|(id, state)| *id == t.host && *state == HostState::Available);
+                    let current = nav
+                        .session(&t.host, &t.session)
+                        .is_some_and(|s| p.current(s));
+                    if connected && current && on_screen != Some(t) {
+                        post(&p.note);
+                    }
+                }
+                return false;
+            }
+            Some(why @ (Permission::Denied | Permission::Unavailable)) => {
+                eprintln!(
+                    "{} notification(s) not shown: permission is {why:?}",
+                    self.pending.len()
+                );
+                self.pending.clear();
+                return false;
+            }
+            _ => {}
+        }
+        // shortcut: a read macOS never answers stops later reads; its notes still expire.
+        if !self.reading && now >= self.next_read {
+            self.reading = true;
+            self.next_read = now + 1.0;
+            let (slot, wake) = (Arc::clone(&self.answer), self.wake.clone());
+            read(Box::new(move |p| {
+                *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(p);
+                if let Some(wake) = wake {
+                    wake();
+                }
+            }));
+        }
+        true
     }
 
     /// Hears clicks on this app's notifications for the rest of the run; `wake` runs the poll
     /// that opens them ([`Notes::take_clicked`]).
-    pub fn listen(&self, wake: rune::Waker) {
+    pub fn listen(&mut self, wake: rune::Waker) {
+        self.wake = Some(Arc::clone(&wake));
         rune_notify::on_click(self.on_click(wake));
     }
 
@@ -145,76 +270,19 @@ fn notification(note: &Note) -> Notification {
     )
 }
 
-/// How long notes are held for the person to allow notifications.
-const PERMISSION_WAIT: Duration = Duration::from_secs(5 * 60);
-
-/// Posts `notes` once `status` allows it, asking again after each `wait` until that says time is
-/// up: `rune_notify::post` silently drops a note whose authorization request errors, as the
-/// first one does when the prompt leaves the screen unanswered. `Denied` is waited out too,
-/// since what macOS reports right after that is unverified. Answers the last status read.
-// shortcut: a held note still posts if its question was answered meanwhile, and is lost if the
-// app quits; recheck the inbox before posting if that bothers anyone.
-fn post_when_allowed(
-    notes: &[Note],
-    mut status: impl FnMut() -> Permission,
-    mut wait: impl FnMut() -> bool,
-    post: impl FnMut(&Note),
-) -> Permission {
-    loop {
-        let now = status();
-        if now.is_allowed() {
-            notes.iter().for_each(post);
-            return now;
-        }
-        if now == Permission::Unavailable || !wait() {
-            return now;
-        }
-    }
+/// Reads the permission macOS holds now, asking the person for it once a run.
+fn read_permission(done: Answer) {
+    static ASK: Once = Once::new();
+    // Its answer is ignored: it reports an error as `Denied`.
+    ASK.call_once(|| rune_notify::request_permission(|_| {}));
+    rune_notify::permission(done);
 }
 
-/// The permission macOS holds now; reading it never prompts.
-fn permission_now() -> Permission {
-    let (tx, rx) = mpsc::channel();
-    rune_notify::permission(move |p| {
-        let _ = tx.send(p);
-    });
-    // No answer is read again, like an unanswered prompt.
-    rx.recv_timeout(Duration::from_secs(5))
-        .unwrap_or(Permission::NotDetermined)
-}
-
-/// Posts each note off the UI thread, asking macOS for permission once a run and holding the
-/// notes until it is given; a process that is not a bundled `.app` cannot post, and says so as
-/// the desktop's `notify` does.
-pub fn post(notes: Vec<Note>) {
-    if notes.is_empty() {
-        return;
-    }
-    let spawned = std::thread::Builder::new()
-        .name("notify".into())
-        .spawn(move || {
-            static ASK: Once = Once::new();
-            // Its answer is ignored: it reports an error as `Denied`.
-            ASK.call_once(|| rune_notify::request_permission(|_| {}));
-            let until = Instant::now() + PERMISSION_WAIT;
-            let wait = || {
-                std::thread::sleep(Duration::from_secs(1));
-                Instant::now() < until
-            };
-            let last = post_when_allowed(&notes, permission_now, wait, |note| {
-                if !rune_notify::post(&notification(note)) {
-                    eprintln!("notification not shown: this app cannot post notifications");
-                }
-            });
-            if !last.is_allowed() {
-                eprintln!(
-                    "{} notification(s) not shown: permission is {last:?}",
-                    notes.len()
-                );
-            }
-        });
-    if let Err(e) = spawned {
-        eprintln!("notification not shown: {e}");
+/// Posts `note`; a process that is not a bundled `.app` cannot, and says so as the desktop's
+/// `notify` does.
+fn post(note: &Note) {
+    if !rune_notify::post(&notification(note)) {
+        eprintln!("notification not shown: this app cannot post notifications");
     }
 }
 

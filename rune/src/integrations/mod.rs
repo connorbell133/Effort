@@ -29,16 +29,14 @@ impl Shell {
         true
     }
 
-    /// Posts what is new in the inboxes of `boards`, just applied.
+    /// Queues what is new in the inboxes of `boards`, just applied.
     pub(crate) fn notify(&mut self, boards: &[(String, String)]) {
         let open = self.nav.open_target();
-        let mut show = vec![];
         for (host, effort) in boards {
             if let Some(session) = self.nav.session(host, effort) {
-                show.extend(self.notes.observe(session, open));
+                self.notes.observe(session, open);
             }
         }
-        notes::post(show);
     }
 
     /// Whether the draft for `target` can take files: only a live window, and only for this
