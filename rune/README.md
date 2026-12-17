@@ -179,6 +179,8 @@ bash scripts/preview/proof.sh dist/*.dmg ../engine/node/dist
 
 To check against the published app instead of the fixture, download the release DMG that the script pins and run `bash scripts/preview/proof.sh dist/*.dmg --released PATH_TO_EFFORT.dmg`. It stages that `Effort.app` in the temporary folder, runs its engine with its own runtime and removes the copy afterwards.
 
+**Rehearse the rollback (EFT-368):** `scripts/dogfood/` runs the preview, a disposable Electron and a browser one after another on one private engine. `bundle.sh BINARY SHA256 CHECKOUT DIR` wraps a checked release binary as a test bundle (`…rune-preview.eft368`). `stage.sh FRESH_EFFORT_APP PORT` stages a private Rex server, owner and gateway, and three workers in their own worktrees: A asks a question, B keeps printing and C fails. It also stages APFS clones of the freshly packaged `Effort.app`, one of them under a test bundle ID for the window. Lease three ports with `rex-effort port` and hold the Mac slot. Source the stage's `env.sh`, then run `pair.mjs` (its header lists the variables). It opens Electron and leaves a draft, then opens Rune with the browser beside it. It restarts the owner under both, reopens Rune, and opens Electron again on the same profile to answer the question. Receipts before and after name the host, Rex session, workers, owner PID, Inbox and checkouts. `DOGFOOD_ONLY=browser` runs the windowless browser leg alone.
+
 ## Check the shell
 
 From `rune/`, run the same checks as the Apple Silicon CI job:
