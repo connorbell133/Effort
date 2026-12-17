@@ -113,19 +113,24 @@ const frontPid = () => Number(execFileSync("osascript", ["-e",
 const axSnapshot = async (step, ids) => {
   if (!env.RUNE_PACKAGED_AX) return log("ax-skipped", { step });
   const before = frontPid();
-  frontmost(child.pid);
-  await delay(700);
-  let ax;
-  try { ax = execFileSync(env.RUNE_PACKAGED_AX, [String(child.pid), ...ids], { encoding: "utf8", timeout: 15000 }); }
-  catch (error) { ax = JSON.stringify({ code: error.status ?? -1, stdout: String(error.stdout ?? ""), stderr: String(error.stderr ?? "") }); }
+  let ax, front;
+  // A window in the back shows AppKit only its frame: Rune comes forward, retried while the tree warms.
+  for (let attempt = 0; attempt < 6; attempt++) {
+    frontmost(child.pid);
+    await delay(attempt ? 700 : 400);
+    front = frontPid();
+    try { ax = execFileSync(env.RUNE_PACKAGED_AX, [String(child.pid), ...ids], { encoding: "utf8", timeout: 15000 }); }
+    catch (error) { ax = JSON.stringify({ code: error.status ?? -1, stdout: String(error.stdout ?? ""), stderr: String(error.stderr ?? "") }); }
+    try { if (JSON.parse(ax).controls?.length === ids.length) break; } catch { /* the collector's error */ }
+  }
+  log("ax-front", { front, rune: child.pid, before });
   if (before && before !== child.pid) { try { frontmost(before); } catch { /* it may have quit */ } }
   writeFileSync(join(out, `ax-${step}.json`), ax);
   log("ax", { step, pid: child.pid, binary, ids, file: join(out, `ax-${step}.json`) });
 };
 // The bundled helper processes attached to a worker, by their exact argv.
-const helpers = worker => { try {
-  return execFileSync("pgrep", ["-f", `Resources/terminal/bridge.mjs local ${effort} .* ${worker} `], { encoding: "utf8" }).trim().split("\n").filter(Boolean).map(Number);
-} catch { return []; } };
+const helpers = worker => execFileSync("ps", ["-axo", "pid=,args="], { encoding: "utf8" }).split("\n")
+  .filter(row => row.includes(`Resources/terminal/bridge.mjs local ${effort}  ${worker} `)).map(row => Number(row.trim().split(/\s+/)[0]));
 const rows = (t, worker) => t.nodes.filter(n => n.key?.startsWith(`terminal-row-`) && n.key.endsWith(key("", worker))).map(n => n.name);
 
 const saved = join(stage, "pasteboard.json");
