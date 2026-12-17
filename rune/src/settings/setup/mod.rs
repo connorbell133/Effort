@@ -1,0 +1,234 @@
+//! Global setup for this Mac. The probe only looks for executables. Account checks and
+//! native setup actions are owned by the Electron app until Rune has its private adapter.
+
+pub(super) mod view;
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::{Duration, Instant};
+
+use rune::Tx;
+
+use super::{Section, State as Settings};
+use crate::Shell;
+use crate::engine::config::{Call, IncidentSummary, Reply};
+use crate::engine::{HostStatus, Update};
+
+const FRESH_ON_OPEN: Duration = Duration::from_secs(10);
+const STALE_AFTER: Duration = Duration::from_secs(60);
+const TIMEOUT: Duration = Duration::from_secs(5);
+const POLL: Duration = Duration::from_millis(100);
+
+#[derive(Clone, Copy, Debug)]
+pub struct Tools {
+    rex: bool,
+    github: bool,
+}
+
+/// Search the app's PATH and standard install locations without running a shell or a tool.
+pub fn probe_tools() -> Tools {
+    let mut paths: Vec<PathBuf> = std::env::var_os("PATH")
+        .iter()
+        .flat_map(std::env::split_paths)
+        .filter(|path| path.is_absolute())
+        .collect();
+    if let Some(home) = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+    {
+        paths.push(home.join(".local/bin"));
+        paths.push(home.join("Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS"));
+    }
+    paths.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].map(PathBuf::from));
+    tools_in(&paths)
+}
+
+fn tools_in(paths: &[PathBuf]) -> Tools {
+    let found = |name| {
+        paths.iter().any(|path| {
+            path.join(name)
+                .metadata()
+                .is_ok_and(|info| info.is_file() && info.permissions().mode() & 0o111 != 0)
+        })
+    };
+    Tools {
+        rex: found("rex"),
+        github: found("gh"),
+    }
+}
+
+struct Snapshot {
+    tools: Tools,
+    checked: Instant,
+    link: HostStatus,
+}
+
+enum History {
+    Loading { request: u64, deadline: Instant },
+    Unavailable,
+    Ready(IncidentSummary),
+}
+
+#[derive(Default)]
+pub struct State {
+    pub probe: Option<fn() -> Tools>,
+    link: HostStatus,
+    snapshot: Option<Snapshot>,
+    load: Option<(Receiver<Tools>, Instant)>,
+    failed: bool,
+    stale: bool,
+    history: Option<History>,
+    history_request: u64,
+}
+
+impl State {
+    pub(super) fn close_history(&mut self) {
+        self.history = None;
+    }
+
+    fn history_answer(&mut self, request: u64, summary: Option<IncidentSummary>) {
+        if matches!(self.history, Some(History::Loading { request: expected, .. }) if expected == request)
+        {
+            self.history = Some(summary.map_or(History::Unavailable, History::Ready));
+        }
+    }
+
+    fn settle(&mut self, now: Instant, tools: Option<Tools>) {
+        self.load = None;
+        self.failed = tools.is_none();
+        if let Some(tools) = tools {
+            self.snapshot = Some(Snapshot {
+                checked: now,
+                tools,
+                link: self.link,
+            });
+            self.stale = false;
+        }
+    }
+
+    fn poll(&mut self, now: Instant, tx: &mut Tx) -> bool {
+        let mut changed = false;
+        if let Some((reply, deadline)) = &self.load {
+            match reply.try_recv() {
+                Ok(tools) => {
+                    self.settle(now, Some(tools));
+                    changed = true;
+                }
+                Err(TryRecvError::Empty) if now < *deadline => tx.wake_after(POLL),
+                Err(_) => {
+                    self.settle(now, None);
+                    changed = true;
+                }
+            }
+        }
+        if let Some(snapshot) = &self.snapshot {
+            let remaining = STALE_AFTER.saturating_sub(now.duration_since(snapshot.checked));
+            let stale = remaining.is_zero();
+            changed |= stale != self.stale;
+            self.stale = stale;
+            if !stale {
+                tx.wake_after(remaining);
+            }
+        }
+        if let Some(History::Loading { deadline, .. }) = self.history {
+            if now >= deadline {
+                self.history = Some(History::Unavailable);
+                changed = true;
+            } else {
+                tx.wake_after(deadline - now);
+            }
+        }
+        changed
+    }
+}
+
+impl Shell {
+    pub(super) fn open_global_setup(&mut self, tx: &mut Tx) {
+        let state = &mut self.global_setup;
+        state.close_history();
+        if state
+            .snapshot
+            .as_ref()
+            .is_none_or(|v| v.checked.elapsed() >= FRESH_ON_OPEN)
+            || state.failed
+        {
+            self.check_global_setup(tx);
+        }
+    }
+
+    pub(super) fn check_global_setup(&mut self, tx: &mut Tx) {
+        let state = &mut self.global_setup;
+        let Some(probe) = state.probe.filter(|_| state.load.is_none()) else {
+            return;
+        };
+        let (send, receive) = mpsc::channel();
+        state.failed = false;
+        if std::thread::Builder::new()
+            .spawn(move || {
+                let _ = send.send(probe());
+            })
+            .is_ok()
+        {
+            state.load = Some((receive, Instant::now() + TIMEOUT));
+            tx.wake_after(POLL);
+        } else {
+            state.settle(Instant::now(), None);
+        }
+    }
+
+    pub fn poll_global_setup(&mut self, tx: &mut Tx) -> bool {
+        (self.settings.as_ref().map(Settings::section) == Some(Section::Setup)
+            || self.global_setup.load.is_some())
+            && self.global_setup.poll(Instant::now(), tx)
+    }
+
+    fn toggle_local_incidents(&mut self, tx: &mut Tx) {
+        let state = &mut self.global_setup;
+        if state.history.take().is_some() {
+            return;
+        }
+        let Some(live) = &mut self.live else {
+            state.history = Some(History::Unavailable);
+            return;
+        };
+        state.history_request += 1;
+        let request = state.history_request;
+        state.history = Some(History::Loading {
+            request,
+            deadline: Instant::now() + TIMEOUT,
+        });
+        if let Some(update) = live.client.config(|reads| reads.setup_incidents(request)) {
+            self.global_setup_update(&update);
+        }
+        tx.wake_after(TIMEOUT);
+    }
+
+    pub(super) fn global_setup_update(&mut self, update: &Update) -> bool {
+        match update {
+            Update::Host { host, status } if host == "local" => self.global_setup.link = *status,
+            Update::Config { host, reply, .. } if host == "local" => match reply {
+                Reply::Incidents { request, summary } => {
+                    self.global_setup.history_answer(*request, summary.clone());
+                    return true;
+                }
+                Reply::Refused {
+                    call: Call::Incidents { request },
+                    ..
+                }
+                | Reply::Lost {
+                    call: Call::Incidents { request },
+                } => {
+                    self.global_setup.history_answer(*request, None);
+                    return true;
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests;

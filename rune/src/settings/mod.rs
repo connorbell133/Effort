@@ -6,6 +6,7 @@
 
 pub mod appearance;
 pub mod notifications;
+pub mod setup;
 pub mod view;
 
 use rune::{TextEdit, Tx};
@@ -265,17 +266,24 @@ pub enum Section {
     /// `/settings` opens it, as the renderer's index route redirects there.
     Appearance,
     Notifications,
+    Setup,
     /// Its Checkout policy, with Project setup.
     Agents,
 }
 
 impl Section {
-    pub const ALL: [Section; 3] = [Section::Appearance, Section::Notifications, Section::Agents];
+    pub const ALL: &[Section] = &[
+        Section::Appearance,
+        Section::Notifications,
+        Section::Setup,
+        Section::Agents,
+    ];
 
     pub fn id(self) -> &'static str {
         match self {
             Section::Appearance => "appearance",
             Section::Notifications => "notifications",
+            Section::Setup => "setup",
             Section::Agents => "agents",
         }
     }
@@ -284,6 +292,7 @@ impl Section {
         match self {
             Section::Appearance => "Appearance",
             Section::Notifications => "Notifications",
+            Section::Setup => "Setup",
             Section::Agents => "Agents",
         }
     }
@@ -294,6 +303,7 @@ impl Section {
 pub enum Page {
     Appearance(Box<appearance::Page>),
     Notifications,
+    Setup,
     Agents,
 }
 
@@ -342,6 +352,7 @@ impl State {
         match self.page {
             Page::Appearance(_) => Section::Appearance,
             Page::Notifications => Section::Notifications,
+            Page::Setup => Section::Setup,
             Page::Agents => Section::Agents,
         }
     }
@@ -403,6 +414,7 @@ impl Shell {
             return;
         }
         if let Some(state) = self.settings.take() {
+            self.global_setup.close_history();
             // Gone at once, as the route it stands for, not left fading in a still window.
             tx.instant();
             // `AppRouteModal`'s `finalFocus`: the opener with its ring after a keyboard (or
@@ -481,6 +493,7 @@ impl Shell {
                 Page::Notifications
             }
             Section::Agents => Page::Agents,
+            Section::Setup => Page::Setup,
         };
         let Some(state) = &mut self.settings else {
             return;
@@ -489,6 +502,11 @@ impl Shell {
         tx.instant();
         state.page = page;
         tx.focus(format!("settings-section-{}", section.id()), false);
+        if section == Section::Setup {
+            self.open_global_setup(tx);
+        } else {
+            self.global_setup.close_history();
+        }
     }
 
     /// Escape in Settings: an open select closes, then a field's edit is discarded, and only
@@ -496,6 +514,7 @@ impl Shell {
     pub fn settings_escape(&mut self, tx: &mut Tx) {
         let (menu, appearance) = match self.settings.as_ref().map(|s| &s.page) {
             None => return,
+            Some(Page::Setup) => return self.close_settings(tx),
             Some(Page::Agents | Page::Notifications) => (false, false),
             Some(Page::Appearance(page)) => (page.menu.is_some(), true),
         };
@@ -683,6 +702,9 @@ impl Shell {
 
     /// Applies an engine update that concerns Settings. Others are ignored.
     pub fn settings_update(&mut self, update: Update) {
+        if self.global_setup_update(&update) {
+            return;
+        }
         let Some(state) = &mut self.settings else {
             return;
         };
@@ -735,6 +757,7 @@ impl Shell {
                 commit = state.cap.saved(&saved);
             }
             Reply::Settings(_) | Reply::Written(_) => {}
+            Reply::Incidents { .. } => {}
             Reply::Project(project) => {
                 if id >= state.project_id {
                     state.project_id = id;
@@ -751,6 +774,7 @@ impl Shell {
             }
             Reply::Refused { call, message } => match call {
                 Call::Settings => state.rows = Some(Err(message)),
+                Call::Incidents { .. } => {}
                 Call::Project => state.project_error = Some(message),
                 Call::Set { .. } | Call::Unset { .. } => {
                     state.cap_refused = Some(format!("Could not change {CAP_TITLE}: {message}"));
@@ -770,7 +794,7 @@ impl Shell {
                         state.setup.busy = false;
                         state.setup.error = Some(lost.into());
                     }
-                    Call::Settings | Call::Project => {}
+                    Call::Settings | Call::Project | Call::Incidents { .. } => {}
                 }
                 // The host is gone; it is read again when it comes back.
             }

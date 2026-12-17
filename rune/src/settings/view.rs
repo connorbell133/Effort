@@ -120,7 +120,7 @@ pub fn modal(s: &Shell, state: &State, window: f32, p: &Palette) -> El {
         .child(popup)
         .children(match &state.page {
             Page::Appearance(page) => page.menu.map(|m| super::appearance::view::options(s, m, p)),
-            Page::Notifications | Page::Agents => None,
+            Page::Notifications | Page::Setup | Page::Agents => None,
         })
 }
 
@@ -279,7 +279,7 @@ fn nav_item(
     icons: bool,
     p: &Palette,
 ) -> El {
-    let section = Section::ALL.into_iter().find(|s| s.id() == id);
+    let section = Section::ALL.iter().copied().find(|s| s.id() == id);
     let current = section == Some(shown);
     let mut el = row()
         .key(format!("settings-section-{id}"))
@@ -318,6 +318,7 @@ fn nav_item(
             Section::Notifications => {
                 "This device's notifications: whether new questions, completions and PRs ready to merge show as macOS notifications."
             }
+            Section::Setup => "Local readiness checks, Linear key guidance and read-only incident history for this Mac.",
             Section::Agents => {
                 "Settings for the effort shown, on its own host: its checkout policy and project setup."
             }
@@ -347,6 +348,7 @@ fn body(s: &Shell, state: &State, p: &Palette) -> El {
     match &state.page {
         Page::Appearance(page) => return super::appearance::view::page(s, page, body, p),
         Page::Notifications => return body.child(super::notifications::view::page(s, p)),
+        Page::Setup => return super::setup::view::page(&s.global_setup, body, p),
         Page::Agents => {}
     }
     match (&state.target, &s.live) {
@@ -958,6 +960,11 @@ pub fn discard_dialog(state: &State, p: &Palette) -> Option<El> {
 /// `SettingsSection` around a `SettingsGroup` (`rounded-xl border border-border/60 bg-card/40 shadow-xs/5`), its rows ruled
 /// apart (`border-border/50`).
 pub(super) fn group(key: &str, title: &str, description: &str, rows: Vec<El>, p: &Palette) -> El {
+    section(key.to_owned(), title, description, None, p).child(card(key, rows, p))
+}
+
+/// `SettingsGroup`, with a divider before every row after the first.
+pub(super) fn card(key: &str, rows: Vec<El>, p: &Palette) -> El {
     let mut card = col()
         .key(format!("{key}-group"))
         .radius(12.0)
@@ -975,7 +982,7 @@ pub(super) fn group(key: &str, title: &str, description: &str, rows: Vec<El>, p:
     for (i, r) in rows.into_iter().enumerate() {
         card = card.child(rule(i > 0, r, p));
     }
-    section(key.to_owned(), title, description, None, p).child(card)
+    card
 }
 
 /// `*:not-first:border-t *:not-first:border-border/50`.

@@ -38,6 +38,7 @@ pub enum Call {
     Set { key: String },
     Unset { key: String },
     Setup,
+    Incidents { request: u64 },
 }
 
 impl Call {
@@ -48,6 +49,7 @@ impl Call {
             Self::Set { .. } => "settings.set",
             Self::Unset { .. } => "settings.unset",
             Self::Setup => "project.config.update",
+            Self::Incidents { .. } => "diagnostics.incidents.read",
         }
     }
 }
@@ -61,6 +63,10 @@ pub enum Reply {
     Project(Project),
     /// What a project setup save stored.
     Saved(Project),
+    Incidents {
+        request: u64,
+        summary: Option<IncidentSummary>,
+    },
     /// The engine refused the call, or this host cannot take it. Nothing was changed.
     Refused {
         call: Call,
@@ -79,15 +85,51 @@ pub(super) struct Pending {
     call: Call,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct IncidentSummary {
+    pub groups: Vec<IncidentGroup>,
+    pub evicted: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct IncidentGroup {
+    pub code: &'static str,
+    pub build: String,
+    pub count: u64,
+}
+
 /// The operations Settings needs from a host to show each part, and to change it.
 pub const READS: [&str; 2] = ["settings", "project.config"];
 pub const SETTING_WRITES: [&str; 2] = ["settings.set", "settings.unset"];
 pub const SETUP_WRITE: &str = "project.config.update";
 /// Answered for the client's own host only, as the gateway's `browserLocalOnly` answers
 /// `projectConfig` and `projectConfigUpdate`: no client offers project setup on a connection (EFT-326).
-const OWN_HOST_ONLY: [&str; 2] = ["project.config", SETUP_WRITE];
+const OWN_HOST_ONLY: [&str; 3] = ["project.config", SETUP_WRITE, "diagnostics.incidents.read"];
 
 impl Reads {
+    /// Read the existing sanitized desktop preview from the local application relay.
+    pub fn setup_incidents(&mut self, request: u64) -> Option<Update> {
+        if let Some(link) = self.links.get_mut("local").filter(|link| link.app_audience) {
+            link.config
+                .retain(|_, pending| !matches!(pending.call, Call::Incidents { .. }));
+            return self.config_call(
+                "local",
+                "",
+                Call::Incidents { request },
+                json!({"build": env!("CARGO_PKG_VERSION")}),
+            );
+        }
+        Some(config_update(
+            "local",
+            "",
+            0,
+            Reply::Incidents {
+                request,
+                summary: None,
+            },
+        ))
+    }
+
     /// Whether `host` answers `op` now: connected, negotiated, and advertising it. Settings never
     /// needs Rex, so a host whose Rex is down still answers.
     pub fn offers(&self, host: &str, op: &str) -> bool {
@@ -207,6 +249,10 @@ impl Reads {
                 Call::Setup => project(result).map(Reply::Saved),
                 Call::Settings => setting_rows(result).map(Reply::Settings),
                 Call::Set { .. } | Call::Unset { .. } => setting_rows(result).map(Reply::Written),
+                Call::Incidents { request } => Some(Reply::Incidents {
+                    request,
+                    summary: incident_summary(result),
+                }),
             };
             parsed.unwrap_or(Reply::Refused {
                 call,
@@ -251,6 +297,78 @@ fn setting_rows(result: &Value) -> Option<Vec<SettingRow>> {
             })
         })
         .collect()
+}
+
+fn incident_summary(value: &Value) -> Option<IncidentSummary> {
+    if value["version"].as_u64() != Some(1) || value["scope"] != "desktop" {
+        return None;
+    }
+    // Retain only the fields that the local Setup view actually displays.
+    const CODES: &[&str] = &[
+        "renderer.bootstrap",
+        "renderer.error",
+        "renderer.rejection",
+        "renderer.boundary",
+        "electron.renderer-crash",
+        "electron.renderer-oom",
+        "electron.renderer-killed",
+        "electron.renderer-launch-failed",
+        "electron.renderer-integrity",
+        "electron.renderer-abnormal",
+        "electron.renderer-hang",
+        "ui.stale-view",
+        "ui.notification-failed",
+        "ui.recovered",
+    ];
+    let count = |value: &Value| value.as_u64().filter(|n| *n <= 1_000_000);
+    let rows = value["incidents"]
+        .as_array()?
+        .iter()
+        .take(40)
+        .filter_map(|group| {
+            Some(IncidentGroup {
+                code: CODES.iter().copied().find(|code| group["code"] == *code)?,
+                build: group["build"]
+                    .as_str()
+                    .filter(|build| safe_incident_build(build))
+                    .unwrap_or("unknown")
+                    .into(),
+                count: count(&group["count"]).filter(|n| *n != 0)?,
+            })
+        });
+    let mut groups: Vec<IncidentGroup> = Vec::new();
+    for row in rows {
+        if let Some(group) = groups
+            .iter_mut()
+            .find(|g| g.code == row.code && g.build == row.build)
+        {
+            group.count += row.count;
+        } else {
+            groups.push(row);
+        }
+    }
+    Some(IncidentSummary {
+        groups,
+        evicted: count(&value["evictedGroups"]).unwrap_or_default(),
+    })
+}
+
+fn safe_incident_build(build: &str) -> bool {
+    let digits = |part: &str, max| {
+        !part.is_empty() && part.len() <= max && part.bytes().all(|b| b.is_ascii_digit())
+    };
+    let (core, suffix) = build
+        .split_once('-')
+        .map_or((build, None), |(core, suffix)| (core, Some(suffix)));
+    core.split('.').count() == 3
+        && core.split('.').all(|part| digits(part, 4))
+        && suffix.is_none_or(|suffix| {
+            let (kind, revision) = suffix
+                .split_once('.')
+                .map_or((suffix, None), |(kind, revision)| (kind, Some(revision)));
+            matches!(kind, "alpha" | "beta" | "rc" | "dev")
+                && revision.is_none_or(|revision| digits(revision, 6))
+        })
 }
 
 fn project(result: &Value) -> Option<Project> {
