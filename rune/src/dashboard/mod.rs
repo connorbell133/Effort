@@ -46,6 +46,12 @@ pub struct Dashboard {
     pub menu: Option<Target>,
     /// The Archive effort dialog and the preview it shows, `None` while the preview is read.
     pub archive: Option<(Target, Option<Preview>)>,
+    /// Connected to engines: Archive reads its preview with `upkeep.preview`.
+    pub live: bool,
+    /// An `upkeep.preview` for the open dialog is in flight.
+    pub reading: bool,
+    /// Why the open dialog's preview could not be read.
+    pub archive_error: Option<String>,
 }
 
 impl Dashboard {
@@ -128,23 +134,93 @@ impl Dashboard {
         out
     }
 
-    /// Whether Archive effort can show a preview for `target`: only the fixture answers
-    /// `upkeep.preview` in this build, so a live host's Archive stays unavailable.
+    /// Whether Archive effort can show a preview for `target`: a live effort whose Board was
+    /// read asks its engine; the fixture answers only for the efforts it has a dry run of.
     pub fn previewable(&self, target: &Target) -> bool {
-        self.previews
-            .contains_key(&(target.host.clone(), target.session.clone()))
+        let key = (target.host.clone(), target.session.clone());
+        self.previews.contains_key(&key) || (self.live && self.homes.contains_key(&key))
     }
 
-    /// Opens Archive effort for `target`: its preview is the fixture's dry run, bound to the
-    /// Board the page shows now. A host with no preview leaves the dialog reading.
-    pub fn open_archive(&mut self, target: &Target) {
+    /// Opens Archive effort for `target`, bound to the Board the page shows now. True when
+    /// the caller must read the preview from the engine; the fixture has its dry run at hand.
+    pub fn open_archive(&mut self, target: &Target) -> bool {
         let key = (target.host.clone(), target.session.clone());
         let preview = self.previews.get(&key).map(|p| Preview {
             inputs: self.homes.get(&key).map(upkeep_inputs).unwrap_or_default(),
             ..p.clone()
         });
+        let read = preview.is_none() && self.live;
         self.menu = None;
         self.archive = Some((target.clone(), preview));
+        self.archive_error = None;
+        self.reading = read;
+        read
+    }
+
+    /// `upkeep.preview` answered: the open dialog for that effort shows it, bound to the Board
+    /// the page shows as it arrives.
+    pub fn previewed(
+        &mut self,
+        host: &str,
+        session: &str,
+        lines: Vec<String>,
+        resources: Vec<(String, String)>,
+    ) {
+        let inputs = self
+            .homes
+            .get(&(host.into(), session.into()))
+            .map(upkeep_inputs)
+            .unwrap_or_default();
+        if let Some((target, preview)) = &mut self.archive
+            && target.host == host
+            && target.session == session
+        {
+            *preview = Some(Preview {
+                host: host.into(),
+                effort: session.into(),
+                inputs,
+                lines,
+                resources: resources
+                    .into_iter()
+                    .map(|(id, fingerprint)| Resource { id, fingerprint })
+                    .collect(),
+            });
+            self.reading = false;
+            self.archive_error = None;
+        }
+    }
+
+    pub fn preview_failed(&mut self, host: &str, session: &str, code: &str) {
+        if self
+            .archive
+            .as_ref()
+            .is_some_and(|(t, _)| t.host == host && t.session == session)
+        {
+            self.reading = false;
+            self.archive_error = Some(code.into());
+        }
+    }
+
+    /// `UpkeepDialog`: a live preview follows its effort. When the Board it was bound to
+    /// changes, the dialog shows it stale and reads it again, one read at a time.
+    pub fn stale_preview(&self) -> Option<Target> {
+        let (target, Some(preview)) = self.archive.as_ref()? else {
+            return None;
+        };
+        let inputs = self.home(target).map(upkeep_inputs).unwrap_or_default();
+        (self.live && !self.reading && self.archive_error.is_none() && preview.inputs != inputs)
+            .then(|| target.clone())
+    }
+
+    /// A host's portfolio was read: its efforts' projects, for the checkout map.
+    pub fn listed(&mut self, host: &str, sessions: &[crate::engine::SessionRow]) {
+        self.portfolio.retain(|e| e.host != host);
+        self.portfolio.extend(sessions.iter().map(|s| Listing {
+            host: host.into(),
+            name: s.id.clone(),
+            project: s.project.clone(),
+            live: s.live,
+        }));
     }
 
     /// What confirming the open preview would send for the page now showing `target`.

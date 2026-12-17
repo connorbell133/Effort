@@ -627,3 +627,76 @@ fn a_board_without_its_identity_is_not_read() {
     let h = Home::parse(&json!({ "host": "local", "name": "x", "blocks": [] })).unwrap();
     assert!(h.checkouts.is_none(), "an older owner: no map");
 }
+
+/// Connected to engines: the portfolio's `projectKey` brings a sibling effort's lanes onto the
+/// map; Archive reads its preview, shows it stale when the Board changes and asks once more.
+#[test]
+fn a_live_dashboard_reads_its_project_and_follows_its_preview() {
+    let fixture = fixture();
+    let mut d = Dashboard {
+        homes: fixture.homes.clone(),
+        live: true,
+        ..Dashboard::default()
+    };
+    let atlas = Target::session("local", "atlas");
+    let row = |id: &str, project: &str| crate::engine::SessionRow {
+        id: id.into(),
+        effort: true,
+        live: true,
+        project: Some(project.into()),
+    };
+    d.listed("local", &[row("atlas", "app"), row("beacon", "app")]);
+    let names: Vec<&str> = d
+        .map_efforts(&atlas)
+        .iter()
+        .map(|h| h.name.as_str())
+        .collect();
+    assert_eq!(names, ["atlas", "beacon"]);
+    d.listed("local", &[row("atlas", "app"), row("beacon", "other")]);
+    assert_eq!(
+        d.map_efforts(&atlas).len(),
+        1,
+        "another project's effort is not on the map"
+    );
+
+    assert!(d.previewable(&atlas));
+    assert!(
+        !d.previewable(&Target::session("nowhere", "atlas")),
+        "no Board, no preview"
+    );
+    assert!(d.open_archive(&atlas), "a live dialog reads its preview");
+    assert!(d.reading && d.archive_request(&atlas) == Some(None).flatten());
+    // A reply for the namesake on another host lands nowhere.
+    let dry = || {
+        (
+            vec!["would close Worker A (agent)".to_owned()],
+            vec![("a".repeat(64), "f".repeat(64))],
+        )
+    };
+    d.previewed("studio", "atlas", dry().0, dry().1);
+    assert!(d.reading);
+    d.previewed("local", "atlas", dry().0, dry().1);
+    assert!(!d.reading && matches!(d.archive_request(&atlas), Some(Ok(_))));
+    assert_eq!(d.stale_preview(), None);
+    d.homes
+        .get_mut(&("local".into(), "atlas".into()))
+        .unwrap()
+        .checkouts
+        .as_mut()
+        .unwrap()
+        .pop();
+    assert_eq!(d.archive_request(&atlas), Some(Err(Refusal::Changed)));
+    assert_eq!(
+        d.stale_preview(),
+        Some(atlas.clone()),
+        "a changed Board is read again"
+    );
+    d.reading = true;
+    assert_eq!(d.stale_preview(), None, "one read at a time");
+    d.previewed("local", "atlas", dry().0, dry().1);
+    assert!(matches!(d.archive_request(&atlas), Some(Ok(_))));
+    d.open_archive(&atlas);
+    d.preview_failed("local", "atlas", "unavailable");
+    assert_eq!(d.archive_error.as_deref(), Some("unavailable"));
+    assert!(!d.reading && d.stale_preview().is_none());
+}

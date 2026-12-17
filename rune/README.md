@@ -46,7 +46,7 @@ Opening a session from the sidebar (its row, `session:HOST:SESSION`) shows its d
 
 The fixture (`tests/fixtures/rune/dashboard/shared-checkout.json`) adds Boards for the navigation fixture's sessions: Atlas and Beacon on this Mac share `/r/app`. Atlas has a closed burst's merged worktree and a worktree its closed burst made that Beacon now works in. Beacon is read as Atlas's project sibling, as the renderer reads it from the portfolio, and is not in the sidebar.
 
-Limits of this stage: confirming Archive, Sweep, Retire, Burst, lane actions and agent dots are unavailable, so nothing is sent. With the installed engine the page reads the open effort's own Board only: the portfolio's project is not read, so the map shows that effort's checkouts, and Archive's preview is not read (Archive effort is unavailable). The Inbox, Blocks, Work, Services, Setup and Handoff sections, Last activity, the project dashboard and the closed-effort page are not ported yet.
+Limits of this stage: confirming Archive, Sweep, Retire, Burst, lane actions and agent dots are unavailable, so nothing is sent. With the installed engine the map shows the open effort's checkouts and those of every live effort with the same portfolio `projectKey` on that host. Archive effort reads `upkeep.preview` (`close`) from the effort's own host; when the Board changes under an open preview it says the preview is stale and reads it again, as the renderer does. The Inbox, Blocks, Work, Services, Setup and Handoff sections, Last activity, the project dashboard and the closed-effort page are not ported yet.
 
 ## Answer a worker
 
@@ -183,6 +183,6 @@ Run `cargo run --locked -- --tree /tmp/effort-rune-tree.json` to export the head
 | `checkouts-scope-{project,effort}:HOST:SESSION` | `button` | Project or This effort on the checkout map |
 | `checkout-lane:HOST:SESSION:LANE`, `checkout-fold-toggle:HOST:SESSION:LANE` | `listitem`, `button` | A checkout row (`LANE` is `host:path`, percent-encoded); its description names its owners. The fold row under a lane unfolds its finished checkouts |
 | `checkout-agent:HOST:EFFORT:BLOCK:LANE` | `button` | An agent on a lane, keyed by its own effort, disabled in this build |
-| `archive-dialog:HOST:SESSION`, `archive-confirm:…`, `archive-cancel:…`, `archive-stale:…` | `dialog`, `button`, `alert` | Archive effort's preview; Confirm describes the exact request it would send, or why the preview confirms nothing now |
+| `archive-dialog:HOST:SESSION`, `archive-confirm:…`, `archive-cancel:…`, `archive-stale:…`, `archive-error:…` | `dialog`, `button`, `alert` | Archive effort's preview; Confirm describes the exact request it would send, or why the preview confirms nothing now |
 
 Names stay short (**Worker B**). Descriptions say what a control does and to which worker, session and host, for example “Open the conversation with Worker B (worker b) in Atlas on host studio. Status: working.” Rows report `selected` and `focused`, so an agent can focus a row by key, press Return, and confirm where the window went.

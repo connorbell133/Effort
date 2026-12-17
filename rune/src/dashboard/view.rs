@@ -136,7 +136,7 @@ pub fn more_menu(d: &super::Dashboard, target: &Target, session: &Session, p: &P
             .description(if enabled {
                 format!("Preview archiving the {on} effort and what it leaves on disk.")
             } else if u == Upkeep::Archive {
-                format!("Preview archiving the {on} effort. Reading the preview from the engine is not connected in this build, so nothing is sent.")
+                format!("Preview archiving the {on} effort. Its Board has not been read, so there is nothing to preview yet.")
             } else {
                 format!(
                     "Preview {} in the {on} effort. {UNAVAILABLE}",
@@ -157,7 +157,9 @@ pub fn more_menu(d: &super::Dashboard, target: &Target, session: &Session, p: &P
             .child(text(label).font(SM).color(tone));
         item = if enabled {
             item.on_press(move |s: &mut Shell, tx: &mut Tx| {
-                s.dashboard.open_archive(&opens);
+                if s.dashboard.open_archive(&opens) {
+                    s.read_preview(&opens);
+                }
                 tx.focus(opens.key("archive-cancel"), false);
             })
         } else {
@@ -750,11 +752,17 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
     let request = s.dashboard.archive_request(&shown);
     match preview {
         None => {
-            panel = panel.child(
-                text("Looking for what it would do…")
+            panel = panel.child(match &s.dashboard.archive_error {
+                Some(code) => text(format!("The preview could not be read ({code})."))
+                    .key(target.key("archive-error"))
+                    .role("alert")
+                    .font(SM)
+                    .color(p.error_fg)
+                    .wrap(),
+                None => text("Looking for what it would do…")
                     .font(SM)
                     .color(p.muted),
-            );
+            });
         }
         Some(preview) => {
             let (steps, kept) = preview.sentences();
@@ -805,6 +813,12 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
                 "s"
             },
         ),
+        Some(Err(refusal)) if s.dashboard.reading => {
+            format!(
+                "{} Reading the preview again. {UNAVAILABLE}",
+                refusal.text()
+            )
+        }
         Some(Err(refusal)) => format!("{} {UNAVAILABLE}", refusal.text()),
         None => format!("The preview is still being read. {UNAVAILABLE}"),
     };
