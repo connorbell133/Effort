@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createConnection, createServer } from "node:net";
 import { createInterface } from "node:readline";
-import { existsSync, readFileSync, writeFileSync, readdirSync, openSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, readdirSync, openSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -28,6 +28,12 @@ const started = Date.now();
 const log = (event, fields = {}) => console.log(JSON.stringify({ t: +((Date.now() - started) / 1000).toFixed(1), event, ...fields }));
 const result = { stage, effort, block, bundle, bundleId: env.DICTATE_BUNDLE_ID };
 const done = () => writeFileSync(join(out, "dictate-result.json"), JSON.stringify(result, null, 2));
+// Raw draft text stays in a private file, never in a log or the result: only whether the phrase is in it.
+mkdirSync(join(out, "private"), { recursive: true, mode: 0o700 });
+const keep = (name, text) => writeFileSync(join(out, "private", `${name}.txt`), text ?? "", { mode: 0o600 });
+// A stop signal still runs the cleanup below (recording finalized, apps quit).
+let signalled = false;
+for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => { signalled = true; log("signal", { sig }); });
 
 // The reference: the staged Effort.app's own bridge, windowless, on a free port other than 5199.
 const port = await new Promise(ok => { const s = createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => ok(p)); }); });
@@ -83,7 +89,18 @@ try {
   const flatten = n => [n, ...(n.children ?? []).flatMap(flatten)];
   const nodes = async () => flatten((await rpc("tree")).tree.accessibility);
   const node = async key => (await nodes()).find(n => n.key === key);
-  const press = async key => { const { revision } = await rpc("tree"); return rpc("action", { revision, key, action: "click", awaitFrame: true }); };
+  const press = async key => {
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const { revision } = await rpc("tree");
+      try { return await rpc("action", { revision, key, action: "click", awaitFrame: true }); }
+      catch (e) {
+        if (!/stale tree revision/.test(e.message)) throw e;
+        log("stale-retry", { key: key.split(":")[0], attempt });
+        await rpc("wait", { idle: true, timeout: 2 }).catch(() => {}); // a fresh frame, then a fresh tree
+      }
+    }
+    throw Error(`${key} stayed stale`);
+  };
   const suffix = `local:${encodeURIComponent(effort)}:${encodeURIComponent(block)}`;
   const k = purpose => `${purpose}:${suffix}`;
   await rpc("hello");
@@ -104,7 +121,7 @@ try {
   // frame, so Rune comes forward for the read (retried while the tree warms) and the app that
   // was in front gets focus back.
   const frontApp = () => { try {
-    return /"(?:CFBundleIdentifier|bundleID)"="([^"]+)"/.exec(execFileSync("lsappinfo", ["info", "-only", "bundleid",
+    return /(?:CFBundleIdentifier|bundleID)"?="([^"]+)"/.exec(execFileSync("lsappinfo", ["info", "-only", "bundleid",
       execFileSync("lsappinfo", ["front"], { encoding: "utf8" }).trim()], { encoding: "utf8" }))?.[1];
   } catch { return undefined; } };
   const ax = async name => {
@@ -130,7 +147,7 @@ try {
   done();
 
   const deadline = Date.now() + minutes * 60_000;
-  while (!go() && Date.now() < deadline && alive()) await delay(500);
+  while (!go() && !signalled && Date.now() < deadline && alive()) await delay(500);
   if (!go()) { log("no-go", { minutes }); result.live = false; done(); process.exitCode = 3; throw Error("no go"); }
   result.live = true;
 
@@ -145,9 +162,11 @@ try {
   result.reference.recording = await stopRef.ariaSnapshot().catch(() => null);
   await stopRef.click().catch(() => {});
   await delay(1500);
-  result.reference.draft = await area.inputValue();
+  const refDraft = await area.inputValue();
+  keep("reference-draft", refDraft);
+  result.reference.heard = words.test(refDraft);
   await page.screenshot({ path: join(out, "electron-2-done.png") });
-  log("reference-done", { draft: result.reference.draft });
+  log("reference-done", { heard: result.reference.heard });
 
   // Rune: the one prompt. Nothing here answers it.
   writeFileSync(join(out, "prompted"), new Date().toISOString());
@@ -164,7 +183,7 @@ try {
       log("ASKING", { mic: m.name, description: m.description, states: m.states });
     }
     if (m?.states?.includes("checked")) { state = "recording"; result.rune.recording = { at: new Date().toISOString(), mic: m }; break; }
-    if (notice) { state = "denied"; result.rune.denied = { notice, mic: m, draft: n.find(x => x.key === k("composer"))?.value ?? "" }; break; }
+    if (notice) { state = "denied"; result.rune.denied = { notice, mic: m, draftChars: (n.find(x => x.key === k("composer"))?.value ?? "").length }; break; }
     await delay(250);
   }
   log("permission", { state: state ?? "no answer in 5 min" });
@@ -183,21 +202,46 @@ try {
     result.rune.axRecording = await ax("recording");
     let draft = "";
     for (let i = 0; i < 120 && !words.test(draft); i++) { draft = (await node(k("composer")))?.value ?? ""; await delay(250); }
+    // The witness, written before the stop: the phrase reached the draft, and the worker got
+    // nothing (a send would type into its terminal and clear the draft).
+    const worker = (() => { try { return execFileSync("rex", ["--autostart=false", "block", "capture", "-s", env.OPERATOR_SESSION, "-b", block, "--trim"], { encoding: "utf8", timeout: 3000 }); } catch { return null; } })();
+    result.rune.witness = { at: new Date().toISOString(), heard: words.test(draft), draftChars: draft.length,
+      unsent: worker === null ? null : !words.test(worker), mic: (await node(k("dictate")))?.name };
+    keep("rune-draft-before-stop", draft);
+    done();
+    log("witness", result.rune.witness);
     await press(k("dictate"));
-    await delay(1000);
-    result.rune.draft = (await node(k("composer")))?.value ?? "";
+    await rpc("wait", { idle: true, timeout: 3 }).catch(() => {});
+    const after = (await node(k("composer")))?.value ?? "";
+    keep("rune-draft-after-stop", after);
+    result.rune.afterStop = { heard: words.test(after), kept: after.length >= draft.length };
     result.rune.stopped = await node(k("dictate"));
     result.rune.axStopped = await ax("stopped");
-    result.pass = words.test(result.rune.draft) && words.test(result.reference.draft ?? "");
+    result.pass = !!(result.rune.witness.heard && result.rune.witness.unsent !== false && result.rune.afterStop.heard && result.reference.heard);
   } else if (state === "denied") {
     result.rune.axDenied = await ax("denied");
     result.pass = true; // the denial path, as asked: notice, no crash, draft kept
   }
   await rpc("snap", { path: join(out, "rune-2-done.png") });
-  await rpc("record.stop").catch(() => {});
-  log(result.pass ? "PASS" : "FAIL", { state, rune: result.rune.draft, reference: result.reference.draft });
+  log(result.pass ? "PASS" : "FAIL", { state, witness: result.rune.witness ?? null, afterStop: result.rune.afterStop ?? null, reference: result.reference.heard ?? null });
+} catch (e) {
+  result.error = String(e?.message ?? e);
+  log("error", { message: result.error });
+  process.exitCode = 1;
 } finally {
   done();
+  // The window recording is finalized before the app goes, so the file is whole.
+  if (conn && alive()) {
+    const rpcEnd = (m, p = {}) => new Promise(ok => {
+      const id = 9000 + Math.floor(Math.random() * 999);
+      const t = setTimeout(() => ok(null), 8000);
+      createInterface({ input: conn }).on("line", l => { try { const r = JSON.parse(l); if (r.id === id) { clearTimeout(t); ok(r); } } catch {} });
+      conn.write(JSON.stringify({ jsonrpc: "2.0", id, method: m, params: p }) + "\n");
+    });
+    log("record-stop", { reply: !!(await rpcEnd("record.stop")) });
+    await rpcEnd("quit");
+    for (let i = 0; i < 30 && alive(); i++) await delay(100);
+  }
   if (conn) conn.end();
   if (pid && alive()) { try { process.kill(pid); } catch {} }
   await browser?.close().catch(() => {});

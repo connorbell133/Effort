@@ -44,7 +44,10 @@ grep -qF "$root/rune" <(strings - "$binary") || fail "$binary was not built from
 export OPERATOR_RUNNING_SECS=86400 # Worker A never asks: the composer is all this needs
 stage="$(bash "$root/rune/scripts/notify/stage.sh" "$engine")"
 ev="$stage/evidence"
-run="$(basename "$stage" | cut -d. -f2 | tr '[:upper:]' '[:lower:]')"
+# DICTATE_RUN reuses an earlier run's bundle ID: the same build signs to the same ad hoc
+# identity, so the permission that run was given still applies and macOS does not ask again.
+run="${DICTATE_RUN:-$(basename "$stage" | cut -d. -f2 | tr '[:upper:]' '[:lower:]')}"
+[[ "$run" =~ ^[a-z0-9]{6}$ ]] || fail "DICTATE_RUN is six lowercase letters or digits"
 bundle_id="com.connorbell133.effort.rune-preview.dictate.$run"
 app_name="Effort Rune Dictate $run"
 bundles="$(mktemp -d "$base/eft375-proof.XXXXXX")"
@@ -53,10 +56,17 @@ ref_pid=
 on_exit() {
   [[ -n "$ref_pid" ]] && kill "$ref_pid" 2>/dev/null || true
   bash "$stage/cleanup.sh" >/dev/null 2>&1 || true
+  # Anything still running from this run's own bundles (its unique folder), e.g. after a signal.
+  if [[ "$bundles" == "$base"/eft375-proof.?????? ]]; then pkill -f "$bundles/" 2>/dev/null || true; sleep 1; fi
+  # This run's own bundle ID only, while it is still registered; no other app's permission.
+  if [[ -f "$ev/prompted" && "$bundle_id" == com.connorbell133.effort.rune-preview.dictate.?????? ]]; then
+    "$lsregister" -f "$app" 2>/dev/null || true # tccutil finds a bundle ID only through LaunchServices
+    tccutil reset Microphone "$bundle_id" 2>&1 | tee -a "$ev/leftovers" || true
+  fi
   if [[ -d "$app" ]]; then "$lsregister" -u "$app" 2>/dev/null || true; echo "unregistered: $app"; fi
   if [[ "$bundles" == "$base"/eft375-proof.?????? && -d "$bundles" ]]; then rm -rf -- "$bundles"; echo "removed: $bundles"; fi
   if [[ -f "$ev/prompted" ]]; then
-    echo "A Microphone privacy entry may remain for $bundle_id ($app_name): remove it in System Settings, or with: tccutil reset Microphone $bundle_id" | tee -a "$ev/leftovers"
+    echo "Microphone entry for $bundle_id ($app_name) reset by its exact ID above; check System Settings if tccutil failed" | tee -a "$ev/leftovers"
   else
     echo "no microphone prompt was shown for $bundle_id" | tee -a "$ev/leftovers"
   fi
