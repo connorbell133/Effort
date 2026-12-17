@@ -64,6 +64,10 @@ ln -s /Applications "$stage/Applications"
 disk_image create -ov -volname "$name" -srcfolder "$stage" -format UDZO "$dmg"
 if [[ $identity != - ]]; then
   "${sign[@]}" "$dmg"
-  if [[ -n ${APPLE_API_KEY:-} ]]; then notarize "$dmg" && xcrun stapler staple "$dmg"; fi
+  if [[ -n ${APPLE_API_KEY:-} ]]; then
+    # Two commands, not &&: set -e does not stop on a failure to the left of &&.
+    notarize "$dmg"
+    xcrun stapler staple "$dmg"
+  fi
 fi
 (cd dist && shasum -a 256 "${dmg#dist/}")

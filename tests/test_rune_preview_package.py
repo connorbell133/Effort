@@ -14,8 +14,19 @@ TOOLS = {
     "cargo": "",
     "sips": "",
     "codesign": "",
-    "ditto": "",
+    # Only an archive (-c) needs its target to exist: package.sh removes it afterwards.
+    "ditto": '[[ $1 != -c ]] || touch "${@: -1}"',
     "sleep": "",
+    # Never the real xcrun. Apple answers $DMG_STATUS for the DMG and accepts the app.
+    "xcrun": """
+echo "$1 $2 ${3:-}" >> "$XCRUN"
+if [[ $1 == notarytool ]]; then
+  status=Accepted
+  [[ $3 != *.dmg ]] || status=$DMG_STATUS
+  echo "{\\"status\\": \\"$status\\"}"
+  [[ $status != Error ]] || exit 1
+fi
+""",
     "shasum": 'cat "${@: -1}"',
     # Fails the first $FAILURES tries, leaving a partial image that only -ov may replace.
     "hdiutil": """
@@ -33,7 +44,7 @@ echo complete > "$image"
 
 
 class RunePreviewDiskImage(unittest.TestCase):
-    def package(self, failures):
+    def package(self, failures=0, **signing):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
             shutil.copytree(ROOT / "rune/scripts/preview", repo / "rune/scripts/preview")
@@ -45,11 +56,14 @@ class RunePreviewDiskImage(unittest.TestCase):
                 (repo / "bin" / name).write_text(f"#!/usr/bin/env bash\n{body}\n")
                 (repo / "bin" / name).chmod(0o755)
             tries = repo / "tries"
-            env = {"PATH": f"{repo / 'bin'}:/usr/bin:/bin", "TRIES": str(tries), "FAILURES": str(failures)}
+            env = {"PATH": f"{repo / 'bin'}:/usr/bin:/bin", "TRIES": str(tries), "FAILURES": str(failures),
+                   "XCRUN": str(repo / "xcrun.log"), **signing}
             result = subprocess.run(
                 ["bash", str(repo / "rune/scripts/preview/package.sh")],
                 env=env, capture_output=True, text=True, timeout=60,
             )
+            log = repo / "xcrun.log"
+            self.xcrun = log.read_text().splitlines() if log.exists() else []
             return result, len(tries.read_text().splitlines())
 
     def test_retries_a_momentary_failure(self):
@@ -65,6 +79,29 @@ class RunePreviewDiskImage(unittest.TestCase):
         self.assertEqual(tries, 3)
         self.assertIn("(try 3 of 3, exit 1): Resource busy", result.stderr)
         self.assertIn("FAIL: hdiutil create did not succeed", result.stderr)
+
+    def notarized_package(self, dmg_status):
+        # Made-up values: the fake codesign and xcrun read none of them.
+        result, _ = self.package(
+            CODESIGN_IDENTITY="fake identity", APPLE_API_KEY="/no/such/key.p8",
+            APPLE_API_KEY_ID="fake", APPLE_API_ISSUER="fake", DMG_STATUS=dmg_status,
+        )
+        return result
+
+    def test_staples_and_checksums_an_accepted_dmg(self):
+        result = self.notarized_package("Accepted")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "complete")
+        self.assertIn("stapler staple dist/Effort-Rune-Preview-1.2.3-arm64.dmg", self.xcrun)
+
+    def test_stops_when_dmg_notarization_fails(self):
+        # Rejected: notarytool exits 0 with another status. Error: notarytool itself fails.
+        for status in ("Invalid", "Error"):
+            with self.subTest(status):
+                result = self.notarized_package(status)
+                self.assertNotEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertNotIn("stapler staple dist/Effort-Rune-Preview-1.2.3-arm64.dmg", self.xcrun)
 
 
 if __name__ == "__main__":
