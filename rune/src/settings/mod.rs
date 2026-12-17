@@ -328,6 +328,8 @@ impl Shell {
             .or_else(|| self.efforts().into_iter().next());
         // The page replaces the conversation, which comes back where it was left.
         self.keep_scroll(None, tx);
+        // `SidebarUtilityMenu` closes the drawer as it opens Settings.
+        self.close_drawer(tx);
         self.settings = Some(State::new(opener.into(), None));
         if let Some(target) = target {
             self.pick_settings(target);

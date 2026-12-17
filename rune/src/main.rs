@@ -39,6 +39,10 @@ pub struct Shell {
     /// The workspace panel: its open tab, whether the docked panel was closed, whether the
     /// narrow sheet is open, and whether the open burst's Config disclosure is expanded.
     panel: Panel,
+    /// The sidebar's two open states, kept apart as `SidebarProvider` keeps them: collapsed out
+    /// of a wide window's row, and the narrow window's drawer open (closed by navigation).
+    sidebar_closed: bool,
+    drawer_open: bool,
     dock_closed: bool,
     sheet_open: bool,
     burst_config: bool,
@@ -104,6 +108,8 @@ impl Shell {
             ),
             presentation: fixture::presentation(&trace),
             panel: Panel::default(),
+            sidebar_closed: false,
+            drawer_open: false,
             dock_closed: false,
             sheet_open: false,
             burst_config: false,
@@ -160,6 +166,10 @@ impl Shell {
             Selection::Open(t) | Selection::Unresolved(t, _) => Some(t),
             Selection::None => None,
         };
+        // `SidebarControl` closes the drawer on any navigation.
+        if next != self.nav.open_target() {
+            self.close_drawer(tx);
+        }
         self.keep_scroll(next, tx);
         // The renderer swaps its route at once. Rune fades out what an input's commit removes,
         // which would paint the previous conversation (or the empty state) under this one, and
