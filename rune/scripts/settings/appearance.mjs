@@ -147,7 +147,8 @@ async function openElectron(tag) {
 // ---- The bare Rune binary, in front so the system's accessibility tree is complete, driven by its inspector.
 const flatten = node => [node, ...(node.children ?? []).flatMap(flatten)];
 async function openRune(tag, size) {
-  const child = spawn(rune, ["--inspect-socket", "stdin", "--size", `${size[0]}x${size[1]}`, "--theme", "dark"], {
+  // No `--theme`: the window reads the Mac's appearance, as Electron's System does.
+  const child = spawn(rune, ["--inspect-socket", "stdin", "--size", `${size[0]}x${size[1]}`], {
     env: { ...env0, EFFORT_RUNE_ENGINE: "installed", EFFORT_RUNE_STATE: runeState, EFFORT_RUNE_APPS: join(stage, "apps") },
     stdio: ["pipe", "pipe", "pipe"],
   });
@@ -202,6 +203,16 @@ async function openRune(tag, size) {
   await until("Rune's settings button", async () => (await tree()).nodes.some(n => n.key === "settings"));
   await click("settings");
   await until("Rune's Appearance page", async () => (await tree()).nodes.some(n => n.key === "appearance-mode-system"));
+  // A receipt for the trusted AX collector: this exact PID and binary, and the page's control IDs.
+  // With APPEARANCE_AX_WAIT set, the first window waits here, in front, until `<out>/continue` exists.
+  const receipt = join(out, `rune-${tag}-receipt.json`);
+  writeFileSync(receipt, JSON.stringify({ pid: child.pid, binary: rune, sha256: sha(rune), state: runeState, ids: (await tree()).nodes
+    .filter(n => n.key?.startsWith("appearance-") && n.actions?.length).map(n => n.key) }, null, 1));
+  log("receipt", { tag, pid: child.pid, receipt });
+  if (env0.APPEARANCE_AX_WAIT && tag === "first") {
+    await until("the AX collector's continue", () => existsSync(join(out, "continue")), 600000);
+    rmSync(join(out, "continue"));
+  }
   const pick = async (trigger, value) => { await click(trigger); await click(`${trigger}-option:${value}`); };
   const quit = async () => {
     await rpc("record.stop").catch(e => log("record-stop", { message: e.message }));
@@ -288,16 +299,20 @@ try {
   log("after", { ...after, userUnchanged: JSON.stringify(after.user) === JSON.stringify(before.user),
     pasteboardUnchanged: after.pasteboard === before.pasteboard, evidence: readdirSync(out).length });
   // Per step: the same pressed tile, saved values and control sizes in both clients.
-  const size = r => r && r.slice(2).map(Math.round).join("x");
+  // Rune's rects are in laid-out points: the interface size zooms the window by size / 16, where
+  // Electron grows only what is sized in rem. The controls are rem-sized, so they compare scaled.
+  const size = (r, k = 1) => r && r.slice(2).map(v => Math.round(v * k)).join("x");
   const parity = Object.keys(results.electron).map(step => {
     const [e, r] = [results.electron[step], results.rune[step]];
+    const k = (r?.saved.fontSizeInterface ?? 16) / 16;
     const fields = r && {
       pressed: [e.pressed, r.pressed], saved: [e.saved, r.saved], smoothing: [e.smoothing, r.smoothing], status: [e.status, r.status],
-      tile: [size(e.tiles[0]), size(r.tiles[0])], chatWidth: [size(e.chatWidth), size(r.chatWidth)],
-      sansFamily: [size(e.sansFamily), size(r.sansFamily)], sansSize: [size(e.sansSize), size(r.sansSize)],
+      chatWidth: [size(e.chatWidth), size(r.chatWidth, k)], sansSize: [size(e.sansSize), size(r.sansSize, k)],
+      codeSize: [size(e.codeSize), size(r.codeSize, k)],
     };
+    const near = { tile: [size(e.tiles[0]), size(r?.tiles[0], k)], sansFamily: [size(e.sansFamily), size(r?.sansFamily, k)] };
     const same = !!fields && Object.values(fields).every(([a, b]) => JSON.stringify(a) === JSON.stringify(b));
-    return { step, same, ...fields };
+    return { step, same, ...fields, near };
   });
   log("parity", { all: parity.every(p => p.same), steps: parity });
   writeFileSync(join(out, "results.json"), JSON.stringify(results, null, 1));
