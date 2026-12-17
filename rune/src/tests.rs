@@ -619,7 +619,8 @@ fn matches_the_renderer_geometry() {
         &rt,
         &[
             ("sidebar", [0.0, 0.0, 272.0, 600.0]),
-            ("sidebar-toggle", [8.0, 10.0, 32.0, 32.0]),
+            // Electron measured live: `--workspace-titlebar-control-size` is 28 from `sm`.
+            ("sidebar-toggle", [10.0, 12.0, 28.0, 28.0]),
             ("wordmark", [50.0, 16.0, 5089.0 * 20.0 / 1495.0, 20.0]),
             ("project-scope", [8.0, 60.0, 255.0, 32.0]),
             ("sidebar-list", [0.0, 136.0, 271.0, 368.0]),

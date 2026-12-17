@@ -25,8 +25,22 @@ pub const CHAT_MAX_W: f32 = 736.0;
 pub const CHAT_LANE_INSET: f32 = 48.0;
 /// `--workspace-topbar-height`.
 pub const TOPBAR_H: f32 = 52.0;
-/// `--workspace-titlebar-content-left` at `sm` beside the toggle Rune draws at x8: 10 + 28 + 12.
-pub const TITLEBAR_CONTENT_LEFT: f32 = 50.0;
+/// `--workspace-titlebar-control-size`: the sidebar toggle is `1.75rem` from `sm` (40rem), else `2rem`.
+pub fn titlebar_control(window: f32) -> f32 {
+    if window >= 640.0 { 28.0 } else { 32.0 }
+}
+
+/// `--workspace-controls-left-inset`: the toggle's 1rem glyph centred on the sidebar's icon column
+/// (`--sidebar-content-inset` + 0.5rem). Electron on macOS moves it past the traffic lights (90);
+/// Rune's native title bar holds them, so the toggle stays at the inset.
+pub fn controls_left(window: f32) -> f32 {
+    8.0 + 8.0 - (titlebar_control(window) - 16.0) / 2.0
+}
+
+/// `--workspace-titlebar-content-left`: past the toggle and `--workspace-titlebar-control-gap`.
+pub fn titlebar_content_left(window: f32) -> f32 {
+    controls_left(window) + titlebar_control(window) + 12.0
+}
 /// The sidebar's default width (`threadSidebarWidth`), its 1 px `border-r` included.
 pub const SIDEBAR_W: f32 = 256.0;
 

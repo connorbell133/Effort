@@ -52,8 +52,8 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         .w_full()
         .h_full()
         .fill(p.bg)
-        .children(side.map(|width| sidebar(s, grain, width, false, &p)));
-    let inset = titlebar_inset(side.is_some());
+        .children(side.map(|width| sidebar(s, grain, width, false, window, &p)));
+    let inset = titlebar_inset(side.is_some(), window);
     // Settings takes the conversation's place, and the workspace panel's, while open.
     if let Some(state) = &s.settings {
         return shell
@@ -155,11 +155,11 @@ pub fn sidebar_docked(s: &Shell, window: f32) -> bool {
 
 /// `COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS`: with no sidebar beside it, a top bar starts its
 /// content at `--workspace-titlebar-content-left`, clear of the sidebar toggle; else `px-5`.
-pub(crate) fn titlebar_inset(sidebar_docked: bool) -> f32 {
+pub(crate) fn titlebar_inset(sidebar_docked: bool, window: f32) -> f32 {
     if sidebar_docked {
         20.0
     } else {
-        theme::TITLEBAR_CONTENT_LEFT
+        theme::titlebar_content_left(window)
     }
 }
 
@@ -170,10 +170,23 @@ fn sidebar_overlay(s: &Shell, grain: &Pixels, docked: bool, window: f32, p: &Pal
     if theme::sidebar_is_drawer(window) && s.drawer_open {
         return vec![
             sheet_backdrop(p),
-            sidebar(s, grain, theme::sidebar_drawer_width(window), true, p),
+            sidebar(
+                s,
+                grain,
+                theme::sidebar_drawer_width(window),
+                true,
+                window,
+                p,
+            ),
         ];
     }
-    vec![sidebar_toggle(docked, p).pin(Some(8.0), Some(10.0), None, None)]
+    let size = theme::titlebar_control(window);
+    vec![sidebar_toggle(docked, size, p).pin(
+        Some(theme::controls_left(window)),
+        Some((theme::TOPBAR_H - size) / 2.0),
+        None,
+        None,
+    )]
 }
 
 /// `RightPanelSheet`'s width: `min(42vw, 28rem)` at least `min-w-80`, and `min(88vw, 24rem)` in a
@@ -243,7 +256,7 @@ fn chevron(p: &Palette) -> El {
 /// The sidebar: in the row, or (`drawer`) `Sidebar`'s mobile sheet, the same contents pinned to
 /// the window's left edge over the backdrop (`border-e shadow-lg/5`). Escape or a press outside
 /// closes the drawer and returns focus to the toggle, as Base UI's dialog does.
-fn sidebar(s: &Shell, grain: &Pixels, width: f32, drawer: bool, p: &Palette) -> El {
+fn sidebar(s: &Shell, grain: &Pixels, width: f32, drawer: bool, window: f32, p: &Palette) -> El {
     let el = col()
         .key("sidebar")
         .role("navigation")
@@ -255,7 +268,7 @@ fn sidebar(s: &Shell, grain: &Pixels, width: f32, drawer: bool, p: &Palette) -> 
         .pixels_tile(grain, [theme::GRAIN_TILE as f32; 2])
         .border_sides([0.0, 1.0, 0.0, 0.0], p.border)
         .border_layout()
-        .child(sidebar_header(s, drawer, p))
+        .child(sidebar_header(s, drawer, window, p))
         .child(scope_and_search(p))
         .child(sidebar_list(s, p))
         .child(sidebar_footer(s.live.is_some(), p));
@@ -278,7 +291,7 @@ fn sidebar(s: &Shell, grain: &Pixels, width: f32, drawer: bool, p: &Palette) -> 
 /// `SidebarTrigger`: a ghost icon button, pressed while the sidebar shows, that toggles it as
 /// ⌘B does. Electron draws it at `--workspace-controls-left` over the sidebar's header, and over
 /// the window while the sidebar is collapsed or a closed drawer.
-fn sidebar_toggle(shown: bool, p: &Palette) -> El {
+fn sidebar_toggle(shown: bool, size: f32, p: &Palette) -> El {
     let el = row()
         .key("sidebar-toggle")
         .role("button")
@@ -300,7 +313,7 @@ fn sidebar_toggle(shown: bool, p: &Palette) -> El {
         } else {
             &theme::PANEL_LEFT
         },
-        32.0,
+        size,
         16.0,
         p.muted,
     )
@@ -309,12 +322,16 @@ fn sidebar_toggle(shown: bool, p: &Palette) -> El {
 /// `SidebarChromeHeader`: the toggle at `--workspace-controls-left` (8) and the wordmark at
 /// `--workspace-titlebar-content-left` (50), in a `--workspace-topbar-height` bar. The drawer's
 /// header shows only the toggle: the brand and history buttons are `md:flex`.
-fn sidebar_header(s: &Shell, drawer: bool, p: &Palette) -> El {
+fn sidebar_header(s: &Shell, drawer: bool, window: f32, p: &Palette) -> El {
     let (w, h) = theme::WORDMARK_SIZE;
     let header = row().key("sidebar-header").h(theme::TOPBAR_H).center_y();
     if drawer {
         // The header's own trigger (`md:hidden`); Base UI focuses it as the dialog opens.
-        return header.child(sidebar_toggle(true, p).ml(8.0).autofocus());
+        return header.child(
+            sidebar_toggle(true, theme::titlebar_control(window), p)
+                .ml(theme::controls_left(window))
+                .autofocus(),
+        );
     }
     header
         .child(
@@ -327,7 +344,7 @@ fn sidebar_header(s: &Shell, drawer: bool, p: &Palette) -> El {
                 .size(w, h)
                 // `--workspace-titlebar-content-left` at `sm`: 10 + 28 + 12 = x50, 10 past the
                 // 32-point toggle over the header, which ends at x40.
-                .ml(theme::TITLEBAR_CONTENT_LEFT)
+                .ml(theme::titlebar_content_left(window))
                 .child(
                     icon(&theme::WORDMARK, w)
                         .color(p.fg)
