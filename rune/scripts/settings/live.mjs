@@ -1,8 +1,9 @@
-// Live Settings proof: Rune and the renderer Electron shows, phase by phase on the same private
-// owners (stage.sh), recorded side by side. Rune runs in the background (--inspect-background) and
-// takes input only through its inspector. The renderer is served by private gateways on leased ports
-// and driven in headless Chromium. Neither takes focus, touches the clipboard or meets a system
-// dialog, and nothing reads or writes ~/.rex-effort. Source the stage's env.sh first.
+// Live Settings proof (EFT-364; the modal's focus trap and return route, EFT-381): Rune and the
+// renderer Electron shows, phase by phase on the same private owners (stage.sh), recorded side by
+// side. Rune runs in the background (--inspect-background) and takes input only through its
+// inspector. The renderer is served by private gateways on leased ports and driven in headless
+// Chromium. Neither takes focus, touches the clipboard or meets a system dialog, and nothing reads
+// or writes ~/.rex-effort. Source the stage's env.sh first.
 //
 //   node live.mjs BUILT_ROOT
 //
@@ -203,12 +204,38 @@ try {
   const webCap = page.getByRole("textbox", { name: CAP, exact: true });
   await webCap.waitFor({ timeout: 30000 });
 
+  // The return route: the session open before Settings is open again after it closes.
+  await act(k("session"));
+  await runeSees("the open session", st => by(st, "conversation") && by(st, k("session"))?.states?.includes("checked"));
   await act("settings");
-  await runeSees("the Settings heading", st => by(st, "settings-heading")?.states?.includes("focused"));
+  await runeSees("the Settings modal focused", st => by(st, "settings-page")?.states?.includes("focused"));
   await act(k("settings-effort"));
   await runeSees("the cap field", st => by(st, k("cap-input")) && by(st, k("project-name")), 30000);
   await phase(1, "open");
   await audit("01-open");
+
+  // EFT-381: Tab stays inside the modal in both clients (AppRouteModal's focus trap).
+  const runeTabs = [];
+  await focus("settings-page");
+  for (let i = 0; i < 12; i++) {
+    await press("Tab");
+    runeTabs.push((await tree()).nodes.find(n => n.states?.includes("focused"))?.key ?? null);
+  }
+  const inRune = new Set((await tree()).nodes.filter(n => n.key).map(n => n.key));
+  assert.ok(runeTabs.every(key => key && inRune.has(key) && key !== "settings" && !key.startsWith("session:")),
+    `Rune's Tab left the modal: ${runeTabs}`);
+  const webTabs = [];
+  for (let i = 0; i < 12; i++) {
+    await page.keyboard.press("Tab");
+    webTabs.push(await page.evaluate(() => {
+      const el = document.activeElement;
+      return { inside: !!el?.closest("[data-app-modal]"), name: el?.getAttribute("aria-label") ?? el?.textContent?.trim().slice(0, 40) ?? null };
+    }));
+  }
+  assert.ok(webTabs.every(t => t.inside), "the renderer's Tab left the modal");
+  log("focus-containment", { rune: runeTabs, electron: webTabs });
+  await focus("settings-page");
+  await page.locator("[data-app-modal]").focus();
 
   // SETTINGS_FROM=7 resumes on a fresh stage after a run whose phases 1-6 passed.
   if (FROM < 7) {
@@ -219,7 +246,7 @@ try {
     await until("the renderer's 3 saved", () => savedCap() === 3);
     await runeSees("the changed-elsewhere notice", st => by(st, k("cap-elsewhere")));
     const runeNotice = (await node(k("cap-elsewhere"))).name;
-    await focus("settings-heading");
+    await focus("settings-page");
     await delay(1500);
     const blurred = await tree();
     assert.equal(savedCap(), 3, "leaving the field wrote nothing");
@@ -237,7 +264,7 @@ try {
     await until("the renderer to show 5", async () => (await webCap.inputValue()) === "5");
     await phase(3, "saved");
     await audit("03-saved");
-    const axIds = ["settings", "settings-heading", "settings-back", k("settings-effort"), s("settings-effort"),
+    const axIds = ["settings", "settings-page", "settings-nav", "settings-section-agents", "settings-heading", "settings-back", k("settings-effort"), s("settings-effort"),
       k("cap-input"), k("cap-reset"), k("project-name"), k("setup-save")];
     ax("03-saved", axIds);
     const receipt = join(out, "ax-ready.json");
@@ -386,7 +413,7 @@ try {
 
   // 10. The connection: each client's controls and writes go to studio's own owner. Rune still
   // holds "Leaving", so picking studio asks, and Discard edits goes on.
-  await focus("settings-heading");
+  await focus("settings-page");
   await act(s("settings-effort"));
   await runeSees("the discard dialog for the picker", st => by(st, "settings-discard-dialog"));
   await act("settings-discard-edits");
@@ -416,10 +443,15 @@ try {
   ax("10-studio", [s("settings-effort"), s("cap-input"), s("setup-on-host"), k("settings-effort")]);
   log("studio", { runeSaved: 8, runeOnHost, electronStudio, local: savedCap() ?? null, studio: studioCap() });
 
-  // 11. Escape leaves Settings; focus returns to the Settings button.
-  await focus("settings-heading");
+  // 11. Escape leaves Settings; focus returns to the Settings button, and the session open
+  // before it is open again (the renderer goes back in its history, here to its index).
+  await focus("settings-page");
   await press("Escape");
   await runeSees("Settings closed", st => !by(st, "settings-page") && by(st, "settings")?.states?.includes("focused"));
+  await runeSees("the session open again", st => by(st, "conversation") && by(st, k("session"))?.states?.includes("checked"));
+  await page.keyboard.press("Escape");
+  await page.locator("[data-app-modal]").waitFor({ state: "detached", timeout: 10000 });
+  log("return-route", { rune: k("session"), electron: new URL(page.url()).pathname });
   await phase(11, "closed");
   await audit("11-closed");
   log("closed");

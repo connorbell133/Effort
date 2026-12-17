@@ -55,10 +55,11 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
             s.terminal.core.window_focused = focused;
             tx.request_poll();
         });
-    // Settings takes the conversation's place, and the workspace panel's, while open.
+    // Settings opens over an empty inset, in the conversation's and workspace panel's place.
     if let Some(state) = &s.settings {
         return shell
-            .child(crate::settings::view::page(s, state, &p))
+            .child(crate::settings::view::inset(&p))
+            .child(crate::settings::view::modal(s, state, window, &p))
             .children(crate::settings::view::discard_dialog(state, &p));
     }
     shell = shell.child(conversation(s, docked.is_some(), window, &p));
