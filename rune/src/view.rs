@@ -52,7 +52,11 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         .w_full()
         .h_full()
         .fill(p.bg)
-        .children(side.map(|width| sidebar(s, grain, width, false, window, &p)));
+        .children(side.map(|width| sidebar(s, grain, width, false, window, &p)))
+        .on_window_focus(|s: &mut Shell, focused, tx| {
+            s.terminal.core.window_focused = focused;
+            tx.request_poll();
+        });
     let inset = titlebar_inset(side.is_some(), window);
     // Settings takes the conversation's place, and the workspace panel's, while open.
     if let Some(state) = &s.settings {
@@ -1176,17 +1180,22 @@ fn conversation(s: &Shell, docked: bool, inset: f32, window: f32, p: &Palette) -
                             .clip_corners([0.0; 4]),
                         )
                         .child(row().grow(1.0))
-                        .child(open_in_rex(target, session, worker, p));
+                        .child(open_in_rex(target, session, worker, p))
+                        .children(crate::terminal::view::toggle(s, target, session, worker, p));
                     if let Some(shown) = shown {
                         bar = bar.child(checkout_chip(target, worker, shown, p));
+                    }
+                    let pane = pane.child(header(Some(bar), docked, inset));
+                    // `LiveTerminal` covers the chat and its composer; the draft stays as it was.
+                    if s.terminal_shown(target) {
+                        return pane.child(crate::terminal::view::surface(s, target, worker, p));
                     }
                     let body = if s.live.is_some() && worker.shows_screen() {
                         screen(s, target, session, worker, p)
                     } else {
                         transcript(s, target, session, worker, p)
                     };
-                    pane.child(header(Some(bar), docked, inset))
-                        .child(body)
+                    pane.child(body)
                         .child(composer(s, target, session, worker, p))
                 }
                 None => {
@@ -2061,21 +2070,24 @@ fn composer(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &
                 .w_full()
                 .max_w(theme::CHAT_MAX_W)
                 .self_center()
-                .child(
-                    row().justify_end().pb(4.0).child(
-                        chrome(
-                            target.key("terminal"),
-                            "Terminal",
-                            &format!("Peeks at the Rex terminal of {to}."),
+                // ChatView offers the peek only where it has no native terminal.
+                .children(
+                    (s.terminal_offer(target) == crate::terminal::Offer::Hidden).then(|| {
+                        row().justify_end().pb(4.0).child(
+                            chrome(
+                                target.key("terminal"),
+                                "Terminal",
+                                &format!("Peeks at the Rex terminal of {to}."),
+                            )
+                            .h(24.0)
+                            .px(8.0)
+                            .gap(6.0)
+                            .center_y()
+                            .radius(8.0)
+                            .child(icon(&theme::TERMINAL, 14.0).color(p.muted).mx(-2.0))
+                            .child(text("Terminal").font(XS_MEDIUM).color(p.muted)),
                         )
-                        .h(24.0)
-                        .px(8.0)
-                        .gap(6.0)
-                        .center_y()
-                        .radius(8.0)
-                        .child(icon(&theme::TERMINAL, 14.0).color(p.muted).mx(-2.0))
-                        .child(text("Terminal").font(XS_MEDIUM).color(p.muted)),
-                    ),
+                    }),
                 )
                 .child(card),
         )

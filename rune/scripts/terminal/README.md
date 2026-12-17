@@ -1,5 +1,10 @@
 # Local Rex terminal prototype
 
+The Worker view ships this terminal (EFT-377, `rune/README.md` **Live terminal**). The example includes the window's
+`src/terminal/core.rs`, the attachment and grid, through `#[path]`, so the evidence below runs the code the app ships.
+The helper reaches the owner named by `RUNE_TERMINAL_OWNER` (a JSON argv, the window's own relay). Without it, it
+reaches only the stage's disposable owner. An empty session lets the owner resolve and pin the effort's Rex session.
+
 The `rex-terminal` Cargo example uses Rune to paint a terminal grid and route input. Its Node helper uses the shipping client SDK to verify the exact local effort, Rex session and block. It then uses the shipping Rex WebSocket transport and `@gespenst/core` Ghostty WASM to restore snapshots, parse output, encode input and manage scrollback and selection. It sends bounded input and latest renderable viewport updates over child-process pipes. The example has its own entry point, so the experiment can be run independently of the Board and the background inspector.
 
 ## Rendering decision

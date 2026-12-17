@@ -1,5 +1,8 @@
-// Opt-in EFT-357 harness. Reuse the shipped owner client, Rex transport, and Ghostty build.
+// The Rune terminal helper (EFT-357, EFT-377). Reuses the shipped owner client, Rex transport and Ghostty build.
+// From a checkout Node runs this file. The preview carries it bundled (bundle.mjs) with Ghostty's wasm beside it,
+// run by the installed Effort app's runtime.
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { createInterface } from "node:readline";
@@ -8,10 +11,17 @@ import { pathToFileURL } from "node:url";
 import { sdkRelay } from "../../../apps/desktop/src/main/sdkRelay.ts";
 import { prepareRexTerminal } from "../../../apps/desktop/src/main/rexTerminal.ts";
 
-const dependency = createRequire(new URL("../../../packages/ui/package.json", import.meta.url));
-const packageUrl = pathToFileURL(dependency.resolve("@gespenst/core/package.json"));
-const core = await import(new URL("dist/core.js", packageUrl));
-const wasm = name => readFile(dependency.resolve(`@gespenst/core/${name}.wasm`));
+async function ghosttyCore() {
+  const beside = new URL("ghostty-vt.wasm", import.meta.url);
+  if (existsSync(beside)) {
+    const core = await import("@gespenst/core/headless");
+    return { core, wasm: name => readFile(new URL(`${name}.wasm`, import.meta.url)) };
+  }
+  const dependency = createRequire(new URL("../../../packages/ui/package.json", import.meta.url));
+  const packageUrl = pathToFileURL(dependency.resolve("@gespenst/core/package.json"));
+  const core = await import(new URL("dist/core.js", packageUrl));
+  return { core, wasm: name => readFile(dependency.resolve(`@gespenst/core/${name}.wasm`)) };
+}
 
 function composite(color, background) {
   const alpha = color.a ?? 1;
@@ -81,6 +91,7 @@ export function frame(terminal, focused = false) {
 }
 
 export async function ghostty() {
+  const { core, wasm } = await ghosttyCore();
   return core.createCoreRuntime({ wasm: await wasm("ghostty-vt"), callbacksWasm: await wasm("ghostty-callbacks") });
 }
 
@@ -310,15 +321,43 @@ export function runAttachment({ binding, runtime, signal, authorize, emit, mark,
   return { command, done };
 }
 
-async function bridge() {
-  const [host, effort, session, block, token] = process.argv.slice(2);
-  if (host !== "local" || !effort || !/^session:[\w-]{1,64}$/.test(session) || !/^block:[\w-]{1,64}$/.test(block))
-    throw Error("The prototype requires an exact local effort, session and block.");
-  if (!token || !/^[a-zA-Z0-9-]{1,80}$/.test(token)) throw Error("Missing terminal attachment token.");
-  const binding = { host, effort, session, block, token };
-  const executable = process.env.REX_EFFORT_ENGINE_EXECUTABLE;
-  if (!executable || !process.env.REX_EFFORT_HOME || !process.env.REX_EFFORT_STATE)
+// The owner to reach: Rune's own engine relay argv (RUNE_TERMINAL_OWNER, JSON), else a disposable stage's owner.
+export function ownerArgv(env) {
+  if (env.RUNE_TERMINAL_OWNER) {
+    const argv = JSON.parse(env.RUNE_TERMINAL_OWNER);
+    if (!Array.isArray(argv) || !argv.length || !argv.every(arg => typeof arg === "string"))
+      throw Error("The terminal owner is not an argv.");
+    return argv;
+  }
+  const executable = env.REX_EFFORT_ENGINE_EXECUTABLE;
+  if (!executable || !env.REX_EFFORT_HOME || !env.REX_EFFORT_STATE)
     throw Error("Set the executable, config and state paths for the disposable Effort owner.");
+  return [executable, "serve", "--connect"];
+}
+
+// An empty session lets the owner resolve the effort's own Rex session, as the desktop asks; it is then pinned.
+export function exactTarget([host, effort, session, block, token]) {
+  if (host !== "local" || !effort || session && !/^session:[\w-]{1,64}$/.test(session) || !/^block:[\w-]{1,64}$/.test(block))
+    throw Error("The terminal requires an exact local effort, session and block.");
+  if (!token || !/^[a-zA-Z0-9-]{1,80}$/.test(token)) throw Error("Missing terminal attachment token.");
+  return { host, effort, session, block, token };
+}
+
+// Asks the owner for exactly this target. The first answer pins an unnamed Rex session for the attachment's
+// life: a reconnect or a reply naming another session is refused, never followed.
+export function attachExactly(binding, request) {
+  return prepareRexTerminal(binding, target => request({
+    ...target, ...(binding.session && { session: binding.session }),
+  }).then(result => {
+    if (binding.session && result.session !== binding.session) throw Error("The owner returned a different Rex session.");
+    binding.session = result.session;
+    return result;
+  }));
+}
+
+async function bridge() {
+  const binding = exactTarget(process.argv.slice(2));
+  const [executable, ...ownerArgs] = ownerArgv(process.env);
 
   const start = performance.now();
   let samples = 0;
@@ -336,7 +375,7 @@ async function bridge() {
   });
   if (abort.signal.aborted) { runtime.dispose(); return; }
   const client = sdkRelay.connect({
-    start: () => spawn(executable, ["serve", "--connect"], { stdio: ["pipe", "pipe", "inherit"] }),
+    start: () => spawn(executable, ownerArgs, { stdio: ["pipe", "pipe", "inherit"] }),
   });
   const owner = Promise.withResolvers();
   const deadline = setTimeout(() => owner.reject(Error("Owner negotiation timed out.")), 6000);
@@ -380,11 +419,7 @@ async function bridge() {
     authorize: async () => {
       client.start();
       await owner.promise;
-      return prepareRexTerminal(binding, target => client.requestEngine("terminal.attach", { ...target, session })
-        .then(result => {
-          if (result.session !== session) throw Error("The owner returned a different Rex session.");
-          return result;
-        }));
+      return attachExactly(binding, params => client.requestEngine("terminal.attach", params));
     },
   });
   commands.on("line", line => {

@@ -315,3 +315,32 @@ test("signed Rex grids fence resize and transport overflow requires a fresh snap
   assert.equal(diagnostics.at(-1).reason, "overflow");
   t.diagnostic(JSON.stringify({ queuedOutputPacketsHighWater: queuedHighWater, diagnostics }));
 });
+
+test("the window's owner argv and an owner-resolved Rex session are accepted, nothing looser", async () => {
+  const { attachExactly, exactTarget, ownerArgv } = await import("./bridge.mjs");
+  const owner = ["/Rune.app/Contents/MacOS/effort-rune", "--engine-relay", "/engine", "serve", "--connect"];
+  assert.deepEqual(ownerArgv({ RUNE_TERMINAL_OWNER: JSON.stringify(owner) }), owner);
+  for (const bad of ["[]", "[1]", "{}"]) assert.throws(() => ownerArgv({ RUNE_TERMINAL_OWNER: bad }), /not an argv/);
+  // Without the window's argv only a disposable stage's owner is reached.
+  assert.throws(() => ownerArgv({ REX_EFFORT_ENGINE_EXECUTABLE: "/engine" }), /disposable Effort owner/);
+  assert.deepEqual(ownerArgv({ REX_EFFORT_ENGINE_EXECUTABLE: "/e", REX_EFFORT_HOME: "/h", REX_EFFORT_STATE: "/s" }),
+    ["/e", "serve", "--connect"]);
+
+  assert.equal(exactTarget(["local", "Atlas", "", "block:a", "t-1"]).session, "");
+  for (const argv of [["local", "Atlas", "atlas", "block:a", "t"], ["local", "Atlas", "", "a", "t"],
+    ["local", "", "", "block:a", "t"], ["local", "Atlas", "", "block:a", "t;x"]])
+    assert.throws(() => exactTarget(argv), /exact local|token/, argv.join(" "));
+
+  const binding = exactTarget(["local", "Atlas", "", "block:a", "t-1"]);
+  const asked = [];
+  const attachment = session => ({ host: "local", effort: "Atlas", block: "block:a", session,
+    rexHost: "rex", socketPath: "/tmp/rex.sock", apiRevision: 1 });
+  await attachExactly(binding, async params => { asked.push(params); return attachment("session:one"); });
+  assert.deepEqual(asked, [{ host: "local", effort: "Atlas", block: "block:a" }]);
+  assert.equal(binding.session, "session:one");
+  // Once pinned, the owner is asked for that session, and an answer naming another is refused.
+  await attachExactly(binding, async params => { asked.push(params); return attachment("session:one"); });
+  assert.deepEqual(asked[1], { host: "local", effort: "Atlas", block: "block:a", session: "session:one" });
+  await assert.rejects(attachExactly(binding, async () => attachment("session:two")));
+  assert.equal(binding.session, "session:one");
+});
