@@ -164,16 +164,17 @@ try {
   save("5b-send-enabled", ready);
   await press(k("send"));
   await wait("the second echo", () => capture().includes(`ANSWER 2: ${second}`), 20000);
-  // The worker's own signal settles it: Done, its report in the Inbox, and no question left.
-  const { state: done } = await wait("the worker's Done and its report", s =>
-    status(s) === "Done"
-    && s.nodes.some(n => n.key?.startsWith("inbox-item:") && /^Completion report/.test(n.description ?? ""))
+  // The worker's own Done settles it: its report in the Inbox and no question left. The row may
+  // still read Working: like the renderer's `sentPending`, a send shows Working for up to a
+  // minute unless Rex reports something newer, and a shell's `done` changes no Rex state.
+  const { state: done } = await wait("the worker's Done report", s =>
+    s.nodes.some(n => n.key?.startsWith("inbox-item:") && /^Completion report/.test(n.description ?? ""))
     && !s.nodes.some(n => n.key?.startsWith("inbox-item:") && /^Question/.test(n.description ?? "")), 30000);
   assert.equal(dispatched(), 2, "exactly two dispatches in all");
   const { state: shown } = await wait("the capture with the answer and no stale bubble", s =>
     (byKey(s, k("screen-text"))?.name ?? "").includes(`ANSWER 2: ${second}`)
     && !s.nodes.some(n => n.key?.startsWith(`pending:${suffix}:`) || n.key?.startsWith(`delivery:${suffix}:`)), 10000);
-  log("delivered", { status: status(done), dispatched: dispatched(),
+  log("delivered", { row: status(done), dispatched: dispatched(),
     reports: shown.nodes.filter(n => n.key?.startsWith("inbox-item:")).map(n => n.name) });
   await snap("6-delivered");
   save("6-delivered", shown);

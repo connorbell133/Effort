@@ -72,13 +72,31 @@ pub struct Operator {
 /// `SENT_FOR_MS`: how long a send shows Working when Rex has reported nothing since.
 const SENT_FOR: Duration = Duration::from_secs(60);
 
-/// Milliseconds since the epoch of the engine's `YYYY-MM-DDTHH:MM:SS[.fff]Z`.
+/// Milliseconds since the epoch of an RFC 3339 time, `YYYY-MM-DDTHH:MM:SS[.fff]` then `Z` or a
+/// `±HH:MM` offset, as `Date.parse` reads it: the engine passes Rex's `updated_at` through as is.
 fn iso_ms(iso: &str) -> Option<u64> {
     let b = iso.as_bytes();
     let num = |r: std::ops::Range<usize>| iso.get(r)?.parse::<i64>().ok();
-    if b.len() < 20 || b[10] != b'T' || !iso.ends_with('Z') {
+    if b.len() < 20 || b[10] != b'T' {
         return None;
     }
+    let (end, offset) = if iso.ends_with('Z') {
+        (iso.len() - 1, 0)
+    } else {
+        let at = iso.len().checked_sub(6).filter(|&at| at >= 19)?;
+        let sign = match b[at] {
+            b'+' => 1,
+            b'-' => -1,
+            _ => return None,
+        };
+        if b[at + 3] != b':' {
+            return None;
+        }
+        (
+            at,
+            sign * (num(at + 1..at + 3)? * 3600 + num(at + 4..at + 6)? * 60),
+        )
+    };
     let (y, m, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
     // Days from the civil date (Howard Hinnant's algorithm).
     let y = if m <= 2 { y - 1 } else { y };
@@ -86,8 +104,8 @@ fn iso_ms(iso: &str) -> Option<u64> {
     let yoe = y - era * 400;
     let doy = (153 * ((m + 9) % 12) + 2) / 5 + d - 1;
     let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
-    let secs = days * 86_400 + num(11..13)? * 3600 + num(14..16)? * 60 + num(17..19)?;
-    let frac = iso[19..iso.len() - 1].strip_prefix('.').unwrap_or("");
+    let secs = days * 86_400 + num(11..13)? * 3600 + num(14..16)? * 60 + num(17..19)? - offset;
+    let frac = iso[19..end].strip_prefix('.').unwrap_or("");
     let ms = format!("{frac:0<3}").get(..3)?.parse::<i64>().unwrap_or(0);
     u64::try_from(secs * 1000 + ms).ok()
 }
@@ -402,6 +420,16 @@ mod tests {
             Some(1_797_466_991_035)
         );
         assert_eq!(super::iso_ms("not a date"), None);
+        // The same instant with a zone offset, as Rex may report it and `Date.parse` reads it.
+        let utc = super::iso_ms("2026-12-17T04:05:00.434Z");
+        assert!(utc.is_some());
+        assert_eq!(super::iso_ms("2026-12-16T20:05:00.434-08:00"), utc);
+        assert_eq!(super::iso_ms("2026-12-17T09:35:00.434+05:30"), utc);
+        assert_eq!(super::iso_ms("2026-12-17T04:05:00.434+00:00"), utc);
+        assert_eq!(
+            super::iso_ms("2026-12-17T04:05:00-00:00"),
+            Some(utc.unwrap() - 434)
+        );
         let target = Target::worker("local", "Atlas", "block:a");
         let mut op = Operator::default();
         assert!(!op.sent_pending(&target, None));
@@ -412,6 +440,12 @@ mod tests {
             !op.sent_pending(&target, Some("2999-01-01T00:00:00Z")),
             "Rex spoke since"
         );
+        // A newer Rex change in local time ends it too, rather than holding Working a minute.
+        assert!(
+            !op.sent_pending(&target, Some("2998-12-31T16:00:00-08:00")),
+            "Rex spoke since, with an offset"
+        );
+        assert!(op.sent_pending(&target, Some("2020-01-01T09:00:00+09:00")));
         let other = Target::worker("studio", "Atlas", "block:a");
         assert!(!op.sent_pending(&other, None), "host-qualified");
         op.sent_at

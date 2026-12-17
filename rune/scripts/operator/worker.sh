@@ -17,6 +17,8 @@ while true; do
   echo "ANSWER $n: $line"
   # An app's block.send does not resolve the ask; the worker's next signal does, as an agent's would.
   "$cli" done "Applied answer $n." >/dev/null 2>>"$1/evidence/worker-ask.log" || echo "done $n failed"
+  # After the last answer it stays done (and alive) until the stage is cleaned up.
+  if (( n >= ${OPERATOR_ANSWERS:-2} )); then echo "Finished."; exec sleep 900; fi
   n=$((n + 1))
   sleep "${OPERATOR_ANSWER_SECS:-12}"
 done
