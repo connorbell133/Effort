@@ -61,12 +61,14 @@ on_exit() {
   # This run's own bundle ID only, while it is still registered; no other app's permission.
   if [[ -f "$ev/prompted" && "$bundle_id" == com.connorbell133.effort.rune-preview.dictate.?????? ]]; then
     "$lsregister" -f "$app" 2>/dev/null || true # tccutil finds a bundle ID only through LaunchServices
-    tccutil reset Microphone "$bundle_id" 2>&1 | tee -a "$ev/leftovers" || true
+    if tccutil reset Microphone "$bundle_id" >>"$ev/leftovers" 2>&1; then touch "$ev/reset"; fi
   fi
   if [[ -d "$app" ]]; then "$lsregister" -u "$app" 2>/dev/null || true; echo "unregistered: $app"; fi
   if [[ "$bundles" == "$base"/eft375-proof.?????? && -d "$bundles" ]]; then rm -rf -- "$bundles"; echo "removed: $bundles"; fi
-  if [[ -f "$ev/prompted" ]]; then
-    echo "Microphone entry for $bundle_id ($app_name) reset by its exact ID above; check System Settings if tccutil failed" | tee -a "$ev/leftovers"
+  if [[ -f "$ev/reset" ]]; then
+    echo "Microphone entry for $bundle_id ($app_name) reset by its exact ID" | tee -a "$ev/leftovers"
+  elif [[ -f "$ev/prompted" ]]; then
+    echo "LEFT: the Microphone entry for $bundle_id ($app_name); tccutil could not reset it (see leftovers); remove it in System Settings" | tee -a "$ev/leftovers"
   else
     echo "no microphone prompt was shown for $bundle_id" | tee -a "$ev/leftovers"
   fi
