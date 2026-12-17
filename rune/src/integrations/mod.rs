@@ -1,9 +1,9 @@
 //! What Effort's desktop does through macOS rather than the engine: notifications for the
-//! Inbox and files attached to a draft. Dictation is not here: its speech-to-text runs in
-//! Effort's Electron main process, which Rune cannot reach, so the composer hides the mic as
-//! the renderer does where `dictation` is not offered.
+//! Inbox, files attached to a draft, and dictation through the installed app's transcriber.
 
 pub mod attachments;
+pub mod dictation;
+pub mod mic;
 pub mod notes;
 
 #[cfg(test)]

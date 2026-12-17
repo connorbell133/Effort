@@ -9,7 +9,11 @@ const ui = dirname(fileURLToPath(import.meta.resolve("@effort/ui")));
 
 export default defineConfig({
   main: {
-    build: { externalizeDeps: { exclude: ["electron-updater", "@effort/client-ts", "@effort/gateway", "@effort/ui"] } },
+    build: {
+      externalizeDeps: { exclude: ["electron-updater", "@effort/client-ts", "@effort/gateway", "@effort/ui"] },
+      // out/main/dictate-helper.js: the private dictation helper the Rune preview runs (dictateHelper.ts).
+      rollupOptions: { input: { index: resolve("src/main/index.ts"), "dictate-helper": resolve("src/main/dictateHelperMain.ts") } },
+    },
     plugins: [{
       // The installed main process has no workspace link to UI source.
       name: "bundle-native-ui-contracts",

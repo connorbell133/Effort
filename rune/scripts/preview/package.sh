@@ -21,6 +21,8 @@ cp target/release/effort-rune "$app/Contents/MacOS/effort-rune"
 cp ../LICENSE relay/host-relay.mjs "$app/Contents/Resources/"
 sips -s format icns ../packages/ui/public/icon-512.png --out "$app/Contents/Resources/icon.icns" >/dev/null
 # The identifier is what keeps this app's macOS preferences and window state apart from Electron's.
+# The microphone text is the desktop's (electron-builder.yml); the audio-input entitlement the hardened runtime also
+# needs is the release owner's to add, so until then dictation takes its permission-denied path.
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -36,6 +38,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleVersion</key><string>$version</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSMicrophoneUsageDescription</key><string>Effort uses the microphone when you dictate a message.</string>
 </dict>
 </plist>
 PLIST

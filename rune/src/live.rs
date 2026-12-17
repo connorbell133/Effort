@@ -379,6 +379,10 @@ impl Shell {
             }
         }
         self.archive_follow_up();
+        // The mic reads each effort's dictation settings and Board.
+        for update in &updates {
+            self.mic_update(update);
+        }
         // Settings hears its own replies, and a host coming back.
         let (config, updates): (Vec<_>, Vec<_>) = updates
             .into_iter()

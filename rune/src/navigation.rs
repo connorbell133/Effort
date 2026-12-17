@@ -155,6 +155,8 @@ impl Shell {
 /// Zoom In, Zoom Out and Actual Size (⌘=, ⌘−, ⌘0).
 pub fn on_key(s: &mut Shell, event: &KeyEvent, tx: &mut Tx) -> bool {
     match event.key {
+        // `DictateButton`: Esc while recording discards it, before anything else sees it.
+        Key::Escape if s.escape_mic() => true,
         Key::BrowserBack => s.back(tx),
         Key::BrowserForward => s.forward(tx),
         _ if event.is_command('[') => s.back(tx),

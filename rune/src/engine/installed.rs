@@ -48,12 +48,7 @@ pub fn installed_relay() -> Vec<String> {
     let packaged = bundled()
         .then(|| std::env::current_exe().ok())
         .flatten()
-        .map(|launcher| {
-            (
-                launcher.to_string_lossy().into_owned(),
-                app_folders(var("EFFORT_RUNE_APPS"), &var("HOME").unwrap_or_default()),
-            )
-        });
+        .map(|launcher| (launcher.to_string_lossy().into_owned(), desktop_folders()));
     relay_argv(
         var("REX_EFFORT_ENGINE_EXECUTABLE"),
         var("REX_EFFORT_ENGINE_ENTRY"),
@@ -180,6 +175,16 @@ fn host_names(effort_home: &Path) -> Vec<String> {
     })
 }
 
+/// The folders that may hold `Effort.app`, as the packaged app looks for its engine.
+pub fn desktop_folders() -> Vec<PathBuf> {
+    app_folders(var("EFFORT_RUNE_APPS"), &var("HOME").unwrap_or_default())
+}
+
+/// Whether an app's `Contents` is the Effort desktop app's own identity.
+pub fn is_desktop(contents: &Path) -> bool {
+    plist_value(contents, "CFBundleIdentifier").as_deref() == Some(DESKTOP_ID)
+}
+
 /// Where `Effort.app` is looked for. `EFFORT_RUNE_APPS` names the only folder instead, so a check
 /// can point the preview at a controlled app without writing to anyone's Applications.
 fn app_folders(only: Option<String>, home: &str) -> Vec<PathBuf> {
@@ -219,7 +224,7 @@ fn desktop_engine(contents: &Path) -> Option<Vec<String>> {
     if !runtime.is_file() || !entry.is_file() {
         return None;
     }
-    if plist_value(contents, "CFBundleIdentifier")? != DESKTOP_ID {
+    if !is_desktop(contents) {
         eprintln!("{}: not the Effort desktop app", contents.display());
         return None;
     }
