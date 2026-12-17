@@ -77,7 +77,7 @@ fn purpose(purpose: &str) -> &'static str {
 
 /// Who wrote a transcript message, from the sender the engine recorded (`sentLabel`). A sending
 /// block is named as this effort's board names it now, else by its recorded name.
-fn line(message: Message, session: Option<&Session>) -> Line {
+pub(crate) fn line(message: Message, session: Option<&Session>) -> Line {
     let sender = &message.sender;
     let author = match (message.role.as_str(), sender["kind"].as_str()) {
         ("user", None) => Author::You,
@@ -100,6 +100,7 @@ fn line(message: Message, session: Option<&Session>) -> Line {
     Line {
         text: message.text,
         author,
+        id: Some(message.id),
     }
 }
 

@@ -61,7 +61,7 @@ pub fn item_key(purpose: &str, target: &Target, item: &str) -> String {
     encode_key(purpose, &ids)
 }
 
-fn encode_key<'a>(purpose: &str, ids: impl IntoIterator<Item = &'a String>) -> String {
+pub(crate) fn encode_key<'a>(purpose: &str, ids: impl IntoIterator<Item = &'a String>) -> String {
     let mut key = purpose.to_owned();
     for id in ids {
         key.push(':');
@@ -129,6 +129,8 @@ impl Worker {
 pub struct Line {
     pub text: String,
     pub author: Author,
+    /// The engine's `ChatMessage.id`; `None` for a fixture's lines.
+    pub id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -146,6 +148,7 @@ impl From<&str> for Line {
         Self {
             text: text.into(),
             author: Author::Worker,
+            id: None,
         }
     }
 }
