@@ -10,7 +10,9 @@
 # window is never opened, and the copy is removed afterwards.
 # Usage: proof.sh PREVIEW.dmg ENGINE_DIST   (ENGINE_DIST: pnpm --dir engine/node build --engine-only)
 #        proof.sh PREVIEW.dmg --released EFFORT.dmg
-set -euo pipefail
+set -Eeuo pipefail
+# A command that fails on its own says which one it was, even when it printed nothing.
+trap 'status=$?; echo "FAIL: line $LINENO exited $status: $BASH_COMMAND" >&2' ERR
 # https://github.com/connorbell133/Effort/releases/download/v0.1.4-rc.3/Effort-0.1.4-rc.3-arm64.dmg
 released_version=0.1.4-rc.3
 released_sha256=4183883377230b3702df31ca65b5c43659c33765f8f915c037f319253ea2dc6d
@@ -58,16 +60,28 @@ cleanup() {
 trap cleanup EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 await() { for _ in $(seq 150); do "$@" >/dev/null 2>&1 && return; sleep 0.2; done; return 1; }
+# Attaching or detaching an image can fail for a moment. Three tries, showing what hdiutil said.
+disk_image() {
+  local try output status
+  for try in 1 2 3; do
+    status=0
+    output=$(hdiutil "$@" 2>&1) || status=$?
+    if [[ $status == 0 ]]; then return 0; fi
+    echo "hdiutil $1 failed (try $try of 3, exit $status): $output" >&2
+    if [[ $try != 3 ]]; then sleep $((try * 2)); fi
+  done
+  fail "hdiutil $1 did not succeed"
+}
 
 id=com.connorbell133.effort.rune-preview
 echo "environment: macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion)), $(sysctl -n hw.model), $(uname -m)"
 
 mkdir -p "$apps" "$fixture/volume"
-hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$fixture/volume" "$dmg"
+disk_image attach -readonly -nobrowse -noautoopen -mountpoint "$fixture/volume" "$dmg"
 mounted=true
 [[ $(readlink "$fixture/volume/Applications") == /Applications ]] || fail "the DMG has no Applications link"
 ditto "$fixture/volume/Effort Rune Preview.app" "$app"
-hdiutil detach -quiet "$fixture/volume"
+disk_image detach "$fixture/volume"
 mounted=false
 key() { plutil -extract "$1" raw -o - "$app/Contents/Info.plist"; }
 [[ $(key CFBundleIdentifier) == "$id" ]] || fail "bundle identifier"
@@ -76,10 +90,10 @@ codesign --verify --deep --strict "$app"
 echo "PASS package: $id $(key CFBundleShortVersionString), arm64, signature verifies, copied from the DMG"
 
 if [[ -n $released ]]; then
-  hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$fixture/volume" "$released"
+  disk_image attach -readonly -nobrowse -noautoopen -mountpoint "$fixture/volume" "$released"
   mounted=true
   ditto "$fixture/volume/Effort.app" "$apps/Effort.app"
-  hdiutil detach -quiet "$fixture/volume"
+  disk_image detach "$fixture/volume"
   mounted=false
   [[ $(plutil -extract CFBundleShortVersionString raw -o - "$desktop/Info.plist") == "$released_version" ]] || fail "released version"
   codesign --verify --deep --strict "$apps/Effort.app" || fail "the released app's signature does not verify"
