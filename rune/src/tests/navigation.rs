@@ -433,7 +433,7 @@ fn a_live_windows_folders_start_closed() {
 fn the_sidebar_keeps_electrons_width_at_200_percent() {
     assert_eq!(theme::sidebar_min_width(), 272.0);
     for window in [1600.0, 1216.0, 896.0, 880.0, 772.0, 768.0] {
-        assert_eq!(theme::sidebar_width(window), 272.0, "{window}");
+        assert_eq!(theme::sidebar_width(window, None), 272.0, "{window}");
         assert!(!theme::sidebar_is_drawer(window), "{window}");
     }
     assert!(theme::sidebar_is_drawer(767.0));
