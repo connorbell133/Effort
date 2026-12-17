@@ -14,7 +14,7 @@ pub mod core;
 mod tests;
 pub mod view;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use rune::Tx;
 
@@ -37,6 +37,9 @@ pub struct Terminals {
     chosen: HashSet<Target>,
     /// The worker [`core`]'s binding and attachment are for.
     target: Option<Target>,
+    /// Workers whose attachment ended because their host went away, with why. They show that
+    /// and Reconnect until it or Terminal is pressed, rather than attaching again by themselves.
+    ended: HashMap<Target, String>,
 }
 
 impl Default for Terminals {
@@ -46,6 +49,7 @@ impl Default for Terminals {
             core: core::Terminal::new("terminal"),
             chosen: HashSet::new(),
             target: None,
+            ended: HashMap::new(),
         }
     }
 }
@@ -90,6 +94,7 @@ impl Shell {
     /// and puts the caret back in that worker's own draft. Terminal attaches if nothing is
     /// attached and focuses the grid once it shows, or focuses the grid it already shows.
     pub fn choose_terminal(&mut self, target: &Target, terminal: bool, tx: &mut Tx) {
+        self.terminal.ended.remove(target);
         if !terminal {
             self.terminal.chosen.remove(target);
             self.sync_terminal();
@@ -117,6 +122,7 @@ impl Shell {
         if self.terminal.target.as_ref() == Some(target)
             && self.terminal_offer(target) == Offer::Ready
         {
+            self.terminal.ended.remove(target);
             tx.focus(target.key("terminal"), true);
             self.terminal.core.open(true);
         }
@@ -124,13 +130,23 @@ impl Shell {
 
     /// Keeps the attachment on the open worker. A different worker retires it and, if its
     /// terminal was chosen, attaches to it without taking focus. A host that can no longer
-    /// attach ends it with the reason. Returns whether anything shown changed.
+    /// attach, or that goes away, ends it with the reason; only Reconnect attaches again.
+    /// Returns whether anything shown changed.
     pub fn sync_terminal(&mut self) -> bool {
         let want = self
             .nav
             .open_target()
             .filter(|t| t.worker.is_some() && self.terminal_shown(t))
             .cloned();
+        // The attached worker's own offer changed (its host went away), not the navigation.
+        if let Some(t) = self.terminal.target.clone()
+            && self.terminal.core.token().is_some()
+            && self.terminal.chosen.contains(&t)
+            && self.terminal_offer(&t) != Offer::Ready
+        {
+            let why = format!("The connection to host {} ended.", t.host);
+            self.terminal.ended.insert(t, why);
+        }
         let offer = want.as_ref().map(|t| self.terminal_offer(t));
         if want != self.terminal.target {
             let binding = want.as_ref().and_then(|t| self.binding(t));
@@ -138,9 +154,13 @@ impl Shell {
             core.close();
             core.binding = binding;
             self.terminal.target = want;
-            match offer {
-                Some(Offer::Ready) => self.terminal.core.open(false),
-                Some(Offer::Unavailable(why)) => self.terminal.core.fail(&why),
+            let ended = (self.terminal.target.as_ref())
+                .and_then(|t| self.terminal.ended.get(t))
+                .cloned();
+            match (offer, ended) {
+                (Some(Offer::Ready), Some(why)) => self.terminal.core.fail(&why),
+                (Some(Offer::Ready), None) => self.terminal.core.open(false),
+                (Some(Offer::Unavailable(why)), _) => self.terminal.core.fail(&why),
                 _ => {}
             }
             return true;

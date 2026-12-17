@@ -793,7 +793,7 @@ pub(crate) fn pump(rt: &mut Runtime<Shell>, what: &str, done: impl Fn(&[Value]) 
     }
 }
 
-fn labelled(nodes: &[Value], key: &str, label: &str) -> bool {
+pub(crate) fn labelled(nodes: &[Value], key: &str, label: &str) -> bool {
     node(nodes, key).is_some_and(|n| n["name"] == label)
 }
 

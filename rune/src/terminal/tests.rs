@@ -11,12 +11,22 @@ use serde_json::{Value, json};
 use super::core::Helper;
 use crate::Shell;
 use crate::model::Target;
-use crate::tests::{act, has_state, node, tree, window_sized};
+use crate::tests::{act, has_state, labelled, node, tree, window_sized};
 
-/// One host with Atlas: workers A and B running, C exited. `argv[2]` lists extra operations.
+/// One host with Atlas: workers A and B running, C exited. `argv[1]` lists extra operations.
+/// While the file `argv[2]` exists the host is down: the relay ends and a new one waits.
 const RELAY: &str = r#"
-import json, sys
+import json, os, sys, threading, time
 extra = sys.argv[1].split(",") if sys.argv[1] else []
+down = sys.argv[2] if len(sys.argv) > 2 else None
+while down and os.path.exists(down):
+    time.sleep(0.05)
+def watch():
+    while not os.path.exists(down):
+        time.sleep(0.05)
+    os._exit(0)
+if down:
+    threading.Thread(target=watch, daemon=True).start()
 def say(frame):
     print(json.dumps(frame), flush=True)
 say({"version": 1, "engine": "typescript", "link": "up"})
@@ -71,7 +81,13 @@ fn records(log: &Path) -> Vec<Value> {
 
 /// A live window on the stand-in host, with Atlas's folder open.
 fn live(extra: &str, helper: Option<&Path>) -> Runtime<Shell> {
-    let relay = ["python3", "-c", RELAY, extra].map(String::from).to_vec();
+    live_until(extra, helper, None)
+}
+
+/// As `live`, with a host that is down while `down` exists.
+fn live_until(extra: &str, helper: Option<&Path>, down: Option<&Path>) -> Runtime<Shell> {
+    let mut relay = ["python3", "-c", RELAY, extra].map(String::from).to_vec();
+    relay.extend(down.map(|d| d.to_string_lossy().into_owned()));
     let mut rt = window_sized((1280.0, 800.0));
     rt.update(|s, _| {
         s.connect(vec![("local".into(), relay)], std::sync::Arc::new(|| {}));
@@ -256,6 +272,61 @@ fn the_terminal_attaches_to_the_open_local_worker_only_and_chat_returns_to_its_d
     let composer = node(&nodes, &a.key("composer")).unwrap();
     assert!(has_state(&composer, "focused"), "{composer}");
     assert_eq!(composer["value"], "kept for A");
+}
+
+#[test]
+fn a_host_that_goes_away_ends_the_attachment_and_only_reconnect_attaches_again() {
+    let log = scratch("host-lost");
+    let down = scratch("host-lost-down");
+    let mut rt = live_until("terminal.attach", Some(&log), Some(&down));
+    let a = Target::worker("local", "Atlas", "block:a");
+    pump(&mut rt, "the board", |n| {
+        node(n, &a.key("worker")).is_some()
+    });
+    open(&mut rt, &a);
+    act(&mut rt, &a.key("terminal"), Action::Click);
+    pump(&mut rt, "A's grid", |n| {
+        node(n, &a.key("terminal-input")).is_some_and(|g| has_state(&g, "focused"))
+    });
+    let pid = records(&log)[0]["pid"].as_u64().unwrap();
+
+    // The host goes away: the window says so, the grid is gone and A's helper is retired.
+    std::fs::write(&down, "").unwrap();
+    pump(&mut rt, "the lost host", |n| {
+        labelled(n, "conversation-status", "host-unavailable")
+    });
+    assert!(node(&tree(&rt), &a.key("terminal-input")).is_none());
+    let start = std::time::Instant::now();
+    while alive(pid) {
+        assert!(start.elapsed().as_secs() < 10, "A's helper still runs");
+        std::thread::yield_now();
+    }
+
+    // It returns: the terminal says it ended and offers Reconnect; nothing attaches by itself.
+    std::fs::remove_file(&down).unwrap();
+    pump(&mut rt, "Reconnect", |n| {
+        node(n, &a.key("terminal-reconnect")).is_some_and(|r| clickable(&r))
+    });
+    let nodes = tree(&rt);
+    assert!(node(&nodes, &a.key("terminal-input")).is_none());
+    assert_eq!(
+        node(&nodes, &a.key("terminal-status")).unwrap()["name"],
+        "The connection to host local ended."
+    );
+    let attached = |log: &Path| records(log).iter().filter(|r| r["argv"].is_array()).count();
+    assert_eq!(attached(&log), 1, "attached again by itself");
+
+    // Reconnect attaches A afresh with a new token, and nothing is replayed.
+    act(&mut rt, &a.key("terminal-reconnect"), Action::Click);
+    pump(&mut rt, "A reattached", |n| {
+        node(n, &a.key("terminal-input")).is_some_and(|g| has_state(&g, "focused"))
+    });
+    let after = records(&log);
+    let fresh = after.iter().rfind(|r| r["argv"].is_array()).unwrap();
+    assert_eq!(fresh["argv"][3], "block:a");
+    assert_ne!(fresh["argv"][4], records(&log)[0]["argv"][4]);
+    let since: Vec<_> = after.iter().skip_while(|r| *r != fresh).skip(1).collect();
+    assert!(since.iter().all(|r| r["type"] == "focus"), "{since:?}");
 }
 
 #[test]

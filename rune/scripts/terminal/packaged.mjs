@@ -10,7 +10,9 @@
 //
 // Sequence: Worker A's toggle → Terminal (focus, echo) → output burst → focused resize → a paste through the
 // system pasteboard (saved first and restored after, compared by digest) → Worker B, then B's Terminal →
-// owner stop and restart → Reconnect → Chat back to B's draft. Which worker received input is read from each
+// the same private owner stopped (host unavailable, grid and helper retired) and restarted → an explicit
+// Reconnect to exactly B with nothing replayed → Chat back to B's draft. A real owner restart: the
+// synthetic relay loss is `src/terminal/tests.rs`. Which worker received input is read from each
 // worker's own ledger, Rex's size call and the owner's terminal.attach journal, never from Rune's tree.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
@@ -100,14 +102,30 @@ const receipt = async (step, workers = [A, B]) => {
   log("receipt", { step, focus: focused(t), controls, duplicateKeys: [...new Set(all.filter((k, i) => all.indexOf(k) !== i))], ledgers: ledgers(), attaches: attaches().length });
   await rpc("snap", { path: join(out, `rune-${step}.png`) });
   writeFileSync(join(out, `rune-${step}-tree.json`), JSON.stringify(t.tree));
-  if (env.RUNE_PACKAGED_AX) {
-    let ax;
-    try { ax = execFileSync(env.RUNE_PACKAGED_AX, [String(child.pid), ...ids.filter(k => find(t, k))], { encoding: "utf8", timeout: 15000 }); }
-    catch (error) { ax = JSON.stringify({ code: error.status ?? -1, stdout: String(error.stdout ?? ""), stderr: String(error.stderr ?? "") }); }
-    writeFileSync(join(out, `ax-${step}.json`), ax);
-  }
   return t;
 };
+// One native accessibility read, through the trusted collector, with Rune briefly in front and the
+// app that was in front given focus back. Only once the checks before it have passed.
+const frontmost = pid => execFileSync("osascript", ["-e",
+  `tell application "System Events" to set frontmost of (first process whose unix id is ${pid}) to true`]);
+const frontPid = () => Number(execFileSync("osascript", ["-e",
+  'tell application "System Events" to get unix id of first process whose frontmost is true'], { encoding: "utf8" }).trim());
+const axSnapshot = async (step, ids) => {
+  if (!env.RUNE_PACKAGED_AX) return log("ax-skipped", { step });
+  const before = frontPid();
+  frontmost(child.pid);
+  await delay(700);
+  let ax;
+  try { ax = execFileSync(env.RUNE_PACKAGED_AX, [String(child.pid), ...ids], { encoding: "utf8", timeout: 15000 }); }
+  catch (error) { ax = JSON.stringify({ code: error.status ?? -1, stdout: String(error.stdout ?? ""), stderr: String(error.stderr ?? "") }); }
+  if (before && before !== child.pid) { try { frontmost(before); } catch { /* it may have quit */ } }
+  writeFileSync(join(out, `ax-${step}.json`), ax);
+  log("ax", { step, pid: child.pid, binary, ids, file: join(out, `ax-${step}.json`) });
+};
+// The bundled helper processes attached to a worker, by their exact argv.
+const helpers = worker => { try {
+  return execFileSync("pgrep", ["-f", `Resources/terminal/bridge.mjs local ${effort} .* ${worker} `], { encoding: "utf8" }).trim().split("\n").filter(Boolean).map(Number);
+} catch { return []; } };
 const rows = (t, worker) => t.nodes.filter(n => n.key?.startsWith(`terminal-row-`) && n.key.endsWith(key("", worker))).map(n => n.name);
 
 const saved = join(stage, "pasteboard.json");
@@ -115,7 +133,7 @@ let restoreBoard = null;
 try {
   await rpc("hello");
   log("rune", { pid: child.pid, binary, app });
-  await rpc("record.start", { path: join(out, "rune.mp4"), fps: 24, maxDuration: 600 });
+  await rpc("record.start", { path: join(out, "rune.mp4"), fps: 24, maxDuration: 300 });
 
   // 1. Worker A opens in Chat with its toggle; its Terminal control is enabled and says what it does.
   await until("A's toggle", t => find(t, key("terminal", A)));
@@ -186,27 +204,53 @@ try {
   assert.deepEqual(ledgers(), { A: quiet.A, B: quiet.B + 1 }, "the switch sent A nothing and B one key");
   await receipt("6-terminal-b");
 
-  // 7. The owner stops: the attachment ends with a reason and Reconnect; nothing is sent while it is down.
+  // 7. The same private owner stops: the window shows the host as unavailable, B's grid and helper
+  // are gone and nothing reaches either worker. It restarts: B shows why it ended and Reconnect, and
+  // nothing attaches until Reconnect is pressed; then B, exactly, attaches afresh and nothing is replayed.
   const pidFile = join(stage, "owner.pid");
-  const owner = Number(readFileSync(pidFile, "utf8"));
-  process.kill(owner);
-  t = await until("disconnect", t => find(t, key("terminal-reconnect", B)) && t, 30000);
-  await receipt("7-disconnected-b");
-  const restartedOwner = spawn(env.REX_EFFORT_ENGINE_EXECUTABLE, ["serve", "--daemon"], { detached: true, stdio: "ignore", env });
-  restartedOwner.unref();
   const socket = join(state, "serve.sock");
+  const owner = Number(readFileSync(pidFile, "utf8"));
+  assert.deepEqual([...new Set(execFileSync("lsof", ["-t", socket], { encoding: "utf8" }).trim().split("\n").map(Number))], [owner]);
+  const helpersB = helpers(B);
+  assert.equal(helpersB.length, 1, "one helper for B");
+  const atLoss = { ledgers: ledgers(), attaches: attaches().length };
+  process.kill(owner);
+  t = await until("the lost host", t => t.nodes.some(n => n.key === "conversation-status" && n.name === "host-unavailable") && t, 30000);
+  for (let n = 0; n < 100 && helpers(B).length; n++) await delay(100);
+  log("owner-lost", { ownerPid: owner, input: !!find(t, key("terminal-input", B)), helpers: helpers(B), retiredHelper: helpersB[0] });
+  assert.equal(find(t, key("terminal-input", B)), undefined, "B's grid is gone while the host is down");
+  assert.deepEqual(helpers(B), [], "B's helper was retired");
+  await receipt("7-host-unavailable");
+  const restarted = spawn(env.REX_EFFORT_ENGINE_EXECUTABLE, ["serve", "--daemon"], { detached: true, stdio: "ignore", env });
+  restarted.unref();
   for (let n = 0; n < 100 && !existsSync(socket); n++) await delay(150);
-  writeFileSync(pidFile, `${execFileSync("lsof", ["-t", socket], { encoding: "utf8" }).trim().split("\n")[0]}\n`);
-  await until("Reconnect enabled", t => find(t, key("terminal-reconnect", B))?.actions?.includes("click"), 30000);
-  const down = ledgers();
+  const ownerAgain = Number(execFileSync("lsof", ["-t", socket], { encoding: "utf8" }).trim().split("\n")[0]);
+  writeFileSync(pidFile, `${ownerAgain}\n`);
+  t = await until("Reconnect", t => find(t, key("terminal-reconnect", B))?.actions?.includes("click") && t, 60000);
+  await delay(1500);
+  t = await tree();
+  log("owner-restarted", { stoppedPid: owner, ownerPid: ownerAgain, status: find(t, key("terminal-status", B))?.name,
+    input: !!find(t, key("terminal-input", B)), attaches: attaches().length, ledgers: ledgers() });
+  assert.equal(find(t, key("terminal-input", B)), undefined, "nothing attached by itself");
+  assert.equal(attaches().length, atLoss.attaches, "nothing attached by itself");
+  assert.deepEqual(ledgers(), atLoss.ledgers, "nothing reached a worker while the owner was away");
+  await receipt("7-reconnect-offered-b");
   await press(key("terminal-reconnect", B));
   t = await until("B reattached", t => find(t, key("terminal-input", B))?.states?.includes("focused") && t, 30000);
-  assert.equal(attaches().at(-1).block, B);
-  assert.deepEqual(ledgers(), down, "reconnecting replayed nothing");
+  const reattach = attaches().at(-1);
+  log("reattach", { params: reattach, helpers: helpers(B), ledgers: ledgers() });
+  assert.equal(attaches().length, atLoss.attaches + 1);
+  assert.equal(reattach.block, B);
+  assert.equal(reattach.effort, effort);
+  assert.equal(helpers(B).length, 1);
+  assert.notEqual(helpers(B)[0], helpersB[0]);
+  await delay(1000);
+  assert.deepEqual(ledgers(), atLoss.ledgers, "reconnecting replayed nothing");
   await keys(["x"]);
   await until("B's second echo", t => rows(t, B).some(r => /ECHO 2/.test(r)));
-  assert.deepEqual(ledgers(), { A: down.A, B: down.B + 1 });
-  await receipt("7-reconnected-b");
+  assert.deepEqual(ledgers(), { A: atLoss.ledgers.A, B: atLoss.ledgers.B + 1 });
+  t = await receipt("7-reconnected-b");
+  await axSnapshot("7-reconnected-b", ["terminal-chat", "terminal", "terminal-input", "terminal-status", "terminal-surface"].map(p => key(p, B)));
 
   // 8. Chat returns the caret to B's own draft.
   await press(key("terminal-chat", B));
@@ -217,7 +261,8 @@ try {
 } finally {
   if (restoreBoard) log("pasteboard-restored-on-failure", restoreBoard());
   await rpc("record.stop").catch(e => log("record-stop", { message: e.message }));
-  await rpc("quit").catch(() => child.kill());
+  await rpc("quit", { confirm: true }).catch(e => log("quit", { message: e.message }));
   for (let n = 0; n < 50 && child.exitCode === null && child.signalCode === null; n++) await delay(100);
   if (child.exitCode === null && child.signalCode === null) child.kill();
+  log("exit", { code: child.exitCode, signal: child.signalCode });
 }
