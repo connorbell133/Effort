@@ -4,7 +4,7 @@
 // notifications off (every kind unavailable, keeping its value); a clean quit and relaunch on the same profile or
 // state that restores them; then each switch back on. Each step logs the rows' and controls' rects, their
 // checked and disabled states and the saved values. Send a test runs only with NOTIFY_TEST=1, once a
-// notification is coordinated: a fresh bundle ID may make macOS ask for permission. Hold mac-live-slot.
+// notification is coordinated: a fresh bundle ID may make macOS ask for permission. NOTIFY_THEME=dark draws both dark. Hold mac-live-slot.
 // Source the stage's env.sh:
 //
 //   NOTIFY_RUNE=/abs/effort-rune NOTIFY_PLAYWRIGHT=/abs/dir-with-playwright-core \
@@ -85,6 +85,8 @@ async function openElectron(tag) {
     await cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
   });
   await cdp.send("Page.startScreencast", { format: "jpeg", quality: 70, maxWidth: 1280, maxHeight: 820 });
+  // NOTIFY_THEME=dark: the System mode's dark reference, as the Mac would report it.
+  if (env0.NOTIFY_THEME === "dark") await page.emulateMedia({ colorScheme: "dark" });
   await page.evaluate(() => { location.hash = "#/settings/notifications"; });
   await until("Electron's Notifications page", () => page.locator("#notifications-test").count());
   await delay(400);
@@ -129,8 +131,9 @@ async function openElectron(tag) {
 // ---- The bare Rune binary, in front so the system's accessibility tree is complete, driven by its inspector.
 const flatten = node => [node, ...(node.children ?? []).flatMap(flatten)];
 async function openRune(tag, size) {
-  // No `--theme`: the window reads the Mac's appearance, as Electron's System does.
-  const child = spawn(rune, ["--inspect-socket", "stdin", "--size", `${size[0]}x${size[1]}`], {
+  // No `--theme` unless NOTIFY_THEME=dark: the window reads the Mac's appearance, as Electron's System does.
+  const theme = env0.NOTIFY_THEME === "dark" ? ["--theme", "dark"] : [];
+  const child = spawn(rune, ["--inspect-socket", "stdin", "--size", `${size[0]}x${size[1]}`, ...theme], {
     env: { ...env0, EFFORT_RUNE_ENGINE: "installed", EFFORT_RUNE_STATE: runeState, EFFORT_RUNE_APPS: join(stage, "apps") },
     stdio: ["pipe", "pipe", "pipe"],
   });
