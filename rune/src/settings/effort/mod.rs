@@ -1,7 +1,8 @@
 //! Settings → Effort (`EffortSettingsPanel.tsx`): the shown effort's own settings as its host
 //! resolves them (`rex-effort settings`), grouped by area, read-only. The page reads with the
-//! Settings read the Agents page uses, from the effort's own host, and never writes: its only
-//! control is the effort picker, whose options name each effort by host and ID.
+//! Settings read the Agents page uses, from the effort's own host, and never writes. Its controls
+//! are the effort picker, whose options name each effort by host and ID, and each row's source
+//! button (`SettingInheritance`), whose popover lists the layers a value can come from.
 
 pub mod view;
 
@@ -20,6 +21,8 @@ pub struct Page {
     /// The effort shown before it stopped being a live effort, said to be missing while the
     /// default effort shows in its place (`settingsEffortFor`, EFT-347).
     pub missing: Option<Target>,
+    /// The config key whose source popover is open, for the effort shown.
+    pub source: Option<String>,
 }
 
 /// `effortSetting` (`projectDashboard.logic.ts`): the keys the project dashboard and Agents own
@@ -179,6 +182,15 @@ pub fn copy(key: &str) -> (String, &'static str) {
     }
 }
 
+/// `SettingInheritance`'s `LAYERS`, nearest first: the ID, as the engine names the source, and
+/// the label.
+pub const LAYERS: [(&str, &str); 4] = [
+    ("project", "This project"),
+    ("effort", "This effort"),
+    ("global", "Global (burst.json)"),
+    ("built-in", "Built-in"),
+];
+
 /// `SettingInheritance`: the layer a row's value comes from, and what its marker says. `None`
 /// when the engine names no source.
 pub fn source(source: &str) -> Option<(&'static str, &'static str)> {
@@ -194,21 +206,24 @@ pub fn source(source: &str) -> Option<(&'static str, &'static str)> {
     })
 }
 
-/// `EffortPicker`'s option text: the effort, and its host when it is not this Mac.
-pub fn label(target: &Target) -> String {
-    if target.host == "local" {
-        target.session.clone()
+/// `EffortPicker`'s option text: the effort's name, and its host when it is not this Mac.
+pub fn label(name: &str, host: &str) -> String {
+    if host == "local" {
+        name.to_owned()
     } else {
-        format!("{} · {}", target.session, target.host)
+        format!("{name} · {host}")
     }
 }
 
-/// `missingEffortText`, naming each effort as the picker does.
+/// `missingEffortText`: efforts by the name `-e` takes, and their host when it is not this Mac.
 pub fn missing_text(missing: &Target, shown: Option<&Target>) -> String {
     let instead = shown
-        .map(|s| format!(" Showing {} instead.", label(s)))
+        .map(|s| format!(" Showing {} instead.", label(&s.session, &s.host)))
         .unwrap_or_default();
-    format!("No effort named “{}”.{instead}", label(missing))
+    format!(
+        "No effort named “{}”.{instead}",
+        label(&missing.session, &missing.host)
+    )
 }
 
 /// `rex-effort -e NAME config set KEY VALUE`, the name quoted when it holds a space.
@@ -232,6 +247,30 @@ impl Shell {
         }
     }
 
+    /// The name the picker shows for an effort: the portfolio's `session` label, else its ID.
+    pub fn effort_name(&self, target: &Target) -> String {
+        self.nav
+            .session(&target.host, &target.session)
+            .and_then(|s| s.label.clone())
+            .unwrap_or_else(|| target.session.clone())
+    }
+
+    /// Opens or closes one row's source popover; another one open closes.
+    pub fn toggle_source(&mut self, key: &str) {
+        if let Some(page) = self.effort_page() {
+            page.source = (page.source.as_deref() != Some(key)).then(|| key.to_owned());
+        }
+    }
+
+    /// Closes the open source popover and gives its button focus.
+    pub fn close_source(&mut self, tx: &mut Tx) {
+        let target = self.settings.as_ref().and_then(|s| s.target.clone());
+        let open = self.effort_page().and_then(|p| p.source.take());
+        if let (Some(key), Some(target)) = (open, target) {
+            tx.focus(view::source_key(&target, &key), false);
+        }
+    }
+
     pub fn toggle_effort_picker(&mut self) {
         if let Some(page) = self.effort_page() {
             page.menu = !page.menu;
@@ -251,6 +290,7 @@ impl Shell {
         self.close_effort_picker(tx);
         if let Some(page) = self.effort_page() {
             page.missing = None;
+            page.source = None;
         }
         self.choose_settings(target, tx);
     }
@@ -281,6 +321,7 @@ impl Shell {
                 if let Some(page) = self.effort_page() {
                     page.missing = Some(gone);
                     page.menu = false;
+                    page.source = None;
                 }
             }
         }

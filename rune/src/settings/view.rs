@@ -120,7 +120,10 @@ pub fn modal(s: &Shell, state: &State, window: f32, p: &Palette) -> El {
         .child(popup)
         .children(match &state.page {
             Page::Appearance(page) => page.menu.map(|m| super::appearance::view::options(s, m, p)),
-            Page::Effort(page) => page.menu.then(|| super::effort::view::options(s, state, p)),
+            Page::Effort(page) => match &page.source {
+                Some(key) => super::effort::view::sources(s, state, key, p),
+                None => page.menu.then(|| super::effort::view::options(s, state, p)),
+            },
             Page::Agents => None,
         })
 }

@@ -537,6 +537,7 @@ impl Live {
                                 .unwrap_or_default(),
                             host: host.clone(),
                             name: row.id.clone(),
+                            label: row.label,
                             id: row.id,
                             kind: if row.effort {
                                 SessionKind::Effort

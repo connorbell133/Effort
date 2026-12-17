@@ -493,7 +493,9 @@ impl Shell {
             None => return,
             Some(Page::Agents) => (false, false),
             Some(Page::Appearance(page)) => (page.menu.is_some(), true),
-            // Nothing on it is edited: its picker's options close, then Settings does.
+            // Nothing on it is edited: a source popover or the picker's options close, then
+            // Settings does.
+            Some(Page::Effort(page)) if page.source.is_some() => return self.close_source(tx),
             Some(Page::Effort(page)) if page.menu => return self.close_effort_picker(tx),
             Some(Page::Effort(_)) => return self.close_settings(tx),
         };

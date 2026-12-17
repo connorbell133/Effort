@@ -31,6 +31,7 @@ fn effort(host: &str, name: &str, inbox: Vec<InboxItem>) -> Session {
         host: host.into(),
         id: name.into(),
         name: name.into(),
+        label: None,
         kind: SessionKind::Effort,
         workers: vec![],
         inbox,

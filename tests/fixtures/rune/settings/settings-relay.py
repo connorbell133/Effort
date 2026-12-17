@@ -82,7 +82,11 @@ for line in sys.stdin:
     if op == "ping":
         say({"id": request["id"], "result": {"runtime": "typescript", "protocol": {"version": 1, "operations": reads + writes}}})
     elif op == "portfolio":
-        answer(request, [{"name": "Atlas", "effort": True, "live": True}])
+        # Another host names its Rex session apart from the effort, as `session` in the portfolio.
+        row = {"name": "Atlas", "effort": True, "live": True}
+        if host != "local":
+            row["session"] = "Atlas lead"
+        answer(request, [row])
     elif op == "board":
         revision = {"host": host, "epoch": "e", "sequence": 1, "observedAt": "2026-12-16T10:00:00Z"}
         answer(request, {"name": "Atlas", "host": host, "revision": revision, "blocks": []})

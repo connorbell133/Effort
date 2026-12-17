@@ -194,7 +194,7 @@ fn the_effort_page_shows_each_namesakes_own_settings_and_never_writes() {
     );
     assert_eq!(
         text_of(&nodes, &local.key("source-interval"), "name"),
-        "Overridden for this effort"
+        "Overridden for this effort. Show where this value comes from"
     );
     assert_eq!(
         text_of(&nodes, &local.key("value-merge_ready"), "description"),
@@ -249,7 +249,8 @@ fn the_effort_page_shows_each_namesakes_own_settings_and_never_writes() {
         .map(|o| o["name"].as_str().unwrap())
         .collect();
     names.sort_unstable();
-    assert_eq!(names, ["Atlas", "Atlas · mini", "Atlas · studio"]);
+    // Another host's effort shows its portfolio `session` label; local's sends none, so its ID.
+    assert_eq!(names, ["Atlas", "Atlas lead · mini", "Atlas lead · studio"]);
     assert!(has_state(&options[0], "focused"), "the shown one has focus");
     act(
         &mut rt,
@@ -268,7 +269,7 @@ fn the_effort_page_shows_each_namesakes_own_settings_and_never_writes() {
     );
     assert_eq!(
         text_of(&nodes, &studio.key("source-interval"), "name"),
-        "Inherited from the global burst.json"
+        "Inherited from the global burst.json. Show where this value comes from"
     );
     let switch = node(&nodes, &studio.key("value-notify_orchestrator")).unwrap();
     assert!(!has_state(&switch, "checked") && has_state(&switch, "disabled"));
@@ -280,6 +281,79 @@ fn the_effort_page_shows_each_namesakes_own_settings_and_never_writes() {
         text_of(&nodes, &studio.key("effort-settings-problems"), "name"),
         "1 setting has a problem."
     );
+    assert!(
+        text_of(&nodes, PICKER, "description")
+            .starts_with("Shows the settings of Atlas lead (Atlas) on host studio.")
+    );
+
+    // `SettingInheritance`: each row's button opens every layer, the effective one marked with
+    // its value, for this host's effort and key only. It reads; it never writes.
+    let button = studio.key("source-interval");
+    let b = node(&nodes, &button).unwrap();
+    assert_eq!(b["role"], "button");
+    assert_eq!(
+        b["name"],
+        "Inherited from the global burst.json. Show where this value comes from"
+    );
+    assert!(text_of(&nodes, &button, "description").starts_with(
+        "Opens where Refresh (seconds) (interval) of Atlas lead on host studio comes from"
+    ));
+    assert!(!has_state(&b, "expanded"));
+    assert!(
+        node(&nodes, &studio.key("source-tickets")).is_some(),
+        "a built-in one too"
+    );
+    act(&mut rt, &button, Action::Click);
+    let nodes = tree(&rt);
+    let popover = node(&nodes, &studio.key("sources-interval")).expect("the popover");
+    assert_eq!(popover["role"], "dialog");
+    assert_eq!(popover["name"], "Where Refresh (seconds) comes from");
+    assert!(has_state(&popover, "focused"));
+    // As the picker's options, it is modal: the page behind leaves the tree until it closes.
+    assert!(node(&nodes, &button).is_none());
+    let layers: Vec<String> = ["project", "effort", "global", "built-in"]
+        .iter()
+        .map(|id| {
+            text_of(
+                &nodes,
+                &studio.key(&format!("source-layer-interval-{id}")),
+                "name",
+            )
+        })
+        .collect();
+    assert_eq!(
+        layers,
+        [
+            "This project",
+            "This effort",
+            "Global (burst.json): 9 (in effect)",
+            "Built-in"
+        ]
+    );
+    assert!(node(&nodes, &local.key("sources-interval")).is_none());
+    // Escape closes it and gives the button focus; Settings stays.
+    crate::tests::press(&mut rt, rune::Key::Escape);
+    let nodes = tree(&rt);
+    assert!(node(&nodes, &studio.key("sources-interval")).is_none());
+    assert!(has_state(&node(&nodes, &button).unwrap(), "focused"));
+    assert!(node(&nodes, MODAL).is_some());
+    // Closed, another row's opens the same way, with its own layer in effect.
+    act(
+        &mut rt,
+        &studio.key("source-notify_orchestrator"),
+        Action::Click,
+    );
+    let nodes = tree(&rt);
+    assert!(node(&nodes, &studio.key("sources-interval")).is_none());
+    assert_eq!(
+        text_of(
+            &nodes,
+            &studio.key("source-layer-notify_orchestrator-effort"),
+            "name"
+        ),
+        "This effort: false (in effect)"
+    );
+    crate::tests::press(&mut rt, rune::Key::Escape);
 
     // A host without the `settings` read is sent nothing and says so.
     act(&mut rt, PICKER, Action::Click);
@@ -318,6 +392,7 @@ fn effort(host: &str) -> Session {
         host: host.into(),
         id: "Atlas".into(),
         name: "Atlas".into(),
+        label: None,
         kind: SessionKind::Effort,
         workers: vec![],
         inbox: vec![],
@@ -502,4 +577,23 @@ fn the_effort_page_keeps_the_renderers_geometry() {
         key[3], 18.0,
         "the key sits on its own `leading-normal` line"
     );
+
+    // `PopoverPopup align="start" width="md"` 4 points under its `size-6` button, its layers
+    // `px-2 py-1` rows inside `px-3 py-2.5`.
+    rt.update(|s, _| s.toggle_source("auto_detach"));
+    rt.frame(0.0);
+    let pop = rect(&rt, &local.key("sources-auto_detach"));
+    assert_eq!(pop[2], 320.0);
+    // `anchored_round` snaps the popup to whole pixels.
+    assert!((pop[0] - marker[0]).abs() <= 0.5, "{pop:?} {marker:?}");
+    assert!(
+        (pop[1] - (marker[1] + marker[3] + 4.0)).abs() <= 0.5,
+        "{pop:?} {marker:?}"
+    );
+    let first = rect(&rt, &local.key("source-layer-auto_detach-project"));
+    let effective = rect(&rt, &local.key("source-layer-auto_detach-effort"));
+    assert_eq!(first[0], pop[0] + 1.0 + 12.0, "border and px-3");
+    assert_eq!(first[1], pop[1] + 1.0 + 10.0, "border and py-2.5");
+    assert_eq!((first[2], first[3]), (320.0 - 2.0 - 24.0, 28.0));
+    assert_eq!(effective[1], first[1] + 28.0);
 }
