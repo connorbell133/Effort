@@ -17,7 +17,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use engine::transport::Client;
-use engine::{HostStatus, Update};
+use engine::{HostStatus, Rows, Update};
 use model::Target;
 use serde_json::{Value, json};
 
@@ -37,7 +37,10 @@ fn read_worker(client: &mut Client, block: &str) -> Value {
         for update in client.wait(Duration::from_secs(5)).unwrap_or_default() {
             match update {
                 Update::Host { status, .. } => ready = status == HostStatus::Ready,
-                Update::Workers { workers, .. } => {
+                Update::Workers {
+                    rows: Rows { workers, .. },
+                    ..
+                } => {
                     worker = workers.into_iter().find(|w| w.id == block);
                 }
                 Update::Transcript {
@@ -48,7 +51,7 @@ fn read_worker(client: &mut Client, block: &str) -> Value {
                     messages = Some(m);
                 }
                 Update::Failed { read, code, .. } => eprintln!("failed {read:?}: {code}"),
-                Update::Sessions { .. } => {}
+                Update::Sessions { .. } | Update::Submissions => {}
             }
         }
         if let (true, Some(w), Some(m)) = (ready, &worker, &messages) {

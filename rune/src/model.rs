@@ -53,6 +53,14 @@ pub fn host_key(purpose: &str, host: &str) -> String {
     encode_key(purpose, [&host.to_owned()])
 }
 
+/// The key of a control for one engine item (an inbox notification, a submission) in a session.
+pub fn item_key(purpose: &str, target: &Target, item: &str) -> String {
+    let mut ids = vec![target.host.clone(), target.session.clone()];
+    ids.extend(target.worker.clone());
+    ids.push(item.to_owned());
+    encode_key(purpose, &ids)
+}
+
 fn encode_key<'a>(purpose: &str, ids: impl IntoIterator<Item = &'a String>) -> String {
     let mut key = purpose.to_owned();
     for id in ids {
@@ -87,8 +95,125 @@ pub enum SessionKind {
 pub struct Worker {
     pub id: String,
     pub name: String,
+    /// Rex's state as the engine reports it. Views show [`Navigator::status_of`] instead.
     pub state: String,
-    pub output: Vec<String>,
+    /// The orchestrator's acceptance still stands.
+    pub accepted: bool,
+    /// It stopped with checks of its finish mode unmet.
+    pub unfinished: bool,
+    /// When Rex last reported a change (ISO 8601), if the engine said.
+    pub since: Option<String>,
+    pub output: Vec<Line>,
+}
+
+/// One transcript line and who wrote it, as the engine recorded it (never guessed from text).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Line {
+    pub text: String,
+    pub author: Author,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Author {
+    /// The worker, its tools, or anything that is not a user turn.
+    Worker,
+    /// The person, typing or sending from an app.
+    You,
+    /// A user turn Effort or another block typed: the heading that says so.
+    Sent(String),
+}
+
+impl From<&str> for Line {
+    fn from(text: &str) -> Self {
+        Self {
+            text: text.into(),
+            author: Author::Worker,
+        }
+    }
+}
+
+/// `shared/blockStatus.ts`'s `BlockStatus`: one status per worker for every view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    NeedsYou,
+    Working,
+    Accepted,
+    Unfinished,
+    Done,
+    Exited,
+    Idle,
+}
+
+impl Status {
+    /// The inbox is the only source of Needs you: Rex's `blocked` alone is not.
+    pub fn of(worker: &Worker, asks: bool, reported: bool) -> Self {
+        match worker.state.as_str() {
+            _ if asks => Self::NeedsYou,
+            "working" => Self::Working,
+            _ if worker.accepted => Self::Accepted,
+            _ if worker.unfinished => Self::Unfinished,
+            "done" => Self::Done,
+            _ if reported => Self::Done,
+            "exited" => Self::Exited,
+            _ => Self::Idle,
+        }
+    }
+
+    /// `STATUS_LABEL`.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::NeedsYou => "Needs you",
+            Self::Working => "Working",
+            Self::Accepted => "Accepted",
+            Self::Unfinished => "Unfinished",
+            Self::Done => "Done",
+            Self::Exited => "Exited",
+            Self::Idle => "Idle",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum InboxKind {
+    Ask,
+    Merge,
+    Done,
+}
+
+/// `InboxItem`: an effort's question, merge decision or completion report.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InboxItem {
+    pub id: String,
+    pub kind: InboxKind,
+    pub block: Option<String>,
+    pub title: String,
+    pub text: String,
+    /// Its `generation`, else its recorded time: what makes a repeat a new notification.
+    pub generation: Option<String>,
+    /// False for a merge decision whose readiness could not be refreshed (`confirmed_at` set).
+    pub actionable: bool,
+}
+
+impl InboxItem {
+    /// `notificationKey`: scoped by host and effort, and by generation, never by block alone.
+    /// `None` when the engine gave no identity to keep a mark against.
+    pub fn key(&self, host: &str, effort: &str) -> Option<String> {
+        let generation = self.generation.as_deref()?;
+        if self.id.is_empty() {
+            return None;
+        }
+        let kind = match self.kind {
+            InboxKind::Ask => "ask",
+            InboxKind::Merge => "merge",
+            InboxKind::Done => "done",
+        };
+        Some(
+            serde_json::json!([
+                host, effort, kind, self.id, self.block, generation, self.text
+            ])
+            .to_string(),
+        )
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -98,6 +223,22 @@ pub struct Session {
     pub name: String,
     pub kind: SessionKind,
     pub workers: Vec<Worker>,
+    /// The effort's inbox as the engine last reported it.
+    pub inbox: Vec<InboxItem>,
+}
+
+impl Session {
+    /// `inboxFlags` then `blockStatus`: the status the sidebar, Inbox and panel all show.
+    pub fn status_of(&self, worker: &Worker) -> Status {
+        let mine = || {
+            self.inbox
+                .iter()
+                .filter(|i| i.block.as_ref() == Some(&worker.id))
+        };
+        let asks = mine().any(|i| i.kind != InboxKind::Done && i.actionable);
+        let reported = mine().any(|i| i.kind == InboxKind::Done);
+        Status::of(worker, asks, reported)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -204,7 +345,8 @@ impl Navigator {
         }
     }
 
-    /// The selected worker's state, or the link error. A session alone has none.
+    /// The selected worker's state, or the link error. A session alone has none. The effort's
+    /// status (Needs you and the rest) shows on the worker's rows, as in the renderer.
     pub fn status(&self) -> Option<&str> {
         match &self.selection {
             Selection::None => None,
@@ -236,7 +378,7 @@ impl Navigator {
         session.workers.insert(at, worker);
     }
 
-    pub fn append_output(&mut self, target: &Target, text: impl Into<String>) {
+    pub fn append_output(&mut self, target: &Target, text: &str) {
         let Some(id) = target.worker.as_deref() else {
             return;
         };
@@ -258,6 +400,9 @@ mod tests {
             id: id.into(),
             name: format!("Worker {id}"),
             state: "working".into(),
+            accepted: false,
+            unfinished: false,
+            since: None,
             output: vec![],
         }
     }
@@ -269,6 +414,7 @@ mod tests {
             name: "Atlas".into(),
             kind: SessionKind::Effort,
             workers: ids.iter().map(|id| worker(id)).collect(),
+            inbox: vec![],
         };
         Navigator::new(
             vec![
@@ -348,7 +494,7 @@ mod tests {
             .map(|w| w.id.as_str())
             .collect();
         assert_eq!(ids, ["a", "inserted", "b"]);
-        assert_eq!(nav.worker(&b).unwrap().output, ["more"]);
+        assert_eq!(nav.worker(&b).unwrap().output, [Line::from("more")]);
         assert!(
             nav.worker(&Target::worker("studio", "atlas", "b"))
                 .unwrap()

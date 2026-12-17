@@ -13,7 +13,7 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
-use crate::model::Target;
+use crate::model::{InboxItem, Target};
 
 use board::{Board, Disconnect, Patch};
 
@@ -57,6 +57,17 @@ pub struct WorkerRow {
     pub id: String,
     pub name: String,
     pub state: String,
+    pub accepted: bool,
+    pub unfinished: bool,
+    /// When Rex last reported a change, as the engine's ISO string.
+    pub since: Option<String>,
+}
+
+/// One effort's Board, as far as the window shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rows {
+    pub workers: Vec<WorkerRow>,
+    pub inbox: Vec<InboxItem>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,10 +75,12 @@ pub struct Message {
     pub id: String,
     pub role: String,
     pub text: String,
+    /// `ChatMessage.sender`: who typed a user turn when it was not the person. Null when absent.
+    pub sender: Value,
 }
 
 /// What the view applies, in order. Stale replies never become one.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Update {
     Host {
         host: String,
@@ -80,7 +93,7 @@ pub enum Update {
     Workers {
         host: String,
         session: String,
-        workers: Vec<WorkerRow>,
+        rows: Rows,
     },
     Transcript {
         target: Target,
@@ -91,6 +104,8 @@ pub enum Update {
         read: Read,
         code: String,
     },
+    /// A write or receipt lookup was answered or lost: [`Reads::submissions`] changed.
+    Submissions,
 }
 
 #[derive(Default)]
@@ -122,6 +137,7 @@ pub struct Reads {
     generation: u64,
     outgoing: Vec<(String, String)>,
     journal: Option<recovery::Journal>,
+    held: Vec<writes::Held>,
 }
 
 impl Reads {
@@ -151,7 +167,7 @@ impl Reads {
         if let Some(id) = frame["id"].as_u64()
             && self.write_frame(host, id, &frame)
         {
-            return vec![];
+            return vec![Update::Submissions];
         }
         let Some(link) = self.links.get_mut(host) else {
             return vec![];
@@ -249,7 +265,9 @@ impl Reads {
         let mut updates = link.fail(host, "disconnected", self.generation, |_| true);
         link.latest.clear();
         updates.extend(set_status(link, host, HostStatus::Disconnected));
-        self.lose_writes(host, false);
+        if self.lose_writes(host, false) {
+            updates.push(Update::Submissions);
+        }
         updates
     }
 
@@ -278,7 +296,9 @@ impl Reads {
                     !matches!(read, Read::Transcript { .. })
                 });
                 updates.extend(set_status(link, host, HostStatus::RexDown));
-                self.lose_writes(host, true);
+                if self.lose_writes(host, true) {
+                    updates.push(Update::Submissions);
+                }
                 updates
             }
             HostStatus::RexDown if up => self.ready(host),
@@ -521,11 +541,11 @@ fn sessions(result: &Value) -> Option<Vec<SessionRow>> {
         .collect()
 }
 
-fn workers_update(host: &str, session: &str, workers: Vec<WorkerRow>) -> Update {
+fn workers_update(host: &str, session: &str, rows: Rows) -> Update {
     Update::Workers {
         host: host.into(),
         session: session.into(),
-        workers,
+        rows,
     }
 }
 
@@ -538,6 +558,7 @@ fn messages(result: &Value) -> Option<Vec<Message>> {
                 id: string(&m["id"])?,
                 role: string(&m["role"])?,
                 text: string(&m["text"])?,
+                sender: m["sender"].clone(),
             })
         })
         .collect()

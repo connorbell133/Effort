@@ -508,3 +508,92 @@ while read line; do case $line in *block.send*) echo "$line" >> '{}'; exit 0;; e
     assert_eq!(client.submissions()[0].state, State::InspectTarget);
     assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 1);
 }
+
+/// The journal is written on its own thread: the caller (a key or button handler) never waits on
+/// the disk, and a write leaves only after its record is durable. The check holds the writer.
+#[test]
+fn a_write_waits_for_its_record_without_the_caller_waiting_on_disk() {
+    use engine::recovery::{Store, Write, write_atomic};
+    use std::sync::{Mutex, mpsc::channel};
+    let journal = Journal::new("held");
+    let (release, gate) = channel::<bool>();
+    let gate = Mutex::new(gate);
+    let write: Write = Box::new(move |path, data| match gate.lock().unwrap().recv() {
+        Ok(true) => write_atomic(path, data),
+        _ => Err(std::io::Error::other("held write failed")),
+    });
+    let (report, saved) = channel();
+    let store = Store::background(journal.0.clone(), write, move |generation, written| {
+        let _ = report.send((generation, written));
+    });
+    let mut reads = Reads::new(["local".to_owned(), "studio".to_owned()]);
+    reads.use_store(journal.0.clone(), store).unwrap();
+    connect(&mut reads, "local");
+    connect(&mut reads, "studio");
+    let next = || {
+        saved
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the writer reports")
+    };
+
+    let began = Instant::now();
+    let id = reads
+        .submit("local", "block.send", json!({"text": "Go"}))
+        .unwrap();
+    assert!(
+        began.elapsed() < Duration::from_millis(100),
+        "the caller waited on the disk"
+    );
+    assert_eq!(state(&reads, &id), State::Sending);
+    assert!(
+        sent(&mut reads).is_empty(),
+        "dispatched before its record was durable"
+    );
+    assert!(journal.text().is_empty());
+    release.send(true).unwrap();
+    let (generation, written) = next();
+    assert!(written && journal.text().contains(&id));
+    let updates = reads.saved(generation, written);
+    assert!(matches!(updates.as_slice(), [engine::Update::Submissions]));
+    let (host, frame) = one(&mut reads);
+    assert_eq!(
+        (host.as_str(), frame["op"].as_str()),
+        ("local", Some("block.send"))
+    );
+
+    // A record that cannot be written refuses its write, which is never sent.
+    let failed = reads
+        .submit("local", "block.send", json!({"text": "Other"}))
+        .unwrap();
+    release.send(false).unwrap();
+    let (generation, written) = next();
+    assert!(!written);
+    reads.saved(generation, written);
+    assert!(sent(&mut reads).is_empty());
+    assert_eq!(
+        state(&reads, &failed),
+        State::Refused("journal_failed".into())
+    );
+
+    // The relay went away while the record was written: never dispatched, so known not run.
+    let stranded = reads
+        .submit("studio", "block.send", json!({"text": "Late"}))
+        .unwrap();
+    reads.closed("studio");
+    // The refusal above queued its own rewrite; the writer may take the two in one round or two.
+    for _ in 0..3 {
+        release.send(true).unwrap();
+        let (generation, written) = next();
+        reads.saved(generation, written);
+        if state(&reads, &stranded) != State::Sending {
+            break;
+        }
+    }
+    assert!(sent(&mut reads).is_empty());
+    assert_eq!(
+        state(&reads, &stranded),
+        State::Refused("unavailable".into())
+    );
+    // The refusals rewrite the journal too: let those saves through.
+    drop(release);
+}

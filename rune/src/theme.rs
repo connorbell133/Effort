@@ -68,6 +68,22 @@ pub struct Palette {
     pub panel_current: Color,
     /// `border-border/65`, between panel sections.
     pub panel_rule: Color,
+    /// `text-warning` (`--color-amber-500`): a question's icon.
+    pub warning: Color,
+    /// `text-warning-foreground`: Needs you and Unfinished in the sidebar.
+    pub warning_fg: Color,
+    /// `bg-success` (`--color-emerald-500`): a finished worker's dot.
+    pub success: Color,
+    /// `text-success-foreground`: an unread completion.
+    pub success_fg: Color,
+    /// `text-error-foreground`: Exited.
+    pub error_fg: Color,
+    /// `text-violet-500`: a merge decision's icon.
+    pub violet: Color,
+    /// `bg-message` (`--message-surface`): the person's own turn.
+    pub message: Color,
+    /// `bg-card`: a sent message's card.
+    pub card: Color,
 }
 
 impl Palette {
@@ -103,6 +119,16 @@ impl Palette {
                 input: Color::WHITE.alpha(0.11),
                 panel_current: Color::WHITE.alpha(0.08),
                 panel_rule: c("#303030").alpha(0.65),
+                warning: oklch(0.769, 0.188, 70.08),
+                // `--color-amber-400`, `--color-emerald-400`, `--color-red-400`
+                warning_fg: oklch(0.828, 0.189, 84.429),
+                success: oklch(0.696, 0.17, 162.48),
+                success_fg: oklch(0.765, 0.177, 163.223),
+                error_fg: oklch(0.704, 0.191, 22.216),
+                violet: oklch(0.606, 0.25, 292.717),
+                // `--message-surface: var(--border)`
+                message: c("#303030"),
+                card: c("#212121"),
             }
         } else {
             let (fg, border) = (c("#171717"), c("#e5e5e5"));
@@ -136,6 +162,16 @@ impl Palette {
                 input: c("#d4d4d4"),
                 panel_current: Color::BLACK.alpha(0.035),
                 panel_rule: border.alpha(0.65),
+                warning: oklch(0.769, 0.188, 70.08),
+                // `--color-amber-700`, `--color-emerald-700`, `--color-red-700`
+                warning_fg: oklch(0.555, 0.163, 48.998),
+                success: oklch(0.696, 0.17, 162.48),
+                success_fg: oklch(0.508, 0.118, 165.612),
+                error_fg: oklch(0.505, 0.213, 27.518),
+                violet: oklch(0.606, 0.25, 292.717),
+                // 55 % `--border` (#e5e5e5) over `--accent` (#f5f5f5)
+                message: c("#ececec"),
+                card: c("#fafafa"),
             }
         }
     }
@@ -206,6 +242,54 @@ lucide!(
     "brush-cleaning",
     "2",
     r#"<path d="m16 22-1-4"/><path d="M19 14a1 1 0 0 0 1-1v-1a2 2 0 0 0-2-2h-3a1 1 0 0 1-1-1V4a2 2 0 0 0-4 0v5a1 1 0 0 1-1 1H6a2 2 0 0 0-2 2v1a1 1 0 0 0 1 1"/><path d="M19 14H5l-1.973 6.767A1 1 0 0 0 4 22h16a1 1 0 0 0 .973-1.233z"/><path d="m8 22 1-4"/>"#
+);
+lucide!(
+    MESSAGE_CIRCLE_QUESTION,
+    "message-circle-question-mark",
+    "2",
+    r#"<path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>"#
+);
+lucide!(
+    CIRCLE_CHECK,
+    "circle-check",
+    "2",
+    r#"<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>"#
+);
+lucide!(
+    GIT_MERGE,
+    "git-merge",
+    "2",
+    r#"<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/>"#
+);
+lucide!(
+    FILE_TEXT,
+    "file-text",
+    "2",
+    r#"<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>"#
+);
+lucide!(
+    MAIL,
+    "mail",
+    "2",
+    r#"<path d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7"/><rect x="2" y="4" width="20" height="16" rx="2"/>"#
+);
+lucide!(
+    MAIL_OPEN,
+    "mail-open",
+    "2",
+    r#"<path d="M21.2 8.4c.5.38.8.97.8 1.6v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V10a2 2 0 0 1 .8-1.6l8-6a2 2 0 0 1 2.4 0l8 6Z"/><path d="m22 10-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 10"/>"#
+);
+lucide!(
+    ARCHIVE_RESTORE,
+    "archive-restore",
+    "2",
+    r#"<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h2"/><path d="M20 8v11a2 2 0 0 1-2 2h-2"/><path d="m9 15 3-3 3 3"/><path d="M12 12v9"/>"#
+);
+lucide!(
+    SEND,
+    "send",
+    "2",
+    r#"<path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/>"#
 );
 lucide!(
     ARCHIVE,

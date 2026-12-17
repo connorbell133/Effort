@@ -13,7 +13,7 @@ mod model;
 use std::time::{Duration, Instant};
 
 use engine::transport::Client;
-use engine::{HostStatus, Read, Reads, Update};
+use engine::{HostStatus, Read, Reads, Rows, Update};
 use model::Target;
 use serde_json::{Value, json};
 
@@ -241,7 +241,7 @@ fn inventory_follows_the_portfolio_and_only_advertised_operations_are_sent() {
         json!({"name": "Atlas", "host": "local", "blocks": [{"id": "block:a", "name": "A", "state": "working"}]}),
     );
     assert!(
-        matches!(&updates[..], [Update::Workers { workers, .. }] if workers[0].state == "working")
+        matches!(&updates[..], [Update::Workers { rows: Rows { workers, .. }, .. }] if workers[0].state == "working")
     );
 
     let updates = reads.select(Target::worker("local", "Atlas", "block:a"));
@@ -352,7 +352,7 @@ fn board_stream_recovers_from_a_gap_and_retires_the_previous_epoch() {
         change("a", 5, json!({"state": "working"})),
     );
     assert!(
-        matches!(&updates[..], [Update::Workers { host, workers, .. }]
+        matches!(&updates[..], [Update::Workers { host, rows: Rows { workers, .. }, .. }]
         if host == "local" && workers[0].name == "Worker A" && workers[0].state == "working"
             && workers[1].state == "idle")
     );
@@ -361,8 +361,10 @@ fn board_stream_recovers_from_a_gap_and_retires_the_previous_epoch() {
         "local",
         change("a", 6, json!({"name": "Renamed"})),
     );
-    assert!(matches!(&updates[..], [Update::Workers { workers, .. }]
-        if workers[0].name == "Renamed" && workers[0].state == "working"));
+    assert!(
+        matches!(&updates[..], [Update::Workers { rows: Rows { workers, .. }, .. }]
+        if workers[0].name == "Renamed" && workers[0].state == "working")
+    );
     assert!(
         patch(
             &mut reads,
@@ -380,7 +382,7 @@ fn board_stream_recovers_from_a_gap_and_retires_the_previous_epoch() {
     assert_eq!(asked[0].1["params"]["effort"], "Atlas");
     let updates = reply(&mut reads, "local", resync, board("a", 9, "blocked"));
     assert!(
-        matches!(&updates[..], [Update::Workers { workers, .. }] if workers[0].state == "blocked")
+        matches!(&updates[..], [Update::Workers { rows: Rows { workers, .. }, .. }] if workers[0].state == "blocked")
     );
 
     reads.select(Target::session("local", "Atlas"));
@@ -390,7 +392,7 @@ fn board_stream_recovers_from_a_gap_and_retires_the_previous_epoch() {
     let restored = id_of(&asked, "board");
     let updates = reply(&mut reads, "local", restored, board("b", 1, "restarted"));
     assert!(
-        matches!(&updates[..], [Update::Workers { workers, .. }] if workers[0].state == "restarted")
+        matches!(&updates[..], [Update::Workers { rows: Rows { workers, .. }, .. }] if workers[0].state == "restarted")
     );
     assert!(reply(&mut reads, "local", held, board("a", 10, "late transport")).is_empty());
     reads.select(Target::session("local", "Atlas"));
@@ -417,15 +419,17 @@ fn board_stream_recovers_from_a_gap_and_retires_the_previous_epoch() {
         "local",
         change("b", 2, json!({"name": "Current"})),
     );
-    assert!(matches!(&updates[..], [Update::Workers { workers, .. }]
-        if workers[0].name == "Current" && workers[0].state == "restarted"));
+    assert!(
+        matches!(&updates[..], [Update::Workers { rows: Rows { workers, .. }, .. }]
+        if workers[0].name == "Current" && workers[0].state == "restarted")
+    );
     let updates = patch(
         &mut reads,
         "studio",
         change("s", 5, json!({"name": "Remote"})),
     );
     assert!(
-        matches!(&updates[..], [Update::Workers { host, workers, .. }]
+        matches!(&updates[..], [Update::Workers { host, rows: Rows { workers, .. }, .. }]
         if host == "studio" && workers[0].name == "Remote" && workers[0].state == "idle")
     );
     assert!(sent(&mut reads).is_empty());
@@ -461,7 +465,7 @@ fn a_gap_seen_during_an_older_board_read_is_resynced_if_its_reply_misses_the_gap
     let refresh = id_of(&sent(&mut reads), "board");
     let updates = reply(&mut reads, "local", refresh, board("a", 9, "blocked"));
     assert!(
-        matches!(&updates[..], [Update::Workers { workers, .. }] if workers[0].state == "blocked")
+        matches!(&updates[..], [Update::Workers { rows: Rows { workers, .. }, .. }] if workers[0].state == "blocked")
     );
     assert!(sent(&mut reads).is_empty());
 }

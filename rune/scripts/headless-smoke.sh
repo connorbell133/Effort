@@ -129,7 +129,7 @@ namesakes = [n for n in initial.values() if n.get("name") == "Worker B" and n["r
 assert sorted(n["key"] for n in namesakes) == ["worker:local:atlas:b", "worker:studio:atlas:b"], namesakes
 for row in namesakes:
     host = row["key"].split(":")[1]
-    assert row["description"] == f"Open the conversation with Worker B (worker b) in Atlas on host {host}. Status: working.", row
+    assert row["description"] == f"Open the conversation with Worker B (worker b) in Atlas on host {host}. Status: Working.", row
     assert "click" in row["actions"] and "focus" in row["actions"], row
 assert initial["conversation-empty"]["name"] == "Select a session or worker in the sidebar."
 assert initial["sidebar-list"]["role"] == "list-box" and initial["sidebar-list"]["name"] == "Sessions and workers", initial["sidebar-list"]
@@ -180,7 +180,9 @@ for snapshot, role, selected_tab in (
     assert any(n.get("key") == "right-panel-toggle" for n in nodes(inspector)) == (role == "dialog")
     if selected_tab == "inbox":
         for filter_id in ("read", "archive", "kind"):
-            expect(panel, f"inbox-filter:{filter_id}", "button", "disabled")
+            select = expect(panel, f"inbox-filter:{filter_id}", "button", "collapsed")
+            assert {"focus", "click"} <= set(select["actions"]), select
+        assert panel["inbox-empty"]["name"] == "No notifications yet.", panel["inbox-empty"]
     if selected_tab == "bursts":
         config = expect(panel, "burst-config:studio:atlas:b", "button", "expanded", "focused")
         assert {"focus", "click", "collapse"} <= set(config["actions"]), config
