@@ -179,7 +179,7 @@ fn shell() -> AppSpec<Shell> {
                 );
             }
         }),
-        poll: Some(|s, now, tx| s.poll(now, tx)),
+        poll: Some(|s, now, tx| s.follow_launch_link(tx) | s.poll(now, tx)),
         on_key: Some(navigation::on_key),
         ..AppSpec::new(
             if engine::transport::bundled() {

@@ -137,6 +137,25 @@ impl Shell {
             }
         }
     }
+
+    /// `EFFORT_RUNE_LINK`: the link a launch names, as a URL names a browser tab's first page.
+    /// Followed once, with nothing before it to go back to.
+    pub fn follow_launch_link(&mut self, tx: &mut rune::Tx) -> bool {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        let mut link = None;
+        ONCE.call_once(|| link = std::env::var("EFFORT_RUNE_LINK").ok());
+        let Some(link) = link else {
+            return false;
+        };
+        self.go(
+            match parse(&link, &self.nav.hosts) {
+                Ok(target) => Selection::Open(target),
+                Err((target, error)) => Selection::Unresolved(target, error),
+            },
+            tx,
+        );
+        true
+    }
 }
 
 #[cfg(test)]
