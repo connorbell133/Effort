@@ -10,14 +10,20 @@ here="$(cd -- "$(dirname -- "$0")" && pwd)"
 rune="${1:?the debug effort-rune built from this tree}" engine="${2:?the built engine entry point}"
 port="${3:?a spare port, never 5199}" ax="${4:-}" out="${5:-}"
 [[ "$port" != 5199 ]]
-stage="$("$here/stage.sh" "$engine")"
+# NAVIGATION_STAGE reuses a stage an earlier NAVIGATION_HALF=reference run left up, so both halves
+# read the same fixture; NAVIGATION_HALF=reference runs only the offscreen half (windowless Electron
+# bridge, headless Chromium) and leaves the stage running, with no native window opened.
+stage="${NAVIGATION_STAGE:-$("$here/stage.sh" "$engine")}"
 trap '"$stage/cleanup.sh"' EXIT
 echo "stage: $stage"
 # shellcheck disable=SC1091
 source "$stage/env.sh"
 export NAVIGATION_RUNE="$rune" NAVIGATION_AX="$ax"
 # Bounded: each half gets five minutes at most.
-timeout 300 node "$here/reference.mjs" "$port" 2>&1 | tee "$stage/raw/reference.log"
+if ! grep -qs '"event":"done"' "$stage/raw/electron/electron.jsonl"; then
+  timeout 300 node "$here/reference.mjs" "$port" 2>&1 | tee "$stage/raw/reference.log"
+fi
+if [[ "${NAVIGATION_HALF:-}" == reference ]]; then trap - EXIT; echo "staged: $stage"; exit 0; fi
 # A foreground Rune window takes the front: the app that had it gets it back.
 front="$(lsappinfo info -only bundleid "$(lsappinfo front)" | sed -n 's/.*="\(.*\)"/\1/p')"
 timeout "${NAVIGATION_RUNE_LIMIT:-300}" node "$here/rune-stage.mjs" 2>&1 | tee "$stage/raw/rune.log"

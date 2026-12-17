@@ -1,7 +1,7 @@
 """Copies the paired navigation proof (EFT-365) for upload, and pairs its videos.
 
 The stage's Rex server is its own, so no other session is on screen. Text evidence has this Mac's
-home, user and host names replaced; stills and videos are copied whole and must be looked at
+home, user and host names replaced; stills are hard-linked unchanged and videos re-encoded whole, and must be looked at
 before they are uploaded.
 
 usage: python3 -I sanitize.py STAGE/raw OUT
@@ -26,7 +26,14 @@ def ffmpeg(*args):
 for f in glob.glob(raw + "/*/*"):
     name = os.path.basename(f)
     if f.endswith(".png"):
-        shutil.copy(f, os.path.join(out, name))
+        # Stills are not rewritten: link them where the stage's disk allows, so each exists once.
+        dest = os.path.join(out, name)
+        if os.path.exists(dest):
+            os.remove(dest)
+        try:
+            os.link(f, dest)
+        except OSError:
+            shutil.copy(f, dest)
     elif f.endswith((".json", ".jsonl", ".yml")):
         open(os.path.join(out, name), "w").write(scrub(open(f).read()))
 
