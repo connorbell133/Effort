@@ -154,7 +154,7 @@ Run `cargo run --locked -- --tree /tmp/effort-rune-tree.json` to export the head
 | `harness:…`, `checkout:…` (`HOST:SESSION:WORKER`) | — | The header's harness label (`Claude Code`) and checkout chip (`Checkout demo · writer`), fixture demonstration metadata |
 | `model:HOST:SESSION:WORKER` | `button` | The composer's model picker (`Model: Claude Code · Default · Medium`), disabled in this build |
 | `send:HOST:SESSION:WORKER` | `button` | Sends the draft to that worker on that host; enabled only live, with a draft, while the host can take it. Its description says why not |
-| `send-error:HOST:SESSION:WORKER` | `alert` | Why the last send was not dispatched |
+| `send-error:HOST:SESSION:WORKER`, `send-error-dismiss:…` | `alert`, `button` | The renderer's `Could not send` toast, top right: its name is why the last send was not dispatched. Dismiss closes it and sends nothing; the next send that goes clears it |
 | `pending:HOST:SESSION:WORKER:ID`, `delivery:…:ID`, `delivery-dismiss:…:ID` | `group`, `status`, `button` | A sent message waiting for its reply, its delivery state (`Sending`, `Delivery not confirmed`), and the Dismiss that forgets the notice and sends nothing |
 | `message-author:HOST:SESSION:WORKER:N` | `group` or `heading` | Who wrote a transcript line: **You**, or a card such as **Kickoff from Effort** or **Message from Worker B** |
 | `worker-status:HOST:SESSION:WORKER` | — | The sidebar row's status pill, hidden from accessibility; the row's description ends `Status: Needs you.` |

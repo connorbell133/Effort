@@ -1657,16 +1657,22 @@ fn attachments_keep_the_draft_and_a_notification_click_opens_its_worker() {
     act(&mut rt, &a.key("send"), Action::Click);
     let nodes = tree(&rt);
     let error = node(&nodes, &a.key("send-error")).unwrap()["name"].clone();
-    assert!(
-        error
-            .as_str()
-            .unwrap()
-            .starts_with("Not sent: gone.txt is no longer available"),
-        "{error}"
-    );
+    assert_eq!(error, "gone.txt is no longer available.");
     assert_eq!(read(&mut rt, |s| s.drafts[&a].text.clone()), draft);
     assert!(node(&nodes, &row(1)).is_some());
     assert!(sends(&log).is_empty());
+    // The refusal is the renderer's toast, top right, never under the composer.
+    rt.frame(1.0);
+    let nodes = tree(&rt);
+    let rect = |key: &str| -> Vec<f64> {
+        let b = node(&nodes, key).unwrap()["bounds"].clone();
+        (0..4).map(|i| b[i].as_f64().unwrap()).collect()
+    };
+    let (alert, card) = (rect(&a.key("send-error")), rect(&a.key("composer-row")));
+    let apart = alert[1] + alert[3] <= card[1]
+        || alert[0] >= card[0] + card[2]
+        || alert[0] + alert[2] <= card[0];
+    assert!(apart, "{alert:?} overlaps {card:?}");
 
     // Removing it sends the text and the kept file's copy, once, to this worker on this host.
     let remove = model::item_key("attachment-remove", &a, "1");
@@ -1695,6 +1701,10 @@ fn attachments_keep_the_draft_and_a_notification_click_opens_its_worker() {
     assert_eq!(std::fs::read_to_string(path).unwrap(), "kept");
     let nodes = tree(&rt);
     assert!(node(&nodes, &a.key("attachments")).is_none());
+    assert!(
+        node(&nodes, &a.key("send-error")).is_none(),
+        "a send that goes clears the toast"
+    );
     assert_eq!(read(&mut rt, |s| s.drafts[&a].text.clone()), "");
 
     // A click on Worker B's notification, through the handler macOS calls, opens Worker B.

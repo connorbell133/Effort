@@ -27,7 +27,7 @@ impl Attachment {
     /// A picked file, or why it cannot be attached (`attach`: too large, or not a file).
     pub fn pick(id: u64, source: PathBuf) -> Result<Self, String> {
         let name = file_name(&source);
-        let meta = fs::metadata(&source).map_err(|e| format!("{name}: {e}"))?;
+        let meta = fs::metadata(&source).map_err(|e| format!("{name}: {}.", e.kind()))?;
         if !meta.is_file() {
             return Err(format!("{name} is not a file."));
         }
@@ -128,13 +128,17 @@ pub fn save(
         return Ok(saved.clone());
     }
     let name = a.name();
-    let unavailable = |e: io::Error| format!("{name} is no longer available ({e}).");
+    // The kind, not the OS error text: "permission denied", never "(os error 13)".
+    let unavailable = |e: io::Error| match e.kind() {
+        io::ErrorKind::NotFound => format!("{name} is no longer available."),
+        kind => format!("{name} cannot be read ({kind})."),
+    };
     let bytes = fs::read(&a.source).map_err(unavailable)?;
     if bytes.len() as u64 > MAX_UPLOAD_BYTES {
         return Err(format!("{name}: larger than {} MB", MAX_UPLOAD_BYTES >> 20));
     }
     let dir = upload_dir(root, effort, block);
-    let failed = |e: io::Error| format!("{name} could not be saved for sending ({e}).");
+    let failed = |e: io::Error| format!("{name} could not be saved for sending ({}).", e.kind());
     fs::create_dir_all(&dir).map_err(failed)?;
     let file = safe_name(&name);
     for n in 1.. {

@@ -237,7 +237,7 @@ fn a_file_gone_before_the_send_is_refused_by_name() {
     let mut a = Attachment::pick(0, source.clone()).unwrap();
     std::fs::remove_file(&source).unwrap();
     let err = attachments::save(&dir, "e", "block:1", &mut a, "1").unwrap_err();
-    assert!(err.starts_with("gone.txt is no longer available"), "{err}");
+    assert_eq!(err, "gone.txt is no longer available.");
     assert_eq!(a.saved, None);
     assert!(Attachment::pick(0, dir.join("missing")).is_err());
     assert!(

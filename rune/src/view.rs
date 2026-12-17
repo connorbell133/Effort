@@ -73,6 +73,13 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     if let (Some(n), true, Some(_)) = (s.operator.filter_menu, s.panel == Panel::Inbox, &worker) {
         shell = shell.child(filter_menu(s, n, &p));
     }
+    if let Some((target, why)) = s
+        .nav
+        .open_target()
+        .and_then(|t| s.operator.refused.get(t).map(|w| (t, w)))
+    {
+        shell = shell.child(send_toast(target, why, &p));
+    }
     shell.children(toggle)
 }
 
@@ -1772,19 +1779,68 @@ fn composer(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &
                         .child(text("Terminal").font(XS_MEDIUM).color(p.muted)),
                     ),
                 )
-                .children(s.operator.refused.get(target).map(|why| {
-                    text(why.clone())
-                        .key(target.key("send-error"))
-                        .role("alert")
-                        .font(XS)
-                        .color(p.warning_fg)
-                        .wrap()
-                        .px(16.0)
-                        .pb(6.0)
-                }))
                 .child(card),
         )
         .child(row().h(20.0)) // sm:h-[calc(env(safe-area-inset-bottom)+1.25rem)]
+}
+
+/// The `Could not send` error toast `ChatComposer` raises, top right over the window (measured
+/// from the renderer at 1280 × 800). It stays until dismissed or the next send goes.
+/// shortcut: no Copy error button and no timeout, until Rune has the app's toast stack.
+fn send_toast(target: &Target, why: &str, p: &Palette) -> El {
+    let close_to = target.key("composer");
+    let dismiss = target.clone();
+    col()
+        .key(target.key("send-error"))
+        .role("alert")
+        .label(why.to_owned())
+        .description_static("Could not send. The draft and its files are kept.")
+        .pin(None, Some(85.0), Some(32.0), None)
+        .w(360.0)
+        .gap(2.0)
+        .padding(14.0) // p-3.5, inside the 1 pt border
+        .radius(8.0)
+        .fill(p.popover)
+        .border(1.0, p.popover_border)
+        .border_layout()
+        .box_shadow(Shadow {
+            x: 0.0,
+            y: 10.0,
+            blur: 30.0,
+            spread: 0.0,
+            color: rune::Color::BLACK.alpha(0.25),
+            inset: false,
+        })
+        .child(
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(icon(&theme::CIRCLE_ALERT, 16.0).color(p.destructive))
+                .child(text("Could not send").font(SM_MEDIUM).color(p.fg)),
+        )
+        .child(text(why.to_owned()).font(SM).color(p.muted).wrap())
+        .child(
+            icon_button(
+                chrome(
+                    target.key("send-error-dismiss"),
+                    "Dismiss",
+                    "Closes this notice. Nothing is sent.",
+                )
+                .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                    s.operator.refused.remove(&dismiss);
+                    tx.focus(close_to.clone(), false);
+                }),
+                &theme::X,
+                22.0,
+                12.0,
+                p.muted,
+            )
+            .pin(None, Some(-6.0), Some(-6.0), None)
+            .radius(11.0)
+            .fill(p.popover)
+            .border(1.0, p.popover_border)
+            .border_layout(),
+        )
 }
 
 /// `ChatComposer`'s file rows: each file's icon, name and size, and its Remove button.

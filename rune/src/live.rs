@@ -173,9 +173,7 @@ impl Shell {
             None => text,
             Some(Ok(message)) => message,
             Some(Err(why)) => {
-                self.operator
-                    .refused
-                    .insert(target.clone(), format!("Not sent: {why}"));
+                self.operator.refused.insert(target.clone(), why);
                 return;
             }
         };
