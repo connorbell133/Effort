@@ -679,7 +679,7 @@ fn block_chip(
         .child(icon(&theme::FOLDER_GIT_2, 12.0).color(p.muted))
         .child(
             text(name.to_owned())
-                .font(XS.family(rune::tok::Family::Named("Menlo")))
+                .font(XS.family(rune::tok::Family::Mono))
                 .color(p.muted)
                 .truncate(),
         );

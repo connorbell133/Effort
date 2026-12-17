@@ -122,6 +122,7 @@ impl Shell {
             eprintln!("sending is off: {e}");
         }
         self.operator.use_marks(dir.join("inbox.json"));
+        self.appearance.use_saved(dir.join("client-settings.json"));
         self.live = Some(Live {
             client,
             transcripts: HashMap::new(),

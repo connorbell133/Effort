@@ -67,6 +67,8 @@ pub struct Shell {
     zoom_level: f32,
     /// Settings, while open ([`Shell::open_settings`]).
     settings: Option<settings::State>,
+    /// This device's appearance (Settings → Appearance), applied to the whole window.
+    appearance: settings::appearance::Appearance,
     /// The open worker's live terminal, and which workers show theirs.
     terminal: terminal::Terminals,
 }
@@ -99,6 +101,7 @@ impl Shell {
             mic: Default::default(),
             dashboard: dashboard::Dashboard::from_fixture(),
             settings: None,
+            appearance: Default::default(),
             terminal: Default::default(),
             grain: Pixels::from_rgba(
                 theme::GRAIN_TILE,
@@ -214,7 +217,9 @@ fn shell() -> AppSpec<Shell> {
                 fixture::observe(&mut s.nav, &step["action"]);
             }
         })],
-        families: (theme::FONT_SANS, "ui-monospace"),
+        // The mono slot holds what `font-mono` resolves to in Chromium on a Mac; Settings →
+        // Appearance puts a typed family ahead of either.
+        families: (theme::FONT_SANS, settings::appearance::MONO_FALLBACK),
         // The packaged app reads this Mac's Effort engine. From a checkout the default is the fixture,
         // and `EFFORT_RUNE_ENGINE=installed` reads the engine.
         setup: Some(|s, wake| {
@@ -243,7 +248,8 @@ fn shell() -> AppSpec<Shell> {
             }
         }),
         poll: Some(|s, now, tx| {
-            s.follow_launch_link(tx)
+            s.poll_appearance(now, tx)
+                | s.follow_launch_link(tx)
                 | s.open_clicked(tx)
                 | s.poll(now, tx)
                 | s.poll_mic(now, tx)

@@ -12,8 +12,8 @@ use rune::{
 };
 
 use super::{
-    CAP_KEY, CAP_TITLE, DISCARD_EDITS, HEADING, KEEP_EDITING, MODAL, State, name_problem,
-    value_text,
+    CAP_KEY, CAP_TITLE, DISCARD_EDITS, HEADING, KEEP_EDITING, MODAL, Page, Section, State,
+    name_problem, value_text,
 };
 use crate::Shell;
 use crate::engine::config::{READS, SETTING_WRITES, SETUP_WRITE};
@@ -52,12 +52,14 @@ pub fn modal(s: &Shell, state: &State, window: f32, p: &Palette) -> El {
         .grow(1.0)
         .min_w(0.0)
         .min_h(0.0)
-        .child(header(full, p))
+        .child(header(state.section(), full, p))
         .child(
             col()
                 .key("settings-scroll")
                 .grow(1.0)
                 .min_h(0.0)
+                // `scrollbar-gutter: stable both-edges` with the app's 6 px scrollbar.
+                .px(6.0)
                 .scroll(ScrollSpec::default())
                 .child(body(s, state, p)),
         );
@@ -66,7 +68,7 @@ pub fn modal(s: &Shell, state: &State, window: f32, p: &Palette) -> El {
         .role("dialog")
         .label("Settings")
         .description(
-            "Settings for an effort on its own host: its checkout policy and project setup. Escape or Close returns to the conversation.",
+            "Settings: this device's appearance, and an effort's checkout policy and project setup on its own host. Escape or Close returns to the conversation.",
         )
         // `initialFocus={popupRef}`: the surface, not its first control, so no ring shows.
         .focusable(true)
@@ -80,9 +82,10 @@ pub fn modal(s: &Shell, state: &State, window: f32, p: &Palette) -> El {
         .fill(p.bg)
         // A press outside is a pointer close: focus does not go back to the opener.
         .modal_tx(true, |s: &mut Shell, tx: &mut Tx| s.close_settings(tx))
-        // Escape discards a cap edit first, as the renderer's field does, and only then closes.
-        .on_escape(|s: &mut Shell, tx: &mut Tx| s.cap_escape(tx))
-        .child(nav(window < BP_MD, p))
+        // Escape closes an open select or discards a field's edit first, as the renderer's do,
+        // and only then closes.
+        .on_escape(|s: &mut Shell, tx: &mut Tx| s.settings_escape(tx))
+        .child(nav(state.section(), window < BP_MD, p))
         .child(main);
     if !full {
         popup = popup
@@ -115,10 +118,14 @@ pub fn modal(s: &Shell, state: &State, window: f32, p: &Palette) -> El {
         .fill(p.bg.alpha(if p.dark { 0.64 } else { 0.6 }))
         .backdrop_blur(BackdropBlur::new(4.0))
         .child(popup)
+        .children(match &state.page {
+            Page::Appearance(page) => page.menu.map(|m| super::appearance::view::options(s, m, p)),
+            Page::Agents => None,
+        })
 }
 
 /// `SettingsContentLayout`'s header: `h-12 border-b ps-5 pe-2 gap-3`, the breadcrumb, then Close.
-fn header(full: bool, p: &Palette) -> El {
+fn header(section: Section, full: bool, p: &Palette) -> El {
     row()
         .key("settings-header")
         .h(48.0)
@@ -129,13 +136,18 @@ fn header(full: bool, p: &Palette) -> El {
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], p.border)
         .border_layout()
-        .child(row().grow(1.0).min_w(0.0).child(breadcrumb(full, p)))
+        .child(
+            row()
+                .grow(1.0)
+                .min_w(0.0)
+                .child(breadcrumb(section, full, p)),
+        )
         .child(close(full, p))
 }
 
-/// `SettingsBreadcrumb` on Agents, the section this page's checkout policy comes from:
-/// `text-sm gap-2 sm:gap-3`, the parent muted, a `/` separator, the current section.
-fn breadcrumb(full: bool, p: &Palette) -> El {
+/// `SettingsBreadcrumb`: `text-sm gap-2 sm:gap-3`, the parent muted, a `/` separator, the
+/// current section.
+fn breadcrumb(section: Section, full: bool, p: &Palette) -> El {
     row()
         .key("settings-breadcrumb")
         .role("navigation")
@@ -146,7 +158,7 @@ fn breadcrumb(full: bool, p: &Palette) -> El {
         .child(text("Settings").font(SM_MEDIUM).color(p.muted))
         .child(text("/").font(SM).color(p.muted).a11y_hidden())
         .child(
-            text("Agents")
+            text(section.label())
                 .key(HEADING)
                 .current(Current::Page)
                 .font(SM_MEDIUM)
@@ -165,7 +177,7 @@ fn close(full: bool, p: &Palette) -> El {
         .role("button")
         .label("Close")
         .description(
-            "Close (Esc): closes Settings and returns to the conversation. An unsent cap edit is dropped; an unsaved project name asks first.",
+            "Close (Esc): closes Settings and returns to the conversation. Appearance changes are already applied and saved; an unsent cap edit is dropped; an unsaved project name asks first.",
         )
         .focusable(true)
         .press_on_return()
@@ -179,10 +191,10 @@ fn close(full: bool, p: &Palette) -> El {
 }
 
 /// A nav row: its ID, label and icon.
-type Section = (&'static str, &'static str, &'static Icon);
+type NavItem = (&'static str, &'static str, &'static Icon);
 
-/// `SettingsSidebarNav`'s sections, by group. Only Agents has a page in this build.
-const SECTIONS: [(&str, &[Section]); 2] = [
+/// `SettingsSidebarNav`'s sections, by group. Appearance and Agents have a page in this build.
+const SECTIONS: [(&str, &[NavItem]); 2] = [
     (
         "This device",
         &[
@@ -205,7 +217,7 @@ const SECTIONS: [(&str, &[Section]); 2] = [
 
 /// `SettingsSidebarNav`: a `w-60 border-e bg-sidebar` column (`max-md:w-14`, icons only, the
 /// group headings hidden and the groups ruled apart) of `SidebarMenuButton`s.
-fn nav(icons: bool, p: &Palette) -> El {
+fn nav(shown: Section, icons: bool, p: &Palette) -> El {
     let mut groups = col().padding(8.0).gap(16.0);
     for (i, (heading, items)) in SECTIONS.iter().enumerate() {
         let mut group = col()
@@ -232,7 +244,7 @@ fn nav(icons: bool, p: &Palette) -> El {
         let menu = col().gap(4.0).children(
             items
                 .iter()
-                .map(|&(id, label, glyph)| nav_item(id, label, glyph, icons, p)),
+                .map(|&(id, label, glyph)| nav_item(shown, id, label, glyph, icons, p)),
         );
         groups = groups.child(group.child(menu));
     }
@@ -256,10 +268,21 @@ fn nav(icons: bool, p: &Palette) -> El {
         )
 }
 
-/// `SidebarMenuButton` (`h-8 px-2.5 gap-2 rounded-lg text-sm font-medium`): Agents current
-/// (`bg-sidebar-row-selected`); the sections with no page in this build drawn, but unavailable.
-fn nav_item(id: &str, label: &str, glyph: &'static Icon, icons: bool, p: &Palette) -> El {
-    let current = id == "agents";
+/// `SidebarMenuButton` (`h-8 px-2.5 gap-2 rounded-lg text-sm font-medium`): the shown section
+/// current (`bg-sidebar-row-selected`); the sections with no page in this build drawn, but
+/// unavailable.
+fn nav_item(
+    shown: Section,
+    id: &str,
+    label: &str,
+    glyph: &'static Icon,
+    icons: bool,
+    p: &Palette,
+) -> El {
+    let section = [Section::Appearance, Section::Agents]
+        .into_iter()
+        .find(|s| s.id() == id);
+    let current = section == Some(shown);
     let mut el = row()
         .key(format!("settings-section-{id}"))
         .role("button")
@@ -284,21 +307,33 @@ fn nav_item(id: &str, label: &str, glyph: &'static Icon, icons: bool, p: &Palett
                 .a11y_hidden(),
         );
     }
+    let Some(section) = section else {
+        return el
+            .description(format!(
+                "The {label} settings section. It has no page in this build, so it does not open."
+            ))
+            .aria_disabled(true);
+    };
+    el = el
+        .description(match section {
+            Section::Appearance => "This device's appearance: light or dark, chat width and fonts.",
+            Section::Agents => {
+                "Settings for the effort shown, on its own host: its checkout policy and project setup."
+            }
+        })
+        .focusable(true)
+        .focus_ring(2.0, -2.0, p.ring)
+        .on_press(move |s: &mut Shell, tx: &mut Tx| s.choose_section(section, tx));
     if current {
-        el.description("Settings for the effort shown, on its own host: its checkout policy and project setup.")
-            .current(Current::Page)
-            .focusable(true)
-            .focus_ring(2.0, -2.0, p.ring)
+        el.current(Current::Page)
             .fill(if p.dark { p.fg.alpha(0.07) } else { p.bg })
     } else {
-        el.description(format!(
-            "The {label} settings section. It has no page in this build, so it does not open."
-        ))
-        .aria_disabled(true)
+        el.hover_fill(p.row_hover)
     }
 }
 
-/// `SettingsPageContainer` (`max-w-4xl px-6 pt-6 pb-12 gap-8`): Checkout policy and Project setup.
+/// `SettingsPageContainer` (`max-w-4xl px-6 pt-6 pb-12 gap-8`): Appearance, or Checkout policy
+/// and Project setup.
 fn body(s: &Shell, state: &State, p: &Palette) -> El {
     let body = col()
         .w_full()
@@ -308,6 +343,9 @@ fn body(s: &Shell, state: &State, p: &Palette) -> El {
         .pt(24.0)
         .pb(48.0)
         .gap(32.0);
+    if let Page::Appearance(page) = &state.page {
+        return super::appearance::view::page(s, page, body, p);
+    }
     match (&state.target, &s.live) {
         (None, _) => body.child(note("settings-empty", "No live effort to show settings for.", p)),
         (Some(target), None) => body.child(picker(s, target, p)).child(note(
@@ -322,7 +360,13 @@ fn body(s: &Shell, state: &State, p: &Palette) -> El {
 }
 
 /// `SettingsSection`: the title with its action, then the description.
-fn section(key: String, title: &str, description: &str, action: Option<El>, p: &Palette) -> El {
+pub(super) fn section(
+    key: String,
+    title: &str,
+    description: &str,
+    action: Option<El>,
+    p: &Palette,
+) -> El {
     col()
         .key(key)
         .role("group")
@@ -346,7 +390,10 @@ fn section(key: String, title: &str, description: &str, action: Option<El>, p: &
                         )
                         .children(action),
                 )
-                .child(text(description.to_owned()).wrap().font(XS).color(p.muted)),
+                .children(
+                    (!description.is_empty())
+                        .then(|| text(description.to_owned()).wrap().font(XS).color(p.muted)),
+                ),
         )
 }
 
@@ -421,7 +468,7 @@ fn checkout_policy(s: &Shell, state: &State, target: &Target, p: &Palette) -> El
             description,
             row.map(|r| r.problem.as_str())
                 .filter(|t| !t.is_empty())
-                .map(str::to_owned),
+                .map(|t| problem(t.to_owned(), p)),
             value_chip(
                 target.key(&format!("value-{key}")),
                 title,
@@ -541,7 +588,7 @@ fn cap_row(state: &State, target: &Target, writable: bool, p: &Palette) -> El {
 }
 
 /// A row's status line under its control.
-fn line(key: String, role: &'static str, words: String, color: rune::Color) -> El {
+pub(super) fn line(key: String, role: &'static str, words: String, color: rune::Color) -> El {
     text(words)
         .key(key)
         .role(role)
@@ -554,8 +601,10 @@ fn line(key: String, role: &'static str, words: String, color: rune::Color) -> E
 }
 
 /// `Input`: a rounded field with the input border, red while its value is refused.
-fn input(field: El, w: f32, h: f32, invalid: bool, p: &Palette) -> El {
+pub(super) fn input(field: El, w: f32, h: f32, invalid: bool, p: &Palette) -> El {
+    // An `<input>`: one line, centred in the field.
     field
+        .single_line()
         .no_focus_ring()
         .w(w)
         .h(h)
@@ -615,6 +664,7 @@ fn project_setup(s: &Shell, state: &State, target: &Target, p: &Palette) -> El {
         .dirty()
         .then(|| name_problem(&setup.name.text))
         .flatten();
+    let name_problem_shown = problem.clone();
     let name = if writable {
         let field = text_input(&setup.name, SM)
             .key(target.key("project-name"))
@@ -638,7 +688,7 @@ fn project_setup(s: &Shell, state: &State, target: &Target, p: &Palette) -> El {
         target.key("setting-project-name"),
         "Project name",
         "",
-        problem.clone(),
+        name_problem_shown.map(|t| self::problem(t, p)),
         name,
         None,
         p,
@@ -902,12 +952,13 @@ pub fn discard_dialog(state: &State, p: &Palette) -> Option<El> {
     )
 }
 
-/// `SettingsRow`: title, description and status on the left, the control on the right.
-fn setting_row(
+/// `SettingsRow` (`px-4 py-3`, `gap-8` beside its control): the title with its reset, the
+/// description (`max-w-2xl text-xs leading-normal`) and a status (`pt-0.5`) on the left.
+pub(super) fn setting_row(
     key: String,
     title: &str,
     description: &str,
-    problem: Option<String>,
+    status: Option<El>,
     control: El,
     reset: Option<El>,
     p: &Palette,
@@ -918,29 +969,20 @@ fn setting_row(
             .gap(6.0)
             .center_y()
             .child(text(title.to_owned()).font(SM_MEDIUM).color(p.fg))
-            .children(reset),
+            // `inline-flex h-5 w-5`, the reset button centred in it.
+            .children(reset.map(|r| row().size(20.0, 20.0).center().child(r))),
     );
     if !description.is_empty() {
         left = left.child(
             text(description.to_owned())
                 .wrap()
                 .max_w(672.0)
-                .font(XS)
+                .font(XS.lh(18.0))
                 .color(p.muted),
         );
     }
-    if let Some(problem) = problem {
-        left = left.child(
-            row()
-                .pt(2.0)
-                .gap(6.0)
-                .child(
-                    icon(&theme::CIRCLE_ALERT, 14.0)
-                        .color(p.destructive)
-                        .a11y_hidden(),
-                )
-                .child(text(problem).wrap().font(XS).color(p.error_fg)),
-        );
+    if let Some(status) = status {
+        left = left.child(row().pt(2.0).child(status));
     }
     col().key(key).child(
         row()
@@ -950,8 +992,20 @@ fn setting_row(
             .center_y()
             .radius(12.0)
             .child(left)
-            .child(row().shrink().child(control)),
+            .child(row().shrink().gap(8.0).center_y().child(control)),
     )
+}
+
+/// A value's problem under its row's description: a circled alert and the reason.
+fn problem(problem: String, p: &Palette) -> El {
+    row()
+        .gap(6.0)
+        .child(
+            icon(&theme::CIRCLE_ALERT, 14.0)
+                .color(p.destructive)
+                .a11y_hidden(),
+        )
+        .child(text(problem).wrap().font(XS).color(p.error_fg))
 }
 
 /// A value this window cannot change, shown where the control would be (`ReadOnlyValue`).
@@ -960,7 +1014,7 @@ fn value_chip(key: String, title: &str, value: &str, p: &Palette) -> El {
         .key(key)
         .label(format!("{title} (read-only)"))
         .description(format!("{title}: {value}"))
-        .font(XS.family(rune::tok::Family::Named("Menlo")))
+        .font(XS.family(rune::tok::Family::Mono))
         .color(p.fg)
         .px(8.0)
         .py(4.0)
@@ -969,7 +1023,7 @@ fn value_chip(key: String, title: &str, value: &str, p: &Palette) -> El {
 }
 
 /// `Button size="xs" variant="outline"`.
-fn button(key: String, label: &str, description: String, p: &Palette) -> El {
+pub(super) fn button(key: String, label: &str, description: String, p: &Palette) -> El {
     row()
         .key(key)
         .role("button")
@@ -987,7 +1041,7 @@ fn button(key: String, label: &str, description: String, p: &Palette) -> El {
         .child(text(label.to_owned()).font(XS_MEDIUM).color(p.fg))
 }
 
-fn note(key: &str, line: &str, p: &Palette) -> El {
+pub(super) fn note(key: &str, line: &str, p: &Palette) -> El {
     text(line.to_owned())
         .key(key.to_owned())
         .role("status")
@@ -997,7 +1051,7 @@ fn note(key: &str, line: &str, p: &Palette) -> El {
         .px(16.0)
 }
 
-fn alert(key: &str, line: &str, p: &Palette) -> El {
+pub(super) fn alert(key: &str, line: &str, p: &Palette) -> El {
     text(line.to_owned())
         .key(key.to_owned())
         .role("alert")
