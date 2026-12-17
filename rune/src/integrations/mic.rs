@@ -172,13 +172,16 @@ impl Mic {
     /// Takes `samples` of the open recording: closed segments go to the fence, and a long quiet
     /// or the 5-minute cap stops it, as the renderer's tap does.
     pub fn feed(&mut self, samples: &[f32]) {
-        let chunk_rms = super::dictation::rms(samples);
-        self.level = self.level * 0.8 + chunk_rms * 0.2;
-        if let Some(segment) = self.seg.feed(samples) {
-            self.fence.segment(&segment);
-        }
-        if self.seg.should_stop() {
-            self.stop();
+        // The renderer's worklet posts 128-sample chunks; a poll may bring many at once, and a
+        // pause is only heard chunk by chunk.
+        for chunk in samples.chunks(128) {
+            self.level = self.level * 0.8 + super::dictation::rms(chunk) * 0.2;
+            if let Some(segment) = self.seg.feed(chunk) {
+                self.fence.segment(&segment);
+            }
+            if self.seg.should_stop() {
+                return self.stop();
+            }
         }
     }
 
