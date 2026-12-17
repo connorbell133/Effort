@@ -3,7 +3,7 @@
 //! and a click that brings the window forward and opens the item's own host, effort and worker.
 
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex, Once};
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rune_notify::{Click, Notification, Permission};
@@ -16,6 +16,9 @@ use crate::model::{HostState, InboxItem, InboxKind, Navigator, Session, Target};
 const PENDING_MAX: usize = 32;
 /// Seconds a note waits for the person to allow notifications.
 const PENDING_SECS: f64 = 5.0 * 60.0;
+/// Seconds after the permission request answers before a `Denied` read is believed: macOS reads
+/// `Denied` while its prompt is still up, and a request that errored after Allow settles late.
+const SETTLE_SECS: f64 = 10.0;
 
 /// One notification, and where a click goes: the worker's conversation, or (no worker) the
 /// effort itself, which is where a merge decision lives.
@@ -44,6 +47,10 @@ pub struct Notes {
     reading: bool,
     next_read: f64,
     answer: Arc<Mutex<Option<Permission>>>,
+    /// Whether permission was requested, what that answered, and when a poll first saw it.
+    asked: bool,
+    response: Arc<Mutex<Option<Permission>>>,
+    responded: Option<f64>,
     wake: Option<rune::Waker>,
     /// The last permission status logged.
     logged: Option<Permission>,
@@ -132,14 +139,22 @@ impl Notes {
     /// Posts what waits, if macOS allows it now. True while something still waits, so the
     /// caller polls again.
     pub fn deliver(&mut self, now: f64, nav: &Navigator) -> bool {
-        self.flush(now, nav, read_permission, post)
+        self.flush(
+            now,
+            nav,
+            rune_notify::request_permission,
+            rune_notify::permission,
+            post,
+        )
     }
 
-    /// [`Notes::deliver`] with the permission read and the post given, so a test needs no macOS.
+    /// [`Notes::deliver`] with the permission request, read and post given, so a test needs no
+    /// macOS.
     fn flush(
         &mut self,
         now: f64,
         nav: &Navigator,
+        request: impl FnOnce(Answer),
         read: impl FnOnce(Answer),
         mut post: impl FnMut(&Note),
     ) -> bool {
@@ -155,9 +170,25 @@ impl Notes {
             }
             live
         });
+        let response = *self.response.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(response) = response
+            && self.responded.is_none()
+        {
+            self.responded = Some(now);
+            // `Denied` here may be an error: `rune-notify` reports both the same way.
+            eprintln!(
+                "{}",
+                log_line("request answered", response, SystemTime::now())
+            );
+        }
         if self.pending.is_empty() {
             return false;
         }
+        if !self.asked {
+            self.asked = true;
+            request(self.slot(&self.response));
+        }
+        let settled = self.responded.is_some_and(|at| now - at >= SETTLE_SECS);
         match answer {
             Some(p) if p.is_allowed() => {
                 let on_screen = nav.open_target().filter(|_| self.visible);
@@ -176,7 +207,9 @@ impl Notes {
                 }
                 return false;
             }
-            Some(why @ (Permission::Denied | Permission::Unavailable)) => {
+            Some(why @ (Permission::Denied | Permission::Unavailable))
+                if settled || why == Permission::Unavailable =>
+            {
                 eprintln!(
                     "{} notification(s) not shown: permission is {why:?}",
                     self.pending.len()
@@ -190,15 +223,20 @@ impl Notes {
         if !self.reading && now >= self.next_read {
             self.reading = true;
             self.next_read = now + 1.0;
-            let (slot, wake) = (Arc::clone(&self.answer), self.wake.clone());
-            read(Box::new(move |p| {
-                *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(p);
-                if let Some(wake) = wake {
-                    wake();
-                }
-            }));
+            read(self.slot(&self.answer));
         }
         true
+    }
+
+    /// A callback that stores what macOS answered in `slot` and wakes the app.
+    fn slot(&self, slot: &Arc<Mutex<Option<Permission>>>) -> Answer {
+        let (slot, wake) = (Arc::clone(slot), self.wake.clone());
+        Box::new(move |p| {
+            *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(p);
+            if let Some(wake) = wake {
+                wake();
+            }
+        })
     }
 
     /// The stderr line for a permission read that differs from the last one, so a run shows
@@ -208,8 +246,7 @@ impl Notes {
             return None;
         }
         self.logged = Some(status);
-        let ms = at.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
-        Some(format!("notification permission: {status:?} at {ms}"))
+        Some(log_line("read", status, at))
     }
 
     /// Hears clicks on this app's notifications for the rest of the run; `wake` runs the poll
@@ -287,12 +324,10 @@ fn notification(note: &Note) -> Notification {
     )
 }
 
-/// Reads the permission macOS holds now, asking the person for it once a run.
-fn read_permission(done: Answer) {
-    static ASK: Once = Once::new();
-    // Its answer is ignored: it reports an error as `Denied`.
-    ASK.call_once(|| rune_notify::request_permission(|_| {}));
-    rune_notify::permission(done);
+/// A permission status on stderr, with epoch milliseconds.
+fn log_line(what: &str, status: Permission, at: SystemTime) -> String {
+    let ms = at.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    format!("notification permission {what}: {status:?} at {ms}")
 }
 
 /// Posts `note`; a process that is not a bundled `.app` cannot, and says so as the desktop's

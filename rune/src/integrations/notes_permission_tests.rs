@@ -4,7 +4,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use rune_notify::Permission::{self, Allowed, Denied, NotDetermined};
 
-use super::{Answer, Notes, PENDING_MAX};
+use super::{Answer, Notes, PENDING_MAX, SETTLE_SECS};
 use crate::model::{HostState, InboxItem, InboxKind, Navigator, Session, SessionKind, Target};
 
 fn ask(n: usize, text: &str, generation: &str) -> InboxItem {
@@ -23,6 +23,7 @@ struct Rig {
     notes: Notes,
     nav: Navigator,
     reads: Vec<Answer>,
+    requests: Vec<Answer>,
     posted: Vec<String>,
 }
 
@@ -41,6 +42,7 @@ impl Rig {
             notes: Notes::default(),
             nav: Navigator::new(vec![("local".into(), HostState::Available)], vec![session]),
             reads: vec![],
+            requests: vec![],
             posted: vec![],
         };
         rig.board(vec![]);
@@ -54,10 +56,12 @@ impl Rig {
     }
 
     fn flush(&mut self, now: f64) -> bool {
-        let (reads, posted) = (&mut self.reads, &mut self.posted);
+        let (requests, reads) = (&mut self.requests, &mut self.reads);
+        let posted = &mut self.posted;
         self.notes.flush(
             now,
             &self.nav,
+            |answer| requests.push(answer),
             |answer| reads.push(answer),
             |note| posted.push(note.body.clone()),
         )
@@ -114,12 +118,43 @@ fn a_note_is_checked_again_just_before_it_is_posted() {
     }
 }
 
+/// The live run of 9bd3d24f: `Denied` was read before the prompt was even on screen.
 #[test]
-fn a_denial_clears_the_queue_at_once() {
+fn denied_before_the_prompt_is_answered_keeps_the_note() {
     let mut rig = Rig::new(vec![ask(1, "q", "g1")]);
     rig.flush(0.0);
-    assert!(!rig.answer(0.0, Denied));
-    assert!(!rig.flush(2.0));
+    assert!(rig.answer(0.0, Denied));
+    rig.flush(38.0);
+    assert!(rig.answer(38.0, Denied));
+    rig.requests.pop().expect("one request")(Allowed);
+    rig.flush(39.0);
+    assert!(!rig.answer(39.0, Allowed));
+    assert_eq!(rig.posted, ["q"]);
+    assert!(rig.requests.is_empty());
+}
+
+/// The first live run: Allow was answered, the request errored (`Denied`), then settings said
+/// `Allowed`.
+#[test]
+fn an_errored_request_still_posts_when_settings_settle_allowed() {
+    let mut rig = Rig::new(vec![ask(1, "q", "g1")]);
+    rig.flush(0.0);
+    rig.requests.pop().expect("one request")(Denied);
+    assert!(rig.answer(5.0, Denied));
+    rig.flush(7.0);
+    assert!(!rig.answer(7.0, Allowed));
+    assert_eq!(rig.posted, ["q"]);
+}
+
+#[test]
+fn a_settled_denial_clears_the_queue() {
+    let mut rig = Rig::new(vec![ask(1, "q", "g1")]);
+    rig.flush(0.0);
+    rig.requests.pop().expect("one request")(Denied);
+    assert!(rig.answer(1.0, Denied));
+    rig.flush(1.0 + SETTLE_SECS);
+    assert!(!rig.answer(1.0 + SETTLE_SECS, Denied));
+    assert!(!rig.flush(20.0));
     assert!(rig.reads.is_empty() && rig.posted.is_empty());
 }
 
@@ -150,7 +185,7 @@ fn a_permission_status_is_logged_only_when_it_changes() {
     let at = UNIX_EPOCH + Duration::from_millis(1500);
     assert_eq!(
         notes.status_change(NotDetermined, at).as_deref(),
-        Some("notification permission: NotDetermined at 1500")
+        Some("notification permission read: NotDetermined at 1500")
     );
     assert_eq!(notes.status_change(NotDetermined, at), None);
     assert!(notes.status_change(Allowed, at).is_some());
