@@ -3,9 +3,10 @@
 //! and a click that brings the window forward and opens the item's own host, effort and worker.
 
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Once, mpsc};
+use std::time::{Duration, Instant};
 
-use rune_notify::{Click, Notification};
+use rune_notify::{Click, Notification, Permission};
 use sha2::{Digest as _, Sha256};
 
 use crate::engine::Update;
@@ -144,8 +145,47 @@ fn notification(note: &Note) -> Notification {
     )
 }
 
-/// Posts each note off the UI thread. macOS asks for permission on the first post; a process
-/// that is not a bundled `.app` cannot post, and says so as the desktop's `notify` does.
+/// How long notes are held for the person to allow notifications.
+const PERMISSION_WAIT: Duration = Duration::from_secs(5 * 60);
+
+/// Posts `notes` once `status` allows it, asking again after each `wait` until that says time is
+/// up: `rune_notify::post` silently drops a note whose authorization request errors, as the
+/// first one does when the prompt leaves the screen unanswered. `Denied` is waited out too,
+/// since what macOS reports right after that is unverified. Answers the last status read.
+// shortcut: a held note still posts if its question was answered meanwhile, and is lost if the
+// app quits; recheck the inbox before posting if that bothers anyone.
+fn post_when_allowed(
+    notes: &[Note],
+    mut status: impl FnMut() -> Permission,
+    mut wait: impl FnMut() -> bool,
+    post: impl FnMut(&Note),
+) -> Permission {
+    loop {
+        let now = status();
+        if now.is_allowed() {
+            notes.iter().for_each(post);
+            return now;
+        }
+        if now == Permission::Unavailable || !wait() {
+            return now;
+        }
+    }
+}
+
+/// The permission macOS holds now; reading it never prompts.
+fn permission_now() -> Permission {
+    let (tx, rx) = mpsc::channel();
+    rune_notify::permission(move |p| {
+        let _ = tx.send(p);
+    });
+    // No answer is read again, like an unanswered prompt.
+    rx.recv_timeout(Duration::from_secs(5))
+        .unwrap_or(Permission::NotDetermined)
+}
+
+/// Posts each note off the UI thread, asking macOS for permission once a run and holding the
+/// notes until it is given; a process that is not a bundled `.app` cannot post, and says so as
+/// the desktop's `notify` does.
 pub fn post(notes: Vec<Note>) {
     if notes.is_empty() {
         return;
@@ -153,13 +193,31 @@ pub fn post(notes: Vec<Note>) {
     let spawned = std::thread::Builder::new()
         .name("notify".into())
         .spawn(move || {
-            for note in &notes {
+            static ASK: Once = Once::new();
+            // Its answer is ignored: it reports an error as `Denied`.
+            ASK.call_once(|| rune_notify::request_permission(|_| {}));
+            let until = Instant::now() + PERMISSION_WAIT;
+            let wait = || {
+                std::thread::sleep(Duration::from_secs(1));
+                Instant::now() < until
+            };
+            let last = post_when_allowed(&notes, permission_now, wait, |note| {
                 if !rune_notify::post(&notification(note)) {
                     eprintln!("notification not shown: this app cannot post notifications");
                 }
+            });
+            if !last.is_allowed() {
+                eprintln!(
+                    "{} notification(s) not shown: permission is {last:?}",
+                    notes.len()
+                );
             }
         });
     if let Err(e) = spawned {
         eprintln!("notification not shown: {e}");
     }
 }
+
+#[cfg(test)]
+#[path = "notes_permission_tests.rs"]
+mod tests;
