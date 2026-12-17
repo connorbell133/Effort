@@ -230,13 +230,17 @@ fn settings_follow_the_hosts_capabilities_and_never_overwrite_a_newer_save() {
         node(n, &local.key("session")).is_some() && node(n, &studio.key("session")).is_some()
     });
 
-    // Settings opens from its button on the first effort, the modal itself focused.
+    // Settings opens on Appearance, as the renderer's `/settings` does, the modal itself focused;
+    // Agents shows the first effort.
     act(&mut rt, "settings", Action::Click);
+    let nodes = tree(&rt);
+    assert!(has_state(&node(&nodes, MODAL).unwrap(), "focused"));
+    assert_eq!(node(&nodes, HEADING).unwrap()["name"], "Appearance");
+    act(&mut rt, "settings-section-agents", Action::Click);
     let cap = local.key("cap-input");
     pump(&mut rt, "the effort picker", |n| {
         node(n, &local.key("settings-effort")).is_some()
     });
-    assert!(has_state(&node(&tree(&rt), MODAL).unwrap(), "focused"));
     act(&mut rt, &local.key("settings-effort"), Action::Click);
     pump(&mut rt, "the local settings", |n| node(n, &cap).is_some());
     let nodes = tree(&rt);
@@ -445,6 +449,7 @@ fn an_older_answer_never_replaces_a_newer_one() {
         s.settings = Some(State::new(
             "settings".into(),
             Some(Target::session("local", "Atlas")),
+            Page::Agents,
         ));
         s.settings_update(at("local", 7, row(2)));
         s.settings_update(at("local", 3, row(9)));
@@ -472,6 +477,7 @@ fn a_write_answer_keeps_the_rows_it_does_not_name() {
         s.settings = Some(State::new(
             "settings".into(),
             Some(Target::session("local", "Atlas")),
+            Page::Agents,
         ));
         for (id, reply) in [
             (
@@ -523,6 +529,7 @@ fn leaving_with_an_unsaved_project_name_asks_first() {
         node(n, &local.key("session")).is_some() && node(n, &studio.key("session")).is_some()
     });
     act(&mut rt, "settings", Action::Click);
+    act(&mut rt, "settings-section-agents", Action::Click);
     pump(&mut rt, "the picker", |n| {
         node(n, &local.key("settings-effort")).is_some()
     });
@@ -565,6 +572,13 @@ fn leaving_with_an_unsaved_project_name_asks_first() {
     asked(&mut rt);
     act(&mut rt, KEEP_EDITING, Action::Click);
     kept(&mut rt);
+
+    // Another section asks too: Keep editing stays on Agents.
+    act(&mut rt, "settings-section-appearance", Action::Click);
+    asked(&mut rt);
+    act(&mut rt, KEEP_EDITING, Action::Click);
+    kept(&mut rt);
+    assert_eq!(node(&tree(&rt), HEADING).unwrap()["name"], "Agents");
 
     // Go back (a Back key, or ⌘[) leaves Settings as well, so it asks too.
     press(&mut rt, Key::BrowserBack);
