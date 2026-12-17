@@ -150,7 +150,7 @@ async function openRune() {
       count: node(t, `changes-count:${target(id)}`)?.name ?? null,
       files: t.nodes.filter(n => n.key?.startsWith(prefix)).map(n => ({
         path: n.name,
-        lines: t.nodes.filter(l => l.key?.startsWith(`diff-line:${target(id)}:${part(n.name)}:`) && l.role === "listitem")
+        lines: t.nodes.filter(l => l.key?.startsWith(`diff-line:${target(id)}:${part(n.name)}:`) && l.role === "list-item")
           .map(l => {
             const [, word, number, text] = /^(Added line|Removed line|Line) (\d*): ([\s\S]*)$/.exec(l.name);
             return `${{ "Added line": "+", "Removed line": "-", Line: " " }[word]}${number} ${text}`;
@@ -221,7 +221,9 @@ async function compare(step, id, files, { open = false, contains } = {}) {
   const shown = await web.read();
   let native = null;
   if (rune) {
-    native = await until(`${step}: Rune`, async () => { const v = await rune.read(id); return ready(v) && v; });
+    let last = null;
+    native = await until(`${step}: Rune`, async () => { last = await rune.read(id); return ready(last) && last; })
+      .catch(error => { log("rune-read", { last }); throw error; });
     await rune.rpc("snap", { path: join(out, `rune-${step}.png`) });
     writeFileSync(join(out, `rune-${step}-tree.json`), JSON.stringify((await rune.tree()).tree, null, 1));
     await audit(step, id);
@@ -330,7 +332,10 @@ try {
   log("done", { out });
 } catch (error) {
   await page?.screenshot({ path: join(out, "electron-failure.png") }).catch(() => {});
-  if (rune) await rune.rpc("snap", { path: join(out, "rune-failure.png") }).catch(() => {});
+  if (rune) {
+    await rune.rpc("snap", { path: join(out, "rune-failure.png") }).catch(() => {});
+    await rune.tree().then(t => writeFileSync(join(out, "rune-failure-tree.json"), JSON.stringify(t.tree))).catch(() => {});
+  }
   throw error;
 } finally {
   if (rune) {
