@@ -95,8 +95,18 @@ try {
     ids: [`session:local:${encodeURIComponent(effort)}`, `worker:${suffix}`, `composer:${suffix}`, `send:${suffix}`, `attach:${suffix}`] };
   writeFileSync(join(out, "pid-receipt.json"), JSON.stringify(receipt, null, 2));
   log("receipt", receipt);
+  // A live window's folders start closed: open the stage's, by its own toggle, to show Worker A.
+  const folder = `collapse:local:${encodeURIComponent(effort)}`;
   let n = await nodes();
-  for (let i = 0; i < 200 && !n.some(x => x.key === `worker:${suffix}`); i++) { await delay(100); n = await nodes(); }
+  for (let i = 0; i < 200 && !n.some(x => x.key === `worker:${suffix}`); i++) {
+    const toggle = n.find(x => x.key === folder);
+    if (toggle?.name?.startsWith("Expand") && toggle.actions?.includes("click")) {
+      const { revision } = await rpc("tree");
+      await rpc("action", { revision, key: folder, action: "click", awaitFrame: true }).catch(() => {});
+    }
+    await delay(100);
+    n = await nodes();
+  }
   assert.ok(n.some(x => x.key === `worker:${suffix}`), "the staged worker is in the sidebar");
   assert.ok(!n.some(x => x.key === `composer:${suffix}`), "Worker A is not open, so its question is not on screen");
   if (frontBefore && frontBefore !== "com.apple.loginwindow") execFileSync("open", ["-b", frontBefore]);

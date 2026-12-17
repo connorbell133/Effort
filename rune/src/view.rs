@@ -8,8 +8,8 @@
 //! chrome the renderer shows (search, setup guide, panel toggles) is drawn but not connected.
 
 use rune::{
-    BackdropBlur, Current, Cx, El, Icon, LiveRegion, LoopSpec, Pixels, ScrollSpec, Shadow,
-    TextEdit, Tx, col, icon, row, text, text_input,
+    BackdropBlur, Current, Cx, El, FocusGroupAxis, Icon, LiveRegion, LoopSpec, Pixels, ScrollSpec,
+    Shadow, TextEdit, Tx, col, icon, row, text, text_input,
 };
 
 use crate::engine::recovery::State;
@@ -28,6 +28,9 @@ const NOT_CONNECTED: &str = "Shown as Effort shows it, but not connected in this
 
 pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     let p = Palette::new(cx.system_dark());
+    // Electron's page zoom times the system's text size, as rem-sized layout scales with both:
+    // the window lays out in fewer points, so the panel turns into a sheet as a narrow one does.
+    cx.zoom(crate::navigation::zoom_factor(s.zoom_level) * cx.system_text_scale());
     let window = cx.window_size().0;
     // The workspace panel belongs to an open worker: docked beside it where the window is wide
     // enough (open until toggled closed), else a sheet over the window (closed until opened).
@@ -46,7 +49,7 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         .w_full()
         .h_full()
         .fill(p.bg)
-        .child(sidebar(s, grain, &p))
+        .child(sidebar(s, grain, theme::sidebar_width(window), &p))
         .child(conversation(s, docked.is_some(), &p));
     if let (Some(width), Some(target)) = (docked, &worker) {
         shell = shell.child(inspector_panel(s, target, width, false, &p));
@@ -70,7 +73,11 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     }) {
         shell = shell.child(row_menu(menu.0, menu.1, &p));
     }
-    if let (Some(n), true, Some(_)) = (s.operator.filter_menu, s.panel == Panel::Inbox, &worker) {
+    if let (Some(n), true, Some(_)) = (
+        s.operator.filter_menu,
+        shown_panel(s) == Panel::Inbox,
+        &worker,
+    ) {
         shell = shell.child(filter_menu(s, n, &p));
     }
     if let Some((target, why)) = s
@@ -107,7 +114,7 @@ fn sheet_backdrop(p: &Palette) -> El {
 /// The docked inspector's width in a `window` points wide, or `None` where React makes it a sheet
 /// (closed until opened) instead (`rightPanelLayout.ts`).
 pub fn inspector_width(window: f32) -> Option<f32> {
-    let row = window - theme::SIDEBAR_W;
+    let row = window - theme::sidebar_width(window);
     if row < theme::INSPECTOR_DOCK_ROW {
         return None;
     }
@@ -146,19 +153,19 @@ fn chevron(p: &Palette) -> El {
 
 // ---- Sidebar -------------------------------------------------------------------------------
 
-fn sidebar(s: &Shell, grain: &Pixels, p: &Palette) -> El {
+fn sidebar(s: &Shell, grain: &Pixels, width: f32, p: &Palette) -> El {
     col()
         .key("sidebar")
         .role("navigation")
         .label("Sidebar")
-        .w(theme::SIDEBAR_W)
+        .w(width)
         .h_full()
         .min_h(0.0)
         .fill(p.sidebar)
         .pixels_tile(grain, [theme::GRAIN_TILE as f32; 2])
         .border_sides([0.0, 1.0, 0.0, 0.0], p.border)
         .border_layout()
-        .child(sidebar_header(p))
+        .child(sidebar_header(s, p))
         .child(scope_and_search(p))
         .child(sidebar_list(s, p))
         .child(sidebar_footer(s.live.is_some(), p))
@@ -166,7 +173,7 @@ fn sidebar(s: &Shell, grain: &Pixels, p: &Palette) -> El {
 
 /// `SidebarChromeHeader`: the toggle at `--workspace-controls-left` (8) and the wordmark at
 /// `--workspace-titlebar-content-left` (52), in a `--workspace-topbar-height` bar.
-fn sidebar_header(p: &Palette) -> El {
+fn sidebar_header(s: &Shell, p: &Palette) -> El {
     let (w, h) = theme::WORDMARK_SIZE;
     row()
         .key("sidebar-header")
@@ -204,6 +211,55 @@ fn sidebar_header(p: &Palette) -> El {
                         .a11y_hidden(),
                 ),
         )
+        // Electron's `HistoryNavigationButton`s beside the brand (`gap-1`, ghost `icon-sm`).
+        .child(
+            row()
+                .ml(4.0)
+                .child(history_button(true, s.history.can_go_back(), p))
+                .child(history_button(false, s.history.can_go_forward(), p)),
+        )
+}
+
+/// Go back or Go forward. The renderer's router knows only whether a page is behind, so it
+/// never disables Go forward; this window knows both, and says so.
+fn history_button(back: bool, can: bool, p: &Palette) -> El {
+    let (key, label, glyph, what) = if back {
+        (
+            "history-back",
+            "Go back",
+            &theme::ARROW_LEFT,
+            "Returns to what this window showed before, with the sidebar's scroll and the control that had focus (⌘[).",
+        )
+    } else {
+        (
+            "history-forward",
+            "Go forward",
+            &theme::ARROW_RIGHT,
+            "Opens again what Go back left (⌘]).",
+        )
+    };
+    let el = row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .description(what)
+        .aria_disabled(!can)
+        .focusable(can)
+        .hover_fill(if can {
+            p.accent
+        } else {
+            rune::Color::TRANSPARENT
+        })
+        .focus_ring(2.0, -2.0, p.ring)
+        .opacity(if can { 1.0 } else { 0.64 })
+        .on_press(move |s: &mut Shell, tx: &mut Tx| {
+            if back {
+                s.back(tx);
+            } else {
+                s.forward(tx);
+            }
+        });
+    icon_button(el, glyph, 28.0, 14.0, p.sidebar_icon)
 }
 
 /// The fixed group above the list (`SidebarGroup gap-1`): the project select and search.
@@ -297,13 +353,21 @@ fn sidebar_list(s: &Shell, p: &Palette) -> El {
             list = list.child(shelf(host, sessions.len(), p));
         }
         for session in sessions {
+            let target = Target::session(&session.host, &session.id);
+            let folder = s
+                .history
+                .folder_open(&target.key("session"), s.live.is_some());
             list = list.child(session_row(
                 session,
                 open,
-                s.menu.as_ref() == Some(&Target::session(&session.host, &session.id)),
+                s.menu.as_ref() == Some(&target),
+                folder,
+                &s.operator,
                 p,
             ));
-            list = session_children(list, session, open, &s.operator, p);
+            if folder {
+                list = session_children(list, session, open, &s.operator, p);
+            }
         }
     }
     list
@@ -338,7 +402,14 @@ fn shelf(host: &str, count: usize, p: &Palette) -> El {
 
 /// A session's folder row (`SidebarProjectFolderHeader`): the effort or terminal icon, its name,
 /// and the collapse chevron with the hidden row menu's place beside it (`end-1.5`, two size-6).
-fn session_row(session: &Session, open: Option<&Target>, menu_open: bool, p: &Palette) -> El {
+fn session_row(
+    session: &Session,
+    open: Option<&Target>,
+    menu_open: bool,
+    folder: bool,
+    op: &Operator,
+    p: &Palette,
+) -> El {
     let target = Target::session(&session.host, &session.id);
     let (what, glyph) = match session.kind {
         SessionKind::Effort => ("effort", &theme::EFFORT),
@@ -364,18 +435,51 @@ fn session_row(session: &Session, open: Option<&Target>, menu_open: bool, p: &Pa
                 .min_w(0.0)
                 .truncate(),
         );
+    if !folder {
+        // A closed folder says what it hides: the questions waiting, else its blocks' count.
+        let asks = session
+            .inbox
+            .iter()
+            .filter(|i| i.kind == InboxKind::Ask && i.actionable && !op.is_archived(session, i))
+            .count();
+        option = option.child(if asks > 0 {
+            row()
+                .key(target.key("needs-you"))
+                .label(format!("{asks} needs you"))
+                .gap(4.0)
+                .center_y()
+                .child(icon(&theme::CIRCLE_HELP, 12.0).color(p.warning_fg))
+                .child(text(asks.to_string()).font(XS).color(p.warning_fg))
+        } else {
+            text(session.workers.len().to_string())
+                .font(XS)
+                .color(p.muted)
+        });
+    }
+    let fold_key = target.key("session");
     let mut trailing = row()
         .pin(None, Some(4.0), Some(6.0), None) // absolute inset-y-0 end-1.5, items-center
         .child(icon_button(
-            chrome(
-                target.key("collapse"),
-                "Collapse",
-                &format!("Collapses {} in the sidebar.", session.name),
-            )
-            .label(format!("Collapse {}", session.name))
-            .expanded(true)
-            .radius(6.0),
-            &theme::CHEVRON_DOWN,
+            row()
+                .key(target.key("collapse"))
+                .role("button")
+                .label(format!(
+                    "{} {}",
+                    if folder { "Collapse" } else { "Expand" },
+                    session.name
+                ))
+                .description(format!(
+                    "Shows or hides the blocks of {} on host {} in the sidebar. Left and Right on its row do the same.",
+                    session.name, session.host
+                ))
+                .expanded(folder)
+                .hover_fill(p.accent)
+                .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                    tx.instant();
+                    s.history.set_folder(fold_key.clone(), !folder);
+                })
+                .radius(6.0),
+            if folder { &theme::CHEVRON_DOWN } else { &theme::CHEVRON_RIGHT },
             24.0,
             12.0,
             p.muted,
@@ -914,9 +1018,12 @@ fn conversation(s: &Shell, docked: bool, p: &Palette) -> El {
                                 shown.map(|shown| harness_label(target, worker, shown, p)),
                                 p,
                             )
-                            .grow(1.0)
-                            .min_w(0.0),
+                            // `flex-auto`: from its own width, so the chips after it give way
+                            // first. Rune's `grow` starts from none, hence the spacer instead.
+                            .shrink()
+                            .clip_corners([0.0; 4]),
                         )
+                        .child(row().grow(1.0))
                         .child(open_in_rex(target, session, worker, p));
                     if let Some(shown) = shown {
                         bar = bar.child(checkout_chip(target, worker, shown, p));
@@ -1009,7 +1116,8 @@ fn harness_label(target: &Target, worker: &Worker, shown: &Presentation, p: &Pal
             worker.name
         ))
         .min_w(24.0)
-        .shrink()
+        // `shrink-[1000]`: the harness name gives way before the block's title loses a letter.
+        .shrink_by(1000.0)
         .gap(4.0)
         .center_y()
         .child(text("·").font(XS).color(p.muted).a11y_hidden())
@@ -1055,7 +1163,8 @@ fn checkout_chip(target: &Target, worker: &Worker, shown: &Presentation, p: &Pal
         ))
         .min_w(24.0)
         .max_w(256.0)
-        .shrink()
+        // The trailing chips shrink with weights so large that the breadcrumb loses no sliver.
+        .shrink_by(1000.0)
         .px(4.0)
         .gap(4.0)
         .center_y()
@@ -1067,6 +1176,7 @@ fn checkout_chip(target: &Target, worker: &Worker, shown: &Presentation, p: &Pal
                 // Menlo, not the SF Mono Rune's mono slot loads.
                 .font(XS.family(rune::tok::Family::Named("Menlo")))
                 .color(p.muted)
+                .shrink()
                 .truncate()
                 .a11y_hidden(),
         );
@@ -1075,6 +1185,7 @@ fn checkout_chip(target: &Target, worker: &Worker, shown: &Presentation, p: &Pal
             text(branch.to_owned())
                 .font(XS)
                 .color(p.muted.alpha(0.8))
+                .shrink()
                 .truncate()
                 .a11y_hidden(),
         );
@@ -1171,10 +1282,14 @@ fn breadcrumb(earlier: String, name: String, current: &str, extra: Option<El>, p
         .role("heading")
         .font(SM_MEDIUM)
         .color(p.fg)
-        .shrink()
+        // `shrink-0`, capped by its row: the effort's name and the chips give way first, so the
+        // block stays named at 200 % text and in an intermediate window (EFT-340).
+        .shrink_by(0.001)
         .truncate();
+    // `[&>ol]:justify-end`: what overflows is cut at the start, the effort's name, not the block's.
     row()
         .gap(12.0)
+        .justify_end()
         .center_y()
         .child(
             row()
@@ -1963,15 +2078,22 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
             .iter()
             .any(|i| i.kind == InboxKind::Ask && !s.operator.is_archived(x, i))
     });
+    let reads_session = s.live.is_none();
+    let shown = shown_panel(s);
     let tab = |panel: Panel, id: &str, title: &'static str, glyph: &'static Icon, count: usize| {
-        let active = s.panel == panel;
+        let active = shown == panel;
         let mut el = row()
             .key(format!("inspector-tab:{id}"))
             .role("tab")
             .label(title)
-            .description(format!("Shows the {title} surface of the workspace panel."))
+            .description(format!(
+                "Shows the {title} surface of the workspace panel. Left and Right move between tabs; Return or Space opens one."
+            ))
+            .controls(format!("inspector-{id}"))
             .checked(active)
             .focusable(true)
+            // Base UI's tabs: Tab reaches the open one, arrows move focus, Return or Space opens.
+            .focus_selected(active)
             .focus_ring(2.0, -2.0, p.ring)
             .hover_fill(p.accent)
             .on_press(move |s: &mut Shell, tx: &mut Tx| {
@@ -2013,7 +2135,7 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
         }
         el
     };
-    let (title, mut surface) = match s.panel {
+    let (title, mut surface) = match shown {
         Panel::Session => ("Session", session_surface(s, target, p)),
         Panel::Inbox => ("Inbox", inbox_surface(s, target, width, p)),
         Panel::Work => ("Work", empty_row("work-empty", "No tickets or PRs yet.", p)),
@@ -2024,7 +2146,7 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
         Panel::Bursts => ("Bursts", bursts_surface(s, target, p)),
     };
     // The other surfaces describe the fixture, so they must not speak for a real engine.
-    if s.live.is_some() && !matches!(s.panel, Panel::Bursts | Panel::Inbox) {
+    if s.live.is_some() && !matches!(shown, Panel::Bursts | Panel::Inbox) {
         surface = empty_row("panel-unread", "Not read from the engine in this build.", p);
     }
     let panel = col()
@@ -2038,18 +2160,18 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
                 .key("inspector-tabs")
                 .role("tablist")
                 .label("Workspace panel")
+                .focus_group()
+                .focus_group_axis(FocusGroupAxis::Horizontal)
+                .no_focus_follows()
                 .h(theme::TOPBAR_H)
                 .pl(8.0)
                 .pr(40.0)
                 .gap(4.0)
                 .center_y()
-                .child(tab(
-                    Panel::Session,
-                    "session",
-                    "Session",
-                    &theme::ACTIVITY,
-                    0,
-                ))
+                .children(
+                    reads_session
+                        .then(|| tab(Panel::Session, "session", "Session", &theme::ACTIVITY, 0)),
+                )
                 .child(tab(Panel::Inbox, "inbox", "Inbox", &theme::INBOX, inbox))
                 .child(tab(Panel::Work, "work", "Work", &theme::LIST_TODO, 0))
                 .child(tab(Panel::Blocks, "blocks", "Blocks", &theme::BOXES, 0))
@@ -2103,6 +2225,15 @@ fn empty_row(key: &str, line: &str, p: &Palette) -> El {
         .wrap()
         .px(10.0)
         .py(6.0)
+}
+
+/// `offeredTab`: Session needs a client that reads harness sessions. A live window reads none,
+/// so it opens on Inbox and shows the effort's tabs, as a browser on the gateway does.
+fn shown_panel(s: &Shell) -> Panel {
+    match s.panel {
+        Panel::Session if s.live.is_some() => Panel::Inbox,
+        panel => panel,
+    }
 }
 
 /// `SessionSurface` with no harness session: what React says when none is recorded.
