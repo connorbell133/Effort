@@ -280,6 +280,11 @@ function distribution(root) {
 
 test("the packaged relay reads the connection and password from the effort home", { timeout: 20_000 }, async t => {
   const studio = await owner("studio");
+  const studioSettings = { rows: [{ key: "interval", value: 9, source: "effort", area: "Effort" }] };
+  studio.handlers.settings = async (...args) => {
+    studio.calls.push(["settings", ...args]);
+    return studioSettings;
+  };
   const root = mkdtempSync(join(tmpdir(), "rune relay "));
   t.after(() => (studio.close(), rmSync(root, { recursive: true, force: true })));
   const { script, node, gateway } = distribution(root);
@@ -304,6 +309,9 @@ test("the packaged relay reads the connection and password from the effort home"
   child.stdin.write(JSON.stringify({ version: 1, id: 3, op: "block.send", params: { effort: "Atlas", block: "block:a", text: "go" } }) + "\n");
   assert.deepEqual((await next()).result, { status: "delivered" });
   assert.deepEqual(sends(studio), [["send", "Atlas", "block:a", "go"]]);
+  child.stdin.write(JSON.stringify({ version: 1, id: 4, op: "settings", params: { effort: "Atlas" } }) + "\n");
+  assert.deepEqual((await next()).result, studioSettings);
+  assert.deepEqual(studio.calls.filter(([method]) => method === "settings"), [["settings", "Atlas"]]);
 
   const exited = new Promise(done => child.once("exit", done));
   child.stdin.end();
