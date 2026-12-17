@@ -4,6 +4,7 @@
 //! first ([`recovery`]).
 
 mod board;
+pub mod config;
 mod installed;
 pub mod recovery;
 pub mod transport;
@@ -148,6 +149,19 @@ pub enum Update {
     },
     /// A write or receipt lookup was answered or lost: [`Reads::submissions`] changed.
     Submissions,
+    /// A settings or project setup call for `session` was answered, refused or lost.
+    /// `id` grows with each call on a host (0 for a call refused before it was sent), so the
+    /// newer of two answers about the same thing can be told apart.
+    Config {
+        host: String,
+        session: String,
+        id: u64,
+        reply: config::Reply,
+    },
+    /// Some client saved settings or a project's setup on `host`: read them again.
+    ConfigChanged {
+        host: String,
+    },
 }
 
 #[derive(Default)]
@@ -168,6 +182,8 @@ struct Link {
     boards: HashMap<String, Board>,
     /// Unanswered writes and receipt lookups.
     writes: HashMap<u64, writes::Flight>,
+    /// Unanswered settings and project setup calls.
+    config: HashMap<u64, config::Pending>,
 }
 
 /// The desktop keeps the last 400 lines of a screen.
@@ -209,10 +225,13 @@ impl Reads {
         let Ok(mut frame) = serde_json::from_str::<Value>(line) else {
             return vec![];
         };
-        if let Some(id) = frame["id"].as_u64()
-            && self.write_frame(host, id, &frame)
-        {
-            return vec![Update::Submissions];
+        if let Some(id) = frame["id"].as_u64() {
+            if self.write_frame(host, id, &frame) {
+                return vec![Update::Submissions];
+            }
+            if let Some(update) = self.config_frame(host, id, &frame) {
+                return vec![update];
+            }
         }
         let Some(link) = self.links.get_mut(host) else {
             return vec![];
@@ -328,6 +347,7 @@ impl Reads {
         if self.lose_writes(host, false) {
             updates.push(Update::Submissions);
         }
+        updates.extend(self.lose_config(host));
         updates
     }
 
@@ -450,6 +470,9 @@ impl Reads {
     }
 
     fn event(&mut self, host: &str, event: &Value) -> Vec<Update> {
+        if event["event"] == "effort.config_changed" {
+            return vec![Update::ConfigChanged { host: host.into() }];
+        }
         if event["event"] != "transcript.changed" {
             return vec![];
         }

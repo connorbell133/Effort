@@ -49,8 +49,14 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         .w_full()
         .h_full()
         .fill(p.bg)
-        .child(sidebar(s, grain, theme::sidebar_width(window), &p))
-        .child(conversation(s, docked.is_some(), window, &p));
+        .child(sidebar(s, grain, theme::sidebar_width(window), &p));
+    // Settings takes the conversation's place, and the workspace panel's, while open.
+    if let Some(state) = &s.settings {
+        return shell
+            .child(crate::settings::view::page(s, state, &p))
+            .children(crate::settings::view::discard_dialog(state, &p));
+    }
+    shell = shell.child(conversation(s, docked.is_some(), window, &p));
     if let (Some(width), Some(target)) = (docked, &worker) {
         shell = shell.child(inspector_panel(s, target, width, false, &p));
     }
@@ -964,7 +970,17 @@ fn sidebar_footer(live: bool, p: &Palette) -> El {
                 .child(row().mt(8.0).h(2.0).radius(1.0).fill(p.muted_surface)),
         )
         .child(row().child(icon_button(
-            chrome("settings", "Settings", "Opens Settings."),
+            row()
+                .key("settings")
+                .role("button")
+                .label("Settings")
+                .description(
+                    "Opens Settings for an effort on its own host: its checkout policy and project setup.",
+                )
+                .focusable(true)
+                .focus_ring(2.0, -2.0, p.ring)
+                .hover_fill(p.row_hover)
+                .on_press(|s: &mut Shell, tx: &mut Tx| s.open_settings("settings", tx)),
             &theme::SETTINGS,
             32.0,
             16.0,

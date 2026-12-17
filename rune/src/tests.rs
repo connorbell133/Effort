@@ -13,7 +13,7 @@ fn window() -> Runtime<Shell> {
     window_sized(shell().size)
 }
 
-fn window_sized(size: (f32, f32)) -> Runtime<Shell> {
+pub(crate) fn window_sized(size: (f32, f32)) -> Runtime<Shell> {
     let mut rt = rune::App::new(shell()).headless_runtime(size, Env::new(false, 1.0));
     rt.frame(0.0);
     rt
@@ -44,7 +44,7 @@ fn transcript_lines(nodes: &[Value], target: &Target) -> Option<Vec<Value>> {
     )
 }
 
-fn press(rt: &mut Runtime<Shell>, key: Key) {
+pub(crate) fn press(rt: &mut Runtime<Shell>, key: Key) {
     rt.key(KeyEvent {
         key,
         mods: Default::default(),
@@ -52,7 +52,7 @@ fn press(rt: &mut Runtime<Shell>, key: Key) {
     rt.frame(0.0);
 }
 
-fn act(rt: &mut Runtime<Shell>, key: &str, action: Action) {
+pub(crate) fn act(rt: &mut Runtime<Shell>, key: &str, action: Action) {
     assert!(
         rt.accessibility_action(key, action, None),
         "{key} refused {action:?}"
@@ -66,7 +66,7 @@ fn open_by_keyboard(rt: &mut Runtime<Shell>, target: &Target) {
     press(rt, Key::Enter);
 }
 
-fn read<T>(rt: &mut Runtime<Shell>, f: impl FnOnce(&Shell) -> T) -> T {
+pub(crate) fn read<T>(rt: &mut Runtime<Shell>, f: impl FnOnce(&Shell) -> T) -> T {
     let mut out = None;
     rt.update(|s, _| out = Some(f(s)));
     rt.frame(0.0);
@@ -80,20 +80,20 @@ fn flatten(node: &Value, out: &mut Vec<Value>) {
     }
 }
 
-fn tree(rt: &Runtime<Shell>) -> Vec<Value> {
+pub(crate) fn tree(rt: &Runtime<Shell>) -> Vec<Value> {
     let mut nodes = Vec::new();
     flatten(&rt.accessibility_json(), &mut nodes);
     nodes
 }
 
-fn node(nodes: &[Value], key: &str) -> Option<Value> {
+pub(crate) fn node(nodes: &[Value], key: &str) -> Option<Value> {
     let mut found = nodes.iter().filter(|n| n["key"] == key);
     let node = found.next().cloned();
     assert!(found.next().is_none(), "{key} is not unique");
     node
 }
 
-fn has_state(node: &Value, state: &str) -> bool {
+pub(crate) fn has_state(node: &Value, state: &str) -> bool {
     node["states"]
         .as_array()
         .is_some_and(|s| s.iter().any(|v| v == state))
@@ -278,7 +278,8 @@ fn replays_the_navigation_fixture_through_the_window() {
         for n in nodes.iter().filter(|n| n["role"] == "button") {
             // Only local presentation acts: an effort row's menu trigger, the workspace panel's
             // toggle and its Config disclosure, and burst rows, the dashboard's tabs and Blocks
-            // rows (which open a worker), Back and Forward.
+            // rows (which open a worker), Back and Forward, and
+            // Settings, which reads and writes nothing without an engine.
             if n["key"].as_str().is_some_and(|k| {
                 [
                     "row-menu:",
@@ -293,7 +294,13 @@ fn replays_the_navigation_fixture_through_the_window() {
                 ]
                 .iter()
                 .any(|p| k.starts_with(p))
-                    || ["right-panel-toggle", "history-back", "history-forward"].contains(&k)
+                    || [
+                        "right-panel-toggle",
+                        "history-back",
+                        "history-forward",
+                        "settings",
+                    ]
+                    .contains(&k)
             }) {
                 continue;
             }
@@ -438,7 +445,10 @@ fn arrow_keys_move_through_the_sidebar_and_return_opens() {
         read(&mut rt, |s| s.nav.open_target().cloned()),
         Some(Target::worker("studio", "atlas", "b"))
     );
-    // Tab leaves the list for the conversation's controls, in reading order.
+    // Tab leaves the list for the sidebar's Settings, then the conversation's controls, in
+    // reading order.
+    press(&mut rt, Key::Tab);
+    assert_eq!(focused(&rt), ["settings"]);
     press(&mut rt, Key::Tab);
     assert_eq!(focused(&rt), ["composer:studio:atlas:b"]);
 }
@@ -573,7 +583,7 @@ fn effort_upkeep_is_in_the_effort_rows_actions_menu() {
     ));
 }
 
-fn rect(rt: &Runtime<Shell>, key: &str) -> [f32; 4] {
+pub(crate) fn rect(rt: &Runtime<Shell>, key: &str) -> [f32; 4] {
     let found: Vec<_> = rt
         .elements()
         .into_iter()
@@ -767,7 +777,7 @@ for line in sys.stdin:
 "#;
 
 /// Frames the window until `done`, applying updates the way `poll` does.
-fn pump(rt: &mut Runtime<Shell>, what: &str, done: impl Fn(&[Value]) -> bool) {
+pub(crate) fn pump(rt: &mut Runtime<Shell>, what: &str, done: impl Fn(&[Value]) -> bool) {
     let start = std::time::Instant::now();
     let deadline = start + std::time::Duration::from_secs(20);
     loop {
