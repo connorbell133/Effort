@@ -19,7 +19,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -57,6 +57,15 @@ const until = async (what, read, ms = 40000) => {
   }
 };
 const sha = path => createHash("sha256").update(readFileSync(path)).digest("hex");
+/** One digest of a folder: every file's relative path and bytes, in sorted order. */
+const tree = dir => {
+  const h = createHash("sha256");
+  for (const f of readdirSync(dir, { recursive: true }).sort()) {
+    const p = join(dir, f);
+    if (statSync(p).isFile()) h.update(`${f}\0`).update(readFileSync(p));
+  }
+  return h.digest("hex");
+};
 const plist = key => execFileSync("plutil", ["-extract", key, "raw", "-o", "-", join(electronApp, "Contents/Info.plist")], { encoding: "utf8" }).trim();
 const require = createRequire(join(env0.CODE_PLAYWRIGHT ?? "/nonexistent", "package.json"));
 const { chromium } = require("playwright-core");
@@ -79,7 +88,7 @@ for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => { try { res
 const before = { front: front(), pasteboard: board("digest") };
 log("stage", { host: "local", stage, effort, workers: { A: a, B: b }, ports: { cdp: cdpPort, bridge: bridgePort },
   electron: { app: electronApp, bundle: plist("CFBundleIdentifier"), version: plist("CFBundleShortVersionString"), source: sourceApp,
-    asar: sha(join(electronApp, "Contents/Resources/app.asar")) },
+    renderer: tree(join(electronApp, "Contents/Resources/app/out/renderer")), executable: sha(join(electronApp, "Contents/MacOS/Effort")) },
   rune: { binary: rune, sha256: sha(rune), state: runeState }, copy, fontSize: fontSize ?? null, before });
 
 const opened = new Set();
