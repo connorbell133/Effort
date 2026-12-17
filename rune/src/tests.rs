@@ -699,7 +699,7 @@ fn matches_the_renderer_geometry() {
 #[test]
 fn the_inspector_docks_by_the_renderers_rule() {
     use view::inspector_width;
-    let beside = |window| inspector_width(window, theme::sidebar_width(window));
+    let beside = |window| inspector_width(window, theme::sidebar_width(window, None));
     assert_eq!(beside(960.0), None);
     assert_eq!(beside(1031.0), None, "a 759-point row is a sheet");
     assert_eq!(beside(1032.0), Some(320.0), "docked at its narrowest");
@@ -1174,7 +1174,7 @@ fn working_indicators_turn_as_the_renderers_do() {
             .collect();
         assert!(!phases.is_empty());
         for (rect, phase) in phases {
-            let row_spinner = rect[0] < theme::sidebar_width(960.0);
+            let row_spinner = rect[0] < theme::sidebar_width(960.0, None);
             if row_spinner || !reduced {
                 assert!(phase > 0.0, "turning at {rect:?} (reduced: {reduced})");
             } else {
@@ -3012,6 +3012,7 @@ fn the_dashboard_shows_owners_and_binds_archive_to_its_preview() {
 }
 
 mod navigation;
+mod sidebar;
 
 /// Workers `a` and `b` change the same file name; `a`'s first diff is answered only after `b`'s
 /// has been, and the Board patch that follows shows the window has taken both replies. `e` has no

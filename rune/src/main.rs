@@ -11,6 +11,7 @@ mod navigation;
 mod operator;
 mod route;
 mod settings;
+mod sidebar;
 mod terminal;
 mod theme;
 mod view;
@@ -40,10 +41,9 @@ pub struct Shell {
     /// The workspace panel: its open tab, whether the docked panel was closed, whether the
     /// narrow sheet is open, and whether the open burst's Config disclosure is expanded.
     panel: Panel,
-    /// The sidebar's two open states, kept apart as `SidebarProvider` keeps them: collapsed out
-    /// of a wide window's row, and the narrow window's drawer open (closed by navigation).
-    sidebar_closed: bool,
-    drawer_open: bool,
+    /// The sidebar's two open states, kept apart as `SidebarProvider` keeps them, and the wide
+    /// window's chosen width.
+    sidebar: sidebar::Sidebar,
     dock_closed: bool,
     sheet_open: bool,
     burst_config: bool,
@@ -115,8 +115,7 @@ impl Shell {
             ),
             presentation: fixture::presentation(&trace),
             panel: Panel::default(),
-            sidebar_closed: false,
-            drawer_open: false,
+            sidebar: Default::default(),
             dock_closed: false,
             sheet_open: false,
             burst_config: false,

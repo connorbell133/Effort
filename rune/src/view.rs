@@ -8,8 +8,9 @@
 //! chrome the renderer shows (search, setup guide, panel toggles) is drawn but not connected.
 
 use rune::{
-    BackdropBlur, Current, Cx, El, FocusGroupAxis, Icon, LiveRegion, LoopSpec, Pixels, ScrollSpec,
-    Shadow, TextEdit, Tx, col, icon, row, text, text_input,
+    BackdropBlur, Current, Cursor, Cx, Drag, El, FocusGroupAxis, Icon, Key, KeyEvent, LiveRegion,
+    LoopSpec, Mods, Orientation, Pixels, ScrollSpec, Shadow, TextEdit, Tx, col, icon, row, text,
+    text_input,
 };
 
 use crate::engine::recovery::State;
@@ -40,8 +41,10 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     // The workspace panel belongs to an open worker: docked beside it where the window is wide
     // enough (open until toggled closed), else a sheet over the window (closed until opened).
     let worker = s.nav.open_target().filter(|t| t.worker.is_some()).cloned();
-    // The sidebar's place in the row: none while it is a drawer or collapsed (`offcanvas`).
-    let side = sidebar_docked(s, window).then(|| theme::sidebar_width(window));
+    // The sidebar's place in the row: none while it is a drawer or collapsed (`offcanvas`), or
+    // while a drag past the collapse point draws it out of the row, as Electron slides it off.
+    let shown = sidebar_docked(s, window).then(|| theme::sidebar_width(window, s.sidebar.width));
+    let side = shown.filter(|_| !s.sidebar.collapsing);
     let dock = inspector_width(window, side.unwrap_or(0.0));
     let docked = dock.filter(|_| worker.is_some() && !s.dock_closed);
     let sheet = worker.as_ref().filter(|_| dock.is_none() && s.sheet_open);
@@ -56,7 +59,7 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         .w_full()
         .h_full()
         .fill(p.bg)
-        .children(side.map(|width| sidebar(s, grain, width, false, window, &p)))
+        .children(shown.map(|width| sidebar(s, grain, width, false, window, &p)))
         .on_window_focus(|s: &mut Shell, focused, tx| {
             s.terminal.core.window_focused = focused;
             tx.request_poll();
@@ -71,7 +74,8 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
             .child(crate::settings::view::modal(s, state, window, &p))
             .children(crate::settings::view::discard_dialog(state, &p));
     }
-    shell = shell.child(conversation(s, docked.is_some(), inset, window, &p));
+    // Under the sidebar, so the rail's half over the conversation takes the pointer (`z-20`).
+    shell = shell.child(conversation(s, docked.is_some(), inset, window, &p).paint_order(-1));
     if let (Some(width), Some(target)) = (docked, &worker) {
         shell = shell.child(inspector_panel(s, target, width, false, &p));
     }
@@ -154,13 +158,13 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     }
     shell
         .children(toggle)
-        .children(sidebar_overlay(s, grain, side.is_some(), window, &p))
+        .children(sidebar_overlay(s, grain, shown.is_some(), window, &p))
 }
 
 /// Whether the sidebar takes its place in the row: open (`SidebarProvider`'s `open`) in a window
 /// too wide for the drawer.
 pub fn sidebar_docked(s: &Shell, window: f32) -> bool {
-    !theme::sidebar_is_drawer(window) && !s.sidebar_closed
+    !theme::sidebar_is_drawer(window) && !s.sidebar.closed
 }
 
 /// `COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS`: with no sidebar beside it, a top bar starts its
@@ -177,7 +181,7 @@ pub(crate) fn titlebar_inset(sidebar_docked: bool, window: f32) -> f32 {
 /// toggle in its header), else `SidebarControl`, the toggle fixed at the top left over the
 /// sidebar's header or the conversation, last in the Tab order as it is last in Electron's DOM.
 fn sidebar_overlay(s: &Shell, grain: &Pixels, docked: bool, window: f32, p: &Palette) -> Vec<El> {
-    if theme::sidebar_is_drawer(window) && s.drawer_open {
+    if theme::sidebar_is_drawer(window) && s.sidebar.drawer_open {
         return vec![
             sheet_backdrop(p),
             sidebar(
@@ -283,7 +287,12 @@ fn sidebar(s: &Shell, grain: &Pixels, width: f32, drawer: bool, window: f32, p: 
         .child(sidebar_list(s, p))
         .child(sidebar_footer(s.live.is_some(), p));
     if !drawer {
-        return el;
+        let el = el.child(sidebar_rail(width, window, p));
+        return if s.sidebar.collapsing {
+            el.pin(Some(-width), Some(0.0), None, Some(0.0))
+        } else {
+            el
+        };
     }
     el.role("dialog")
         .pin(Some(0.0), Some(0.0), None, Some(0.0))
@@ -296,6 +305,62 @@ fn sidebar(s: &Shell, grain: &Pixels, width: f32, drawer: bool, window: f32, p: 
             inset: false,
         })
         .modal_tx(true, |s: &mut Shell, tx: &mut Tx| s.close_drawer(tx))
+}
+
+/// `SidebarRail` beside a sidebar `width` wide: a 16-point strip over its right edge
+/// (`-right-2 w-4`), a 2-point line at the edge while the pointer is on it. Dragging it sets the
+/// width within the window's bounds, a double-click resets it. Out of the Tab order as Electron's
+/// `tabIndex={-1}` rail is, but a window splitter once focused (a press or assistive technology),
+/// so arrow keys, Home, End and Return do the same, and its actions name each operation.
+fn sidebar_rail(width: f32, window: f32, p: &Palette) -> El {
+    let (min, max) = (theme::sidebar_min_width(), theme::sidebar_max_width(window));
+    row()
+        .key("sidebar-rail")
+        .role("separator")
+        .orientation(Orientation::Vertical)
+        .label("Resize main sidebar")
+        .description(format!(
+            "Drag to change the sidebar's width, from {min:.0} to {max:.0} points in this window; the conversation takes the rest and never gets narrower than 640. Left and Right change it by 16 points, Home and End go to the narrowest and widest. Double-click or press Return to reset it. Dragging almost to the window's edge collapses the sidebar (⌘B shows it again). The width and whether the sidebar shows are kept for the next launch."
+        ))
+        .range_value(width.into(), min.into(), max.into())
+        .range_step(crate::sidebar::STEP.into())
+        .pin(None, Some(0.0), Some(-8.0), Some(0.0))
+        .w(16.0)
+        .cursor(Cursor::ResizeColumn)
+        .focusable(true)
+        .tab_index(-1)
+        .focus_ring(2.0, -2.0, p.ring)
+        .hover_group_pointer()
+        .on_drag(move |s: &mut Shell, d: &mut Drag, tx: &mut Tx| s.drag_sidebar(d, window, tx))
+        .on_double_press(|s: &mut Shell, tx: &mut Tx| s.sidebar.reset(tx))
+        .on_step(move |s: &mut Shell, steps, tx: &mut Tx| {
+            let to = width + steps as f32 * crate::sidebar::STEP;
+            s.sidebar.resize(window, to, tx)
+        })
+        .on_step_limit(move |s: &mut Shell, end, tx: &mut Tx| {
+            s.sidebar.resize(window, if end { max } else { min }, tx)
+        })
+        .on_set_value(move |s: &mut Shell, to, tx: &mut Tx| {
+            s.sidebar.resize(window, to as f32, tx)
+        })
+        .on_key(|s: &mut Shell, event: &KeyEvent, tx: &mut Tx| {
+            let reset = event.key == Key::Enter && event.mods == Mods::default();
+            if reset {
+                s.sidebar.reset(tx);
+            }
+            reset
+        })
+        .a11y_action("reset-width", "Reset sidebar width", |s: &mut Shell, tx: &mut Tx| {
+            s.sidebar.reset(tx)
+        })
+        .child(
+            row()
+                .pin(Some(8.0), Some(0.0), None, Some(0.0))
+                .w(2.0)
+                .fill(rune::Color::TRANSPARENT)
+                .group_fill(p.border)
+                .a11y_hidden(),
+        )
 }
 
 /// `SidebarTrigger`: a ghost icon button, pressed while the sidebar shows, that toggles it as
