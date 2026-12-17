@@ -516,14 +516,25 @@ impl Shell {
         let mut reread = false;
         let mut commit = None;
         match reply {
-            Reply::Settings(rows) => {
-                if id >= state.rows_id {
-                    state.rows_id = id;
-                    state.rows = Some(Ok(rows));
-                    let saved = state.cap_saved();
-                    commit = state.cap.saved(&saved);
-                }
+            Reply::Settings(rows) if id >= state.rows_id => {
+                state.rows_id = id;
+                state.rows = Some(Ok(rows));
+                let saved = state.cap_saved();
+                commit = state.cap.saved(&saved);
             }
+            // A write answers with its own key's rows: they replace those rows and keep the rest.
+            Reply::Written(written) if id >= state.rows_id => {
+                state.rows_id = id;
+                state.cap_refused = None;
+                if let Some(Ok(rows)) = &mut state.rows {
+                    let key = |r: &SettingRow| r.key.clone();
+                    rows.retain(|r| !written.iter().any(|w| key(w) == key(r)));
+                    rows.extend(written);
+                }
+                let saved = state.cap_saved();
+                commit = state.cap.saved(&saved);
+            }
+            Reply::Settings(_) | Reply::Written(_) => {}
             Reply::Project(project) => {
                 if id >= state.project_id {
                     state.project_id = id;

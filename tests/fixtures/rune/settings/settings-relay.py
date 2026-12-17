@@ -29,12 +29,12 @@ def refuse(request, error):
 def changed():
     say({"version": 1, "event": {"event": "effort.config_changed"}})
 
-def rows():
+def rows(key=None):
     cap = store["cap"]
     return [
         {"area": "Checkout policy", "key": "burst.checkout_policy.mode", "value": "automatic", "source": "built-in", "problem": ""},
         {"area": "Checkout policy", "key": CAP, "value": cap, "source": "built-in" if cap is None else "effort", "problem": ""},
-    ]
+    ] if key is None else [r for r in rows() if r["key"] == key or r["key"].startswith(key + ".")]
 
 def project():
     return {"key": f"{host}:/work/atlas", "host": host, "root": "/work/atlas", "name": store["name"],
@@ -84,11 +84,12 @@ for line in sys.stdin:
             refuse(request, f"{CAP}: 13 is refused by this host")
             continue
         store["cap"] = json.loads(params["value"])
-        answer(request, rows())
+        # As configEdits.ts: a write answers with the rows of its own key only.
+        answer(request, rows(params["key"]))
         changed()
     elif op == "settings.unset":
         store["cap"] = None
-        answer(request, rows())
+        answer(request, rows(params["key"]))
         changed()
     elif op == "project.config.update":
         if params.get("setup_revision") not in (None, f"r{store['revision']}"):

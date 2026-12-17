@@ -452,3 +452,41 @@ fn an_older_answer_never_replaces_a_newer_one() {
         "2"
     );
 }
+
+/// The engine answers a write with its own key's rows only (`configEdits.ts`): the other rows stay.
+#[test]
+fn a_write_answer_keeps_the_rows_it_does_not_name() {
+    let mut rt = window_sized((1280.0, 800.0));
+    let row = |key: &str, v: Value| SettingRow {
+        key: key.into(),
+        value: v,
+        source: "effort".into(),
+        problem: String::new(),
+    };
+    let mode = "burst.checkout_policy.mode";
+    rt.update(|s, _| {
+        s.settings = Some(State::new(
+            "settings".into(),
+            Some(Target::session("local", "Atlas")),
+        ));
+        for (id, reply) in [
+            (
+                1,
+                Reply::Settings(vec![row(mode, "ask".into()), row(CAP_KEY, 2.into())]),
+            ),
+            (2, Reply::Written(vec![row(CAP_KEY, 4.into())])),
+        ] {
+            s.settings_update(Update::Config {
+                host: "local".into(),
+                session: "Atlas".into(),
+                id,
+                reply,
+            });
+        }
+    });
+    let (cap, kept) = read(&mut rt, |s| {
+        let state = s.settings.as_ref().unwrap();
+        (state.cap_saved(), state.row(mode).map(|r| r.value.clone()))
+    });
+    assert_eq!((cap.as_str(), kept), ("4", Some(Value::from("ask"))));
+}

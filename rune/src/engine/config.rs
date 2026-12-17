@@ -54,8 +54,10 @@ impl Call {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Reply {
-    /// Rows as saved now: from a read, or what a write returns.
+    /// Every row as saved now (`settings`).
     Settings(Vec<SettingRow>),
+    /// The rows of the key a write changed, as saved now. The engine returns only those.
+    Written(Vec<SettingRow>),
     Project(Project),
     /// What a project setup save stored.
     Saved(Project),
@@ -196,7 +198,8 @@ impl Reads {
             let parsed = match call {
                 Call::Project => project(result).map(Reply::Project),
                 Call::Setup => project(result).map(Reply::Saved),
-                _ => setting_rows(result).map(Reply::Settings),
+                Call::Settings => setting_rows(result).map(Reply::Settings),
+                Call::Set { .. } | Call::Unset { .. } => setting_rows(result).map(Reply::Written),
             };
             parsed.unwrap_or(Reply::Refused {
                 call,
