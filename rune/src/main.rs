@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod changes;
+mod code_block;
 mod dashboard;
 mod engine;
 mod fixture;
@@ -69,6 +70,8 @@ pub struct Shell {
     settings: Option<settings::State>,
     /// The open worker's live terminal, and which workers show theirs.
     terminal: terminal::Terminals,
+    /// Transcript code blocks' wrap and Copy state.
+    code: code_block::Blocks,
 }
 
 /// `RightPanelTabs`'s surfaces.
@@ -100,6 +103,7 @@ impl Shell {
             dashboard: dashboard::Dashboard::from_fixture(),
             settings: None,
             terminal: Default::default(),
+            code: Default::default(),
             grain: Pixels::from_rgba(
                 theme::GRAIN_TILE,
                 theme::GRAIN_TILE,
@@ -247,6 +251,7 @@ fn shell() -> AppSpec<Shell> {
                 | s.poll(now, tx)
                 | s.poll_mic(now, tx)
                 | s.poll_terminal(tx)
+                | s.poll_code(now)
         }),
         on_key: Some(navigation::on_key),
         ..AppSpec::new(

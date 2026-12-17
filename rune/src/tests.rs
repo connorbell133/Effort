@@ -61,7 +61,7 @@ pub(crate) fn act(rt: &mut Runtime<Shell>, key: &str, action: Action) {
 }
 
 /// Focuses a sidebar row by its accessibility ID and activates it with Return.
-fn open_by_keyboard(rt: &mut Runtime<Shell>, target: &Target) {
+pub(crate) fn open_by_keyboard(rt: &mut Runtime<Shell>, target: &Target) {
     act(rt, &target.key("worker"), Action::Focus);
     press(rt, Key::Enter);
 }

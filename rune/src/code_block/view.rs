@@ -1,0 +1,176 @@
+//! `MarkdownCodeBlock` and its frame, measured from the renderer (`chat/MarkdownCodeBlock.tsx`
+//! and `.chat-markdown-codeblock` in `index.css`). Highlighting, Run and HTML preview are not
+//! drawn.
+
+use rune::tok::{Family, TextStyle};
+use rune::{El, Tx, col, icon, row, text};
+
+use super::{Part, parts};
+use crate::Shell;
+use crate::model::Target;
+use crate::theme::{self, Palette};
+
+/// `font-mono` at `--font-size-code` (13 px by default) in the frame's `leading-snug` (1.375).
+// shortcut: the default code size; read Settings → Appearance's saved size once EFT-382 lands.
+const CODE: TextStyle = TextStyle::new(13.0, 400.0)
+    .lh(13.0 * 1.375)
+    .family(Family::Mono);
+/// The header's `font-mono text-2xs`.
+const TITLE: TextStyle = TextStyle::new(11.0, 400.0).lh(16.0).family(Family::Mono);
+/// `.chat-markdown pre`'s `margin: 0.65rem 0`, between blocks and the text around them.
+const BLOCK_GAP: f32 = 0.65 * 16.0;
+
+/// A message's text: one wrapping text keyed `key`, as before, when it has no fenced block;
+/// else its stretches of text (`key:n`) and code blocks, each block keyed from `code-block` on
+/// this worker's target with the message `index` and its place `n`. `to` names the worker for
+/// the blocks' descriptions.
+pub fn message(
+    s: &Shell,
+    target: &Target,
+    index: usize,
+    key: String,
+    body: &str,
+    to: &str,
+    p: &Palette,
+) -> El {
+    let parts = parts(body);
+    if !parts.iter().any(|part| matches!(part, Part::Code { .. })) {
+        return prose(body, key, p);
+    }
+    let mut out = col().gap(BLOCK_GAP);
+    for (n, part) in parts.into_iter().enumerate() {
+        out = out.child(match part {
+            Part::Prose(t) => prose(t, format!("{key}:{n}"), p),
+            Part::Code { language, code } => block(
+                s,
+                format!("{}:{index}:{n}", target.key("code-block")),
+                language,
+                code,
+                to,
+                p,
+            ),
+        });
+    }
+    out
+}
+
+fn prose(body: &str, key: String, p: &Palette) -> El {
+    text(body.to_owned())
+        .key(key)
+        .wrap()
+        .font(theme::MESSAGE)
+        .color(p.fg)
+}
+
+/// `.chat-markdown-codeblock`: `rounded-lg border border-border/70 bg-secondary`, dark
+/// `border-transparent bg-input/32`; its header (`pt-1.5 pr-1.5 pl-3`, the language in
+/// `--contrast-foreground` at 72 %), then the code with `pre`'s `0.8rem 0.9rem` padding,
+/// wrapped (`pre-wrap`, `overflow-wrap: anywhere`) or scrolling sideways.
+fn block(s: &Shell, key: String, language: &str, code: &str, to: &str, p: &Palette) -> El {
+    let wrapped = s.code.wrapped(&key);
+    let copied = s.code.copied(&key);
+    let wrap = icon_button(
+        format!("{key}:wrap"),
+        if wrapped { "Disable line wrap" } else { "Wrap lines" },
+        format!(
+            "Wraps the long lines of this code block from {to} to the transcript's width; off, the block scrolls sideways. Changes only this window's view."
+        ),
+        &theme::TEXT_WRAP,
+        wrapped,
+        p,
+    )
+    .checked(wrapped)
+    .on_press({
+        let key = key.clone();
+        move |s: &mut Shell, _: &mut Tx| s.toggle_code_wrap(&key)
+    });
+    let copy = icon_button(
+        format!("{key}:copy"),
+        if copied { "Copied" } else { "Copy code" },
+        format!("Copies this code block from {to} to the clipboard. Runs nothing."),
+        if copied { &theme::CHECK } else { &theme::COPY },
+        false,
+        p,
+    )
+    .on_press({
+        let (key, code) = (key.clone(), code.to_owned());
+        move |s: &mut Shell, tx: &mut Tx| s.copy_code(key.clone(), code.clone(), tx)
+    });
+    let header = row()
+        .pt(6.0)
+        .pr(6.0)
+        .pl(12.0)
+        .gap(8.0)
+        .center_y()
+        .justify_between()
+        .child(
+            text(language.to_owned())
+                .font(TITLE)
+                .color(p.fg.alpha(p.fg.a * 0.72))
+                .min_w(0.0)
+                .truncate(),
+        )
+        .child(
+            row()
+                .key(format!("{key}:actions"))
+                .role("toolbar")
+                .label("Code block actions")
+                .gap(2.0)
+                .child(wrap)
+                .child(copy),
+        );
+    let code = text(code.to_owned())
+        .key(format!("{key}:code"))
+        .font(CODE)
+        .color(p.fg);
+    let code = if wrapped {
+        col().px(14.4).py(12.8).child(code.wrap())
+    } else {
+        col()
+            .key(format!("{key}:scroll"))
+            .scroll_x()
+            .child(col().px(14.4).py(12.8).child(code.nowrap()))
+    };
+    let frame = col()
+        .key(key)
+        .role("group")
+        .label("Code block")
+        .radius(8.0)
+        .child(header)
+        .child(code);
+    if p.dark {
+        frame.fill(p.input.alpha(p.input.a * 0.32))
+    } else {
+        frame.fill(p.secondary).border(1.0, p.border.alpha(0.7))
+    }
+}
+
+/// `Button size="icon-xs"` (24 at `sm`, its icon `size-3`): `secondary` while `pressed`, else
+/// `ghost-muted` (`bg-accent` on hover).
+fn icon_button(
+    key: String,
+    label: &str,
+    description: String,
+    glyph: &'static rune::Icon,
+    pressed: bool,
+    p: &Palette,
+) -> El {
+    let el = row()
+        .key(key)
+        .role("button")
+        .label(label.to_owned())
+        .description(description)
+        .focusable(true)
+        .focus_ring(2.0, -2.0, p.ring)
+        .size(24.0, 24.0)
+        .center()
+        .radius(8.0);
+    if pressed {
+        el.fill(p.secondary)
+            .hover_fill(p.secondary.alpha(p.secondary.a * 0.9))
+            .child(icon(glyph, 12.0).color(p.fg).a11y_hidden())
+    } else {
+        el.hover_fill(p.accent)
+            .child(icon(glyph, 12.0).color(p.muted).a11y_hidden())
+    }
+}
