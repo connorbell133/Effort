@@ -21,7 +21,7 @@ Run Cargo commands from `rune/` so rustup reads the pinned toolchain. The first 
 EFFORT_RUNE_ENGINE=installed cargo run --locked
 ```
 
-The window then starts empty and reads this Mac's owner through `rex-effort-engine serve --connect`, which starts the owner when none is running. From a checkout it picks the executable as the desktop does: `REX_EFFORT_ENGINE_EXECUTABLE`, then `REX_EFFORT_ENGINE_ENTRY` (run with `node`), then `rex-effort-engine` on `PATH`. The window only reads, and mutating controls stay unavailable.
+The window then starts empty and reads this Mac's owner through `rex-effort-engine serve --connect`, which starts the owner when none is running. From a checkout it picks the executable as the desktop does: `REX_EFFORT_ENGINE_EXECUTABLE`, then `REX_EFFORT_ENGINE_ENTRY` (run with `node`), then `rex-effort-engine` on `PATH`. The window reads, and it sends exactly one kind of write: a message from the composer (`block.send`, see **Answer a worker**). Every other mutating control stays unavailable.
 
 `src/engine/` holds the protocol and one relay per host, and `src/live.rs` applies its updates to the window. A reply is applied only if nothing newer asked for the same thing, and a conversation only if the current selection asked for it. A host that goes away shows `host-unavailable` and is read again when the relay reconnects. Worker rows update from ordered Board patches. Rune keeps the last Board while fetching a fresh snapshot after a gap or reconnect. A reply can establish a new engine epoch, and subsequent frames from a retired epoch are discarded.
 
@@ -29,17 +29,29 @@ Limits of this stage:
 
 - Only this Mac (`local`) is connected.
 - The workspace panel lists the effort's workers under Bursts. Its other tabs and burst details say they are not read yet, and the harness, checkout and model labels are not shown.
-- A conversation shows the latest 100 messages, and every role is drawn like a reply.
+- A conversation shows the latest 100 messages. Your messages are right-aligned bubbles and messages from Effort or another worker are attributed cards, as in the renderer; the worker's own lines are drawn like a reply.
+- A worker with nothing to show as a conversation shows its terminal instead, as the renderer's `BlockScreen` does. That means a block that is not an agent or orchestrator, or an agent with no transcript that has said nothing. Rune shows its state, role and folder, then the last 400 lines of its screen, read-only. A block whose role the engine does not give keeps its conversation. The screen comes from the desktop's read (`screen`, 64 KiB, for that block only). It is read again every 250 ms while the window shows it (every second while the window is hidden), one read at a time, and a read that comes back after the selection moved is dropped. A failed read keeps the last screen with the error above it. A host that does not offer `screen` is asked once per selection. Its ports and the saved screen of an archived block are not shown.
 - A request has no timeout: a silent owner leaves a view empty until it is selected again.
 
 `tests/live_relay.rs` and `shows_one_live_worker_in_the_window` in `src/tests.rs` are ignored by default. They check one real worker against a private Effort stage; the header of `live_relay.rs` says how to run them.
 
+## Answer a worker
+
+A worker's status comes from the engine's Board as in the renderer's `blockStatus`: **Needs you** while the Inbox holds an unconfirmed question from it, then Working, Accepted, Unfinished, Done, Exited and Idle. The sidebar row, its pill, the Bursts row and the Inbox agree because they read the same rows. The conversation's status line shows the block's own Rex state, as the renderer's header does.
+
+- **Inbox** (workspace panel) lists Questions, Merge decisions and Completion reports with the renderer's Read status, Archive status and Notification type filters. Mark read/unread and Archive/Restore are marks on this Mac only. They never answer a question: a question stays **Needs you** until the engine reports it resolved, which it does when the worker signals again. Viewing a worker reads its completion reports, also those that arrive while it is open, never its questions. After you send to a worker, its row shows Working for up to a minute, until Rex reports something newer, as the renderer's row does. The marks file holds SHA-256 digests of the renderer's `notificationKey` (host, effort, kind, ID, block, generation, text), so no question or report text is written.
+- **Composer**: Return sends and Shift+Return starts a new line. The draft belongs to that worker on that host, and it is cleared only once the write is accepted for dispatch; focus stays in the field.
+- After a send the message shows as a pending bubble with **Sending…**. Once the owner confirms it, the bubble leaves when the conversation records the message, or at once for a worker shown by its screen. The screen's text never confirms a send. If the reply is lost, the bubble stays with **Delivery not confirmed** and a **Dismiss** button. Nothing is sent again by itself. Sending the same text to that worker is refused until the notice is dismissed, because the first one may have arrived. **Dismiss** forgets the notice and sends nothing.
+- State lives in `$EFFORT_RUNE_STATE`, else `~/Library/Application Support/com.connorbell133.effort.rune-preview` for the installed preview and `~/Library/Application Support/Effort Rune` from a checkout: `requests.json` (the write journal) and `inbox.json` (the marks), both mode 0600. Both are written on background threads, so no key or button handler waits on the disk.
+
+`needs_you_answer_and_a_lost_acknowledgement_agree_everywhere` in `src/tests.rs` replays `tests/fixtures/rune/operator/needs-you-replay.json` (running, question, answer, failed startup) through a real relay process that dies after the engine has taken the first send. `scripts/operator/` runs the same flow live against a private owner and a disposable Rex worker: `stage.sh` builds the stage, `live.mjs` drives a background Rune window through its inspector (no global focus, no clipboard), `drop-ack.py` drops the first `block.send` reply after the owner answered it, and `reference.mjs` drives the same renderer in headless Chromium through a private gateway for comparison.
+
 ## Write recovery
 
-`src/engine/recovery.rs` and `writes.rs` hold the write path that the operator workflow (EFT-361) will use. No control calls it yet, so it has no visible actions.
+`src/engine/recovery.rs` and `writes.rs` hold the write path. The composer uses `block.send` through it; nothing else calls it yet.
 
 - `use_journal(path)` must succeed before anything is written. It holds an advisory lock on `path.lock` until it is dropped or the process dies, so a second opener is refused. An unreadable journal is refused too.
-- `submit(host, operation, params)` saves the identity (mode 0600) before the line is queued. An error means nothing was sent. An unfinished write with the same host, operation and inputs is not sent again.
+- `submit(host, operation, params)` records the identity and hands a snapshot to the journal's writer. The window's `Client` writes on its own thread (write, `fsync`, rename, mode 0600) and holds the line until that snapshot is durable, so it is never dispatched before its record exists and the caller never waits on the disk. A save that fails refuses the write (`journal_failed`) and a host that went away meanwhile refuses it (`unavailable`); neither was sent. `Reads` used on its own writes synchronously. An error from `submit` means nothing was sent. An unfinished write with the same host, operation and inputs is not sent again.
 - Only the operations below are accepted. The journal holds the host, operation, ID, the listed inspect fields and a SHA-256 digest of the exact inputs. It never holds message, note or task text, replies or progress. Terminal keys and answers, approvals, settings and every other write are refused here; terminal typing stays on its attachment.
 
 | Operation | Inspect fields | After a lost reply |
@@ -58,11 +70,11 @@ Limits of this stage:
 | `InspectTarget` | Inspect the original target (external effects) |
 | `InspectStatus` | Inspect progress and resources (long-running) |
 
-`dismiss` forgets an inspected submission. `tests/recovery.rs` injects the failures.
+`dismiss` forgets an inspected submission. If its save fails later, the record stays on disk and reloads as unconfirmed. `tests/recovery.rs` injects the failures, including a held writer that shows nothing leaves before its record is durable.
 
 ## The installable preview
 
-An opt-in Apple Silicon build that installs beside Effort as **Effort Rune Preview** (`com.connorbell133.effort.rune-preview`). It is not part of any release or download. It has the limits of the engine mode above: it reads this Mac's engine and sends nothing.
+An opt-in Apple Silicon build that installs beside Effort as **Effort Rune Preview** (`com.connorbell133.effort.rune-preview`). It is not part of any release or download. It has the limits of the engine mode above: it reads this Mac's engine, and its only write is a message from the composer (**Answer a worker**).
 
 Build it from `rune/` on an Apple Silicon Mac, with the toolchain above:
 
@@ -77,10 +89,11 @@ bash scripts/preview/package.sh      # dist/Effort-Rune-Preview-VERSION-arm64.dm
 ```sh
 rm -rf ~/Library/Preferences/com.connorbell133.effort.rune-preview.plist \
   "$HOME/Library/Saved Application State/com.connorbell133.effort.rune-preview.savedState" \
-  ~/Library/Caches/com.connorbell133.effort.rune-preview
+  ~/Library/Caches/com.connorbell133.effort.rune-preview \
+  "$HOME/Library/Application Support/com.connorbell133.effort.rune-preview"
 ```
 
-The preview writes no settings of its own, and nothing above belongs to Electron Effort. Do not remove `~/.rex-effort` or Effort's own data.
+The last folder is the preview's own state: its write journal and Inbox marks (**Answer a worker**). It writes no other settings, and nothing above belongs to Electron Effort. Do not remove `~/.rex-effort` or Effort's own data.
 
 **Which engine:** `REX_EFFORT_ENGINE_EXECUTABLE`, then `REX_EFFORT_ENGINE_ENTRY`, then `Effort.app` in `~/Applications` or `/Applications` (only with bundle identifier `com.connorbell133.effort`; its code signature is not checked), then `rex-effort-engine` on `PATH`. `EFFORT_RUNE_APPS=FOLDER` looks for `Effort.app` in that folder only, for checks. The relay, and any owner it starts, gets the login shell's `PATH`; a shell that gives no answer within 10 seconds is stopped and the usual folders are used.
 
@@ -130,16 +143,25 @@ Run `cargo run --locked -- --tree /tmp/effort-rune-tree.json` to export the head
 | `session:HOST:SESSION` | `list-box-option` | Sidebar row that opens a session |
 | `worker:HOST:SESSION:WORKER` | `list-box-option` | Sidebar row that opens a worker's conversation |
 | `transcript:HOST:SESSION:WORKER` | `log` | The worker's transcript, one `message:…:N` label per line |
+| `screen:HOST:SESSION:WORKER`, `screen-text:…` | `log` | A worker's terminal shown in place of its conversation (`Worker A screen`), and its text; `screen-header:…`, `screen-folder:…` and `screen-error:…` (`alert`) are its state line, folder and last read error |
 | `composer:HOST:SESSION:WORKER` | `multiline-text-input` | The draft for that worker on that host |
 | `row-menu:HOST:SESSION` | `button` | An effort row's actions menu trigger (`Atlas: actions`); press it, right-click the row, or press Shift+F10 or the Menu key on the row |
 | `sweep:HOST:SESSION`, `archive-effort:HOST:SESSION` | `menu-item` | Effort upkeep inside that menu, disabled in this build (only `focus`) |
 | `open-in-rex:HOST:SESSION:WORKER` | `button` | Open in Rex for that worker's block, disabled in this build |
 | `harness:…`, `checkout:…` (`HOST:SESSION:WORKER`) | — | The header's harness label (`Claude Code`) and checkout chip (`Checkout demo · writer`), fixture demonstration metadata |
 | `model:HOST:SESSION:WORKER` | `button` | The composer's model picker (`Model: Claude Code · Default · Medium`), disabled in this build |
-| `send:…`, `make-effort:HOST:SESSION` | `button` | Send, and a plain session's promotion in the sidebar, disabled in this build (only `focus`) |
+| `send:HOST:SESSION:WORKER` | `button` | Sends the draft to that worker on that host; enabled only live, with a draft, while the host can take it. Its description says why not |
+| `send-error:HOST:SESSION:WORKER` | `alert` | Why the last send was not dispatched |
+| `pending:HOST:SESSION:WORKER:ID`, `delivery:…:ID`, `delivery-dismiss:…:ID` | `group`, `status`, `button` | A sent message waiting for its reply, its delivery state (`Sending`, `Delivery not confirmed`), and the Dismiss that forgets the notice and sends nothing |
+| `message-author:HOST:SESSION:WORKER:N` | `group` or `heading` | Who wrote a transcript line: **You**, or a card such as **Kickoff from Effort** or **Message from Worker B** |
+| `worker-status:HOST:SESSION:WORKER` | — | The sidebar row's status pill, hidden from accessibility; the row's description ends `Status: Needs you.` |
+| `inbox-filter:{read,archive,kind}`, `inbox-filter-option:FILTER:VALUE` | `button`, `list-box-option` | The Inbox filters and their options |
+| `inbox-{ask,merge,done}:HOST:SESSION` | `group` | The Inbox sections |
+| `inbox-item:HOST:SESSION:ITEM`, `inbox-read:…`, `inbox-archive:…` | `button` | A notification (opens its worker), Mark read/unread and Archive/Restore |
+| `make-effort:HOST:SESSION` | `button` | A plain session's promotion in the sidebar, disabled in this build (only `focus`) |
 | `right-panel-toggle` | `button` | Shows or hides the workspace panel of an open worker; inside the sheet while the sheet is open |
 | `inspector:HOST:SESSION:WORKER` | `complementary` or `dialog` | The workspace panel: docked at 380 points when the window leaves the chat room for it (1016 points wide or more), else a sheet `min(42vw, 28rem)` wide that Escape closes |
-| `inspector-tab:{session,inbox,work,blocks,bursts}` | `tab` | The panel's tabs; `inspector-{tab}` is the open `tab-panel` |
+| `inspector-tab:{session,inbox,work,blocks,bursts}` | `tab` | The panel's tabs; `inspector-{tab}` is the open `tab-panel` and `inspector-tab-count:{tab}` a tab's count, amber on Inbox while a question waits |
 | `burst:HOST:SESSION:WORKER`, `burst-config:HOST:SESSION:WORKER` | `button` | Under Bursts: a running burst (opens its conversation; the open one is `current`) and the open burst's Config disclosure |
 | `conversation-status` | `status` | The worker's state, or a link error such as `host-not-found` |
 

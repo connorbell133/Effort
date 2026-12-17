@@ -5,7 +5,8 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-use super::{WorkerRow, string};
+use super::{Rows, WorkerRow, string};
+use crate::model::{InboxItem, InboxKind};
 
 /// Each direct owner identifies itself as local. The caller binds it to the UI host.
 const OWNER: &str = "local";
@@ -59,7 +60,7 @@ pub(super) enum Disconnect {
 
 pub(super) enum Patch {
     Ignored,
-    Applied(Option<Vec<WorkerRow>>),
+    Applied(Option<Rows>),
     Refresh(Option<Revision>),
 }
 
@@ -95,11 +96,11 @@ impl Board {
                 .is_some_and(|old| old.covers(revision))
     }
 
-    pub(super) fn workers(&self) -> Option<Vec<WorkerRow>> {
+    pub(super) fn workers(&self) -> Option<Rows> {
         if self.reconnecting.is_some() {
             return None;
         }
-        workers(self.home.as_ref()?)
+        rows(self.home.as_ref()?)
     }
 
     pub(super) fn snapshot(
@@ -107,7 +108,7 @@ impl Board {
         effort: &str,
         home: Value,
         legacy_owner: bool,
-    ) -> Result<Option<Vec<WorkerRow>>, ()> {
+    ) -> Result<Option<Rows>, ()> {
         if !home["host"].is_string() || !home["name"].is_string() {
             return Err(());
         }
@@ -135,7 +136,7 @@ impl Board {
             _ => {}
         }
 
-        let rows = workers(&home).ok_or(())?;
+        let rows = rows(&home).ok_or(())?;
         if let Some(old) = self
             .revision
             .take()
@@ -194,10 +195,10 @@ impl Board {
         let Some(updated) = apply(home, patch) else {
             return Patch::Refresh(next);
         };
-        let rows = if updated["blocks"] == home["blocks"] {
+        let rows = if updated["blocks"] == home["blocks"] && updated["inbox"] == home["inbox"] {
             None
         } else {
-            let Some(rows) = workers(&updated) else {
+            let Some(rows) = rows(&updated) else {
                 return Patch::Refresh(next);
             };
             Some(rows)
@@ -257,9 +258,9 @@ fn apply(home: &Value, patch: &Value) -> Option<Value> {
     Some(updated)
 }
 
-fn workers(home: &Value) -> Option<Vec<WorkerRow>> {
+fn rows(home: &Value) -> Option<Rows> {
     let mut ids = HashSet::new();
-    home["blocks"]
+    let workers = home["blocks"]
         .as_array()?
         .iter()
         .map(|block| {
@@ -269,9 +270,53 @@ fn workers(home: &Value) -> Option<Vec<WorkerRow>> {
                 id: id.into(),
                 name: string(&block["name"])?,
                 state: string(&block["state"])?,
+                // `accepted()`: a later send or DONE marks the verdict stale.
+                accepted: block["verdict"]["verdict"] == "accepted"
+                    && block["verdict"]["stale_at"].is_null(),
+                unfinished: block["unfinished"].as_str().is_some_and(|u| !u.is_empty()),
+                since: string(&block["since"]),
+                role: string(&block["role"]),
+                transcript: block["transcript"].as_str().is_some_and(|t| !t.is_empty()),
+                cwd: string(&block["cwd"]),
             })
         })
-        .collect()
+        .collect::<Option<_>>()?;
+    Some(Rows {
+        workers,
+        inbox: inbox(&home["inbox"])?,
+    })
+}
+
+/// A missing or null inbox is empty. An item without its identity or kind is not shown, as the
+/// renderer cannot key or act on it either.
+fn inbox(value: &Value) -> Option<Vec<InboxItem>> {
+    if value.is_null() {
+        return Some(vec![]);
+    }
+    let items = value.as_array()?.iter().filter_map(|item| {
+        let kind = match item["kind"].as_str()? {
+            "ask" => InboxKind::Ask,
+            "merge" => InboxKind::Merge,
+            "done" => InboxKind::Done,
+            _ => return None,
+        };
+        let generation = [&item["generation"], &item["at"]]
+            .into_iter()
+            .filter_map(Value::as_str)
+            .find(|g| !g.is_empty())
+            .map(str::to_owned);
+        Some(InboxItem {
+            id: string(&item["id"])?,
+            kind,
+            block: string(&item["block"]),
+            title: string(&item["title"])?,
+            text: string(&item["text"]).unwrap_or_default(),
+            generation,
+            // A merge decision whose readiness can't be refreshed still shows, but is not counted.
+            actionable: item.get("confirmed_at").is_none(),
+        })
+    });
+    Some(items.collect())
 }
 
 #[cfg(test)]

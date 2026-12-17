@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
-use super::recovery::{self, Class, Journal, Rejected, State, Submission};
-use super::{HostStatus, Link, Reads};
+use super::recovery::{self, Class, Journal, Persisted, Rejected, State, Store, Submission};
+use super::{HostStatus, Link, Reads, Update};
 
 pub(super) struct Flight {
     submission: String,
@@ -17,6 +17,15 @@ pub(super) struct Flight {
 enum Kind {
     Write { repeat: bool },
     Lookup,
+}
+
+/// A write whose journal record is not durable yet. It is dispatched only once it is.
+pub(super) struct Held {
+    generation: u64,
+    host: String,
+    op: String,
+    params: Value,
+    flight: Flight,
 }
 
 impl Link {
@@ -35,9 +44,54 @@ impl Link {
 
 impl Reads {
     /// Loads the unfinished submissions. Without a journal every write is refused.
+    #[allow(dead_code)]
     pub fn use_journal(&mut self, path: PathBuf) -> Result<(), String> {
-        self.journal = Some(Journal::open(path)?);
+        self.use_store(path, Store::Now)
+    }
+
+    /// As [`Reads::use_journal`], writing through `store`.
+    pub fn use_store(&mut self, path: PathBuf, store: Store) -> Result<(), String> {
+        self.journal = Some(Journal::open(path, store)?);
         Ok(())
+    }
+
+    /// The store made `generation` (and every older snapshot) durable, or failed to. Releases the
+    /// writes that were waiting for it; a failed save refuses them, and nothing is sent.
+    pub fn saved(&mut self, generation: u64, written: bool) -> Vec<Update> {
+        let (ready, waiting) = std::mem::take(&mut self.held)
+            .into_iter()
+            .partition::<Vec<_>, _>(|h| h.generation <= generation);
+        self.held = waiting;
+        if ready.is_empty() {
+            return vec![];
+        }
+        for held in ready {
+            let usable = self
+                .links
+                .get(&held.host)
+                .map(|link| link.can_write(&held.op, held.flight.needs_rex));
+            match (written, usable) {
+                (true, Some(Ok(()))) => self.send(&held.host, &held.op, &held.params, held.flight),
+                // Never dispatched, so it is known not to have run.
+                (true, _) => self.update(&held.flight.submission, |e| {
+                    e.state = State::Refused("unavailable".into())
+                }),
+                (false, _) => self.update(&held.flight.submission, |e| {
+                    e.state = State::Refused("journal_failed".into())
+                }),
+            }
+        }
+        vec![Update::Submissions]
+    }
+
+    /// Whether [`Reads::submit`] would dispatch `op` to `host` now, and if not, why.
+    pub fn writable(&self, host: &str, op: &str) -> Result<(), &'static str> {
+        let (_, needs_rex) = recovery::operation(op).ok_or("not_a_write")?;
+        self.journal.as_ref().ok_or("no_journal")?;
+        self.links
+            .get(host)
+            .ok_or("unknown_host")?
+            .can_write(op, needs_rex)
     }
 
     pub fn submissions(&self) -> &[Submission] {
@@ -79,7 +133,8 @@ impl Reads {
             evidence: None,
             state: State::Sending,
         });
-        if journal.save().is_err() {
+        let persisted = journal.persist();
+        if let Persisted::Done(Err(_)) = persisted {
             journal.entries.pop();
             return Err(not_sent("journal_failed"));
         }
@@ -91,7 +146,16 @@ impl Reads {
             needs_rex,
             kind: Kind::Write { repeat: false },
         };
-        self.send(host, op, &params, flight);
+        match persisted {
+            Persisted::Pending(generation) => self.held.push(Held {
+                generation,
+                host: host.into(),
+                op: op.into(),
+                params,
+                flight,
+            }),
+            Persisted::Done(_) => self.send(host, op, &params, flight),
+        }
         Ok(id)
     }
 
@@ -159,7 +223,9 @@ impl Reads {
         let journal = self.journal.as_mut().ok_or("no_journal")?;
         let at = journal.entries.iter().position(|e| e.id == id);
         let entry = journal.entries.remove(at.ok_or("unknown_submission")?);
-        if journal.save().is_err() {
+        // A background save that fails later leaves the record on disk, which reloads as
+        // unconfirmed: the cautious side.
+        if let Persisted::Done(Err(_)) = journal.persist() {
             journal.entries.push(entry);
             return Err("journal_failed");
         }
@@ -188,7 +254,7 @@ impl Reads {
         if let Some(entry) = journal.entries.iter_mut().find(|e| e.id == id) {
             change(entry);
             // A failed save leaves the older entry on disk, which reloads as unconfirmed.
-            let _ = journal.save();
+            let _ = journal.persist();
         }
     }
 
@@ -257,10 +323,10 @@ impl Reads {
         true
     }
 
-    /// The host can no longer answer what it was sent.
-    pub(super) fn lose_writes(&mut self, host: &str, only_rex: bool) {
+    /// The host can no longer answer what it was sent. True when something was lost.
+    pub(super) fn lose_writes(&mut self, host: &str, only_rex: bool) -> bool {
         let Some(link) = self.links.get_mut(host) else {
-            return;
+            return false;
         };
         let ids: Vec<u64> = link
             .writes
@@ -272,6 +338,7 @@ impl Reads {
             .into_iter()
             .filter_map(|id| link.writes.remove(&id))
             .collect();
+        let lost = !flights.is_empty();
         for flight in flights {
             self.update(&flight.submission, |entry| {
                 entry.state = match flight.kind {
@@ -280,5 +347,6 @@ impl Reads {
                 };
             });
         }
+        lost
     }
 }

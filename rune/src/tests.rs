@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::*;
 use fixture::{array, str};
-use model::Selection;
+use model::{InboxItem, InboxKind, Selection};
 
 fn window() -> Runtime<Shell> {
     window_sized(shell().size)
@@ -295,7 +295,7 @@ fn namesakes_are_targeted_by_host_qualified_id_after_reordering() {
     let studio_row = node(&nodes, &studio.key("worker")).unwrap();
     assert_eq!(
         studio_row["description"],
-        "Open the conversation with Worker B (worker b) in Atlas on host studio. Status: working."
+        "Open the conversation with Worker B (worker b) in Atlas on host studio. Status: Working."
     );
     assert!(
         studio_row["actions"]
@@ -314,7 +314,11 @@ fn namesakes_are_targeted_by_host_qualified_id_after_reordering() {
                 id: "b".into(),
                 name: "Worker B".into(),
                 state: "idle".into(),
+                accepted: false,
+                unfinished: false,
+                since: None,
                 output: vec![],
+                ..Default::default()
             };
             // A namesake that is not `b`: same name, different ID, inserted above.
             s.nav.insert_worker(
@@ -418,7 +422,7 @@ fn transcript_scroll_positions_are_kept_per_host() {
         for target in [&local, &studio] {
             for n in 0..40 {
                 s.nav
-                    .append_output(target, format!("{} line {n}", target.host));
+                    .append_output(target, &format!("{} line {n}", target.host));
             }
         }
     });
@@ -734,10 +738,11 @@ for line in sys.stdin:
 
 /// Frames the window until `done`, applying updates the way `poll` does.
 fn pump(rt: &mut Runtime<Shell>, what: &str, done: impl Fn(&[Value]) -> bool) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let start = std::time::Instant::now();
+    let deadline = start + std::time::Duration::from_secs(20);
     loop {
-        rt.update(|s, _| {
-            s.poll();
+        rt.update(|s, tx| {
+            s.poll(start.elapsed().as_secs_f64(), tx);
         });
         rt.frame(0.0);
         if done(&tree(rt)) {
@@ -1115,4 +1120,465 @@ fn the_claude_mark_draws_the_renderers_path() {
     let d = include_str!("../assets/claude-mark.d");
     assert!(theme::HARNESS_SOURCE.contains("viewBox=\"0 0 256 257\""));
     assert!(theme::HARNESS_SOURCE.contains(&format!("<path d=\"{d}\"")));
+}
+
+/// Serves `tests/fixtures/rune/operator/needs-you-replay.json`: each Board read answers the
+/// phase named in `LOG.phase`, and a change of that file arrives as the next ordered `home`
+/// patch. The first `block.send` is recorded and then the relay dies before replying: the
+/// engine may have typed it, and its acknowledgement is lost. Later sends are delivered and
+/// appear in the transcript.
+const OPERATOR_RELAY: &str = r#"
+import json, os, sys, threading, time
+log, fixture = sys.argv[1], json.loads(sys.argv[2])
+phase_file, lost = log + ".phase", log + ".lost"
+lock, epoch, seq = threading.Lock(), "e%d" % os.getpid(), [1]
+messages = list(fixture["transcript"])
+def say(frame):
+    with lock:
+        print(json.dumps(frame), flush=True)
+def record(line):
+    with open(log, "a") as out:
+        out.write(line + "\n")
+def phase():
+    try:
+        return open(phase_file).read().strip()
+    except OSError:
+        return fixture["order"][0]
+def revision():
+    return {"host": "local", "epoch": epoch, "sequence": seq[0], "observedAt": "2026-12-16T10:00:00Z"}
+def home():
+    return dict(fixture["phases"][phase()], name="Atlas", host="local", revision=revision())
+def watch():
+    shown = phase()
+    while True:
+        time.sleep(0.02)
+        if phase() != shown:
+            shown = phase()
+            seq[0] += 1
+            say({"version": 1, "patch": {"effort": "Atlas", "home": home(), "revision": revision()}})
+threading.Thread(target=watch, daemon=True).start()
+say({"version": 1, "engine": "typescript", "link": "up"})
+for line in sys.stdin:
+    request = json.loads(line)
+    op = request["op"]
+    record(op if op != "block.send" else "block.send " + json.dumps(request["params"], sort_keys=True, separators=(",", ":")))
+    answer = lambda result: say({"version": 1, "id": request["id"], "result": result})
+    if op == "ping":
+        ops = ["portfolio", "board", "transcript.slice", "screen", "block.send"]
+        say({"id": request["id"], "result": {"runtime": "typescript", "protocol": {"version": 1, "operations": ops, "audiences": ["app"]}}})
+    elif op == "portfolio":
+        answer([{"name": "Atlas", "effort": True, "live": True}])
+    elif op == "board":
+        answer(home())
+    elif op == "screen":
+        answer(fixture["screens"].get(request["params"]["block"], ""))
+    elif op == "transcript.slice":
+        answer({"messages": messages if request["params"]["block"] == "block:a" else []})
+    elif op == "block.send" and not os.path.exists(lost):
+        open(lost, "w").close()
+        os._exit(0)
+    elif op == "block.send":
+        messages.append({"id": "m%d" % (len(messages) + 1), "role": "user", "text": request["params"]["text"]})
+        answer({"status": "delivered", "message": "Sent"})
+        say({"version": 1, "event": {"event": "transcript.changed", "effort": "Atlas", "block": request["params"]["block"]}})
+"#;
+
+const OPERATOR_REPLAY: &str =
+    include_str!("../../tests/fixtures/rune/operator/needs-you-replay.json");
+
+/// The effort status of `worker` on its sidebar row and its Bursts tab row, which must agree.
+fn statuses(rt: &mut Runtime<Shell>, worker: &Target) -> Vec<String> {
+    let described = |nodes: &[Value], key: &str| {
+        let description = node(nodes, key).expect(key)["description"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        description
+            .rsplit_once("Status: ")
+            .map(|(_, s)| s.trim_end_matches('.').to_owned())
+            .unwrap()
+    };
+    let mut seen = vec![described(&tree(rt), &worker.key("worker"))];
+    rt.update(|s, _| s.panel = Panel::Bursts);
+    rt.frame(0.0);
+    seen.push(described(&tree(rt), &worker.key("burst")));
+    rt.update(|s, _| s.panel = Panel::Inbox);
+    rt.frame(0.0);
+    seen
+}
+
+fn sends(log: &std::path::Path) -> Vec<String> {
+    std::fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| l.starts_with("block.send"))
+        .map(str::to_owned)
+        .collect()
+}
+
+fn keyed<'a>(nodes: &'a [Value], prefix: &str) -> Vec<&'a Value> {
+    nodes
+        .iter()
+        .filter(|n| n["key"].as_str().is_some_and(|k| k.starts_with(prefix)))
+        .collect()
+}
+
+#[test]
+fn needs_you_answer_and_a_lost_acknowledgement_agree_everywhere() {
+    let replay: Value = serde_json::from_str(OPERATOR_REPLAY).unwrap();
+    let log = std::env::temp_dir().join(format!("rune-operator-{}", std::process::id()));
+    // `LOG.phase` and `LOG.lost` are the relay's own names for these files.
+    let phase_path = std::path::PathBuf::from(format!("{}.phase", log.display()));
+    let lost_path = std::path::PathBuf::from(format!("{}.lost", log.display()));
+    for f in [&log, &phase_path, &lost_path] {
+        let _ = std::fs::remove_file(f);
+    }
+    let relay = [
+        "python3",
+        "-c",
+        OPERATOR_RELAY,
+        log.to_str().unwrap(),
+        OPERATOR_REPLAY,
+    ]
+    .map(String::from);
+    let mut rt = window_sized((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.connect(
+            vec![("local".into(), relay.to_vec())],
+            std::sync::Arc::new(|| {}),
+        );
+    });
+    let a = Target::worker("local", "Atlas", "block:a");
+    let b = Target::worker("local", "Atlas", "block:b");
+    let scope = Target::session("local", "Atlas");
+    pump(&mut rt, "the board", |n| {
+        node(n, &a.key("worker")).is_some()
+    });
+    open_by_keyboard(&mut rt, &a);
+    rt.update(|s, _| s.panel = Panel::Inbox);
+
+    let check = |rt: &mut Runtime<Shell>, phase: &str| {
+        std::fs::write(&phase_path, phase).unwrap();
+        let want = &replay["expect"][phase];
+        let label = |code: &str| match code {
+            "needs-you" => "Needs you",
+            "working" => "Working",
+            _ => "Idle",
+        };
+        let (wa, wb) = (label(str(&want["block:a"])), label(str(&want["block:b"])));
+        pump(rt, phase, |n| {
+            node(n, &a.key("worker")).is_some_and(|r| {
+                r["description"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with(&format!("Status: {wa}."))
+            }) && node(n, &b.key("worker")).is_some_and(|r| {
+                r["description"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with(&format!("Status: {wb}."))
+            })
+        });
+        assert_eq!(statuses(rt, &a), [wa, wa], "{phase}");
+        assert_eq!(statuses(rt, &b), [wb, wb], "{phase}");
+        let nodes = tree(rt);
+        let asks: Vec<_> = keyed(&nodes, "inbox-item:")
+            .iter()
+            .filter(|n| n["description"].as_str().unwrap().starts_with("Question"))
+            .map(|n| n["key"].as_str().unwrap().to_owned())
+            .collect();
+        let want: Vec<_> = array(&want["asks"])
+            .map(|id| model::item_key("inbox-item", &scope, str(id)))
+            .collect();
+        assert_eq!(asks, want, "{phase}");
+    };
+
+    check(&mut rt, "running");
+    check(&mut rt, "question");
+
+    // Read and archive are marks on this device: the question still needs you.
+    let ask = |purpose: &str| model::item_key(purpose, &scope, "ask-1");
+    act(&mut rt, &ask("inbox-read"), Action::Click);
+    act(&mut rt, &ask("inbox-archive"), Action::Click);
+    let nodes = tree(&rt);
+    assert!(
+        node(&nodes, &ask("inbox-item")).is_none(),
+        "archived leaves Active"
+    );
+    // The conversation keeps the block's own Rex state, as the renderer's header line does.
+    assert!(labelled(&nodes, "conversation-status", "blocked"));
+    assert!(
+        node(&nodes, &a.key("worker")).unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .ends_with("Status: Needs you.")
+    );
+    act(&mut rt, "inbox-filter:archive", Action::Click);
+    act(&mut rt, "inbox-filter-option:archive:all", Action::Click);
+    let nodes = tree(&rt);
+    assert!(labelled(&nodes, &ask("inbox-state"), "Read"));
+    assert!(labelled(&nodes, &ask("inbox-archive"), "Restore"));
+    assert!(has_state(
+        &node(&nodes, "inbox-filter:archive").unwrap(),
+        "focused"
+    ));
+    act(&mut rt, &ask("inbox-archive"), Action::Click);
+
+    // The answer goes to Worker A on this host; its acknowledgement is lost with the relay.
+    let answer = str(&replay["answer"]).to_owned();
+    let type_answer = |rt: &mut Runtime<Shell>| {
+        let text = answer.clone();
+        let target = a.clone();
+        rt.update(move |s, _| s.drafts.entry(target).or_default().text = text);
+        act(rt, &a.key("composer"), Action::Focus);
+        press(rt, Key::Enter);
+    };
+    type_answer(&mut rt);
+    pump(&mut rt, "the unconfirmed delivery", |n| {
+        keyed(n, "delivery:")
+            .iter()
+            .any(|d| d["name"] == "Delivery not confirmed")
+    });
+    let one = vec![format!(
+        "block.send {}",
+        serde_json::json!({"block": "block:a", "effort": "Atlas", "text": answer})
+    )];
+    assert_eq!(sends(&log), one);
+    assert_eq!(read(&mut rt, |s| s.drafts[&a].text.clone()), "");
+    let nodes = tree(&rt);
+    // Sending and then losing the relay leave the operator where they were typing.
+    let focus: Vec<_> = nodes
+        .iter()
+        .filter(|n| has_state(n, "focused"))
+        .map(|n| n["key"].clone())
+        .collect();
+    assert_eq!(focus, [serde_json::json!(a.key("composer"))]);
+    let pending = keyed(&nodes, "pending:");
+    assert_eq!(pending.len(), 1);
+    // The notice wraps inside the conversation instead of running off its left edge.
+    let lane = element(&rt, &a.key("transcript")).rect;
+    let notice = keyed(&nodes, "delivery:")[0]["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let drawn = element(&rt, &notice).rect;
+    let (top, right) = (drawn[1], drawn[0] + drawn[2]);
+    let mut row = rt.elements().into_iter().filter(|e| {
+        let end = e.rect[0] + e.rect[2];
+        e.rect[1] >= top && e.rect[1] < top + drawn[3] && end > drawn[0] && end <= right + 1.0
+    });
+    assert!(
+        row.all(|e| e.rect[0] >= lane[0]),
+        "{notice} stays in the lane"
+    );
+    assert_eq!(pending[0]["name"], answer.as_str());
+
+    // The engine got it after all: the question resolves, the uncertainty stays for inspection.
+    check(&mut rt, "answer");
+    assert!(
+        keyed(&tree(&rt), "delivery:")
+            .iter()
+            .any(|d| d["name"] == "Delivery not confirmed")
+    );
+    // The same message is not sent again while it is unconfirmed.
+    type_answer(&mut rt);
+    let nodes = tree(&rt);
+    assert!(
+        node(&nodes, &a.key("send-error")).unwrap()["name"]
+            .as_str()
+            .unwrap()
+            .contains("not confirmed")
+    );
+    assert_eq!(sends(&log), one);
+
+    // Dismissing sends nothing; the operator may then send it once more, and it is delivered.
+    let dismiss = keyed(&nodes, "delivery-dismiss:")[0]["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    act(&mut rt, &dismiss, Action::Click);
+    assert!(keyed(&tree(&rt), "delivery:").is_empty());
+    assert_eq!(sends(&log), one);
+    act(&mut rt, &a.key("send"), Action::Click);
+    pump(&mut rt, "the delivered answer in the transcript", |n| {
+        keyed(n, "pending:").is_empty()
+            && transcript_lines(n, &a)
+                .is_some_and(|l| l.last() == Some(&Value::from(answer.as_str())))
+    });
+    assert_eq!(sends(&log).len(), 2);
+
+    // Who wrote each user turn, as the engine recorded it.
+    let nodes = tree(&rt);
+    let author = |i: usize| {
+        node(&nodes, &format!("{}:{i}", a.key("message-author"))).unwrap()["name"].clone()
+    };
+    assert_eq!(author(0), "Kickoff from Effort");
+    assert_eq!(author(1), "Message from Worker B");
+    assert_eq!(author(3), "You");
+
+    check(&mut rt, "failed-start");
+    let nodes = tree(&rt);
+    let report = model::item_key("inbox-item", &scope, "done-1");
+    // Worker A is open, so its report is read as it arrives (`ChatView`'s visit effect).
+    assert!(
+        node(&nodes, &report).unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .contains(". Read.")
+    );
+    // Opening the reporting worker reads its report, not the question.
+    open_by_keyboard(&mut rt, &b);
+    open_by_keyboard(&mut rt, &a);
+    let nodes = tree(&rt);
+    assert!(labelled(
+        &nodes,
+        &model::item_key("inbox-state", &scope, "done-1"),
+        "Read"
+    ));
+    assert!(labelled(
+        &nodes,
+        &model::item_key("inbox-state", &scope, "ask-2"),
+        "Unread"
+    ));
+    assert!(
+        node(&nodes, &a.key("screen")).is_none(),
+        "A has a transcript"
+    );
+
+    // Worker B has no transcript and has said nothing: `BlockScreen` shows its terminal, with
+    // its state, role and folder above it, and the composer still answers it.
+    open_by_keyboard(&mut rt, &b);
+    let screen = str(&replay["screens"]["block:b"]).to_owned();
+    let shows =
+        |n: &[Value]| node(n, &b.key("screen-text")).is_some_and(|t| t["name"] == screen.as_str());
+    pump(&mut rt, "B's screen", shows);
+    let nodes = tree(&rt);
+    assert!(labelled(&nodes, "conversation-status", "idle"));
+    assert_eq!(
+        node(&nodes, &b.key("screen")).unwrap()["name"],
+        "Worker B screen"
+    );
+    assert!(node(&nodes, &b.key("composer")).is_some());
+    // A send the owner confirms leaves no bubble waiting for a conversation B does not have;
+    // the screen stays.
+    let text = "Retry the harness.".to_owned();
+    rt.update({
+        let (b, text) = (b.clone(), text.clone());
+        move |s, _| s.drafts.entry(b).or_default().text = text
+    });
+    act(&mut rt, &b.key("composer"), Action::Focus);
+    press(&mut rt, Key::Enter);
+    pump(&mut rt, "B's send confirmed and retired", |n| {
+        keyed(n, "pending:").is_empty() && keyed(n, "delivery:").is_empty() && shows(n)
+    });
+    assert_eq!(sends(&log).len(), 3);
+    assert!(sends(&log)[2].contains("block:b") && sends(&log)[2].contains(&text));
+
+    for f in [&log, &phase_path, &lost_path] {
+        let _ = std::fs::remove_file(f);
+    }
+}
+
+/// Opening a worker replaces the conversation the way the renderer's route does: what the
+/// previous selection showed is gone from the next frame, not faded over the new one. Rune's
+/// default exit fade would otherwise hold it there, and a window that stops drawing keeps it.
+#[test]
+fn opening_a_worker_leaves_nothing_of_the_previous_view_painted() {
+    let mut rt = window_sized((1280.0, 800.0));
+    let painted = |rt: &Runtime<Shell>, key: &str| {
+        rt.elements().iter().any(|e| e.key.as_deref() == Some(key))
+    };
+    assert!(painted(&rt, "conversation-empty"));
+    let a = Target::worker("local", "atlas", "a");
+    let b = Target::worker("local", "atlas", "b");
+    open_by_keyboard(&mut rt, &a);
+    assert!(
+        !painted(&rt, "conversation-empty"),
+        "the empty state lingers"
+    );
+    assert!(painted(&rt, &a.key("transcript")));
+    open_by_keyboard(&mut rt, &b);
+    for gone in [
+        a.key("transcript"),
+        a.key("composer"),
+        a.key("composer-lane"),
+    ] {
+        assert!(!painted(&rt, &gone), "{gone} lingers under Worker B");
+    }
+    assert!(painted(&rt, &b.key("transcript")));
+    // The same for the workspace panel's tabs: the Session surface is gone when Inbox shows.
+    act(&mut rt, "inspector-tab:session", Action::Click);
+    assert!(painted(&rt, "session-note"));
+    act(&mut rt, "inspector-tab:inbox", Action::Click);
+    assert!(!painted(&rt, "session-note"), "the Session surface lingers");
+}
+
+/// The Inbox as `ChatRightPanel` and `InboxCompletion` draw it, in dark: the tab count is
+/// amber while a question waits, Mark read is an `outline` button and Archive a `ghost` one,
+/// and a completion report states Read or Unread above its text where a question states it below.
+#[test]
+fn the_inbox_is_styled_as_the_renderers() {
+    let replay: Value = serde_json::from_str(OPERATOR_REPLAY).unwrap();
+    let items: Vec<InboxItem> = array(&replay["phases"]["failed-start"]["inbox"])
+        .map(|i| InboxItem {
+            id: str(&i["id"]).into(),
+            kind: if str(&i["kind"]) == "ask" {
+                InboxKind::Ask
+            } else {
+                InboxKind::Done
+            },
+            block: Some(str(&i["block"]).into()),
+            title: str(&i["title"]).into(),
+            text: str(&i["text"]).into(),
+            generation: [&i["generation"], &i["at"]]
+                .into_iter()
+                .find_map(|g| g.as_str().map(str::to_owned)),
+            actionable: true,
+        })
+        .collect();
+    let mut rt = rune::App::new(shell()).headless_runtime((1280.0, 800.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let p = theme::Palette::new(true);
+    rt.update(move |s, _| {
+        s.nav
+            .sessions
+            .iter_mut()
+            .find(|x| x.id == "atlas")
+            .unwrap()
+            .inbox = items;
+        s.panel = Panel::Inbox;
+    });
+    open_by_keyboard(&mut rt, &Target::worker("local", "atlas", "a"));
+    let scope = Target::session("local", "atlas");
+    let key = |purpose: &str, id: &str| model::item_key(purpose, &scope, id);
+
+    let count = element(&rt, "inspector-tab-count:inbox");
+    assert_eq!(count.text.as_deref(), Some("2"));
+    assert_eq!(count.text_color, Some(p.warning_fg));
+    assert_eq!(count.text_style.unwrap().weight, 500.0);
+
+    let mark = element(&rt, &key("inbox-read", "ask-2"));
+    assert_eq!(mark.border_color, Some(p.input));
+    assert_eq!(mark.fill, p.input.alpha(p.input.a * 0.32), "bg-input/32");
+    let archive = element(&rt, &key("inbox-archive", "ask-2"));
+    assert!(archive.fill.a == 0.0 && archive.border_color.is_none_or(|c| c.a == 0.0));
+
+    let y = |purpose: &str, id: &str| element(&rt, &key(purpose, id)).rect[1];
+    assert!(
+        y("inbox-state", "done-1") < y("inbox-text", "done-1"),
+        "report"
+    );
+    assert!(
+        y("inbox-text", "ask-2") < y("inbox-state", "ask-2"),
+        "question"
+    );
+
+    // With the question archived, the count is the report alone and no longer needs attention.
+    act(&mut rt, &key("inbox-archive", "ask-2"), Action::Click);
+    rt.settle_all();
+    rt.frame(0.0);
+    let count = element(&rt, "inspector-tab-count:inbox");
+    assert_eq!(count.text.as_deref(), Some("1"));
+    assert_eq!(count.text_color, Some(p.muted));
+    assert_eq!(count.text_style.unwrap().weight, 400.0);
 }

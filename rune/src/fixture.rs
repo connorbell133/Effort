@@ -42,6 +42,7 @@ pub fn navigator(trace: &Value) -> Navigator {
                 other => panic!("unknown session kind {other}"),
             },
             workers: array(&session["workers"]).map(worker).collect(),
+            inbox: vec![],
         })
         .collect();
     Navigator::new(hosts, sessions)
@@ -52,9 +53,13 @@ pub fn worker(value: &Value) -> Worker {
         id: str(&value["id"]).into(),
         name: str(&value["name"]).into(),
         state: str(&value["state"]).into(),
+        accepted: false,
+        unfinished: false,
+        since: None,
         output: array(&value["output"])
-            .map(|line| str(line).to_owned())
+            .map(|line| str(line).into())
             .collect(),
+        ..Worker::default()
     }
 }
 

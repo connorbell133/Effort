@@ -12,8 +12,13 @@ use rune::{
     TextEdit, Tx, col, icon, row, text, text_input,
 };
 
+use crate::engine::recovery::State;
 use crate::fixture::Presentation;
-use crate::model::{Selection, Session, SessionKind, Target, Worker, host_key};
+use crate::model::{
+    Author, InboxItem, InboxKind, Selection, Session, SessionKind, Status, Target, Worker,
+    host_key, item_key,
+};
+use crate::operator::{FILTERS, Operator};
 use crate::theme::{self, Palette, SM, SM_MEDIUM, XS, XS_MEDIUM};
 use crate::{Panel, Shell};
 
@@ -63,6 +68,9 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
             .map(|session| (t, session))
     }) {
         shell = shell.child(row_menu(menu.0, menu.1, &p));
+    }
+    if let (Some(n), true, Some(_)) = (s.operator.filter_menu, s.panel == Panel::Inbox, &worker) {
+        shell = shell.child(filter_menu(s, n, &p));
     }
     shell.children(toggle)
 }
@@ -287,7 +295,7 @@ fn sidebar_list(s: &Shell, p: &Palette) -> El {
                 s.menu.as_ref() == Some(&Target::session(&session.host, &session.id)),
                 p,
             ));
-            list = session_children(list, session, open, p);
+            list = session_children(list, session, open, &s.operator, p);
         }
     }
     list
@@ -521,7 +529,13 @@ fn menu_item(
 
 /// What `EffortFolderRows` lists under an open folder: a plain session's promotion, its Bursts
 /// header and workers, or a line saying it has none.
-fn session_children(mut list: El, session: &Session, open: Option<&Target>, p: &Palette) -> El {
+fn session_children(
+    mut list: El,
+    session: &Session,
+    open: Option<&Target>,
+    op: &Operator,
+    p: &Palette,
+) -> El {
     let target = Target::session(&session.host, &session.id);
     let make_effort =
         (session.kind == SessionKind::Plain).then(|| make_effort(&target, session, p));
@@ -545,7 +559,7 @@ fn session_children(mut list: El, session: &Session, open: Option<&Target>, p: &
     }
     list = list.child(bursts_header(&target, session, p));
     for worker in &session.workers {
-        list = list.child(worker_row(session, worker, open, p));
+        list = list.child(worker_row(session, worker, open, op, p));
     }
     list
 }
@@ -633,15 +647,33 @@ fn bursts_header(target: &Target, session: &Session, p: &Palette) -> El {
 }
 
 /// `SidebarThreadRow`: bot icon, name and status, its title past the folder's icon (`ps-9`).
-fn worker_row(session: &Session, worker: &Worker, open: Option<&Target>, p: &Palette) -> El {
+/// The status pill is `useBlockTopStatus`: the shared status, and Done only while its report
+/// is unread.
+fn worker_row(
+    session: &Session,
+    worker: &Worker,
+    open: Option<&Target>,
+    op: &Operator,
+    p: &Palette,
+) -> El {
     let target = Target::worker(&session.host, &session.id, &worker.id);
+    // `useBlockTopStatus`: you just sent it something, so it is working before Rex says so.
+    let status = if op.sent_pending(&target, worker.since.as_deref()) {
+        Status::Working
+    } else {
+        session.status_of(worker)
+    };
     let description = format!(
         "Open the conversation with {} (worker {}) in {} on host {}. Status: {}.",
-        worker.name, worker.id, session.name, session.host, worker.state
+        worker.name,
+        worker.id,
+        session.name,
+        session.host,
+        status.label()
     );
-    // An idle row recedes unless it is open (`shouldRecede`).
-    let recede = worker.state == "idle" && open != Some(&target);
-    let mut row = nav_row(target, &worker.name, description, open, 6.0, p)
+    // An idle row recedes unless it is open or needs you (`shouldRecede`).
+    let recede = worker.state == "idle" && status != Status::NeedsYou && open != Some(&target);
+    let mut row = nav_row(target.clone(), &worker.name, description, open, 6.0, p)
         .h(36.0)
         .pl(36.0)
         .pr(10.0)
@@ -656,7 +688,16 @@ fn worker_row(session: &Session, worker: &Worker, open: Option<&Target>, p: &Pal
                 .min_w(0.0)
                 .truncate(),
         );
-    if worker.state == "working" {
+    let pill = match status {
+        Status::NeedsYou => Some((&theme::MESSAGE_CIRCLE_QUESTION, p.warning_fg)),
+        Status::Unfinished => Some((&theme::CIRCLE_ALERT, p.warning_fg)),
+        Status::Exited => Some((&theme::CIRCLE_ALERT, p.error_fg)),
+        Status::Done | Status::Accepted if op.unread_report(session, &worker.id) => {
+            Some((&theme::CIRCLE_CHECK, p.success_fg))
+        }
+        _ => None,
+    };
+    if status == Status::Working {
         row = row.child(
             row_slot()
                 // `animate-[spin_3s_linear_infinite]`, which has no reduced-motion override.
@@ -665,6 +706,13 @@ fn worker_row(session: &Session, worker: &Worker, open: Option<&Target>, p: &Pal
                         .color(p.info)
                         .looping(LoopSpec::rotation(3.0).essential(true)),
                 )
+                .a11y_hidden(),
+        );
+    } else if let Some((glyph, color)) = pill {
+        row = row.child(
+            row_slot()
+                .key(target.key("worker-status"))
+                .child(icon(glyph, 12.0).color(color))
                 .a11y_hidden(),
         );
     }
@@ -865,8 +913,13 @@ fn conversation(s: &Shell, docked: bool, p: &Palette) -> El {
                     if let Some(shown) = shown {
                         bar = bar.child(checkout_chip(target, worker, shown, p));
                     }
+                    let body = if s.live.is_some() && worker.shows_screen() {
+                        screen(s, target, session, worker, p)
+                    } else {
+                        transcript(s, target, session, worker, p)
+                    };
                     pane.child(header(Some(bar), docked))
-                        .child(transcript(s, target, session, worker, p))
+                        .child(body)
                         .child(composer(s, target, session, worker, p))
                 }
                 None => {
@@ -1182,8 +1235,10 @@ fn status(s: &Shell, p: &Palette) -> El {
     }
 }
 
-/// `MessagesTimeline`: a 24 pt fade header, then each line as an assistant row in the
-/// `--chat-content-max-width` lane, then the working line.
+/// `MessagesTimeline`: a 24 pt fade header, then each line in the `--chat-content-max-width`
+/// lane: the worker's as assistant rows, the person's as a `You` bubble, and a turn Effort or
+/// another block typed as a `SentMessageRow` card headed by its sender. Then this window's sends
+/// that the transcript does not show yet, and the working line.
 fn transcript(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &Palette) -> El {
     let messages = target.key("message");
     let mut lane = col().w_full().max_w(theme::CHAT_MAX_W).self_center();
@@ -1196,16 +1251,20 @@ fn transcript(s: &Shell, target: &Target, session: &Session, worker: &Worker, p:
         } else {
             2.0 + 4.0
         };
-        lane = lane.child(
-            col().px(4.0).pt(2.0).pb(bottom).child(
-                text(line.as_str())
-                    .key(format!("{messages}:{i}"))
-                    .wrap()
-                    .font(theme::MESSAGE)
-                    .color(p.fg),
-            ),
-        );
+        let body = text(line.text.as_str())
+            .key(format!("{messages}:{i}"))
+            .wrap()
+            .font(theme::MESSAGE)
+            .color(p.fg);
+        let author = format!("{}:{i}", target.key("message-author"));
+        let row = match &line.author {
+            Author::Worker => col().child(body),
+            Author::You => you_bubble(author, body, p),
+            Author::Sent(label) => sent_card(author, label, body, p),
+        };
+        lane = lane.child(row.px(4.0).pt(2.0).pb(bottom));
     }
+    lane = deliveries(s, target, worker, lane, p);
     lane = lane.child(status(s, p));
     let mut log = col()
         .key(target.key("transcript"))
@@ -1231,6 +1290,295 @@ fn transcript(s: &Shell, target: &Target, session: &Session, worker: &Worker, p:
     log
 }
 
+/// `BlockScreen`, which `ChatView` shows for a worker with no conversation: its state, role and
+/// folder (`pb-2 gap-x-3 text-xs text-muted-foreground`), then its terminal text read-only in a
+/// `rounded-lg` panel (`bg-secondary border-border/70`, dark `bg-input/32`) that follows the end.
+/// This window's unsettled sends stay under it, so a lost reply can still be checked here.
+fn screen(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &Palette) -> El {
+    let (text_now, error) = s.screen(target);
+    let state = if worker.state.is_empty() {
+        "idle"
+    } else {
+        worker.state.as_str()
+    };
+    // `StateDot`.
+    let dot = match state {
+        "working" => p.info,
+        "blocked" | "asking" => p.warning,
+        "done" => p.success,
+        "exited" => p.destructive,
+        _ => p.muted.alpha(p.muted.a * 0.4),
+    };
+    let said = match &worker.role {
+        Some(role) => format!("{state} · {role}"),
+        None => state.to_owned(),
+    };
+    let mono = XS.family(rune::tok::Family::Named("Menlo"));
+    let mut head = row()
+        .key(target.key("screen-header"))
+        .pb(8.0)
+        .gap(12.0)
+        .center_y()
+        .child(
+            row()
+                .key("conversation-status")
+                .role("status")
+                .label(state.to_owned())
+                .live_region(LiveRegion::Polite)
+                .gap(6.0)
+                .center_y()
+                .child(row().size(6.0, 6.0).radius(3.0).fill(dot).a11y_hidden())
+                .child(text(said).font(XS).color(p.muted)),
+        );
+    if let Some(cwd) = &worker.cwd {
+        head = head.child(
+            text(cwd.clone())
+                .key(target.key("screen-folder"))
+                .font(mono)
+                .color(p.muted)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate(),
+        );
+    }
+    let mut lane = col()
+        .w_full()
+        .max_w(theme::CHAT_MAX_W)
+        .self_center()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(head);
+    if let Some(code) = error {
+        lane = lane.child(
+            text(format!("Could not read {}'s screen ({code}).", worker.name))
+                .key(target.key("screen-error"))
+                .role("alert")
+                .font(XS)
+                .color(p.destructive)
+                .wrap()
+                .pb(8.0),
+        );
+    }
+    let mut panel = col()
+        .key(target.key("screen"))
+        .role("log")
+        .label(format!("{} screen", worker.name))
+        .description(format!(
+            "The terminal of {} in {} on host {}, read-only. Read again while it shows.",
+            worker.name, session.name, session.host
+        ))
+        .focusable(true)
+        .focus_ring(2.0, -2.0, p.ring)
+        .grow(1.0)
+        .min_h(0.0)
+        .radius(8.0)
+        .scroll(ScrollSpec { stick_bottom: true })
+        .child(
+            text(text_now.unwrap_or(if error.is_some() {
+                ""
+            } else {
+                "Reading the screen…"
+            }))
+            .key(target.key("screen-text"))
+            .font(mono.lh(19.5)) // `text-xs leading-relaxed`
+            .color(p.fg)
+            .padding(12.0),
+        );
+    panel = if p.dark {
+        panel.fill(p.input.alpha(p.input.a * 0.32))
+    } else {
+        panel.fill(p.card).border(1.0, p.border.alpha(0.7))
+    };
+    let lane = deliveries(s, target, worker, lane.child(panel), p);
+    col()
+        .key(target.key("transcript"))
+        .grow(1.0)
+        .min_h(0.0)
+        .px(theme::CHAT_LANE_INSET)
+        .pt(12.0)
+        .pb(8.0)
+        .child(lane)
+}
+
+/// `TimelineUserMessageRow`: right-aligned, `max-w-[80%] rounded-2xl bg-message p-3`, under
+/// the screen-reader heading `You` (here the group's name).
+fn you_bubble(author: String, body: El, p: &Palette) -> El {
+    col().items_end().child(
+        col()
+            .key(author)
+            .role("group")
+            .label("You")
+            .max_w_frac(0.8)
+            .radius(16.0)
+            .fill(p.message)
+            .padding(12.0)
+            .child(body),
+    )
+}
+
+/// `SentMessageRow`: `rounded-xl border border-border/65 bg-card px-3 py-2`, its `text-2xs`
+/// heading naming who sent it and why.
+fn sent_card(author: String, label: &str, body: El, p: &Palette) -> El {
+    col().child(
+        col()
+            .radius(12.0)
+            .border(1.0, p.border.alpha(0.65))
+            .fill(p.card)
+            .px(12.0)
+            .py(8.0)
+            .child(
+                row()
+                    .min_h(20.0)
+                    .gap(6.0)
+                    .center_y()
+                    .child(icon(&theme::SEND, 12.0).color(p.muted).a11y_hidden())
+                    .child(
+                        text(label.to_owned())
+                            .key(author)
+                            .role("heading")
+                            .font(rune::tok::TextStyle::new(11.0, 500.0).lh(16.0))
+                            .color(p.muted)
+                            .truncate(),
+                    ),
+            )
+            .child(body.mt(4.0)),
+    )
+}
+
+/// The sends to this worker on this host that are not settled, or that the transcript does not
+/// show yet: what they said (while this window still holds it) and where delivery stands. A lost
+/// reply is never sent again from here: the operator checks the worker, then dismisses it.
+fn deliveries(s: &Shell, target: &Target, worker: &Worker, mut lane: El, p: &Palette) -> El {
+    let Some(live) = &s.live else { return lane };
+    let ours = live.client.submissions().iter().filter(|e| {
+        e.host == target.host
+            && e.op == "block.send"
+            && e.params["effort"] == target.session.as_str()
+            && target
+                .worker
+                .as_deref()
+                .is_some_and(|w| e.params["block"] == w)
+    });
+    for entry in ours {
+        let sent = s
+            .operator
+            .sent
+            .get(&entry.id)
+            .map(|(_, text)| text.as_str());
+        let (label, line) = match &entry.state {
+            State::Settled(_) if sent.is_some() => (
+                "Sent",
+                "Delivered. It shows here once the conversation records it.".to_owned(),
+            ),
+            State::Settled(_) | State::Refused(_) => continue,
+            State::Sending => ("Sending", "Sending…".to_owned()),
+            _ => (
+                "Delivery not confirmed",
+                format!(
+                    "Delivery not confirmed. Check {}'s conversation or terminal for this message before sending it again.",
+                    worker.name
+                ),
+            ),
+        };
+        let status = item_key("delivery", target, &entry.id);
+        if let Some(text) = sent {
+            let body = text_owned(text, item_key("pending", target, &entry.id), p);
+            lane = lane.child(
+                you_bubble(item_key("pending-author", target, &entry.id), body, p)
+                    .px(4.0)
+                    .pt(2.0),
+            );
+        }
+        let uncertain = !matches!(entry.state, State::Sending | State::Settled(_));
+        let mut meta = row()
+            .key(status)
+            .role("status")
+            .label(label)
+            .description(if sent.is_none() && uncertain {
+                format!("{line} Sent before Effort restarted; its text is not kept.")
+            } else {
+                line.clone()
+            })
+            .live_region(LiveRegion::Polite)
+            .justify_end()
+            .gap(8.0)
+            .center_y()
+            .px(4.0)
+            .pt(4.0)
+            .pb(8.0)
+            .child(
+                text(line)
+                    .font(XS)
+                    .color(if uncertain { p.warning_fg } else { p.muted })
+                    .wrap()
+                    // A long notice wraps under the bubble instead of running off the lane.
+                    .max_w_frac(0.8)
+                    .min_w(0.0),
+            );
+        if uncertain {
+            let id = entry.id.clone();
+            meta = meta.child(
+                small_button(
+                    item_key("delivery-dismiss", target, &entry.id),
+                    "Dismiss",
+                    format!(
+                        "Forget this unconfirmed message to {} after you checked its conversation. Sends nothing.",
+                        worker.name
+                    ),
+                    None,
+                    p,
+                )
+                .on_press(move |s: &mut Shell, _: &mut Tx| s.dismiss_delivery(&id)),
+            );
+        }
+        lane = lane.child(meta);
+    }
+    lane
+}
+
+fn text_owned(line: &str, key: String, p: &Palette) -> El {
+    text(line.to_owned())
+        .key(key)
+        .wrap()
+        .font(theme::MESSAGE)
+        .color(p.fg)
+}
+
+/// `Button size="xs" variant="outline"` (`h-6 gap-1.5 px-[7px] text-xs`, icon `size-3.5`).
+fn small_button(
+    key: String,
+    label: &str,
+    description: String,
+    glyph: Option<&'static Icon>,
+    p: &Palette,
+) -> El {
+    let mut el = row()
+        .key(key)
+        .role("button")
+        .label(label.to_owned())
+        .description(description)
+        .focusable(true)
+        .focus_ring(2.0, -2.0, p.ring)
+        .h(24.0)
+        .px(7.0)
+        .gap(6.0)
+        .center_y()
+        .radius(8.0)
+        .border(1.0, p.input)
+        .border_layout()
+        // `dark:bg-input/32`: 32 % of the input colour's own alpha, not 32 % white.
+        .fill(if p.dark {
+            p.input.alpha(p.input.a * 0.32)
+        } else {
+            p.bg
+        })
+        .hover_fill(p.accent);
+    if let Some(glyph) = glyph {
+        el = el.child(icon(glyph, 14.0).color(p.muted).a11y_hidden());
+    }
+    el.child(text(label.to_owned()).font(XS_MEDIUM).color(p.fg))
+}
+
 /// `ChatComposer` in `ComposerSurface`: the Terminal peek button, then the 16 pt-round card
 /// (`p-px`, its 1 pt outline drawn inside) with the textarea and the footer row.
 fn composer(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &Palette) -> El {
@@ -1250,6 +1598,11 @@ fn composer(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &
         ))
         .placeholder(format!("Message {}…", worker.name), p.muted)
         .on_edit(move |s: &mut Shell| s.drafts.entry(edits.clone()).or_default())
+        // Return sends, Shift+Return starts a new line, as in `ChatComposer`.
+        .on_submit({
+            let target = target.clone();
+            move |s: &mut Shell, _: &mut Tx| s.send(&target)
+        })
         .no_focus_ring()
         .w_full()
         .min_h(50.0) // 2lh + --spacing(2)
@@ -1258,19 +1611,38 @@ fn composer(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &
     let tool = |key: String, label: &'static str, what: String, glyph: &'static Icon| {
         icon_button(chrome(key, label, &what), glyph, 28.0, 16.0, p.muted)
     };
-    let send = row()
+    // The fixture has no engine; a live window says why the host cannot take a message now.
+    let blocked = match &s.live {
+        None => Some(UNAVAILABLE.to_owned()),
+        Some(_) => s.send_blocked(target),
+    };
+    let what = format!(
+        "Send the draft to {to}. It goes to this worker on this host only, and a lost reply is never sent again by itself."
+    );
+    let mut send = row()
         .key(target.key("send"))
         .role("button")
         .label("Send")
-        .description(format!("Send the draft to {to}. {UNAVAILABLE}"))
         .focusable(true)
-        .aria_disabled(true)
         .focus_ring(2.0, -2.0, p.ring)
         .size(32.0, 32.0)
         .radius(16.0)
         .center()
         .ml(8.0);
-    // Painted as the renderer paints it for this draft; the accessibility state stays disabled.
+    send = match &blocked {
+        Some(why) => send
+            .description(format!("{what} {why}"))
+            .aria_disabled(true),
+        None if !has_draft => send
+            .description(format!("{what} The draft is empty."))
+            .aria_disabled(true),
+        None => {
+            let target = target.clone();
+            send.description(what)
+                .on_press(move |s: &mut Shell, _: &mut Tx| s.send(&target))
+        }
+    };
+    // Painted as the renderer paints it for this draft, whether or not it can be sent.
     let send = if has_draft {
         send.fill(p.fg)
             .box_shadow(Shadow {
@@ -1368,6 +1740,16 @@ fn composer(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &
                         .child(text("Terminal").font(XS_MEDIUM).color(p.muted)),
                     ),
                 )
+                .children(s.operator.refused.get(target).map(|why| {
+                    text(why.clone())
+                        .key(target.key("send-error"))
+                        .role("alert")
+                        .font(XS)
+                        .color(p.warning_fg)
+                        .wrap()
+                        .px(16.0)
+                        .pb(6.0)
+                }))
                 .child(card),
         )
         .child(row().h(20.0)) // sm:h-[calc(env(safe-area-inset-bottom)+1.25rem)]
@@ -1438,6 +1820,13 @@ fn model_picker(target: &Target, to: &str, shown: &Presentation, p: &Palette) ->
 fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Palette) -> El {
     let session = s.nav.session(&target.host, &target.session);
     let bursts = session.map_or(0, |x| x.workers.len());
+    let inbox = session.map_or(0, |x| s.operator.active(x));
+    // `ChatRightPanel`: the Inbox count needs attention while an active question waits.
+    let asking = session.is_some_and(|x| {
+        x.inbox
+            .iter()
+            .any(|i| i.kind == InboxKind::Ask && !s.operator.is_archived(x, i))
+    });
     let tab = |panel: Panel, id: &str, title: &'static str, glyph: &'static Icon, count: usize| {
         let active = s.panel == panel;
         let mut el = row()
@@ -1449,7 +1838,11 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
             .focusable(true)
             .focus_ring(2.0, -2.0, p.ring)
             .hover_fill(p.accent)
-            .on_press(move |s: &mut Shell, _: &mut Tx| s.panel = panel)
+            .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                // Tabs swap their panel at once; a fading one would paint over the new surface.
+                tx.instant();
+                s.panel = panel;
+            })
             .h(24.0)
             .pl(6.0) // pl-1.5
             .pr(8.0) // pr-2
@@ -1469,22 +1862,24 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
             }
         }
         if count > 0 {
-            // `text-3xs tabular-nums` (10 / 14)
+            // `text-3xs tabular-nums` (10 / 14); `font-medium text-warning-foreground` for attention.
+            let attention = panel == Panel::Inbox && asking;
             el = el.child(
                 text(count.to_string())
+                    .key(format!("inspector-tab-count:{id}"))
                     .font(
-                        rune::tok::TextStyle::new(10.0, 400.0)
+                        rune::tok::TextStyle::new(10.0, if attention { 500.0 } else { 400.0 })
                             .lh(14.0)
                             .features("'tnum' 1"),
                     )
-                    .color(p.muted),
+                    .color(if attention { p.warning_fg } else { p.muted }),
             );
         }
         el
     };
     let (title, mut surface) = match s.panel {
         Panel::Session => ("Session", session_surface(s, target, p)),
-        Panel::Inbox => ("Inbox", inbox_surface(width, p)),
+        Panel::Inbox => ("Inbox", inbox_surface(s, target, width, p)),
         Panel::Work => ("Work", empty_row("work-empty", "No tickets or PRs yet.", p)),
         Panel::Blocks => (
             "Blocks",
@@ -1493,7 +1888,7 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
         Panel::Bursts => ("Bursts", bursts_surface(s, target, p)),
     };
     // The other surfaces describe the fixture, so they must not speak for a real engine.
-    if s.live.is_some() && s.panel != Panel::Bursts {
+    if s.live.is_some() && !matches!(s.panel, Panel::Bursts | Panel::Inbox) {
         surface = empty_row("panel-unread", "Not read from the engine in this build.", p);
     }
     let panel = col()
@@ -1519,7 +1914,7 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
                     &theme::ACTIVITY,
                     0,
                 ))
-                .child(tab(Panel::Inbox, "inbox", "Inbox", &theme::INBOX, 0))
+                .child(tab(Panel::Inbox, "inbox", "Inbox", &theme::INBOX, inbox))
                 .child(tab(Panel::Work, "work", "Work", &theme::LIST_TODO, 0))
                 .child(tab(Panel::Blocks, "blocks", "Blocks", &theme::BOXES, 0))
                 .child(tab(Panel::Bursts, "bursts", "Bursts", &theme::ZAP, bursts)),
@@ -1588,46 +1983,53 @@ fn session_surface(s: &Shell, target: &Target, p: &Palette) -> El {
     .py(6.0) // py-1.5
 }
 
-/// `InboxSurface` with an empty inbox: its three filters (`grid-cols-3 gap-1 px-2.5 pt-2 pb-1`,
-/// each a `text-2xs` label over a compact `SelectTrigger`), then the empty line. The filters
-/// have nothing to filter here, so they are drawn but not connected.
-fn inbox_surface(width: f32, p: &Palette) -> El {
+/// `InboxSurface`: its three filters (`grid-cols-3 gap-1 px-2.5 pt-2 pb-1`, each a `text-2xs`
+/// label over a compact `SelectTrigger`), then Questions, Merge decisions and Completion reports.
+/// Read and archive are this device's marks; only the engine resolves a question.
+fn inbox_surface(s: &Shell, target: &Target, width: f32, p: &Palette) -> El {
     // The panel's inner width less its 1 pt border, the grid's padding and two gaps.
     let column = ((width - 1.0 - 20.0 - 8.0) / 3.0).max(0.0);
-    let filter = |id: &str, label: &'static str, value: &str| {
-        let select = chrome_on(
-            row(),
-            format!("inbox-filter:{id}"),
-            label,
-            &format!(
-                "Filters the inbox by {}; shows {value}.",
+    let filter = |n: usize| {
+        let (id, label, options) = FILTERS[n];
+        let value = options[s.operator.filters[n]].1;
+        let select = row()
+            .key(format!("inbox-filter:{id}"))
+            .role("button")
+            .label(label)
+            .description(format!(
+                "Filters the inbox by {}; shows {value}. Opens its options.",
                 label.to_lowercase()
-            ),
-        )
-        .h(28.0)
-        .px(7.0)
-        .gap(4.0)
-        .center_y()
-        .radius(6.0)
-        .border(1.0, p.input)
-        .border_layout()
-        .fill(if p.dark {
-            p.input.alpha(0.11 * 0.32)
-        } else {
-            p.bg
-        })
-        .child(
-            text(value.to_owned())
-                .font(SM)
-                .color(p.fg)
-                .grow(1.0)
-                .truncate(),
-        )
-        .child(
-            icon(&theme::CHEVRON_DOWN, 14.0)
-                .color(p.muted.alpha(0.7))
-                .mr(-4.0),
-        );
+            ))
+            .expanded(s.operator.filter_menu == Some(n))
+            .focusable(true)
+            .focus_ring(2.0, -2.0, p.ring)
+            .on_press(move |s: &mut Shell, _: &mut Tx| {
+                s.operator.filter_menu = (s.operator.filter_menu != Some(n)).then_some(n);
+            })
+            .h(28.0)
+            .px(7.0)
+            .gap(4.0)
+            .center_y()
+            .radius(6.0)
+            .border(1.0, p.input)
+            .border_layout()
+            .fill(if p.dark {
+                p.input.alpha(0.11 * 0.32)
+            } else {
+                p.bg
+            })
+            .child(
+                text(value.to_owned())
+                    .font(SM)
+                    .color(p.fg)
+                    .grow(1.0)
+                    .truncate(),
+            )
+            .child(
+                icon(&theme::CHEVRON_DOWN, 14.0)
+                    .color(p.muted.alpha(0.7))
+                    .mr(-4.0),
+            );
         col()
             .w(column)
             .child(
@@ -1638,18 +2040,268 @@ fn inbox_surface(width: f32, p: &Palette) -> El {
             )
             .child(select)
     };
-    col()
+    let mut surface = col().child(
+        row()
+            .px(10.0)
+            .pt(8.0)
+            .pb(4.0)
+            .gap(4.0)
+            .child(filter(0))
+            .child(filter(1))
+            .child(filter(2)),
+    );
+    let Some(session) = s.nav.session(&target.host, &target.session) else {
+        return surface.child(empty_row("inbox-empty", "No notifications yet.", p));
+    };
+    let shown = s.operator.shown(session);
+    if shown.is_empty() {
+        let line = if session.inbox.is_empty() {
+            "No notifications yet."
+        } else {
+            "No notifications match these filters. Change Archive status to find archived notifications."
+        };
+        return surface.child(empty_row("inbox-empty", line, p));
+    }
+    let scope = Target::session(&session.host, &session.id);
+    for (kind, id, title) in [
+        (InboxKind::Ask, "ask", "Questions"),
+        (InboxKind::Merge, "merge", "Merge decisions"),
+        (InboxKind::Done, "done", "Completion reports"),
+    ] {
+        let items: Vec<_> = shown.iter().filter(|i| i.kind == kind).collect();
+        if items.is_empty() {
+            continue;
+        }
+        let mut section = panel_section(scope.key(&format!("inbox-{id}")), title, p);
+        for item in items {
+            section = section.child(inbox_item(s, session, item, p));
+        }
+        surface = surface.child(section);
+    }
+    surface
+}
+
+/// One notification: its title (opening the worker it names), its text, Read or Unread, and
+/// `InboxNotificationActions`. Keys carry the host, effort and the engine's item ID.
+fn inbox_item(s: &Shell, session: &Session, item: &InboxItem, p: &Palette) -> El {
+    let scope = Target::session(&session.host, &session.id);
+    let key = |purpose: &str| item_key(purpose, &scope, &item.id);
+    let read = s.operator.is_read(session, item);
+    let archived = s.operator.is_archived(session, item);
+    let markable = item.key(&session.host, &session.id).is_some();
+    let worker = item
+        .block
+        .as_deref()
+        .and_then(|b| session.workers.iter().find(|w| w.id == b));
+    let on = format!("{} on host {}", session.name, session.host);
+    let (glyph, tint) = match item.kind {
+        InboxKind::Ask => (&theme::MESSAGE_CIRCLE_QUESTION, p.warning),
+        InboxKind::Merge => (&theme::GIT_MERGE, p.violet),
+        InboxKind::Done => (&theme::FILE_TEXT, p.muted),
+    };
+    let kind = match item.kind {
+        InboxKind::Ask => "Question",
+        InboxKind::Merge => "Merge decision",
+        InboxKind::Done => "Completion report",
+    };
+    let from = worker.map_or("no worker on this board".to_owned(), |w| w.name.clone());
+    // `ThreadDetailsControl part="title"`: `min-h-8 gap-2.5 px-2.5 pt-1.5 text-[13px]`.
+    let mut title = row()
+        .key(key("inbox-item"))
+        .role("button")
+        .label(item.title.clone())
+        .description(format!(
+            "{kind} from {from} in {on}. {}{}",
+            if read { "Read" } else { "Unread" },
+            if worker.is_some() {
+                ". Opens its conversation."
+            } else {
+                "."
+            }
+        ))
+        .min_h(32.0)
+        .px(10.0)
+        .pt(6.0)
+        .gap(10.0)
+        .radius(8.0)
+        .child(icon(glyph, 16.0).color(tint).mt(1.0).a11y_hidden())
         .child(
-            row()
-                .px(10.0)
-                .pt(8.0)
-                .pb(4.0)
-                .gap(4.0)
-                .child(filter("read", "Read status", "All"))
-                .child(filter("archive", "Archive status", "Active"))
-                .child(filter("kind", "Notification type", "All types")),
-        )
-        .child(empty_row("inbox-empty", "No notifications yet.", p))
+            text(item.title.clone())
+                .font(rune::tok::TextStyle::new(13.0, 500.0).lh(18.0))
+                .color(if item.kind == InboxKind::Done && read {
+                    p.muted
+                } else {
+                    p.fg.alpha(0.8)
+                })
+                .wrap()
+                .grow(1.0)
+                .min_w(0.0),
+        );
+    title = match worker {
+        Some(w) => {
+            let open = Target::worker(&session.host, &session.id, &w.id);
+            title
+                .focusable(true)
+                .focus_ring(2.0, -2.0, p.ring)
+                .hover_fill(p.panel_current)
+                .on_press(move |s: &mut Shell, tx: &mut Tx| s.open(open.clone(), tx))
+        }
+        None => title.aria_disabled(true),
+    };
+    // `ThreadDetailsMeta`: `min-h-5 gap-1.5 ps-9 pe-2.5 text-xs text-muted-foreground`.
+    let meta = |el: El| {
+        row()
+            .min_h(20.0)
+            .pl(36.0)
+            .pr(10.0)
+            .gap(6.0)
+            .center_y()
+            .child(el)
+    };
+    let mark_label = if read { "Mark unread" } else { "Mark read" };
+    let archive_label = if archived { "Restore" } else { "Archive" };
+    let mut actions = row().pl(36.0).pr(10.0).pt(6.0).gap(6.0).center_y();
+    let item_id = item.id.clone();
+    let mut mark = small_button(
+        key("inbox-read"),
+        mark_label,
+        format!(
+            "{mark_label}: {}. Only this device's mark; the {} stays as the engine reports it.",
+            item.title,
+            kind.to_lowercase()
+        ),
+        Some(if read {
+            &theme::MAIL
+        } else {
+            &theme::MAIL_OPEN
+        }),
+        p,
+    );
+    mark = if markable {
+        let (host, effort, id) = (session.host.clone(), session.id.clone(), item_id.clone());
+        mark.on_press(move |s: &mut Shell, _: &mut Tx| {
+            s.mark_inbox(&host, &effort, &id, Some(!read), None)
+        })
+    } else {
+        mark.aria_disabled(true)
+    };
+    let mut archive = small_button(
+        key("inbox-archive"),
+        archive_label,
+        format!(
+            "{archive_label}: {}. Archiving hides it from Active on this device and does not answer it.",
+            item.title
+        ),
+        Some(if archived {
+            &theme::ARCHIVE_RESTORE
+        } else {
+            &theme::ARCHIVE
+        }),
+        p,
+    )
+    .border(1.0, rune::Color::TRANSPARENT)
+    .fill(rune::Color::TRANSPARENT);
+    archive = if markable {
+        let (host, effort, id) = (session.host.clone(), session.id.clone(), item_id);
+        archive.on_press(move |s: &mut Shell, _: &mut Tx| {
+            s.mark_inbox(&host, &effort, &id, None, Some(!archived))
+        })
+    } else {
+        archive.aria_disabled(true)
+    };
+    actions = actions.child(mark).child(archive);
+    if !markable {
+        actions = actions.child(text("Archive unavailable").font(XS).color(p.muted));
+    }
+    let body = meta(
+        text(item.text.clone())
+            .key(key("inbox-text"))
+            .font(XS)
+            .color(p.muted)
+            .wrap()
+            .grow(1.0)
+            .min_w(0.0),
+    );
+    let state = meta(
+        text(if read { "Read" } else { "Unread" })
+            .key(key("inbox-state"))
+            .font(XS)
+            .color(p.muted),
+    );
+    // `InboxCompletion` states a report's read state above its text; questions and merge
+    // decisions state it below.
+    let (first, second) = if item.kind == InboxKind::Done {
+        (state, body)
+    } else {
+        (body, state)
+    };
+    col()
+        .pb(6.0)
+        .child(title)
+        .child(first)
+        .child(second)
+        .child(actions)
+}
+
+/// A filter's options (`SelectPopup`): each option checks the current one; choosing closes it
+/// and returns focus to its trigger.
+fn filter_menu(s: &Shell, n: usize, p: &Palette) -> El {
+    let (id, label, options) = FILTERS[n];
+    let trigger = format!("inbox-filter:{id}");
+    let mut menu = col()
+        .key(format!("inbox-filter-options:{id}"))
+        .role("listbox")
+        .label(label)
+        .anchored(trigger.clone(), rune::Side::Bottom, rune::Align::Start, 4.0)
+        .anchored_round()
+        .modal_tx(true, {
+            let trigger = trigger.clone();
+            move |s: &mut Shell, tx: &mut Tx| {
+                s.operator.filter_menu = None;
+                tx.focus(trigger.clone(), false);
+            }
+        })
+        .min_w(128.0)
+        .padding(4.0)
+        .radius(8.0)
+        .backdrop_blur(BackdropBlur::new(12.0).saturate(1.14))
+        .fill(p.popover)
+        .border(1.0, p.popover_border)
+        .border_layout();
+    for (i, (value, title)) in options.iter().enumerate() {
+        let chosen = s.operator.filters[n] == i;
+        let trigger = trigger.clone();
+        let mut option = row()
+            .key(format!("inbox-filter-option:{id}:{value}"))
+            .role("option")
+            .label(*title)
+            .description(format!(
+                "Shows {} notifications by {}.",
+                title.to_lowercase(),
+                label.to_lowercase()
+            ))
+            .checked(chosen)
+            .focusable(true)
+            .no_focus_ring()
+            .focus_fill(p.accent)
+            .hover_fill(p.accent)
+            .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                s.operator.filters[n] = i;
+                s.operator.filter_menu = None;
+                tx.focus(trigger.clone(), false);
+            })
+            .min_h(28.0)
+            .px(8.0)
+            .gap(8.0)
+            .center_y()
+            .radius(6.0)
+            .child(text(*title).font(SM).color(p.fg).grow(1.0));
+        if chosen {
+            option = option.autofocus();
+        }
+        menu = menu.child(option);
+    }
+    menu
 }
 
 /// A `ThreadDetailsSection` (`px-2 pt-2 pb-2.5`) under its `text-2xs` heading row.
@@ -1665,13 +2317,14 @@ fn panel_section(key: String, title: &str, p: &Palette) -> El {
     )
 }
 
-/// `StatusDot` (`size-1.5 rounded-full`) for a worker's state.
-fn status_dot(state: &str, p: &Palette) -> El {
-    let tone = match state {
-        "working" => p.info,
-        "idle" => p.muted.alpha(0.4),
-        "exited" => p.destructive,
-        _ => p.muted,
+/// `StatusDot` (`size-1.5 rounded-full`, `STATUS_TONE`) for a worker's shared status.
+fn status_dot(status: Status, p: &Palette) -> El {
+    let tone = match status {
+        Status::Working => p.info,
+        Status::NeedsYou | Status::Unfinished => p.warning,
+        Status::Done | Status::Accepted => p.success,
+        Status::Exited => p.destructive,
+        Status::Idle => p.muted.alpha(0.4),
     };
     row().size(6.0, 6.0).radius(3.0).fill(tone).a11y_hidden()
 }
@@ -1746,7 +2399,7 @@ fn bursts_surface(s: &Shell, target: &Target, p: &Palette) -> El {
                         .grow(1.0)
                         .truncate(),
                 )
-                .child(status_dot(&open.state, p)),
+                .child(status_dot(session.status_of(open), p)),
         )
         .child(config);
     let mut all = panel_section(target.key("all-bursts"), "All bursts", p)
@@ -1770,7 +2423,10 @@ fn bursts_surface(s: &Shell, target: &Target, p: &Palette) -> El {
                         .label(worker.name.as_str())
                         .description(format!(
                             "Opens the conversation with {} in {} on host {}. Status: {}.",
-                            worker.name, session.name, session.host, worker.state
+                            worker.name,
+                            session.name,
+                            session.host,
+                            session.status_of(worker).label()
                         ))
                         .focusable(true)
                         .focus_ring(2.0, -2.0, p.ring)
@@ -1795,7 +2451,7 @@ fn bursts_surface(s: &Shell, target: &Target, p: &Palette) -> El {
                                 .truncate()
                                 .mt(4.0),
                         )
-                        .child(status_dot(&worker.state, p).mt(7.0)),
+                        .child(status_dot(session.status_of(worker), p).mt(7.0)),
                 )
                 // `ThreadDetailsMeta`: no profile and nothing it is doing now, so empty.
                 .child(row().min_h(20.0)),

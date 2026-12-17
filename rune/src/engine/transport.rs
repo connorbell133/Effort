@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::recovery::{Rejected, Submission};
+use super::recovery::{self, Rejected, Store, Submission};
 use super::{Reads, Update};
 use crate::model::Target;
 
@@ -24,6 +24,8 @@ enum Incoming {
     Opened(Sender<String>),
     Line(String),
     Closed,
+    /// The journal writer made this generation durable, or failed to.
+    Saved(u64, bool),
 }
 
 // The protocol tests build this module without the app.
@@ -35,6 +37,9 @@ pub struct Client {
     writers: HashMap<String, Sender<String>>,
     incoming: Receiver<(String, Incoming)>,
     connections: Vec<Arc<Connection>>,
+    /// For the journal writer's reports: the same queue and wake the relays use.
+    report: Sender<(String, Incoming)>,
+    wake: Arc<dyn Fn() + Send + Sync>,
 }
 
 /// The relay process one host currently runs. Shutting it down is final.
@@ -78,7 +83,7 @@ impl Client {
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Self {
         let (send, incoming) = channel();
-        let wake = Arc::new(wake);
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
         let reads = Reads::new(hosts.iter().map(|(host, _)| host.clone()));
         let connections = hosts
             .into_iter()
@@ -94,6 +99,8 @@ impl Client {
             writers: HashMap::new(),
             incoming,
             connections,
+            report: send,
+            wake,
         }
     }
 
@@ -103,13 +110,41 @@ impl Client {
         updates
     }
 
-    /// See [`Reads::use_journal`] and its neighbours.
-    #[allow(dead_code)] // The first write controls arrive with EFT-361.
-    pub fn use_journal(&mut self, path: PathBuf) -> Result<(), String> {
-        self.reads.use_journal(path)
+    /// See [`Reads::read_screen`].
+    pub fn read_screen(&mut self) -> Vec<Update> {
+        let updates = self.reads.read_screen();
+        self.flush();
+        updates
     }
 
-    #[allow(dead_code)]
+    /// See [`Reads::use_journal`] and its neighbours. The journal is written on its own thread,
+    /// so no UI callback waits on the disk; a write is dispatched once its record is durable.
+    pub fn use_journal(&mut self, path: PathBuf) -> Result<(), String> {
+        self.use_journal_writer(path, Box::new(recovery::write_atomic))
+    }
+
+    /// As [`Client::use_journal`], with `write` doing the disk work (a check can hold it).
+    pub fn use_journal_writer(
+        &mut self,
+        path: PathBuf,
+        write: recovery::Write,
+    ) -> Result<(), String> {
+        let (report, wake) = (self.report.clone(), self.wake.clone());
+        let store = Store::background(path.clone(), write, move |generation, written| {
+            if report
+                .send((String::new(), Incoming::Saved(generation, written)))
+                .is_ok()
+            {
+                wake();
+            }
+        });
+        self.reads.use_store(path, store)
+    }
+
+    pub fn writable(&self, host: &str, op: &str) -> Result<(), &'static str> {
+        self.reads.writable(host, op)
+    }
+
     pub fn submit(&mut self, host: &str, op: &str, params: Value) -> Result<String, Rejected> {
         let submitted = self.reads.submit(host, op, params);
         self.flush();
@@ -130,12 +165,10 @@ impl Client {
         repeated
     }
 
-    #[allow(dead_code)]
     pub fn dismiss(&mut self, id: &str) -> Result<(), &'static str> {
         self.reads.dismiss(id)
     }
 
-    #[allow(dead_code)]
     pub fn submissions(&self) -> &[Submission] {
         self.reads.submissions()
     }
@@ -167,6 +200,7 @@ impl Client {
                 self.writers.remove(&host);
                 self.reads.closed(&host)
             }
+            Incoming::Saved(generation, written) => self.reads.saved(generation, written),
         };
         self.flush();
         updates

@@ -4,6 +4,7 @@ mod engine;
 mod fixture;
 mod live;
 mod model;
+mod operator;
 mod theme;
 mod view;
 
@@ -37,6 +38,8 @@ pub struct Shell {
     burst_config: bool,
     /// Set when the window reads from installed engines instead of the fixture.
     live: Option<live::Live>,
+    /// Inbox marks and filters, and what this window sent.
+    operator: operator::Operator,
 }
 
 /// `RightPanelTabs`'s surfaces.
@@ -59,6 +62,7 @@ impl Shell {
             scroll: HashMap::new(),
             menu: None,
             live: None,
+            operator: operator::Operator::default(),
             grain: Pixels::from_rgba(
                 theme::GRAIN_TILE,
                 theme::GRAIN_TILE,
@@ -102,10 +106,24 @@ impl Shell {
                 };
             });
         }
+        // The renderer swaps its route at once. Rune fades out what an input's commit removes,
+        // which would paint the previous conversation (or the empty state) under this one, and
+        // keep it there in a window that stops drawing frames.
+        tx.instant();
         self.nav.open(target.clone());
         self.read_selection(target);
-        if let Some(open) = self.nav.open_target().filter(|t| t.worker.is_some()) {
+        if let Some(open) = self
+            .nav
+            .open_target()
+            .filter(|t| t.worker.is_some())
+            .cloned()
+        {
             self.drafts.entry(open.clone()).or_default();
+            if let (Some(session), Some(worker)) =
+                (self.nav.session(&open.host, &open.session), &open.worker)
+            {
+                self.operator.visit(session, worker);
+            }
         }
     }
 }
@@ -131,7 +149,7 @@ fn shell() -> AppSpec<Shell> {
                 );
             }
         }),
-        poll: Some(|s, _, _| s.poll()),
+        poll: Some(|s, now, tx| s.poll(now, tx)),
         ..AppSpec::new(
             if engine::transport::bundled() {
                 "Effort Rune Preview"

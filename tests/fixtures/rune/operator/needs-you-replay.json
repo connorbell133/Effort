@@ -1,0 +1,75 @@
+{
+  "version": 1,
+  "host": "local",
+  "effort": "Atlas",
+  "order": ["running", "question", "answer", "failed-start"],
+  "screens": { "block:b": "Worker B ready.\nWaiting for the harness to start." },
+  "phases": {
+    "running": {
+      "blocks": [
+        { "id": "block:a", "role": "agent", "transcript": "/fixture/atlas/a.jsonl", "name": "Worker A", "state": "working", "now": "↑ 12 more lines above" },
+        { "id": "block:b", "role": "agent", "cwd": "/work/atlas-b", "name": "Worker B", "state": "idle", "now": "" }
+      ],
+      "inbox": []
+    },
+    "question": {
+      "blocks": [
+        { "id": "block:a", "role": "agent", "transcript": "/fixture/atlas/a.jsonl", "name": "Worker A", "state": "blocked", "now": "↓ scroll for more" },
+        { "id": "block:b", "role": "agent", "cwd": "/work/atlas-b", "name": "Worker B", "state": "idle", "now": "" }
+      ],
+      "inbox": [
+        {
+          "id": "ask-1",
+          "kind": "ask",
+          "block": "block:a",
+          "title": "Worker A: which branch should this land on?",
+          "text": "Should I base the fix on main or on release?",
+          "generation": "2026-12-16T10:00:00Z"
+        }
+      ]
+    },
+    "answer": {
+      "blocks": [
+        { "id": "block:a", "role": "agent", "transcript": "/fixture/atlas/a.jsonl", "name": "Worker A", "state": "working", "now": "" },
+        { "id": "block:b", "role": "agent", "cwd": "/work/atlas-b", "name": "Worker B", "state": "idle", "now": "" }
+      ],
+      "inbox": []
+    },
+    "failed-start": {
+      "blocks": [
+        { "id": "block:a", "role": "agent", "transcript": "/fixture/atlas/a.jsonl", "name": "Worker A", "state": "working", "now": "" },
+        { "id": "block:b", "role": "agent", "cwd": "/work/atlas-b", "name": "Worker B", "state": "idle", "now": "" }
+      ],
+      "inbox": [
+        {
+          "id": "ask-2",
+          "kind": "ask",
+          "block": "block:b",
+          "title": "Worker B: its harness failed to start",
+          "text": "Claude Code stopped at a picker Effort could not answer: Do you trust the files in this folder?",
+          "generation": "2026-12-16T10:05:00Z"
+        },
+        {
+          "id": "done-1",
+          "kind": "done",
+          "block": "block:a",
+          "title": "Worker A: DONE",
+          "text": "Landed the fix on main.",
+          "at": "2026-12-16T10:06:00Z"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "running": { "block:a": "working", "block:b": "idle", "asks": [] },
+    "question": { "block:a": "needs-you", "block:b": "idle", "asks": ["ask-1"] },
+    "answer": { "block:a": "working", "block:b": "idle", "asks": [] },
+    "failed-start": { "block:a": "working", "block:b": "needs-you", "asks": ["ask-2"] }
+  },
+  "transcript": [
+    { "id": "m1", "role": "user", "text": "Start on EFT-1.", "sender": { "kind": "effort", "purpose": "kickoff" } },
+    { "id": "m2", "role": "user", "text": "Can you also check the docs?", "sender": { "kind": "block", "effort": "Atlas", "block": "block:b", "name": "Worker B" } },
+    { "id": "m3", "role": "assistant", "text": "Working on it." }
+  ],
+  "answer": "Base it on main."
+}

@@ -217,11 +217,74 @@ pub(super) struct Journal {
     /// itself is replaced by rename, so a lock on it would not survive the first save.
     _lock: fs::File,
     pub entries: Vec<Submission>,
+    store: Store,
+    /// The last snapshot handed to the store.
+    generation: u64,
+}
+
+/// Writes a snapshot of the journal to disk.
+pub type Write = Box<dyn Fn(&Path, &[u8]) -> std::io::Result<()> + Send>;
+
+/// Where [`Journal::persist`] writes. `Now` writes on the caller's thread; `Background` hands the
+/// snapshot to one writer thread, which writes them in order (only the latest of a backlog,
+/// since each holds every unfinished entry) and reports each generation it made durable.
+pub enum Store {
+    /// For [`Reads`](super::Reads) used directly, as `tests/recovery.rs` does.
+    #[allow(dead_code)]
+    Now,
+    Background(std::sync::mpsc::Sender<(u64, Vec<u8>)>),
+}
+
+/// What [`Journal::persist`] did with the snapshot.
+pub(super) enum Persisted {
+    Done(std::io::Result<()>),
+    /// Durable once the store reports this generation.
+    Pending(u64),
+}
+
+impl Store {
+    /// `write` runs on the writer thread for `path`; `done(generation, written)` after each
+    /// write, whose generation also covers the older snapshots it superseded.
+    pub fn background(
+        path: PathBuf,
+        write: Write,
+        done: impl Fn(u64, bool) + Send + 'static,
+    ) -> Self {
+        let (send, snapshots) = std::sync::mpsc::channel::<(u64, Vec<u8>)>();
+        std::thread::spawn(move || {
+            while let Ok(mut next) = snapshots.recv() {
+                while let Ok(newer) = snapshots.try_recv() {
+                    next = newer;
+                }
+                done(next.0, write(&path, &next.1).is_ok());
+            }
+        });
+        Store::Background(send)
+    }
+}
+
+/// Replaces the journal atomically: a new 0600 file, synced, renamed over the old one.
+pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let tmp = path.with_extension(new_id()?);
+    let written = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)
+        .and_then(|mut file| {
+            file.write_all(data)?;
+            file.sync_all()
+        })
+        .and_then(|()| fs::rename(&tmp, path));
+    if written.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    written
 }
 
 impl Journal {
     /// Fails on a file it cannot trust, so no write is made that could not be recovered.
-    pub fn open(path: PathBuf) -> Result<Self, String> {
+    pub fn open(path: PathBuf, store: Store) -> Result<Self, String> {
         let lock = lock(&path)?;
         let mut entries = vec![];
         match fs::read(&path) {
@@ -263,10 +326,13 @@ impl Journal {
             path,
             _lock: lock,
             entries,
+            store,
+            generation: 0,
         })
     }
 
-    pub fn save(&self) -> std::io::Result<()> {
+    /// Snapshots the unfinished entries. An oversized journal is refused here, at once.
+    pub fn persist(&mut self) -> Persisted {
         let records: Vec<Value> = self
             .entries
             .iter()
@@ -276,25 +342,23 @@ impl Journal {
                        "digest": e.digest})
             })
             .collect();
-        let data = serde_json::to_vec(&records)?;
-        if data.len() > BUDGET {
-            return Err(std::io::Error::other("too many unconfirmed requests"));
+        let data = match serde_json::to_vec(&records) {
+            Ok(data) if data.len() <= BUDGET => data,
+            Ok(_) => {
+                return Persisted::Done(Err(std::io::Error::other(
+                    "too many unconfirmed requests",
+                )));
+            }
+            Err(e) => return Persisted::Done(Err(e.into())),
+        };
+        self.generation += 1;
+        match &self.store {
+            Store::Now => Persisted::Done(write_atomic(&self.path, &data)),
+            Store::Background(writer) => match writer.send((self.generation, data)) {
+                Ok(()) => Persisted::Pending(self.generation),
+                Err(_) => Persisted::Done(Err(std::io::Error::other("journal writer stopped"))),
+            },
         }
-        let tmp = self.path.with_extension(new_id()?);
-        let written = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp)
-            .and_then(|mut file| {
-                file.write_all(&data)?;
-                file.sync_all()
-            })
-            .and_then(|()| fs::rename(&tmp, &self.path));
-        if written.is_err() {
-            let _ = fs::remove_file(&tmp);
-        }
-        written
     }
 }
 

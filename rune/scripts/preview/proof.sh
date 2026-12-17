@@ -132,7 +132,7 @@ rm -rf -- "${fixture:?}/Applications/Effort Rune Preview.app"
 ping || fail "the owner stopped answering after uninstall"
 echo "PASS uninstall: the preview is removed; the staged Effort.app and its owner are untouched"
 # Reported and left alone: on a Mac that has used a preview, these may be someone's.
-id_paths=("Preferences/$id.plist" "Saved Application State/$id.savedState" "Caches/$id")
+id_paths=("Preferences/$id.plist" "Saved Application State/$id.savedState" "Caches/$id" "Application Support/$id")
 for data in "${id_paths[@]}"; do
   [[ ! -e "$HOME/Library/$data" ]] || echo "preview data present: ~/Library/$data"
 done
