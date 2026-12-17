@@ -266,7 +266,7 @@ fn wireframe_pane(t: &Palette) -> El {
 
 /// `SettingsGroup` (`rounded-xl border border-border/60 bg-card/40 shadow-xs/5`), its rows ruled
 /// apart (`border-border/50`).
-fn group(key: &str, title: &str, rows: Vec<El>, p: &Palette) -> El {
+pub(in crate::settings) fn group(key: &str, title: &str, rows: Vec<El>, p: &Palette) -> El {
     let mut card = col()
         .key(format!("{key}-group"))
         .radius(12.0)

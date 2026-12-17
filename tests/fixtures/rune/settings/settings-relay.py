@@ -1,10 +1,11 @@
 # A stand-in engine relay for Rune's Settings test: one host's `Atlas` effort, its checkout cap and
 # its project setup, answered as the engine answers them (engine/protocol/*settings*, *project-config*).
 #
-#   python3 settings-relay.py LOG HOST full|reads
+#   python3 settings-relay.py LOG HOST full|reads|bare
 #
 # `full` offers the settings writes and project.config.update; `reads` offers only the reads, as a
-# host that takes no settings changes from this client. Every request is appended to LOG as
+# host that takes no settings changes from this client; `bare` offers no `settings` read at all.
+# The effort's own settings (Settings → Effort) differ by host, so a namesake never passes for another. Every request is appended to LOG as
 # "HOST OP PARAMS-JSON". Another client's save is staged by writing LOG.HOST.elsewhere, a JSON object
 # with "cap" and/or "name": the relay applies it and broadcasts effort.config_changed, as the engine
 # does after any config write (serve.ts). A cap of "13" is refused, standing in for any engine refusal.
@@ -29,9 +30,21 @@ def refuse(request, error):
 def changed():
     say({"version": 1, "event": {"event": "effort.config_changed"}})
 
+def own_rows():
+    local = host == "local"
+    return [
+        {"area": "Effort", "key": "project", "value": "atlas", "source": "effort", "problem": ""},
+        {"area": "Effort", "key": "interval", "value": 5 if local else 9, "source": "effort" if local else "global", "problem": ""},
+        {"area": "Effort", "key": "notify_orchestrator", "value": local, "source": "built-in" if local else "effort", "problem": ""},
+        {"area": "Effort", "key": "tickets", "value": [], "source": "built-in", "problem": ""},
+        {"area": "Effort", "key": "merge_ready", "value": ["ready", "green"] if local else ["ready", "lint"], "source": "effort",
+         "problem": "" if local else "no check named lint: never merge-ready"},
+        {"area": "Effort", "key": "texts_greeting", "value": {"to": "orchestrator"}, "source": "", "problem": ""},
+    ]
+
 def rows(key=None):
     cap = store["cap"]
-    return [
+    return own_rows() + [
         {"area": "Checkout policy", "key": "burst.checkout_policy.mode", "value": "automatic", "source": "built-in", "problem": ""},
         {"area": "Checkout policy", "key": CAP, "value": cap, "source": "built-in" if cap is None else "effort", "problem": ""},
     ] if key is None else [r for r in rows() if r["key"] == key or r["key"].startswith(key + ".")]
@@ -58,7 +71,7 @@ def watch():
         changed()
 
 threading.Thread(target=watch, daemon=True).start()
-reads = ["portfolio", "board", "settings", "project.config"]
+reads = ["portfolio", "board", "project.config"] + ([] if mode == "bare" else ["settings"])
 writes = ["settings.set", "settings.unset", "project.config.update"] if mode == "full" else []
 say({"version": 1, "engine": "typescript", "link": "up"})
 for line in sys.stdin:

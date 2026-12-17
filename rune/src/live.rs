@@ -402,6 +402,7 @@ impl Shell {
         let Some(live) = &mut self.live else { return };
         let boards = notes::boards(&updates);
         live.apply(&mut self.nav, updates);
+        self.settings_follow_efforts();
         // A board or host change for the open worker: its changes may be different now.
         if before != self.open_worker_state() {
             self.changes.stale = true;

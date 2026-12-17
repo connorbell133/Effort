@@ -5,6 +5,7 @@
 //! write is sent and what the page says about it.
 
 pub mod appearance;
+pub mod effort;
 pub mod view;
 
 use rune::{TextEdit, Tx};
@@ -265,6 +266,8 @@ pub enum Section {
     Appearance,
     /// Its Checkout policy, with Project setup.
     Agents,
+    /// The shown effort's own settings, read-only.
+    Effort,
 }
 
 impl Section {
@@ -272,6 +275,7 @@ impl Section {
         match self {
             Section::Appearance => "appearance",
             Section::Agents => "agents",
+            Section::Effort => "effort",
         }
     }
 
@@ -279,6 +283,7 @@ impl Section {
         match self {
             Section::Appearance => "Appearance",
             Section::Agents => "Agents",
+            Section::Effort => "Effort",
         }
     }
 }
@@ -288,6 +293,7 @@ impl Section {
 pub enum Page {
     Appearance(Box<appearance::Page>),
     Agents,
+    Effort(effort::Page),
 }
 
 /// The discard dialog's two buttons, `Keep editing` first as the renderer focuses it.
@@ -335,6 +341,7 @@ impl State {
         match self.page {
             Page::Appearance(_) => Section::Appearance,
             Page::Agents => Section::Agents,
+            Page::Effort(_) => Section::Effort,
         }
     }
 
@@ -468,6 +475,7 @@ impl Shell {
                 Page::Appearance(Box::new(appearance::Page::new(&self.appearance.prefs)))
             }
             Section::Agents => Page::Agents,
+            Section::Effort => Page::Effort(effort::Page::default()),
         };
         let Some(state) = &mut self.settings else {
             return;
@@ -485,6 +493,9 @@ impl Shell {
             None => return,
             Some(Page::Agents) => (false, false),
             Some(Page::Appearance(page)) => (page.menu.is_some(), true),
+            // Nothing on it is edited: its picker's options close, then Settings does.
+            Some(Page::Effort(page)) if page.menu => return self.close_effort_picker(tx),
+            Some(Page::Effort(_)) => return self.close_settings(tx),
         };
         if !appearance {
             return self.cap_escape(tx);
@@ -538,6 +549,15 @@ impl Shell {
         let page = std::mem::replace(&mut state.page, Page::Agents);
         *state = State::new(opener, Some(target), page);
         self.read_settings();
+    }
+
+    /// No effort is shown: nothing is read, and the page says there is none.
+    fn show_no_effort(&mut self) {
+        if let Some(state) = &mut self.settings {
+            let opener = std::mem::take(&mut state.opener);
+            let page = std::mem::replace(&mut state.page, Page::Agents);
+            *state = State::new(opener, None, page);
+        }
     }
 
     /// Reads both parts again from the shown effort's host.
