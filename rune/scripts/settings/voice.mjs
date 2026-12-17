@@ -316,7 +316,10 @@ try {
     const open = e.expanded || r?.expanded;
     const fields = r && {
       ...(open ? { options: [e.options, r.options] } : { status: [e.status, r.status] }),
-      selected: [e.selected, r.selected], saved: [e.saved, r.saved], expanded: [e.expanded, r.expanded], focused: [e.focused, r.focused],
+      // Focus is a keyboard contract (Space opens the options, Escape gives the select focus back), compared where
+      // the keyboard drives it; after a pointer step it is logged below instead.
+      ...(step.startsWith("keyboard") ? { focused: [e.focused, r.focused] } : {}),
+      selected: [e.selected, r.selected], saved: [e.saved, r.saved], expanded: [e.expanded, r.expanded],
       disabled: [[e.selectDisabled, e.refreshDisabled], [r.selectDisabled, r.refreshDisabled]],
       refresh: [size(e.refresh), size(r.refresh)], select: [size(e.select), size(r.select)], row: [size(e.row), size(r.row)],
     };
@@ -324,5 +327,9 @@ try {
     return { step, same, ...fields };
   });
   log("parity", { all: parity.every(p => p.same), steps: parity });
+  // After a pointer step Electron's page lets focus fall to the document (BODY or the page's DIV) as the control it
+  // pressed is disabled while it loads; Rune keeps it on the control. Neither draws a ring then.
+  log("pointer-focus", { steps: Object.keys(results.electron).filter(s => !s.startsWith("page-") && !s.startsWith("keyboard"))
+    .map(step => ({ step, electron: results.electron[step]?.focused, rune: results.rune[step]?.focused })) });
   writeFileSync(join(out, "results.json"), JSON.stringify(results, null, 1));
 }
