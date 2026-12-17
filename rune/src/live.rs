@@ -298,6 +298,9 @@ impl Shell {
         // The same screen again, or the same failure, changes nothing to draw.
         let changed = updates.iter().any(|u| live.news(u));
         self.apply(updates);
+        if self.notes.deliver(now, &self.nav) {
+            tx.wake_after(std::time::Duration::from_secs(1));
+        }
         changed
     }
 
