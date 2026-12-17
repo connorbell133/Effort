@@ -1674,6 +1674,41 @@ fn attachments_keep_the_draft_and_a_notification_click_opens_its_worker() {
         || alert[0] + alert[2] <= card[0];
     assert!(apart, "{alert:?} overlaps {card:?}");
 
+    // Dismiss is a live control that clears only the notice: the draft and both files stay, and
+    // nothing is sent. The next send is refused again, by name.
+    let dismiss = node(&nodes, &a.key("send-error-dismiss")).unwrap();
+    assert_eq!(dismiss["name"], "Dismiss");
+    assert_eq!(
+        dismiss["description"],
+        "Closes this notice. Nothing is sent."
+    );
+    assert!(!has_state(&dismiss, "disabled"), "{dismiss}");
+    assert!(
+        dismiss["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x == "click"),
+        "{dismiss}"
+    );
+    act(&mut rt, &a.key("send-error-dismiss"), Action::Click);
+    let nodes = tree(&rt);
+    assert!(node(&nodes, &a.key("send-error")).is_none());
+    assert!(has_state(
+        &node(&nodes, &a.key("composer")).unwrap(),
+        "focused"
+    ));
+    assert!(node(&nodes, &row(0)).is_some() && node(&nodes, &row(1)).is_some());
+    assert_eq!(read(&mut rt, |s| s.drafts[&a].text.clone()), draft);
+    assert!(sends(&log).is_empty());
+    act(&mut rt, &a.key("send"), Action::Click);
+    let nodes = tree(&rt);
+    assert_eq!(
+        node(&nodes, &a.key("send-error")).unwrap()["name"],
+        "gone.txt is no longer available."
+    );
+    assert!(sends(&log).is_empty());
+
     // Removing it sends the text and the kept file's copy, once, to this worker on this host.
     let remove = model::item_key("attachment-remove", &a, "1");
     assert_eq!(node(&nodes, &remove).unwrap()["name"], "Remove gone.txt");

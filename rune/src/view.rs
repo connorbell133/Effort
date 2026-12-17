@@ -1820,26 +1820,24 @@ fn send_toast(target: &Target, why: &str, p: &Palette) -> El {
         )
         .child(text(why.to_owned()).font(SM).color(p.muted).wrap())
         .child(
-            icon_button(
-                chrome(
-                    target.key("send-error-dismiss"),
-                    "Dismiss",
-                    "Closes this notice. Nothing is sent.",
-                )
+            icon_button(row(), &theme::X, 22.0, 12.0, p.muted)
+                .key(target.key("send-error-dismiss"))
+                .role("button")
+                .label("Dismiss")
+                .description("Closes this notice. Nothing is sent.")
+                .focusable(true)
+                .focus_ring(2.0, -2.0, p.ring)
+                .hover_fill(p.accent)
+                // Clears only the notice: the draft and its files stay, and nothing is sent.
                 .on_press(move |s: &mut Shell, tx: &mut Tx| {
                     s.operator.refused.remove(&dismiss);
                     tx.focus(close_to.clone(), false);
-                }),
-                &theme::X,
-                22.0,
-                12.0,
-                p.muted,
-            )
-            .pin(None, Some(-6.0), Some(-6.0), None)
-            .radius(11.0)
-            .fill(p.popover)
-            .border(1.0, p.popover_border)
-            .border_layout(),
+                })
+                .pin(None, Some(-6.0), Some(-6.0), None)
+                .radius(11.0)
+                .fill(p.popover)
+                .border(1.0, p.popover_border)
+                .border_layout(),
         )
 }
 
