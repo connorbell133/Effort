@@ -5,6 +5,10 @@
 
 use std::fmt;
 
+#[path = "model/transcript_tool.rs"]
+pub(crate) mod transcript_tool;
+pub(crate) use transcript_tool::Tool;
+
 /// A session (`worker: None`) or a worker on one host. Names never identify anything.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Target {
@@ -131,6 +135,7 @@ pub struct Line {
     pub author: Author,
     /// The engine's `ChatMessage.id`; `None` for a fixture's lines.
     pub id: Option<String>,
+    pub tool: Option<Tool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -149,6 +154,7 @@ impl From<&str> for Line {
             text: text.into(),
             author: Author::Worker,
             id: None,
+            tool: None,
         }
     }
 }

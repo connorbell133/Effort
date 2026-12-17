@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::transcript_tool::ResultState;
 
 fn fixture() -> Value {
     serde_json::from_str(include_str!("../../../tests/fixtures/rune/tool-rows.json")).unwrap()
@@ -182,7 +183,7 @@ fn activity_controls_expose_disclosure_state_and_fit_renderer_geometry() {
         heading["description"]
             .as_str()
             .unwrap()
-            .contains("Worker A on host local")
+            .contains("Worker A in effort on host local")
     );
     assert!(
         heading["actions"]

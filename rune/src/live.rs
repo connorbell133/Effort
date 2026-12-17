@@ -101,6 +101,7 @@ pub(crate) fn line(message: Message, session: Option<&Session>) -> Line {
         text: message.text,
         author,
         id: Some(message.id),
+        tool: message.tool,
     }
 }
 

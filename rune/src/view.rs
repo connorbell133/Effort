@@ -1621,7 +1621,27 @@ fn transcript(s: &Shell, target: &Target, session: &Session, worker: &Worker, p:
         .max_w(s.appearance.prefs.chat_width.max_w())
         .self_center();
     let last = worker.output.len().saturating_sub(1);
-    for (i, line) in worker.output.iter().enumerate() {
+    let rows = crate::tool_rows::timeline(
+        worker
+            .output
+            .iter()
+            .map(|line| line.id.as_deref().zip(line.tool.as_ref())),
+    );
+    for row in rows {
+        let i = match row {
+            crate::tool_rows::Row::Work(group) => {
+                lane = lane.child(crate::tool_rows::view::group(
+                    s,
+                    target,
+                    &worker.name,
+                    &group,
+                    p,
+                ));
+                continue;
+            }
+            crate::tool_rows::Row::Message(i) => i,
+        };
+        let line = &worker.output[i];
         // `px-1 py-0.5`; a row grouped with the next takes `pb-1`, the last keeps its hover
         // meta row's room (`mt-1.5`, 24) and `pb-2`.
         let bottom = if i == last {

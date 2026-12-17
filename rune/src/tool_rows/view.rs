@@ -2,9 +2,10 @@
 
 use rune::{Cursor, El, Icon, ScrollSpec, col, icon, row, text, tok::Family, tok::TextStyle};
 
-use super::{Group, Kind, ResultState, Tool, icons, input_summary};
+use super::{Group, Kind, icons, input_summary};
 use crate::Shell;
-use crate::model::{Target, item_key};
+use crate::model::transcript_tool::ResultState;
+use crate::model::{Target, Tool, item_key};
 use crate::theme::{self, Palette};
 
 const SUMMARY_FONT: TextStyle = theme::XS.family(Family::Mono);
@@ -13,7 +14,7 @@ const DETAIL_LIMIT: f32 = 256.0;
 
 pub fn group(s: &Shell, target: &Target, worker: &str, group: &Group<'_>, p: &Palette) -> El {
     let key = group.key(target);
-    let to = format!("{worker} on host {}", target.host);
+    let to = format!("{worker} in {} on host {}", target.session, target.host);
     let mut section = col()
         .key(key.clone())
         .role("group")
