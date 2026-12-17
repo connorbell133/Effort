@@ -7,15 +7,16 @@
 // CODE_COPY=1, Copy code. Nothing a block shows is run. Hold mac-live-slot. Source the stage's env.sh:
 //
 //   CODE_RUNE=/abs/effort-rune CODE_PLAYWRIGHT=/abs/dir-with-playwright-core CODE_CDP_PORT=N \
-//     CODE_BRIDGE_PORT=N [CODE_COPY=1] [CODE_FONT_SIZE=16] [CODE_AX_WAIT=1] node scripts/code-block/pair.mjs
+//     CODE_BRIDGE_PORT=N [CODE_COPY=1] [CODE_FONT_SIZE=16] [CODE_AX=/abs/proxy] [CODE_AX_WAIT=S] node scripts/code-block/pair.mjs
 //
 // CODE_COPY=1 lets both clients write the OS pasteboard: it is snapshotted first into the 0700 stage
 // (terminal/pasteboard.js), restored after, also after a failure or Ctrl-C, and its digest compared;
 // only the stage's synthetic code is ever copied. CODE_FONT_SIZE saves that monospace size in both
 // clients first (the renderer's `rex-effort:client-settings`) and checks it reaches code, not prose.
 // At each AX point Rune's PID, binary and the host-scoped Wrap and Copy IDs are written to
-// evidence/receipt-<step>.json, and Electron's same buttons from its CDP accessibility tree; with
-// CODE_AX_WAIT the driver waits there, both windows open, until evidence/continue exists.
+// evidence/receipt-<step>.json, and Electron's same buttons from its CDP accessibility tree. CODE_AX=PROXY
+// asks the trusted AX collector's proxy for those IDs (evidence/ax-<step>.json); CODE_AX_WAIT=SECONDS
+// holds both windows open there until evidence/continue exists or the time is up.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -160,9 +161,10 @@ async function openElectron() {
   return {
     page, read, ax, quit,
     window: await page.evaluate(() => [innerWidth, innerHeight]),
+    // The packaged window routes by hash; a fresh profile has no effort chosen, so open the worker's route.
     select: async id => {
-      await until(`Electron's row for ${id}`, () => page.locator(`[data-sidebar-row="${id}"]`).count());
-      await page.locator(`[data-sidebar-row="${id}"]`).first().click();
+      await page.evaluate(r => { location.hash = r; }, `#/local/${encodeURIComponent(effort)}/${encodeURIComponent(id)}`);
+      await delay(400);
     },
     press: (n, name) => page.locator(".chat-markdown-codeblock").nth(n).getByRole("button", { name, exact: true }).click(),
     snap: name => page.screenshot({ path: join(out, `electron-${name}.png`) }),
@@ -226,7 +228,13 @@ async function openRune(size) {
   log("rune-started", { pid: child.pid, recordAt });
   return {
     pid: child.pid, recordAt, tree, node, read, press, quit,
-    select: id => press(`worker:${target(id)}`),
+    // A session under Other sessions starts folded: unfold it once so its workers have rows.
+    select: async id => {
+      const session = `collapse:local:${part(effort)}`;
+      const t = await until("the staged session's row", async () => { const t = await tree(); return node(t, session) && t; });
+      if (!node(t, `worker:${target(id)}`)) await press(session);
+      await press(`worker:${target(id)}`);
+    },
     snap: async name => {
       const raw = join(stage, `snap-${name}.png`);
       await rpc("snap", { path: raw });
@@ -268,10 +276,22 @@ async function axPoint(step, native) {
   writeFileSync(receipt, JSON.stringify({ pid: r.pid, binary: rune, sha256: sha(rune), host: "local", step,
     ids, rune: native.flatMap(n => n.buttons.map(({ box, ...x }) => x)), electron: await e.ax() }, null, 1));
   log("receipt", { step, pid: r.pid, receipt, ids });
-  if (env0.CODE_AX_WAIT) {
-    await until("the AX collector's continue", () => existsSync(join(out, "continue")), 600000);
-    rmSync(join(out, "continue"));
-  }
+  // With CODE_AX_WAIT=SECONDS, wait up to that long, both windows open, for `<out>/continue`.
+  const deadline = performance.now() + Number(env0.CODE_AX_WAIT ?? 0) * 1000;
+  while (!existsSync(join(out, "continue")) && performance.now() < deadline) await delay(500);
+  rmSync(join(out, "continue"), { force: true });
+  if (!env0.CODE_AX) return;
+  // The trusted collector's proxy: `PROXY PID ID…`, the system tree's view of exactly those IDs.
+  let code = 0, json = "";
+  const run = () => {
+    code = 0;
+    try { json = execFileSync(env0.CODE_AX, [String(r.pid), ...ids], { encoding: "utf8", timeout: 15000 }); }
+    catch (error) { code = error.status ?? -1; json = `${error.stdout ?? ""}${error.stderr ?? ""}`; }
+  };
+  run();
+  if (code !== 0) { await delay(1500); run(); } // a window builds its system tree on the first request
+  writeFileSync(join(out, `ax-${step}.json`), json);
+  log("ax", { step, code, ids: ids.length });
 }
 
 let electronStart = null;
