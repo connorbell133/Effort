@@ -204,7 +204,7 @@ archive = read("archive.json")
 confirm = expect(archive, "archive-confirm:local:atlas", "button", "disabled")
 assert confirm["description"].startswith("Would send upkeep.apply for atlas on host local with the 1 resource"), confirm
 kept = [n["name"] for k, n in archive.items() if k.startswith("archive-kept-item:local:atlas:")]
-assert "worktree old-fix (/w/old-fix)" in kept and not any("/w/handover" in k for k in kept), kept
+assert "Worktree old-fix (/w/old-fix)" in kept and not any("/w/handover" in k for k in kept), kept
 
 print("Headless smoke passed: host-qualified navigation, draft restoration and control metadata.")
 PY

@@ -738,7 +738,9 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
         .padding(24.0)
         .gap(16.0)
         .radius(16.0)
-        .fill(p.popover)
+        // `dialog-glass`: --background at --glass-opacity over blur(--glass-blur) saturate.
+        .backdrop_blur(rune::BackdropBlur::new(12.0).saturate(1.14))
+        .fill(p.bg.alpha(0.8))
         .border(1.0, p.popover_border)
         .border_layout()
         .box_shadow(popup_shadow(p))
@@ -772,32 +774,54 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
                 .label("What Archive does")
                 .gap(4.0);
             for (i, step) in steps.iter().enumerate() {
+                // `list-disc pl-5`: the bullet is drawn, not read.
                 does = does.child(
-                    text(step.clone())
-                        .key(item_key("archive-step", target, &i.to_string()))
-                        .font(SM)
-                        .color(p.fg)
-                        .wrap(),
+                    row()
+                        .gap(10.0)
+                        .pl(6.0)
+                        .child(text("•").font(SM).color(p.fg).a11y_hidden())
+                        .child(
+                            text(step.clone())
+                                .key(item_key("archive-step", target, &i.to_string()))
+                                .font(SM)
+                                .color(p.fg)
+                                .wrap(),
+                        ),
                 );
             }
             panel = panel.child(does);
             if !kept.is_empty() {
+                // `Kept on disk N`, its note, then the items in a bordered box.
                 let mut left = col()
                     .key(target.key("archive-kept"))
                     .role("list")
-                    .label("Left on disk")
+                    .label("Kept on disk")
                     .gap(4.0)
-                    .child(text("Archive leaves these in place. Sweep first to remove merged worktrees and branches.").font(XS).color(p.muted).wrap());
+                    .px(12.0)
+                    .py(8.0)
+                    .radius(8.0)
+                    .border(1.0, p.border.alpha(0.7));
                 for (i, k) in kept.iter().enumerate() {
                     left = left.child(
                         text(k.clone())
                             .key(item_key("archive-kept-item", target, &i.to_string()))
-                            .font(SM)
-                            .color(p.fg)
+                            .font(XS)
+                            .color(p.muted)
                             .wrap(),
                     );
                 }
-                panel = panel.child(left);
+                panel = panel.child(
+                    col()
+                        .gap(6.0)
+                        .child(
+                            row()
+                                .gap(6.0)
+                                .child(text("Kept on disk").font(XS_MEDIUM).color(p.muted))
+                                .child(text(kept.len().to_string()).font(XS_MEDIUM).color(p.muted)),
+                        )
+                        .child(text("Archive leaves these in place. Sweep first to remove merged worktrees and branches.").font(XS).color(p.muted).wrap())
+                        .child(left),
+                );
             }
         }
     }
@@ -882,7 +906,9 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
         col()
             .key("archive-overlay")
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .fill(rune::Color::BLACK.alpha(0.32))
+            // `dialog-backdrop`: --background at 64 % (dark) over blur(4px).
+            .fill(p.bg.alpha(0.64))
+            .backdrop_blur(rune::BackdropBlur::new(4.0))
             .center()
             .child(panel),
     )

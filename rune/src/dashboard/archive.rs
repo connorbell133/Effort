@@ -75,7 +75,7 @@ impl Preview {
                 .strip_prefix("would keep ")
                 .or_else(|| line.strip_prefix("kept "))
             {
-                Some(rest) => kept.push(rest.to_owned()),
+                Some(rest) => kept.push(sentence(rest)),
                 None => steps.push(sentence(line)),
             }
         }

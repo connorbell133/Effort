@@ -1704,7 +1704,7 @@ fn the_dashboard_shows_owners_and_binds_archive_to_its_preview() {
         })
         .map(|n| n["name"].as_str().unwrap().to_owned())
         .collect();
-    assert!(kept.contains(&"worktree old-fix (/w/old-fix)".to_owned()));
+    assert!(kept.contains(&"Worktree old-fix (/w/old-fix)".to_owned()));
     assert!(
         kept.iter()
             .all(|k| !k.contains("/w/handover") && !k.contains("/w/api"))

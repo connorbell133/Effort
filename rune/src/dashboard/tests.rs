@@ -581,7 +581,7 @@ fn archive_confirms_only_its_own_preview() {
     };
     let (steps, kept) = preview.sentences();
     assert_eq!(steps[0], "Close Atlas lead (orchestrator)");
-    assert!(kept.contains(&"worktree old-fix (/w/old-fix)".to_owned()));
+    assert!(kept.contains(&"Worktree old-fix (/w/old-fix)".to_owned()));
     assert!(
         preview
             .lines
