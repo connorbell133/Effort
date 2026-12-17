@@ -218,7 +218,7 @@ pub(super) struct Journal {
     path: PathBuf,
     /// Advisory lock on the sibling `.lock` file, released on drop or process death. The journal
     /// itself is replaced by rename, so a lock on it would not survive the first save.
-    _lock: fs::File,
+    _lock: JournalLock,
     pub entries: Vec<Submission>,
     store: Store,
     /// The last snapshot handed to the store.
@@ -288,7 +288,7 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
 impl Journal {
     /// Fails on a file it cannot trust, so no write is made that could not be recovered.
     pub fn open(path: PathBuf, store: Store) -> Result<Self, String> {
-        let lock = lock(&path)?;
+        let lock = lock(&path, matches!(store, Store::Now))?;
         let mut entries = vec![];
         match fs::read(&path) {
             Ok(bytes) if bytes.len() <= BUDGET => {
@@ -365,7 +365,22 @@ impl Journal {
     }
 }
 
-fn lock(journal: &Path) -> Result<fs::File, String> {
+struct JournalLock {
+    file: fs::File,
+    synchronous: bool,
+}
+
+impl Drop for JournalLock {
+    fn drop(&mut self) {
+        // A concurrent fork can keep a descriptor alive until exec. Synchronous owners have
+        // finished writing when they drop, so release their lock even while that copy is open.
+        if self.synchronous {
+            let _ = self.file.unlock();
+        }
+    }
+}
+
+fn lock(journal: &Path, synchronous: bool) -> Result<JournalLock, String> {
     let failed = |e| format!("could not lock the recovery journal: {e}");
     if let Some(parent) = journal.parent() {
         fs::create_dir_all(parent).map_err(failed)?;
@@ -384,7 +399,7 @@ fn lock(journal: &Path) -> Result<fs::File, String> {
         }
         fs::TryLockError::Error(e) => failed(e),
     })?;
-    Ok(file)
+    Ok(JournalLock { file, synchronous })
 }
 
 /// Unique across restarts, and within the engine's request ID pattern.
@@ -392,4 +407,26 @@ pub(super) fn new_id() -> std::io::Result<String> {
     let mut bytes = [0u8; 16];
     fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
     Ok(format!("rune-{:032x}", u128::from_ne_bytes(bytes)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_synchronous_journal_releases_ownership_even_with_an_inherited_descriptor() {
+        let dir = std::env::temp_dir().join(new_id().unwrap());
+        let path = dir.join("requests.json");
+        let journal = Journal::open(path.clone(), Store::Now).unwrap();
+        // A fork can keep the same open file description alive until the child execs.
+        let inherited = journal._lock.file.try_clone().unwrap();
+        let while_owned = Journal::open(path.clone(), Store::Now).map(drop);
+        drop(journal);
+        let after_drop = Journal::open(path, Store::Now).map(drop);
+        drop(inherited);
+        fs::remove_dir_all(dir).unwrap();
+
+        assert!(while_owned.is_err());
+        assert_eq!(after_drop, Ok(()));
+    }
 }
