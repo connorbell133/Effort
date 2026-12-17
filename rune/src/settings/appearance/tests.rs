@@ -458,3 +458,76 @@ fn the_appearance_page_has_the_renderers_geometry() {
     let [_, _, fw, fh] = rect(&rt, view::family_key(Font::Sans));
     assert_eq!([fw, fh], [176.0, 28.0]);
 }
+
+/// A state folder from before Appearance (the write journal's and Inbox's files, and #344's
+/// `sidebar.json`) opens with the default appearance and writes nothing until something
+/// changes; then only `client-settings.json` is written, and the sidebar's file is untouched.
+/// An unreadable `client-settings.json` reads as the defaults and is replaced only by a change.
+#[test]
+fn an_older_state_folder_keeps_its_files_and_starts_at_the_defaults() {
+    let file = private_file("old-state");
+    let dir = file.parent().unwrap().to_owned();
+    std::fs::create_dir_all(&dir).unwrap();
+    let sidebar = br#"{"chat_thread_sidebar_open":true,"chat_thread_sidebar_width":360.0}"#;
+    std::fs::write(dir.join("sidebar.json"), sidebar).unwrap();
+    std::fs::write(dir.join("inbox.json"), br#"{"read":[],"archived":[]}"#).unwrap();
+    let listing = |dir: &std::path::Path| {
+        let mut names: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    };
+    let mut rt = window_sized((1280.0, 800.0));
+    let (d, s) = (dir.clone(), dir.join("sidebar.json"));
+    rt.update(move |sh, _| {
+        sh.sidebar.use_saved(s);
+        sh.appearance.use_saved(d.join("client-settings.json"));
+    });
+    rt.frame(0.0);
+    assert_eq!(
+        read(&mut rt, |s| s.appearance.prefs.clone()),
+        Prefs::default()
+    );
+    assert_eq!(read(&mut rt, |s| s.sidebar.width), Some(360.0));
+    act(&mut rt, "settings", Action::Click);
+    assert_eq!(
+        listing(&dir),
+        ["inbox.json", "sidebar.json"],
+        "opening writes nothing"
+    );
+
+    act(&mut rt, "appearance-mode-dark", Action::Click);
+    act(&mut rt, "appearance-advanced", Action::Click);
+    act(&mut rt, "appearance-font-smoothing", Action::Click);
+    assert_eq!(
+        listing(&dir),
+        ["client-settings.json", "inbox.json", "sidebar.json"]
+    );
+    assert_eq!(std::fs::read(dir.join("sidebar.json")).unwrap(), sidebar);
+    let written = saved(&file);
+    assert_eq!(written["rex-effort:theme-appearance-mode"], "dark");
+    assert_eq!(
+        written["rex-effort:client-settings"]["fontSmoothing"],
+        false
+    );
+
+    // Unreadable: the defaults, and the file stays as it was until a change replaces it.
+    std::fs::write(&file, b"{not json").unwrap();
+    let mut rt = window_sized((1280.0, 800.0));
+    let f = file.clone();
+    rt.update(move |s, _| s.appearance.use_saved(f));
+    rt.frame(0.0);
+    assert_eq!(
+        read(&mut rt, |s| s.appearance.prefs.clone()),
+        Prefs::default()
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), b"{not json");
+    act(&mut rt, "settings", Action::Click);
+    act(&mut rt, "appearance-mode-light", Action::Click);
+    assert_eq!(
+        saved(&file),
+        json!({"rex-effort:theme-appearance-mode": "light"})
+    );
+}
