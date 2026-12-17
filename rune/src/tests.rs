@@ -1612,6 +1612,192 @@ fn the_inbox_is_styled_as_the_renderers() {
 /// EFT-362: a session opens its dashboard. Two efforts share /r/app; each checkout row names
 /// its owners and each agent its own effort. A plain session and an unresolved link offer no
 /// effort action. Archive confirms only the preview it shows, for the effort it was read for.
+/// An engine for Archive's Confirm: the dashboard fixture's Boards, a preview whose fingerprint
+/// follows `LOG.phase` (`first`, `changed`: Worker C starts, `silent`: the engine's state moves
+/// with no Board change), and an `upkeep.apply` that applies only that fingerprint.
+const ARCHIVE_RELAY: &str = r#"
+import json, os, sys, threading, time
+log, fixture = sys.argv[1], json.loads(sys.argv[2])
+phase_file, lock, seq = log + ".phase", threading.Lock(), [1]
+ID, FP = "a" * 64, {"first": "1" * 64, "changed": "2" * 64, "silent": "3" * 64}
+def say(frame):
+    with lock:
+        print(json.dumps(frame), flush=True)
+def phase():
+    try:
+        return open(phase_file).read().strip()
+    except OSError:
+        return "first"
+def revision():
+    return {"host": "local", "epoch": "e%d" % os.getpid(), "sequence": seq[0], "observedAt": "2026-12-16T10:00:00Z"}
+def home(name):
+    board = next(b for b in fixture["boards"] if b["host"] == "local" and b["name"] == name)
+    board = json.loads(json.dumps(board))
+    if name == "atlas" and phase() != "first":
+        board["blocks"].append({"id": "c", "name": "Worker C", "role": "agent", "state": "working"})
+    return dict(board, revision=revision())
+def watch():
+    shown = phase()
+    while True:
+        time.sleep(0.02)
+        if phase() != shown:
+            shown = phase()
+            seq[0] += 1
+            say({"version": 1, "patch": {"effort": "atlas", "home": home("atlas"), "revision": revision()}})
+threading.Thread(target=watch, daemon=True).start()
+say({"version": 1, "engine": "typescript", "link": "up"})
+for line in sys.stdin:
+    request = json.loads(line)
+    op, params = request["op"], request.get("params", {})
+    answer = lambda result: say({"version": 1, "id": request["id"], "result": result})
+    if op == "ping":
+        ops = ["portfolio", "board", "upkeep.preview", "upkeep.apply"]
+        say({"id": request["id"], "result": {"runtime": "typescript", "protocol": {"version": 1, "operations": ops, "audiences": ["app"]}}})
+    elif op == "portfolio":
+        answer([{"name": n, "effort": True, "live": True, "projectKey": "app"} for n in ("atlas", "beacon")])
+    elif op == "board":
+        answer(home(params["effort"]))
+    elif op == "upkeep.preview":
+        lines = ["would close Atlas lead (orchestrator)", "would close Worker A (agent)"]
+        if phase() != "first":
+            lines.append("would close Worker C (agent)")
+        answer({"lines": lines + ["would keep worktree login (/w/login)"], "resources": [{"id": ID, "fingerprint": FP[phase()], "label": "Atlas"}]})
+    elif op == "upkeep.apply":
+        with open(log, "a") as out:
+            out.write(json.dumps(params, sort_keys=True) + "\n")
+        if params.get("expected") == [{"id": ID, "fingerprint": FP[phase()]}]:
+            answer({"lines": ["closed Atlas lead (orchestrator)", "kept worktree login (/w/login)"], "resources": [{"id": ID, "label": "Atlas", "status": "applied"}]})
+        else:
+            answer({"lines": [], "resources": [{"id": ID, "label": "Atlas", "status": "stale", "reason": "changed since the preview"}]})
+"#;
+
+/// Confirm sends `upkeep.apply` once per press, only for the preview on screen, bound to its
+/// host and Board: a changed Board refuses before anything is sent, an engine-side change comes
+/// back stale and is previewed again, and the fresh preview archives.
+#[test]
+fn archive_confirm_sends_only_the_fresh_preview_it_shows() {
+    let log = std::env::temp_dir().join(format!("rune-archive-{}", std::process::id()));
+    let phase_path = std::path::PathBuf::from(format!("{}.phase", log.display()));
+    for f in [&log, &phase_path] {
+        let _ = std::fs::remove_file(f);
+    }
+    let relay = [
+        "python3",
+        "-c",
+        ARCHIVE_RELAY,
+        log.to_str().unwrap(),
+        crate::dashboard::FIXTURE,
+    ]
+    .map(String::from);
+    let applies = || -> Vec<Value> {
+        std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    };
+    let mut rt = window_sized((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.connect(
+            vec![("local".into(), relay.to_vec())],
+            std::sync::Arc::new(|| {}),
+        )
+    });
+    let atlas = Target::session("local", "atlas");
+    pump(&mut rt, "the Atlas Board", |n| {
+        node(n, &atlas.key("session")).is_some()
+    });
+    act(&mut rt, &atlas.key("session"), Action::Focus);
+    press(&mut rt, Key::Enter);
+    pump(&mut rt, "the dashboard", |n| {
+        node(n, &atlas.key("dashboard-more")).is_some()
+    });
+    act(&mut rt, &atlas.key("dashboard-more"), Action::Click);
+    act(
+        &mut rt,
+        &atlas.key("dashboard-menu-archive-effort"),
+        Action::Click,
+    );
+    let enabled = |n: &[Value]| {
+        node(n, &atlas.key("archive-confirm"))
+            .is_some_and(|c| !has_state(&c, "disabled") && c["name"] == "Archive effort")
+    };
+    pump(&mut rt, "the live preview", enabled);
+    let confirm = node(&tree(&rt), &atlas.key("archive-confirm")).unwrap();
+    assert!(confirm["description"].as_str().unwrap().starts_with(
+        "Archives atlas on host local: sends upkeep.apply once, with only the 1 resource"
+    ));
+
+    // The Board changes under the preview: Confirm refuses before anything is sent.
+    rt.update(|s, _| {
+        let home = s
+            .dashboard
+            .homes
+            .get_mut(&("local".into(), "atlas".into()))
+            .unwrap();
+        home.checkouts.as_mut().unwrap().pop();
+        s.confirm_archive(&atlas);
+        assert!(
+            s.dashboard.applying.is_none(),
+            "a stale preview was confirmed"
+        );
+    });
+    assert!(applies().is_empty());
+    // A real Board change: the dialog reads the preview again and shows Worker C.
+    std::fs::write(&phase_path, "changed").unwrap();
+    pump(&mut rt, "the re-read preview", |n| {
+        enabled(n)
+            && keyed(n, "archive-step:")
+                .iter()
+                .any(|s| s["name"] == "Close Worker C (agent)")
+    });
+    assert!(
+        applies().is_empty(),
+        "nothing was sent while previews changed"
+    );
+
+    // The engine moved on without a Board change: the apply comes back stale and is previewed again.
+    std::fs::write(&phase_path, "silent").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    act(&mut rt, &atlas.key("archive-confirm"), Action::Click);
+    pump(&mut rt, "the stale outcome", |n| {
+        node(n, &model::item_key("archive-outcome", &atlas, "0"))
+            .is_some_and(|o| o["name"] == "Atlas · changed since the preview")
+    });
+    pump(&mut rt, "the fresh preview", enabled);
+    act(&mut rt, &atlas.key("archive-confirm"), Action::Click);
+    pump(&mut rt, "Archive effort done", |n| {
+        node(n, &atlas.key("archive-done")).is_some()
+    });
+    let fp = |c: char| serde_json::json!([{"id": "a".repeat(64), "fingerprint": c.to_string().repeat(64)}]);
+    assert_eq!(
+        applies(),
+        [
+            serde_json::json!({"action": "close", "effort": "atlas", "expected": fp('2')}),
+            serde_json::json!({"action": "close", "effort": "atlas", "expected": fp('3')}),
+        ],
+        "one apply per press, each with exactly the preview it confirmed"
+    );
+    let nodes = tree(&rt);
+    let done: Vec<_> = keyed(&nodes, "archive-done-item:")
+        .iter()
+        .map(|n| n["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        done,
+        [
+            "Closed Atlas lead (orchestrator)",
+            "Worktree login (/w/login)"
+        ]
+    );
+    assert!(node(&nodes, &atlas.key("archive-confirm")).is_none());
+    act(&mut rt, &atlas.key("archive-close"), Action::Click);
+    assert!(node(&tree(&rt), &atlas.key("archive-dialog")).is_none());
+    for f in [&log, &phase_path] {
+        let _ = std::fs::remove_file(f);
+    }
+}
+
 #[test]
 fn the_dashboard_shows_owners_and_binds_archive_to_its_preview() {
     let mut rt = window_sized((1280.0, 800.0));

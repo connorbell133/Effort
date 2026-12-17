@@ -302,6 +302,9 @@ impl Shell {
                     };
                 }
                 Update::Sessions { host, sessions } => self.dashboard.listed(host, sessions),
+                Update::Host { host, status } if *status != HostStatus::Ready => {
+                    self.dashboard.host_left(host)
+                }
                 Update::Preview {
                     host,
                     session,
@@ -318,9 +321,7 @@ impl Shell {
                 _ => {}
             }
         }
-        if let Some(target) = self.dashboard.stale_preview() {
-            self.read_preview(&target);
-        }
+        self.archive_follow_up();
         let Some(live) = &mut self.live else { return };
         live.apply(&mut self.nav, updates);
         // A send settles off screen: a refusal gives the text back to an empty draft, and a

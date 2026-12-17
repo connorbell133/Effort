@@ -3,6 +3,7 @@
 //! session is and owns every checkout's identity; this module keeps what the page shows (folds,
 //! scope, the open archive preview) and which upkeep a session may offer.
 
+mod apply;
 pub mod archive;
 pub mod home;
 pub mod map;
@@ -52,6 +53,14 @@ pub struct Dashboard {
     pub reading: bool,
     /// Why the open dialog's preview could not be read.
     pub archive_error: Option<String>,
+    /// The journaled `upkeep.apply` Confirm sent, until its outcome is shown.
+    pub applying: Option<String>,
+    /// Why Archive did not run, or that its reply was lost (then `applying` stays, to dismiss).
+    pub apply_failure: Option<String>,
+    /// `Cleanup results`: each resource that was applied, stale or failed, when any was not applied.
+    pub outcomes: Vec<String>,
+    /// Archive ran: its result's steps and what it kept.
+    pub done: Option<(Vec<String>, Vec<String>)>,
 }
 
 impl Dashboard {
@@ -153,6 +162,9 @@ impl Dashboard {
         self.menu = None;
         self.archive = Some((target.clone(), preview));
         self.archive_error = None;
+        self.apply_failure = None;
+        self.outcomes.clear();
+        self.done = None;
         self.reading = read;
         read
     }
@@ -223,15 +235,34 @@ impl Dashboard {
         }));
     }
 
-    /// What confirming the open preview would send for the page now showing `target`.
+    /// What confirming the open preview would send for the page now showing `target`. Fails
+    /// closed: the dialog's own effort and host, its Board read, no re-read in flight, the inputs
+    /// it was read against, and only the resources the engine listed.
     pub fn archive_request(&self, target: &Target) -> Option<Result<Value, archive::Refusal>> {
-        let (_, preview) = self.archive.as_ref()?;
-        let inputs = self.home(target).map(upkeep_inputs).unwrap_or_default();
-        Some(
-            preview
-                .as_ref()?
-                .confirm(&target.host, &target.session, &inputs),
-        )
+        let (opened, preview) = self.archive.as_ref()?;
+        let preview = preview.as_ref()?;
+        if opened.host != target.host || opened.session != target.session {
+            return Some(Err(archive::Refusal::OtherEffort));
+        }
+        let Some(home) = self.home(target) else {
+            return Some(Err(archive::Refusal::NoBoard));
+        };
+        let checked = preview.confirm(&target.host, &target.session, &upkeep_inputs(home));
+        if self.reading && checked.is_ok() {
+            return Some(Err(archive::Refusal::Reading));
+        }
+        Some(checked)
+    }
+
+    /// A host stopped answering: a preview it gave may no longer hold once it is back.
+    pub fn host_left(&mut self, host: &str) {
+        if let Some((target, preview)) = &mut self.archive
+            && target.host == host
+        {
+            *preview = None;
+            self.reading = false;
+            self.archive_error = Some("disconnected".into());
+        }
     }
 }
 

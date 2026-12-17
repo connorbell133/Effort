@@ -6,7 +6,7 @@
 use rune::{El, Icon, ScrollSpec, Shadow, Tx, col, icon, row, text};
 
 use super::map::{self, AgentState, Lane, Origin, RowKind, Trouble};
-use super::{Upkeep, engine_metric, kpis, upkeeps};
+use super::{Upkeep, archive, engine_metric, kpis, upkeeps};
 use crate::Shell;
 use crate::model::{Session, SessionKind, Target, item_key};
 use crate::theme::{self, Palette, SM, SM_MEDIUM, XS, XS_MEDIUM};
@@ -101,6 +101,8 @@ pub fn more_menu(d: &super::Dashboard, target: &Target, session: &Session, p: &P
     let mut menu = col()
         .key(target.key("dashboard-more-popup"))
         .role("menu")
+        // Up and Down move between the items, Home and End to the ends, as Base UI's menu.
+        .focus_group()
         .label("More actions")
         .anchored(
             target.key("dashboard-more"),
@@ -717,7 +719,6 @@ fn lane_row(
 /// names exactly what it would send, or why the preview confirms nothing now.
 pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
     let (target, preview) = s.dashboard.archive.as_ref()?;
-    let session = s.nav.session(&target.host, &target.session)?;
     let shown = s
         .nav
         .open_target()
@@ -728,7 +729,7 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
         .key(target.key("archive-dialog"))
         .role("dialog")
         .label("Archive effort")
-        .description(format!("Archive the {} effort on host {}.", session.name, session.host))
+        .description(format!("Archive the {} effort on host {}.", target.session, target.host))
         .modal_tx(true, move |s: &mut Shell, tx: &mut Tx| {
             s.dashboard.archive = None;
             tx.focus(close_to.clone(), false);
@@ -752,6 +753,41 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
                 .wrap(),
         );
     let request = s.dashboard.archive_request(&shown);
+    let d = &s.dashboard;
+    if let Some(failure) = &d.apply_failure {
+        panel = panel.child(
+            text(failure.clone())
+                .key(target.key("archive-failure"))
+                .role("alert")
+                .font(SM)
+                .color(p.error_fg)
+                .wrap(),
+        );
+    }
+    if !d.outcomes.is_empty() {
+        let mut list = col()
+            .key(target.key("archive-outcomes"))
+            .role("list")
+            .label("Cleanup results")
+            .gap(4.0);
+        for (i, o) in d.outcomes.iter().enumerate() {
+            list = list.child(
+                text(o.clone())
+                    .key(item_key("archive-outcome", target, &i.to_string()))
+                    .font(SM)
+                    .color(if o.ends_with("· Applied") {
+                        p.fg
+                    } else {
+                        p.warning_fg
+                    })
+                    .wrap(),
+            );
+        }
+        panel = panel.child(list);
+    }
+    if let Some((steps, kept)) = &d.done {
+        return Some(done_dialog(panel, target, steps, kept, p));
+    }
     match preview {
         None => {
             panel = panel.child(match &s.dashboard.archive_error {
@@ -825,7 +861,30 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
             }
         }
     }
+    let live = d.live;
+    // Fixture mode has no engine: Confirm only says what it would send.
+    let suffix = if live { "" } else { UNAVAILABLE };
+    let sending = d.applying.is_some();
+    let ready = live && !sending && matches!(request, Some(Ok(_)));
     let confirm_note = match &request {
+        _ if sending && d.apply_failure.is_none() => format!(
+            "Archiving {} on host {}: waiting for the engine. Nothing else is sent.",
+            target.session, target.host
+        ),
+        _ if sending => {
+            "The last Archive's reply was lost. Dismiss it before archiving again.".into()
+        }
+        Some(Ok(params)) if live => format!(
+            "Archives {} on host {}: sends upkeep.apply once, with only the {} resource{} this preview listed.",
+            params["effort"].as_str().unwrap_or_default(),
+            target.host,
+            params["expected"].as_array().map_or(0, Vec::len),
+            if params["expected"].as_array().map_or(0, Vec::len) == 1 {
+                ""
+            } else {
+                "s"
+            },
+        ),
         Some(Ok(params)) => format!(
             "Would send upkeep.apply for {} on host {} with the {} resource{} this preview listed. {UNAVAILABLE}",
             params["effort"].as_str().unwrap_or_default(),
@@ -837,16 +896,17 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
                 "s"
             },
         ),
-        Some(Err(refusal)) if s.dashboard.reading => {
-            format!(
-                "{} Reading the preview again. {UNAVAILABLE}",
-                refusal.text()
-            )
+        Some(Err(refusal)) if d.reading => {
+            format!("{} Reading the preview again. {suffix}", refusal.text())
         }
-        Some(Err(refusal)) => format!("{} {UNAVAILABLE}", refusal.text()),
-        None => format!("The preview is still being read. {UNAVAILABLE}"),
+        Some(Err(refusal)) => format!("{} {suffix}", refusal.text()),
+        None => format!("The preview is still being read. {suffix}"),
     };
-    if let Some(Err(refusal)) = &request {
+    let confirm_note = confirm_note.trim_end().to_owned();
+    if let Some(Err(refusal)) = request
+        .as_ref()
+        .filter(|r| !matches!(r, Err(archive::Refusal::Reading)))
+    {
         panel = panel.child(
             text(refusal.text())
                 .key(target.key("archive-stale"))
@@ -880,27 +940,48 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
                     .hover_fill(p.accent)
                     .child(text("Cancel").font(SM_MEDIUM).color(p.fg)),
             )
-            .child(
-                row()
+            .children((sending && d.apply_failure.is_some()).then(|| {
+                small_dialog_button(
+                    target.key("archive-dismiss"),
+                    "Dismiss",
+                    "Forget the lost Archive and read the preview again. Sends nothing.",
+                    p,
+                )
+                .on_press(|s: &mut Shell, _: &mut Tx| s.dismiss_archive())
+            }))
+            .child({
+                let shown = shown.clone();
+                let button = row()
                     .key(target.key("archive-confirm"))
                     .role("button")
-                    .label("Archive effort")
+                    .label(if sending {
+                        "Archiving…"
+                    } else {
+                        "Archive effort"
+                    })
                     .description(confirm_note)
-                    .aria_disabled(true)
                     .focusable(true)
                     .focus_ring(2.0, -2.0, p.ring)
-                    .opacity(0.64)
                     .h(32.0)
                     .px(11.0)
                     .center_y()
                     .radius(8.0)
                     .fill(p.destructive)
                     .child(
-                        text("Archive effort")
-                            .font(SM_MEDIUM)
-                            .color(rune::Color::WHITE),
-                    ),
-            ),
+                        text(if sending {
+                            "Archiving…"
+                        } else {
+                            "Archive effort"
+                        })
+                        .font(SM_MEDIUM)
+                        .color(rune::Color::WHITE),
+                    );
+                if ready {
+                    button.on_press(move |s: &mut Shell, _: &mut Tx| s.confirm_archive(&shown))
+                } else {
+                    button.aria_disabled(true).opacity(0.64)
+                }
+            }),
     );
     Some(
         col()
@@ -912,4 +993,70 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
             .center()
             .child(panel),
     )
+}
+
+/// A ghost dialog button (`Button variant="ghost"`).
+fn small_dialog_button(key: String, label: &str, about: &str, p: &Palette) -> El {
+    row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .description(about)
+        .focusable(true)
+        .focus_ring(2.0, -2.0, p.ring)
+        .h(32.0)
+        .px(11.0)
+        .center_y()
+        .radius(8.0)
+        .hover_fill(p.accent)
+        .child(text(label.to_owned()).font(SM_MEDIUM).color(p.fg))
+}
+
+/// Archive ran (`Archive effort done`): its steps and what it kept, then Close.
+fn done_dialog(panel: El, target: &Target, steps: &[String], kept: &[String], p: &Palette) -> El {
+    let mut list = col()
+        .key(target.key("archive-done"))
+        .role("list")
+        .label("Archive effort done")
+        .gap(4.0);
+    for (i, line) in steps.iter().chain(kept).enumerate() {
+        list = list.child(
+            text(line.clone())
+                .key(item_key("archive-done-item", target, &i.to_string()))
+                .font(SM)
+                .color(p.fg)
+                .wrap(),
+        );
+    }
+    let close_to = target.key("dashboard-more");
+    let panel = panel
+        .child(
+            text("Archive effort done")
+                .role("status")
+                .font(SM_MEDIUM)
+                .color(p.fg),
+        )
+        .child(list)
+        .child(
+            row().justify_end().child(
+                small_dialog_button(
+                    target.key("archive-close"),
+                    "Close",
+                    "Closes this summary.",
+                    p,
+                )
+                .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                    s.dashboard.archive = None;
+                    s.dashboard.done = None;
+                    tx.focus(close_to.clone(), false);
+                }),
+            ),
+        );
+    col()
+        .key("archive-overlay")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .fill(p.bg.alpha(0.64))
+        .backdrop_blur(rune::BackdropBlur::new(4.0))
+        .center()
+        .child(panel)
 }
