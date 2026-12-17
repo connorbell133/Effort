@@ -8,6 +8,7 @@ mod model;
 mod navigation;
 mod operator;
 mod route;
+mod settings;
 mod theme;
 mod view;
 
@@ -49,6 +50,8 @@ pub struct Shell {
     history: navigation::History,
     /// Electron's `zoomLevel` (View > Zoom In, Zoom Out, Actual Size): 0 is unzoomed.
     zoom_level: f32,
+    /// Settings, while open ([`Shell::open_settings`]).
+    settings: Option<settings::State>,
 }
 
 /// `RightPanelTabs`'s surfaces.
@@ -73,6 +76,7 @@ impl Shell {
             live: None,
             operator: operator::Operator::default(),
             dashboard: dashboard::Dashboard::from_fixture(),
+            settings: None,
             grain: Pixels::from_rgba(
                 theme::GRAIN_TILE,
                 theme::GRAIN_TILE,
@@ -102,8 +106,32 @@ impl Shell {
         }
     }
 
-    /// Opens a target as a new entry: Back returns to what was open before.
+    /// Saves where the open transcript is scrolled to before it unmounts, unless `staying` is
+    /// the worker it shows.
+    fn keep_scroll(&self, staying: Option<&Target>, tx: &mut Tx) {
+        if let Some(left) = self
+            .nav
+            .open_target()
+            .filter(|t| t.worker.is_some() && Some(*t) != staying)
+            .cloned()
+        {
+            tx.read_scroll_offset(left.key("transcript"), move |s: &mut Shell, at, _| {
+                // A transcript left at its end reopens there and keeps following new output.
+                match at.filter(|at| at.offset[1] < at.max[1] - 1.0) {
+                    Some(at) => s.scroll.insert(left, at.offset[1]),
+                    None => s.scroll.remove(&left),
+                };
+            });
+        }
+    }
+
+    /// Opens a target as a new entry: Back returns to what was open before. Settings closes, as
+    /// leaving its page does in the renderer, and asks first while the project name holds an edit.
     fn open(&mut self, target: Target, tx: &mut Tx) {
+        if self.ask_leave(settings::Leave::Open(target.clone()), tx) {
+            return;
+        }
+        self.settings = None;
         if self.nav.open_target() != Some(&target) {
             self.remember(tx);
         }
@@ -117,20 +145,7 @@ impl Shell {
             Selection::Open(t) | Selection::Unresolved(t, _) => Some(t),
             Selection::None => None,
         };
-        if let Some(left) = self
-            .nav
-            .open_target()
-            .filter(|t| t.worker.is_some() && Some(*t) != next)
-            .cloned()
-        {
-            tx.read_scroll_offset(left.key("transcript"), move |s: &mut Shell, at, _| {
-                // A transcript left at its end reopens there and keeps following new output.
-                match at.filter(|at| at.offset[1] < at.max[1] - 1.0) {
-                    Some(at) => s.scroll.insert(left, at.offset[1]),
-                    None => s.scroll.remove(&left),
-                };
-            });
-        }
+        self.keep_scroll(next, tx);
         // The renderer swaps its route at once. Rune fades out what an input's commit removes,
         // which would paint the previous conversation (or the empty state) under this one, and
         // keep it there in a window that stops drawing frames.
@@ -178,7 +193,15 @@ fn shell() -> AppSpec<Shell> {
                 .map_or(engine::transport::bundled(), |v| v == "installed");
             if installed && s.live.is_none() {
                 let mut hosts = vec![("local".into(), engine::transport::installed_relay())];
-                hosts.extend(engine::transport::host_relays());
+                // A staged proof's host replaces a configured one of the same name: one relay each.
+                let staged =
+                    engine::transport::staged_hosts(std::env::var("EFFORT_RUNE_HOSTS").ok());
+                hosts.extend(
+                    engine::transport::host_relays()
+                        .into_iter()
+                        .filter(|(name, _)| staged.iter().all(|(s, _)| s != name)),
+                );
+                hosts.extend(staged);
                 s.connect(hosts, wake);
             }
         }),
