@@ -179,8 +179,10 @@ Run `cargo run --locked -- --tree /tmp/effort-rune-tree.json` to export the head
 | `make-effort:HOST:SESSION` | `button` | A plain session's promotion in the sidebar, disabled in this build (only `focus`) |
 | `right-panel-toggle` | `button` | Shows or hides the workspace panel of an open worker; inside the sheet while the sheet is open |
 | `inspector:HOST:SESSION:WORKER` | `complementary` or `dialog` | The workspace panel: docked at 380 points when the window leaves the chat room for it (1016 points wide or more), else a sheet `min(42vw, 28rem)` wide that Escape closes |
-| `inspector-tab:{session,inbox,work,blocks,bursts}` | `tab` | The panel's tabs; `inspector-{tab}` is the open `tab-panel` and `inspector-tab-count:{tab}` a tab's count, amber on Inbox while a question waits |
+| `inspector-tab:{session,inbox,work,blocks,bursts}` | `tab` | The panel's tabs, in a `tablist` (`inspector-tabs`) that Left, Right, Home and End move through and Return or Space opens; `inspector-{tab}` is the open `tab-panel` and `inspector-tab-count:{tab}` a tab's count, amber on Inbox while a question waits |
 | `burst:HOST:SESSION:WORKER`, `burst-config:HOST:SESSION:WORKER` | `button` | Under Bursts: a running burst (opens its conversation; the open one is `current`) and the open burst's Config disclosure |
-| `conversation-status` | `status` | The worker's state, or a link error such as `host-not-found` |
+| `conversation-status` | `status` | The worker's state, or a link error: `host-not-found`, `host-unavailable`, `host-mismatch`, `page-not-found`, `session-not-found`, `worker-not-found` |
+| `link-error` | — | What the link named that the window cannot show |
+| `history-back`, `history-forward` | `button` | Go back and Go forward (⌘[ and ⌘]); `disabled` when there is nothing to return to |
 
 Names stay short (**Worker B**). Descriptions say what a control does and to which worker, session and host, for example “Open the conversation with Worker B (worker b) in Atlas on host studio. Status: working.” Rows report `selected` and `focused`, so an agent can focus a row by key, press Return, and confirm where the window went.
