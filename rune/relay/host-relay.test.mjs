@@ -49,6 +49,7 @@ async function owner(label) {
       return { messages: [{ id: "m", role: "user", text: `${label} mail@${label}` }] };
     }),
     capture: record("capture", () => "screen"),
+    archived: record("archived", effort => [{ id: "block:a", name: `${label} ${effort}`, closedAt: "2026-12-13T10:00:00.000Z", prs: [] }]),
     diff: record("diff", () => ({ source: "checkout", base: null, branch: label, files: [], note: null })),
   };
   const listeners = new Set();
@@ -122,6 +123,10 @@ test("namesakes stay on their own owner, with ids and text as the owner wrote th
   assert.deepEqual(sends(studio), [["send", "Atlas", "block:a", "go"]]);
   assert.deepEqual(sends(attic), []);
   assert.equal((await a.ask("settings.set", {})).code, "unsupported_operation");
+  // Each archive is the named host's own: the namesake block on the other host is never read in its place.
+  assert.equal((await b.ask("archived", { effort: "Atlas" })).result[0].name, "attic Atlas");
+  assert.deepEqual(attic.calls.filter(([method]) => method === "archived"), [["archived", "Atlas"]]);
+  assert.equal(studio.calls.some(([method]) => method === "archived"), false);
 
   // The owner's events come back under the names Rune asked by.
   attic.push({ patch: { effort: "Atlas", block: "block:a", fields: {} } });
@@ -192,7 +197,15 @@ test("a host is offered only what its bridge lists", { timeout: 5000 }, async t 
   t.after(a.end);
   await a.greeted();
   const { result } = await a.ask("ping");
-  assert.deepEqual(result.protocol.operations, ["portfolio", "board", "transcript.slice", "screen", "block.diff"]);
+  assert.deepEqual(result.protocol.operations, ["portfolio", "board", "transcript.slice", "screen", "block.diff", "archived"]);
+  delete studio.handlers.archived;
+  const b = start("studio", studio);
+  t.after(b.end);
+  await b.greeted();
+  assert.equal((await b.ask("ping")).result.protocol.operations.includes("archived"), false);
+  // Rune does not ask a host for what it was not offered; asked anyway, the read fails and reaches no handler.
+  assert.equal((await b.ask("archived", { effort: "Atlas" })).code, "host_failed");
+  assert.equal(studio.calls.some(([method]) => method === "archived"), false);
 });
 
 test("a dropped host ends the relay; the next one reads afresh and repeats nothing", { timeout: 5000 }, async t => {
@@ -268,6 +281,8 @@ test("the packaged relay reads the connection and password from the effort home"
   child.stdin.write(JSON.stringify({ version: 1, id: 3, op: "block.send", params: { effort: "Atlas", block: "block:a", text: "go" } }) + "\n");
   assert.deepEqual((await next()).result, { status: "delivered" });
   assert.deepEqual(sends(studio), [["send", "Atlas", "block:a", "go"]]);
+  child.stdin.write(JSON.stringify({ version: 1, id: 4, op: "archived", params: { effort: "Atlas" } }) + "\n");
+  assert.equal((await next()).result[0].name, "studio Atlas");
 
   const exited = new Promise(done => child.once("exit", done));
   child.stdin.end();
