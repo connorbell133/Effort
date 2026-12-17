@@ -61,7 +61,8 @@ try {
   await focus(studio);
   await settle();
   s = await tree();
-  const scrolled = s.tree.elements.find(e => e.key === "sidebar-list")?.scroll?.[1] ?? null;
+  // Where the row sits on screen shows the sidebar's scroll: the same place after Back.
+  const left = rect(s, studio);
   await key("Enter");
   s = await tree();
   assert.deepEqual(selected(s), [studio]);
@@ -72,7 +73,8 @@ try {
   s = await tree();
   assert.deepEqual(selected(s), [local], "Back reopens the previous worker");
   assert.equal(focused(s), studio, "focus returns to the row it was left by");
-  log("back", { selected: selected(s), focused: focused(s), sidebarScroll: scrolled, back: node(s, "history-back").states,
+  assert.deepEqual(rect(s, studio), left, "the sidebar is scrolled where it was");
+  log("back", { selected: selected(s), focused: focused(s), row: left, back: node(s, "history-back").states,
     forward: node(s, "history-forward").states });
   await snap("2-after-back");
   await key("]", true);
@@ -89,7 +91,7 @@ try {
   s = await tree();
   assert.ok(node(s, "inspector-inbox")?.role === "tab-panel");
   await key("End");
-  await key("Space");
+  await input({ type: "type", text: " " }); // Space reaches a control as typed text
   s = await tree();
   assert.ok(node(s, "inspector-bursts"));
   log("tabs", { focused: focused(s), tab: node(s, "inspector-tab:bursts") });
