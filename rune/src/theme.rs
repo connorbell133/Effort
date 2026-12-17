@@ -25,13 +25,52 @@ pub const CHAT_MAX_W: f32 = 736.0;
 pub const CHAT_LANE_INSET: f32 = 48.0;
 /// `--workspace-topbar-height`.
 pub const TOPBAR_H: f32 = 52.0;
+/// `--workspace-titlebar-control-size`: the sidebar toggle is `1.75rem` from `sm` (40rem), else `2rem`.
+pub fn titlebar_control(window: f32) -> f32 {
+    if window >= 640.0 { 28.0 } else { 32.0 }
+}
+
+/// `--workspace-controls-left-inset`: the toggle's 1rem glyph centred on the sidebar's icon column
+/// (`--sidebar-content-inset` + 0.5rem). Electron on macOS moves it past the traffic lights (90);
+/// Rune's native title bar holds them, so the toggle stays at the inset.
+pub fn controls_left(window: f32) -> f32 {
+    8.0 + 8.0 - (titlebar_control(window) - 16.0) / 2.0
+}
+
+/// `--workspace-titlebar-content-left`: past the toggle and `--workspace-titlebar-control-gap`.
+pub fn titlebar_content_left(window: f32) -> f32 {
+    controls_left(window) + titlebar_control(window) + 12.0
+}
 /// The sidebar's default width (`threadSidebarWidth`), its 1 px `border-r` included.
 pub const SIDEBAR_W: f32 = 256.0;
 
-/// `threadSidebarWidth.ts`: the default width, at most what leaves the chat `40rem`, and never
-/// under `13rem`. A window that lays out in fewer points (200 % text) gets a narrower sidebar.
+/// `SidebarBrandWidthProbe` as Electron lays it out on macOS: the 90-point traffic-light inset
+/// (`MACOS_TRAFFIC_LIGHTS_LEFT_INSET`), a 28-point control and its 12-point gap to
+/// `--workspace-titlebar-content-left`, the wordmark, `gap-1` and room for the two history
+/// buttons, then `pr-3` and the border: 271.08, rounded up to 272. Rune's native title bar holds
+/// the traffic lights, but the sidebar keeps Electron's minimum so the main pane is as wide.
+pub fn sidebar_min_width() -> f32 {
+    let brand = 90.0 + 28.0 + 12.0 + WORDMARK_SIZE.0 + 4.0 + 2.0 * 28.0 + 12.0 + 1.0;
+    // `resolveThreadSidebarMinimumWidth`: `13rem`, and the brand row.
+    brand.ceil().max(13.0 * 16.0)
+}
+
+/// `threadSidebarWidth.ts`: the default width, at most what leaves the chat `40rem`, never under
+/// the minimum. Electron's macOS minimum is over the default, so it is the width at every size.
 pub fn sidebar_width(window: f32) -> f32 {
-    SIDEBAR_W.min((window.floor() - 640.0).max(208.0))
+    let min = sidebar_min_width();
+    SIDEBAR_W.clamp(min, min.max(window.floor() - 640.0))
+}
+
+/// `SIDEBAR_MOBILE_QUERY` (`max-width: 767px`): narrower, the sidebar is a drawer over the
+/// window, closed until opened.
+pub fn sidebar_is_drawer(window: f32) -> bool {
+    window <= 767.0
+}
+
+/// The drawer's width: `SIDEBAR_WIDTH_MOBILE`, `calc(100vw - var(--spacing) * 3)`.
+pub fn sidebar_drawer_width(window: f32) -> f32 {
+    window - 12.0
 }
 /// `rightPanelLayout.ts`: the inspector docks, open, when the row beside the sidebar is at
 /// least `(20 + 27.5)rem`, at `23.75rem` wide, capped at 70 % of the window and at what leaves
@@ -312,6 +351,12 @@ lucide!(
     "panel-left-close",
     "2",
     r#"<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m16 15-3-3 3-3"/>"#
+);
+lucide!(
+    PANEL_LEFT,
+    "panel-left",
+    "2",
+    r#"<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>"#
 );
 lucide!(
     PANEL_RIGHT,

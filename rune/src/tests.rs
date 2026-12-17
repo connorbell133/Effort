@@ -296,6 +296,7 @@ fn replays_the_navigation_fixture_through_the_window() {
                 .any(|p| k.starts_with(p))
                     || [
                         "right-panel-toggle",
+                        "sidebar-toggle",
                         "history-back",
                         "history-forward",
                         "settings",
@@ -603,7 +604,9 @@ fn assert_rects(rt: &Runtime<Shell>, expected: &[(&str, [f32; 4])]) {
 }
 
 /// Rects measured in the React renderer at 960 × 600 and 1280 × 800, scale 1, with the same
-/// fixture and the open worker's row focused (the evidence folder's `eft-parity-react-*.json`).
+/// fixture and the open worker's row focused (the evidence folder's `eft-parity-react-*.json`),
+/// at Electron's macOS sidebar width: 272, not the browser's 256 (EFT-379). Every row in the
+/// sidebar is 16 wider and everything beside it starts 16 further right.
 #[test]
 fn matches_the_renderer_geometry() {
     let local = Target::worker("local", "atlas", "b");
@@ -615,35 +618,36 @@ fn matches_the_renderer_geometry() {
     assert_rects(
         &rt,
         &[
-            ("sidebar", [0.0, 0.0, 256.0, 600.0]),
-            ("sidebar-toggle", [8.0, 10.0, 32.0, 32.0]),
+            ("sidebar", [0.0, 0.0, 272.0, 600.0]),
+            // Electron measured live: `--workspace-titlebar-control-size` is 28 from `sm`.
+            ("sidebar-toggle", [10.0, 12.0, 28.0, 28.0]),
             ("wordmark", [50.0, 16.0, 5089.0 * 20.0 / 1495.0, 20.0]),
-            ("project-scope", [8.0, 60.0, 239.0, 32.0]),
-            ("sidebar-list", [0.0, 136.0, 255.0, 368.0]),
-            ("shelf:local", [10.0, 136.0, 235.0, 32.0]),
-            ("session:local:atlas", [8.0, 177.0, 239.0, 32.0]),
-            ("collapse:local:atlas", [193.0, 181.0, 24.0, 24.0]),
-            ("row-menu:local:atlas", [217.0, 181.0, 24.0, 24.0]),
-            ("bursts-section:local:atlas", [36.0, 210.0, 211.0, 32.0]),
-            ("worker:local:atlas:a", [8.0, 243.0, 239.0, 36.0]),
-            ("worker:local:atlas:inserted", [8.0, 280.0, 239.0, 36.0]),
-            ("worker:local:atlas:b", [8.0, 317.0, 239.0, 36.0]),
-            ("session:local:scratch", [8.0, 362.0, 239.0, 32.0]),
-            ("no-blocks:local:scratch", [8.0, 395.0, 239.0, 32.0]),
-            ("make-effort:local:scratch", [8.0, 428.0, 239.0, 34.0]),
-            ("shelf:studio", [10.0, 463.0, 235.0, 32.0]),
-            ("setup-guide", [8.0, 508.0, 239.0, 44.0]),
+            ("project-scope", [8.0, 60.0, 255.0, 32.0]),
+            ("sidebar-list", [0.0, 136.0, 271.0, 368.0]),
+            ("shelf:local", [10.0, 136.0, 251.0, 32.0]),
+            ("session:local:atlas", [8.0, 177.0, 255.0, 32.0]),
+            ("collapse:local:atlas", [209.0, 181.0, 24.0, 24.0]),
+            ("row-menu:local:atlas", [233.0, 181.0, 24.0, 24.0]),
+            ("bursts-section:local:atlas", [36.0, 210.0, 227.0, 32.0]),
+            ("worker:local:atlas:a", [8.0, 243.0, 255.0, 36.0]),
+            ("worker:local:atlas:inserted", [8.0, 280.0, 255.0, 36.0]),
+            ("worker:local:atlas:b", [8.0, 317.0, 255.0, 36.0]),
+            ("session:local:scratch", [8.0, 362.0, 255.0, 32.0]),
+            ("no-blocks:local:scratch", [8.0, 395.0, 255.0, 32.0]),
+            ("make-effort:local:scratch", [8.0, 428.0, 255.0, 34.0]),
+            ("shelf:studio", [10.0, 463.0, 251.0, 32.0]),
+            ("setup-guide", [8.0, 508.0, 255.0, 44.0]),
             ("settings", [8.0, 560.0, 32.0, 32.0]),
-            ("conversation-header", [256.0, 0.0, 704.0, 52.0]),
+            ("conversation-header", [272.0, 0.0, 688.0, 52.0]),
             ("right-panel-toggle", [919.0, 12.0, 28.0, 28.0]),
-            ("message:local:atlas:b:0", [308.0, 78.0, 600.0, 22.75]),
-            ("message:local:atlas:b:1", [308.0, 108.75, 600.0, 22.75]),
-            ("composer-row:local:atlas:b", [304.0, 472.0, 608.0, 108.0]),
-            ("composer:local:atlas:b", [317.0, 485.0, 582.0, 50.0]),
+            ("message:local:atlas:b:0", [324.0, 78.0, 584.0, 22.75]),
+            ("message:local:atlas:b:1", [324.0, 108.75, 584.0, 22.75]),
+            ("composer-row:local:atlas:b", [320.0, 472.0, 592.0, 108.0]),
+            ("composer:local:atlas:b", [333.0, 485.0, 566.0, 50.0]),
             ("send:local:atlas:b", [871.0, 539.0, 32.0, 32.0]),
         ],
     );
-    assert_eq!(rect(&rt, "conversation-title")[0], 348.0);
+    assert_eq!(rect(&rt, "conversation-title")[0], 364.0);
     assert!(
         rt.elements()
             .iter()
@@ -660,9 +664,9 @@ fn matches_the_renderer_geometry() {
     assert_rects(
         &rt,
         &[
-            ("worker:studio:atlas:b", [8.0, 460.0, 239.0, 36.0]),
-            ("shelf:local", [10.0, 26.0, 235.0, 32.0]),
-            ("message:studio:atlas:b:0", [308.0, 78.0, 600.0, 22.75]),
+            ("worker:studio:atlas:b", [8.0, 460.0, 255.0, 36.0]),
+            ("shelf:local", [10.0, 26.0, 251.0, 32.0]),
+            ("message:studio:atlas:b:0", [324.0, 78.0, 584.0, 22.75]),
         ],
     );
 
@@ -674,17 +678,17 @@ fn matches_the_renderer_geometry() {
     assert_rects(
         &rt,
         &[
-            ("sidebar-list", [0.0, 136.0, 255.0, 568.0]),
-            ("worker:studio:atlas:b", [8.0, 570.0, 239.0, 36.0]),
-            ("conversation-header", [256.0, 0.0, 644.0, 52.0]),
+            ("sidebar-list", [0.0, 136.0, 271.0, 568.0]),
+            ("worker:studio:atlas:b", [8.0, 570.0, 255.0, 36.0]),
+            ("conversation-header", [272.0, 0.0, 628.0, 52.0]),
             ("inspector:studio:atlas:b", [900.0, 0.0, 380.0, 800.0]),
             (
                 "inspector-tab:session",
                 [909.0, 14.0, rect(&rt, "inspector-tab:session")[2], 24.0],
             ),
             ("right-panel-toggle", [1239.0, 12.0, 28.0, 28.0]),
-            ("composer-row:studio:atlas:b", [304.0, 672.0, 548.0, 108.0]),
-            ("composer:studio:atlas:b", [317.0, 685.0, 522.0, 50.0]),
+            ("composer-row:studio:atlas:b", [320.0, 672.0, 532.0, 108.0]),
+            ("composer:studio:atlas:b", [333.0, 685.0, 506.0, 50.0]),
             ("send:studio:atlas:b", [811.0, 739.0, 32.0, 32.0]),
         ],
     );
@@ -695,19 +699,14 @@ fn matches_the_renderer_geometry() {
 #[test]
 fn the_inspector_docks_by_the_renderers_rule() {
     use view::inspector_width;
-    assert_eq!(inspector_width(960.0), None);
-    assert_eq!(inspector_width(1015.0), None, "a 759-point row is a sheet");
-    assert_eq!(
-        inspector_width(1016.0),
-        Some(320.0),
-        "docked at its narrowest"
-    );
-    assert_eq!(
-        inspector_width(1060.0),
-        Some(364.0),
-        "the chat keeps 27.5rem"
-    );
-    assert_eq!(inspector_width(1280.0), Some(380.0));
+    let beside = |window| inspector_width(window, theme::sidebar_width(window));
+    assert_eq!(beside(960.0), None);
+    assert_eq!(beside(1031.0), None, "a 759-point row is a sheet");
+    assert_eq!(beside(1032.0), Some(320.0), "docked at its narrowest");
+    assert_eq!(beside(1076.0), Some(364.0), "the chat keeps 27.5rem");
+    assert_eq!(beside(1280.0), Some(380.0));
+    // With no sidebar in the row (collapsed, or a drawer), the whole window is the row.
+    assert_eq!(inspector_width(760.0, 0.0), Some(320.0));
 }
 
 #[test]
@@ -1000,7 +999,7 @@ fn draws_the_renderers_harness_checkout_and_model() {
         let mut rt = observed(size);
         open_by_keyboard(&mut rt, &studio);
         for (key, want, within) in [
-            ("harness", [414.234, 17.984, 96.328, 16.0], 0.1),
+            ("harness", [430.234, 17.984, 96.328, 16.0], 0.1),
             ("checkout", [checkout_x, 18.0, 89.4375, 16.0], 0.1),
             ("model", model, 0.1),
         ] {
@@ -1175,7 +1174,7 @@ fn working_indicators_turn_as_the_renderers_do() {
             .collect();
         assert!(!phases.is_empty());
         for (rect, phase) in phases {
-            let row_spinner = rect[0] < theme::SIDEBAR_W;
+            let row_spinner = rect[0] < theme::sidebar_width(960.0);
             if row_spinner || !reduced {
                 assert!(phase > 0.0, "turning at {rect:?} (reduced: {reduced})");
             } else {

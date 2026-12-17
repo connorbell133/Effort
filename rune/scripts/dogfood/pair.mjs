@@ -11,6 +11,9 @@
 //     DOGFOOD_CDP_PORT=N DOGFOOD_BRIDGE_PORT=N [DOGFOOD_AX=/abs/ax-proxy] [DOGFOOD_RECEIPT=/abs/receipt.json] \
 //     node scripts/dogfood/pair.mjs
 //
+// DOGFOOD_TERMINAL=1 adds the live Terminal leg (EFT-377 and later): attach to exactly B with one bundled helper on
+// the stage's own Effort.app runtime, type one line, switch away and back, C offers none, the owner restart retires
+// the helper and only Reconnect attaches again, then Chat returns to B's draft; no helper is left after each quit.
 // DOGFOOD_ONLY=browser runs only the windowless browser leg (no Mac slot needed). Everything else opens
 // windows: hold the shared Mac slot. Evidence goes to $DOGFOOD_STAGE/evidence.
 import assert from "node:assert/strict";
@@ -20,7 +23,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, w
 import { createRequire } from "node:module";
 import { createConnection } from "node:net";
 import { hostname } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -28,6 +31,9 @@ const env0 = process.env;
 const { DOGFOOD_STAGE: stage, DOGFOOD_EFFORT: effort, DOGFOOD_SESSION: session, DOGFOOD_BLOCKS: blockList,
   DOGFOOD_GATEWAY_PORT: gatewayPort, DOGFOOD_ELECTRON: electronApp, DOGFOOD_RUNE: runeApp, DOGFOOD_AX: ax,
   DOGFOOD_RECEIPT: receiptPath, DOGFOOD_ONLY: only } = env0;
+// DOGFOOD_TERMINAL=1: the preview has the live Terminal (EFT-377), and the Terminal leg is required.
+const terminalLeg = env0.DOGFOOD_TERMINAL === "1";
+let electronC = null;
 assert.match(stage ?? "", /^\/private\/tmp\/eft368\.[^/]+$/);
 const [A, B, C] = blockList.split(" ");
 const cdpPort = Number(env0.DOGFOOD_CDP_PORT), bridgePort = Number(env0.DOGFOOD_BRIDGE_PORT);
@@ -54,6 +60,7 @@ const sha = path => createHash("sha256").update(readFileSync(path)).digest("hex"
 const E_DRAFT = "Electron draft for B: keep this across the rollback";
 const R_DRAFT = "Rune draft for B: keep this across the restart";
 const ANSWER = "main";
+const T_LINE = "typed into B through Rune's Terminal";
 const QUESTION = "Which branch should the fix land on?";
 
 // ---- The owner, read directly: the receipts' source of truth.
@@ -185,7 +192,7 @@ async function openRune(tag) {
   const binary = join(runeApp, "Contents/MacOS/effort-rune");
   log("rune-binary", { app: runeApp, sha256: sha(binary), bundleId: execFileSync("plutil", ["-extract", "CFBundleIdentifier", "raw", "-o", "-", join(runeApp, "Contents/Info.plist")], { encoding: "utf8" }).trim() });
   const child = spawn(binary, ["--inspect-socket", "stdin", "--size", "1280x800", "--theme", "dark"], {
-    env: { ...env0, EFFORT_RUNE_ENGINE: "installed", EFFORT_RUNE_STATE: join(stage, "rune-state"),
+    env: { ...env0, EFFORT_RUNE_ENGINE: "installed", EFFORT_RUNE_STATE: join(stage, "rune-state"), EFFORT_RUNE_APPS: join(stage, "apps"),
       EFFORT_RUNE_LINK: `/local/${encodeURIComponent(effort)}/${encodeURIComponent(A)}` },
     stdio: ["pipe", "pipe", "pipe"],
   });
@@ -224,7 +231,10 @@ async function openRune(tag) {
     await rpc("input", { event: { type: "type", text, every: 0.01 }, awaitFrame: true });
   };
   const snap = async name => {
-    await rpc("snap", { path: join(out, `rune-${tag}-${name}.png`) });
+    const raw = join(stage, `snap-${tag}-${name}.png`);
+    await rpc("snap", { path: raw });
+    execFileSync("sips", ["-s", "format", "png", raw, "--out", join(out, `rune-${tag}-${name}.png`)], { stdio: "ignore" });
+    rmSync(raw, { force: true });
     writeFileSync(join(out, `rune-${tag}-${name}-tree.json`), JSON.stringify((await tree()).tree));
   };
   const quitEarly = () => { if (child.exitCode === null) child.kill(); };
@@ -247,8 +257,26 @@ async function openRune(tag) {
     assert.ok(!killed && child.exitCode === 0 && child.signalCode === null,
       `Rune ${tag} did not quit cleanly: exit ${child.exitCode}, signal ${child.signalCode}, killed ${killed}`);
   };
-  return { child, rpc, tree, node, press, type, snap, quit };
+  const keys = async (...names) => { for (const name of names) await rpc("input", { event: { type: "key", name }, awaitFrame: true }); };
+  return { child, rpc, tree, node, press, type, keys, snap, quit };
 }
+
+/** The bundled terminal helpers running for a worker of this effort: PID and the runtime that runs them. */
+const helpers = worker => execFileSync("ps", ["-axo", "pid=,args="], { encoding: "utf8" }).split("\n")
+  .filter(row => row.includes("Resources/terminal/bridge.mjs") && row.includes(effort) && (!worker || row.includes(worker)))
+  .map(row => ({ pid: Number(row.trim().split(/\s+/)[0]), stageRuntime: row.includes(`${stage}/apps/Effort.app/`), bundle: row.includes(runeApp) }));
+const control = n => n && { key: n.key, role: n.role, name: n.name, description: n.description ?? null, states: n.states ?? [], actions: n.actions ?? [] };
+const terminalIds = id => ["conversation-view", "terminal-chat", "terminal", "terminal-surface", "terminal-status", "terminal-input", "terminal-reconnect", "composer"].map(p => `${p}:${target(id)}`);
+async function terminalReceipt(rune, step, id) {
+  const t = await rune.tree();
+  const controls = terminalIds(id).map(k => control(t.nodes.find(n => n.key === k))).filter(Boolean);
+  const r = { step, worker: id, helpers: helpers(id), allHelpers: helpers(), controls, typedIntoB: lines("worker-b-input.log") };
+  writeFileSync(join(out, `terminal-${step}.json`), JSON.stringify(r, null, 1));
+  log("terminal", { step, helpers: r.helpers, status: controls.find(c => c.key.startsWith("terminal-status:"))?.name,
+    input: controls.find(c => c.key.startsWith("terminal-input:"))?.states ?? null, typedIntoB: r.typedIntoB.length });
+  return r;
+}
+const focusedGrid = async (rune, id) => (await rune.node(`terminal-input:${target(id)}`))?.states?.includes("focused");
 
 /** The actionable controls on screen: key, role, name and help, none missing and no key twice. */
 const audits = {};
@@ -269,7 +297,10 @@ async function axPoint(rune, step, ids) {
     writeFileSync(receiptPath, JSON.stringify({ pid: rune.child.pid, step, ids, written: new Date().toISOString() }) + "\n");
     log("ax-receipt", { path: receiptPath, pid: rune.child.pid, step, ids });
     const deadline = performance.now() + Number(env0.DOGFOOD_RECEIPT_SECS ?? 0) * 1000;
+    const start = performance.now();
     while (!existsSync(`${receiptPath}.done`) && performance.now() < deadline) await delay(500);
+    log("ax-receipt-done", { step, done: existsSync(`${receiptPath}.done`), waited: Math.round((performance.now() - start) / 1000),
+      root: existsSync(join(dirname(receiptPath), `ax-root-${step}.json`)) ? join(dirname(receiptPath), `ax-root-${step}.json`) : null });
   }
   if (!ax) return;
   let code = 0, json = "";
@@ -335,6 +366,11 @@ try {
     await electron.open(C);
     await delay(2500);
     await electron.snap("c-failed");
+    // What Electron offers the exact failed worker C, for engine-backed parity with Rune below.
+    const cToggle = electron.page.locator("[data-terminal-toggle]");
+    electronC = { offered: (await cToggle.count()) > 0,
+      enabled: (await cToggle.count()) > 0 && await cToggle.isEnabled(), engine: (await board())?.blocks?.find(b => b.id === C)?.state ?? null };
+    log("electron-terminal-c", electronC);
     await electron.open(B);
     // The renderer saves drafts only for Team Lead conversations; a worker's is the composer's own state.
     const eSelection = await electronDraft(electron.page);
@@ -355,9 +391,63 @@ try {
     await audit(rune, "b-draft");
     const runeTerminal = await rune.node(`terminal:${target(B)}`);
     log("rune-terminal", { key: `terminal:${target(B)}`, role: runeTerminal?.role, name: runeTerminal?.name, description: runeTerminal?.description, states: runeTerminal?.states, actions: runeTerminal?.actions });
-    await axPoint(rune, "b-draft", [`worker:${target(A)}`, `worker:${target(B)}`, `worker:${target(C)}`, `composer:${target(B)}`, `send:${target(B)}`, `terminal:${target(B)}`]);
-    await rune.press(`worker:${target(C)}`);
-    await delay(2000);
+    if (terminalLeg) {
+      assert.ok(runeTerminal?.actions?.includes("click"), "Rune's Terminal is enabled for B");
+      assert.deepEqual(helpers(), [], "no helper before Terminal");
+
+      // 2a. Terminal attaches to exactly B, with one helper on the stage's runtime; one typed line reaches B.
+      await rune.press(`terminal:${target(B)}`);
+      await until("B's focused grid", () => focusedGrid(rune, B), 30000);
+      let tr = await terminalReceipt(rune, "1-attached-b", B);
+      assert.equal(tr.helpers.length, 1, "one helper for B");
+      assert.ok(tr.helpers[0].stageRuntime && tr.helpers[0].bundle, "the helper is the bundle's, on the stage's own runtime");
+      assert.equal(tr.allHelpers.length, 1, "no other helper");
+      const firstHelper = tr.helpers[0].pid;
+      await rune.rpc("input", { event: { type: "type", text: T_LINE, every: 0.01 }, awaitFrame: true });
+      await rune.keys("Enter");
+      await until("B's typed line", () => lines("worker-b-input.log").length === 1, 15000);
+      await until("B echoing it", async () => (await runeText(rune)).includes(`B got: ${T_LINE}`), 15000);
+      await rune.snap("b-terminal");
+      await audit(rune, "b-terminal");
+      await axPoint(rune, "b-terminal", [...terminalIds(B).filter(k => !/^(terminal-reconnect|composer):/.test(k)), `worker:${target(A)}`, `worker:${target(B)}`, `worker:${target(C)}`]);
+
+      // 2b. Switching to A retires B's attachment; back on B it attaches afresh, without focus or input.
+      await rune.press(`worker:${target(A)}`);
+      await until("B's helper retired", () => helpers(B).length === 0, 10000);
+      await terminalReceipt(rune, "2-switched-to-a", A);
+      await rune.press(`worker:${target(B)}`);
+      await until("B attached again", async () => !!(await rune.node(`terminal-input:${target(B)}`)) && helpers(B).length === 1, 20000);
+      tr = await terminalReceipt(rune, "3-back-on-b", B);
+      assert.notEqual(tr.helpers[0].pid, firstHelper, "a fresh helper");
+      assert.ok(!(await focusedGrid(rune, B)), "returning does not take focus");
+      assert.equal(tr.typedIntoB.length, 1, "returning sent nothing");
+
+      // 2c. The failed worker C. Its Rex block stays open after the failure and the engine reports it idle, not
+      // exited, so both clients offer its Terminal (Electron's c-failed aria has the same toggle). Attach it, read
+      // the failure on its grid, and leave it for B, which retires C's helper.
+      await rune.press(`worker:${target(C)}`);
+      await until("B's helper retired for C", () => helpers(B).length === 0, 10000);
+      await delay(1500);
+      const cTerminal = control(await rune.node(`terminal:${target(C)}`));
+      const cEngine = (await board())?.blocks?.find(b => b.id === C);
+      const cRex = JSON.parse(execFileSync("rex", ["--autostart=false", "block", "call", "-s", env0.DOGFOOD_SESSION, "-b", C, "process"], { encoding: "utf8" }));
+      log("rune-terminal-c", { control: cTerminal, view: control(await rune.node(`conversation-view:${target(C)}`)), helpers: helpers(),
+        engineState: cEngine?.state ?? null, engineNow: cEngine?.now ?? null, rexLastExit: cRex.last_exit ?? null, electron: electronC });
+      // Parity: both clients offer C's Terminal from the same engine state. This fixture's engine projects an exited
+      // shell block as state "" (Rex has its last_exit), so "exited" (no Terminal) is not reached here.
+      assert.equal(!!cTerminal?.actions?.includes("click"), !!electronC?.enabled, "Rune and Electron offer C's Terminal alike");
+      assert.equal(!!cTerminal?.actions?.includes("click"), cEngine?.state !== "exited", "the offer follows the engine's exited state");
+      if (cTerminal?.actions?.includes("click")) {
+        await rune.press(`terminal:${target(C)}`);
+        await until("C's grid with its failure", async () => (await runeText(rune)).includes("build failed (exit 3)") && helpers(C).length === 1, 20000);
+        await terminalReceipt(rune, "3c-failed-c", C);
+        await rune.snap("c-terminal");
+      }
+    } else {
+      await axPoint(rune, "b-draft", [`worker:${target(A)}`, `worker:${target(B)}`, `worker:${target(C)}`, `composer:${target(B)}`, `send:${target(B)}`, `terminal:${target(B)}`]);
+      await rune.press(`worker:${target(C)}`);
+      await delay(2000);
+    }
     await rune.snap("c-failed");
     await audit(rune, "c-failed");
 
@@ -370,8 +460,43 @@ try {
     log("browser", { terminalSwitch: await web.page.locator("[data-terminal-toggle]").count() });
 
     // 3. The owner stops and starts again under Rune and the browser.
+    const terminalRestart = async () => {
+      await until("B attached before the restart", async () => !!(await rune.node(`terminal-input:${target(B)}`)) && helpers(B).length === 1, 20000);
+      const beforeLoss = (await terminalReceipt(rune, "4-before-owner-stop", B)).helpers[0].pid;
+      const restart = await restartOwner({
+        away: async () => {
+          await until("B's helper retired with the owner", () => helpers(B).length === 0, 15000);
+          await delay(5000);
+          await rune.snap("b-outage");
+          await web.snap("outage");
+          await terminalReceipt(rune, "5-owner-stopped", B);
+          log("outage", { rune: (await runeText(rune)).split("\n").filter(l => /conversation-status|unavailable|away|engine|terminal-status/i.test(l)).slice(0, 8) });
+        },
+        back: async () => {
+          await until("Reconnect offered", async () => (await rune.node(`terminal-reconnect:${target(B)}`))?.actions?.includes("click"), 60000);
+          await delay(3000);
+          const waiting = await terminalReceipt(rune, "6-owner-back-before-reconnect", B);
+          assert.deepEqual(waiting.helpers, [], "nothing attached by itself");
+          assert.ok(!waiting.controls.some(c => c.key.startsWith("terminal-input:")), "no grid before Reconnect");
+          await rune.snap("b-before-reconnect");
+          await rune.press(`terminal-reconnect:${target(B)}`);
+          await until("B reattached", async () => !!(await rune.node(`terminal-input:${target(B)}`)) && helpers(B).length === 1, 30000);
+          const again = await terminalReceipt(rune, "7-reconnected", B);
+          assert.notEqual(again.helpers[0].pid, beforeLoss, "a new helper");
+          assert.equal(again.typedIntoB.length, 1, "nothing replayed into B");
+          await rune.snap("b-reconnected");
+          await web.page.getByText(/Worker B tick/).first().waitFor({ timeout: 40000 });
+          await web.snap("reconnected");
+        },
+      });
+      // Chat retires the attachment and returns the caret to B's own draft.
+      await rune.press(`terminal-chat:${target(B)}`);
+      await until("B's helper retired by Chat", () => helpers(B).length === 0, 10000);
+      return restart;
+    };
     await rune.press(`worker:${target(B)}`);
-    const restart = await restartOwner({
+    if (terminalLeg) await until("C's helper retired for B", () => helpers(C).length === 0, 10000);
+    const restart = terminalLeg ? await terminalRestart() : await restartOwner({
       away: async () => {
         await delay(7000);
         await rune.snap("b-outage");
@@ -387,6 +512,7 @@ try {
       },
     });
     const kept = await composerValue(rune, B);
+    if (terminalLeg) log("rune-chat-after-terminal", { focused: (await rune.node(`composer:${target(B)}`))?.states?.includes("focused") ?? false });
     log("rune-draft-after-restart", { kept, same: kept === R_DRAFT });
     await receipt("2-after-restart", { restart, runeDraftAfterRestart: kept === R_DRAFT });
 
@@ -394,16 +520,21 @@ try {
     const first = rune;
     rune = null;
     await first.quit();
+    await until("no helper after quit", () => helpers().length === 0, 10000);
+    log("rune-helpers-after-quit", { tag: "1", helpers: helpers() });
     rune = await openRune("2");
     await until("Rune's question for A", async () => (await runeText(rune)).includes(QUESTION), 40000);
     await rune.press(`worker:${target(B)}`);
     await delay(1500);
     const relaunched = await composerValue(rune, B);
+    assert.deepEqual(helpers(), [], "a relaunch attaches nothing by itself");
     await rune.snap("b-relaunched");
     log("rune-draft-after-relaunch", { value: relaunched, same: relaunched === R_DRAFT });
     const second = rune;
     rune = null;
     await second.quit();
+    await until("no helper after quit", () => helpers().length === 0, 10000);
+    log("rune-helpers-after-quit", { tag: "2", helpers: helpers() });
     await receipt("3-after-rune", { runeDraftAfterRelaunch: relaunched === R_DRAFT });
 
     // 5. The rollback: Electron again, same owner and profile, and work.
@@ -430,7 +561,7 @@ try {
     await electron.snap("dashboard");
     const after = await receipt("4-after-rollback", { electronDraftAfterRollback: eKept === E_DRAFT });
     assert.deepEqual(after.answersReceivedByA.map(l => l.replace(/^\S+ /, "")), [ANSWER], "A got the one answer, once");
-    assert.deepEqual(after.linesTypedIntoB, [], "nothing was sent to B");
+    assert.deepEqual(after.linesTypedIntoB.map(l => l.replace(/^\S+ /, "")), terminalLeg ? [T_LINE] : [], "B got only the one line typed in Rune's Terminal, and nothing was sent");
     assert.equal(after.rexSession, before.rexSession);
     assert.deepEqual(after.workers.map(w => w.id), before.workers.map(w => w.id), "the same workers");
     assert.deepEqual(after.checkouts.map(c => c.path), before.checkouts.map(c => c.path), "the same checkouts");

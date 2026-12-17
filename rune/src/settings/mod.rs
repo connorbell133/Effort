@@ -330,6 +330,8 @@ impl Shell {
             .or_else(|| self.efforts().into_iter().next());
         // The page replaces the conversation, which comes back where it was left.
         self.keep_scroll(None, tx);
+        // `SidebarUtilityMenu` closes the drawer as it opens Settings.
+        self.close_drawer(tx);
         // As `Shell::go`: the renderer swaps its route at once, and a fading page would stay painted
         // under the modal in a window that stops drawing frames.
         tx.instant();
