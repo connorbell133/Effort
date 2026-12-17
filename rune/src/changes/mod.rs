@@ -142,6 +142,10 @@ impl Changes {
         self.stale = target.worker.is_some();
     }
 
+    pub fn is_for(&self, target: &Target) -> bool {
+        self.target.as_ref() == Some(target)
+    }
+
     /// The tab's data for `target` only.
     pub fn of(&self, target: &Target) -> (Option<&Diff>, Option<&str>) {
         if self.target.as_ref() == Some(target) {

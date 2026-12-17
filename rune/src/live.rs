@@ -7,13 +7,13 @@ use std::path::PathBuf;
 use rune::{Tx, Waker};
 use serde_json::json;
 
-use crate::Shell;
 use crate::engine::recovery::{Rejected, State};
 use crate::engine::transport::Client;
 use crate::engine::{HostStatus, Message, Read, Update};
 use crate::model::{
     Author, HostState, Line, Navigator, Selection, Session, SessionKind, Target, Worker,
 };
+use crate::{Panel, Shell};
 
 pub struct Live {
     pub client: Client,
@@ -244,6 +244,10 @@ impl Shell {
             // The next poll reads the new selection's screen at once, from nothing.
             live.screen_at = None;
             live.screen = None;
+            // A Changes pick belongs to that block alone (Electron's `storedPick`).
+            if self.panel == Panel::Changes && !self.changes.is_for(&target) {
+                self.panel = Panel::Session;
+            }
             self.changes.follow(&target);
             let updates = live.client.select(target);
             self.apply(updates);
@@ -359,6 +363,18 @@ impl Shell {
             }
         }
         self.archive_follow_up();
+        // Settings hears its own replies, and a host coming back.
+        let (config, updates): (Vec<_>, Vec<_>) = updates
+            .into_iter()
+            .partition(crate::settings::only_settings);
+        for update in config.into_iter().chain(
+            updates
+                .iter()
+                .filter(|u| matches!(u, Update::Host { .. }))
+                .cloned(),
+        ) {
+            self.settings_update(update);
+        }
         let before = self.open_worker_state();
         let Some(live) = &mut self.live else { return };
         live.apply(&mut self.nav, updates);
@@ -551,7 +567,12 @@ impl Live {
                         error: None,
                     });
                 }
-                Update::Submissions | Update::Preview { .. } | Update::Diff { .. } => {}
+                // Settings applies the config ones ([`Shell::apply`]); the dashboard reads previews.
+                Update::Submissions
+                | Update::Preview { .. }
+                | Update::Diff { .. }
+                | Update::Config { .. }
+                | Update::ConfigChanged { .. } => {}
                 Update::Failed { host, read, code } => {
                     if self.news(&Update::Failed {
                         host: host.clone(),

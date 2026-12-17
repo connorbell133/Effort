@@ -1,0 +1,269 @@
+//! Settings and project setup on one host: the `settings` and `project.config` reads and their
+//! writes (`settings.set`, `settings.unset`, `project.config.update`). The manifest classes those
+//! writes `idempotent-write`, so they are not journaled. A lost reply is never sent again: the
+//! caller reads the saved value back instead. The engine validates every write and its
+//! refusal text is shown as is.
+
+use serde_json::{Value, json};
+
+use super::{HostStatus, Reads, Update};
+
+/// One row of `rex-effort settings` as the effort resolves it (`SettingRow`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SettingRow {
+    pub key: String,
+    pub value: Value,
+    /// `effort`, `global`, `project`, `built-in` or empty.
+    pub source: String,
+    pub problem: String,
+}
+
+/// `project.config`: the parts of a project's setup this build edits or shows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Project {
+    pub name: String,
+    pub root: String,
+    pub host: String,
+    pub folders: Vec<String>,
+    /// The stored setup's revision. Engines from before EFT-290 send none, and their saves are
+    /// not checked.
+    pub revision: Option<String>,
+}
+
+/// What a call was for. A reply names it, so the caller can tell its own call from an older one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Call {
+    Settings,
+    Project,
+    Set { key: String },
+    Unset { key: String },
+    Setup,
+}
+
+impl Call {
+    fn op(&self) -> &'static str {
+        match self {
+            Self::Settings => "settings",
+            Self::Project => "project.config",
+            Self::Set { .. } => "settings.set",
+            Self::Unset { .. } => "settings.unset",
+            Self::Setup => "project.config.update",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Reply {
+    /// Every row as saved now (`settings`).
+    Settings(Vec<SettingRow>),
+    /// The rows of the key a write changed, as saved now. The engine returns only those.
+    Written(Vec<SettingRow>),
+    Project(Project),
+    /// What a project setup save stored.
+    Saved(Project),
+    /// The engine refused the call, or this host cannot take it. Nothing was changed.
+    Refused {
+        call: Call,
+        message: String,
+    },
+    /// The host went away before answering. A write may or may not have been applied: read the
+    /// saved value again and never send it again by itself.
+    Lost {
+        call: Call,
+    },
+}
+
+/// A call in flight: the effort it is for and what it asked.
+pub(super) struct Pending {
+    session: String,
+    call: Call,
+}
+
+/// The operations Settings needs from a host to show each part, and to change it.
+pub const READS: [&str; 2] = ["settings", "project.config"];
+pub const SETTING_WRITES: [&str; 2] = ["settings.set", "settings.unset"];
+pub const SETUP_WRITE: &str = "project.config.update";
+/// Answered for the client's own host only, as the gateway's `browserLocalOnly` answers
+/// `projectConfig` and `projectConfigUpdate`: no client offers project setup on a connection (EFT-326).
+const OWN_HOST_ONLY: [&str; 2] = ["project.config", SETUP_WRITE];
+
+impl Reads {
+    /// Whether `host` answers `op` now: connected, negotiated, and advertising it. Settings never
+    /// needs Rex, so a host whose Rex is down still answers.
+    pub fn offers(&self, host: &str, op: &str) -> bool {
+        (host == "local" || !OWN_HOST_ONLY.contains(&op))
+            && self.links.get(host).is_some_and(|link| {
+                matches!(link.status, HostStatus::Ready | HostStatus::RexDown)
+                    && link.version == 1
+                    && link.operations.iter().any(|o| o == op)
+            })
+    }
+
+    /// Reads the effort's settings or its project's setup. A host that cannot answer is sent
+    /// nothing, and the refusal is returned at once.
+    pub fn config_read(&mut self, host: &str, session: &str, call: Call) -> Option<Update> {
+        debug_assert!(matches!(call, Call::Settings | Call::Project));
+        self.config_call(host, session, call, json!({"effort": session}))
+    }
+
+    /// Writes `value` (a JSON text, as `rex-effort config set` takes it) as this effort's own
+    /// value of `key`, or removes the effort's own value when `value` is `None`.
+    pub fn config_set(
+        &mut self,
+        host: &str,
+        session: &str,
+        key: &str,
+        value: Option<String>,
+    ) -> Option<Update> {
+        let scope = json!({"kind": "effort", "effort": session});
+        match value {
+            Some(value) => self.config_call(
+                host,
+                session,
+                Call::Set { key: key.into() },
+                json!({"scope": scope, "key": key, "value": value}),
+            ),
+            None => self.config_call(
+                host,
+                session,
+                Call::Unset { key: key.into() },
+                json!({"scope": scope, "key": key}),
+            ),
+        }
+    }
+
+    /// Saves project setup `changes` with the revision the form loaded, so the engine refuses
+    /// the save if the setup was saved elsewhere since (EFT-290).
+    pub fn config_setup(
+        &mut self,
+        host: &str,
+        session: &str,
+        changes: Value,
+        revision: Option<&str>,
+    ) -> Option<Update> {
+        let mut params = json!({"effort": session, "changes": changes});
+        if let Some(revision) = revision {
+            params["setup_revision"] = revision.into();
+        }
+        self.config_call(host, session, Call::Setup, params)
+    }
+
+    fn config_call(
+        &mut self,
+        host: &str,
+        session: &str,
+        call: Call,
+        params: Value,
+    ) -> Option<Update> {
+        if !self.offers(host, call.op()) {
+            let message = match self.links.get(host) {
+                None => format!("No host named {host}."),
+                Some(link) if link.status == HostStatus::Disconnected => {
+                    format!("Host {host} is not connected.")
+                }
+                Some(_) if OWN_HOST_ONLY.contains(&call.op()) => format!(
+                    "Project setup for {host} changes on {host} itself, in its Effort app or with rex-effort project-config there."
+                ),
+                Some(_) => format!("Host {host} does not offer {}.", call.op()),
+            };
+            return Some(config_update(
+                host,
+                session,
+                0,
+                Reply::Refused { call, message },
+            ));
+        }
+        let link = self.links.get_mut(host).expect("offers found the host");
+        link.last_id += 1;
+        let id = link.last_id;
+        let frame = link.frame(id, call.op(), &params);
+        link.config.insert(
+            id,
+            Pending {
+                session: session.into(),
+                call,
+            },
+        );
+        self.outgoing.push((host.into(), frame.to_string()));
+        None
+    }
+
+    /// The reply to a config call, if `id` was one.
+    pub(super) fn config_frame(&mut self, host: &str, id: u64, frame: &Value) -> Option<Update> {
+        let pending = self.links.get_mut(host)?.config.remove(&id)?;
+        let Pending { session, call } = pending;
+        let reply = if frame.get("code").is_some() {
+            let message = frame["error"]
+                .as_str()
+                .filter(|m| !m.is_empty())
+                .or(frame["code"].as_str())
+                .unwrap_or("refused")
+                .to_owned();
+            Reply::Refused { call, message }
+        } else {
+            let result = &frame["result"];
+            let parsed = match call {
+                Call::Project => project(result).map(Reply::Project),
+                Call::Setup => project(result).map(Reply::Saved),
+                Call::Settings => setting_rows(result).map(Reply::Settings),
+                Call::Set { .. } | Call::Unset { .. } => setting_rows(result).map(Reply::Written),
+            };
+            parsed.unwrap_or(Reply::Refused {
+                call,
+                message: "The engine's answer was not understood.".into(),
+            })
+        };
+        Some(config_update(host, &session, id, reply))
+    }
+
+    /// The host's relay ended: every call in flight is reported lost, none is sent again.
+    pub(super) fn lose_config(&mut self, host: &str) -> Vec<Update> {
+        let Some(link) = self.links.get_mut(host) else {
+            return vec![];
+        };
+        let mut lost: Vec<_> = link.config.drain().collect();
+        lost.sort_by_key(|(id, _)| *id);
+        lost.into_iter()
+            .map(|(id, p)| config_update(host, &p.session, id, Reply::Lost { call: p.call }))
+            .collect()
+    }
+}
+
+fn config_update(host: &str, session: &str, id: u64, reply: Reply) -> Update {
+    Update::Config {
+        host: host.into(),
+        session: session.into(),
+        id,
+        reply,
+    }
+}
+
+fn setting_rows(result: &Value) -> Option<Vec<SettingRow>> {
+    result
+        .as_array()?
+        .iter()
+        .map(|row| {
+            Some(SettingRow {
+                key: row["key"].as_str()?.to_owned(),
+                value: row.get("value").cloned().unwrap_or(Value::Null),
+                source: row["source"].as_str().unwrap_or_default().to_owned(),
+                problem: row["problem"].as_str().unwrap_or_default().to_owned(),
+            })
+        })
+        .collect()
+}
+
+fn project(result: &Value) -> Option<Project> {
+    Some(Project {
+        name: result["name"].as_str()?.to_owned(),
+        root: result["root"].as_str().unwrap_or_default().to_owned(),
+        host: result["host"].as_str().unwrap_or_default().to_owned(),
+        folders: result["folders"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|f| f["path"].as_str().map(str::to_owned))
+            .collect(),
+        revision: result["setup_revision"].as_str().map(str::to_owned),
+    })
+}

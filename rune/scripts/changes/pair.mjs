@@ -309,17 +309,21 @@ try {
   await page.screenshot({ path: join(out, "electron-10-outside-checkout.png") });
   if (rune) await rune.rpc("snap", { path: join(out, "rune-10-outside-checkout.png") });
   log("step", { step: "10-outside-checkout", changesTab: "not offered" });
-  // The host goes away: the stage's own owner, by its PID.
+  // The host goes away with a diff on screen: the stage's own owner, by its PID.
+  await select(a);
+  await tab();
+  await compare("11-before-host-loss", a, shared, { open: true });
   process.kill(Number(owner), "SIGTERM");
   await delay(4000);
   await page.reload().catch(() => {});
   await delay(3000);
-  await page.screenshot({ path: join(out, "electron-11-host-unavailable.png") });
+  await page.screenshot({ path: join(out, "electron-12-host-unavailable.png") });
   log("unavailable-renderer", { text: (await page.locator("main").first().innerText().catch(() => "")).slice(0, 400) });
   if (rune) {
     await until("Rune's unavailable host", async () => (await rune.tree()).nodes.some(n => n.key === "conversation-status" && n.name === "host-unavailable"));
-    await rune.rpc("snap", { path: join(out, "rune-11-host-unavailable.png") });
-    assert.equal(await rune.read(u), null, "no diff is shown for a host that is away");
+    await rune.rpc("snap", { path: join(out, "rune-12-host-unavailable.png") });
+    const left = (await rune.tree()).nodes.filter(n => /^(changes|diff-line)/.test(n.key ?? "")).map(n => n.key);
+    assert.deepEqual(left, [], "no worker's diff, its own or a namesake's, is shown for a host that is away");
     log("unavailable-rune", { status: "host-unavailable" });
     await axPoint("11-unavailable", ["conversation-status"]);
   }
