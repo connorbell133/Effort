@@ -20,6 +20,8 @@ test("mapEfforts: the whole project on this host, live, this effort first; alone
   const s = (name: string, over: Partial<EffortSummary> = {}) => ({ name, host: "local", projectKey: "p", live: true, archived: null, ...over }) as EffortSummary;
   const all = [s("b"), s("a"), s("gone", { live: false }), s("old", { archived: "2026" }), s("far", { host: "studio" }), s("other", { projectKey: "q" })];
   assert.deepEqual(mapEfforts("a", "local", all), ["a", "b"]);
+  // A host that stops answering is away, not gone: its efforts stay on the map.
+  assert.deepEqual(mapEfforts("a", "local", [s("a"), s("b", { live: false, away: true })]), ["a", "b"]);
   assert.deepEqual(mapEfforts("x", "local", [s("x", { projectKey: undefined })]), ["x"]);
   assert.deepEqual(mapEfforts("x", "local", null), ["x"]);
 });

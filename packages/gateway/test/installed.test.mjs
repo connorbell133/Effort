@@ -169,6 +169,18 @@ test("installed gateways preserve browser permissions and remote recovery across
     const { gatewayProvisioningJournal } = await import(new URL("provisioningJournal.js", operationsUrl).href);
     const sdkUrl = pathToFileURL(join(gateway, "node_modules/@effort/client-ts/dist/index.js")).href;
     const { EngineError } = await import(sdkUrl);
+    // A host not (yet) reachable: only a session that was live says "away"; a closed one stays closed.
+    const { HostConnection } = await import(new URL("peers.js", operationsUrl).href);
+    const savedState = join(temp, "away-state");
+    mkdirSync(join(savedState, "hosts"), { recursive: true });
+    writeFileSync(join(savedState, "hosts/studio.json"), JSON.stringify({ summaries: [{ name: "Open", live: true }, { name: "Closed", live: false }] }));
+    const awayHost = new HostConnection({ name: "studio", url: "http://studio.invalid" }, {
+      emit() {}, version: "0", stateDir: savedState, fetch: () => new Promise(() => {}),
+    });
+    await awayHost.start();
+    assert.deepEqual(awayHost.summaries.map(row => [row.name, row.live, row.away]),
+      [["Open@studio", false, true], ["Closed@studio", false, undefined]]);
+    awayHost.stop();
     const calls = [];
     const newBlock = "block:from-owner";
     const published = browserSdkHandlers({
@@ -580,10 +592,23 @@ test("installed gateways preserve browser permissions and remote recovery across
     const away = await fetch(url + "/bridge/board", data([remoteEffort]));
     assert.equal(away.status, 503);
     assert.equal((await away.json()).code, "host_unreachable");
+    // The barrier: assert only once the browser has taken in that the host is away, not just the gateway.
+    const lastBoard = page.getByRole("alert").getByText("Showing the last Board of " + before.session);
+    const burstButton = page.getByRole("button", { name: "Burst", exact: true });
+    await lastBoard.waitFor();
+    assert.equal(await burstButton.count(), 0);
+    const postsWhileAway = controlled.burstPosts();
+    const awayAction = await fetch(url + "/bridge/burst", data([remoteEffort, {
+      profile: "fixture", name: "AwayDenied", task: "The host is away", after: predecessor + "@studio", requestId: "away-no-dispatch",
+    }]));
+    assert.equal(awayAction.status, 503);
+    assert.equal((await awayAction.json()).code, "host_unreachable");
+    assert.equal(controlled.burstPosts(), postsWhileAway);
     assert.equal(await remoteRow.isVisible(), true);
     const healthy = await (await fetch(url + "/bridge/board", data([effort]))).json();
     assert.equal(healthy.queue.some(row => row.name === "Queued"), true);
     assert.equal(healthy.queue.some(row => row.name === "RemoteQueued"), false);
+    assert.equal(healthy.queue.some(row => row.name === "AwayDenied"), false);
     controlled.resume({ legacy: true });
     await until(async () => {
       const hosts = await (await fetch(url + "/bridge/hosts", data([]))).json();
@@ -606,6 +631,8 @@ test("installed gateways preserve browser permissions and remote recovery across
     }, "remote gateway event stream reopened");
     // Host status can arrive before the renderer has refreshed the remote Board.
     await remoteRow.waitFor();
+    await lastBoard.waitFor({ state: "hidden" });
+    await burstButton.waitFor();
     assert.equal(controlled.deliveries(), 1);
     assert.equal(controlled.burstPosts(), 1);
 

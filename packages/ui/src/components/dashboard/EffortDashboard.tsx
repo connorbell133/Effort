@@ -660,7 +660,7 @@ export function EffortDashboard({ host, effort }: { host: string; effort: string
   const intro = dashboardIntro(kind);
   const dashboard = useRef<HTMLElement>(null);
   const committed = useRef<EffortHome | null>(null);
-  const closed = summary?.archived || (summary && !summary.live) || (home && home.blocks.length === 0 && !summary?.live);
+  const closed = summary?.archived || (summary && !summary.live && !summary.away) || (home && home.blocks.length === 0 && !summary?.live && !summary?.away);
   useLayoutEffect(() => { committed.current = home; }, [home]);
   useLayoutEffect(() => {
     if (dashboard.current && !closed) return watchBurstDashboard(effort, dashboard.current, () => committed.current);
@@ -707,14 +707,14 @@ export function EffortDashboard({ host, effort }: { host: string; effort: string
               </>
             )}
           </WorkspaceBreadcrumb>
-          {home ? <HeaderActions home={home} kind={kind} profiles={profiles} onProposal={setProposal} /> : null}
+          {home && !summary?.away ? <HeaderActions home={home} kind={kind} profiles={profiles} onProposal={setProposal} /> : null}
         </WorkspacePageHeader>
         {home ? (
           <SettingsPageContainer width="expanded">
             <EffortBurstRecovery effort={effort} />
             {/* The engine went away after this Board loaded: it is the last one seen, and the cause is said (EFT-277). */}
-            {error && hostUnavailableCode(errorCode) ? (
-              <LoadError className="mx-3 sm:mx-4" title={`Showing the last Board of ${label}`} error={error} retry={retry} />
+            {summary?.away || (error && hostUnavailableCode(errorCode)) ? (
+              <LoadError className="mx-3 sm:mx-4" title={`Showing the last Board of ${label}`} error={error ?? `${host} is not reachable.`} retry={retry} />
             ) : null}
             <SettingsSection title={label} description={intro.description} variant="plain">
               {intro.makeEffort && summary && <MakeEffortRow name={summary.name} live={summary.live} />}
