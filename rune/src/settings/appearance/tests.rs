@@ -531,3 +531,23 @@ fn an_older_state_folder_keeps_its_files_and_starts_at_the_defaults() {
         json!({"rex-effort:theme-appearance-mode": "light"})
     );
 }
+
+/// The typed family sits at the field's middle, as `leading-6.5` centres it in the `h-6.5`
+/// input inside its 1-point border: the caret's centre is the field's, at the default size.
+#[test]
+fn a_family_field_centres_its_text() {
+    for font in [Font::Sans, Font::Code] {
+        let mut rt = opened((1280.0, 800.0), None);
+        let key = super::view::family_key(font);
+        type_in(&mut rt, key, "Menlo");
+        act(&mut rt, key, Action::Focus);
+        rt.frame(0.0);
+        let caret = rt.input_caret(key).expect("the field's caret");
+        let field = rect(&rt, key);
+        let middle = |r: [f32; 4]| r[1] + r[3] / 2.0;
+        assert!(
+            (middle(caret) - middle(field)).abs() <= 0.5,
+            "{key}: caret {caret:?} in {field:?}"
+        );
+    }
+}

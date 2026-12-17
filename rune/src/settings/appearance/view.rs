@@ -637,7 +637,8 @@ fn font_row(page: &Page, prefs: &Prefs, font: Font, p: &Palette) -> El {
         Font::Sans => "The interface font: a family installed on this Mac, or a list of them separated by commas. Applied 400 ms after typing stops; Return or leaving the field applies it, and an empty field uses the default.".to_owned(),
         Font::Code => "The monospace font for code: a monospaced family installed on this Mac, or a list of them separated by commas. Applied 400 ms after typing stops; Return or leaving the field applies it, and an empty field uses the default.".to_owned(),
     };
-    let family = text_input(&field.edit, SM)
+    // `sm:leading-6.5`: one 26-point line fills the `sm:h-6.5` input, so the text is centred.
+    let family = text_input(&field.edit, SM.lh(26.0))
         .key(family_key(font))
         .label(format!("{title} family"))
         .description(format!("{help} Now: {current}."))
