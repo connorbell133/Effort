@@ -1,0 +1,140 @@
+// One configured host as a Rune relay: engine wire frames on stdio, carried by the gateway's own
+// HostConnection (authentication, reconnect, uncertain replies). Nothing listens and nothing is replayed.
+// Usage: node host-relay.mjs <@effort/gateway directory> <host name>
+import { realpathSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+/** How long a refused password, or a removed connection, is left before both are read again. */
+const REREAD_MS = 30_000;
+
+// Rune's operation → the bridge method and arguments the desktop uses for it.
+const OPERATIONS = {
+  portfolio: ["portfolio", () => []],
+  board: ["board", p => [p.effort]],
+  "transcript.slice": ["transcriptSlice", p => [p.block, p.query ?? {}]],
+  screen: ["capture", p => [p.block]],
+  "block.send": ["send", p => [p.effort, p.block, p.text]],
+};
+
+// A delivered send is exactly HTTP 200 with a `null` body, on every release's bridge. The connection also
+// answers null for a 202 ("not loaded yet") and drops the body, so anything else is refused here, as lost.
+const confirmingSends = get => async (url, init) => {
+  const response = await get(url, init);
+  if (!String(url).endsWith("/bridge/send") || !response.ok) return response;
+  if (response.status === 200 && (await response.clone().text()).trim() === "null") return response;
+  throw Error("unconfirmed send");
+};
+
+export function relay({ config, password, HostConnection, bare, input, output, exit, log = () => {}, options = {} }) {
+  if (!config) return setTimeout(exit, REREAD_MS);
+  const write = frame => output.write(JSON.stringify(frame) + "\n");
+  const watched = new Map(); // block → effort, for the conversations asked for
+  let greeted = false;
+  let logged = "";
+  let locked;
+  let done = false;
+
+  const stop = () => {
+    if (done) return;
+    done = true;
+    clearTimeout(locked);
+    connection.stop();
+    exit();
+  };
+
+  const connection = new HostConnection(config, {
+    ...options,
+    fetch: confirmingSends(options.fetch ?? fetch),
+    version: "",
+    password,
+    preserveUncertainty: true,
+    // Rune binds the host itself, so ids travel as the owner knows them.
+    forwardArgs: (_method, args) => [...args],
+    forwardResult: (_method, result) => result,
+    emit(event) {
+      if (done) return;
+      const { state, at } = connection.status;
+      // The status's own text can quote the peer's reply or a header, so only the state is logged.
+      if (state !== logged) log(`${config.name}: ${(logged = state)}`);
+      const up = state === "up" || state === "outdated";
+      if (!greeted) {
+        if (state === "locked") locked ??= setTimeout(stop, REREAD_MS);
+        // Not before the host has answered a portfolio: Rune reads it once, as soon as it is greeted.
+        if (up && at) {
+          greeted = true;
+          write({ version: 1, engine: "typescript", link: "up" });
+        }
+        return;
+      }
+      // Ending is how Rune learns the host is gone: its reads are dropped and its writes unconfirmed.
+      if (!up) return stop();
+      const id = value => bare(value, config.name);
+      if (event.patch) {
+        const effort = event.patch.effort ?? event.patch.summary?.name;
+        // shortcut: a patch only says "read this Board again"; forward its fields if the reads cost too much.
+        if (effort) write({ patch: { effort: id(effort) } });
+        return;
+      }
+      if (event.effort) write({ patch: { effort: id(event.effort) } });
+      const effort = event.block && watched.get(id(event.block));
+      if (effort) write({ version: 1, event: { event: "transcript.changed", effort, block: id(event.block) } });
+    },
+  });
+
+  async function answer({ id, op, params = {} }) {
+    if (op === "ping") {
+      // Only what this host's bridge lists, as the desktop checks before a call. A bridge too old to list is not limited.
+      const offered = Object.keys(OPERATIONS).filter(name => connection.methods?.has(OPERATIONS[name][0]) ?? true);
+      return write({ id, result: { runtime: "typescript", protocol: { version: 1, operations: offered } } });
+    }
+    const refuse = (code, error) => write({ version: 1, id, code, error });
+    if (!Object.hasOwn(OPERATIONS, op)) return refuse("unsupported_operation", `${config.name} is not asked for ${op}.`);
+    const [method, args] = OPERATIONS[op];
+    if (op === "transcript.slice") watched.set(params.block, params.effort);
+    try {
+      const result = await connection.call(method, args(params));
+      if (op === "block.send") return write({ version: 1, id, result: { status: "delivered" } });
+      if (result === null) return refuse("unavailable", `${config.name} is still starting.`);
+      write({ version: 1, id, result });
+    } catch (error) {
+      // Only a request the host rejected as invalid is known not to have run; a send that failed any other way may have.
+      const code = error?.name === "BadRequest" ? "invalid_request" : "host_failed";
+      log(`${config.name}: ${op} failed (${code})`);
+      refuse(code, `${config.name} did not confirm ${op}.`);
+    }
+  }
+
+  createInterface({ input })
+    .on("line", line => {
+      let frame;
+      try {
+        frame = JSON.parse(line);
+      } catch {
+        return;
+      }
+      void answer(frame ?? {});
+    })
+    .on("close", stop);
+  void connection.start();
+}
+
+async function main([gateway, name]) {
+  const load = file => import(pathToFileURL(join(resolve(gateway), "dist", file)).href);
+  const [{ HostConnection, hostPasswords, readRoutingSettings }, { parseHosts, bare }] =
+    await Promise.all([load("node.js"), load("index.js")]);
+  relay({
+    config: parseHosts(readRoutingSettings().hosts).find(host => host.name === name),
+    password: hostPasswords().read()[name],
+    HostConnection,
+    bare,
+    input: process.stdin,
+    output: process.stdout,
+    exit: () => process.exit(0),
+    log: message => console.error(message),
+  });
+}
+
+// Node names the module by its real path, and argv by the one it was started with.
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) await main(process.argv.slice(2));

@@ -134,10 +134,10 @@ export class HostConnection {
     return { [VIA_HEADER]: "1", ...(this.opts.password !== undefined ? { authorization: `Bearer ${this.opts.password}` } : {}) };
   }
 
-  /** The host's portfolio as last read; while it is not reachable, the same rows with no session live. */
+  /** The host's portfolio as last read; while it is not reachable, no session is live, and one that was says `away`. */
   get summaries(): RoutedSummary[] {
     if (!this.rows) return [];
-    return this.state === "up" || this.state === "outdated" ? this.rows : this.rows.map((row) => ({ ...row, live: false }));
+    return this.state === "up" || this.state === "outdated" ? this.rows : this.rows.map((row) => (row.live ? { ...row, live: false, away: true } : row));
   }
 
   private get fetch() {

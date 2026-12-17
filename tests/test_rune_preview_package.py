@@ -44,13 +44,17 @@ echo complete > "$image"
 
 
 class RunePreviewDiskImage(unittest.TestCase):
-    def package(self, failures=0, **signing):
+    def package(self, failures=0, relay=True, **signing):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
             shutil.copytree(ROOT / "rune/scripts/preview", repo / "rune/scripts/preview")
             (repo / "rune/target/release").mkdir(parents=True)
             (repo / "rune/target/release/effort-rune").touch()
             (repo / "LICENSE").touch()
+            staged = repo / "rune/relay/host-relay.mjs"
+            if relay:
+                staged.parent.mkdir()
+                shutil.copy(ROOT / "rune/relay/host-relay.mjs", staged)
             (repo / "bin").mkdir()
             for name, body in TOOLS.items():
                 (repo / "bin" / name).write_text(f"#!/usr/bin/env bash\n{body}\n")
@@ -64,7 +68,9 @@ class RunePreviewDiskImage(unittest.TestCase):
             )
             log = repo / "xcrun.log"
             self.xcrun = log.read_text().splitlines() if log.exists() else []
-            return result, len(tries.read_text().splitlines())
+            bundled = repo / "rune/dist/Effort Rune Preview.app/Contents/Resources/host-relay.mjs"
+            self.bundled = bundled.read_bytes() if bundled.exists() else None
+            return result, len(tries.read_text().splitlines()) if tries.exists() else 0
 
     def test_retries_a_momentary_failure(self):
         result, tries = self.package(failures=1)
@@ -72,6 +78,15 @@ class RunePreviewDiskImage(unittest.TestCase):
         self.assertEqual(tries, 2)
         self.assertIn("hdiutil create failed (try 1 of 3, exit 1): Resource busy", result.stderr)
         self.assertEqual(result.stdout.strip(), "complete")
+
+    def test_bundles_the_host_relay_and_stops_without_it(self):
+        result, _ = self.package()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.bundled, (ROOT / "rune/relay/host-relay.mjs").read_bytes())
+        result, tries = self.package(relay=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(tries, 0)
+        self.assertIn("host-relay.mjs", result.stderr)
 
     def test_gives_up_after_three_tries_and_says_why(self):
         result, tries = self.package(failures=9)

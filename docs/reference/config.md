@@ -129,7 +129,7 @@ host's efforts is stored on the client except its last portfolio.
 - **One portfolio.** `portfolio` answers this machine's rows, then each host's. A host's rows are read when its
   connection opens and kept current by its own `{summary}` patches and change events, which arrive on one
   long-lived `GET /bridge/events` per host and are passed on with the host's name on them. The last portfolio is
-  saved under the state dir (`hosts/<name>.json`) and shown with `live: false` while the host is not reachable;
+  saved under the state dir (`hosts/<name>.json`) and shown with `live: false` while the host is not reachable (`away: true` for one that was live, so its dashboard keeps the last Board rather than saying the session is gone);
   calls to an unreachable host fail at once with that reason. A lost connection is retried after 1, 2, 5, 10 and
   then every 30 seconds, and a stream silent for 70 seconds (it pings every 25) counts as lost.
 - **Versions.** A connection reads `GET /bridge/info`. Another version still connects and is marked in Connections;

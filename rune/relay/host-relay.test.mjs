@@ -1,0 +1,261 @@
+// Two disposable owners with namesakes, each a loopback bridge with its own password, read through
+// the real HostConnection. No Effort, Rex, credential store or fixed port.
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { registerHooks } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { PassThrough } from "node:stream";
+import { createInterface } from "node:readline";
+import test from "node:test";
+import { HostConnection } from "../../packages/gateway/src/peers.ts";
+import { bare } from "../../packages/gateway/src/hostIds.ts";
+import { serveBridge } from "../../packages/gateway/src/http.ts";
+import { PENDING } from "../../packages/gateway/src/bridgePolicy.ts";
+import { relay } from "./host-relay.mjs";
+
+// The gateway's handlers import the SDK by name; from the checkout that is `build:client`'s output.
+registerHooks({
+  resolve: (specifier, context, next) => specifier === "@effort/client-ts"
+    ? { url: new URL("../../packages/client-ts/dist/index.js", import.meta.url).href, shortCircuit: true }
+    : next(specifier, context),
+});
+const { browserSdkHandlers } = await import("../../packages/gateway/src/browserOperations.ts");
+
+// Each owner is the gateway's own HTTP bridge and its own `send` handler over a fake engine client.
+async function owner(label) {
+  const password = `secret-${label}`;
+  const calls = [];
+  const state = { send: { status: "delivered" }, slice: null, methods: null };
+  const client = {
+    ready: () => true,
+    async requestEngine(op, params) {
+      assert.equal(op, "block.send");
+      calls.push(["send", params.effort, params.block, params.text]);
+      if (state.send instanceof Error) throw state.send;
+      return state.send;
+    },
+  };
+  const { handlers: real } = browserSdkHandlers(client, () => {}, {});
+  const record = (method, result) => async (...args) => (calls.push([method, ...args]), result(...args));
+  const handlers = {
+    send: (...args) => real.send(...args),
+    portfolio: record("portfolio", () => [{ name: "Atlas", effort: true, live: true }]),
+    board: record("board", effort => ({ host: "local", name: effort, by: label })),
+    transcriptSlice: record("transcriptSlice", async () => {
+      await state.slice;
+      return { messages: [{ id: "m", role: "user", text: `${label} mail@${label}` }] };
+    }),
+    capture: record("capture", () => "screen"),
+  };
+  const listeners = new Set();
+  const server = serveBridge(handlers, listener => (listeners.add(listener), () => listeners.delete(listener)), undefined, undefined, {
+    info: { version: "0.1.4", boardRevisions: true },
+    auth: () => ({ password, names: [] }),
+  });
+  await new Promise(done => server.listen(0, "127.0.0.1", done));
+  return {
+    calls,
+    state,
+    handlers,
+    password,
+    url: `http://127.0.0.1:${server.address().port}`,
+    push: event => listeners.forEach(listener => listener(event)),
+    drop: () => server.closeAllConnections(),
+    close: () => (server.closeAllConnections(), server.close()),
+  };
+}
+
+function start(name, host, password = host.password) {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const frames = [];
+  const logs = [];
+  const waiting = [];
+  let exited;
+  const gone = new Promise(done => (exited = done));
+  createInterface({ input: output }).on("line", line => {
+    frames.push(JSON.parse(line));
+    waiting.splice(0).forEach(wake => wake());
+  });
+  relay({
+    config: { name, url: host.url }, password, HostConnection, bare, input, output,
+    exit: () => exited(), log: message => logs.push(message), options: { retryMs: [10] },
+  });
+  const until = async match => {
+    for (;;) {
+      const found = frames.find(match);
+      if (found) return found;
+      await new Promise(wake => waiting.push(wake));
+    }
+  };
+  let last = 1;
+  return {
+    frames, logs, gone, until,
+    greeted: () => until(f => f.link === "up"),
+    ask(op, params) {
+      const id = ++last;
+      input.write(JSON.stringify({ version: 1, id, op, params }) + "\n");
+      return until(f => f.id === id);
+    },
+    end: () => input.end(),
+  };
+}
+
+const sends = host => host.calls.filter(([method]) => method === "send");
+
+test("namesakes stay on their own owner, with ids and text as the owner wrote them", { timeout: 5000 }, async t => {
+  const [studio, attic] = [await owner("studio"), await owner("attic")];
+  t.after(() => (studio.close(), attic.close()));
+  const a = start("studio", studio);
+  const b = start("attic", attic);
+  t.after(() => (a.end(), b.end()));
+  await Promise.all([a.greeted(), b.greeted()]);
+
+  assert.equal((await a.ask("board", { effort: "Atlas" })).result.by, "studio");
+  const slice = await b.ask("transcript.slice", { effort: "Atlas", block: "block:a", query: { limit: 100 } });
+  assert.equal(slice.result.messages[0].text, "attic mail@attic");
+  assert.deepEqual((await a.ask("block.send", { effort: "Atlas", block: "block:a", text: "go" })).result, { status: "delivered" });
+  assert.deepEqual(sends(studio), [["send", "Atlas", "block:a", "go"]]);
+  assert.deepEqual(sends(attic), []);
+  assert.equal((await a.ask("settings.set", {})).code, "unsupported_operation");
+
+  // The owner's events come back under the names Rune asked by.
+  attic.push({ patch: { effort: "Atlas", block: "block:a", fields: {} } });
+  attic.push({ block: "block:a" });
+  assert.deepEqual((await b.until(f => f.patch)).patch, { effort: "Atlas" });
+  assert.deepEqual((await b.until(f => f.event)).event, { event: "transcript.changed", effort: "Atlas", block: "block:a" });
+  assert.equal(a.frames.some(f => f.patch || f.event), false);
+});
+
+test("only the bridge's positive answer is delivered; everything else is reported once", { timeout: 5000 }, async t => {
+  const studio = await owner("studio");
+  t.after(studio.close);
+  const a = start("studio", studio);
+  t.after(a.end);
+  await a.greeted();
+  const send = text => a.ask("block.send", { effort: "Atlas", block: "block:a", text });
+
+  assert.deepEqual((await send("delivered")).result, { status: "delivered" });
+  // The engine's other outcomes, a busy refusal, and a reply that quotes a secret: none is delivery.
+  const unconfirmed = {
+    unknown: { status: "unknown", message: studio.password },
+    timeout: { status: "timeout", message: "waited" },
+    busy: Object.assign(Error(`busy ${studio.password}`), { name: "EngineError", code: "busy" }),
+  };
+  for (const [text, outcome] of Object.entries(unconfirmed)) {
+    studio.state.send = outcome;
+    const reply = await send(text);
+    assert.deepEqual([reply.code, reply.result], ["host_failed", undefined], text);
+  }
+  // Refused before the engine, by the bridge's input check or the engine's: known not to have run.
+  assert.equal((await a.ask("block.send", { effort: "Atlas", block: "not a block", text: "x" })).code, "invalid_request");
+  studio.state.send = Object.assign(Error("no such field"), { name: "EngineError", code: "invalid_request" });
+  assert.equal((await send("invalid")).code, "invalid_request");
+  // Not dispatched: the bridge answers 202, which the connection alone would read as an empty success.
+  const real = studio.handlers.send;
+  studio.handlers.send = async () => PENDING;
+  assert.equal((await send("pending")).code, "host_failed");
+  // A lost acknowledgment: the engine took it, the connection broke before the answer.
+  studio.handlers.send = async (...args) => (await real(...args), studio.drop(), new Promise(() => {}));
+  studio.state.send = { status: "delivered" };
+  void send("lost");
+  await a.gone;
+
+  assert.deepEqual(sends(studio).map(call => call[3]), ["delivered", "unknown", "timeout", "busy", "invalid", "lost"]);
+  assert.equal(a.frames.filter(f => f.result?.status === "delivered").length, 1);
+  assert.equal(JSON.stringify([a.frames, a.logs]).includes(studio.password), false);
+});
+
+test("a host is offered only what its bridge lists", { timeout: 5000 }, async t => {
+  const studio = await owner("studio");
+  t.after(studio.close);
+  delete studio.handlers.send;
+  const a = start("studio", studio);
+  t.after(a.end);
+  await a.greeted();
+  const { result } = await a.ask("ping");
+  assert.deepEqual(result.protocol.operations, ["portfolio", "board", "transcript.slice", "screen"]);
+});
+
+test("a dropped host ends the relay; the next one reads afresh and repeats nothing", { timeout: 5000 }, async t => {
+  const studio = await owner("studio");
+  t.after(studio.close);
+  const first = start("studio", studio);
+  await first.greeted();
+  let release;
+  studio.state.slice = new Promise(done => (release = done));
+  void first.ask("transcript.slice", { effort: "Atlas", block: "block:a" });
+  studio.drop();
+  await first.gone;
+  release();
+  studio.state.slice = null;
+
+  const second = start("studio", studio);
+  t.after(second.end);
+  await second.greeted();
+  assert.equal((await second.ask("board", { effort: "Atlas" })).result.name, "Atlas");
+  assert.equal(studio.calls.filter(([method]) => method === "transcriptSlice").length, 1);
+});
+
+test("a wrong password never greets and sends nothing", { timeout: 5000 }, async t => {
+  const studio = await owner("studio");
+  t.after(studio.close);
+  const a = start("studio", studio, "wrong");
+  t.after(a.end);
+  while (!a.logs.some(line => line.includes("locked"))) await new Promise(done => setTimeout(done, 10));
+  assert.deepEqual(a.frames, []);
+  assert.deepEqual(studio.calls, []);
+});
+
+// The files a packaged run uses: the preview's copy of the relay, and an Effort app's Resources holding the
+// built gateway and SDK. EFFORT_RELAY_TEST_APP=/Applications/Effort.app runs an installed app's own runtime
+// and gateway instead, still on the disposable home and owner below.
+function distribution(root) {
+  const script = join(root, "Rune.app/Contents/Resources/host-relay.mjs");
+  mkdirSync(dirname(script), { recursive: true });
+  cpSync(fileURLToPath(new URL("./host-relay.mjs", import.meta.url)), script);
+  const app = process.env.EFFORT_RELAY_TEST_APP;
+  if (app) return { script, node: join(app, "Contents/MacOS/Effort"), gateway: join(app, "Contents/Resources/node_modules/@effort/gateway") };
+  execFileSync(process.execPath, [fileURLToPath(new URL("../../packages/gateway/scripts/build.mjs", import.meta.url))]);
+  const modules = join(root, "Effort.app/Contents/Resources/node_modules/@effort");
+  for (const name of ["gateway", "client-ts"])
+    for (const part of ["package.json", "dist"])
+      cpSync(fileURLToPath(new URL(`../../packages/${name}/${part}`, import.meta.url)), join(modules, name, part), { recursive: true });
+  return { script, node: process.execPath, gateway: join(modules, "gateway") };
+}
+
+test("the packaged relay reads the connection and password from the effort home", { timeout: 20_000 }, async t => {
+  const studio = await owner("studio");
+  const root = mkdtempSync(join(tmpdir(), "rune relay "));
+  t.after(() => (studio.close(), rmSync(root, { recursive: true, force: true })));
+  const { script, node, gateway } = distribution(root);
+  const home = join(root, "home");
+  mkdirSync(home);
+  writeFileSync(join(home, "burst.json"), JSON.stringify({ hosts: { studio: studio.url } }));
+  writeFileSync(join(home, "host-passwords.json"), JSON.stringify({ studio: studio.password }), { mode: 0o600 });
+
+  const child = spawn(node, [script, gateway, "studio"], {
+    env: { ELECTRON_RUN_AS_NODE: "1", REX_EFFORT_HOME: home, HOME: root },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  t.after(() => child.kill());
+  let errors = "";
+  child.stderr.on("data", chunk => (errors += chunk));
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const next = async () => JSON.parse((await lines.next()).value ?? assert.fail(errors));
+
+  assert.equal((await next()).link, "up");
+  child.stdin.write(JSON.stringify({ version: 1, id: 2, op: "board", params: { effort: "Atlas" } }) + "\n");
+  assert.equal((await next()).result.by, "studio");
+  child.stdin.write(JSON.stringify({ version: 1, id: 3, op: "block.send", params: { effort: "Atlas", block: "block:a", text: "go" } }) + "\n");
+  assert.deepEqual((await next()).result, { status: "delivered" });
+  assert.deepEqual(sends(studio), [["send", "Atlas", "block:a", "go"]]);
+
+  const exited = new Promise(done => child.once("exit", done));
+  child.stdin.end();
+  assert.equal(await exited, 0);
+  assert.equal(errors.includes(studio.password), false);
+});
