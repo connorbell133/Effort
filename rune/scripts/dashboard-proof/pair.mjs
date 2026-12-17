@@ -1,10 +1,13 @@
 // The EFT-362 pair: the Electron renderer (headless Chromium on a private gateway, spare port) and
 // native Rune (background window, inspector input only) open the same staged Atlas dashboard at
 // once, so both show the same Boards, the same preview and the same Board change. Source the
-// stage's env.sh and pass the port. Nothing is confirmed: Archive's dialog is only previewed.
+// stage's env.sh and pass the port. A changed preview is refused before anything is sent; then
+// PROOF_CONFIRM (rune, electron or none; rune by default) confirms the fresh preview, once, on
+// this disposable stage, and verify.sh shows Beacon's worktrees and blocks untouched. A stage is
+// archived once: run each confirmer on a fresh stage.
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync, readdirSync, renameSync } from "node:fs";
+import { mkdirSync, writeFileSync, readFileSync, readdirSync, renameSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -16,6 +19,15 @@ assert.match(stage ?? "", /^\/private\/tmp\/eft362\.[^/]+$/);
 const port = Number(process.argv[2]);
 assert.ok(port > 1024 && port !== 5199, "a spare port, never the dev gateway's");
 const ax = process.env.PROOF_AX; // the lead's read-only AX helper, optional
+const confirmer = process.env.PROOF_CONFIRM ?? "rune";
+assert.ok(["rune", "electron", "none"].includes(confirmer), "PROOF_CONFIRM is rune, electron or none");
+// The stage's folders, worktrees and both sessions' blocks, read only.
+const verify = () => JSON.parse(execFileSync(join(stage, "verify.sh"), { encoding: "utf8", timeout: 15000 }));
+// Writes Rune's journal holds (settled ones are dismissed from it).
+const journaled = () => {
+  try { return (readFileSync(join(stage, "rune-state", "requests.json"), "utf8").match(/"upkeep\.apply"/g) ?? []).length; }
+  catch { return 0; }
+};
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const out = join(stage, "evidence");
 mkdirSync(out, { recursive: true });
@@ -122,6 +134,8 @@ try {
   const host = row.key.slice("session:".length, -(atlas.length + 1));
   const k = (purpose, effort = atlas) => `${purpose}:${host}:${effort}`;
   log("sidebar", { row: row.key, name: row.name });
+  const before = verify();
+  log("before", before);
 
   // 1. Dashboard: Atlas's page, its project's map.
   await page.goto(`http://127.0.0.1:${port}/local/${encodeURIComponent(atlas)}`);
@@ -176,10 +190,16 @@ try {
   log("changed", { block: "Worker C" });
   let stale = null;
   const { state: reread } = await wait("the preview read again", s => {
-    stale ??= byKey(s, k("archive-stale")) ? { at: +((performance.now() - changedAt) / 1000).toFixed(2), text: byKey(s, k("archive-stale")).name,
-      confirm: byKey(s, k("archive-confirm"))?.description } : null;
+    const alert = byKey(s, k("archive-stale"));
+    const confirm = byKey(s, k("archive-confirm"));
+    stale ??= alert ? { at: +((performance.now() - changedAt) / 1000).toFixed(2), text: alert.name, confirm: confirm?.description,
+      disabled: (confirm?.states ?? []).includes("disabled"), clickable: (confirm?.actions ?? []).includes("click"), journaled: journaled() } : null;
     return items(s, "archive-step").some(t => t.includes("Worker C")) && !byKey(s, k("archive-stale"));
   }, 40000);
+  // Changed after the preview: Confirm refused the stale preview, and nothing was sent.
+  if (stale) assert.ok(stale.disabled && !stale.clickable && stale.journaled === 0, `stale Confirm refused: ${JSON.stringify(stale)}`);
+  else log("stale-unseen", { note: "the re-read beat the 100 ms poll; the unit tests cover the refusal" });
+  assert.equal(journaled(), 0, "no upkeep.apply before the fresh preview is confirmed");
   await page.getByText(/Worker C/).first().waitFor({ timeout: 40000 });
   await delay(400);
   await webSnap("4-preview-changed");
@@ -187,14 +207,53 @@ try {
   log("reread", { stale, steps: items(reread, "archive-step"), confirm: byKey(reread, k("archive-confirm"))?.description });
   axCheck("4-preview-changed", [k("archive-dialog"), k("archive-cancel"), k("archive-confirm")]);
 
-  // 5. Cancel: nothing was sent, the page is back.
-  await page.getByRole("button", { name: "Cancel" }).click();
-  await press(k("archive-cancel"));
-  const { state: closed } = await wait("the dialog closed", s => !byKey(s, k("archive-dialog")));
-  await delay(300);
-  await webSnap("5-cancelled");
-  await runeSnap("5-cancelled", closed);
-  log("cancelled");
+  // 5. Confirm the fresh preview in one client; the other cancels first, so one write is sent.
+  if (confirmer !== "rune") {
+    await press(k("archive-cancel"));
+    await wait("Rune's dialog closed", s => !byKey(s, k("archive-dialog")));
+  }
+  if (confirmer !== "electron") await page.getByRole("button", { name: "Cancel" }).click();
+  if (confirmer === "rune") {
+    const confirmedAt = performance.now();
+    await press(k("archive-confirm"));
+    const { state: done } = await wait("Archive effort done", s => byKey(s, k("archive-done")) || byKey(s, k("archive-outcomes")) || byKey(s, k("archive-failure")), 120000);
+    log("confirmed", { by: "rune", seconds: +((performance.now() - confirmedAt) / 1000).toFixed(2),
+      done: items(done, "archive-done-item"), outcomes: items(done, "archive-outcome"), failure: byKey(done, k("archive-failure"))?.name ?? null });
+    assert.ok(byKey(done, k("archive-done")), "the fresh preview archived");
+    await delay(400);
+    await webSnap("5-confirmed");
+    await runeSnap("5-confirmed", done);
+    axCheck("5-confirmed", [k("archive-done"), k("archive-close")]);
+    await press(k("archive-close"));
+  } else if (confirmer === "electron") {
+    const confirmedAt = performance.now();
+    await page.getByRole("dialog").getByRole("button", { name: "Archive effort" }).click();
+    await page.getByText("Archive effort done").first().waitFor({ timeout: 120000 });
+    log("confirmed", { by: "electron", seconds: +((performance.now() - confirmedAt) / 1000).toFixed(2) });
+    await delay(400);
+    await webSnap("5-confirmed");
+    await runeSnap("5-confirmed", await tree());
+  } else {
+    await press(k("archive-cancel"));
+    const { state: closed } = await wait("the dialog closed", s => !byKey(s, k("archive-dialog")));
+    await delay(300);
+    await webSnap("5-cancelled");
+    await runeSnap("5-cancelled", closed);
+    log("cancelled");
+  }
+
+  // 6. What Archive left: Beacon's worktrees, branches' folders and blocks are as they were.
+  await delay(2000);
+  const after = verify();
+  writeFileSync(join(out, "verify.json"), JSON.stringify({ confirmer, before, after }, null, 2));
+  log("after", after);
+  for (const d of ["app", "w/api", "w/handover", "w/login"]) assert.ok(after.folders.includes(d), `${d} kept on disk`);
+  for (const d of ["w/api", "w/handover", "w/login"]) assert.ok(after.worktrees.includes(d), `${d} still a worktree`);
+  assert.deepEqual(after.beacon_blocks, before.beacon_blocks, "Beacon's blocks untouched");
+  assert.deepEqual(after.login_changes, before.login_changes, "Atlas's own worktree keeps its draft");
+  if (confirmer === "none") assert.ok(after.atlas_blocks?.includes("Atlas lead"), "nothing archived");
+  await webSnap("6-after");
+  await runeSnap("6-after", await tree());
   writeFileSync(join(out, "audit.json"), JSON.stringify(audits, null, 2));
 } finally {
   if (process.env.PROOF_RECORD === "1") await rpc("record.stop").catch(e => log("record-stop-error", { message: e.message }));

@@ -93,6 +93,24 @@ CHANGE
   printf 'if [[ -S "$socket" && "$(lsof -t "$socket" | sort -u)" == "$owner" ]]; then kill "$owner"; fi\n'
   for sid in "${sids[@]}"; do printf '%q --autostart=false session kill %q\n' "$rex_bin" "$sid"; done
 } > "$stage/cleanup.sh"
-chmod 700 "$stage/change.sh" "$stage/cleanup.sh"
+# Read-only: what an Archive left. The repo's worktrees, each staged folder, and both staged
+# sessions' blocks (a session Archive closed reads null). Prints one JSON object.
+{
+  printf '#!/usr/bin/env bash\nset -uo pipefail\n'
+  printf 'app=%q stage=%q atlas_sid=%q beacon_sid=%q\n' "$app" "$stage" "$a_sid" "$b_sid"
+  cat <<'VERIFY'
+blocks() {
+  rex --autostart=false api call session.list_blocks "$(jq -nc --arg s "$1" '{session_id:$s}')" 2>/dev/null \
+    | jq -c '[.blocks[]?.label] | sort' || echo null
+}
+folders="$(for d in app w/login w/handover w/api; do [[ -d "$stage/$d" ]] && echo "$d"; done | jq -Rsc 'split("\n") | map(select(length > 0))')"
+worktrees="$(git -C "$app" worktree list --porcelain | awk '/^worktree /{print $2}' | sed "s|^$stage/||" | jq -Rsc 'split("\n") | map(select(length > 0))')"
+dirty="$(git -C "$stage/w/login" status --porcelain 2>/dev/null | jq -Rsc 'split("\n") | map(select(length > 0))' || echo null)"
+jq -n --argjson folders "$folders" --argjson worktrees "$worktrees" --argjson login_changes "$dirty" \
+  --argjson atlas "$(blocks "$atlas_sid")" --argjson beacon "$(blocks "$beacon_sid")" \
+  '{folders: $folders, worktrees: $worktrees, login_changes: $login_changes, atlas_blocks: $atlas, beacon_blocks: $beacon}'
+VERIFY
+} > "$stage/verify.sh"
+chmod 700 "$stage/change.sh" "$stage/cleanup.sh" "$stage/verify.sh"
 trap - EXIT
 printf '%s\n' "$stage"
