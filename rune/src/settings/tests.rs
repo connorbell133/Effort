@@ -558,7 +558,12 @@ fn leaving_with_an_unsaved_project_name_asks_first() {
     press(&mut rt, Key::Escape);
     kept(&mut rt);
 
-    // Back asks; Keep editing keeps the edit.
+    // Back asks, as its help says; Keep editing keeps the edit.
+    assert!(
+        node(&tree(&rt), "settings-back").unwrap()["description"]
+            .as_str()
+            .is_some_and(|help| help.contains("an unsaved project name asks first"))
+    );
     act(&mut rt, "settings-back", Action::Click);
     asked(&mut rt);
     act(&mut rt, KEEP_EDITING, Action::Click);

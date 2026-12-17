@@ -144,10 +144,12 @@ const AX = env.SETTINGS_AX;
 const FROM = Number(env.SETTINGS_FROM ?? 1);
 const ax = (phase, ids) => {
   if (!AX) return log("ax-skipped", { phase });
+  // The first AX read of a window can return only its frame, so one warm-up read goes first.
+  const warm = spawnSync(AX, [String(app.pid), ...ids], { encoding: "utf8", timeout: 20000 });
   const run = spawnSync(AX, [String(app.pid), ...ids], { encoding: "utf8", timeout: 20000 });
   const file = join(env.SETTINGS_AX_OUT ?? out, `ax-${phase}.json`);
   writeFileSync(file, run.stdout || JSON.stringify({ exit: run.status, stderr: run.stderr }));
-  log("ax", { phase, pid: app.pid, exit: run.status, stderr: run.stderr.trim() || undefined, file });
+  log("ax", { phase, pid: app.pid, warmExit: warm.status, exit: run.status, stderr: run.stderr.trim() || undefined, file });
 };
 
 // ---- The renderer, in headless Chromium -------------------------------------------------------
@@ -192,7 +194,8 @@ try {
   page = await context.newPage();
   // The inspector records 300 s at most, so Rune is recorded in two parts, paused for the AX hold.
   await rpc("record.start", { path: join(out, "rune-1.mp4"), fps: 24, maxDuration: 300 });
-  const settingsOf = name => page.goto(`http://127.0.0.1:${port}/settings/agents?effort=${encodeURIComponent(name)}`);
+  // The agents route names the effort only, so each effort is opened on its own owner's gateway.
+  const settingsOf = (name, on = port) => page.goto(`http://127.0.0.1:${on}/settings/agents?effort=${encodeURIComponent(name)}`);
   await settingsOf(effort);
   const webCap = page.getByRole("textbox", { name: CAP, exact: true });
   await webCap.waitFor({ timeout: 30000 });
@@ -389,23 +392,21 @@ try {
   await until("Rune's 8 on studio", () => studioCap() === 8);
   assert.equal(savedCap(), undefined, "nothing was written on this Mac's effort");
   const runeOnHost = (await node(s("setup-on-host"))).name;
-  await settingsOf(studioEffort);
-  const webStudio = page.getByRole("textbox", { name: CAP, exact: true }).or(page.getByLabel(`${CAP} (read-only)`));
-  let electronStudio;
-  try {
-    await webStudio.first().waitFor({ timeout: 30000 });
-    const writable = await page.getByRole("textbox", { name: CAP, exact: true }).count() > 0;
-    electronStudio = { writable, shown: writable ? await page.getByRole("textbox", { name: CAP, exact: true }).inputValue() : null };
-    if (writable) {
-      await page.getByRole("textbox", { name: CAP, exact: true }).fill("9");
-      await page.getByRole("textbox", { name: CAP, exact: true }).press("Enter");
-      await until("the renderer's 9 on studio", () => studioCap() === 9, 15000)
-        .then(() => { electronStudio.saved = 9; }, () => { electronStudio.saved = studioCap(); });
-      await runeSees("the renderer's 9 in Rune", st => by(st, s("cap-input"))?.value === "9", 15000).catch(() => {});
-    }
-  } catch (error) {
-    electronStudio = { error: error.message };
-  }
+  await settingsOf(studioEffort, studioPort);
+  // The renderer on the studio owner's own gateway: it reads Rune's 8 and its 9 writes there only.
+  const localGlobal = () => JSON.parse(readFileSync(join(stage, "a/config/burst.json"), "utf8")).checkout_policy?.max_checkouts;
+  const webStudio = page.getByRole("textbox", { name: CAP, exact: true });
+  await webStudio.waitFor({ timeout: 30000 });
+  await until("the renderer reading studio's 8", async () => (await webStudio.inputValue()) === "8");
+  const electronStudio = { gateway: studioPort, scope: await page.getByRole("combobox", { name: "Edit scope" }).inputValue().catch(() => null),
+    read: await webStudio.inputValue() };
+  await webStudio.fill("9");
+  await webStudio.press("Enter");
+  await until("the renderer's 9 on studio", () => studioCap() === 9);
+  assert.equal(savedCap(), undefined, "the renderer wrote nothing on this Mac's effort");
+  assert.equal(localGlobal(), undefined, "nor this Mac's global defaults");
+  electronStudio.saved = studioCap();
+  electronStudio.runeSaw9 = await runeSees("the renderer's 9 in Rune", st => by(st, s("cap-input"))?.value === "9", 15000).then(() => true, () => false);
   await phase(10, "studio");
   await audit("10-studio");
   ax("10-studio", [s("settings-effort"), s("cap-input"), s("setup-on-host"), k("settings-effort")]);

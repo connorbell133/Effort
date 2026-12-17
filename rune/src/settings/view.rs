@@ -75,7 +75,7 @@ fn topbar(p: &Palette) -> El {
             button(
                 "settings-back".into(),
                 "Back",
-                "Closes Settings and returns to the conversation. An unsaved edit is dropped, unsent.".into(),
+                "Closes Settings and returns to the conversation. An unsent cap edit is dropped; an unsaved project name asks first.".into(),
                 p,
             )
             .on_press(|s: &mut Shell, tx: &mut Tx| s.close_settings(tx)),
