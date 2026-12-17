@@ -36,7 +36,9 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     // The workspace panel belongs to an open worker: docked beside it where the window is wide
     // enough (open until toggled closed), else a sheet over the window (closed until opened).
     let worker = s.nav.open_target().filter(|t| t.worker.is_some()).cloned();
-    let dock = inspector_width(window);
+    // The sidebar's place in the row: none while it is a drawer or collapsed (`offcanvas`).
+    let side = sidebar_docked(s, window).then(|| theme::sidebar_width(window));
+    let dock = inspector_width(window, side.unwrap_or(0.0));
     let docked = dock.filter(|_| worker.is_some() && !s.dock_closed);
     let sheet = worker.as_ref().filter(|_| dock.is_none() && s.sheet_open);
     // Chromium rasterises the grain at the device scale: the 2x capture, not the 1x upsampled.
@@ -50,18 +52,20 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         .w_full()
         .h_full()
         .fill(p.bg)
-        .child(sidebar(s, grain, theme::sidebar_width(window), &p))
+        .children(side.map(|width| sidebar(s, grain, width, false, window, &p)))
         .on_window_focus(|s: &mut Shell, focused, tx| {
             s.terminal.core.window_focused = focused;
             tx.request_poll();
         });
+    let inset = titlebar_inset(side.is_some(), window);
     // Settings takes the conversation's place, and the workspace panel's, while open.
     if let Some(state) = &s.settings {
         return shell
-            .child(crate::settings::view::page(s, state, &p))
+            .child(crate::settings::view::page(s, state, inset, &p))
+            .children(sidebar_overlay(s, grain, side.is_some(), window, &p))
             .children(crate::settings::view::discard_dialog(state, &p));
     }
-    shell = shell.child(conversation(s, docked.is_some(), window, &p));
+    shell = shell.child(conversation(s, docked.is_some(), inset, window, &p));
     if let (Some(width), Some(target)) = (docked, &worker) {
         shell = shell.child(inspector_panel(s, target, width, false, &p));
     }
@@ -142,7 +146,51 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
             &p,
         ));
     }
-    shell.children(toggle)
+    shell
+        .children(toggle)
+        .children(sidebar_overlay(s, grain, side.is_some(), window, &p))
+}
+
+/// Whether the sidebar takes its place in the row: open (`SidebarProvider`'s `open`) in a window
+/// too wide for the drawer.
+pub fn sidebar_docked(s: &Shell, window: f32) -> bool {
+    !theme::sidebar_is_drawer(window) && !s.sidebar_closed
+}
+
+/// `COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS`: with no sidebar beside it, a top bar starts its
+/// content at `--workspace-titlebar-content-left`, clear of the sidebar toggle; else `px-5`.
+pub(crate) fn titlebar_inset(sidebar_docked: bool, window: f32) -> f32 {
+    if sidebar_docked {
+        20.0
+    } else {
+        theme::titlebar_content_left(window)
+    }
+}
+
+/// What the window draws over everything for the sidebar: the open drawer over a backdrop (its
+/// toggle in its header), else `SidebarControl`, the toggle fixed at the top left over the
+/// sidebar's header or the conversation, last in the Tab order as it is last in Electron's DOM.
+fn sidebar_overlay(s: &Shell, grain: &Pixels, docked: bool, window: f32, p: &Palette) -> Vec<El> {
+    if theme::sidebar_is_drawer(window) && s.drawer_open {
+        return vec![
+            sheet_backdrop(p),
+            sidebar(
+                s,
+                grain,
+                theme::sidebar_drawer_width(window),
+                true,
+                window,
+                p,
+            ),
+        ];
+    }
+    let size = theme::titlebar_control(window);
+    vec![sidebar_toggle(docked, size, p).pin(
+        Some(theme::controls_left(window)),
+        Some((theme::TOPBAR_H - size) / 2.0),
+        None,
+        None,
+    )]
 }
 
 /// `RightPanelSheet`'s width: `min(42vw, 28rem)` at least `min-w-80`, and `min(88vw, 24rem)` in a
@@ -166,10 +214,11 @@ fn sheet_backdrop(p: &Palette) -> El {
         .a11y_hidden()
 }
 
-/// The docked inspector's width in a `window` points wide, or `None` where React makes it a sheet
-/// (closed until opened) instead (`rightPanelLayout.ts`).
-pub fn inspector_width(window: f32) -> Option<f32> {
-    let row = window - theme::sidebar_width(window);
+/// The docked inspector's width in a `window` points wide beside a `sidebar` that wide (0 while
+/// it is a drawer or collapsed), or `None` where React makes it a sheet (closed until opened)
+/// instead (`rightPanelLayout.ts`: the row is the viewport less the sidebar, whatever its width).
+pub fn inspector_width(window: f32, sidebar: f32) -> Option<f32> {
+    let row = window - sidebar;
     if row < theme::INSPECTOR_DOCK_ROW {
         return None;
     }
@@ -208,8 +257,11 @@ fn chevron(p: &Palette) -> El {
 
 // ---- Sidebar -------------------------------------------------------------------------------
 
-fn sidebar(s: &Shell, grain: &Pixels, width: f32, p: &Palette) -> El {
-    col()
+/// The sidebar: in the row, or (`drawer`) `Sidebar`'s mobile sheet, the same contents pinned to
+/// the window's left edge over the backdrop (`border-e shadow-lg/5`). Escape or a press outside
+/// closes the drawer and returns focus to the toggle, as Base UI's dialog does.
+fn sidebar(s: &Shell, grain: &Pixels, width: f32, drawer: bool, window: f32, p: &Palette) -> El {
+    let el = col()
         .key("sidebar")
         .role("navigation")
         .label("Sidebar")
@@ -220,34 +272,72 @@ fn sidebar(s: &Shell, grain: &Pixels, width: f32, p: &Palette) -> El {
         .pixels_tile(grain, [theme::GRAIN_TILE as f32; 2])
         .border_sides([0.0, 1.0, 0.0, 0.0], p.border)
         .border_layout()
-        .child(sidebar_header(s, p))
+        .child(sidebar_header(s, drawer, window, p))
         .child(scope_and_search(p))
         .child(sidebar_list(s, p))
-        .child(sidebar_footer(s.live.is_some(), p))
+        .child(sidebar_footer(s.live.is_some(), p));
+    if !drawer {
+        return el;
+    }
+    el.role("dialog")
+        .pin(Some(0.0), Some(0.0), None, Some(0.0))
+        .box_shadow(Shadow {
+            x: 0.0,
+            y: 10.0,
+            blur: 15.0,
+            spread: -3.0,
+            color: rune::Color::BLACK.alpha(0.05),
+            inset: false,
+        })
+        .modal_tx(true, |s: &mut Shell, tx: &mut Tx| s.close_drawer(tx))
+}
+
+/// `SidebarTrigger`: a ghost icon button, pressed while the sidebar shows, that toggles it as
+/// ⌘B does. Electron draws it at `--workspace-controls-left` over the sidebar's header, and over
+/// the window while the sidebar is collapsed or a closed drawer.
+fn sidebar_toggle(shown: bool, size: f32, p: &Palette) -> El {
+    let el = row()
+        .key("sidebar-toggle")
+        .role("button")
+        .label("Toggle main sidebar")
+        .description(
+            "Hides or shows the sidebar of sessions and workers (⌘B). In a narrow window it opens over the conversation; Escape closes it.",
+        )
+        .checked(shown)
+        .focusable(true)
+        .focus_ring(2.0, -2.0, p.ring)
+        .hover_fill(p.accent)
+        .on_press(|s: &mut Shell, tx: &mut Tx| {
+            s.toggle_sidebar(tx);
+        });
+    icon_button(
+        el,
+        if shown {
+            &theme::PANEL_LEFT_CLOSE
+        } else {
+            &theme::PANEL_LEFT
+        },
+        size,
+        16.0,
+        p.muted,
+    )
 }
 
 /// `SidebarChromeHeader`: the toggle at `--workspace-controls-left` (8) and the wordmark at
-/// `--workspace-titlebar-content-left` (52), in a `--workspace-topbar-height` bar.
-fn sidebar_header(s: &Shell, p: &Palette) -> El {
+/// `--workspace-titlebar-content-left` (50), in a `--workspace-topbar-height` bar. The drawer's
+/// header shows only the toggle: the brand and history buttons are `md:flex`.
+fn sidebar_header(s: &Shell, drawer: bool, window: f32, p: &Palette) -> El {
     let (w, h) = theme::WORDMARK_SIZE;
-    row()
-        .key("sidebar-header")
-        .h(theme::TOPBAR_H)
-        .center_y()
-        .child(
-            icon_button(
-                chrome(
-                    "sidebar-toggle",
-                    "Toggle main sidebar",
-                    "Hides or shows the sidebar.",
-                ),
-                &theme::PANEL_LEFT_CLOSE,
-                32.0,
-                16.0,
-                p.muted,
-            )
-            .ml(8.0),
-        )
+    let header = row().key("sidebar-header").h(theme::TOPBAR_H).center_y();
+    if drawer {
+        // The header's own trigger (`md:hidden`); Base UI focuses it as the dialog opens.
+        return header.child(
+            sidebar_toggle(true, theme::titlebar_control(window), p)
+                .ml(theme::controls_left(window))
+                .autofocus(),
+        );
+    }
+    header
         .child(
             // An icon fits its viewBox in a `w`-point square, centred, so the 20-point-high
             // wordmark sits (w - h) / 2 down inside it.
@@ -257,8 +347,8 @@ fn sidebar_header(s: &Shell, p: &Palette) -> El {
                 .label("Effort")
                 .size(w, h)
                 // `--workspace-titlebar-content-left` at `sm`: 10 + 28 + 12 = x50, 10 past the
-                // 32-point toggle that ends at x40.
-                .ml(10.0)
+                // 32-point toggle over the header, which ends at x40.
+                .ml(theme::titlebar_content_left(window))
                 .child(
                     icon(&theme::WORDMARK, w)
                         .color(p.fg)
@@ -1024,7 +1114,7 @@ fn sidebar_footer(live: bool, p: &Palette) -> El {
 
 // ---- Conversation --------------------------------------------------------------------------
 
-fn conversation(s: &Shell, docked: bool, window: f32, p: &Palette) -> El {
+fn conversation(s: &Shell, docked: bool, inset: f32, window: f32, p: &Palette) -> El {
     let pane = col()
         .key("conversation")
         .role("main")
@@ -1035,7 +1125,7 @@ fn conversation(s: &Shell, docked: bool, window: f32, p: &Palette) -> El {
         .min_h(0.0)
         .fill(p.bg);
     match &s.nav.selection {
-        Selection::None => pane.child(header(None, docked)).child(
+        Selection::None => pane.child(header(None, docked, inset)).child(
             col().grow(1.0).center().child(
                 text("Select a session or worker in the sidebar.")
                     .key("conversation-empty")
@@ -1053,6 +1143,7 @@ fn conversation(s: &Shell, docked: bool, window: f32, p: &Palette) -> El {
                     p,
                 )),
                 docked,
+                inset,
             ))
             .child(
                 col()
@@ -1094,7 +1185,7 @@ fn conversation(s: &Shell, docked: bool, window: f32, p: &Palette) -> El {
                     if let Some(shown) = shown {
                         bar = bar.child(checkout_chip(target, worker, shown, p));
                     }
-                    let pane = pane.child(header(Some(bar), docked));
+                    let pane = pane.child(header(Some(bar), docked, inset));
                     // `LiveTerminal` covers the chat and its composer; the draft stays as it was.
                     if s.terminal_shown(target) {
                         return pane.child(crate::terminal::view::surface(s, target, worker, p));
@@ -1144,7 +1235,7 @@ fn conversation(s: &Shell, docked: bool, window: f32, p: &Palette) -> El {
                         .center_y()
                         .child(crumbs.grow(1.0).min_w(0.0))
                         .child(crate::dashboard::actions(s, target, session, p));
-                    pane.child(header(Some(bar), docked))
+                    pane.child(header(Some(bar), docked, inset))
                         .child(crate::dashboard::page(s, target, session, window, p))
                 }
             }
@@ -1153,13 +1244,14 @@ fn conversation(s: &Shell, docked: bool, window: f32, p: &Palette) -> El {
 }
 
 /// The chat header (`h-[--workspace-topbar-height] px-5`), its content reserving room for the
-/// panel toggle: `pr-24`, or `pr-10` while the inspector is docked open.
-fn header(content: Option<El>, docked: bool) -> El {
+/// panel toggle: `pr-24`, or `pr-10` while the inspector is docked open. `inset` is its left
+/// padding ([`titlebar_inset`]).
+fn header(content: Option<El>, docked: bool, inset: f32) -> El {
     let bar = row()
         .key("conversation-header")
         .h(theme::TOPBAR_H)
         .min_h(theme::TOPBAR_H)
-        .pl(20.0)
+        .pl(inset)
         .pr(20.0)
         .center_y();
     match content {

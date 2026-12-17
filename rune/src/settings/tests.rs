@@ -263,13 +263,13 @@ fn settings_follow_the_hosts_capabilities_and_never_overwrite_a_newer_save() {
     );
 
     // The renderer's geometry for the page's critical parts at 1280 × 800: the top bar
-    // (`--workspace-topbar-height`), the `max-w-4xl px-6` column beside the 256-point sidebar,
+    // (`--workspace-topbar-height`), the `max-w-4xl px-6` column beside the 272-point sidebar,
     // `SettingsRow`'s `px-4`, and the `size="sm"` (26) and default (30) inputs at their widths.
     assert_eq!(rect(&rt, "settings-header")[3], crate::theme::TOPBAR_H);
     let [x, _, w, _] = rect(&rt, &local.key("setting-cap"));
     assert_eq!(
         (x, w),
-        (256.0 + (1024.0 - 896.0) / 2.0 + 24.0, 896.0 - 48.0)
+        (272.0 + (1008.0 - 896.0) / 2.0 + 24.0, 896.0 - 48.0)
     );
     let [ix, _, iw, ih] = rect(&rt, &cap);
     assert_eq!((iw, ih), (224.0, 26.0));

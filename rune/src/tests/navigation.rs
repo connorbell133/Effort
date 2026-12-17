@@ -243,8 +243,17 @@ fn the_panel_tabs_work_from_the_keyboard() {
 }
 
 fn assert_usable(rt: &mut Runtime<Shell>, target: &Target, window: f32) {
+    // A narrow window's sidebar is a closed drawer: open it to read the selection, then close it.
+    let drawer = node(&tree(rt), "sidebar").is_none();
+    if drawer {
+        act(rt, "sidebar-toggle", Action::Click);
+    }
     let nodes = tree(rt);
     assert_eq!(selected_rows(&nodes), [target.key("worker")]);
+    if drawer {
+        press(rt, Key::Escape);
+        assert!(node(&tree(rt), "sidebar").is_none());
+    }
     // The whole name ("Worker b" is 60 points), clear of the header's buttons.
     let [x, _, w, _] = rect(rt, "conversation-title");
     let [rex, ..] = rect(rt, &target.key("open-in-rex"));
@@ -267,18 +276,22 @@ fn assert_usable(rt: &mut Runtime<Shell>, target: &Target, window: f32) {
 #[test]
 fn large_text_and_intermediate_widths_keep_the_block_and_composer() {
     let studio = Target::worker("studio", "atlas", "b");
-    // 1024 at 200 % is 512 points, where the renderer switches to its phone layout (a sidebar
-    // drawer) that Rune does not have yet.
+    // Under 768 points (1280 or 1440 at 200 %, 1024 at 200 % is 512) the sidebar is a drawer.
+    // At 1024 the 272-point sidebar leaves a 752-point row: the panel is a sheet.
     for (size, text_scale, docked) in [
-        ((1024.0, 768.0), 1.0, true),
+        ((1024.0, 768.0), 1.0, false),
         ((1100.0, 800.0), 1.0, true),
         ((1280.0, 800.0), 1.0, true),
+        ((1024.0, 768.0), 2.0, false),
         ((1280.0, 800.0), 2.0, false),
         ((1440.0, 900.0), 2.0, false),
     ] {
         let mut rt = observed(size);
         rt.set_system_text_scale(text_scale);
         rt.frame(0.0);
+        if theme::sidebar_is_drawer(size.0 / text_scale) {
+            act(&mut rt, "sidebar-toggle", Action::Click);
+        }
         open_by_keyboard(&mut rt, &studio);
         rt.settle_all();
         rt.frame(0.0);
@@ -290,7 +303,7 @@ fn large_text_and_intermediate_widths_keep_the_block_and_composer() {
         assert_eq!(inspector, docked, "{size:?} at {text_scale}");
         if docked {
             let [x, ..] = rect(&rt, &studio.key("inspector"));
-            assert!(x - 256.0 >= 440.0, "the chat keeps 27.5rem at {size:?}");
+            assert!(x - 272.0 >= 440.0, "the chat keeps 27.5rem at {size:?}");
         }
         assert_usable(&mut rt, &studio, window);
     }
@@ -413,33 +426,182 @@ fn a_live_windows_folders_start_closed() {
     assert!(h.folder_open("session:local:x", false));
 }
 
-/// `threadSidebarWidth.ts`: 256 by default; at 200 % text a 1600-point window lays out 772 points
-/// wide, where the sidebar gives the chat its `40rem` and stops at `13rem`. The dock rule reads
-/// the row beside the sidebar it actually has.
+/// `threadSidebarWidth.ts` with Electron's macOS brand row: its 272-point minimum is over the
+/// 256 default, so the sidebar is 272 at every width, at 200 % text too, down to the drawer at
+/// 767 points. The dock rule reads the row beside the sidebar it actually has.
 #[test]
-fn the_sidebar_narrows_as_the_renderers_at_200_percent() {
-    assert_eq!(theme::sidebar_width(1600.0), 256.0);
-    assert_eq!(theme::sidebar_width(896.0), 256.0);
-    assert_eq!(theme::sidebar_width(880.0), 240.0);
-    assert_eq!(theme::sidebar_width(772.0), 208.0);
-    assert_eq!(theme::sidebar_width(512.0), 208.0);
-    // Below 896 points the row beside the sidebar is 640, under the dock's 760: always a sheet.
-    assert_eq!(crate::view::inspector_width(880.0), None);
+fn the_sidebar_keeps_electrons_width_at_200_percent() {
+    assert_eq!(theme::sidebar_min_width(), 272.0);
+    for window in [1600.0, 1216.0, 896.0, 880.0, 772.0, 768.0] {
+        assert_eq!(theme::sidebar_width(window), 272.0, "{window}");
+        assert!(!theme::sidebar_is_drawer(window), "{window}");
+    }
+    assert!(theme::sidebar_is_drawer(767.0));
+    assert_eq!(theme::sidebar_drawer_width(608.0), 596.0);
+    // Below 1032 points the row beside the sidebar is under the dock's 760: always a sheet.
+    assert_eq!(crate::view::inspector_width(880.0, 272.0), None);
 
     let studio = Target::worker("studio", "atlas", "b");
     let mut rt = observed((1600.0, 1000.0));
     open_by_keyboard(&mut rt, &studio);
-    assert_eq!(rect(&rt, "sidebar")[2], 256.0);
+    assert_eq!(rect(&rt, "sidebar")[2], 272.0);
     for _ in 0..8 {
         command(&mut rt, '=');
     }
     let window = 1600.0 / 1.2f32.powi(4);
     let narrow = rect(&rt, "sidebar")[2];
     assert!(
-        (narrow - 208.0).abs() < 0.01,
+        (narrow - 272.0).abs() < 0.01,
         "{narrow} at {window} points wide"
     );
     assert_usable(&mut rt, &studio, window);
     command(&mut rt, '0');
-    assert_eq!(rect(&rt, "sidebar")[2], 256.0);
+    assert_eq!(rect(&rt, "sidebar")[2], 272.0);
+}
+
+/// The paired replay's window (EFT-377): 1216 × 600, where Electron's sidebar is 272 and the
+/// docked panel 380, so the conversation between them is 564 wide.
+#[test]
+fn the_main_pane_matches_electron_at_1216() {
+    let studio = Target::worker("studio", "atlas", "b");
+    let mut rt = observed((1216.0, 600.0));
+    open_by_keyboard(&mut rt, &studio);
+    rt.settle_all();
+    rt.frame(0.0);
+    assert_eq!(rect(&rt, "sidebar"), [0.0, 0.0, 272.0, 600.0]);
+    assert_eq!(rect(&rt, "conversation"), [272.0, 0.0, 564.0, 600.0]);
+    assert_eq!(
+        rect(&rt, &studio.key("inspector")),
+        [836.0, 0.0, 380.0, 600.0]
+    );
+}
+
+fn toggle(rt: &Runtime<Shell>) -> Value {
+    node(&tree(rt), "sidebar-toggle").expect("the sidebar toggle shows")
+}
+
+/// Under 768 points the sidebar is `Sidebar`'s mobile sheet: closed, with the toggle over the
+/// window and the header clear of it; open, the same rows over a backdrop, 12 short of the
+/// window, the toggle focused. Escape, a press outside, the toggle, ⌘B and opening a row close
+/// it, and focus goes back to the toggle each time.
+#[test]
+fn a_narrow_window_opens_the_sidebar_as_a_drawer() {
+    let studio = Target::worker("studio", "atlas", "b");
+    let mut rt = observed((767.0, 600.0));
+    assert!(node(&tree(&rt), "sidebar").is_none());
+    assert_eq!(rect(&rt, "sidebar-toggle"), [10.0, 12.0, 28.0, 28.0]);
+    assert!(!has_state(&toggle(&rt), "checked"));
+    assert_eq!(rect(&rt, "conversation"), [0.0, 0.0, 767.0, 600.0]);
+
+    act(&mut rt, "sidebar-toggle", Action::Click);
+    let nodes = tree(&rt);
+    let drawer = node(&nodes, "sidebar").expect("the drawer opens");
+    assert_eq!(drawer["role"], "dialog", "{drawer}");
+    assert_eq!(rect(&rt, "sidebar"), [0.0, 0.0, 755.0, 600.0]);
+    assert_eq!(rect(&rt, "sheet-backdrop"), [0.0, 0.0, 767.0, 600.0]);
+    assert_eq!(focused(&rt).as_deref(), Some("sidebar-toggle"));
+    assert!(has_state(&toggle(&rt), "checked"));
+    assert!(node(&nodes, "wordmark").is_none(), "the brand is `md:flex`");
+    assert!(
+        node(&nodes, &studio.key("worker")).is_some(),
+        "the same rows and keys"
+    );
+
+    press(&mut rt, Key::Escape);
+    assert!(node(&tree(&rt), "sidebar").is_none());
+    assert_eq!(focused(&rt).as_deref(), Some("sidebar-toggle"));
+
+    command(&mut rt, 'b');
+    assert!(node(&tree(&rt), "sidebar").is_some(), "⌘B opens it");
+    command(&mut rt, 'b');
+    assert!(node(&tree(&rt), "sidebar").is_none(), "⌘B closes it");
+    assert_eq!(focused(&rt).as_deref(), Some("sidebar-toggle"));
+
+    // Opening a row navigates and closes the drawer; the header's breadcrumb clears the toggle.
+    act(&mut rt, "sidebar-toggle", Action::Click);
+    open_by_keyboard(&mut rt, &studio);
+    assert!(node(&tree(&rt), "sidebar").is_none());
+    assert_eq!(focused(&rt).as_deref(), Some("sidebar-toggle"));
+    assert_eq!(
+        read(&mut rt, |s| s.nav.open_target().cloned()),
+        Some(studio.clone())
+    );
+    assert!(rect(&rt, "conversation-title")[0] >= theme::titlebar_content_left(767.0));
+
+    // A press on the backdrop, outside the drawer, closes it too.
+    act(&mut rt, "sidebar-toggle", Action::Click);
+    rt.pointer_down(761.0, 300.0);
+    rt.pointer_up(761.0, 300.0);
+    rt.frame(0.0);
+    assert!(node(&tree(&rt), "sidebar").is_none());
+    assert_eq!(focused(&rt).as_deref(), Some("sidebar-toggle"));
+}
+
+/// At 768 points and wider the sidebar sits in the row; at 200 % text the 1216-point window lays
+/// out in 608 and the sidebar is a drawer, as the renderer's rem layout and media query make it.
+#[test]
+fn the_drawer_breakpoint_follows_the_laid_out_width() {
+    for (width, scale, drawer) in [
+        (768.0, 1.0, false),
+        (767.0, 1.0, true),
+        (1216.0, 2.0, true),
+        (1600.0, 2.0, false),
+    ] {
+        let mut rt = observed((width, 600.0));
+        rt.set_system_text_scale(scale);
+        rt.frame(0.0);
+        assert_eq!(
+            node(&tree(&rt), "sidebar").is_none(),
+            drawer,
+            "{width} at {scale}"
+        );
+        // `sm` (640 laid-out points) and up the toggle is 28 at x10, below it 32 at x8.
+        let toggle = if width / scale >= 640.0 {
+            [10.0, 12.0, 28.0, 28.0]
+        } else {
+            [8.0, 10.0, 32.0, 32.0]
+        };
+        assert_eq!(rect(&rt, "sidebar-toggle"), toggle, "{width} at {scale}");
+    }
+}
+
+/// In a wide window the toggle and ⌘B collapse the sidebar out of the row (`offcanvas`) and bring
+/// it back. Focus that was in it moves to the toggle, which stays where it was; the panel docks
+/// in the row the sidebar left.
+#[test]
+fn a_wide_window_collapses_the_sidebar() {
+    let studio = Target::worker("studio", "atlas", "b");
+    let mut rt = observed((1216.0, 600.0));
+    open_by_keyboard(&mut rt, &studio);
+    assert!(has_state(&toggle(&rt), "checked"));
+    assert_eq!(focused(&rt), Some(studio.key("worker")));
+
+    command(&mut rt, 'b');
+    assert!(node(&tree(&rt), "sidebar").is_none());
+    assert_eq!(focused(&rt).as_deref(), Some("sidebar-toggle"));
+    assert!(!has_state(&toggle(&rt), "checked"));
+    assert_eq!(rect(&rt, "sidebar-toggle"), [10.0, 12.0, 28.0, 28.0]);
+    assert_eq!(rect(&rt, "conversation")[0], 0.0);
+    assert!(rect(&rt, "conversation-title")[0] >= theme::titlebar_content_left(1216.0));
+    assert_eq!(rect(&rt, &studio.key("inspector"))[2], 380.0);
+
+    act(&mut rt, "sidebar-toggle", Action::Click);
+    assert_eq!(rect(&rt, "sidebar"), [0.0, 0.0, 272.0, 600.0]);
+    assert!(has_state(&toggle(&rt), "checked"));
+    assert_eq!(
+        read(&mut rt, |s| s.nav.open_target().cloned()),
+        Some(studio)
+    );
+
+    // Typing in the composer, ⌘B leaves focus where it is.
+    act(
+        &mut rt,
+        &Target::worker("studio", "atlas", "b").key("composer"),
+        Action::Focus,
+    );
+    command(&mut rt, 'b');
+    assert_eq!(
+        focused(&rt),
+        Some(Target::worker("studio", "atlas", "b").key("composer"))
+    );
 }

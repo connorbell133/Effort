@@ -20,7 +20,7 @@ const BASE_SEMIBOLD: rune::tok::TextStyle = rune::tok::TextStyle::new(16.0, 600.
 /// `max-w-4xl`.
 const PAGE_MAX_W: f32 = 896.0;
 
-pub fn page(s: &Shell, state: &State, p: &Palette) -> El {
+pub fn page(s: &Shell, state: &State, inset: f32, p: &Palette) -> El {
     let mut body = col()
         .w_full()
         .max_w(PAGE_MAX_W)
@@ -51,7 +51,7 @@ pub fn page(s: &Shell, state: &State, p: &Palette) -> El {
         .fill(p.bg)
         // Escape discards an edit first, as the renderer's field does, and only then closes.
         .on_escape(|s: &mut Shell, tx: &mut Tx| s.cap_escape(tx))
-        .child(topbar(p))
+        .child(topbar(inset, p))
         .child(
             col()
                 .key("settings-scroll")
@@ -63,12 +63,15 @@ pub fn page(s: &Shell, state: &State, p: &Palette) -> El {
 }
 
 /// The workspace top bar with Back and the page title, focused when Settings opens.
-fn topbar(p: &Palette) -> El {
+/// `WorkspacePageHeader`: `px-5`, its left `inset` clear of the sidebar toggle while the sidebar
+/// is out of the row.
+fn topbar(inset: f32, p: &Palette) -> El {
     row()
         .key("settings-header")
         .h(theme::TOPBAR_H)
         .min_h(theme::TOPBAR_H)
-        .px(20.0)
+        .pl(inset)
+        .pr(20.0)
         .gap(8.0)
         .center_y()
         .child(
