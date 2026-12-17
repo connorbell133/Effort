@@ -4,6 +4,9 @@
 //! the renderer does where `dictation` is not offered.
 
 pub mod attachments;
+// shortcut: not wired into the composer yet (the shared edits wait for the lead), so unused.
+#[cfg_attr(not(test), allow(dead_code))]
+pub mod dictation;
 pub mod notes;
 
 #[cfg(test)]
