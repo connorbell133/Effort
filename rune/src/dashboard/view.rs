@@ -1080,8 +1080,8 @@ fn lane_row(
 }
 
 /// `UpkeepDialog` for Archive effort: the engine's preview in the app's words, what it leaves on
-/// disk, and the confirmation it binds. Confirming is unavailable in this build; its description
-/// names exactly what it would send, or why the preview confirms nothing now.
+/// disk, and the confirmation it binds. Confirm's description names exactly what it sends, or why
+/// the preview confirms nothing now; what came of it is this dialog's effort's alone.
 pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
     let (target, preview) = s.dashboard.archive.as_ref()?;
     let shown = s
@@ -1119,7 +1119,10 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
         );
     let request = s.dashboard.archive_request(&shown);
     let d = &s.dashboard;
-    if let Some(failure) = &d.apply_failure {
+    // Only this effort's own Archive: another effort's answer never shows here.
+    let none = super::Apply::default();
+    let a = d.applied(target).unwrap_or(&none);
+    if let Some(failure) = &a.failure {
         panel = panel.child(
             text(failure.clone())
                 .key(target.key("archive-failure"))
@@ -1129,13 +1132,13 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
                 .wrap(),
         );
     }
-    if !d.outcomes.is_empty() {
+    if !a.outcomes.is_empty() {
         let mut list = col()
             .key(target.key("archive-outcomes"))
             .role("list")
             .label("Cleanup results")
             .gap(4.0);
-        for (i, o) in d.outcomes.iter().enumerate() {
+        for (i, o) in a.outcomes.iter().enumerate() {
             list = list.child(
                 text(o.clone())
                     .key(item_key("archive-outcome", target, &i.to_string()))
@@ -1150,7 +1153,7 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
         }
         panel = panel.child(list);
     }
-    if let Some((steps, kept)) = &d.done {
+    if let Some((steps, kept)) = &a.done {
         return Some(done_dialog(panel, target, steps, kept, p));
     }
     match preview {
@@ -1229,10 +1232,10 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
     let live = d.live;
     // Fixture mode has no engine: Confirm only says what it would send.
     let suffix = if live { "" } else { UNAVAILABLE };
-    let sending = d.applying.is_some();
+    let sending = a.id.is_some();
     let ready = live && !sending && matches!(request, Some(Ok(_)));
     let confirm_note = match &request {
-        _ if sending && d.apply_failure.is_none() => format!(
+        _ if sending && a.failure.is_none() => format!(
             "Archiving {} on host {}: waiting for the engine. Nothing else is sent.",
             target.session, target.host
         ),
@@ -1305,14 +1308,17 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
                     .hover_fill(p.accent)
                     .child(text("Cancel").font(SM_MEDIUM).color(p.fg)),
             )
-            .children((sending && d.apply_failure.is_some()).then(|| {
+            .children((sending && a.failure.is_some()).then(|| {
                 small_dialog_button(
                     target.key("archive-dismiss"),
                     "Dismiss",
                     "Forget the lost Archive and read the preview again. Sends nothing.",
                     p,
                 )
-                .on_press(|s: &mut Shell, _: &mut Tx| s.dismiss_archive())
+                .on_press({
+                    let own = target.clone();
+                    move |s: &mut Shell, _: &mut Tx| s.dismiss_archive(&own)
+                })
             }))
             .child({
                 let shown = shown.clone();
@@ -1379,6 +1385,7 @@ fn small_dialog_button(key: String, label: &str, about: &str, p: &Palette) -> El
 
 /// Archive ran (`Archive effort done`): its steps and what it kept, then Close.
 fn done_dialog(panel: El, target: &Target, steps: &[String], kept: &[String], p: &Palette) -> El {
+    let done_of = target.clone();
     let mut list = col()
         .key(target.key("archive-done"))
         .role("list")
@@ -1411,8 +1418,10 @@ fn done_dialog(panel: El, target: &Target, steps: &[String], kept: &[String], p:
                     p,
                 )
                 .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                    s.dashboard
+                        .applies
+                        .remove(&(done_of.host.clone(), done_of.session.clone()));
                     s.dashboard.archive = None;
-                    s.dashboard.done = None;
                     tx.focus(close_to.clone(), false);
                 }),
             ),

@@ -3,75 +3,103 @@
 //! renderer: stale or failed resources are listed and the preview is read again; a lost reply is
 //! never resent, only dismissed once the operator has looked.
 
+use super::Apply;
 use crate::Shell;
 use crate::engine::recovery::{Rejected, State};
 use crate::model::Target;
 
 impl Shell {
     /// Confirm on the dialog shown for `shown`. Sends nothing unless [`super::Dashboard::archive_request`]
-    /// binds the request to this preview now, and no Archive of this dialog is unsettled.
+    /// binds the request to this preview now, and no Archive of this effort is unsettled.
     pub fn confirm_archive(&mut self, shown: &Target) {
-        if self.dashboard.applying.is_some() {
+        let key = (shown.host.clone(), shown.session.clone());
+        if self
+            .dashboard
+            .applies
+            .get(&key)
+            .is_some_and(|a| a.id.is_some())
+        {
             return;
         }
         let Some(Ok(params)) = self.dashboard.archive_request(shown) else {
             return;
         };
         let Some(live) = &mut self.live else { return };
-        self.dashboard.apply_failure = None;
-        self.dashboard.outcomes.clear();
-        match live.client.submit(&shown.host, "upkeep.apply", params) {
-            Ok(id) => self.dashboard.applying = Some(id),
-            Err(Rejected::Unconfirmed(_)) => {
-                self.dashboard.apply_failure = Some("An earlier Archive of this effort is not confirmed. Check the effort's blocks and worktrees before archiving again.".into());
-            }
-            Err(Rejected::NotSent(code)) => {
-                self.dashboard.apply_failure =
-                    Some(format!("Archive effort failed: not sent ({code})."));
-            }
-        }
+        // One write: a lost reply is never resent (`InspectStatus`), and the journal refuses the
+        // same write again while one is unconfirmed.
+        let entry = match live.client.submit(&shown.host, "upkeep.apply", params) {
+            Ok(id) => Apply { id: Some(id), ..Apply::default() },
+            Err(Rejected::Unconfirmed(_)) => Apply {
+                failure: Some("An earlier Archive of this effort is not confirmed. Check the effort's blocks and worktrees before archiving again.".into()),
+                ..Apply::default()
+            },
+            Err(Rejected::NotSent(code)) => Apply {
+                failure: Some(format!("Archive effort failed: not sent ({code}).")),
+                ..Apply::default()
+            },
+        };
+        self.dashboard.applies.insert(key, entry);
     }
 
-    /// The operator has looked after a lost reply: forget it and read the preview again.
-    pub fn dismiss_archive(&mut self) {
-        let (Some(id), Some(live)) = (self.dashboard.applying.clone(), &mut self.live) else {
+    /// The operator has looked after `shown`'s lost reply: forget it and read its preview again.
+    pub fn dismiss_archive(&mut self, shown: &Target) {
+        let key = (shown.host.clone(), shown.session.clone());
+        let (Some(id), Some(live)) = (
+            self.dashboard.applies.get(&key).and_then(|a| a.id.clone()),
+            &mut self.live,
+        ) else {
             return;
         };
         if live.client.dismiss(&id).is_ok() {
-            self.dashboard.applying = None;
-            self.dashboard.apply_failure = None;
-            if let Some((target, _)) = self.dashboard.archive.clone() {
-                self.read_preview(&target);
+            self.dashboard.applies.remove(&key);
+            if self.showing(shown) {
+                self.read_preview(shown);
             }
         }
     }
 
-    /// After each batch of updates: settle Confirm's write, then read a stale preview again.
+    /// After each batch of updates: settle Confirm's writes, then read a stale preview again.
     pub fn archive_follow_up(&mut self) {
-        self.settle_archive();
+        let keys: Vec<_> = self.dashboard.applies.keys().cloned().collect();
+        for (host, session) in keys {
+            self.settle_archive(&Target::session(&host, &session));
+        }
         if let Some(target) = self.dashboard.stale_preview() {
             self.read_preview(&target);
         }
     }
 
-    fn settle_archive(&mut self) {
-        let (Some(id), Some(live)) = (self.dashboard.applying.clone(), &mut self.live) else {
+    /// `target`'s dialog is the one open.
+    fn showing(&self, target: &Target) -> bool {
+        self.dashboard
+            .archive
+            .as_ref()
+            .is_some_and(|(t, _)| t.host == target.host && t.session == target.session)
+    }
+
+    fn settle_archive(&mut self, target: &Target) {
+        let key = (target.host.clone(), target.session.clone());
+        let (Some(id), Some(live)) = (
+            self.dashboard.applies.get(&key).and_then(|a| a.id.clone()),
+            &mut self.live,
+        ) else {
             return;
         };
-        let Some(state) = live
+        let state = live
             .client
             .submissions()
             .iter()
             .find(|e| e.id == id)
-            .map(|e| e.state.clone())
-        else {
-            self.dashboard.applying = None;
+            .map(|e| e.state.clone());
+        let mut reread = false;
+        let Some(entry) = self.dashboard.applies.get_mut(&key) else {
             return;
         };
-        let d = &mut self.dashboard;
         match state {
-            State::Sending | State::Checking | State::Pending => {}
-            State::Settled(result) => {
+            // Dismissed elsewhere: nothing is left to settle.
+            None => entry.id = None,
+            Some(State::Sending | State::Checking | State::Pending) => {}
+            Some(State::Settled(result)) => {
                 let resources = result["resources"].as_array().cloned().unwrap_or_default();
                 let issue = |r: &serde_json::Value| {
                     matches!(r["status"].as_str(), Some("stale" | "failed"))
@@ -85,14 +113,10 @@ impl Shell {
                         .iter()
                         .filter(|r| r["status"] == "applied")
                         .map(line);
-                    d.outcomes = applied
+                    entry.outcomes = applied
                         .chain(resources.iter().filter(|r| issue(r)).map(line))
                         .collect();
-                    d.applying = None;
-                    let _ = live.client.dismiss(&id);
-                    if let Some((target, _)) = d.archive.clone() {
-                        self.read_preview(&target);
-                    }
+                    reread = true;
                 } else {
                     let lines: Vec<String> = result["lines"]
                         .as_array()
@@ -100,20 +124,24 @@ impl Shell {
                         .flatten()
                         .filter_map(|l| l.as_str().map(str::to_owned))
                         .collect();
-                    d.done = Some(super::archive::sentences(&lines));
-                    d.applying = None;
-                    let _ = live.client.dismiss(&id);
+                    entry.done = Some(super::archive::sentences(&lines));
                 }
+                entry.id = None;
+                let _ = live.client.dismiss(&id);
             }
-            State::Refused(code) => {
-                d.apply_failure = Some(format!("Archive effort failed: {code}."));
-                d.applying = None;
+            Some(State::Refused(code)) => {
+                entry.failure = Some(format!("Archive effort failed: {code}."));
+                entry.id = None;
                 let _ = live.client.dismiss(&id);
             }
             // Lost while it ran: it may have archived. Nothing is resent.
-            _ => {
-                d.apply_failure = Some("Archive effort's reply was lost while it ran, so it may have archived. Check the effort's blocks and worktrees, then dismiss this.".into());
+            Some(_) => {
+                entry.failure = Some("Archive effort's reply was lost while it ran, so it may have archived. Check the effort's blocks and worktrees, then dismiss this.".into());
             }
+        }
+        // Only its own dialog reads its effort's preview again.
+        if reread && self.showing(target) {
+            self.read_preview(target);
         }
     }
 }

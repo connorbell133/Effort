@@ -57,11 +57,21 @@ pub struct Dashboard {
     pub reading: bool,
     /// Why the open dialog's preview could not be read.
     pub archive_error: Option<String>,
-    /// The journaled `upkeep.apply` Confirm sent, until its outcome is shown.
-    pub applying: Option<String>,
-    /// Why Archive did not run, or that its reply was lost (then `applying` stays, to dismiss).
-    pub apply_failure: Option<String>,
-    /// `Cleanup results`: each resource that was applied, stale or failed, when any was not applied.
+    /// Archive's writes and their outcomes, by the (host, effort) whose dialog confirmed them. A
+    /// dialog reads only its own entry, and an answer re-reads a preview only while that same
+    /// effort's dialog is open: nothing one effort's Archive says can reach another's dialog,
+    /// whichever dialog is open when it lands.
+    pub applies: HashMap<(String, String), Apply>,
+}
+
+/// One effort's Archive: its write until settled, then what came of it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Apply {
+    /// The journaled `upkeep.apply`, until it settles; kept while lost, to be dismissed.
+    pub id: Option<String>,
+    /// Why Archive did not run, or that its reply was lost.
+    pub failure: Option<String>,
+    /// `Cleanup results`: each resource applied, stale or failed, when any was not applied.
     pub outcomes: Vec<String>,
     /// Archive ran: its result's steps and what it kept.
     pub done: Option<(Vec<String>, Vec<String>)>,
@@ -176,9 +186,11 @@ impl Dashboard {
         self.menu = None;
         self.archive = Some((target.clone(), preview));
         self.archive_error = None;
-        self.apply_failure = None;
-        self.outcomes.clear();
-        self.done = None;
+        // A settled outcome was for a preview no longer shown; an unsettled write stays, so its
+        // dialog keeps Confirm off until it settles or is dismissed.
+        if self.applies.get(&key).is_some_and(|a| a.id.is_none()) {
+            self.applies.remove(&key);
+        }
         self.reading = read;
         read
     }
@@ -255,6 +267,12 @@ impl Dashboard {
     /// What confirming the open preview would send for the page now showing `target`. Fails
     /// closed: the dialog's own effort and host, its Board read, no re-read in flight, the inputs
     /// it was read against, and only the resources the engine listed.
+    /// The Archive `target`'s dialog confirmed, if any.
+    pub fn applied(&self, target: &Target) -> Option<&Apply> {
+        self.applies
+            .get(&(target.host.clone(), target.session.clone()))
+    }
+
     pub fn archive_request(&self, target: &Target) -> Option<Result<Value, archive::Refusal>> {
         let (opened, preview) = self.archive.as_ref()?;
         let preview = preview.as_ref()?;

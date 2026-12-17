@@ -1827,7 +1827,13 @@ for line in sys.stdin:
         answer([{"name": n, "effort": True, "live": True, "projectKey": "app"} for n in ("atlas", "beacon")])
     elif op == "board":
         answer(home(params["effort"]))
+    elif op == "upkeep.preview" and params["effort"] == "beacon":
+        with open(log + ".reads", "a") as out:
+            out.write("beacon\n")
+        answer({"lines": ["would close Beacon lead (orchestrator)"], "resources": [{"id": "b" * 64, "fingerprint": "9" * 64, "label": "Beacon"}]})
     elif op == "upkeep.preview":
+        with open(log + ".reads", "a") as out:
+            out.write("atlas\n")
         lines = ["would close Atlas lead (orchestrator)", "would close Worker A (agent)"]
         if phase() != "first":
             lines.append("would close Worker C (agent)")
@@ -1835,11 +1841,214 @@ for line in sys.stdin:
     elif op == "upkeep.apply":
         with open(log, "a") as out:
             out.write(json.dumps(params, sort_keys=True) + "\n")
-        if params.get("expected") == [{"id": ID, "fingerprint": FP[phase()]}]:
-            answer({"lines": ["closed Atlas lead (orchestrator)", "kept worktree login (/w/login)"], "resources": [{"id": ID, "label": "Atlas", "status": "applied"}]})
-        else:
-            answer({"lines": [], "resources": [{"id": ID, "label": "Atlas", "status": "stale", "reason": "changed since the preview"}]})
+        # `LOG.hold` keeps the answer back until it is removed; `LOG.stale` makes it stale.
+        def later(rid=request["id"], params=params):
+            answer = lambda result: say({"version": 1, "id": rid, "result": result})
+            while os.path.exists(log + ".hold"):
+                time.sleep(0.02)
+            fresh = params.get("expected") == [{"id": ID, "fingerprint": FP[phase()]}]
+            if fresh and not os.path.exists(log + ".stale"):
+                answer({"lines": ["closed Atlas lead (orchestrator)", "kept worktree login (/w/login)"], "resources": [{"id": ID, "label": "Atlas", "status": "applied"}]})
+            else:
+                answer({"lines": [], "resources": [{"id": ID, "label": "Atlas", "status": "stale", "reason": "changed since the preview"}]})
+        threading.Thread(target=later, daemon=True).start()
 "#;
+
+/// Archive's answer belongs to the dialog that confirmed it. Atlas confirms, and while its
+/// `upkeep.apply` is out the operator opens Beacon's preview: Atlas's stale answer neither shows
+/// in Beacon's dialog nor reads Atlas's preview again over it. Reopened while its write is out,
+/// Atlas's own dialog keeps Confirm off, sends nothing more, and shows the answer when it lands.
+#[test]
+fn an_archives_answer_stays_with_the_dialog_that_confirmed_it() {
+    let log = std::env::temp_dir().join(format!("rune-archive-cross-{}", std::process::id()));
+    let side = |ext: &str| std::path::PathBuf::from(format!("{}.{ext}", log.display()));
+    let clean = || {
+        let _ = std::fs::remove_file(&log);
+        for ext in ["phase", "reads", "hold", "stale"] {
+            let _ = std::fs::remove_file(side(ext));
+        }
+    };
+    clean();
+    let relay = [
+        "python3",
+        "-c",
+        ARCHIVE_RELAY,
+        log.to_str().unwrap(),
+        crate::dashboard::FIXTURE,
+    ]
+    .map(String::from);
+    let applies = || {
+        std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    // The engine logs a write after Rune shows it sent: wait for it to have arrived.
+    let arrived = |rt: &mut Runtime<Shell>, n: usize| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while applies() < n {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "write {n} never arrived"
+            );
+            pump(rt, "a frame", |_| true);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    let reads = |who: &str| {
+        std::fs::read_to_string(side("reads"))
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| *l == who)
+            .count()
+    };
+    let mut rt = window_sized((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.connect(
+            vec![("local".into(), relay.to_vec())],
+            std::sync::Arc::new(|| {}),
+        )
+    });
+    let atlas = Target::session("local", "atlas");
+    let beacon = Target::session("local", "beacon");
+    let open_archive = |rt: &mut Runtime<Shell>, t: &Target| {
+        pump(rt, "the session row", |n| {
+            node(n, &t.key("session")).is_some()
+        });
+        act(rt, &t.key("session"), Action::Focus);
+        press(rt, Key::Enter);
+        pump(rt, "the dashboard", |n| {
+            node(n, &t.key("dashboard-more")).is_some()
+        });
+        act(rt, &t.key("dashboard-more"), Action::Click);
+        act(rt, &t.key("dashboard-menu-archive-effort"), Action::Click);
+        pump(rt, "its live preview", |n| {
+            node(n, &t.key("archive-confirm")).is_some_and(|c| !has_state(&c, "disabled"))
+        });
+    };
+    let steps = |n: &[Value], t: &Target| -> Vec<String> {
+        n.iter()
+            .filter(|x| {
+                x["key"].as_str().is_some_and(|k| {
+                    k.starts_with(&format!("archive-step:{}:{}:", t.host, t.session))
+                })
+            })
+            .map(|x| x["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let outcomes = |n: &[Value]| {
+        n.iter()
+            .filter(|x| {
+                x["key"]
+                    .as_str()
+                    .is_some_and(|k| k.starts_with("archive-outcome"))
+            })
+            .count()
+    };
+
+    // Atlas confirms; its answer is held back.
+    open_archive(&mut rt, &atlas);
+    std::fs::write(side("hold"), "").unwrap();
+    std::fs::write(side("stale"), "").unwrap();
+    act(&mut rt, &atlas.key("archive-confirm"), Action::Click);
+    pump(&mut rt, "Atlas archiving", |n| {
+        node(n, &atlas.key("archive-confirm")).is_some_and(|c| c["name"] == "Archiving…")
+    });
+    arrived(&mut rt, 1);
+    act(&mut rt, &atlas.key("archive-cancel"), Action::Click);
+
+    // Beacon's preview opens while Atlas's write is out: none of Atlas's state shows in it.
+    open_archive(&mut rt, &beacon);
+    let shown = tree(&rt);
+    assert_eq!(steps(&shown, &beacon), ["Close Beacon lead (orchestrator)"]);
+    let confirm = node(&shown, &beacon.key("archive-confirm")).unwrap();
+    assert_eq!(confirm["name"], "Archive effort");
+    assert!(
+        confirm["description"]
+            .as_str()
+            .unwrap()
+            .starts_with("Archives beacon on host local")
+    );
+    let atlas_reads = reads("atlas");
+
+    // Atlas's stale answer lands while Beacon's dialog is open.
+    std::fs::remove_file(side("hold")).unwrap();
+    for _ in 0..2000 {
+        if read(&mut rt, |s| {
+            s.dashboard.applied(&atlas).is_some_and(|a| a.id.is_none())
+        }) {
+            break;
+        }
+        pump(&mut rt, "a frame", |_| true);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    for _ in 0..20 {
+        pump(&mut rt, "a frame", |_| true);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let after = tree(&rt);
+    assert_eq!(
+        read(&mut rt, |s| s
+            .dashboard
+            .applied(&atlas)
+            .map(|a| a.outcomes.clone())),
+        Some(vec!["Atlas · changed since the preview".to_owned()]),
+        "the answer is kept as Atlas's"
+    );
+    assert!(read(&mut rt, |s| s.dashboard.applied(&beacon).is_none()));
+    assert_eq!(
+        outcomes(&after),
+        0,
+        "Atlas's outcome shows in Beacon's dialog"
+    );
+    assert_eq!(steps(&after, &beacon), ["Close Beacon lead (orchestrator)"]);
+    assert!(steps(&after, &atlas).is_empty());
+    assert!(!has_state(
+        &node(&after, &beacon.key("archive-confirm")).unwrap(),
+        "disabled"
+    ));
+    assert_eq!(
+        reads("atlas"),
+        atlas_reads,
+        "Atlas's preview was read over Beacon's dialog"
+    );
+    assert_eq!(applies(), 1, "nothing more was sent");
+
+    // Atlas's dialog reopened while its write is out: Confirm stays off, a press sends nothing,
+    // and the answer, when it lands, shows here.
+    act(&mut rt, &beacon.key("archive-cancel"), Action::Click);
+    std::fs::remove_file(side("stale")).unwrap();
+    open_archive(&mut rt, &atlas);
+    std::fs::write(side("hold"), "").unwrap();
+    act(&mut rt, &atlas.key("archive-confirm"), Action::Click);
+    pump(&mut rt, "Atlas archiving", |n| {
+        node(n, &atlas.key("archive-confirm")).is_some_and(|c| c["name"] == "Archiving…")
+    });
+    act(&mut rt, &atlas.key("archive-cancel"), Action::Click);
+    act(&mut rt, &atlas.key("dashboard-more"), Action::Click);
+    act(
+        &mut rt,
+        &atlas.key("dashboard-menu-archive-effort"),
+        Action::Click,
+    );
+    let reopened = node(&tree(&rt), &atlas.key("archive-confirm")).unwrap();
+    assert_eq!(reopened["name"], "Archiving…");
+    assert!(has_state(&reopened, "disabled"));
+    arrived(&mut rt, 2);
+    rt.update(|s, _| s.confirm_archive(&atlas));
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert_eq!(
+        applies(),
+        2,
+        "one write per confirmed preview, none replayed"
+    );
+    std::fs::remove_file(side("hold")).unwrap();
+    pump(&mut rt, "Archive effort done in Atlas's dialog", |n| {
+        node(n, &atlas.key("archive-done")).is_some()
+    });
+    assert_eq!(applies(), 2);
+    clean();
+}
 
 /// Confirm sends `upkeep.apply` once per press, only for the preview on screen, bound to its
 /// host and Board: a changed Board refuses before anything is sent, an engine-side change comes
@@ -1851,6 +2060,7 @@ fn archive_confirm_sends_only_the_fresh_preview_it_shows() {
     for f in [&log, &phase_path] {
         let _ = std::fs::remove_file(f);
     }
+    let _ = std::fs::remove_file(format!("{}.reads", log.display()));
     let relay = [
         "python3",
         "-c",
@@ -1908,7 +2118,7 @@ fn archive_confirm_sends_only_the_fresh_preview_it_shows() {
         home.checkouts.as_mut().unwrap().pop();
         s.confirm_archive(&atlas);
         assert!(
-            s.dashboard.applying.is_none(),
+            s.dashboard.applied(&atlas).is_none(),
             "a stale preview was confirmed"
         );
     });

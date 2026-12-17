@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 const UP: &str = r#"{"version":1,"engine":"typescript","link":"up"}"#;
 const DOWN: &str = r#"{"version":1,"engine":"typescript","link":"down"}"#;
-const OPS: [&str; 8] = [
+const OPS: [&str; 9] = [
     "burst.create",
     "operation.lookup",
     "notes.append",
@@ -28,6 +28,7 @@ const OPS: [&str; 8] = [
     "settings.set",
     "terminal.key",
     "portfolio",
+    "upkeep.apply",
 ];
 
 /// A fresh journal path, removed with its directory when dropped.
@@ -378,6 +379,53 @@ fn a_refusal_is_final_only_when_the_command_never_started() {
         refuse(&mut reads, "local", &frame, code);
         assert_eq!(state(&reads, &id), expected);
     }
+}
+
+/// Archive's write: sent once with exactly its expected resources; a reply lost while it ran is
+/// inspected, never resent, across a restart too, and the same write is refused until dismissed.
+#[test]
+fn an_archive_lost_while_it_ran_is_never_sent_again() {
+    let journal = Journal::new("archive");
+    let mut reads = client(&journal);
+    let params = json!({"effort": "Atlas", "action": "close",
+        "expected": [{"id": "a".repeat(64), "fingerprint": "1".repeat(64)}]});
+    let id = reads
+        .submit("local", "upkeep.apply", params.clone())
+        .unwrap();
+    let frame = one(&mut reads).1;
+    assert_eq!(frame["op"], "upkeep.apply");
+    assert_eq!(frame["params"], params);
+    assert!(sent(&mut reads).is_empty(), "one frame");
+    // It does not need Rex: the engine keeps running it while Rex is down.
+    reads.line("local", DOWN);
+    assert_eq!(state(&reads, &id), State::Sending);
+    reads.closed("local");
+    assert_eq!(state(&reads, &id), State::InspectStatus);
+    // A reply after the loss changes nothing.
+    reply(
+        &mut reads,
+        "local",
+        &frame,
+        json!({"lines": [], "resources": []}),
+    );
+    assert_eq!(state(&reads, &id), State::InspectStatus);
+    connect(&mut reads, "local");
+    assert!(sent(&mut reads).is_empty(), "no replay on reconnect");
+    drop(reads);
+
+    let mut reads = client(&journal);
+    assert_eq!(state(&reads, &id), State::InspectStatus);
+    assert!(sent(&mut reads).is_empty(), "no replay after a restart");
+    assert_eq!(
+        reads.confirm_repeat(&id, params.clone()),
+        Err("not_repeatable")
+    );
+    assert_eq!(
+        reads.submit("local", "upkeep.apply", params.clone()),
+        Err(Rejected::Unconfirmed(id.clone()))
+    );
+    reads.dismiss(&id).unwrap();
+    reads.submit("local", "upkeep.apply", params).unwrap();
 }
 
 #[test]
