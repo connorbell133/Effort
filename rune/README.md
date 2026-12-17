@@ -15,7 +15,25 @@ A window titled **Effort** opens with the sidebar and conversation, filled from 
 
 Run Cargo commands from `rune/` so rustup reads the pinned toolchain. The first build downloads the Rust toolchain, Rune, and other locked dependencies. Cargo resolves Rune's workspace companion crates from the same Git revision as the direct dependency.
 
-## Read the installed engine
+## Links, Back and text size
+
+`src/route.rs` reads Effort's links, `/$host/$effort[/$block]`, as the renderer does (`linkNotFound.logic.ts`). Each segment is percent-decoded whole, so a dotted name (`v1.2`) or an ID with `:`, `@` or `/` stays one ID. An ID whose `@host` suffix names a configured connection belongs to that host, as the gateway routes it, and the link's host segment must agree. `Shell::follow(link)` is the entry point for links inside the app; the app registers no URL scheme, as Electron registers none. A link opens nothing, selects no row and reads nothing on any host when:
+
+| Link | Shown |
+| --- | --- |
+| A host with no connection (`/otherhost/atlas`), even with a local `atlas` | `host-not-found` |
+| A segment no connection can have (`/LOCAL/atlas`) | `host-not-found` |
+| IDs of another host (`/local/atlas@studio`, `/studio/atlas`) | `host-mismatch` |
+| Not `/$host/$effort[/$block]`, or broken encoding (`/local/%ZZ`) | `page-not-found` |
+
+A host that is configured but not answering shows `host-unavailable`, and the window opens the link once the host returns. A session or worker is identified by the engine's ID, never its name, so a rename keeps its row selected and its draft.
+
+**Go back** and **Go forward** sit beside the wordmark, as in Electron, and ⌘[ and ⌘] (or a Back key) do the same. Every open (a row, an Inbox report, a link) is an entry. Back reopens the previous entry by identity, so a worker that has gone shows `worker-not-found`. It puts the sidebar's scroll back and returns focus to the control that had it when the entry was left, which is the row a keyboard opened. Each transcript keeps its own scroll, as before.
+
+The workspace panel's tabs are a tab list: Tab reaches the open tab, Left and Right (and Home and End) move between tabs and wrap, and Return or Space opens one, as Base UI's tabs do.
+
+⌘=, ⌘− and ⌘0 zoom the window as Electron's View menu does: a factor of 1.2 per half step, from 25 % to 500 %. The zoom is multiplied by the system text size (`RUNE_TEXT_SCALE` sets it for headless runs). The window lays out in fewer points, so at 200 % text a 1440-point window docks no panel and opens it as a sheet, as the renderer's rem layout does. The block's title keeps its whole name while the harness name and checkout chip give way. Below 768 points (1024 at 200 %), the renderer moves the sidebar into a drawer; Rune has no drawer yet, so its chat column there is too narrow for the title. The zoom is not saved between launches.
+
 
 ```sh
 EFFORT_RUNE_ENGINE=installed cargo run --locked

@@ -400,6 +400,18 @@ lucide!(
     r#"<path d="M15 6a9 9 0 0 0-9 9V3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/>"#
 );
 lucide!(
+    ARROW_LEFT,
+    "arrow-left",
+    "2",
+    r#"<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>"#
+);
+lucide!(
+    ARROW_RIGHT,
+    "arrow-right",
+    "2",
+    r#"<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>"#
+);
+lucide!(
     CHEVRON_RIGHT,
     "chevron-right",
     "2",

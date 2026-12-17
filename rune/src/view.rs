@@ -8,8 +8,8 @@
 //! chrome the renderer shows (search, setup guide, panel toggles) is drawn but not connected.
 
 use rune::{
-    BackdropBlur, Current, Cx, El, Icon, LiveRegion, LoopSpec, Pixels, ScrollSpec, Shadow,
-    TextEdit, Tx, col, icon, row, text, text_input,
+    BackdropBlur, Current, Cx, El, FocusGroupAxis, Icon, LiveRegion, LoopSpec, Pixels, ScrollSpec,
+    Shadow, TextEdit, Tx, col, icon, row, text, text_input,
 };
 
 use crate::engine::recovery::State;
@@ -27,6 +27,9 @@ const NOT_CONNECTED: &str = "Shown as Effort shows it, but not connected in this
 
 pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     let p = Palette::new(cx.system_dark());
+    // Electron's page zoom times the system's text size, as rem-sized layout scales with both:
+    // the window lays out in fewer points, so the panel turns into a sheet as a narrow one does.
+    cx.zoom(crate::navigation::zoom_factor(s.zoom_level) * cx.system_text_scale());
     let window = cx.window_size().0;
     // The workspace panel belongs to an open worker: docked beside it where the window is wide
     // enough (open until toggled closed), else a sheet over the window (closed until opened).
@@ -150,7 +153,7 @@ fn sidebar(s: &Shell, grain: &Pixels, p: &Palette) -> El {
         .pixels_tile(grain, [theme::GRAIN_TILE as f32; 2])
         .border_sides([0.0, 1.0, 0.0, 0.0], p.border)
         .border_layout()
-        .child(sidebar_header(p))
+        .child(sidebar_header(s, p))
         .child(scope_and_search(p))
         .child(sidebar_list(s, p))
         .child(sidebar_footer(s.live.is_some(), p))
@@ -158,7 +161,7 @@ fn sidebar(s: &Shell, grain: &Pixels, p: &Palette) -> El {
 
 /// `SidebarChromeHeader`: the toggle at `--workspace-controls-left` (8) and the wordmark at
 /// `--workspace-titlebar-content-left` (52), in a `--workspace-topbar-height` bar.
-fn sidebar_header(p: &Palette) -> El {
+fn sidebar_header(s: &Shell, p: &Palette) -> El {
     let (w, h) = theme::WORDMARK_SIZE;
     row()
         .key("sidebar-header")
@@ -196,6 +199,55 @@ fn sidebar_header(p: &Palette) -> El {
                         .a11y_hidden(),
                 ),
         )
+        // Electron's `HistoryNavigationButton`s beside the brand (`gap-1`, ghost `icon-sm`).
+        .child(
+            row()
+                .ml(4.0)
+                .child(history_button(true, s.history.can_go_back(), p))
+                .child(history_button(false, s.history.can_go_forward(), p)),
+        )
+}
+
+/// Go back or Go forward. The renderer's router knows only whether a page is behind, so it
+/// never disables Go forward; this window knows both, and says so.
+fn history_button(back: bool, can: bool, p: &Palette) -> El {
+    let (key, label, glyph, what) = if back {
+        (
+            "history-back",
+            "Go back",
+            &theme::ARROW_LEFT,
+            "Returns to what this window showed before, with the sidebar's scroll and the control that had focus (⌘[).",
+        )
+    } else {
+        (
+            "history-forward",
+            "Go forward",
+            &theme::ARROW_RIGHT,
+            "Opens again what Go back left (⌘]).",
+        )
+    };
+    let el = row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .description(what)
+        .aria_disabled(!can)
+        .focusable(can)
+        .hover_fill(if can {
+            p.accent
+        } else {
+            rune::Color::TRANSPARENT
+        })
+        .focus_ring(2.0, -2.0, p.ring)
+        .opacity(if can { 1.0 } else { 0.64 })
+        .on_press(move |s: &mut Shell, tx: &mut Tx| {
+            if back {
+                s.back(tx);
+            } else {
+                s.forward(tx);
+            }
+        });
+    icon_button(el, glyph, 28.0, 14.0, p.sidebar_icon)
 }
 
 /// The fixed group above the list (`SidebarGroup gap-1`): the project select and search.
@@ -906,9 +958,12 @@ fn conversation(s: &Shell, docked: bool, p: &Palette) -> El {
                                 shown.map(|shown| harness_label(target, worker, shown, p)),
                                 p,
                             )
-                            .grow(1.0)
-                            .min_w(0.0),
+                            // `flex-auto`: from its own width, so the chips after it give way
+                            // first. Rune's `grow` starts from none, hence the spacer instead.
+                            .shrink()
+                            .clip_corners([0.0; 4]),
                         )
+                        .child(row().grow(1.0))
                         .child(open_in_rex(target, session, worker, p));
                     if let Some(shown) = shown {
                         bar = bar.child(checkout_chip(target, worker, shown, p));
@@ -1001,7 +1056,8 @@ fn harness_label(target: &Target, worker: &Worker, shown: &Presentation, p: &Pal
             worker.name
         ))
         .min_w(24.0)
-        .shrink()
+        // `shrink-[1000]`: the harness name gives way before the block's title loses a letter.
+        .shrink_by(1000.0)
         .gap(4.0)
         .center_y()
         .child(text("·").font(XS).color(p.muted).a11y_hidden())
@@ -1047,7 +1103,8 @@ fn checkout_chip(target: &Target, worker: &Worker, shown: &Presentation, p: &Pal
         ))
         .min_w(24.0)
         .max_w(256.0)
-        .shrink()
+        // The trailing chips shrink with weights so large that the breadcrumb loses no sliver.
+        .shrink_by(1000.0)
         .px(4.0)
         .gap(4.0)
         .center_y()
@@ -1059,6 +1116,7 @@ fn checkout_chip(target: &Target, worker: &Worker, shown: &Presentation, p: &Pal
                 // Menlo, not the SF Mono Rune's mono slot loads.
                 .font(XS.family(rune::tok::Family::Named("Menlo")))
                 .color(p.muted)
+                .shrink()
                 .truncate()
                 .a11y_hidden(),
         );
@@ -1067,6 +1125,7 @@ fn checkout_chip(target: &Target, worker: &Worker, shown: &Presentation, p: &Pal
             text(branch.to_owned())
                 .font(XS)
                 .color(p.muted.alpha(0.8))
+                .shrink()
                 .truncate()
                 .a11y_hidden(),
         );
@@ -1163,10 +1222,14 @@ fn breadcrumb(earlier: String, name: String, current: &str, extra: Option<El>, p
         .role("heading")
         .font(SM_MEDIUM)
         .color(p.fg)
-        .shrink()
+        // `shrink-0`, capped by its row: the effort's name and the chips give way first, so the
+        // block stays named at 200 % text and in an intermediate window (EFT-340).
+        .shrink_by(0.001)
         .truncate();
+    // `[&>ol]:justify-end`: what overflows is cut at the start, the effort's name, not the block's.
     row()
         .gap(12.0)
+        .justify_end()
         .center_y()
         .child(
             row()
@@ -1833,9 +1896,14 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
             .key(format!("inspector-tab:{id}"))
             .role("tab")
             .label(title)
-            .description(format!("Shows the {title} surface of the workspace panel."))
+            .description(format!(
+                "Shows the {title} surface of the workspace panel. Left and Right move between tabs; Return or Space opens one."
+            ))
+            .controls(format!("inspector-{id}"))
             .checked(active)
             .focusable(true)
+            // Base UI's tabs: Tab reaches the open one, arrows move focus, Return or Space opens.
+            .focus_selected(active)
             .focus_ring(2.0, -2.0, p.ring)
             .hover_fill(p.accent)
             .on_press(move |s: &mut Shell, tx: &mut Tx| {
@@ -1902,6 +1970,9 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
                 .key("inspector-tabs")
                 .role("tablist")
                 .label("Workspace panel")
+                .focus_group()
+                .focus_group_axis(FocusGroupAxis::Horizontal)
+                .no_focus_follows()
                 .h(theme::TOPBAR_H)
                 .pl(8.0)
                 .pr(40.0)
