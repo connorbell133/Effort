@@ -1,5 +1,6 @@
-//! What Effort's desktop does through macOS rather than the engine: notifications for the
-//! Inbox, files attached to a draft, and dictation through the installed app's transcriber.
+//! What Effort's desktop does through macOS rather than the engine: notifications and the Dock
+//! badge for the Inbox, files attached to a draft, and dictation through the installed app's
+//! transcriber.
 
 pub mod attachments;
 pub mod dictation;
@@ -14,18 +15,47 @@ use std::path::PathBuf;
 use rune::{FileDialogOptions, Tx};
 
 use crate::Shell;
-use crate::model::Target;
+use crate::model::{InboxKind, Navigator, Target};
 use attachments::Attachment;
 
+/// `needsYouTotal`: the questions and merge decisions still waiting, across every effort on
+/// every host. A completion report, and a merge decision whose readiness could not be refreshed,
+/// do not count.
+pub fn needs_you_total(nav: &Navigator) -> u32 {
+    let waiting = nav
+        .sessions
+        .iter()
+        .flat_map(|s| &s.inbox)
+        .filter(|i| i.kind != InboxKind::Done && i.actionable)
+        .count();
+    u32::try_from(waiting).unwrap_or(u32::MAX)
+}
+
 impl Shell {
-    /// Brings the window forward and opens what the last notification clicked names. A target
-    /// no longer on its host's board opens as unresolved, as a link to it would.
+    /// `desktopBridge.setBadgeCount(needsYouTotal(efforts))` after each Board change: the Dock
+    /// badge counts what needs you, whatever Settings → Notifications says, and none clears it.
+    pub(crate) fn update_badge(&mut self) {
+        let total = needs_you_total(&self.nav);
+        if self.notes.badge == Some(total) {
+            return;
+        }
+        self.notes.badge = Some(total);
+        if let Err(e) = rune::taskbar::set_app_badge((total > 0).then_some(total)) {
+            eprintln!("Dock badge not set: {e}");
+        }
+    }
+
+    /// Brings the window forward and opens what the last notification clicked names (a test
+    /// names nothing). A target no longer on its host's board opens as unresolved, as a link to
+    /// it would.
     pub fn open_clicked(&mut self, tx: &mut Tx) -> bool {
-        let Some(target) = self.notes.take_clicked().pop() else {
+        let Some(clicked) = self.notes.take_clicked().pop() else {
             return false;
         };
         rune_notify::bring_to_front();
-        self.open(target, tx);
+        if let Some(target) = clicked {
+            self.open(target, tx);
+        }
         true
     }
 

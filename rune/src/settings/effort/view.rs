@@ -76,9 +76,10 @@ pub fn page(s: &Shell, state: &State, page: &Page, body: El, p: &Palette) -> El 
         None => body.child(note(&target.key("effort-settings-loading"), "Loading…", p)),
         Some(Err(message)) => body.child(alert(&target.key("effort-settings-error"), message, p)),
         Some(Ok(rows)) => body.children(areas(rows).into_iter().map(|(area, rows)| {
-            crate::settings::appearance::view::group(
+            crate::settings::view::group(
                 &target.key(&format!("area-{area}")),
                 area,
+                "",
                 rows.into_iter()
                     .map(|r| setting(s, target, r, page.source.as_deref() == Some(&r.key), p))
                     .collect(),
@@ -318,29 +319,16 @@ fn setting(s: &Shell, target: &Target, r: &SettingRow, open: bool, p: &Palette) 
 /// `bg-muted font-mono text-xs` chip that wraps at `max-w-72`.
 fn value(title: &str, shown: &str, value: &serde_json::Value, key: String, p: &Palette) -> El {
     if let Some(on) = value.as_bool() {
-        // `Switch` at `--thumb-size` 22 px, `data-disabled:opacity-64`, never focusable.
-        let thumb = rune::el()
-            .size(20.0, 20.0)
-            .radius(10.0)
-            .fill(if !on && p.dark { p.muted } else { p.bg })
-            .ml(if on { 18.0 } else { 0.0 });
-        return row()
-            .key(key)
-            .role("switch")
-            .label(format!("{title} (read-only)"))
-            .description(format!(
-                "{title} is {}. Read-only here.",
-                if on { "on" } else { "off" }
-            ))
-            .checked(on)
-            .aria_disabled(true)
-            .opacity(0.64)
-            .size(42.0, 24.0)
-            .padding(2.0)
-            .radius(12.0)
-            .center_y()
-            .fill(if on { p.fg } else { p.input })
-            .child(thumb);
+        let state = if on { "on" } else { "off" };
+        return crate::settings::view::switch(
+            &key,
+            &format!("{title} (read-only)"),
+            &format!("{title} is {state}. Read-only here."),
+            on,
+            p,
+        )
+        .disabled(true)
+        .opacity(0.64);
     }
     if shown.is_empty() {
         return text("—")

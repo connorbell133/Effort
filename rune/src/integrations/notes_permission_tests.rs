@@ -64,7 +64,10 @@ impl Rig {
             &self.nav,
             |answer| requests.push(answer),
             |answer| reads.push(answer),
-            |note| posted.push(note.body.clone()),
+            |note| {
+                posted.push(note.body.clone());
+                true
+            },
         )
     }
 
@@ -190,4 +193,75 @@ fn a_permission_status_is_logged_only_when_it_changes() {
     );
     assert_eq!(notes.status_change(NotDetermined, at), None);
     assert!(notes.status_change(Allowed, at).is_some());
+}
+
+/// A note waiting for permission obeys a later change in Settings: one of a kind turned off, or
+/// any with System notifications off, is dropped, and turning it on again does not bring it back.
+#[test]
+fn a_waiting_note_obeys_a_later_opt_out() {
+    use crate::settings::notifications::Prefs;
+    let done = InboxItem {
+        id: "done-2".into(),
+        kind: InboxKind::Done,
+        ..ask(2, "finished", "g1")
+    };
+    for off in [
+        Prefs {
+            on: false,
+            ..Prefs::default()
+        },
+        Prefs {
+            ask: false,
+            ..Prefs::default()
+        },
+    ] {
+        let mut rig = Rig::new(vec![ask(1, "q", "g1"), done.clone()]);
+        rig.flush(0.0);
+        rig.notes.set_prefs(off);
+        rig.notes.set_prefs(Prefs::default());
+        rig.answer(0.0, Allowed);
+        let want: &[&str] = if off.on { &["finished"] } else { &[] };
+        assert_eq!(rig.posted, want);
+    }
+}
+
+/// Settings' test is posted with System notifications off and its target-less note passes the
+/// checks a real one is held to; it asks for permission as the first real note would.
+#[test]
+fn the_test_posts_with_notifications_off_once_allowed() {
+    use crate::settings::notifications::Prefs;
+    let mut rig = Rig::new(vec![]);
+    rig.notes.set_prefs(Prefs {
+        on: false,
+        ..Prefs::default()
+    });
+    rig.notes.visible = true;
+    assert!(!rig.flush(0.0), "nothing waits, nothing is asked");
+    assert!(rig.requests.is_empty());
+    rig.notes.test();
+    assert!(rig.flush(0.0));
+    assert_eq!(rig.requests.len(), 1);
+    rig.notes.set_prefs(Prefs::default());
+    assert!(!rig.answer(0.0, Allowed));
+    assert_eq!(rig.posted, ["This is how a block's question shows up."]);
+    assert_eq!(rig.notes.test_failed, None);
+}
+
+/// A test macOS refuses says why on the page, in the renderer's words; a real note does not.
+#[test]
+fn a_refused_test_says_why() {
+    let mut rig = Rig::new(vec![ask(1, "q", "g1")]);
+    rig.flush(0.0);
+    assert!(!rig.answer(0.0, Permission::Unavailable));
+    assert_eq!(rig.notes.test_failed, None);
+
+    rig.notes.test();
+    rig.flush(1.0);
+    rig.answer(1.0, Permission::Unavailable);
+    assert_eq!(
+        rig.notes.test_failed.as_deref(),
+        Some(
+            "macOS did not show it (permission is Unavailable). Allow notifications for the app in System Settings > Notifications."
+        )
+    );
 }

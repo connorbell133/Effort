@@ -86,6 +86,7 @@ pub const INSPECTOR_W: f32 = 23.75 * 16.0;
 pub const INSPECTOR_MIN_W: f32 = 20.0 * 16.0;
 pub const CHAT_MIN_W: f32 = 27.5 * 16.0;
 
+#[derive(Clone)]
 pub struct Palette {
     pub dark: bool,
     pub bg: Color,
