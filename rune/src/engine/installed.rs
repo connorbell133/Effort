@@ -58,6 +58,35 @@ pub fn installed_relay() -> Vec<String> {
     )
 }
 
+/// The live terminal's helper (`scripts/terminal/bridge.mjs`). From a checkout Node runs it. The
+/// packaged app runs its bundled copy, with Ghostty's wasm beside it (`Resources/terminal/`), with
+/// the installed Effort app's runtime, as it runs host relays. `None` when either is missing.
+pub fn terminal_helper() -> Option<Vec<String>> {
+    if !bundled() {
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/terminal/bridge.mjs");
+        return Some(vec!["node".into(), script.to_string_lossy().into_owned()]);
+    }
+    let macos = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    let helper = bundled_terminal(&macos.join("../Resources/terminal"), &desktop_folders());
+    if helper.is_none() {
+        eprintln!("This Effort install cannot attach to Rex terminals.");
+    }
+    helper
+}
+
+fn bundled_terminal(folder: &Path, apps: &[PathBuf]) -> Option<Vec<String>> {
+    let files = ["bridge.mjs", "ghostty-vt.wasm", "ghostty-callbacks.wasm"];
+    if !files.iter().all(|f| folder.join(f).is_file()) {
+        return None;
+    }
+    let mut runtime = apps
+        .iter()
+        .find_map(|apps| desktop_engine(&apps.join("Effort.app/Contents")))?;
+    runtime.pop(); // the engine's entry: the same runtime runs the helper
+    runtime.push(folder.join("bridge.mjs").to_string_lossy().into_owned());
+    Some(runtime)
+}
+
 /// One relay per connection in `burst.json` `hosts`, as `(name, argv)`: `host-relay.mjs` over the
 /// installed Effort app's gateway, run by that app's runtime. An app without that gateway, or a
 /// preview without the script, gets This Mac only. The packaged app reads no checkout.
@@ -346,6 +375,33 @@ mod tests {
         );
         assert!(staged_hosts(Some("not json".into())).is_empty());
         assert!(staged_hosts(None).is_empty());
+    }
+
+    #[test]
+    fn the_packaged_terminal_helper_needs_its_files_and_the_desktop_runtime() {
+        let root = scratch("terminal helper");
+        let folder = root.join("Preview.app/Contents/Resources/terminal");
+        app(&root.join("other"), "com.example.effort");
+        let contents = app(&root.join("real"), DESKTOP_ID);
+        std::fs::create_dir_all(&folder).unwrap();
+        let apps = [root.join("other"), root.join("real")];
+        let files = ["bridge.mjs", "ghostty-vt.wasm", "ghostty-callbacks.wasm"];
+        for (i, file) in files.iter().enumerate() {
+            assert_eq!(bundled_terminal(&folder, &apps), None, "{i} files");
+            std::fs::write(folder.join(file), "").unwrap();
+        }
+        assert_eq!(
+            bundled_terminal(&folder, &apps).unwrap(),
+            [
+                "/usr/bin/env",
+                "ELECTRON_RUN_AS_NODE=1",
+                &contents.join("MacOS/Effort").to_string_lossy(),
+                &folder.join("bridge.mjs").to_string_lossy(),
+            ]
+        );
+        // Another app's identity is never the runtime.
+        assert_eq!(bundled_terminal(&folder, &apps[..1]), None);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

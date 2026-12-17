@@ -94,6 +94,15 @@ impl Reads {
             .can_write(op, needs_rex)
     }
 
+    /// Whether `host` takes `op` now, for an operation the window runs outside the journal (a
+    /// terminal attachment): the same status, dialect and capability checks as a write.
+    pub fn usable(&self, host: &str, op: &str, needs_rex: bool) -> Result<(), &'static str> {
+        self.links
+            .get(host)
+            .ok_or("unknown_host")?
+            .can_write(op, needs_rex)
+    }
+
     pub fn submissions(&self) -> &[Submission] {
         self.journal.as_ref().map_or(&[], |j| &j.entries)
     }

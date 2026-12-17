@@ -17,6 +17,16 @@ TOOLS = {
     # Only an archive (-c) needs its target to exist: package.sh removes it afterwards.
     "ditto": '[[ $1 != -c ]] || touch "${@: -1}"',
     "sleep": "",
+    # The terminal helper's bundler (rune/scripts/terminal/bundle.mjs): records how it was run and
+    # writes the files it ships, or fails when $BUNDLE_FAILS is set.
+    "node": """
+echo "$PWD $*" >> "$BUNDLER"
+[[ $# == 2 && $1 == scripts/terminal/bundle.mjs && -f $1 && -z ${BUNDLE_FAILS:-} ]] || exit 1
+mkdir -p "$2"
+for file in bridge.mjs ghostty-vt.wasm ghostty-callbacks.wasm gespenst-LICENSE gespenst-THIRD_PARTY_NOTICES.md; do
+  echo "$file" > "$2/$file"
+done
+""",
     # Never the real xcrun. Apple answers $DMG_STATUS for the DMG and accepts the app.
     "xcrun": """
 echo "$1 $2 ${3:-}" >> "$XCRUN"
@@ -44,10 +54,12 @@ echo complete > "$image"
 
 
 class RunePreviewDiskImage(unittest.TestCase):
-    def package(self, failures=0, relay=True, **signing):
+    def package(self, failures=0, relay=True, bundle_fails=False, **signing):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
             shutil.copytree(ROOT / "rune/scripts/preview", repo / "rune/scripts/preview")
+            (repo / "rune/scripts/terminal").mkdir()
+            shutil.copy(ROOT / "rune/scripts/terminal/bundle.mjs", repo / "rune/scripts/terminal/bundle.mjs")
             (repo / "rune/target/release").mkdir(parents=True)
             (repo / "rune/target/release/effort-rune").touch()
             (repo / "LICENSE").touch()
@@ -61,7 +73,9 @@ class RunePreviewDiskImage(unittest.TestCase):
                 (repo / "bin" / name).chmod(0o755)
             tries = repo / "tries"
             env = {"PATH": f"{repo / 'bin'}:/usr/bin:/bin", "TRIES": str(tries), "FAILURES": str(failures),
-                   "XCRUN": str(repo / "xcrun.log"), **signing}
+                   "XCRUN": str(repo / "xcrun.log"), "BUNDLER": str(repo / "bundler.log"), **signing}
+            if bundle_fails:
+                env["BUNDLE_FAILS"] = "1"
             result = subprocess.run(
                 ["bash", str(repo / "rune/scripts/preview/package.sh")],
                 env=env, capture_output=True, text=True, timeout=60,
@@ -70,6 +84,11 @@ class RunePreviewDiskImage(unittest.TestCase):
             self.xcrun = log.read_text().splitlines() if log.exists() else []
             bundled = repo / "rune/dist/Effort Rune Preview.app/Contents/Resources/host-relay.mjs"
             self.bundled = bundled.read_bytes() if bundled.exists() else None
+            bundler = repo / "bundler.log"
+            self.bundler = bundler.read_text().splitlines() if bundler.exists() else []
+            self.bundler = [line.replace(str(repo), "REPO") for line in self.bundler]
+            terminal = repo / "rune/dist/Effort Rune Preview.app/Contents/Resources/terminal"
+            self.terminal = sorted(p.name for p in terminal.iterdir()) if terminal.exists() else []
             return result, len(tries.read_text().splitlines()) if tries.exists() else 0
 
     def test_retries_a_momentary_failure(self):
@@ -87,6 +106,18 @@ class RunePreviewDiskImage(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(tries, 0)
         self.assertIn("host-relay.mjs", result.stderr)
+
+    def test_bundles_the_terminal_helper_and_stops_without_it(self):
+        result, _ = self.package()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.bundler, [
+            "REPO/rune scripts/terminal/bundle.mjs dist/Effort Rune Preview.app/Contents/Resources/terminal"])
+        self.assertEqual(self.terminal, ["bridge.mjs", "gespenst-LICENSE", "gespenst-THIRD_PARTY_NOTICES.md",
+                                         "ghostty-callbacks.wasm", "ghostty-vt.wasm"])
+        result, tries = self.package(bundle_fails=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(tries, 0, "a disk image was made without the terminal helper")
+        self.assertEqual(result.stdout, "")
 
     def test_gives_up_after_three_tries_and_says_why(self):
         result, tries = self.package(failures=9)

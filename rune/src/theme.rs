@@ -90,6 +90,8 @@ pub struct Palette {
     pub message: Color,
     /// `bg-card`: a sent message's card.
     pub card: Color,
+    /// `bg-secondary`: the pressed Chat or Terminal button (`--card` light, white 3 % dark).
+    pub secondary: Color,
 }
 
 impl Palette {
@@ -135,6 +137,7 @@ impl Palette {
                 // `--message-surface: var(--border)`
                 message: c("#303030"),
                 card: c("#212121"),
+                secondary: Color::WHITE.alpha(0.03),
             }
         } else {
             let (fg, border) = (c("#171717"), c("#e5e5e5"));
@@ -178,6 +181,7 @@ impl Palette {
                 // 55 % `--border` (#e5e5e5) over `--accent` (#f5f5f5)
                 message: c("#ececec"),
                 card: c("#fafafa"),
+                secondary: c("#fafafa"),
             }
         }
     }
