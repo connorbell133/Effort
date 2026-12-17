@@ -3,7 +3,8 @@
 // its inspector, background unless EFFORT_FOREGROUND=1) and the renderer (served by each owner's
 // private gateway, headless Chromium) go through the same steps at 1280 × 800, dark: the page on
 // local's effort, its source popover open and closed with Escape, the effort picker open, then
-// studio's namesake with its own popover. Each step leaves both screenshots, Rune's tree and
+// studio's namesake with its own popover; then Notifications and Appearance, whose groups and switches
+// this page shares. Each step leaves both screenshots, Rune's tree and
 // control audit, and the measured rects and texts side by side. Nothing writes a setting: the
 // effort files are checked unchanged at the end. Hold mac-live-slot; source the stage's env.sh.
 //
@@ -190,6 +191,7 @@ const webMeasure = open => page.evaluate(([open, PICKER]) => {
   };
 }, [open, WEB_PICKER]);
 const steps = [];
+const shared = [];
 const step = async (n, name, host, open = null) => {
   const id = `${String(n).padStart(2, "0")}-${name}`;
   await delay(400); // popovers and selects fade in: the stills show them settled
@@ -276,6 +278,37 @@ try {
   await press("Escape");
   await page.keyboard.press("Escape");
   log("popover", { local: popover });
+
+  // 7–8. Notifications and Appearance, which share `group` and `switch` with this page: every
+  // group and switch, in page order, beside the renderer's. Viewing them changes nothing.
+  for (const [n, id] of [[7, "notifications"], [8, "appearance"]]) {
+    await act(`settings-section-${id}`);
+    await runeSees(`the ${id} page`, st => by(st, `settings-section-${id}`)?.states?.includes("selected") || st.nodes.some(x => x.key?.startsWith(`${id}-`)));
+    await page.goto(`http://127.0.0.1:${port}/settings/${id}`);
+    await page.locator("[data-slot=settings-group]").first().waitFor({ timeout: 30000 });
+    await delay(400);
+    const sid = `${n}-${id}`;
+    await rpc("snap", { path: join(out, `rune-0${sid}.png`) });
+    writeFileSync(join(out, `rune-0${sid}-tree.json`), JSON.stringify((await rpc("tree")).tree, null, 1));
+    await page.screenshot({ path: join(out, `electron-0${sid}.png`) });
+    writeFileSync(join(out, `electron-0${sid}-aria.yml`), await page.locator("body").ariaSnapshot());
+    const t = await tree();
+    const rune = {
+      groups: t.tree.elements.filter(e => e.key?.endsWith("-group")).map(e => e.rect.map(v => +v.toFixed(2))),
+      switches: t.nodes.filter(x => x.role === "switch").map(x => ({ key: x.key, name: x.name, rect: rectOf(t, x.key), states: x.states })),
+    };
+    const electron = await page.evaluate(() => {
+      const r = el => { const b = el.getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map(v => +v.toFixed(2)); };
+      return {
+        groups: [...document.querySelectorAll("[data-slot=settings-group]")].map(r),
+        switches: [...document.querySelectorAll("[role=switch]")].map(x => ({ name: x.getAttribute("aria-label") ?? x.closest("[id]")?.id ?? null,
+          rect: r(x), checked: x.getAttribute("aria-checked"), disabled: x.hasAttribute("disabled") || x.getAttribute("aria-disabled") === "true" })),
+      };
+    });
+    shared.push({ id: `0${sid}`, rune, electron });
+    log("shared", { id: `0${sid}`, rune, electron });
+    await audit(`0${sid}`);
+  }
 } finally {
   await rpc("record.stop").catch(e => log("record-stop-error", { message: e.message }));
   const video = page?.video();
@@ -300,6 +333,8 @@ try {
   const parity = steps.map(({ id, rune, electron }) => ({ id,
     ...Object.fromEntries(["picker", "group", "row", "marker", "switch", "popover"].map(f => [f, [size(electron[f]), size(rune[f])]])),
     layers: [electron.layers, rune.layers], markerName: [electron.markerName, rune.markerName], problem: [electron.problem, rune.problem] }));
-  log("parity", { steps: parity, audits });
-  writeFileSync(join(out, "results.json"), JSON.stringify({ build, steps, parity, audits, results }, null, 1));
+  const sharedParity = shared.map(({ id, rune, electron }) => ({ id,
+    groups: [electron.groups.map(size), rune.groups.map(size)], switches: [electron.switches.map(x => size(x.rect)), rune.switches.map(x => size(x.rect))] }));
+  log("parity", { steps: parity, shared: sharedParity, audits });
+  writeFileSync(join(out, "results.json"), JSON.stringify({ build, steps, parity, shared, sharedParity, audits, results }, null, 1));
 }
