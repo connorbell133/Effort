@@ -161,18 +161,19 @@ impl Shell {
             };
             s.menu = None;
             if crate::theme::sidebar_is_drawer(window) {
-                if s.drawer_open {
+                if s.sidebar.drawer_open {
                     s.close_drawer(tx);
                 } else {
-                    s.drawer_open = true;
+                    s.sidebar.drawer_open = true;
                 }
                 return;
             }
             // A fading sidebar would keep its place in the row until it had gone.
             tx.instant();
-            s.sidebar_closed = !s.sidebar_closed;
+            s.sidebar.closed = !s.sidebar.closed;
+            s.sidebar.save();
             let focus = elements.iter().find(|e| e.focused && !e.exiting);
-            if let (true, Some(focus), Some(sidebar)) = (s.sidebar_closed, focus, find("sidebar")) {
+            if let (true, Some(focus), Some(sidebar)) = (s.sidebar.closed, focus, find("sidebar")) {
                 let [x, _, w, _] = sidebar.rect;
                 if focus.rect[0] >= x && focus.rect[0] < x + w {
                     tx.focus("sidebar-toggle", focus.focus_visible);
@@ -185,7 +186,7 @@ impl Shell {
     /// Closes the open drawer, and gives focus back to the toggle outside it, as Base UI's
     /// dialog returns it to its trigger.
     pub fn close_drawer(&mut self, tx: &mut Tx) {
-        if std::mem::take(&mut self.drawer_open) {
+        if std::mem::take(&mut self.sidebar.drawer_open) {
             self.menu = None;
             tx.focus("sidebar-toggle", false);
         }
@@ -207,16 +208,8 @@ pub fn on_key(s: &mut Shell, event: &KeyEvent, tx: &mut Tx) -> bool {
         Key::BrowserForward => s.forward(tx),
         _ if event.is_command('[') => s.back(tx),
         _ if event.is_command(']') => s.forward(tx),
-        // `isSidebarToggleShortcut`: ⌘B with neither Shift nor Option.
-        _ if event.is_command('b')
-            && event.mods
-                == (Mods {
-                    cmd: true,
-                    ..Mods::default()
-                }) =>
-        {
-            s.toggle_sidebar(tx)
-        }
+        // `isSidebarToggleShortcut`: ⌘B with neither Shift nor Option. A native ⌘ also sets `logo`.
+        _ if event.is_command('b') && !event.mods.shift && !event.mods.alt => s.toggle_sidebar(tx),
         _ if event.is_command('=') || event.is_command('+') => s.zoom_to(s.zoom_level + 0.5),
         _ if event.is_command('-') => s.zoom_to(s.zoom_level - 0.5),
         _ if event.is_command('0') => s.zoom_to(0.0),

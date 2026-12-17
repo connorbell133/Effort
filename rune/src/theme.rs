@@ -55,11 +55,17 @@ pub fn sidebar_min_width() -> f32 {
     brand.ceil().max(13.0 * 16.0)
 }
 
-/// `threadSidebarWidth.ts`: the default width, at most what leaves the chat `40rem`, never under
-/// the minimum. Electron's macOS minimum is over the default, so it is the width at every size.
-pub fn sidebar_width(window: f32) -> f32 {
-    let min = sidebar_min_width();
-    SIDEBAR_W.clamp(min, min.max(window.floor() - 640.0))
+/// `resolveThreadSidebarMaximumWidth`: what leaves the chat `40rem`, never under the minimum.
+pub fn sidebar_max_width(window: f32) -> f32 {
+    sidebar_min_width().max(window.floor() - 640.0)
+}
+
+/// `threadSidebarWidth.ts`: the width the operator chose (`None`: the default), never under
+/// `13rem`, clamped to the window. Electron's macOS minimum is over the default, so the default
+/// is 272 at every size.
+pub fn sidebar_width(window: f32, chosen: Option<f32>) -> f32 {
+    let preferred = chosen.map_or(SIDEBAR_W, |w| w.max(13.0 * 16.0));
+    preferred.clamp(sidebar_min_width(), sidebar_max_width(window))
 }
 
 /// `SIDEBAR_MOBILE_QUERY` (`max-width: 767px`): narrower, the sidebar is a drawer over the

@@ -34,6 +34,8 @@ CONTROL_ACTIONS = {
     "list-box-option": {"click", "focus"},
     "menu-item": {"click", "focus"},
     "tab": {"click", "focus"},
+    # The sidebar rail: a window splitter, and its Reset sidebar width action.
+    "splitter": {"focus", "increment", "decrement", "set-value", "custom-action"},
     "multiline-text-input": {
         "click", "focus", "set-value", "replace-selected-text", "set-text-selection",
     },
