@@ -1803,11 +1803,13 @@ fn composer(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &
         .placeholder(format!("Message {}…", worker.name), p.muted)
         .on_edit(move |s: &mut Shell| s.drafts.entry(edits.clone()).or_default())
         // Return sends, Shift+Return starts a new line, as in `ChatComposer`. While the mic
-        // records, Return stops it instead (`DictateButton`), and nothing is sent.
+        // records, Return stops it instead (`DictateButton`); while macOS asks for the
+        // microphone, it does nothing. Neither sends.
         .on_submit({
             let target = target.clone();
             move |s: &mut Shell, _: &mut Tx| {
-                if s.mic.recording(&target) {
+                if s.mic.asking(&target) {
+                } else if s.mic.recording(&target) {
                     s.mic.stop();
                 } else {
                     s.send(&target)
@@ -2067,6 +2069,7 @@ fn mic_button(
 ) -> Option<El> {
     let model = s.mic.shown(target)?;
     let recording = s.mic.recording(target);
+    let asking = s.mic.asking(target);
     let mut el = row()
         .key(target.key("dictate"))
         .role("button")
@@ -2153,6 +2156,15 @@ fn mic_button(
                 format!("Recording into {into}. Stopping keeps what was said; Esc discards it."),
             )
         }
+        Model::Ready if asking => {
+            el = el.child(icon(&theme::MIC, 16.0).color(p.muted));
+            (
+                crate::integrations::mic::ASKING.to_owned(),
+                format!(
+                    "macOS is asking whether this app may use the microphone, to dictate into {into}. Press the mic or Esc cancels; the draft is kept."
+                ),
+            )
+        }
         Model::Ready => {
             let (glyph, color) = if s.mic.transcribing() {
                 (&theme::LOADER_CIRCLE, p.muted)
@@ -2167,9 +2179,12 @@ fn mic_button(
             }
             el = el.child(glyph);
             (
-                s.mic.denied.clone().unwrap_or_else(|| "Dictate".to_owned()),
+                s.mic
+                    .denied
+                    .clone()
+                    .unwrap_or_else(|| "Dictate (hold to talk)".to_owned()),
                 format!(
-                    "Records with this Mac's microphone and types what is said into {into}. Return stops; Esc discards."
+                    "Records with this Mac's microphone and types what is said into {into}. Press to start and stop, or hold to talk; Return stops; Esc discards."
                 ),
             )
         }
@@ -2181,13 +2196,22 @@ fn mic_button(
     if !recording {
         el = el.hover_fill(p.accent);
     }
-    Some(if let (Some(why), false) = (blocked, recording) {
+    Some(if let (Some(why), false) = (blocked, recording || asking) {
         el.description(format!("{what} {why}")).aria_disabled(true)
     } else {
-        let target = target.clone();
+        let (down, target) = (target.clone(), target.clone());
         el.description(what)
+            .on_any_press(
+                move |s: &mut Shell, button, e: rune::PointerEvent, _: &mut Tx| {
+                    let inside = (0.0..e.w).contains(&e.x) && (0.0..e.h).contains(&e.y);
+                    if button == rune::PointerButton::Primary && inside {
+                        s.mouse_down_mic(&down);
+                    }
+                },
+            )
             .on_press(move |s: &mut Shell, tx: &mut Tx| {
-                s.press_mic(&target);
+                // Some only for a mouse press's release; the keyboard and accessibility toggle.
+                s.click_mic(&target, tx.press_activation().is_some());
                 tx.focus(target.key("composer"), false);
             })
     })

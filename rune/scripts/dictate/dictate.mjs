@@ -43,7 +43,11 @@ const alive = () => { try { return pid && process.kill(pid, 0); } catch { return
 const go = () => existsSync(join(stage, "go"));
 try {
   for (let i = 0; i < 150; i++) { try { if ((await fetch(`http://127.0.0.1:${port}/`)).ok) break; } catch {} await delay(200); }
-  browser = await chromium.launch({ args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", `--use-file-for-fake-audio-capture=${wav}`] });
+  // An installed Chromium, named explicitly: nothing is downloaded.
+  const shell = env.DICTATE_CHROMIUM ?? readdirSync(join(env.HOME, "Library/Caches/ms-playwright")).filter(d => /^chromium_headless_shell-\d+$/.test(d)).sort().reverse()
+    .map(d => join(env.HOME, "Library/Caches/ms-playwright", d, "chrome-headless-shell-mac-arm64/chrome-headless-shell")).find(existsSync);
+  result.chromium = shell;
+  browser = await chromium.launch({ executablePath: shell, args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", `--use-file-for-fake-audio-capture=${wav}`] });
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: "dark", recordVideo: { dir: join(out, "electron-video"), size: { width: 1280, height: 800 } } });
   const page = await context.newPage();
   await page.goto(`http://127.0.0.1:${port}/local/${encodeURIComponent(effort)}/${encodeURIComponent(block)}`);
@@ -134,19 +138,32 @@ try {
   writeFileSync(join(out, "prompted"), new Date().toISOString());
   await press(k("dictate"));
   log("PROMPT", { app: env.DICTATE_APP_NAME, bundleId: env.DICTATE_BUNDLE_ID, pid, ask: "Click Allow on macOS's microphone prompt for this app" });
+  // "checked" is the open microphone only: while macOS asks, the mic says it is waiting.
   let state;
   for (let i = 0; i < 1200; i++) {
     const n = await nodes();
     const m = n.find(x => x.key === k("dictate"));
     const notice = n.find(x => x.key === k("dictate-error"));
-    if (m?.states?.includes("checked")) { state = "recording"; result.rune.recording = m; break; }
+    if (m?.name === "Waiting for microphone access" && !result.rune.asking) {
+      result.rune.asking = { at: new Date().toISOString(), mic: m };
+      log("ASKING", { mic: m.name, description: m.description, states: m.states });
+    }
+    if (m?.states?.includes("checked")) { state = "recording"; result.rune.recording = { at: new Date().toISOString(), mic: m }; break; }
     if (notice) { state = "denied"; result.rune.denied = { notice, mic: m, draft: n.find(x => x.key === k("composer"))?.value ?? "" }; break; }
     await delay(250);
   }
   log("permission", { state: state ?? "no answer in 5 min" });
   if (state === "recording") {
+    // The timer runs on captured audio's clock: wait for it to pass a second before speaking.
+    for (let i = 0; i < 40; i++) {
+      const m = await node(k("dictate"));
+      if (m?.children?.some(c => /^0:0[1-9]$/.test(c.name ?? ""))) break;
+      await delay(100);
+    }
     result.rune.axRecording = ax("recording");
     await rpc("snap", { path: join(out, "rune-1-recording.png") });
+    result.rune.spokeAt = new Date().toISOString();
+    log("speaking", { at: result.rune.spokeAt });
     execFileSync("afplay", [wav]);
     let draft = "";
     for (let i = 0; i < 120 && !words.test(draft); i++) { draft = (await node(k("composer")))?.value ?? ""; await delay(250); }

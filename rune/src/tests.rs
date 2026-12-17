@@ -1985,7 +1985,7 @@ fn dictation_types_into_its_own_draft_and_drops_an_answer_from_before_a_switch()
     let mic = node(&tree(&rt), &a.key("dictate")).unwrap();
     assert_eq!(
         (&mic["role"], &mic["name"]),
-        (&"button".into(), &"Dictate".into())
+        (&"button".into(), &"Dictate (hold to talk)".into())
     );
     let what = mic["description"].as_str().unwrap();
     assert!(
@@ -2087,6 +2087,120 @@ fn a_denied_microphone_says_why_and_keeps_the_draft() {
     rune::FakeMicrophone::uninstall();
 }
 
+/// EFT-375: while macOS asks for the microphone, the mic says it is waiting, not recording: no
+/// Stop, not checked, no timer. Return in the draft sends nothing then; a press on the mic (as Esc)
+/// cancels, and the answer that comes after starts nothing. The fake's undecided answer is a
+/// prompt still up.
+#[test]
+fn asking_for_the_microphone_is_not_recording_and_return_sends_nothing() {
+    rune::FakeMicrophone::silence()
+        .permission(rune::MicPermission::Undetermined)
+        .answers(rune::MicPermission::Undetermined) // the prompt stays up
+        .install();
+    let (mut rt, _log, a, _) = dictating("rune-dictate-ask", integrations::dictation::PROTOCOL);
+    pump_mic(&mut rt, "the mic", |_, n| {
+        node(n, &a.key("dictate")).is_some()
+    });
+    rt.update(|s, _| {
+        s.drafts.insert(a.clone(), rune::TextEdit::new("Keep this"));
+    });
+    act(&mut rt, &a.key("dictate"), Action::Click);
+    let asking = node(&tree(&rt), &a.key("dictate")).unwrap();
+    assert_eq!(asking["name"], integrations::mic::ASKING, "{asking}");
+    assert!(!has_state(&asking, "checked"), "{asking}");
+    assert!(
+        asking["description"]
+            .as_str()
+            .is_some_and(|d| d.contains("Esc cancels") && !d.contains("Recording")),
+        "{asking}"
+    );
+    assert!(!read(&mut rt, |s| s.mic.recording(&a)));
+    // Return while the prompt is up: nothing is sent and the draft stays.
+    act(&mut rt, &a.key("composer"), Action::Focus);
+    press(&mut rt, Key::Enter);
+    assert_eq!(draft(&mut rt, &a), "Keep this");
+    assert!(
+        read(&mut rt, |s| s.mic.asking(&a)),
+        "Return does not cancel"
+    );
+    // A press cancels; the answer then is dropped: no notice, no recording.
+    act(&mut rt, &a.key("dictate"), Action::Click);
+    pump_mic(&mut rt, "the cancelled ask", |s, _| !s.mic.asking(&a));
+    // macOS's late answer (a person clicked the prompt after all): it starts nothing.
+    rt.update(|s, _| s.mic.permitted(rune::MicPermission::Denied));
+    rt.frame(0.0);
+    let nodes = tree(&rt);
+    assert!(node(&nodes, &a.key("dictate-error")).is_none());
+    assert_eq!(
+        node(&nodes, &a.key("dictate")).unwrap()["name"],
+        "Dictate (hold to talk)"
+    );
+    assert_eq!(draft(&mut rt, &a), "Keep this");
+    rune::FakeMicrophone::uninstall();
+}
+
+/// EFT-375: the desktop's hold to talk. A mouse press held past 300 ms records while held and
+/// stops on release; a quick tap starts, and the next tap stops. The keyboard's and
+/// accessibility's click toggles, also right after a mouse press released off the mic, whose
+/// release never came to it. Neither sends.
+#[test]
+fn holding_the_mic_records_until_release_and_a_tap_toggles() {
+    rune::FakeMicrophone::silence()
+        .permission(rune::MicPermission::Undetermined)
+        .answers(rune::MicPermission::Undetermined) // the prompt stays up
+        .install();
+    let (mut rt, _log, a, _) = dictating("rune-dictate-hold", integrations::dictation::PROTOCOL);
+    pump_mic(&mut rt, "the mic", |_, n| {
+        node(n, &a.key("dictate")).is_some()
+    });
+    let mic = element(&rt, &a.key("dictate"));
+    let (x, y) = (
+        mic.rect[0] + mic.rect[2] / 2.0,
+        mic.rect[1] + mic.rect[3] / 2.0,
+    );
+    let asking = |rt: &mut Runtime<Shell>| read(rt, |s| s.mic.asking(&a));
+    let tap = |rt: &mut Runtime<Shell>, hold: u64| {
+        rt.pointer_down(x, y);
+        rt.frame(0.0);
+        std::thread::sleep(std::time::Duration::from_millis(hold));
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+    };
+    // Hold: down starts; a release after 300 ms stops (here, cancels the ask).
+    rt.pointer_down(x, y);
+    rt.frame(0.0);
+    assert!(asking(&mut rt), "down starts");
+    std::thread::sleep(std::time::Duration::from_millis(350));
+    rt.pointer_up(x, y);
+    rt.frame(0.0);
+    assert!(!asking(&mut rt), "a held release stops");
+    // Tap: a quick release keeps it started; a second tap stops.
+    tap(&mut rt, 0);
+    assert!(asking(&mut rt), "a tap starts and stays");
+    tap(&mut rt, 0);
+    assert!(!asking(&mut rt), "a second tap stops");
+    // A press released off the mic: no click comes. Accessibility's click right after toggles.
+    rt.pointer_down(x, y);
+    rt.frame(0.0);
+    assert!(asking(&mut rt));
+    rt.pointer_up(x, y - 200.0);
+    rt.frame(0.0);
+    assert!(
+        asking(&mut rt),
+        "a release off the mic leaves it started, as the renderer's"
+    );
+    act(&mut rt, &a.key("dictate"), Action::Click);
+    assert!(
+        !asking(&mut rt),
+        "the next click is not taken for that press's"
+    );
+    act(&mut rt, &a.key("dictate"), Action::Click);
+    assert!(asking(&mut rt), "click starts");
+    act(&mut rt, &a.key("dictate"), Action::Click);
+    assert!(!asking(&mut rt), "click stops");
+    rune::FakeMicrophone::uninstall();
+}
+
 /// EFT-375: a model download that failed offers to try again, and the press asks the helper to
 /// download it (`state` with `start`); an app whose helper speaks another protocol, as an older
 /// or newer Effort app's would, has no mic, and the composer works without it.
@@ -2106,7 +2220,7 @@ fn a_failed_model_retries_and_another_helper_version_has_no_mic() {
     std::fs::remove_file(&state).unwrap();
     act(&mut rt, &a.key("dictate"), Action::Click);
     pump_mic(&mut rt, "the model ready", |_, n| {
-        node(n, &a.key("dictate")).is_some_and(|m| m["name"] == "Dictate")
+        node(n, &a.key("dictate")).is_some_and(|m| m["name"] == "Dictate (hold to talk)")
     });
     assert!(
         std::fs::read_to_string(&log)

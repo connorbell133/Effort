@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rune::{AudioInputConfig, AudioInputError, AudioInputState, AudioInputStream, MicPermission};
 use rune::{Recorder, Tx, Waker};
@@ -25,6 +25,10 @@ use crate::model::Target;
 const SETTINGS_WAIT: f64 = 3.0;
 pub const DENIED: &str = "Microphone permission denied: allow Effort Rune Preview in System Settings > Privacy & Security > Microphone";
 pub const STOPPED: &str = "The dictation helper stopped.";
+/// The mic's name while macOS decides whether this app may use the microphone.
+pub const ASKING: &str = "Waiting for microphone access";
+/// A press held longer is the desktop's push to talk (`DictateButton`'s `HOLD_MS`).
+const HOLD: Duration = Duration::from_millis(300);
 
 /// What an effort's settings say for dictation.
 #[derive(Clone, Debug, PartialEq)]
@@ -68,8 +72,9 @@ pub struct Mic {
     /// The microphone was asked for this worker; the answer comes from another thread.
     asking: Option<Target>,
     answer: Arc<Mutex<Option<MicPermission>>>,
-    /// A stop while asking applies once answered.
-    want_stop: bool,
+    /// The mouse press on the mic, for the desktop's hold to talk: when, and whether it started
+    /// the recording.
+    hold: Option<(Instant, bool)>,
     /// Why the last start could not record; shown on the mic until one does.
     pub denied: Option<String>,
     pub notice: Option<Notice>,
@@ -99,14 +104,19 @@ impl Mic {
         }
     }
 
-    /// Recording for `target`, or asking for the microphone to.
+    /// Recording for `target`: the microphone is open (not only asked for).
     pub fn recording(&self, target: &Target) -> bool {
         let recording = self
             .fence
             .recording
             .as_ref()
             .is_some_and(|(t, _)| t == target);
-        (self.recording_any() && recording) || self.asking.as_ref() == Some(target)
+        self.recording_any() && recording
+    }
+
+    /// Waiting for macOS's answer to record for `target`: its prompt may be up.
+    pub fn asking(&self, target: &Target) -> bool {
+        self.asking.as_ref() == Some(target)
     }
 
     fn recording_any(&self) -> bool {
@@ -185,10 +195,10 @@ impl Mic {
         }
     }
 
-    /// Stops recording; the last segment is still transcribed into its own draft.
+    /// Stops recording; the last segment is still transcribed into its own draft. While asking,
+    /// it cancels: the answer then starts nothing.
     pub fn stop(&mut self) {
-        if self.asking.is_some() {
-            self.want_stop = true;
+        if self.asking.take().is_some() {
             return;
         }
         let last = self.stop_stream();
@@ -201,7 +211,7 @@ impl Mic {
     /// every answer still to come is dropped.
     pub fn cancel(&mut self) {
         self.asking = None;
-        self.want_stop = false;
+        self.hold = None;
         self.stop_stream();
         self.seg = Segmenter::default();
         self.fence.cancel();
@@ -212,6 +222,11 @@ impl Mic {
         let Some(target) = self.asking.take() else {
             return;
         };
+        // Not decided yet (macOS answers only granted or denied): still asking.
+        if permission == MicPermission::Undetermined {
+            self.asking = Some(target);
+            return;
+        }
         if permission != MicPermission::Granted {
             return self.cannot_record(target, DENIED.into());
         }
@@ -238,13 +253,9 @@ impl Mic {
         self.stream = Some(stream);
         self.since = Some(self.now);
         self.fence.start(&target);
-        if std::mem::take(&mut self.want_stop) {
-            self.stop();
-        }
     }
 
     fn cannot_record(&mut self, target: Target, why: String) {
-        self.want_stop = false;
         self.denied = Some(why.clone());
         self.notice = Some(Notice {
             target,
@@ -307,7 +318,7 @@ impl Shell {
     /// else start or stop recording into `target`'s draft.
     pub fn press_mic(&mut self, target: &Target) {
         let mic = &mut self.mic;
-        if mic.recording(target) {
+        if mic.recording(target) || mic.asking(target) {
             return mic.stop();
         }
         match mic.shown(target).cloned() {
@@ -346,6 +357,32 @@ impl Shell {
                 });
             }
             known => mic.permitted(known),
+        }
+    }
+
+    /// The renderer's pointer down on the mic: it starts, and its release decides
+    /// ([`Self::click_mic`]).
+    pub fn mouse_down_mic(&mut self, target: &Target) {
+        let started = !(self.mic.recording(target) || self.mic.asking(target));
+        self.mic.hold = Some((Instant::now(), started));
+        if started {
+            self.press_mic(target);
+        }
+    }
+
+    /// A click on the mic. The mouse's ends a press: it stops a hold over [`HOLD`], or the tap
+    /// that did not start the recording. The keyboard's and accessibility's toggle, as the
+    /// renderer's click with detail 0.
+    pub fn click_mic(&mut self, target: &Target, mouse: bool) {
+        if !mouse {
+            return self.press_mic(target);
+        }
+        let mic = &mut self.mic;
+        let Some((at, started)) = mic.hold.take() else {
+            return;
+        };
+        if (!started || at.elapsed() > HOLD) && (mic.recording(target) || mic.asking(target)) {
+            mic.stop();
         }
     }
 
