@@ -88,7 +88,7 @@ fn the_same_effort_name_on_another_host_is_its_own_effort() {
             .is_empty()
     );
     let shown = n.observe(&effort("local", "e", vec![ask("a", "q")]), None);
-    assert_eq!(shown[0].target, Target::worker("local", "e", "a"));
+    assert_eq!(shown[0].target, Some(Target::worker("local", "e", "a")));
 }
 
 #[test]
@@ -166,11 +166,68 @@ fn a_click_opens_the_exact_host_effort_and_worker_it_was_posted_for() {
     assert_eq!(
         n.take_clicked(),
         [
-            Target::worker("studio", "e", "block:2"),
-            Target::session("studio", "e"),
+            Some(Target::worker("studio", "e", "block:2")),
+            Some(Target::session("studio", "e")),
         ]
     );
     assert!(n.take_clicked().is_empty());
+}
+
+/// Settings' test names no target: its click only brings the window forward.
+#[test]
+fn a_click_on_the_test_opens_nothing() {
+    let n = Notes::default();
+    let test = Note {
+        key: "test 1".into(),
+        kind: None,
+        title: "ASK example · Effort".into(),
+        body: String::new(),
+        target: None,
+    };
+    assert_eq!(notes::info(&test), [("test".to_owned(), "1".to_owned())]);
+    n.on_click(Arc::new(|| {}))(Click {
+        id: notes::id(&test),
+        info: notes::info(&test),
+    });
+    assert_eq!(n.take_clicked(), [None]);
+}
+
+/// `inboxNotes` with `kinds`: a kind turned off, or every kind with System notifications off,
+/// is seen without notifying, so turning it on again shows nothing that came meanwhile; what
+/// comes after it is on notifies.
+#[test]
+fn a_kind_turned_off_is_seen_without_notifying_and_stays_seen() {
+    use crate::settings::notifications::Prefs;
+    let done = |id: &str| item(InboxKind::Done, id, Some("b"), id);
+    let mut n = Notes::default();
+    n.observe(&effort("local", "e", vec![]), None);
+    n.set_prefs(Prefs {
+        done: false,
+        ..Prefs::default()
+    });
+    let shown = n.observe(&effort("local", "e", vec![ask("a", "q"), done("d1")]), None);
+    assert_eq!(titles(&shown), ["Ask ask-a · e"]);
+    n.set_prefs(Prefs {
+        on: false,
+        ..Prefs::default()
+    });
+    let all = vec![ask("a", "q"), done("d1"), ask("c", "r"), done("d2")];
+    assert!(
+        n.observe(&effort("local", "e", all.clone()), None)
+            .is_empty()
+    );
+    // false → true: nothing seen while off comes back.
+    n.set_prefs(Prefs::default());
+    assert!(
+        n.observe(&effort("local", "e", all.clone()), None)
+            .is_empty()
+    );
+    let mut next = all;
+    next.push(done("d3"));
+    assert_eq!(
+        titles(&n.observe(&effort("local", "e", next), None)),
+        ["Done d3 · e"]
+    );
 }
 
 fn temp(name: &str) -> PathBuf {
@@ -650,4 +707,66 @@ fn on_this_mac_the_installed_app_and_a_real_helper() {
             .unwrap();
         eprintln!("{} <- {:?}", to.key("composer"), text);
     }
+}
+
+/// `needsYouTotal`: every host's and effort's actionable questions and fresh merge decisions;
+/// completions and a stale merge decision do not count, nor does Settings → Notifications.
+#[test]
+fn the_dock_badge_counts_what_needs_you_everywhere() {
+    use crate::model::{HostState, Navigator};
+    let stale = InboxItem {
+        actionable: false,
+        ..item(InboxKind::Merge, "merge-8", None, "PR 8")
+    };
+    let nav = |sessions| {
+        Navigator::new(
+            vec![
+                ("local".into(), HostState::Available),
+                ("studio".into(), HostState::Available),
+            ],
+            sessions,
+        )
+    };
+    let full = nav(vec![
+        effort(
+            "local",
+            "e",
+            vec![
+                ask("a", "q"),
+                item(InboxKind::Merge, "merge-7", None, "PR 7"),
+                item(InboxKind::Done, "done-b", Some("b"), "Done"),
+                stale,
+            ],
+        ),
+        effort("studio", "e", vec![ask("a", "q")]),
+    ]);
+    assert_eq!(super::needs_you_total(&full), 3);
+    assert_eq!(super::needs_you_total(&nav(vec![])), 0);
+}
+
+/// The window sets the badge when the count changes, also with System notifications off, and
+/// clears it (records zero) once nothing needs you.
+#[test]
+fn the_window_follows_the_count_whatever_notifications_say() {
+    use crate::model::{HostState, Navigator};
+    use crate::settings::notifications::Prefs;
+    let mut rt = crate::tests::window_sized((960.0, 600.0));
+    let badge = |rt: &mut rune::Runtime<crate::Shell>, inbox: Vec<InboxItem>| {
+        let mut out = None;
+        rt.update(|s, _| {
+            s.notes.set_prefs(Prefs {
+                on: false,
+                ..Prefs::default()
+            });
+            s.nav = Navigator::new(
+                vec![("local".into(), HostState::Available)],
+                vec![effort("local", "e", inbox)],
+            );
+            s.update_badge();
+            out = s.notes.badge;
+        });
+        out
+    };
+    assert_eq!(badge(&mut rt, vec![ask("a", "q"), ask("b", "r")]), Some(2));
+    assert_eq!(badge(&mut rt, vec![]), Some(0));
 }
