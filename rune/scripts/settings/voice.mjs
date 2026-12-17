@@ -3,7 +3,10 @@
 // EFFORT_RUNE_STATE, the stage's apps for the dictation helper, its inspector), each recorded. Before each client
 // the stage's own global burst.json selects an Ollama model that is not installed, so both open on the missing
 // state; then the options, Refresh models, and Whisper picked, which each client saves through the stage's owner.
-// Each step logs the page's rects, its status and the saved selection. The helper asks this Mac's Ollama what is
+// Each step logs the page's rects, its status and the saved selection; the select is also opened by keyboard
+// and closed with Escape. Last, Appearance and Notifications (which share SettingsGroup with Voice) are captured
+// beside Electron. VOICE_THEME=dark draws both dark (Electron's System mode emulated dark over CDP, Rune
+// --theme dark), as the Notifications driver does. The helper asks this Mac's Ollama what is
 // installed (read only); nothing is pulled, the microphone is never opened, and ~/.rex-effort is never read.
 // Hold mac-live-slot. Source the stage's env.sh:
 //
@@ -88,6 +91,7 @@ async function openElectron() {
     await cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
   });
   await cdp.send("Page.startScreencast", { format: "jpeg", quality: 70, maxWidth: 1280, maxHeight: 820 });
+  if (env0.VOICE_THEME === "dark") await page.emulateMedia({ colorScheme: "dark" });
   await page.evaluate(() => { location.hash = "#/settings/voice"; });
   const trigger = page.locator('[aria-label="Transcription model"]');
   await until("Electron's Voice page", () => trigger.count());
@@ -102,7 +106,11 @@ async function openElectron() {
       status: (row?.querySelector("[role=status]")?.innerText ?? "").split("\n").filter(Boolean).join(" "),
       selected: select?.textContent.trim(), selectDisabled: disabled(select), refreshDisabled: disabled(refresh),
       refresh: r(refresh), select: r(select), row: r(row),
-      options: [...document.querySelectorAll("[role=option]")].map(o => ({ name: o.textContent.trim(), disabled: o.getAttribute("aria-disabled") === "true" || o.hasAttribute("data-disabled") })),
+      // Only an open popup's options: a closed select keeps its items in the DOM, hidden.
+      options: [...document.querySelectorAll("[role=option]")].filter(o => o.checkVisibility())
+        .map(o => ({ name: o.textContent.trim(), disabled: o.getAttribute("aria-disabled") === "true" || o.hasAttribute("data-disabled") })),
+      expanded: select?.getAttribute("aria-expanded") === "true",
+      focused: document.activeElement === select ? "voice-model" : document.activeElement?.getAttribute("role") === "option" ? "option" : document.activeElement?.tagName ?? null,
     };
   });
   const settled = () => until("Electron's models", async () => { const m = await measure(); return !m.status.startsWith("Checking local models") && m; });
@@ -126,13 +134,23 @@ async function openElectron() {
     escape: async () => { await page.keyboard.press("Escape"); await delay(250); },
     refresh: async () => { await page.getByRole("button", { name: "Refresh models" }).click(); await delay(150); },
     whisper: async () => { await trigger.click(); await delay(250); await page.getByRole("option", { name: WHISPER, exact: true }).click(); },
+    keyOpen: async () => { await trigger.focus(); await page.keyboard.press("Space"); await delay(300); },
+    // The pages that share SettingsGroup with Voice, unchanged beside it: their groups' rects.
+    page: async name => {
+      await page.evaluate(n => { location.hash = n === "appearance" ? "#/settings" : `#/settings/${n}`; }, name);
+      await until(`Electron's ${name} page`, () => page.locator(name === "appearance" ? '[aria-label="Follow the system appearance"]' : "#notifications-test").count());
+      await delay(500);
+      return page.evaluate(() => [...document.querySelectorAll("[data-slot=settings-group]")].filter(g => g.checkVisibility())
+        .map(g => { const b = g.getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map(v => +v.toFixed(2)); }));
+    },
   };
 }
 
 // ---- The bare Rune binary, in front so the system's accessibility tree is complete, driven by its inspector.
 const flatten = node => [node, ...(node.children ?? []).flatMap(flatten)];
 async function openRune(size) {
-  const child = spawn(rune, ["--inspect-socket", "stdin", "--size", `${size[0]}x${size[1]}`], {
+  const theme = env0.VOICE_THEME === "dark" ? ["--theme", "dark"] : [];
+  const child = spawn(rune, ["--inspect-socket", "stdin", "--size", `${size[0]}x${size[1]}`, ...theme], {
     env: { ...env0, EFFORT_RUNE_ENGINE: "installed", EFFORT_RUNE_STATE: runeState, EFFORT_RUNE_APPS: join(stage, "apps") },
     stdio: ["pipe", "pipe", "pipe"],
   });
@@ -170,6 +188,10 @@ async function openRune(size) {
       selected: n("voice-model")?.description?.match(/now (.+?)\. /)?.[1], selectDisabled: off("voice-model"), refreshDisabled: off("voice-refresh"),
       refresh: r("voice-refresh"), select: r("voice-model"), row: r("voice-model-row"),
       options: t.nodes.filter(x => x.key?.startsWith("voice-model-option:")).map(x => ({ name: x.name, disabled: !!x.states?.includes("disabled") })),
+      expanded: !!n("voice-model")?.states?.includes("expanded"),
+      focused: (k => k === "voice-model" ? k : k?.startsWith("voice-model-option:") ? "option" : k ?? null)(t.nodes.find(x => x.states?.includes("focused"))?.key),
+      optionsAx: t.nodes.filter(x => x.key?.startsWith("voice-model-option:"))
+        .map(x => ({ key: x.key, role: x.role, name: x.name, description: x.description, states: x.states, actions: x.actions })),
       ax: ["settings-section-voice", "voice-refresh", "voice-model", "voice-model-status"].map(n).filter(Boolean)
         .map(x => ({ key: x.key, role: x.role, name: x.name, description: x.description, states: x.states, actions: x.actions })),
     };
@@ -210,6 +232,30 @@ async function openRune(size) {
     escape: async () => { await input({ type: "key", name: "Escape" }); await delay(250); },
     refresh: () => click("voice-refresh"),
     whisper: async () => { await click("voice-model"); await click("voice-model-option:whisper"); },
+    keyOpen: async () => {
+      await input({ focus_key: "voice-model" });
+      await input({ type: "key", name: " " });
+      await delay(300);
+      // The open options' own receipt, for native AX while they show.
+      if (env0.VOICE_AX_WAIT) {
+        const t = await tree();
+        const receipt = join(out, "rune-options-receipt.json");
+        writeFileSync(receipt, JSON.stringify({ pid: child.pid, binary: rune, sha256: sha(rune), ids: t.nodes
+          .filter(n => n.key?.startsWith("voice-model")).map(n => n.key) }, null, 1));
+        log("options-receipt", { pid: child.pid, receipt });
+        await until("the AX collector's continue-options", () => existsSync(join(out, "continue-options")), 600000);
+        rmSync(join(out, "continue-options"));
+      }
+    },
+    page: async name => {
+      await click(`settings-section-${name}`);
+      await until(`Rune's ${name} page`, async () => (await tree()).nodes.some(n => n.key === (name === "appearance" ? "appearance-mode-system" : "notifications-test")));
+      await delay(500);
+      // Appearance's Theme tiles are a group keyed appearance-theme, not a SettingsGroup card.
+      return (await tree()).tree.elements
+        .filter(e => e.key === "appearance-theme" || (e.key?.endsWith("-group") && !e.key.startsWith("settings-nav")))
+        .map(e => e.rect.map(v => +v.toFixed(2))).sort((a, b) => a[1] - b[1]);
+    },
   };
 }
 
@@ -224,10 +270,21 @@ async function steps(client, open) {
   await w.escape();
   await w.refresh();
   record(client, "refreshed", await w.settled());
+  // The keyboard: Space opens the options, Escape closes them and leaves focus on the select, Settings open.
+  await w.keyOpen();
+  record(client, "keyboard-open", await w.measure());
+  await w.snap("keyboard-open");
+  await w.escape();
+  record(client, "keyboard-escape", await w.measure());
   await w.whisper();
   await until(`${client}'s saved Whisper`, () => selection() === "whisper");
   record(client, "whisper", await w.settled());
   await w.snap("whisper");
+  for (const name of ["appearance", "notifications"]) {
+    results[client][`page-${name}`] = { groups: await w.page(name) };
+    log("page", { client, name, groups: results[client][`page-${name}`].groups });
+    await w.snap(name);
+  }
   await w.quit();
 }
 
@@ -247,12 +304,21 @@ try {
     evidence: readdirSync(out).length });
   // Per step: the same status, selection, saved value, options and control sizes in both clients.
   const size = r => r && r.slice(2).map(Math.round).join("x");
-  const parity = Object.keys(results.electron).map(step => {
+  const groups = ["appearance", "notifications"].map(name => {
+    const [e, r] = [results.electron[`page-${name}`]?.groups, results.rune[`page-${name}`]?.groups];
+    return { name, electron: e?.map(size), rune: r?.map(size), same: JSON.stringify(e?.map(size)) === JSON.stringify(r?.map(size)) };
+  });
+  log("shared-groups", { groups });
+  const parity = Object.keys(results.electron).filter(step => !step.startsWith("page-")).map(step => {
     const [e, r] = [results.electron[step], results.rune[step]];
+    // While the options are open Rune's modal makes the page behind it inert, so its status leaves the tree: the
+    // status is compared with them closed, and the options only while open.
+    const open = e.expanded || r?.expanded;
     const fields = r && {
-      status: [e.status, r.status], selected: [e.selected, r.selected], saved: [e.saved, r.saved], options: [e.options, r.options],
+      ...(open ? { options: [e.options, r.options] } : { status: [e.status, r.status] }),
+      selected: [e.selected, r.selected], saved: [e.saved, r.saved], expanded: [e.expanded, r.expanded], focused: [e.focused, r.focused],
       disabled: [[e.selectDisabled, e.refreshDisabled], [r.selectDisabled, r.refreshDisabled]],
-      refresh: [size(e.refresh), size(r.refresh)], select: [size(e.select), size(r.select)],
+      refresh: [size(e.refresh), size(r.refresh)], select: [size(e.select), size(r.select)], row: [size(e.row), size(r.row)],
     };
     const same = !!fields && Object.values(fields).every(([a, b]) => JSON.stringify(a) === JSON.stringify(b));
     return { step, same, ...fields };
