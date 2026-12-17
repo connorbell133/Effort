@@ -93,6 +93,8 @@ pnpm --dir ../engine/node install --frozen-lockfile && pnpm --dir ../engine/node
 bash scripts/preview/proof.sh dist/*.dmg ../engine/node/dist
 ```
 
+To check against the published app instead of the fixture, download the release DMG that the script pins and run `bash scripts/preview/proof.sh dist/*.dmg --released PATH_TO_EFFORT.dmg`. It stages that `Effort.app` in the temporary folder, runs its engine with its own runtime and removes the copy afterwards.
+
 ## Check the shell
 
 From `rune/`, run the same checks as the Apple Silicon CI job:

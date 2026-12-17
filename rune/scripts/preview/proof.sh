@@ -5,12 +5,26 @@
 # machine's node as its runtime. It is not the released Electron app. HOME stays the real one, and
 # the fixture owner gets its own config, state and a Rex address with no server behind it.
 # The fixture folder is left in /private/tmp for inspection; only the launched processes are stopped.
+# With --released, the engine is instead the Effort.app inside the published release DMG pinned below,
+# run by its own runtime. It is staged in the fixture folder, never in an Applications folder, its
+# window is never opened, and the copy is removed afterwards.
 # Usage: proof.sh PREVIEW.dmg ENGINE_DIST   (ENGINE_DIST: pnpm --dir engine/node build --engine-only)
+#        proof.sh PREVIEW.dmg --released EFFORT.dmg
 set -euo pipefail
+# https://github.com/connorbell133/Effort/releases/download/v0.1.4-rc.3/Effort-0.1.4-rc.3-arm64.dmg
+released_version=0.1.4-rc.3
+released_sha256=4183883377230b3702df31ca65b5c43659c33765f8f915c037f319253ea2dc6d
+
 dmg=${1:?preview DMG}
-engine=$(cd "${2:?built engine directory}" && pwd)
-repo=$(cd "$(dirname "$0")/../../.." && pwd)
-node=$(command -v node)
+released=''
+if [[ ${2:-} == --released ]]; then
+  released=${3:?released Effort DMG}
+  echo "$released_sha256  $released" | shasum -a 256 -c - >/dev/null || { echo "FAIL: not the pinned Effort $released_version DMG" >&2; exit 1; }
+else
+  engine=$(cd "${2:?built engine directory}" && pwd)
+  repo=$(cd "$(dirname "$0")/../../.." && pwd)
+  node=$(command -v node)
+fi
 
 # Short, because the owner's Unix socket path has a length limit.
 fixture=$(mktemp -d /private/tmp/rune-proof.XXXXXX)
@@ -34,6 +48,11 @@ cleanup() {
   stop "$relay_pid" || true
   stop "$preview_pid" || true
   stop "$owner_pid" || true
+  if [[ -n $released ]]; then
+    for _ in $(seq 50); do [[ -n $owner_pid ]] && kill -0 "$owner_pid" 2>/dev/null || break; sleep 0.2; done
+    # A second app with Effort's bundle identifier is not left lying around.
+    rm -rf -- "${fixture:?}/Applications/Effort.app"
+  fi
   echo "fixture kept at $fixture"
 }
 trap cleanup EXIT
@@ -41,9 +60,9 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 await() { for _ in $(seq 150); do "$@" >/dev/null 2>&1 && return; sleep 0.2; done; return 1; }
 
 id=com.connorbell133.effort.rune-preview
-echo "environment: macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion)), $(sysctl -n hw.model), $(uname -m), node $("$node" -v)"
+echo "environment: macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion)), $(sysctl -n hw.model), $(uname -m)"
 
-mkdir -p "$apps" "$fixture/volume" "$desktop/MacOS" "$desktop/Resources/bin" "$desktop/Resources/engine/node"
+mkdir -p "$apps" "$fixture/volume"
 hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$fixture/volume" "$dmg"
 mounted=true
 [[ $(readlink "$fixture/volume/Applications") == /Applications ]] || fail "the DMG has no Applications link"
@@ -56,15 +75,29 @@ key() { plutil -extract "$1" raw -o - "$app/Contents/Info.plist"; }
 codesign --verify --deep --strict "$app"
 echo "PASS package: $id $(key CFBundleShortVersionString), arm64, signature verifies, copied from the DMG"
 
-ln -s "$node" "$desktop/MacOS/Effort"
-cp "$repo/bin/rex-effort-engine" "$desktop/Resources/bin/"
-cp -R "$engine/." "$desktop/Resources/engine/node/"
-plutil -create xml1 "$desktop/Info.plist"
-plutil -insert CFBundleIdentifier -string com.connorbell133.effort "$desktop/Info.plist"
+if [[ -n $released ]]; then
+  hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$fixture/volume" "$released"
+  mounted=true
+  ditto "$fixture/volume/Effort.app" "$apps/Effort.app"
+  hdiutil detach -quiet "$fixture/volume"
+  mounted=false
+  [[ $(plutil -extract CFBundleShortVersionString raw -o - "$desktop/Info.plist") == "$released_version" ]] || fail "released version"
+  codesign --verify --deep --strict "$apps/Effort.app" || fail "the released app's signature does not verify"
+  spctl --assess --type execute "$apps/Effort.app" || fail "Gatekeeper rejects the released app"
+  echo "PASS engine: released Effort $released_version from the pinned DMG, signature and Gatekeeper assessment pass"
+else
+  mkdir -p "$desktop/MacOS" "$desktop/Resources/bin" "$desktop/Resources/engine/node"
+  ln -s "$node" "$desktop/MacOS/Effort"
+  cp "$repo/bin/rex-effort-engine" "$desktop/Resources/bin/"
+  cp -R "$engine/." "$desktop/Resources/engine/node/"
+  plutil -create xml1 "$desktop/Info.plist"
+  plutil -insert CFBundleIdentifier -string com.connorbell133.effort "$desktop/Info.plist"
+  echo "engine: fixture (checkout build run by node $("$node" -v))"
+fi
 
 ping() {
   (echo '{"id":1,"op":"ping"}'; sleep 2) |
-    "${owner_env[@]}" "$node" "$desktop/Resources/bin/rex-effort-engine" serve --connect-only 2>/dev/null |
+    "${owner_env[@]}" ELECTRON_RUN_AS_NODE=1 "$desktop/MacOS/Effort" "$desktop/Resources/bin/rex-effort-engine" serve --connect-only 2>/dev/null |
     grep -q '"runtime":"typescript"'
 }
 ping && fail "an owner was already listening before the launch"
@@ -76,12 +109,12 @@ preview_pid=$(pgrep -f "$preview\$")
 [[ $preview_pid =~ ^[0-9]+$ ]] || fail "expected one preview process, got: $preview_pid"
 relay="$desktop/MacOS/Effort $desktop/Resources/bin/rex-effort-engine serve --connect"
 relay_started() { relay_pid=$(pgrep -P "$preview_pid") && [[ $(ps -o command= -p "$relay_pid") == "$relay" ]]; }
-await relay_started || fail "the preview did not start the fixture app's engine relay"
+await relay_started || fail "the preview did not start the staged app's engine relay"
 await test -S "$fixture/state/serve.sock" || fail "no owner socket"
 ping || fail "the owner did not answer"
 owner_pid=$(lsof -t "$fixture/state/serve.sock" | sort -u)
 [[ $owner_pid =~ ^[0-9]+$ ]] || fail "expected one owner process, got: $owner_pid"
-echo "PASS launch: preview $preview_pid started relay $relay_pid from the fixture Effort.app; owner $owner_pid answers"
+echo "PASS launch: preview $preview_pid started relay $relay_pid from the staged Effort.app; owner $owner_pid answers"
 
 kill "$preview_pid"
 gone() { ! kill -0 "$1" 2>/dev/null; }
@@ -95,7 +128,7 @@ rm -rf -- "${fixture:?}/Applications/Effort Rune Preview.app"
 [[ ! -e $app ]] || fail "the preview is still installed"
 [[ -f $desktop/Info.plist ]] || fail "uninstall touched Effort.app"
 ping || fail "the owner stopped answering after uninstall"
-echo "PASS uninstall: the preview is removed; the fixture Effort.app and its owner are untouched"
+echo "PASS uninstall: the preview is removed; the staged Effort.app and its owner are untouched"
 # Reported and left alone: on a Mac that has used a preview, these may be someone's.
 id_paths=("Preferences/$id.plist" "Saved Application State/$id.savedState" "Caches/$id")
 for data in "${id_paths[@]}"; do

@@ -44,8 +44,9 @@ jobs:
         run: bash scripts/headless-smoke.sh
 
   preview:
-    # A fresh hosted Mac: package the preview, then install, launch, quit and uninstall it against a
-    # fixture engine. It does not install the released Effort app or interact with the window.
+    # A fresh hosted Mac: package the preview, then install, launch, quit and uninstall it, first
+    # against a fixture engine and then against the engine in a pinned released Effort app (staged in
+    # a temporary folder). It does not run Rex or interact with a window.
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -67,3 +68,8 @@ jobs:
         run: bash rune/scripts/preview/package.sh
       - name: Install, launch, quit and uninstall
         run: bash rune/scripts/preview/proof.sh rune/dist/*.dmg engine/node/dist
+      - name: Install, launch and quit against the released Effort 0.1.4-rc.3 engine
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/Effort-release.dmg" \
+            https://github.com/connorbell133/Effort/releases/download/v0.1.4-rc.3/Effort-0.1.4-rc.3-arm64.dmg
+          bash rune/scripts/preview/proof.sh rune/dist/*.dmg --released "$RUNNER_TEMP/Effort-release.dmg"
