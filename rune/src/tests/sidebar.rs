@@ -366,3 +366,58 @@ fn a_window_without_a_state_folder_saves_nothing() {
     let rt = observed((1216.0, 600.0));
     assert_eq!(width(&rt), 272.0);
 }
+
+/// ⌘B as macOS sends it, with `logo` set beside `cmd`, collapses and restores the sidebar and saves
+/// it, as the toggle does; `isSidebarToggleShortcut` refuses it only with Shift or Option.
+#[test]
+fn the_native_command_b_toggles_and_saves_the_sidebar() {
+    let path = state_file("shortcut");
+    let mut rt = launched((1216.0, 600.0), &path);
+    let chord = |rt: &mut Runtime<Shell>, mods: Mods| {
+        rt.key(KeyEvent {
+            key: Key::Command('b'),
+            mods,
+        });
+        rt.settle_all();
+        rt.frame(0.0);
+    };
+    let native = Mods {
+        cmd: true,
+        logo: true,
+        ..Default::default()
+    };
+    for refused in [
+        Mods {
+            shift: true,
+            ..native
+        },
+        Mods {
+            alt: true,
+            ..native
+        },
+    ] {
+        chord(&mut rt, refused);
+        assert!(node(&tree(&rt), "sidebar").is_some(), "{refused:?}");
+    }
+    chord(&mut rt, native);
+    assert!(
+        node(&tree(&rt), "sidebar").is_none(),
+        "native ⌘B collapses it"
+    );
+    let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved["chat_thread_sidebar_open"], false);
+    chord(&mut rt, native);
+    assert_eq!(width(&rt), 272.0, "and restores it");
+
+    act(&mut rt, "sidebar-toggle", Action::Click);
+    assert!(
+        node(&tree(&rt), "sidebar").is_none(),
+        "the toggle collapses it too"
+    );
+    let rt = launched((1216.0, 600.0), &path);
+    assert!(
+        node(&tree(&rt), "sidebar").is_none(),
+        "and a relaunch keeps it collapsed"
+    );
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}

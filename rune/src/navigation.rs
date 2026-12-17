@@ -208,16 +208,8 @@ pub fn on_key(s: &mut Shell, event: &KeyEvent, tx: &mut Tx) -> bool {
         Key::BrowserForward => s.forward(tx),
         _ if event.is_command('[') => s.back(tx),
         _ if event.is_command(']') => s.forward(tx),
-        // `isSidebarToggleShortcut`: ⌘B with neither Shift nor Option.
-        _ if event.is_command('b')
-            && event.mods
-                == (Mods {
-                    cmd: true,
-                    ..Mods::default()
-                }) =>
-        {
-            s.toggle_sidebar(tx)
-        }
+        // `isSidebarToggleShortcut`: ⌘B with neither Shift nor Option. A native ⌘ also sets `logo`.
+        _ if event.is_command('b') && !event.mods.shift && !event.mods.alt => s.toggle_sidebar(tx),
         _ if event.is_command('=') || event.is_command('+') => s.zoom_to(s.zoom_level + 0.5),
         _ if event.is_command('-') => s.zoom_to(s.zoom_level - 0.5),
         _ if event.is_command('0') => s.zoom_to(0.0),
