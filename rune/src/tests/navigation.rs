@@ -361,3 +361,54 @@ fn an_inbox_report_opens_its_workers_conversation_on_its_host() {
     command(&mut rt, '[');
     assert_eq!(selected_rows(&tree(&rt)), [other.key("worker")]);
 }
+
+#[test]
+fn folders_fold_by_keyboard_and_a_link_opens_only_its_own() {
+    let mut rt = observed((1280.0, 800.0));
+    let local = Target::session("local", "atlas");
+    let studio = Target::session("studio", "atlas");
+    let worker = Target::worker("studio", "atlas", "b");
+    let shown = |rt: &Runtime<Shell>, t: &Target| node(&tree(rt), &t.key("worker")).is_some();
+    assert!(
+        shown(&rt, &worker),
+        "the fixture's scenes have every folder open"
+    );
+
+    for session in [&local, &studio] {
+        act(&mut rt, &session.key("session"), Action::Focus);
+        press(&mut rt, Key::Left);
+    }
+    assert!(!shown(&rt, &worker));
+    let chevron = node(&tree(&rt), &studio.key("collapse")).unwrap();
+    assert_eq!(chevron["name"], "Expand Atlas");
+    assert!(!has_state(&chevron, "expanded"), "{chevron}");
+    assert_eq!(
+        focused(&rt).as_deref(),
+        Some(studio.key("session").as_str())
+    );
+
+    // A route reveals its own folder; the other stays as the human left it.
+    follow(&mut rt, &route::link(&worker));
+    assert!(shown(&rt, &worker));
+    assert!(
+        node(
+            &tree(&rt),
+            &Target::worker("local", "atlas", "a").key("worker")
+        )
+        .is_none()
+    );
+
+    act(&mut rt, &local.key("session"), Action::Focus);
+    press(&mut rt, Key::Right);
+    assert!(has_state(
+        &node(&tree(&rt), &local.key("collapse")).unwrap(),
+        "expanded"
+    ));
+}
+
+#[test]
+fn a_live_windows_folders_start_closed() {
+    let h = crate::navigation::History::default();
+    assert!(!h.folder_open("session:local:x", true));
+    assert!(h.folder_open("session:local:x", false));
+}

@@ -140,6 +140,7 @@ impl Shell {
             }
         };
         self.nav.open(target.clone());
+        self.history.reveal(&target);
         self.read_selection(target);
         if let Some(open) = self
             .nav

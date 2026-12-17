@@ -260,7 +260,7 @@ fn replays_the_navigation_fixture_through_the_window() {
             // Only local presentation acts: an effort row's menu trigger, the workspace panel's
             // toggle and its Config disclosure and burst rows (which open a worker), Back and Forward.
             if n["key"].as_str().is_some_and(|k| {
-                ["row-menu:", "burst-config:", "burst:"]
+                ["row-menu:", "burst-config:", "burst:", "collapse:"]
                     .iter()
                     .any(|p| k.starts_with(p))
                     || ["right-panel-toggle", "history-back", "history-forward"].contains(&k)
@@ -785,6 +785,11 @@ fn a_late_read_never_reaches_the_window_and_a_restarted_engine_is_read_again() {
     assert!(!Value::from(nodes).to_string().contains("0/1"));
     let a = Target::worker("local", "Atlas", "block:a");
     let b = Target::worker("local", "Atlas", "block:b");
+    // A live window's folders start closed.
+    rt.update(|s, _| {
+        s.history
+            .set_folder(Target::session("local", "Atlas").key("session"), true)
+    });
     pump(&mut rt, "the board", |n| {
         node(n, &a.key("worker")).is_some()
     });
@@ -851,6 +856,10 @@ fn a_late_read_never_reaches_the_window_and_a_restarted_engine_is_read_again() {
     };
     rt.click("right-panel-toggle");
     rt.settle_all();
+    rt.frame(0.0);
+    // `offeredTab`: no Session read, so no Session tab, and the panel opens on Inbox.
+    assert!(!drawn(&rt, "inspector-tab:session") && drawn(&rt, "inspector-inbox"));
+    rt.click("inspector-tab:work");
     rt.frame(0.0);
     assert!(drawn(&rt, "panel-unread"));
     assert!(!drawn(&rt, "session-note"));
@@ -1272,6 +1281,11 @@ fn needs_you_answer_and_a_lost_acknowledgement_agree_everywhere() {
     let a = Target::worker("local", "Atlas", "block:a");
     let b = Target::worker("local", "Atlas", "block:b");
     let scope = Target::session("local", "Atlas");
+    // A live window's folders start closed.
+    rt.update(|s, _| {
+        s.history
+            .set_folder(Target::session("local", "Atlas").key("session"), true)
+    });
     pump(&mut rt, "the board", |n| {
         node(n, &a.key("worker")).is_some()
     });

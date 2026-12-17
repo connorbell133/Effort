@@ -469,3 +469,9 @@ pub static WORDMARK: Icon = Icon::svg(
 );
 /// `aspect-[5089/1495] h-5`.
 pub const WORDMARK_SIZE: (f32, f32) = (20.0 * 5089.0 / 1495.0, 20.0);
+lucide!(
+    CIRCLE_HELP,
+    "circle-question-mark",
+    "2",
+    r#"<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>"#
+);

@@ -6,7 +6,7 @@
 //! when it was left (the row a keyboard opened something from) and where the sidebar was
 //! scrolled. A transcript's own offset is already kept per host-qualified worker (`Shell::scroll`).
 
-use rune::{Key, KeyEvent, Tx};
+use rune::{Key, KeyEvent, Mods, Tx};
 
 use crate::Shell;
 use crate::model::Selection;
@@ -23,9 +23,29 @@ pub struct History {
     back: Vec<Entry>,
     forward: Vec<Entry>,
     next: u64,
+    /// Session folders opened or closed here, by session key (`Sidebar.tsx`'s `expanded`).
+    folders: std::collections::HashMap<String, bool>,
 }
 
 impl History {
+    /// `isOpen`: a live window's folders start closed, so other sessions never push the open row
+    /// away; the fixture's scenes were captured with every folder open.
+    pub fn folder_open(&self, key: &str, live: bool) -> bool {
+        self.folders.get(key).copied().unwrap_or(!live)
+    }
+
+    pub fn set_folder(&mut self, key: String, open: bool) {
+        self.folders.insert(key, open);
+    }
+
+    /// A route reveals its own folder and leaves every other one as it was.
+    pub fn reveal(&mut self, target: &crate::model::Target) {
+        self.folders.insert(
+            crate::model::Target::session(&target.host, &target.session).key("session"),
+            true,
+        );
+    }
+
     pub fn can_go_back(&self) -> bool {
         !self.back.is_empty()
     }
@@ -130,6 +150,21 @@ pub fn on_key(s: &mut Shell, event: &KeyEvent, tx: &mut Tx) -> bool {
         _ if event.is_command('=') || event.is_command('+') => s.zoom_to(s.zoom_level + 0.5),
         _ if event.is_command('-') => s.zoom_to(s.zoom_level - 0.5),
         _ if event.is_command('0') => s.zoom_to(0.0),
+        // The sidebar's arrow keys move between rows, so its chevrons are not in their order:
+        // Left and Right on a session's row close and open its folder.
+        Key::Left | Key::Right if event.mods == Mods::default() => {
+            match tx
+                .focused()
+                .filter(|k| k.starts_with("session:"))
+                .map(str::to_owned)
+            {
+                Some(key) => {
+                    s.history.set_folder(key, event.key == Key::Right);
+                    true
+                }
+                None => false,
+            }
+        }
         _ => false,
     }
 }

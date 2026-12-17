@@ -30,6 +30,10 @@ A host that is configured but not answering shows `host-unavailable`, and the wi
 
 **Go back** and **Go forward** sit beside the wordmark, as in Electron, and ⌘[ and ⌘] (or a Back key) do the same. Every open (a row, an Inbox report, a link) is an entry. Back reopens the previous entry by identity, so a worker that has gone shows `worker-not-found`. It puts the sidebar's scroll back and returns focus to the control that had it when the entry was left, which is the row a keyboard opened. Each transcript keeps its own scroll, as before.
 
+A session's folder opens and closes from its chevron, or with Left and Right on its row (the sidebar's arrow keys move between rows, so the chevron is not in their order). Closed, it shows its questions waiting, else its count of blocks. A live window's folders start closed, as the renderer's do, and a link or an open reveals only its own folder. The fixture's scenes keep every folder open.
+
+A live window reads no harness session, so its workspace panel has no Session tab and opens on Inbox, as a browser on the gateway does (`offeredTab`).
+
 The workspace panel's tabs are a tab list: Tab reaches the open tab, Left and Right (and Home and End) move between tabs and wrap, and Return or Space opens one, as Base UI's tabs do.
 
 ⌘=, ⌘− and ⌘0 zoom the window as Electron's View menu does: a factor of 1.2 per half step, from 25 % to 500 %. The zoom is multiplied by the system text size (`RUNE_TEXT_SCALE` sets it for headless runs). The window lays out in fewer points, so at 200 % text a 1440-point window docks no panel and opens it as a sheet, as the renderer's rem layout does. The block's title keeps its whole name while the harness name and checkout chip give way. Below 768 points (1024 at 200 %), the renderer moves the sidebar into a drawer; Rune has no drawer yet, so its chat column there is too narrow for the title. The zoom is not saved between launches.

@@ -72,7 +72,11 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     }) {
         shell = shell.child(row_menu(menu.0, menu.1, &p));
     }
-    if let (Some(n), true, Some(_)) = (s.operator.filter_menu, s.panel == Panel::Inbox, &worker) {
+    if let (Some(n), true, Some(_)) = (
+        s.operator.filter_menu,
+        shown_panel(s) == Panel::Inbox,
+        &worker,
+    ) {
         shell = shell.child(filter_menu(s, n, &p));
     }
     shell.children(toggle)
@@ -341,13 +345,21 @@ fn sidebar_list(s: &Shell, p: &Palette) -> El {
             list = list.child(shelf(host, sessions.len(), p));
         }
         for session in sessions {
+            let target = Target::session(&session.host, &session.id);
+            let folder = s
+                .history
+                .folder_open(&target.key("session"), s.live.is_some());
             list = list.child(session_row(
                 session,
                 open,
-                s.menu.as_ref() == Some(&Target::session(&session.host, &session.id)),
+                s.menu.as_ref() == Some(&target),
+                folder,
+                &s.operator,
                 p,
             ));
-            list = session_children(list, session, open, &s.operator, p);
+            if folder {
+                list = session_children(list, session, open, &s.operator, p);
+            }
         }
     }
     list
@@ -382,7 +394,14 @@ fn shelf(host: &str, count: usize, p: &Palette) -> El {
 
 /// A session's folder row (`SidebarProjectFolderHeader`): the effort or terminal icon, its name,
 /// and the collapse chevron with the hidden row menu's place beside it (`end-1.5`, two size-6).
-fn session_row(session: &Session, open: Option<&Target>, menu_open: bool, p: &Palette) -> El {
+fn session_row(
+    session: &Session,
+    open: Option<&Target>,
+    menu_open: bool,
+    folder: bool,
+    op: &Operator,
+    p: &Palette,
+) -> El {
     let target = Target::session(&session.host, &session.id);
     let (what, glyph) = match session.kind {
         SessionKind::Effort => ("effort", &theme::EFFORT),
@@ -408,18 +427,51 @@ fn session_row(session: &Session, open: Option<&Target>, menu_open: bool, p: &Pa
                 .min_w(0.0)
                 .truncate(),
         );
+    if !folder {
+        // A closed folder says what it hides: the questions waiting, else its blocks' count.
+        let asks = session
+            .inbox
+            .iter()
+            .filter(|i| i.kind == InboxKind::Ask && i.actionable && !op.is_archived(session, i))
+            .count();
+        option = option.child(if asks > 0 {
+            row()
+                .key(target.key("needs-you"))
+                .label(format!("{asks} needs you"))
+                .gap(4.0)
+                .center_y()
+                .child(icon(&theme::CIRCLE_HELP, 12.0).color(p.warning_fg))
+                .child(text(asks.to_string()).font(XS).color(p.warning_fg))
+        } else {
+            text(session.workers.len().to_string())
+                .font(XS)
+                .color(p.muted)
+        });
+    }
+    let fold_key = target.key("session");
     let mut trailing = row()
         .pin(None, Some(4.0), Some(6.0), None) // absolute inset-y-0 end-1.5, items-center
         .child(icon_button(
-            chrome(
-                target.key("collapse"),
-                "Collapse",
-                &format!("Collapses {} in the sidebar.", session.name),
-            )
-            .label(format!("Collapse {}", session.name))
-            .expanded(true)
-            .radius(6.0),
-            &theme::CHEVRON_DOWN,
+            row()
+                .key(target.key("collapse"))
+                .role("button")
+                .label(format!(
+                    "{} {}",
+                    if folder { "Collapse" } else { "Expand" },
+                    session.name
+                ))
+                .description(format!(
+                    "Shows or hides the blocks of {} on host {} in the sidebar. Left and Right on its row do the same.",
+                    session.name, session.host
+                ))
+                .expanded(folder)
+                .hover_fill(p.accent)
+                .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                    tx.instant();
+                    s.history.set_folder(fold_key.clone(), !folder);
+                })
+                .radius(6.0),
+            if folder { &theme::CHEVRON_DOWN } else { &theme::CHEVRON_RIGHT },
             24.0,
             12.0,
             p.muted,
@@ -1890,8 +1942,10 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
             .iter()
             .any(|i| i.kind == InboxKind::Ask && !s.operator.is_archived(x, i))
     });
+    let reads_session = s.live.is_none();
+    let shown = shown_panel(s);
     let tab = |panel: Panel, id: &str, title: &'static str, glyph: &'static Icon, count: usize| {
-        let active = s.panel == panel;
+        let active = shown == panel;
         let mut el = row()
             .key(format!("inspector-tab:{id}"))
             .role("tab")
@@ -1945,7 +1999,7 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
         }
         el
     };
-    let (title, mut surface) = match s.panel {
+    let (title, mut surface) = match shown {
         Panel::Session => ("Session", session_surface(s, target, p)),
         Panel::Inbox => ("Inbox", inbox_surface(s, target, width, p)),
         Panel::Work => ("Work", empty_row("work-empty", "No tickets or PRs yet.", p)),
@@ -1956,7 +2010,7 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
         Panel::Bursts => ("Bursts", bursts_surface(s, target, p)),
     };
     // The other surfaces describe the fixture, so they must not speak for a real engine.
-    if s.live.is_some() && !matches!(s.panel, Panel::Bursts | Panel::Inbox) {
+    if s.live.is_some() && !matches!(shown, Panel::Bursts | Panel::Inbox) {
         surface = empty_row("panel-unread", "Not read from the engine in this build.", p);
     }
     let panel = col()
@@ -1978,13 +2032,10 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
                 .pr(40.0)
                 .gap(4.0)
                 .center_y()
-                .child(tab(
-                    Panel::Session,
-                    "session",
-                    "Session",
-                    &theme::ACTIVITY,
-                    0,
-                ))
+                .children(
+                    reads_session
+                        .then(|| tab(Panel::Session, "session", "Session", &theme::ACTIVITY, 0)),
+                )
                 .child(tab(Panel::Inbox, "inbox", "Inbox", &theme::INBOX, inbox))
                 .child(tab(Panel::Work, "work", "Work", &theme::LIST_TODO, 0))
                 .child(tab(Panel::Blocks, "blocks", "Blocks", &theme::BOXES, 0))
@@ -2038,6 +2089,15 @@ fn empty_row(key: &str, line: &str, p: &Palette) -> El {
         .wrap()
         .px(10.0)
         .py(6.0)
+}
+
+/// `offeredTab`: Session needs a client that reads harness sessions. A live window reads none,
+/// so it opens on Inbox and shows the effort's tabs, as a browser on the gateway does.
+fn shown_panel(s: &Shell) -> Panel {
+    match s.panel {
+        Panel::Session if s.live.is_some() => Panel::Inbox,
+        panel => panel,
+    }
 }
 
 /// `SessionSurface` with no harness session: what React says when none is recorded.
