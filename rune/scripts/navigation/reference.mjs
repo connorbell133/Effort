@@ -30,7 +30,8 @@ const log = (event, fields = {}) => {
 const link = host => `http://127.0.0.1:${port}/${host}/${encodeURIComponent(effort)}/${encodeURIComponent(blocks[0])}`;
 
 const gateway = spawn(join(root, "bin/rex-effort"), ["serve", "--http"], {
-  env: { ...process.env, REX_EFFORT_HTTP_PORT: String(port) }, stdio: ["ignore", "pipe", "pipe"],
+  env: { ...process.env, REX_EFFORT_HTTP_PORT: String(port), REX_EFFORT_WEB_ROOT: join(root, "apps/desktop/out/renderer") },
+  stdio: ["ignore", "pipe", "pipe"], detached: true, // its own group, so everything it starts stops with it
 });
 const require = createRequire(join(root, "apps/desktop/package.json"));
 const { chromium } = require("playwright-core");
@@ -147,5 +148,5 @@ try {
   log("done", { out });
 } finally {
   await browser?.close();
-  gateway.kill("SIGTERM");
+  try { process.kill(-gateway.pid, "SIGTERM"); } catch { /* already gone */ }
 }

@@ -66,7 +66,8 @@ printf '%s\n' "$rex_pid" > "$stage/rex.pid"
 printf '%s\n' "$owner" > "$stage/owner.pid"
 cat > "$stage/cleanup.sh" <<CLEANUP
 #!/usr/bin/env bash
-# Stops only this stage's owner and Rex server, by the PIDs it started.
+# Stops only this stage's session, owner and Rex server, by the IDs and PIDs it started.
+REX_SERVER=$(printf %q "$REX_SERVER") rex --autostart=false session kill $(printf %q "$sid") >/dev/null 2>&1 || true
 kill $(printf %q "$owner") 2>/dev/null || true
 kill $(printf %q "$rex_pid") 2>/dev/null || true
 CLEANUP
