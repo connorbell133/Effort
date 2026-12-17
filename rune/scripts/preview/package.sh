@@ -3,7 +3,10 @@
 # Signs ad hoc unless CODESIGN_IDENTITY is set. It also notarizes when APPLE_API_KEY (a .p8 path),
 # APPLE_API_KEY_ID and APPLE_API_ISSUER are set, the names the Electron release signs with.
 set -euo pipefail
+# A command that fails on its own says which one it was, even when it printed nothing.
+trap 'status=$?; echo "FAIL: line $LINENO exited $status: $BASH_COMMAND" >&2' ERR
 cd "$(dirname "$0")/../.."
+source scripts/preview/disk-image.sh
 [[ $(uname -m) == arm64 ]] || { echo "Build the preview on an Apple Silicon Mac." >&2; exit 1; }
 
 version=$(plutil -extract version raw -o - ../apps/desktop/package.json)
@@ -57,9 +60,14 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 ditto "$app" "$stage/$name.app"
 ln -s /Applications "$stage/Applications"
-hdiutil create -quiet -volname "$name" -srcfolder "$stage" -format UDZO "$dmg"
+# -ov: a failed try can leave a partial image behind.
+disk_image create -ov -volname "$name" -srcfolder "$stage" -format UDZO "$dmg"
 if [[ $identity != - ]]; then
   "${sign[@]}" "$dmg"
-  if [[ -n ${APPLE_API_KEY:-} ]]; then notarize "$dmg" && xcrun stapler staple "$dmg"; fi
+  if [[ -n ${APPLE_API_KEY:-} ]]; then
+    # Two commands, not &&: set -e does not stop on a failure to the left of &&.
+    notarize "$dmg"
+    xcrun stapler staple "$dmg"
+  fi
 fi
 (cd dist && shasum -a 256 "${dmg#dist/}")
