@@ -13,7 +13,8 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir, userInfo } from "node:os";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -60,8 +61,21 @@ const until = async (what, test, ms = 20000) => {
   throw Error(`never saw ${what}`);
 };
 
+// A locked console shows no window, background or not: stop before launching anything.
+const consoleState = execFileSync("ioreg", ["-n", "Root", "-d1", "-a"], { encoding: "utf8" });
+const locked = /<key>CGSSessionScreenIsLocked<\/key>\s*<true\/>/.test(consoleState);
+log("console", { locked });
+if (locked) throw Error("The console is locked: no native window is launched.");
+// SETTINGS_FOREGROUND=1 runs the window in front (the approved replay); the app in front before it
+// is brought back at the end. Input still goes only through Rune's inspector.
+const foreground = env.SETTINGS_FOREGROUND === "1";
+const frontApp = () => /(?:"CFBundleIdentifier"=|bundleID=)"([^"]+)"/.exec(
+  execFileSync("lsappinfo", ["info", "-only", "bundleid", execFileSync("lsappinfo", ["front"], { encoding: "utf8" }).trim()], { encoding: "utf8" }))?.[1];
+const before = foreground ? frontApp() : undefined;
+log("focus-before", { foreground, app: before ?? null });
+
 // ---- Rune, through its inspector --------------------------------------------------------------
-const app = spawn(binary, ["--inspect-socket", "stdin", "--inspect-background", "--size", "1280x800", "--theme", "dark"], {
+const app = spawn(binary, ["--inspect-socket", "stdin", ...(foreground ? [] : ["--inspect-background"]), "--size", "1280x800", "--theme", "dark"], {
   env: { ...env, EFFORT_RUNE_ENGINE: "installed", EFFORT_RUNE_STATE: join(stage, "rune-state") },
   stdio: ["pipe", "pipe", "inherit"],
 });
@@ -206,8 +220,9 @@ try {
   const axIds = ["settings", "settings-heading", "settings-back", k("settings-effort"), s("settings-effort"),
     k("cap-input"), k("cap-reset"), k("project-name"), k("setup-save")];
   ax("03-saved", axIds);
-  writeFileSync(join(out, "ax-ready.json"), JSON.stringify({ pid: app.pid, ids: axIds, at: new Date().toISOString() }, null, 2));
-  log("ax-ready", { pid: app.pid, ids: axIds, waitSeconds: Number(env.SETTINGS_AX_WAIT ?? 0) });
+  const receipt = join(out, "ax-ready.json");
+  writeFileSync(receipt, JSON.stringify({ pid: app.pid, ids: axIds, at: new Date().toISOString(), done: join(out, "ax-done") }, null, 2));
+  log("ax-ready", { receipt, pid: app.pid, ids: axIds, waitSeconds: Number(env.SETTINGS_AX_WAIT ?? 0) });
   const axDeadline = performance.now() + 1000 * Number(env.SETTINGS_AX_WAIT ?? 0);
   while (performance.now() < axDeadline && !existsSync(join(out, "ax-done"))) await delay(500);
 
@@ -361,6 +376,15 @@ try {
   await delay(800);
   if (app.exitCode === null) app.kill();
   lines.close();
+  if (before && before !== "com.apple.loginwindow") {
+    spawnSync("open", ["-b", before]);
+    log("focus-restored", { app: before, now: frontApp() ?? null });
+  }
+  // Nothing from this Mac's account may leave in a still or tree: no home path, no login name.
+  const private_ = [homedir(), userInfo().username].filter(x => x && x.length > 2);
+  const leaks = readdirSync(out).filter(f => /\.(json|yml)$/.test(f) && f !== "build.json" && f !== "results.json")
+    .filter(f => private_.some(x => readFileSync(join(out, f), "utf8").includes(x)));
+  log("sanitized", { clean: leaks.length === 0, leaks });
   writeFileSync(join(out, "audits.json"), JSON.stringify(audits, null, 2));
   writeFileSync(join(out, "results.json"), JSON.stringify({ build, phases, results }, null, 2));
 }
