@@ -559,11 +559,21 @@ pub fn view_toggle(s: &Shell, target: &Target, p: &Palette) -> Option<El> {
 /// Replies, choices and the merge buttons are the Inbox's, not here yet.
 fn needs_you(target: &Target, home: &super::home::Home, p: &Palette) -> El {
     let count = home.needs.iter().filter(|n| n.actionable).count();
-    let mut out = section(target.key("dashboard-needs-you"), "Needs you", None, p)
+    let out = section(target.key("dashboard-needs-you"), "Needs you", None, p)
         .label(format!("Needs you, {count}"));
     if home.needs.is_empty() {
-        return out.child(text("Nothing needs you.").font(SM).color(p.muted).px(16.0));
+        return out.child(group(
+            vec![
+                text("Nothing needs you.")
+                    .font(SM)
+                    .color(p.muted)
+                    .px(16.0)
+                    .py(12.0),
+            ],
+            p,
+        ));
     }
+    let mut items = Vec::new();
     for need in &home.needs {
         let mut title = row().gap(8.0).center_y().child(
             text(need.title.clone())
@@ -590,7 +600,7 @@ fn needs_you(target: &Target, home: &super::home::Home, p: &Palette) -> El {
                     .on_press(move |s: &mut Shell, tx: &mut Tx| s.open(open.clone(), tx)),
             );
         }
-        out = out.child(
+        items.push(
             col()
                 .key(item_key("needs-you-item", target, &need.id))
                 .role("group")
@@ -609,13 +619,93 @@ fn needs_you(target: &Target, home: &super::home::Home, p: &Palette) -> El {
                 ),
         );
     }
-    out
+    out.child(group(items, p))
+}
+
+/// `SettingsGroup` (grouped, divided): `rounded-xl border border-border/60 bg-card/40`, each row
+/// after the first under a `border-t border-border/50`.
+fn group(rows: Vec<El>, p: &Palette) -> El {
+    let mut card = col()
+        .radius(12.0)
+        // Rows are square (`rounded-none`): a hovered first or last row keeps the card's corners.
+        .clip_rounded(12.0)
+        .fill(p.card.alpha(0.4))
+        .border(1.0, p.border.alpha(0.6))
+        .border_layout();
+    for (i, r) in rows.into_iter().enumerate() {
+        card = card.child(if i == 0 {
+            r
+        } else {
+            r.border_sides([1.0, 0.0, 0.0, 0.0], p.border.alpha(0.5))
+        });
+    }
+    card
+}
+
+/// `CheckoutChip`: the checkout's folder name in mono, the branch where it differs, the block's
+/// role there (`bg-muted/60 px-1 text-xs`, a helper's outlined), and its words for the row.
+fn block_chip(
+    home: &super::home::Home,
+    d: &super::home::Detail,
+    p: &Palette,
+) -> Option<(El, String)> {
+    let path = d.checkout.as_deref()?;
+    let name = path
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or(path);
+    // `blockChip`: the checkout's own branch, else the one the Board saw the block on.
+    let branch = home
+        .checkouts
+        .iter()
+        .flatten()
+        .find(|c| c.path == path)
+        .and_then(|c| c.branch.clone())
+        .or_else(|| d.branch.clone());
+    let role = d.checkout_role.as_deref();
+    let words = [Some(name), branch.as_deref(), role]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let mut chip = row()
+        .min_w(0.0)
+        .shrink()
+        .px(4.0)
+        .gap(4.0)
+        .center_y()
+        .radius(4.0)
+        .child(icon(&theme::FOLDER_GIT_2, 12.0).color(p.muted))
+        .child(
+            text(name.to_owned())
+                .font(XS.family(rune::tok::Family::Named("Menlo")))
+                .color(p.muted)
+                .truncate(),
+        );
+    if let Some(b) = branch.as_deref().filter(|b| *b != name) {
+        chip = chip.child(
+            text(b.to_owned())
+                .font(XS)
+                .color(p.muted.alpha(0.8))
+                .truncate(),
+        );
+    }
+    if let Some(r) = role {
+        chip = chip.child(text(r.to_owned()).font(XS).color(p.muted));
+    }
+    let chip = if role == Some("helper") {
+        chip.border(1.0, p.border)
+    } else {
+        chip.fill(p.muted_surface.alpha(p.muted_surface.a * 0.6))
+    };
+    Some((chip.a11y_hidden(), format!("Checkout {words}")))
 }
 
 /// `BlocksSection`: the orchestrator, then every burst nested under whoever started it (13rem
 /// name, 6.5rem state, then what it is doing). A row opens its chat.
 fn blocks(target: &Target, home: &super::home::Home, p: &Palette) -> El {
-    let mut out = section(
+    let out = section(
         target.key("dashboard-blocks"),
         "Blocks",
         Some("The orchestrator and every burst, nested under whoever started it. A row opens its chat.".into()),
@@ -623,13 +713,18 @@ fn blocks(target: &Target, home: &super::home::Home, p: &Palette) -> El {
     );
     let rows = home.agent_rows();
     if rows.is_empty() {
-        return out.child(
-            text("No orchestrator or bursts.")
-                .font(SM)
-                .color(p.muted)
-                .px(16.0),
-        );
+        return out.child(group(
+            vec![
+                text("No orchestrator or bursts.")
+                    .font(SM)
+                    .color(p.muted)
+                    .px(16.0)
+                    .py(12.0),
+            ],
+            p,
+        ));
     }
+    let mut cards = Vec::new();
     for (block, depth) in rows {
         let status = home.status(block);
         let detail = home.details.get(&block.id).cloned().unwrap_or_default();
@@ -647,61 +742,114 @@ fn blocks(target: &Target, home: &super::home::Home, p: &Palette) -> El {
             _ => p.muted,
         };
         let open = crate::model::Target::worker(&target.host, &target.session, &block.id);
-        out = out.child(
+        let chip = block_chip(home, &detail, p);
+        let now = if now.is_empty() { None } else { Some(now) };
+        let mut description = format!(
+            "{}. {}",
+            status.label(),
+            now.as_deref().unwrap_or("Nothing reported.")
+        );
+        if let Some((_, words)) = &chip {
+            if !description.ends_with('.') {
+                description.push('.');
+            }
+            description = format!("{description} {words}");
+        }
+        // The harness it runs, as the sidebar marks it; one whose harness is unknown keeps its
+        // role's icon (`ROLE_ICON`).
+        let mark = match &detail.harness {
+            Some(h) => crate::view::harness_mark(h, 16.0, p),
+            None => icon(
+                match block.role.as_deref() {
+                    Some("orchestrator") => &theme::BOT,
+                    Some("shell") => &theme::TERMINAL,
+                    _ => &theme::ZAP,
+                },
+                16.0,
+            )
+            .color(p.muted),
+        };
+        let mut doing = col().grow(1.0).min_w(0.0).gap(2.0).child(
+            text(now.unwrap_or_else(|| "—".into()))
+                .font(XS)
+                .color(if status == Status::Unfinished {
+                    p.warning_fg
+                } else {
+                    p.fg.alpha(0.8)
+                })
+                .truncate()
+                .a11y_hidden(),
+        );
+        if let Some((chip, _)) = chip {
+            doing = doing.child(row().min_w(0.0).child(chip));
+        }
+        let rex = if p.dark {
+            rune::Color::WHITE
+        } else {
+            rune::Color::BLACK
+        };
+        cards.push(
             row()
-                .key(item_key("dashboard-block", target, &block.id))
-                .role("button")
-                .label(block.name.clone())
-                .description(format!(
-                    "{}. {}",
-                    status.label(),
-                    if now.is_empty() {
-                        "Nothing reported."
-                    } else {
-                        &now
-                    }
-                ))
-                .focusable(true)
-                .focus_ring(2.0, -2.0, p.ring)
                 .hover_fill(p.accent)
-                .px(16.0)
-                .py(8.0)
+                .pr(16.0)
                 .gap(16.0)
                 .center_y()
-                .on_press(move |s: &mut Shell, tx: &mut Tx| s.open(open.clone(), tx))
                 .child(
-                    row().w(208.0).pl(depth as f32 * 16.0).child(
-                        text(block.name.clone())
-                            .font(SM_MEDIUM)
-                            .color(p.fg)
-                            .truncate()
-                            .a11y_hidden(),
-                    ),
-                )
-                .child(
-                    row().w(104.0).child(
-                        text(status.label())
-                            .font(XS_MEDIUM)
-                            .color(tone)
-                            .a11y_hidden(),
-                    ),
-                )
-                .child(
-                    text(if now.is_empty() { "—".into() } else { now })
-                        .font(XS)
-                        .color(if status == Status::Unfinished {
-                            p.warning_fg
-                        } else {
-                            p.fg.alpha(0.8)
-                        })
+                    row()
+                        .key(item_key("dashboard-block", target, &block.id))
+                        .role("button")
+                        .label(block.name.clone())
+                        .description(description)
+                        .focusable(true)
+                        .focus_ring(2.0, -2.0, p.ring)
+                        .on_press(move |s: &mut Shell, tx: &mut Tx| s.open(open.clone(), tx))
                         .grow(1.0)
                         .min_w(0.0)
-                        .truncate()
-                        .a11y_hidden(),
+                        .pl(16.0)
+                        .py(8.0)
+                        .gap(16.0)
+                        .center_y()
+                        .child(
+                            row()
+                                .w(208.0)
+                                .pl(depth as f32 * 16.0)
+                                .gap(8.0)
+                                .center_y()
+                                .child(mark.a11y_hidden())
+                                .child(
+                                    text(block.name.clone())
+                                        .font(SM_MEDIUM)
+                                        .color(p.fg)
+                                        .truncate()
+                                        .a11y_hidden(),
+                                ),
+                        )
+                        .child(
+                            row().w(104.0).child(
+                                text(status.label())
+                                    .font(XS_MEDIUM)
+                                    .color(tone)
+                                    .a11y_hidden(),
+                            ),
+                        )
+                        .child(doing),
+                )
+                // `OpenInRexButton` (`size="icon-xs" variant="ghost-muted"`, `RexIcon` at `size-4`).
+                .child(
+                    row()
+                        .key(item_key("dashboard-block-rex", target, &block.id))
+                        .role("button")
+                        .label(format!("Open {} in Rex", block.name))
+                        .description(format!("Opens {}'s Rex block. {UNAVAILABLE}", block.name))
+                        .aria_disabled(true)
+                        .size(24.0, 24.0)
+                        .center()
+                        .radius(8.0)
+                        .child(icon(&theme::REX, 16.0).color(rex).a11y_hidden()),
                 ),
         );
     }
-    out
+    out.child(group(cards, p))
 }
 
 /// `CheckoutMapSection`: the project's checkouts on this host (or only this effort's), as a
@@ -1090,26 +1238,33 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
         .cloned()
         .unwrap_or_else(|| target.clone());
     let close_to = target.key("dashboard-more");
-    let mut panel = col()
+    let frame = col()
         .key(target.key("archive-dialog"))
         .role("dialog")
         .label("Archive effort")
-        .description(format!("Archive the {} effort on host {}.", target.session, target.host))
+        .description(format!(
+            "Archive the {} effort on host {}.",
+            target.session, target.host
+        ))
         .modal_tx(true, move |s: &mut Shell, tx: &mut Tx| {
             s.dashboard.archive = None;
             tx.focus(close_to.clone(), false);
         })
         .w(512.0)
         .max_w_frac(0.9)
-        .padding(24.0)
-        .gap(16.0)
         .radius(16.0)
+        // The footer's fill follows the popup's rounded corners (`sm:rounded-b-[…]`).
+        .clip_rounded(16.0)
         // `dialog-glass`: --background at --glass-opacity over blur(--glass-blur) saturate.
         .backdrop_blur(rune::BackdropBlur::new(12.0).saturate(1.14))
         .fill(p.bg.alpha(0.8))
         .border(1.0, p.popover_border)
         .border_layout()
-        .box_shadow(popup_shadow(p))
+        .box_shadow(popup_shadow(p));
+    // `DialogHeader` (`p-6`, `pb-3`) and `DialogPanel` (`pt-1 p-6 space-y-4`) as one column.
+    let mut panel = col()
+        .padding(24.0)
+        .gap(16.0)
         .child(text("Archive effort").role("heading").font(rune::tok::TextStyle::new(18.0, 600.0).lh(28.0)).color(p.fg))
         .child(
             text("Write the final handoff, keep every block's chat in the archive and kill the Rex session (if it is still there). This ends every block in it and is not undone. The effort moves to Archived in the sidebar, its chats still readable. Its worktrees, branches and config file stay on disk, listed below.")
@@ -1154,7 +1309,7 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
         panel = panel.child(list);
     }
     if let Some((steps, kept)) = &a.done {
-        return Some(done_dialog(panel, target, steps, kept, p));
+        return Some(done_dialog(frame, panel, target, steps, kept, p));
     }
     match preview {
         None => {
@@ -1285,7 +1440,12 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
         );
     }
     let cancel_to = target.key("dashboard-more");
-    panel = panel.child(
+    let cancel = move |s: &mut Shell, tx: &mut Tx| {
+        s.dashboard.archive = None;
+        tx.focus(cancel_to.clone(), false);
+    };
+    let footer = footer(
+        p,
         row()
             .justify_end()
             .gap(8.0)
@@ -1297,10 +1457,7 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
                     .description("Closes the preview. Nothing changes.")
                     .focusable(true)
                     .focus_ring(2.0, -2.0, p.ring)
-                    .on_press(move |s: &mut Shell, tx: &mut Tx| {
-                        s.dashboard.archive = None;
-                        tx.focus(cancel_to.clone(), false);
-                    })
+                    .on_press(cancel.clone())
                     .h(32.0)
                     .px(11.0)
                     .center_y()
@@ -1354,16 +1511,51 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
                 }
             }),
     );
-    Some(
-        col()
-            .key("archive-overlay")
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            // `dialog-backdrop`: --background at 64 % (dark) over blur(4px).
-            .fill(p.bg.alpha(0.64))
-            .backdrop_blur(rune::BackdropBlur::new(4.0))
-            .center()
-            .child(panel),
+    let close = close_x(
+        target,
+        "Closes the preview, as Cancel does. Nothing changes.",
+        p,
     )
+    .on_press(cancel);
+    Some(overlay(frame.child(panel).child(footer).child(close), p))
+}
+
+/// `DialogFooter`: `border-t bg-muted/72 px-6 py-4`, its buttons at the end.
+fn footer(p: &Palette, buttons: El) -> El {
+    buttons
+        .px(24.0)
+        .py(16.0)
+        .fill(p.muted_surface.alpha(p.muted_surface.a * 0.72))
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.border)
+}
+
+/// `DialogPopup`'s close button: a ghost `size="icon"` (32 points) `XIcon` at `end-2 top-2`,
+/// last in the focus order as the renderer places it.
+fn close_x(target: &Target, about: &str, p: &Palette) -> El {
+    row()
+        .key(target.key("archive-dialog-close"))
+        .role("button")
+        .label("Close")
+        .description(about)
+        .focusable(true)
+        .focus_ring(2.0, -2.0, p.ring)
+        .pin(None, Some(8.0), Some(8.0), None)
+        .size(32.0, 32.0)
+        .center()
+        .radius(8.0)
+        .hover_fill(p.accent)
+        .child(icon(&theme::X, 16.0).color(p.fg).a11y_hidden())
+}
+
+/// `dialog-backdrop`: --background at 64 % (dark) over blur(4px), the popup centred on it.
+fn overlay(popup: El, p: &Palette) -> El {
+    col()
+        .key("archive-overlay")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .fill(p.bg.alpha(0.64))
+        .backdrop_blur(rune::BackdropBlur::new(4.0))
+        .center()
+        .child(popup)
 }
 
 /// A ghost dialog button (`Button variant="ghost"`).
@@ -1384,7 +1576,14 @@ fn small_dialog_button(key: String, label: &str, about: &str, p: &Palette) -> El
 }
 
 /// Archive ran (`Archive effort done`): its steps and what it kept, then Close.
-fn done_dialog(panel: El, target: &Target, steps: &[String], kept: &[String], p: &Palette) -> El {
+fn done_dialog(
+    frame: El,
+    panel: El,
+    target: &Target,
+    steps: &[String],
+    kept: &[String],
+    p: &Palette,
+) -> El {
     let done_of = target.clone();
     let mut list = col()
         .key(target.key("archive-done"))
@@ -1401,6 +1600,13 @@ fn done_dialog(panel: El, target: &Target, steps: &[String], kept: &[String], p:
         );
     }
     let close_to = target.key("dashboard-more");
+    let close = move |s: &mut Shell, tx: &mut Tx| {
+        s.dashboard
+            .applies
+            .remove(&(done_of.host.clone(), done_of.session.clone()));
+        s.dashboard.archive = None;
+        tx.focus(close_to.clone(), false);
+    };
     let panel = panel
         .child(
             text("Archive effort done")
@@ -1408,29 +1614,19 @@ fn done_dialog(panel: El, target: &Target, steps: &[String], kept: &[String], p:
                 .font(SM_MEDIUM)
                 .color(p.fg),
         )
-        .child(list)
-        .child(
-            row().justify_end().child(
-                small_dialog_button(
-                    target.key("archive-close"),
-                    "Close",
-                    "Closes this summary.",
-                    p,
-                )
-                .on_press(move |s: &mut Shell, tx: &mut Tx| {
-                    s.dashboard
-                        .applies
-                        .remove(&(done_of.host.clone(), done_of.session.clone()));
-                    s.dashboard.archive = None;
-                    tx.focus(close_to.clone(), false);
-                }),
-            ),
-        );
-    col()
-        .key("archive-overlay")
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .fill(p.bg.alpha(0.64))
-        .backdrop_blur(rune::BackdropBlur::new(4.0))
-        .center()
-        .child(panel)
+        .child(list);
+    let footer = footer(
+        p,
+        row().justify_end().child(
+            small_dialog_button(
+                target.key("archive-close"),
+                "Close",
+                "Closes this summary.",
+                p,
+            )
+            .on_press(close.clone()),
+        ),
+    );
+    let x = close_x(target, "Closes this summary, as Close does.", p).on_press(close);
+    overlay(frame.child(panel).child(footer).child(x), p)
 }

@@ -18,8 +18,8 @@
       "revision": { "host": "local", "epoch": "e1", "sequence": 1, "observedAt": "2026-12-16T10:00:00Z" },
       "orchestrator": "lead",
       "blocks": [
-        { "id": "lead", "name": "Atlas lead", "role": "orchestrator", "state": "idle", "task": "Ship login and search." },
-        { "id": "a", "name": "Worker A", "role": "agent", "state": "working", "parent": "lead", "task": "Login", "now": "Writing the login form" },
+        { "id": "lead", "name": "Atlas lead", "role": "orchestrator", "state": "idle", "task": "Ship login and search.", "harness": "claude", "checkout": "/r/app", "branch": "main", "checkout_role": "writer" },
+        { "id": "a", "name": "Worker A", "role": "agent", "state": "working", "parent": "lead", "task": "Login", "now": "Writing the login form", "checkout": "/w/login", "branch": "login", "checkout_role": "writer" },
         { "id": "b", "name": "Worker B", "role": "agent", "state": "idle", "parent": "a", "task": "Search" }
       ],
       "inbox": [

@@ -1016,7 +1016,7 @@ fn harness_name(harness: &str) -> &str {
 }
 
 /// A harness's mark: Claude Code's own, or `BotIcon` for one with no mark here.
-fn harness_mark(harness: &str, size: f32, p: &Palette) -> El {
+pub(crate) fn harness_mark(harness: &str, size: f32, p: &Palette) -> El {
     match harness {
         "claude" => icon(&theme::CLAUDE, size).color(theme::claude_color()),
         _ => icon(&theme::BOT, size).color(p.muted),

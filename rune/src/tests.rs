@@ -1723,11 +1723,41 @@ fn the_dashboard_lays_out_its_sections_and_metric_grid_as_the_renderer() {
             .iter()
             .map(|id| node(&nodes, &model::item_key("dashboard-block", &atlas, id)).expect(id))
             .collect();
-        assert_eq!(rows[1]["description"], "Working. Writing the login form");
+        // Each row names its checkout as `CheckoutChip` does; a block with none names nothing.
+        assert_eq!(
+            rows[0]["description"],
+            "Idle. Ship login and search. Checkout app · main · writer"
+        );
+        assert_eq!(
+            rows[1]["description"],
+            "Working. Writing the login form. Checkout login · login · writer"
+        );
         assert_eq!(rows[2]["description"], "Idle. Search");
         for pair in rows.windows(2) {
             let (top, next) = (bounds(&pair[0]), bounds(&pair[1]));
             assert!(top[0] == next[0] && top[1] + top[3] <= next[1]);
+        }
+        // `OpenInRexButton` ends each row, 16 points in from the card's right edge, after the
+        // row's own button; nothing is sent from it in this build.
+        let card = bounds(&node(&nodes, &atlas.key("dashboard-blocks")).unwrap());
+        for (row, (id, name)) in
+            rows.iter()
+                .zip([("lead", "Atlas lead"), ("a", "Worker A"), ("b", "Worker B")])
+        {
+            let rex = node(&nodes, &model::item_key("dashboard-block-rex", &atlas, id)).expect(id);
+            assert_eq!(rex["name"], format!("Open {name} in Rex"));
+            assert!(has_state(&rex, "disabled"));
+            let (r, b) = (bounds(&rex), bounds(row));
+            assert_eq!(r[2], 24.0);
+            assert!(
+                b[0] + b[2] + 16.0 <= r[0] + 0.5,
+                "{id}: Rex follows the row"
+            );
+            let gap = card[0] + card[2] - (r[0] + r[2]);
+            assert!(
+                (16.0..=17.5).contains(&gap),
+                "{id}: Rex is {gap}pt from the edge"
+            );
         }
         act(
             &mut rt,
@@ -2312,10 +2342,27 @@ fn the_dashboard_shows_owners_and_binds_archive_to_its_preview() {
             .unwrap()
             .starts_with("The effort changed since this preview.")
     );
-    act(&mut rt, &atlas.key("archive-cancel"), Action::Click);
+    // `DialogPopup`'s Close (32 points at `end-2 top-2`) does what Cancel does.
+    let bounds = |n: &Value| -> [f64; 4] {
+        let b = n["bounds"].as_array().expect("bounds");
+        std::array::from_fn(|i| b[i].as_f64().unwrap())
+    };
+    let dialog = bounds(&node(&nodes, &atlas.key("archive-dialog")).unwrap());
+    let close = node(&nodes, &atlas.key("archive-dialog-close")).unwrap();
+    assert_eq!(close["name"], "Close");
+    let x = bounds(&close);
+    assert_eq!((x[2], x[3]), (32.0, 32.0));
+    assert!((dialog[0] + dialog[2] - (x[0] + x[2]) - 8.0).abs() <= 1.0);
+    assert!((x[1] - dialog[1] - 8.0).abs() <= 1.0);
+    act(&mut rt, &atlas.key("archive-dialog-close"), Action::Click);
     rt.settle_all();
     rt.frame(0.0);
-    assert!(node(&tree(&rt), &atlas.key("archive-dialog")).is_none());
+    let nodes = tree(&rt);
+    assert!(node(&nodes, &atlas.key("archive-dialog")).is_none());
+    assert!(has_state(
+        &node(&nodes, &atlas.key("dashboard-more")).unwrap(),
+        "focused"
+    ));
 
     // A plain session's dashboard: no effort upkeep, only its promotion (EFT-318).
     let scratch = Target::session("local", "scratch");
