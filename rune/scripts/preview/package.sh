@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Builds the opt-in Apple Silicon preview: dist/Effort Rune Preview.app and its DMG.
+# The live terminal's helper is bundled from the checkout: install apps/desktop and run its build:client first.
 # Signs ad hoc unless CODESIGN_IDENTITY is set. It also notarizes when APPLE_API_KEY (a .p8 path),
 # APPLE_API_KEY_ID and APPLE_API_ISSUER are set, the names the Electron release signs with.
 set -euo pipefail
@@ -19,6 +20,8 @@ rm -rf dist
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp target/release/effort-rune "$app/Contents/MacOS/effort-rune"
 cp ../LICENSE relay/host-relay.mjs "$app/Contents/Resources/"
+# The live terminal's helper, which the installed Effort app's runtime runs as it runs host-relay.mjs.
+node scripts/terminal/bundle.mjs "$app/Contents/Resources/terminal"
 sips -s format icns ../packages/ui/public/icon-512.png --out "$app/Contents/Resources/icon.icns" >/dev/null
 # The identifier is what keeps this app's macOS preferences and window state apart from Electron's.
 # The microphone text is the desktop's (electron-builder.yml); the audio-input entitlement the hardened runtime also

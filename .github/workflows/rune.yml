@@ -61,6 +61,11 @@ jobs:
         run: |
           pnpm --dir engine/node install --frozen-lockfile
           pnpm --dir engine/node build --engine-only
+      - name: Build the terminal helper's dependencies
+        env: { ELECTRON_SKIP_BINARY_DOWNLOAD: '1' }
+        run: |
+          pnpm --dir apps/desktop install --frozen-lockfile
+          pnpm --dir apps/desktop build:client
       - name: Install pinned Rust toolchain
         working-directory: rune
         run: rustup install --no-self-update

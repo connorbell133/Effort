@@ -97,6 +97,18 @@ else
   echo "engine: fixture (checkout build run by node $("$node" -v))"
 fi
 
+# The live terminal's helper runs on the same runtime: it loads Ghostty from its own folder, and refuses any
+# target but an exact local worker before it reaches an owner.
+helper="$app/Contents/Resources/terminal/bridge.mjs"
+printf '%s\n' 'const { ghostty } = await import(process.argv[2]); (await ghostty()).dispose(); console.log("ghostty");' \
+  > "$fixture/terminal-probe.mjs"
+[[ $(env -i HOME="$HOME" PATH=/usr/bin:/bin ELECTRON_RUN_AS_NODE=1 "$desktop/MacOS/Effort" "$fixture/terminal-probe.mjs" "$helper") == ghostty ]] ||
+  fail "the terminal helper cannot load Ghostty on the staged app's runtime"
+refusal=$(env -i HOME="$HOME" PATH=/usr/bin:/bin ELECTRON_RUN_AS_NODE=1 "$desktop/MacOS/Effort" "$helper" studio Proof "" block:probe probe) &&
+  fail "the terminal helper accepted a remote target"
+[[ $refusal == *'exact local effort'* ]] || fail "the terminal helper's refusal: $refusal"
+echo "PASS terminal helper: loads Ghostty on the staged app's runtime and refuses a remote target"
+
 ping() {
   (echo '{"id":1,"op":"ping"}'; sleep 2) |
     "${owner_env[@]}" ELECTRON_RUN_AS_NODE=1 "$desktop/MacOS/Effort" "$desktop/Resources/bin/rex-effort-engine" serve --connect-only 2>/dev/null |

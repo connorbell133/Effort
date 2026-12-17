@@ -1,28 +1,17 @@
 #![forbid(unsafe_code)]
 
 //! Terminal decision harness. Uses the same window and semantic tree in headless and native runs.
-use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
-use std::thread;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::ops::{Deref, DerefMut};
 
-use rune::{AppSpec, Color, Cx, Drag, El, Key, KeyEvent, Phase, Tx, Waker, col, row, text};
-use serde_json::{Value, json};
+use rune::{AppSpec, Color, Cx, El, Tx, col, row, text};
 
-const ADVANCE: f32 = 7.827; // 13pt Menlo advance.
-const LINE: f32 = 16.25; // 13pt × Gespenst's default 1.25 line height.
+// The window's own terminal core, so this evidence runs the code the app ships.
+#[allow(dead_code)]
+#[path = "../src/terminal/core.rs"]
+mod terminal;
 
-/// The Electron baseline's cell: Gespenst rounds the advance and line height to whole device pixels.
-/// Paint and resize both use it, so Rune asks Rex for the grid Electron asks for at the same viewport.
-fn fitted_cell(scale: f32) -> [f32; 2] {
-    let scale = if scale.is_finite() && scale > 0.0 {
-        scale
-    } else {
-        1.0
-    };
-    [ADVANCE, LINE].map(|v| (v * scale).round().max(1.0) / scale)
-}
+use terminal::{Binding, Embed, Helper, Terminal as Core};
+
 const XS: rune::tok::TextStyle = rune::tok::TextStyle::new(12.0, 400.0).lh(16.0);
 const BRIDGE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/terminal/bridge.mjs");
 
@@ -58,97 +47,43 @@ impl Target {
     fn key(&self, purpose: &str) -> String {
         format!("{purpose}:{}:{}:{}", self.host, self.session, self.block)
     }
-}
 
-struct Link {
-    process: Option<Child>,
-    token: String,
-    target: Target,
-    verified: bool,
-    input: SyncSender<Value>,
-    output: Receiver<Value>,
-}
-
-impl Link {
-    fn start(target: &Target, token: String, wake: Waker) -> std::io::Result<Self> {
-        let mut process = Command::new("node")
-            .args([
-                BRIDGE,
-                &target.host,
-                &target.effort,
-                &target.session,
-                &target.block,
-                &token,
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()?;
-        let mut stdin = process.stdin.take().expect("piped stdin");
-        let stdout = process.stdout.take().expect("piped stdout");
-        let (input, commands) = sync_channel::<Value>(32);
-        let (events, output) = sync_channel(4);
-        thread::spawn(move || {
-            for command in commands {
-                if writeln!(stdin, "{command}").is_err() {
-                    break;
-                }
-            }
-        });
-        thread::spawn(move || {
-            for line in BufReader::new(stdout).lines() {
-                let Ok(line) = line else {
-                    break;
-                };
-                let Ok(event) = serde_json::from_str(&line) else {
-                    break;
-                };
-                if events.send(event).is_err() {
-                    return;
-                }
-                wake();
-            }
-            drop(events);
-            wake();
-        });
-        Ok(Self {
-            process: Some(process),
-            token,
-            target: target.clone(),
-            verified: false,
-            input,
-            output,
-        })
-    }
-}
-
-impl Drop for Link {
-    fn drop(&mut self) {
-        if let Some(mut process) = self.process.take() {
-            let _ = process.kill();
-            thread::spawn(move || {
-                let _ = process.wait();
-            });
+    fn binding(&self) -> Binding {
+        Binding {
+            host: self.host.clone(),
+            effort: self.effort.clone(),
+            session: self.session.clone(),
+            block: self.block.clone(),
+            name: self.name.clone(),
+            keys: self.key(""),
         }
     }
 }
 
+/// The proof window: the shared core plus the launch environment's targets.
 struct Terminal {
+    core: Core,
     target: Option<Target>,
     proof_workers: Option<[Target; 2]>,
-    wake: Option<Waker>,
-    link: Option<Link>,
-    next_open: u64,
-    token_prefix: String,
-    frame: Option<Value>,
-    status: String,
-    shown: bool,
-    focus_on_open: bool,
-    focused: bool,
-    window_focused: bool,
-    bounds: [f32; 2],
-    sent_grid: Option<[u16; 2]>,
-    scroll_pixels: f32,
-    cell: [f32; 2],
+}
+
+impl Deref for Terminal {
+    type Target = Core;
+    fn deref(&self) -> &Core {
+        &self.core
+    }
+}
+
+impl DerefMut for Terminal {
+    fn deref_mut(&mut self) -> &mut Core {
+        &mut self.core
+    }
+}
+
+impl Embed for Terminal {
+    fn terminal(&mut self) -> &mut Core {
+        &mut self.core
+    }
 }
 
 impl Terminal {
@@ -161,62 +96,22 @@ impl Terminal {
                 && !primary.same_worker(&alternate))
             .then(|| [primary.clone(), alternate])
         });
+        let mut core = Core::new("terminal-toggle");
+        core.binding = target.as_ref().map(Target::binding);
+        core.helper = Some(Helper {
+            argv: vec!["node".into(), BRIDGE.into()],
+            owner: None,
+        });
         Self {
+            core,
             target,
             proof_workers,
-            wake: None,
-            link: None,
-            next_open: 0,
-            token_prefix: format!(
-                "{}-{}",
-                std::process::id(),
-                SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_nanos()
-            ),
-            frame: None,
-            status: String::new(),
-            shown: false,
-            focus_on_open: false,
-            focused: false,
-            window_focused: true,
-            bounds: [0.0; 2],
-            sent_grid: None,
-            scroll_pixels: 0.0,
-            cell: fitted_cell(1.0),
         }
-    }
-
-    fn key(&self, purpose: &str) -> String {
-        self.target
-            .as_ref()
-            .map_or_else(|| purpose.into(), |t| t.key(purpose))
     }
 
     fn open(&mut self, explicit: bool) {
-        self.close();
-        self.shown = true;
-        self.focus_on_open = explicit;
-        let Some(target) = &self.target else {
-            self.status = "Choose a disposable Rex worker in the launch environment.".into();
-            return;
-        };
-        if target.host != "local" {
-            self.status = "Use capture and navigation in Effort for a remote worker.".into();
-            return;
-        }
-        if let Some(wake) = self.wake.clone() {
-            self.next_open += 1;
-            let token = format!("{}-{}", self.token_prefix, self.next_open);
-            match Link::start(target, token, wake) {
-                Ok(link) => {
-                    self.link = Some(link);
-                    self.status = "Connecting to Rex…".into();
-                }
-                Err(error) => self.status = error.to_string(),
-            }
-        }
+        self.core.binding = self.target.as_ref().map(Target::binding);
+        self.core.open(explicit);
     }
 
     fn select_proof_worker(&mut self, index: usize, tx: &mut Tx) {
@@ -235,204 +130,17 @@ impl Terminal {
             let reopen = self.shown;
             self.close();
             self.target = Some(target);
+            self.core.binding = self.target.as_ref().map(Target::binding);
             if reopen {
                 self.open(false);
             }
         }
         tx.focus(self.key("terminal-worker"), true);
     }
-
-    fn close(&mut self) {
-        self.link = None;
-        self.frame = None;
-        self.shown = false;
-        self.focused = false;
-        self.sent_grid = None;
-        self.scroll_pixels = 0.0;
-    }
-
-    fn token(&self) -> Option<&str> {
-        self.link.as_ref().map(|link| link.token.as_str())
-    }
-
-    fn send(&mut self, mut command: Value) {
-        if let Some(link) = &self.link
-            && link.verified
-            && self.frame.is_some()
-        {
-            command["token"] = json!(link.token);
-            if link.input.try_send(command).is_err() {
-                self.fail("Terminal command buffer is full or disconnected. Open Terminal again to resync.");
-            }
-        }
-    }
-
-    fn fail(&mut self, status: &str) {
-        self.close();
-        self.shown = true;
-        self.status = status.into();
-    }
-
-    fn receive(&mut self, event: Value, tx: &mut Tx) -> bool {
-        let Some(link) = self.link.as_mut() else {
-            return false;
-        };
-        if event["token"] != link.token {
-            return false;
-        }
-        match event["kind"].as_str() {
-            Some("ready") => {
-                let target = &link.target;
-                if event["host"] != target.host
-                    || event["effort"] != target.effort
-                    || event["session"] != target.session
-                    || event["block"] != target.block
-                {
-                    self.fail("The Rex attachment did not match this worker. Open Terminal again.");
-                } else {
-                    link.verified = true;
-                }
-            }
-            Some("frame") if link.verified => {
-                self.frame = Some(event);
-                if std::mem::take(&mut self.focus_on_open)
-                    && self.window_focused
-                    && tx
-                        .focused()
-                        .is_none_or(|key| key == self.key("terminal-toggle"))
-                {
-                    tx.focus_when_shown(self.key("terminal-input"), true);
-                }
-            }
-            Some("error") => self.fail(event["message"].as_str().unwrap_or("Terminal error.")),
-            Some("copy") if link.verified && self.focused => {
-                if let Some(selected) = event["text"].as_str().filter(|s| !s.is_empty()) {
-                    tx.copy(selected.to_owned());
-                }
-            }
-            _ => return false,
-        }
-        true
-    }
-
-    fn poll(&mut self, _: f64, tx: &mut Tx) -> bool {
-        let mut changed = false;
-        while let Some(link) = &self.link {
-            match link.output.try_recv() {
-                Ok(event) => changed |= self.receive(event, tx),
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => {
-                    changed = true;
-                    self.fail("Disconnected from Rex. Open Terminal again to resync.");
-                    break;
-                }
-            }
-        }
-        self.sync_focus(tx) | changed
-    }
-
-    fn sync_focus(&mut self, tx: &Tx) -> bool {
-        let focused = self.frame.is_some()
-            && self.window_focused
-            && tx.focused() == Some(&self.key("terminal-input"));
-        if self.focused == focused {
-            return false;
-        }
-        self.focused = focused;
-        self.send(json!({ "type": "focus", "focused": focused }));
-        self.sent_grid = None;
-        self.fit();
-        true
-    }
-
-    fn fit(&mut self) {
-        if !self.focused || self.bounds.iter().any(|&n| n <= 0.0) {
-            return;
-        }
-        let grid = [
-            fit_cells(self.bounds[0], self.cell[0]),
-            fit_cells(self.bounds[1], self.cell[1]),
-        ];
-        if self.sent_grid != Some(grid) {
-            self.sent_grid = Some(grid);
-            self.send(json!({"type": "resize", "cols": grid[0], "rows": grid[1]}));
-        }
-    }
-
-    fn on_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
-        if self.frame.is_none()
-            || !self.window_focused
-            || tx.focused() != Some(&self.key("terminal-input"))
-        {
-            return false;
-        }
-        if event.key == Key::Tab && event.mods.shift {
-            tx.focus(self.key("terminal-toggle"), true);
-            return true;
-        }
-        self.sync_focus(tx);
-        if event.is_command('c') {
-            self.send(json!({ "type": "copy" }));
-            return true;
-        }
-        if event.is_command('v') {
-            // Clipboard completion is asynchronous, including under Rune's native automation.
-            let token = self.token().map(str::to_owned);
-            tx.read_clipboard(move |s: &mut Self, clipboard, tx| {
-                if token.is_some()
-                    && s.token() == token.as_deref()
-                    && s.frame.is_some()
-                    && s.window_focused
-                    && tx.focused() == Some(&s.key("terminal-input"))
-                    && !clipboard.text().is_empty()
-                    && clipboard.text().len() <= 1 << 20
-                {
-                    s.send(json!({ "type": "paste", "data": clipboard.text() }));
-                }
-            });
-            return true;
-        }
-        let mods = event.mods;
-        let modifiers =
-            u8::from(mods.shift) | (u8::from(mods.ctrl) << 1) | (u8::from(mods.alt) << 2);
-        let code = match &event.key {
-            Key::Text(value)
-                if mods.ctrl
-                    && !mods.cmd
-                    && value.len() == 1
-                    && value.as_bytes()[0].is_ascii_alphabetic() =>
-            {
-                format!("Key{}", value.to_ascii_uppercase())
-            }
-            Key::Text(value) if !mods.ctrl && !mods.cmd && value.len() <= 1 << 20 => {
-                self.send(json!({ "type": "text", "data": value }));
-                return true;
-            }
-            Key::Enter => "Enter".into(),
-            Key::Escape => "Escape".into(),
-            Key::Backspace => "Backspace".into(),
-            Key::Tab => "Tab".into(),
-            Key::Up => "ArrowUp".into(),
-            Key::Down => "ArrowDown".into(),
-            Key::Left => "ArrowLeft".into(),
-            Key::Right => "ArrowRight".into(),
-            _ => return false,
-        };
-        self.send(json!({ "type": "key", "data": { "code": code, "modifiers": modifiers } }));
-        true
-    }
-}
-
-fn fit_cells(size: f32, advance: f32) -> u16 {
-    (size / advance).floor().clamp(1.0, 300.0) as u16
 }
 
 fn rgb(value: u64) -> Color {
     Color::srgb(value as u32)
-}
-
-fn integer(object: &Value, key: &str) -> u64 {
-    object[key].as_u64().unwrap_or_default()
 }
 
 fn control(label: &str, id: String, description: &str, pressed: bool) -> El {
@@ -457,101 +165,9 @@ fn control(label: &str, id: String, description: &str, pressed: bool) -> El {
         )
 }
 
-fn grid(s: &Terminal, frame: &Value) -> El {
-    let columns = integer(frame, "cols") as f32;
-    let rows = integer(frame, "rows") as f32;
-    let [w, h] = s.bounds;
-    let scale = (w / (columns * s.cell[0]))
-        .min(h / (rows * s.cell[1]))
-        .clamp(0.1, 1.0);
-    let [cw, ch] = s.cell.map(|v| v * scale);
-    // Tracking places each glyph of an ASCII run on the fitted cell, as Gespenst fits each glyph to its cell.
-    let tracking = (s.cell[0] - ADVANCE) * scale;
-    let key_token = s.token().map(str::to_owned);
-    let drag_token = key_token.clone();
-    let wheel_token = key_token.clone();
-    let mut tile = col().key(s.key("terminal-input")).role("terminal").label("Terminal input")
-        .description("Type to the verified Rex worker. Drag to select terminal text. Shift+Tab returns to controls.")
-        .size(columns * cw, rows * ch).fill(rgb(integer(frame, "background")))
-        .focusable(true).focus_ring(2.0, 0.0, rgb(0x7fafff))
-        .on_key_preview(move |s: &mut Terminal, event, tx| {
-            s.token() == key_token.as_deref() && s.on_key(event, tx)
-        })
-        .on_drag(move |s: &mut Terminal, drag: &mut Drag, tx: &mut Tx| {
-            if s.token() != drag_token.as_deref() { return; }
-            if drag.phase == Phase::Down { tx.focus(s.key("terminal-input"), false); }
-            let action = match drag.phase { Phase::Down => "press", Phase::Move => "motion", Phase::Up => "release" };
-            s.send(json!({ "type": "pointer", "data": { "action": action,
-                "x": (drag.x / cw).clamp(0.0, columns - 0.001), "y": (drag.y / ch).clamp(0.0, rows - 0.001),
-                "anyButtonPressed": drag.phase != Phase::Up } }));
-        })
-        .on_wheel(move |s: &mut Terminal, ev, _| {
-            if s.token() != wheel_token.as_deref() { return false; }
-            s.scroll_pixels += ev.dy;
-            let lines = (s.scroll_pixels / s.cell[1]).trunc() as i32;
-            if lines != 0 {
-                s.scroll_pixels -= lines as f32 * s.cell[1];
-                s.send(json!({ "type": "scroll", "lines": lines }));
-            }
-            true
-        });
-    let font = |bold| {
-        rune::tok::TextStyle::new(13.0 * scale, if bold { 700.0 } else { 400.0 })
-            .lh(ch)
-            .tracking(tracking)
-            .family(rune::tok::Family::Named("Menlo"))
-    };
-    if let Some(lines) = frame["lines"].as_array() {
-        for line in lines {
-            let y = integer(line, "y");
-            let mut strip = row()
-                .w(columns * cw)
-                .h(ch)
-                .pin(Some(0.0), Some(y as f32 * ch), None, None)
-                .key(s.key(&format!("terminal-row-{y}")))
-                .role("text")
-                .label(line["text"].as_str().unwrap_or(""));
-            if let Some(runs) = line["runs"].as_array() {
-                for run in runs {
-                    let x = integer(run, "x") as f32 * cw;
-                    let width = integer(run, "width") as f32 * cw;
-                    strip = strip.child(
-                        row()
-                            .size(width, ch)
-                            .pin(Some(x), Some(0.0), None, None)
-                            .fill(rgb(integer(run, "bg")))
-                            .a11y_hidden()
-                            .child(
-                                text(run["text"].as_str().unwrap_or("").to_owned())
-                                    .font(font(run["bold"].as_bool().unwrap_or_default()))
-                                    .color(rgb(integer(run, "fg"))),
-                            ),
-                    );
-                }
-            }
-            tile = tile.child(strip);
-        }
-    }
-    if s.focused
-        && let Some(cursor) = frame["cursor"].as_array()
-    {
-        let x = cursor[0].as_u64().unwrap_or_default() as f32 * cw;
-        let y = cursor[1].as_u64().unwrap_or_default() as f32 * ch;
-        tile = tile.child(
-            row()
-                .size(1.0, ch)
-                .pin(Some(x), Some(y), None, None)
-                .fill(rgb(cursor[2].as_u64().unwrap_or_default()))
-                .a11y_hidden(),
-        );
-    }
-    tile
-}
-
 fn view(s: &Terminal, _: &mut Cx<Terminal>) -> El {
     let chat_token = s.token().map(str::to_owned);
     let toggle_token = chat_token.clone();
-    let layout_token = chat_token.clone();
     let bar = row()
         .key(s.key("conversation-view"))
         .role("tablist")
@@ -632,19 +248,7 @@ fn view(s: &Terminal, _: &mut Cx<Terminal>) -> El {
         } else {
             header
         });
-        surface = surface.child(
-            col()
-                .grow(1.0)
-                .on_layout_tx(move |s: &mut Terminal, bounds, tx| {
-                    if s.token() != layout_token.as_deref() {
-                        return;
-                    }
-                    s.cell = fitted_cell(tx.scale());
-                    s.bounds = [bounds[2], bounds[3]];
-                    s.fit();
-                })
-                .children(s.frame.as_ref().map(|frame| grid(s, frame))),
-        );
+        surface = surface.child(terminal::viewport::<Terminal>(s));
     } else {
         surface = surface.label("Chat").child(
             text("Terminal prototype")
@@ -700,7 +304,7 @@ fn main() {
                 state.open(false);
             }
         }),
-        poll: Some(Terminal::poll),
+        poll: Some(|s: &mut Terminal, _, tx| s.core.poll(tx)),
         ..AppSpec::new(
             "Rex terminal prototype",
             (960.0, 600.0),
@@ -715,8 +319,11 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    use super::terminal::{fit_cells, fitted_cell, grid};
     use super::*;
-    use rune::{Env, Runtime};
+    use rune::{Env, Key, KeyEvent, Runtime};
+    use serde_json::{Value, json};
+    use std::sync::mpsc::TryRecvError;
 
     fn find<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
         if node["key"] == key {
@@ -816,19 +423,7 @@ mod tests {
         let [a, b] = [worker("a"), worker("b")];
         let keys = [a.key("terminal-worker"), b.key("terminal-worker")];
         let grids = [a.key("terminal-input"), b.key("terminal-input")];
-        let mount = |s: &mut Terminal, token: &str| {
-            let (input, commands) = sync_channel(8);
-            let (_, output) = sync_channel(4);
-            s.link = Some(Link {
-                process: None,
-                token: token.into(),
-                target: s.target.as_ref().unwrap().clone(),
-                verified: false,
-                input,
-                output,
-            });
-            commands
-        };
+        let mount = |s: &mut Terminal, token: &str| s.mount(token);
         let ready = |token: &str, block: &str| {
             json!({"kind": "ready", "token": token, "host": "local", "effort": "Proof",
                    "session": "session:fixture", "block": block})
@@ -921,7 +516,7 @@ mod tests {
             let mut mismatch = ready("a-2", "block:a");
             mismatch["effort"] = json!("Other");
             assert!(s.receive(mismatch, tx));
-            assert!(s.link.is_none());
+            assert!(s.token().is_none());
             assert_eq!(a_again.try_recv(), Err(TryRecvError::Disconnected));
         });
     }
@@ -944,7 +539,7 @@ mod tests {
         }));
         let mut runtime = Runtime::new(
             state,
-            |s, _| grid(s, s.frame.as_ref().unwrap()),
+            |s, _| grid::<Terminal>(s, s.frame.as_ref().unwrap()),
             (546.0, 498.0),
             Env::new(true, 2.0),
         );

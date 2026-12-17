@@ -274,7 +274,8 @@ impl Shell {
             .nav
             .open_target()
             .filter(|t| self.nav.worker(t).is_some_and(Worker::shows_screen))
-            .is_some();
+            // `BlockScreen` pauses while the live terminal covers it.
+            .is_some_and(|t| !self.terminal_shown(t));
         let Some(live) = &mut self.live else {
             return false;
         };

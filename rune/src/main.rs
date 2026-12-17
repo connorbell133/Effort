@@ -11,6 +11,7 @@ mod navigation;
 mod operator;
 mod route;
 mod settings;
+mod terminal;
 mod theme;
 mod view;
 
@@ -62,6 +63,8 @@ pub struct Shell {
     zoom_level: f32,
     /// Settings, while open ([`Shell::open_settings`]).
     settings: Option<settings::State>,
+    /// The open worker's live terminal, and which workers show theirs.
+    terminal: terminal::Terminals,
 }
 
 /// `RightPanelTabs`'s surfaces.
@@ -92,6 +95,7 @@ impl Shell {
             mic: Default::default(),
             dashboard: dashboard::Dashboard::from_fixture(),
             settings: None,
+            terminal: Default::default(),
             grain: Pixels::from_rgba(
                 theme::GRAIN_TILE,
                 theme::GRAIN_TILE,
@@ -219,11 +223,21 @@ fn shell() -> AppSpec<Shell> {
                         .filter(|(name, _)| staged.iter().all(|(s, _)| s != name)),
                 );
                 hosts.extend(staged);
+                s.terminal.core.wake = Some(wake.clone());
+                s.terminal.core.helper =
+                    engine::transport::terminal_helper().map(|argv| terminal::core::Helper {
+                        argv,
+                        owner: Some(engine::transport::installed_relay()),
+                    });
                 s.connect(hosts, wake);
             }
         }),
         poll: Some(|s, now, tx| {
-            s.follow_launch_link(tx) | s.open_clicked(tx) | s.poll(now, tx) | s.poll_mic(now, tx)
+            s.follow_launch_link(tx)
+                | s.open_clicked(tx)
+                | s.poll(now, tx)
+                | s.poll_mic(now, tx)
+                | s.poll_terminal(tx)
         }),
         on_key: Some(navigation::on_key),
         ..AppSpec::new(

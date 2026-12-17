@@ -32,7 +32,7 @@ enum Incoming {
 #[allow(unused_imports)]
 pub use super::installed::{
     RELAY_FLAG, bundled, desktop_folders, host_relays, installed_relay, is_desktop, run_relay,
-    staged_hosts,
+    staged_hosts, terminal_helper,
 };
 
 pub struct Client {
@@ -188,6 +188,10 @@ impl Client {
 
     pub fn submissions(&self) -> &[Submission] {
         self.reads.submissions()
+    }
+
+    pub fn usable(&self, host: &str, op: &str, needs_rex: bool) -> Result<(), &'static str> {
+        self.reads.usable(host, op, needs_rex)
     }
 
     pub fn offers(&self, host: &str, op: &str) -> bool {
