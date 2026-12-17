@@ -1,5 +1,5 @@
 export interface NamedRow { name: string }
-export interface RoutedSummary extends NamedRow { live: boolean }
+export interface RoutedSummary extends NamedRow { live: boolean; away?: boolean }
 export interface RoutedRevision { host: string; epoch: string; sequence: number; observedAt: string }
 
 export type RoutedPatch = { summary: RoutedSummary; boardRevision?: RoutedRevision } |

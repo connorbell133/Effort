@@ -26,6 +26,7 @@ export interface EffortSummary {
   projectLeadGeneration?: number; // newer replacements take precedence over earlier leads
   isProjectLead?: boolean; // only an explicitly created dedicated project lead
   live: boolean; // the Rex session exists
+  away?: boolean; // was live when its host stopped being reachable: not known to be gone
   problems: string[]; // from doctor; [] = healthy
   needs_you: number; // actionable inbox items: asks and merge-ready PRs (none while PR status is stale)
   live_bursts: number;

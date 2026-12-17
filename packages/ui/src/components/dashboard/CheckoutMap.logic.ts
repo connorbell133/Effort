@@ -29,7 +29,7 @@ const blocksWith = (home: EffortHome, flag: "asks" | "reported") =>
 export function mapEfforts(effort: string, host: string, efforts: readonly EffortSummary[] | null): string[] {
   const me = efforts?.find((e) => e.name === effort && e.host === host);
   if (!me?.projectKey) return [effort];
-  const others = efforts!.filter((e) => e.projectKey === me.projectKey && e.host === host && e.live && !e.archived && e.name !== effort);
+  const others = efforts!.filter((e) => e.projectKey === me.projectKey && e.host === host && (e.live || e.away) && !e.archived && e.name !== effort);
   return [effort, ...others.map((e) => e.name)];
 }
 
