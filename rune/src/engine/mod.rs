@@ -4,6 +4,7 @@
 //! first ([`recovery`]).
 
 mod board;
+mod installed;
 pub mod recovery;
 pub mod transport;
 mod writes;

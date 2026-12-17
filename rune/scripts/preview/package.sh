@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Builds the opt-in Apple Silicon preview: dist/Effort Rune Preview.app and its DMG.
+# Signs ad hoc unless CODESIGN_IDENTITY is set. It also notarizes when APPLE_API_KEY (a .p8 path),
+# APPLE_API_KEY_ID and APPLE_API_ISSUER are set, the names the Electron release signs with.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+[[ $(uname -m) == arm64 ]] || { echo "Build the preview on an Apple Silicon Mac." >&2; exit 1; }
+
+version=$(plutil -extract version raw -o - ../apps/desktop/package.json)
+MACOSX_DEPLOYMENT_TARGET=13.0 cargo build --locked --release
+
+name="Effort Rune Preview"
+app="dist/$name.app"
+dmg="dist/Effort-Rune-Preview-$version-arm64.dmg"
+rm -rf dist
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp target/release/effort-rune "$app/Contents/MacOS/effort-rune"
+cp ../LICENSE "$app/Contents/Resources/"
+sips -s format icns ../packages/ui/public/icon-512.png --out "$app/Contents/Resources/icon.icns" >/dev/null
+# The identifier is what keeps this app's macOS preferences and window state apart from Electron's.
+cat > "$app/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>com.connorbell133.effort.rune-preview</string>
+  <key>CFBundleName</key><string>$name</string>
+  <key>CFBundleExecutable</key><string>effort-rune</string>
+  <key>CFBundleIconFile</key><string>icon</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleShortVersionString</key><string>$version</string>
+  <key>CFBundleVersion</key><string>$version</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+PLIST
+plutil -lint "$app/Contents/Info.plist" >/dev/null
+
+identity=${CODESIGN_IDENTITY:--}
+sign=(codesign --force --options runtime --sign "$identity")
+[[ $identity == - ]] || sign+=(--timestamp)
+notarize() {
+  xcrun notarytool submit "$1" --key "$APPLE_API_KEY" --key-id "${APPLE_API_KEY_ID:?}" \
+    --issuer "${APPLE_API_ISSUER:?}" --wait --output-format json | tee /dev/stderr | grep -q '"status": *"Accepted"'
+}
+"${sign[@]}" "$app"
+if [[ $identity != - && -n ${APPLE_API_KEY:-} ]]; then
+  ditto -c -k --keepParent "$app" dist/notarize.zip
+  notarize dist/notarize.zip
+  xcrun stapler staple "$app"
+  rm dist/notarize.zip
+fi
+
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+ditto "$app" "$stage/$name.app"
+ln -s /Applications "$stage/Applications"
+hdiutil create -quiet -volname "$name" -srcfolder "$stage" -format UDZO "$dmg"
+if [[ $identity != - ]]; then
+  "${sign[@]}" "$dmg"
+  if [[ -n ${APPLE_API_KEY:-} ]]; then notarize "$dmg" && xcrun stapler staple "$dmg"; fi
+fi
+(cd dist && shasum -a 256 "${dmg#dist/}")

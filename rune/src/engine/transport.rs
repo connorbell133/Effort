@@ -26,20 +26,9 @@ enum Incoming {
     Closed,
 }
 
-/// The desktop's executable order: an explicit executable, an explicit Node entry, then PATH.
-pub fn installed_relay() -> Vec<String> {
-    let var = |name| std::env::var(name).ok().filter(|v| !v.is_empty());
-    let mut argv = match (
-        var("REX_EFFORT_ENGINE_EXECUTABLE"),
-        var("REX_EFFORT_ENGINE_ENTRY"),
-    ) {
-        (Some(executable), _) => vec![executable],
-        (None, Some(entry)) => vec!["node".into(), entry],
-        (None, None) => vec!["rex-effort-engine".into()],
-    };
-    argv.extend(["serve", "--connect"].map(String::from));
-    argv
-}
+// The protocol tests build this module without the app.
+#[allow(unused_imports)]
+pub use super::installed::{RELAY_FLAG, bundled, installed_relay, run_relay};
 
 pub struct Client {
     reads: Reads,
