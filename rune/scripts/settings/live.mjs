@@ -206,7 +206,7 @@ try {
 
   // The return route: the session open before Settings is open again after it closes.
   await act(k("session"));
-  await runeSees("the open session", st => by(st, "conversation") && by(st, k("session"))?.states?.includes("checked"));
+  await runeSees("the open session", st => by(st, "conversation") && by(st, k("session"))?.states?.includes("selected"));
   await act("settings");
   await runeSees("the Settings modal focused", st => by(st, "settings-page")?.states?.includes("focused"));
   await act(k("settings-effort"));
@@ -448,7 +448,7 @@ try {
   await focus("settings-page");
   await press("Escape");
   await runeSees("Settings closed", st => !by(st, "settings-page") && by(st, "settings")?.states?.includes("focused"));
-  await runeSees("the session open again", st => by(st, "conversation") && by(st, k("session"))?.states?.includes("checked"));
+  await runeSees("the session open again", st => by(st, "conversation") && by(st, k("session"))?.states?.includes("selected"));
   await page.keyboard.press("Escape");
   await page.locator("[data-app-modal]").waitFor({ state: "detached", timeout: 10000 });
   log("return-route", { rune: k("session"), electron: new URL(page.url()).pathname });

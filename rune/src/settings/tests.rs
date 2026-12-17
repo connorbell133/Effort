@@ -698,10 +698,20 @@ fn settings_focus_stays_in_the_modal_and_returns_after_a_keyboard_close() {
             .map(|n| n["key"].as_str().unwrap_or("").to_owned())
             .collect()
     };
+    // Opening and closing swap at once: no fading conversation under the modal, nor a fading
+    // modal over the conversation, which a background window would keep painted (EFT-381 live run).
+    let exiting = |rt: &Runtime<Shell>| -> Vec<String> {
+        rt.elements()
+            .into_iter()
+            .filter(|e| e.exiting)
+            .filter_map(|e| e.key)
+            .collect()
+    };
     let open = |rt: &mut Runtime<Shell>| {
         act(rt, "settings", Action::Click);
         rt.frame(0.0);
         assert_eq!(focused(rt), [MODAL]);
+        assert_eq!(exiting(rt), Vec::<String>::new());
     };
     open(&mut rt);
     let nodes = tree(&rt);
@@ -751,6 +761,7 @@ fn settings_focus_stays_in_the_modal_and_returns_after_a_keyboard_close() {
     // Escape: back to the opener.
     press(&mut rt, Key::Escape);
     assert!(read(&mut rt, |s| s.settings.is_none()));
+    assert_eq!(exiting(&rt), Vec::<String>::new());
     assert_eq!(focused(&rt), ["settings"]);
     assert!(ring(&rt));
 

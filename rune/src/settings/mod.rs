@@ -330,6 +330,9 @@ impl Shell {
             .or_else(|| self.efforts().into_iter().next());
         // The page replaces the conversation, which comes back where it was left.
         self.keep_scroll(None, tx);
+        // As `Shell::go`: the renderer swaps its route at once, and a fading page would stay painted
+        // under the modal in a window that stops drawing frames.
+        tx.instant();
         self.settings = Some(State::new(opener.into(), None));
         if let Some(target) = target {
             self.pick_settings(target);
@@ -345,6 +348,8 @@ impl Shell {
             return;
         }
         if let Some(state) = self.settings.take() {
+            // Gone at once, as the route it stands for, not left fading in a still window.
+            tx.instant();
             // `AppRouteModal`'s `finalFocus`: the opener with its ring after a keyboard (or
             // assistive) close. After a pointer press Rune's modal still gives the opener focus
             // on its own, but without the ring, which is what the renderer avoids by not focusing.
