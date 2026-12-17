@@ -171,8 +171,9 @@ fn code_blocks_are_keyed_per_host_wrap_and_copy() {
     let f = rect(&rt, &block(&local));
     let (w_at, c_at) = (rect(&rt, &wrap), rect(&rt, &copy));
     assert_eq!([c_at[2], c_at[3]], [24.0, 24.0]);
-    assert_eq!(c_at[1] - f[1], 6.0);
-    assert_eq!(f[0] + f[2] - (c_at[0] + c_at[2]), 6.0);
+    // Measured in the renderer: 7 from the frame's edge, its 1 pt border (transparent in dark) and `pt-1.5 pr-1.5`.
+    assert_eq!(c_at[1] - f[1], 7.0);
+    assert_eq!(f[0] + f[2] - (c_at[0] + c_at[2]), 7.0);
     assert_eq!(c_at[0] - (w_at[0] + w_at[2]), 2.0);
 
     act(&mut rt, &wrap, Action::Click);
@@ -196,6 +197,9 @@ fn code_blocks_are_keyed_per_host_wrap_and_copy() {
     let w = node(&nodes, &format!("{}:wrap", block(&studio))).unwrap();
     assert!(has_state(&w, "checked"), "{w}");
     assert!(node(&nodes, &wrap).is_none());
+    // As the renderer's component state does, reopening a worker shows its blocks wrapped again.
+    crate::tests::open_by_keyboard(&mut rt, &local);
+    assert!(has_state(&node(&tree(&rt), &wrap).unwrap(), "checked"));
 }
 
 fn live(id: &str, text: &str) -> Line {

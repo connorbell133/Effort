@@ -146,11 +146,15 @@ fn block(s: &Shell, key: String, language: &str, code: &str, to: &str, p: &Palet
         .radius(8.0)
         .child(header)
         .child(code);
+    // `dark:border-transparent` keeps the 1 pt border's room: the header sits inside it either way.
     if p.dark {
-        frame.fill(p.input.alpha(p.input.a * 0.32))
+        frame
+            .fill(p.input.alpha(p.input.a * 0.32))
+            .border(1.0, rune::Color::TRANSPARENT)
     } else {
         frame.fill(p.secondary).border(1.0, p.border.alpha(0.7))
     }
+    .border_layout()
 }
 
 /// `Button size="icon-xs"` (24 at `sm`, its icon `size-3`): `secondary` while `pressed`, else

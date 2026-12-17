@@ -176,6 +176,9 @@ impl Shell {
         // `SidebarControl` closes the drawer on any navigation.
         if next != self.nav.open_target() {
             self.close_drawer(tx);
+            // `MarkdownCodeBlock` keeps wrap and Copied in the component: a worker opens with its
+            // blocks wrapped again.
+            self.code = Default::default();
         }
         self.keep_scroll(next, tx);
         // The renderer swaps its route at once. Rune fades out what an input's commit removes,
