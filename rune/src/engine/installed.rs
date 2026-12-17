@@ -20,6 +20,24 @@ pub fn bundled() -> bool {
     std::env::current_exe().is_ok_and(|exe| exe.to_string_lossy().contains(".app/Contents/MacOS/"))
 }
 
+/// Hosts besides `local` for a staged proof from a checkout: `EFFORT_RUNE_HOSTS` maps each name to
+/// its relay's argv, `{"studio": ["/stage/engine-studio"]}`. The packaged app never reads it.
+pub fn staged_hosts(raw: Option<String>) -> Vec<(String, Vec<String>)> {
+    let Some(raw) = raw.filter(|_| !bundled()) else {
+        return Vec::new();
+    };
+    match serde_json::from_str::<std::collections::BTreeMap<String, Vec<String>>>(&raw) {
+        Ok(hosts) => hosts
+            .into_iter()
+            .filter(|(host, argv)| host != "local" && !argv.is_empty())
+            .collect(),
+        Err(error) => {
+            eprintln!("EFFORT_RUNE_HOSTS is not a map of host to relay argv: {error}");
+            Vec::new()
+        }
+    }
+}
+
 fn var(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
 }
@@ -189,6 +207,19 @@ mod tests {
 
     fn scratch(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!("rune-{name}-{}", std::process::id()))
+    }
+
+    #[test]
+    fn a_staged_proof_adds_hosts_but_never_replaces_local() {
+        let hosts = staged_hosts(Some(
+            r#"{"studio": ["/s/engine"], "local": ["x"], "empty": []}"#.into(),
+        ));
+        assert_eq!(
+            hosts,
+            [("studio".to_string(), vec!["/s/engine".to_string()])]
+        );
+        assert!(staged_hosts(Some("not json".into())).is_empty());
+        assert!(staged_hosts(None).is_empty());
     }
 
     #[test]

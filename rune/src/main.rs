@@ -155,10 +155,11 @@ fn shell() -> AppSpec<Shell> {
             let installed = std::env::var("EFFORT_RUNE_ENGINE")
                 .map_or(engine::transport::bundled(), |v| v == "installed");
             if installed && s.live.is_none() {
-                s.connect(
-                    vec![("local".into(), engine::transport::installed_relay())],
-                    wake,
-                );
+                let mut hosts = vec![("local".into(), engine::transport::installed_relay())];
+                hosts.extend(engine::transport::staged_hosts(
+                    std::env::var("EFFORT_RUNE_HOSTS").ok(),
+                ));
+                s.connect(hosts, wake);
             }
         }),
         poll: Some(|s, now, tx| s.poll(now, tx)),

@@ -63,13 +63,22 @@ fn writes_go_to_the_effort_on_its_own_host_with_the_manifest_params() {
             .is_none()
     );
     assert!(reads.config_set("studio", "Atlas", key, None).is_none());
+    // Project setup is offered on this machine's own host only, as in the renderer (EFT-326).
+    let (_, id, refused) =
+        config(reads.config_setup("studio", "Atlas", json!({"name": "N"}), Some("r1")));
+    assert!(
+        matches!(refused, Reply::Refused { call: Call::Setup, message }
+        if id == 0 && message.starts_with("Project setup for studio changes on studio itself"))
+    );
+    assert!(!reads.offers("studio", "project.config") && reads.offers("local", "project.config"));
     assert!(
         reads
-            .config_setup("studio", "Atlas", json!({"name": "N"}), Some("r1"))
+            .config_setup("local", "Atlas", json!({"name": "N"}), Some("r1"))
             .is_none()
     );
     let frames = sent(&mut reads);
-    assert!(frames.iter().all(|(host, _)| host == "studio"));
+    let hosts: Vec<_> = frames.iter().map(|(host, _)| host.as_str()).collect();
+    assert_eq!(hosts, ["studio", "studio", "local"]);
     let params: Vec<_> = frames
         .iter()
         .map(|(_, f)| (f["op"].clone(), f["params"].clone()))

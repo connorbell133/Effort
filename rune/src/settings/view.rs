@@ -353,7 +353,10 @@ fn project_setup(s: &Shell, state: &State, target: &Target, p: &Palette) -> El {
     let Some(saved) = &setup.saved else {
         let line = state.project_error.as_deref().unwrap_or("Loading…");
         let section = section(target.key("project-setup"), "Project setup", "", None, p);
-        return if state.project_error.is_some() {
+        // On a connection, project setup is the host's own (EFT-326): said plainly, not as a fault.
+        return if state.project_error.is_some() && target.host != "local" {
+            section.child(note(&target.key("setup-on-host"), line, p))
+        } else if state.project_error.is_some() {
             section.child(alert(&target.key("setup-read-error"), line, p))
         } else {
             section.child(note(&target.key("setup-loading"), line, p))

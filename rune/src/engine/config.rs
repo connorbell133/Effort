@@ -83,16 +83,20 @@ pub(super) struct Pending {
 pub const READS: [&str; 2] = ["settings", "project.config"];
 pub const SETTING_WRITES: [&str; 2] = ["settings.set", "settings.unset"];
 pub const SETUP_WRITE: &str = "project.config.update";
+/// Answered for the client's own host only, as the gateway's `browserLocalOnly` answers
+/// `projectConfig` and `projectConfigUpdate`: no client offers project setup on a connection (EFT-326).
+const OWN_HOST_ONLY: [&str; 2] = ["project.config", SETUP_WRITE];
 
 impl Reads {
     /// Whether `host` answers `op` now: connected, negotiated, and advertising it. Settings never
     /// needs Rex, so a host whose Rex is down still answers.
     pub fn offers(&self, host: &str, op: &str) -> bool {
-        self.links.get(host).is_some_and(|link| {
-            matches!(link.status, HostStatus::Ready | HostStatus::RexDown)
-                && link.version == 1
-                && link.operations.iter().any(|o| o == op)
-        })
+        (host == "local" || !OWN_HOST_ONLY.contains(&op))
+            && self.links.get(host).is_some_and(|link| {
+                matches!(link.status, HostStatus::Ready | HostStatus::RexDown)
+                    && link.version == 1
+                    && link.operations.iter().any(|o| o == op)
+            })
     }
 
     /// Reads the effort's settings or its project's setup. A host that cannot answer is sent
@@ -157,6 +161,9 @@ impl Reads {
                 Some(link) if link.status == HostStatus::Disconnected => {
                     format!("Host {host} is not connected.")
                 }
+                Some(_) if OWN_HOST_ONLY.contains(&call.op()) => format!(
+                    "Project setup for {host} changes on {host} itself, in its Effort app or with rex-effort project-config there."
+                ),
                 Some(_) => format!("Host {host} does not offer {}.", call.op()),
             };
             return Some(config_update(

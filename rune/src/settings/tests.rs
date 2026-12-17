@@ -386,14 +386,21 @@ fn settings_follow_the_hosts_capabilities_and_never_overwrite_a_newer_save() {
     let (_, _, params) = writes(&log).pop().unwrap();
     assert_eq!(params["setup_revision"], "r3");
 
-    // The namesake on the other host: its own values, read-only, and nothing is sent there.
+    // The namesake on the other host: its own values, read-only, and nothing is sent there. Its
+    // project setup is that host's own, as the renderer offers none on a connection (EFT-326).
     let before = writes(&log).len();
     act(&mut rt, &studio.key("settings-effort"), Action::Click);
     pump(&mut rt, "the studio settings", |n| {
         node(n, &studio.key("settings-read-only")).is_some()
-            && node(n, &studio.key("project-name-value")).is_some()
+            && node(n, &studio.key("setup-on-host")).is_some()
     });
     let nodes = tree(&rt);
+    assert!(node(&nodes, &studio.key("project-name")).is_none());
+    assert!(
+        name(&nodes, &studio.key("setup-on-host"))
+            .unwrap()
+            .starts_with("Project setup for studio changes on studio itself")
+    );
     assert!(node(&nodes, &studio.key("cap-input")).is_none());
     assert!(
         node(&nodes, &cap).is_none(),

@@ -30,7 +30,7 @@ enum Incoming {
 
 // The protocol tests build this module without the app.
 #[allow(unused_imports)]
-pub use super::installed::{RELAY_FLAG, bundled, installed_relay, run_relay};
+pub use super::installed::{RELAY_FLAG, bundled, installed_relay, run_relay, staged_hosts};
 
 pub struct Client {
     reads: Reads,
