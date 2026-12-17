@@ -15,7 +15,7 @@ use crate::Shell;
 
 /// `useTheme`'s and `useSettings`' `localStorage` keys.
 const MODE_KEY: &str = "rex-effort:theme-appearance-mode";
-const CLIENT_KEY: &str = "rex-effort:client-settings";
+pub(in crate::settings) const CLIENT_KEY: &str = "rex-effort:client-settings";
 
 /// The bounds of `@t3tools/contracts/settings`.
 pub const INTERFACE_SIZES: std::ops::RangeInclusive<u8> = 12..=20;
@@ -213,7 +213,7 @@ impl Prefs {
 }
 
 /// `value` as a JSON object, made one if it is not.
-fn object(value: &mut Value) -> &mut Value {
+pub(in crate::settings) fn object(value: &mut Value) -> &mut Value {
     if !value.is_object() {
         *value = Value::Object(Map::new());
     }
@@ -543,14 +543,29 @@ impl Appearance {
         self.path = Some(path);
     }
 
-    /// Saves the values, atomically as the write journal is (`write_atomic`). A window with no
-    /// state folder (the fixture) keeps them for its own life only.
+    /// The file as read and since saved: Settings → Notifications reads its values from it too.
+    pub fn saved(&self) -> &Value {
+        &self.saved
+    }
+
     fn save(&mut self, write: fn(&Prefs, &mut Value)) -> std::io::Result<()> {
+        let prefs = self.prefs.clone();
+        self.store(|saved| write(&prefs, saved))
+    }
+
+    /// Saves the file with `write` applied, atomically as the write journal is (`write_atomic`).
+    /// Every page that keeps client settings saves through here, so none overwrites another's
+    /// values with an older copy. A window with no state folder (the fixture) keeps them for its
+    /// own life only.
+    pub(in crate::settings) fn store(
+        &mut self,
+        write: impl FnOnce(&mut Value),
+    ) -> std::io::Result<()> {
         let Some(path) = &self.path else {
             return Ok(());
         };
         let mut next = self.saved.clone();
-        write(&self.prefs, &mut next);
+        write(&mut next);
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
@@ -607,7 +622,7 @@ impl Shell {
     fn appearance_page(&mut self) -> Option<&mut Page> {
         match &mut self.settings.as_mut()?.page {
             super::Page::Appearance(page) => Some(&mut **page),
-            super::Page::Agents | super::Page::Voice(_) => None,
+            super::Page::Notifications | super::Page::Agents | super::Page::Voice(_) => None,
         }
     }
 

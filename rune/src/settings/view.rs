@@ -7,7 +7,7 @@
 //! the same control on a namesake effort on another host never shares a key.
 
 use rune::{
-    BackdropBlur, Current, El, Icon, LiveRegion, ScrollSpec, Shadow, Tx, col, icon, row, text,
+    BackdropBlur, Current, El, Icon, LiveRegion, ScrollSpec, Shadow, Tx, col, el, icon, row, text,
     text_input,
 };
 
@@ -68,7 +68,7 @@ pub fn modal(s: &Shell, state: &State, window: f32, p: &Palette) -> El {
         .role("dialog")
         .label("Settings")
         .description(
-            "Settings: this device's appearance and dictation model, and an effort's checkout policy and project setup on its own host. Escape or Close returns to the conversation.",
+            "Settings: this device's appearance, notifications and dictation model, and an effort's checkout policy and project setup on its own host. Escape or Close returns to the conversation.",
         )
         // `initialFocus={popupRef}`: the surface, not its first control, so no ring shows.
         .focusable(true)
@@ -121,7 +121,7 @@ pub fn modal(s: &Shell, state: &State, window: f32, p: &Palette) -> El {
         .children(match &state.page {
             Page::Appearance(page) => page.menu.map(|m| super::appearance::view::options(s, m, p)),
             Page::Voice(page) => page.menu.then(|| super::voice::view::options(s, page, p)),
-            Page::Agents => None,
+            Page::Notifications | Page::Agents => None,
         })
 }
 
@@ -178,7 +178,7 @@ fn close(full: bool, p: &Palette) -> El {
         .role("button")
         .label("Close")
         .description(
-            "Close (Esc): closes Settings and returns to the conversation. Appearance changes are already applied and saved; an unsent cap edit is dropped; an unsaved project name asks first.",
+            "Close (Esc): closes Settings and returns to the conversation. Appearance and notification changes are already applied and saved; an unsent cap edit is dropped; an unsaved project name asks first.",
         )
         .focusable(true)
         .press_on_return()
@@ -280,9 +280,7 @@ fn nav_item(
     icons: bool,
     p: &Palette,
 ) -> El {
-    let section = [Section::Appearance, Section::Agents, Section::Voice]
-        .into_iter()
-        .find(|s| s.id() == id);
+    let section = Section::ALL.into_iter().find(|s| s.id() == id);
     let current = section == Some(shown);
     let mut el = row()
         .key(format!("settings-section-{id}"))
@@ -318,6 +316,9 @@ fn nav_item(
     el = el
         .description(match section {
             Section::Appearance => "This device's appearance: light or dark, chat width and fonts.",
+            Section::Notifications => {
+                "This device's notifications: whether new questions, completions and PRs ready to merge show as macOS notifications."
+            }
             Section::Agents => {
                 "Settings for the effort shown, on its own host: its checkout policy and project setup."
             }
@@ -347,6 +348,7 @@ fn body(s: &Shell, state: &State, p: &Palette) -> El {
         .gap(32.0);
     match &state.page {
         Page::Appearance(page) => return super::appearance::view::page(s, page, body, p),
+        Page::Notifications => return body.child(super::notifications::view::page(s, p)),
         Page::Voice(page) => return super::voice::view::page(s, page, body, p),
         Page::Agents => {}
     }
@@ -954,6 +956,75 @@ pub fn discard_dialog(state: &State, p: &Palette) -> Option<El> {
             .center()
             .child(popup),
     )
+}
+
+/// `SettingsSection` around a [`card`].
+pub(super) fn group(key: &str, title: &str, description: &str, rows: Vec<El>, p: &Palette) -> El {
+    section(key.to_owned(), title, description, None, p).child(card(key, rows, p))
+}
+
+/// `SettingsGroup` (`rounded-xl border border-border/60 bg-card/40 shadow-xs/5`), its rows ruled
+/// apart (`border-border/50`).
+pub(super) fn card(key: &str, rows: Vec<El>, p: &Palette) -> El {
+    let mut card = col()
+        .key(format!("{key}-group"))
+        .radius(12.0)
+        .border(1.0, p.border.alpha(0.6))
+        .border_layout()
+        .fill(p.card.alpha(p.card.a * 0.4))
+        .box_shadow(Shadow {
+            x: 0.0,
+            y: 1.0,
+            blur: 2.0,
+            spread: 0.0,
+            color: rune::Color::BLACK.alpha(0.05),
+            inset: false,
+        });
+    for (i, r) in rows.into_iter().enumerate() {
+        card = card.child(rule(i > 0, r, p));
+    }
+    card
+}
+
+/// `*:not-first:border-t *:not-first:border-border/50`.
+fn rule(ruled: bool, el: El, p: &Palette) -> El {
+    if ruled {
+        el.border_sides([1.0, 0.0, 0.0, 0.0], p.border.alpha(0.5))
+            .border_layout()
+    } else {
+        el
+    }
+}
+
+/// `Switch` (`h-6 w-10.5 p-0.5 rounded-full`, a `size-5` thumb), on or off. The caller adds
+/// its press, or `.disabled(true)` (`data-disabled:opacity-64`) when it cannot be changed.
+pub(super) fn switch(key: &str, label: &str, description: &str, on: bool, p: &Palette) -> El {
+    let thumb = el()
+        .size(20.0, 20.0)
+        .radius(10.0)
+        .box_shadow(Shadow {
+            x: 0.0,
+            y: 1.0,
+            blur: 3.0,
+            spread: 0.0,
+            color: rune::Color::BLACK.alpha(0.05),
+            inset: false,
+        })
+        .fill(if !on && p.dark { p.muted } else { p.bg });
+    row()
+        .key(key.to_owned())
+        .role("switch")
+        .label(label.to_owned())
+        .description(description.to_owned())
+        .checked(on)
+        .focusable(true)
+        .focus_ring(2.0, -2.0, p.ring)
+        .size(42.0, 24.0)
+        .padding(2.0)
+        .radius(12.0)
+        .center_y()
+        .fill(if on { p.fg } else { p.input })
+        .child(thumb.ml(if on { 18.0 } else { 0.0 }))
 }
 
 /// `SettingsRow` (`px-4 py-3`, `gap-8` beside its control): the title with its reset, the

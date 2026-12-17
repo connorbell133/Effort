@@ -8,8 +8,8 @@ use rune::{El, LiveRegion, Tx, col, row, text};
 use super::{Page, available, label};
 use crate::Shell;
 use crate::integrations::dictation::{OLLAMA, Ollama, WHISPER};
-use crate::settings::appearance::view::{card, listbox, option, select_trigger};
-use crate::settings::view::{section, setting_row};
+use crate::settings::appearance::view::{listbox, option, select_trigger};
+use crate::settings::view::{card, section, setting_row};
 use crate::theme::{Palette, SM_MEDIUM, XS};
 
 pub const REFRESH: &str = "voice-refresh";

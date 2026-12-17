@@ -13,7 +13,7 @@ use super::{
     default_label, device_probes,
 };
 use crate::Shell;
-use crate::settings::view::{input, section, setting_row};
+use crate::settings::view::{group, input, setting_row, switch};
 use crate::theme::{self, Palette, SM, XS, XS_MEDIUM};
 
 /// The family field's key, which Escape looks for.
@@ -264,44 +264,6 @@ fn wireframe_pane(t: &Palette) -> El {
         .child(pop)
 }
 
-/// `SettingsSection` titled `title` around a [`card`] of `rows`.
-fn group(key: &str, title: &str, rows: Vec<El>, p: &Palette) -> El {
-    section(key.to_owned(), title, "", None, p).child(card(key, rows, p))
-}
-
-/// `SettingsGroup` (`rounded-xl border border-border/60 bg-card/40 shadow-xs/5`), its rows ruled
-/// apart (`border-border/50`).
-pub(in crate::settings) fn card(key: &str, rows: Vec<El>, p: &Palette) -> El {
-    let mut card = col()
-        .key(format!("{key}-group"))
-        .radius(12.0)
-        .border(1.0, p.border.alpha(0.6))
-        .border_layout()
-        .fill(p.card.alpha(p.card.a * 0.4))
-        .box_shadow(Shadow {
-            x: 0.0,
-            y: 1.0,
-            blur: 2.0,
-            spread: 0.0,
-            color: rune::Color::BLACK.alpha(0.05),
-            inset: false,
-        });
-    for (i, r) in rows.into_iter().enumerate() {
-        card = card.child(rule(i > 0, r, p));
-    }
-    card
-}
-
-/// `*:not-first:border-t *:not-first:border-border/50`.
-fn rule(ruled: bool, el: El, p: &Palette) -> El {
-    if ruled {
-        el.border_sides([1.0, 0.0, 0.0, 0.0], p.border.alpha(0.5))
-            .border_layout()
-    } else {
-        el
-    }
-}
-
 /// `SettingResetButton`: a `size-6 rounded-sm` ghost button with a `size-3` undo arrow.
 fn reset(key: &str, label: &str, effect: &str, p: &Palette) -> El {
     row()
@@ -515,6 +477,7 @@ fn interface(page: &Page, prefs: &Prefs, p: &Palette) -> El {
     group(
         "appearance-interface",
         "Interface",
+        "",
         vec![setting_row(
             "appearance-chat-width-row".into(),
             "Chat width",
@@ -539,7 +502,7 @@ fn typography(page: &Page, prefs: &Prefs, p: &Palette) -> El {
     if page.advanced {
         rows.push(smoothing(prefs, p));
     }
-    group("appearance-typography", "Typography", rows, p)
+    group("appearance-typography", "Typography", "", rows, p)
 }
 
 /// `AdvancedSettings`' trigger (`min-h-10 px-4 gap-1.5 text-xs font-medium`, a turning chevron).
@@ -595,32 +558,14 @@ fn smoothing(prefs: &Prefs, p: &Palette) -> El {
         )
         .on_press(|s: &mut Shell, _: &mut Tx| s.update_prefs(|prefs| prefs.smoothing = true))
     });
-    let mut thumb = el().size(20.0, 20.0).radius(10.0).box_shadow(Shadow {
-        x: 0.0,
-        y: 1.0,
-        blur: 3.0,
-        spread: 0.0,
-        color: rune::Color::BLACK.alpha(0.05),
-        inset: false,
-    });
-    thumb = thumb.fill(if !on && p.dark { p.muted } else { p.bg });
-    let switch = row()
-        .key("appearance-font-smoothing")
-        .role("switch")
-        .label("Font smoothing")
-        .description(
-            "On: thinner grayscale text smoothing. Off: the macOS default. Applies to this window at once and is saved on this device.",
-        )
-        .checked(on)
-        .focusable(true)
-        .focus_ring(2.0, -2.0, p.ring)
-        .on_press(|s: &mut Shell, _: &mut Tx| s.update_prefs(|prefs| prefs.smoothing = !prefs.smoothing))
-        .size(42.0, 24.0)
-        .padding(2.0)
-        .radius(12.0)
-        .center_y()
-        .fill(if on { p.fg } else { p.input })
-        .child(thumb.ml(if on { 18.0 } else { 0.0 }));
+    let switch = switch(
+        "appearance-font-smoothing",
+        "Font smoothing",
+        "On: thinner grayscale text smoothing. Off: the macOS default. Applies to this window at once and is saved on this device.",
+        on,
+        p,
+    )
+    .on_press(|s: &mut Shell, _: &mut Tx| s.update_prefs(|prefs| prefs.smoothing = !prefs.smoothing));
     setting_row(
         "appearance-font-smoothing-row".into(),
         "Font smoothing",

@@ -1826,9 +1826,10 @@ fn attachments_keep_the_draft_and_a_notification_click_opens_its_worker() {
         let click = s.notes.on_click(std::sync::Arc::new(|| {}));
         let note = integrations::notes::Note {
             key: "k".into(),
+            kind: Some(crate::model::InboxKind::Ask),
             title: "Question · Atlas".into(),
             body: "Which port?".into(),
-            target: b.clone(),
+            target: Some(b.clone()),
         };
         click(rune_notify::Click {
             id: integrations::notes::id(&note),
