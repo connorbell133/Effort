@@ -406,12 +406,6 @@ lucide!(
     r#"<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/>"#
 );
 lucide!(
-    X,
-    "x",
-    "2",
-    r#"<path d="M18 6 6 18"/><path d="m6 6 12 12"/>"#
-);
-lucide!(
     GIT_BRANCH,
     "git-branch",
     "2",
@@ -487,6 +481,25 @@ pub static WORDMARK: Icon = Icon::svg(
 );
 /// `aspect-[5089/1495] h-5`.
 pub const WORDMARK_SIZE: (f32, f32) = (20.0 * 5089.0 / 1495.0, 20.0);
+
+lucide!(
+    POWER,
+    "power",
+    "2",
+    r#"<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>"#
+);
+lucide!(
+    TRIANGLE_ALERT,
+    "triangle-alert",
+    "2",
+    r#"<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>"#
+);
+lucide!(
+    X,
+    "x",
+    "2",
+    r#"<path d="M18 6 6 18"/><path d="m6 6 12 12"/>"#
+);
 lucide!(
     CIRCLE_HELP,
     "circle-question-mark",

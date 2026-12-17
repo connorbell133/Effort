@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod dashboard;
 mod engine;
 mod fixture;
 mod integrations;
@@ -47,6 +48,8 @@ pub struct Shell {
     notes: integrations::notes::Notes,
     /// The files attached to each draft, sent with it.
     attachments: HashMap<Target, Vec<integrations::attachments::Attachment>>,
+    /// Each session's dashboard: Boards by host and effort, folds and the archive preview.
+    dashboard: dashboard::Dashboard,
     /// Back and Forward.
     history: navigation::History,
     /// Electron's `zoomLevel` (View > Zoom In, Zoom Out, Actual Size): 0 is unzoomed.
@@ -76,6 +79,7 @@ impl Shell {
             operator: operator::Operator::default(),
             notes: Default::default(),
             attachments: HashMap::new(),
+            dashboard: dashboard::Dashboard::from_fixture(),
             grain: Pixels::from_rgba(
                 theme::GRAIN_TILE,
                 theme::GRAIN_TILE,

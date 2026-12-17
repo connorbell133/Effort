@@ -51,7 +51,10 @@ fn read_worker(client: &mut Client, block: &str) -> Value {
                     messages = Some(m);
                 }
                 Update::Failed { read, code, .. } => eprintln!("failed {read:?}: {code}"),
-                Update::Sessions { .. } | Update::Screen { .. } | Update::Submissions => {}
+                Update::Sessions { .. }
+                | Update::Screen { .. }
+                | Update::Preview { .. }
+                | Update::Submissions => {}
             }
         }
         if let (true, Some(w), Some(m)) = (ready, &worker, &messages) {

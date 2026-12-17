@@ -113,6 +113,8 @@ impl Shell {
             .collect();
         self.nav = Navigator::new(inventory, vec![]);
         self.presentation.clear();
+        self.dashboard = crate::dashboard::Dashboard::default();
+        self.dashboard.live = true;
         let dir = state_dir();
         let mut client = Client::connect(hosts, move || wake());
         let journal = client.use_journal(dir.join("requests.json"));
@@ -286,7 +288,53 @@ impl Shell {
         }
     }
 
+    /// Reads Archive's dry run for the dashboard dialog open on `target`.
+    pub fn read_preview(&mut self, target: &Target) {
+        let Some(live) = &mut self.live else { return };
+        self.dashboard.reading = true;
+        let updates = live.client.read_preview(&target.host, &target.session);
+        self.apply(updates);
+    }
+
     fn apply(&mut self, updates: Vec<Update>) {
+        if self.live.is_none() {
+            return;
+        }
+        // Each effort's dashboard reads its own Board on its own host, as the rows do.
+        for update in &updates {
+            match update {
+                Update::Workers {
+                    host,
+                    session,
+                    rows,
+                } => {
+                    let key = (host.clone(), session.clone());
+                    match crate::dashboard::home::Home::parse(&rows.board) {
+                        Some(home) => self.dashboard.homes.insert(key, home),
+                        None => self.dashboard.homes.remove(&key),
+                    };
+                }
+                Update::Sessions { host, sessions } => self.dashboard.listed(host, sessions),
+                Update::Host { host, status } if *status != HostStatus::Ready => {
+                    self.dashboard.host_left(host)
+                }
+                Update::Preview {
+                    host,
+                    session,
+                    lines,
+                    resources,
+                } => self
+                    .dashboard
+                    .previewed(host, session, lines.clone(), resources.clone()),
+                Update::Failed {
+                    host,
+                    read: Read::Preview { session },
+                    code,
+                } => self.dashboard.preview_failed(host, session, code),
+                _ => {}
+            }
+        }
+        self.archive_follow_up();
         let Some(live) = &mut self.live else { return };
         let boards = notes::boards(&updates);
         live.apply(&mut self.nav, updates);
@@ -475,7 +523,7 @@ impl Live {
                         error: None,
                     });
                 }
-                Update::Submissions => {}
+                Update::Submissions | Update::Preview { .. } => {}
                 Update::Failed { host, read, code } => {
                     if self.news(&Update::Failed {
                         host: host.clone(),

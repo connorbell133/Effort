@@ -1,0 +1,344 @@
+//! What the effort dashboard reads from one effort's Board (`board --json`, `EffortHome`): its
+//! blocks, PRs, checkouts and which blocks the inbox names. Pure; the engine's fields keep their
+//! meaning and nothing is inferred from names.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use serde_json::Value;
+
+use crate::model::{Status, Worker};
+
+/// One effort's Board on one host.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Home {
+    pub host: String,
+    /// The engine's effort name (its config), which upkeep and actions take.
+    pub name: String,
+    /// `home.engine`: who acts for the effort (`serve`, `board`), `None` when no one does, and
+    /// `Unknown` when the Board does not say.
+    pub engine: Option<Option<String>>,
+    pub blocks: Vec<Worker>,
+    pub prs: Vec<Pr>,
+    /// `None` for a Board without checkouts (an older owner): the map is not shown.
+    pub checkouts: Option<Vec<Checkout>>,
+    /// Blocks with an actionable ask or merge decision, and blocks that reported done.
+    pub asks: HashSet<String>,
+    pub reported: HashSet<String>,
+    /// Actionable asks and merge decisions: the Needs you count.
+    pub needs_you: usize,
+    /// Queued bursts as (name, status): a cleanup preview reads them.
+    pub queue: Vec<(String, String)>,
+    /// `home.orchestrator`: the lead's block ID.
+    pub orchestrator: Option<String>,
+    /// `home.at`, the Board's last activity when the portfolio does not say.
+    pub at: Option<String>,
+    /// `home.prs_at`: absent on a Board that does not check PRs (no metric), else when it last did.
+    pub prs_at: Option<Option<String>>,
+    /// `revision`: the host that observed this Board and when.
+    pub observed: Option<(String, String)>,
+    /// Asks and merge decisions, in `needsYou` order (asks first).
+    pub needs: Vec<Need>,
+    /// What the Blocks table says of each block beyond its row: its parent, task and `now`.
+    pub details: HashMap<String, Detail>,
+}
+
+/// One `needsYou` row.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Need {
+    pub id: String,
+    pub merge: bool,
+    pub block: Option<String>,
+    pub title: String,
+    pub text: String,
+    pub actionable: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Detail {
+    pub parent: Option<String>,
+    pub task: String,
+    pub now: String,
+    pub unfinished: Option<String>,
+    /// The harness it runs (`claude`, `codex`, …), when the Board says.
+    pub harness: Option<String>,
+    /// Its checkout's path, the branch the Board saw it on and its role there (`writer`, `helper`).
+    pub checkout: Option<String>,
+    pub branch: Option<String>,
+    pub checkout_role: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pr {
+    pub url: String,
+    pub state: String,
+    pub ci: Option<String>,
+    pub merge_ready: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Main,
+    Worktree,
+    Jj,
+    Folder,
+}
+
+/// `Checkout` in `shared/effort.ts`, as far as the map and upkeep read it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Checkout {
+    pub path: String,
+    pub main: String,
+    pub kind: Kind,
+    pub branch: Option<String>,
+    pub head: Option<String>,
+    pub base: Option<String>,
+    pub parent: Option<String>,
+    pub made_by: Option<String>,
+    pub writer: Option<String>,
+    pub helpers: Vec<String>,
+    pub writers: u32,
+    pub blocks: Vec<String>,
+    pub changes: Option<u64>,
+    pub pr: Option<CheckoutPr>,
+    pub orphan: bool,
+    /// Another effort whose records name it (`effort`, `what`): never this effort's to act on.
+    pub elsewhere: Option<(String, String)>,
+    pub missing: bool,
+    pub areas: Option<BTreeMap<String, Vec<String>>>,
+    pub overlap: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CheckoutPr {
+    pub n: u64,
+    pub state: String,
+    pub url: String,
+}
+
+fn string(v: &Value) -> Option<String> {
+    v.as_str().map(str::to_owned)
+}
+
+impl Home {
+    /// `None` when the Board lacks its identity or a block lacks its own; optional parts that
+    /// are malformed read as absent, as the renderer shows what it can.
+    pub fn parse(board: &Value) -> Option<Self> {
+        let blocks = board["blocks"]
+            .as_array()?
+            .iter()
+            .map(|b| {
+                Some(Worker {
+                    id: string(&b["id"])?,
+                    name: string(&b["name"])?,
+                    state: string(&b["state"])?,
+                    accepted: b["verdict"]["verdict"] == "accepted"
+                        && b["verdict"]["stale_at"].is_null(),
+                    unfinished: b["unfinished"].as_str().is_some_and(|u| !u.is_empty()),
+                    role: string(&b["role"]),
+                    ..Worker::default()
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let details = board["blocks"]
+            .as_array()?
+            .iter()
+            .filter_map(|b| {
+                let text = |k: &str| string(&b[k]).unwrap_or_default();
+                Some((
+                    string(&b["id"])?,
+                    Detail {
+                        parent: string(&b["parent"]),
+                        task: text("task"),
+                        now: text("now"),
+                        unfinished: string(&b["unfinished"]).filter(|u| !u.is_empty()),
+                        harness: string(&b["harness"]).filter(|h| !h.is_empty()),
+                        checkout: string(&b["checkout"]).filter(|c| !c.is_empty()),
+                        branch: string(&b["branch"]),
+                        checkout_role: string(&b["checkout_role"]),
+                    },
+                ))
+            })
+            .collect();
+        let item = |i: &Value| {
+            Some(Need {
+                id: string(&i["id"])?,
+                merge: i["kind"] == "merge",
+                block: string(&i["block"]),
+                title: string(&i["title"]).unwrap_or_default(),
+                text: string(&i["text"]).unwrap_or_default(),
+                actionable: i.get("confirmed_at").is_none(),
+            })
+        };
+        let inbox = board["inbox"].as_array().cloned().unwrap_or_default();
+        let needs = ["ask", "merge"]
+            .iter()
+            .flat_map(|k| inbox.iter().filter(move |i| i["kind"] == *k))
+            .filter_map(item)
+            .collect();
+        let mut asks = HashSet::new();
+        let mut reported = HashSet::new();
+        let mut needs_you = 0;
+        for item in board["inbox"].as_array().into_iter().flatten() {
+            let actionable = item.get("confirmed_at").is_none();
+            let block = string(&item["block"]);
+            match item["kind"].as_str() {
+                Some("ask" | "merge") => {
+                    needs_you += usize::from(actionable);
+                    asks.extend(block.filter(|_| actionable));
+                }
+                Some("done") => reported.extend(block),
+                _ => {}
+            }
+        }
+        Some(Self {
+            host: string(&board["host"])?,
+            name: string(&board["name"])?,
+            engine: board.get("engine").map(string),
+            blocks,
+            prs: board["prs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|p| {
+                    Some(Pr {
+                        url: string(&p["url"])?,
+                        state: string(&p["state"])?,
+                        ci: string(&p["ci"]),
+                        merge_ready: p["merge_ready"] == true,
+                    })
+                })
+                .collect(),
+            checkouts: board["checkouts"]
+                .as_array()
+                .map(|all| all.iter().filter_map(checkout).collect()),
+            asks,
+            reported,
+            needs_you,
+            queue: board["queue"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|q| Some((string(&q["name"])?, string(&q["status"])?)))
+                .collect(),
+            orchestrator: string(&board["orchestrator"]),
+            at: string(&board["at"]),
+            prs_at: board.get("prs_at").map(string),
+            observed: string(&board["revision"]["host"])
+                .zip(string(&board["revision"]["observedAt"])),
+            needs,
+            details,
+        })
+    }
+
+    /// `agentRows`: the orchestrator, then every agent burst after its parent, with its depth.
+    pub fn agent_rows(&self) -> Vec<(&Worker, usize)> {
+        let agents: Vec<&Worker> = self
+            .blocks
+            .iter()
+            .filter(|b| b.role.as_deref() == Some("agent"))
+            .collect();
+        let ids: HashSet<&str> = agents.iter().map(|b| b.id.as_str()).collect();
+        // `blockHierarchy`: a parent outside the agents, or one on a cycle, makes a root.
+        let parent = |id: &str| {
+            self.details
+                .get(id)
+                .and_then(|d| d.parent.as_deref())
+                .filter(|p| ids.contains(p))
+        };
+        let on_cycle = |id: &str| {
+            let mut seen = HashSet::new();
+            let mut at = Some(id);
+            while let Some(x) = at {
+                if !seen.insert(x) {
+                    return true;
+                }
+                at = parent(x);
+            }
+            false
+        };
+        let root = |b: &Worker| parent(&b.id).is_none() || on_cycle(&b.id);
+        let mut rows: Vec<(&Worker, usize)> = self
+            .orchestrator
+            .as_ref()
+            .and_then(|o| self.blocks.iter().find(|b| &b.id == o))
+            .map(|b| (b, 0))
+            .into_iter()
+            .collect();
+        let mut stack: Vec<(&Worker, usize)> = agents
+            .iter()
+            .rev()
+            .filter(|b| root(b))
+            .map(|b| (*b, 0))
+            .collect();
+        while let Some((b, depth)) = stack.pop() {
+            rows.push((b, depth));
+            let children = agents
+                .iter()
+                .rev()
+                .filter(|c| !root(c) && parent(&c.id) == Some(b.id.as_str()));
+            stack.extend(children.map(|c| (*c, depth + 1)));
+        }
+        rows
+    }
+
+    /// The block's one status (`statusIn`), as the sidebar and Inbox show it.
+    pub fn status(&self, block: &Worker) -> Status {
+        Status::of(
+            block,
+            self.asks.contains(&block.id),
+            self.reported.contains(&block.id),
+        )
+    }
+}
+
+fn checkout(c: &Value) -> Option<Checkout> {
+    let strings = |v: &Value| -> Vec<String> {
+        v.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(string)
+            .collect()
+    };
+    Some(Checkout {
+        path: string(&c["path"])?,
+        main: string(&c["main"])?,
+        kind: match c["kind"].as_str()? {
+            "main" => Kind::Main,
+            "worktree" => Kind::Worktree,
+            "jj" => Kind::Jj,
+            "folder" => Kind::Folder,
+            _ => return None,
+        },
+        branch: string(&c["branch"]),
+        head: string(&c["head"]),
+        base: string(&c["base"]),
+        parent: string(&c["parent"]),
+        made_by: string(&c["made_by"]),
+        writer: string(&c["writer"]),
+        helpers: strings(&c["helpers"]),
+        writers: c["writers"].as_u64().unwrap_or(0) as u32,
+        blocks: strings(&c["blocks"]),
+        changes: c["changes"].as_u64(),
+        pr: checkout_pr(&c["pr"]),
+        orphan: c["orphan"] == true,
+        elsewhere: c["elsewhere"]["effort"].as_str().map(|effort| {
+            (
+                effort.to_owned(),
+                string(&c["elsewhere"]["what"]).unwrap_or_default(),
+            )
+        }),
+        missing: c["missing"] == true,
+        areas: c["areas"]
+            .as_object()
+            .map(|areas| areas.iter().map(|(k, v)| (k.clone(), strings(v))).collect()),
+        overlap: c["overlap"] == true,
+    })
+}
+
+fn checkout_pr(pr: &Value) -> Option<CheckoutPr> {
+    Some(CheckoutPr {
+        n: pr["n"].as_u64()?,
+        state: string(&pr["state"])?,
+        url: string(&pr["url"])?,
+    })
+}
