@@ -11,7 +11,7 @@ cd rune
 cargo run --locked
 ```
 
-A window titled **Effort** opens with the sidebar and conversation, filled from the shared navigation fixture (`tests/fixtures/rune/navigation/worker-navigation.json`). Press Tab to reach the sidebar, Up and Down to move between sessions and workers on every host, and Return to open one. Drafts and transcript scroll positions stay with each worker on its own host. Sweep and Archive effort are in each effort row's actions menu, as in Effort. This fixture mode has no engine: Send, Sweep, Archive effort and Make this an effort are shown with their targets but are unavailable, so nothing is ever sent. Chrome Effort draws but this build does not connect (search, the setup guide, settings, the inbox filters) is drawn, disabled and described as not connected. The workspace panel works locally: its toggle docks or hides it in a wide window and opens it as a sheet in a narrow one, and its Session, Inbox, Work, Blocks and Bursts tabs show what Effort shows for this fixture. The harness, checkout and model shown for each fixture worker are the renderer's sample adapter values, kept to the workers the fixture names; any other target shows none.
+A window titled **Effort** opens with the sidebar and conversation, filled from the shared navigation fixture (`tests/fixtures/rune/navigation/worker-navigation.json`). Press Tab to reach the sidebar, Up and Down to move between sessions and workers on every host, and Return to open one. Drafts and transcript scroll positions stay with each worker on its own host. Sweep and Archive effort are in each effort row's actions menu, as in Effort. This fixture mode has no engine: Send, Sweep, Archive effort and Make this an effort are shown with their targets but are unavailable, so nothing is ever sent. Chrome Effort draws but this build does not connect (search, the setup guide, the inbox filters) is drawn, disabled and described as not connected. Settings opens, and without an engine it says nothing is read or saved. The workspace panel works locally: its toggle docks or hides it in a wide window and opens it as a sheet in a narrow one, and its Session, Inbox, Work, Blocks and Bursts tabs show what Effort shows for this fixture. The harness, checkout and model shown for each fixture worker are the renderer's sample adapter values, kept to the workers the fixture names; any other target shows none.
 
 Run Cargo commands from `rune/` so rustup reads the pinned toolchain. The first build downloads the Rust toolchain, Rune, and other locked dependencies. Cargo resolves Rune's workspace companion crates from the same Git revision as the direct dependency.
 
@@ -21,7 +21,7 @@ Run Cargo commands from `rune/` so rustup reads the pinned toolchain. The first 
 EFFORT_RUNE_ENGINE=installed cargo run --locked
 ```
 
-The window then starts empty and reads this Mac's owner through `rex-effort-engine serve --connect`, which starts the owner when none is running. From a checkout it picks the executable as the desktop does: `REX_EFFORT_ENGINE_EXECUTABLE`, then `REX_EFFORT_ENGINE_ENTRY` (run with `node`), then `rex-effort-engine` on `PATH`. The window reads, and it sends exactly one kind of write: a message from the composer (`block.send`, see **Answer a worker**). Every other mutating control stays unavailable.
+The window then starts empty and reads this Mac's owner through `rex-effort-engine serve --connect`, which starts the owner when none is running. From a checkout it picks the executable as the desktop does: `REX_EFFORT_ENGINE_EXECUTABLE`, then `REX_EFFORT_ENGINE_ENTRY` (run with `node`), then `rex-effort-engine` on `PATH`. The window reads, and it sends two kinds of write: a message from the composer (`block.send`, see **Answer a worker**) and the settings in **Settings and project setup**. Every other mutating control stays unavailable.
 
 `src/engine/` holds the protocol and one relay per host, and `src/live.rs` applies its updates to the window. A reply is applied only if nothing newer asked for the same thing, and a conversation only if the current selection asked for it. A host that goes away shows `host-unavailable` and is read again when the relay reconnects. Worker rows update from ordered Board patches. Rune keeps the last Board while fetching a fresh snapshot after a gap or reconnect. A reply can establish a new engine epoch, and subsequent frames from a retired epoch are discarded.
 
@@ -46,13 +46,27 @@ A worker's status comes from the engine's Board as in the renderer's `blockStatu
 
 `needs_you_answer_and_a_lost_acknowledgement_agree_everywhere` in `src/tests.rs` replays `tests/fixtures/rune/operator/needs-you-replay.json` (running, question, answer, failed startup) through a real relay process that dies after the engine has taken the first send. `scripts/operator/` runs the same flow live against a private owner and a disposable Rex worker: `stage.sh` builds the stage, `live.mjs` drives a background Rune window through its inspector (no global focus, no clipboard), `drop-ack.py` drops the first `block.send` reply after the owner answered it, and `reference.mjs` drives the same renderer in headless Chromium through a private gateway for comparison.
 
+## Settings and project setup
+
+The sidebar's Settings button opens Settings in place of the conversation, on the open effort or else the first effort. Its heading takes focus. Back, or Escape when no field holds an edit, closes it and gives focus back to the button; the conversation's selection and scroll stay as they were. Opening a worker or session from the sidebar also closes it. `Shell::open_settings` and `Shell::close_settings` are the one way in and out.
+
+- **Effort** buttons list every effort on every host (plain sessions have no config). Picking one reads its settings (`settings`) and project setup (`project.config`) from its own host, and changes go to that host only. What was typed for the previous effort is dropped, unsent.
+- **Checkout policy** is the renderer's section of Settings → Agents, at the effort's own scope. **Max parallel checkouts** is edited, with Reset when the effort holds its own value (`settings.set`, `settings.unset`). Mode, Protected and Pinned are shown read-only here.
+- The field keeps the renderer's `useCommitOnBlur` rules (EFT-307, EFT-331). Return or leaving the field saves an edit. When another client saves a different value while the field holds an edit, the field keeps the edit and says *Changed elsewhere to N while you were editing…*. Leaving it then writes nothing. Return writes the edit over the newer value, and Escape takes the newer value. A focused field with no edit follows the newer value. Rune hears another client's save from the engine's `effort.config_changed` event and reads the settings again.
+- A typed cap is checked as `checkoutCapProblem` checks it and is not sent when refused. The engine validates every write. Its refusal shows under the field as *Could not change Max parallel checkouts: …*, where the renderer shows a toast.
+- **Project setup** edits the project name and shows the root and context folders. Save sends the trimmed name with the `setup_revision` the form loaded, so the engine refuses it if the setup was saved elsewhere since (EFT-290). If a newer save arrives while the name holds an edit, the page says so and Save waits: **Load saved setup** drops the edit, **Keep my edits** lets Save replace it. Cancel drops the edit. The name follows `projectSetup`'s rule (required, at most 128 characters).
+- Controls follow the shown host's capabilities. A host that does not advertise `settings.set` and `settings.unset` shows the cap read-only, and one without `project.config.update` shows the name read-only. Such a host is sent no write.
+- The writes are `idempotent-write` in the manifest and are not journaled. A reply lost with the relay is reported as not confirmed, and the page reads the value again once the host is back. Nothing is sent again by itself. An answer older than one already shown for the same effort is dropped.
+
+`settings_follow_the_hosts_capabilities_and_never_overwrite_a_newer_save` in `src/settings/tests.rs` drives this through the window against two stand-in hosts (`tests/fixtures/rune/settings/settings-relay.py`) by accessibility ID. `tests/engine_config.rs` checks the frames, refusals and lost replies.
+
 ## Write recovery
 
 `src/engine/recovery.rs` and `writes.rs` hold the write path. The composer uses `block.send` through it; nothing else calls it yet.
 
 - `use_journal(path)` must succeed before anything is written. It holds an advisory lock on `path.lock` until it is dropped or the process dies, so a second opener is refused. An unreadable journal is refused too.
 - `submit(host, operation, params)` records the identity and hands a snapshot to the journal's writer. The window's `Client` writes on its own thread (write, `fsync`, rename, mode 0600) and holds the line until that snapshot is durable, so it is never dispatched before its record exists and the caller never waits on the disk. A save that fails refuses the write (`journal_failed`) and a host that went away meanwhile refuses it (`unavailable`); neither was sent. `Reads` used on its own writes synchronously. An error from `submit` means nothing was sent. An unfinished write with the same host, operation and inputs is not sent again.
-- Only the operations below are accepted. The journal holds the host, operation, ID, the listed inspect fields and a SHA-256 digest of the exact inputs. It never holds message, note or task text, replies or progress. Terminal keys and answers, approvals, settings and every other write are refused here; terminal typing stays on its attachment.
+- Only the operations below are accepted. The journal holds the host, operation, ID, the listed inspect fields and a SHA-256 digest of the exact inputs. It never holds message, note or task text, replies or progress. Terminal keys and answers, approvals, settings and every other write are refused here; terminal typing stays on its attachment, and settings go through `src/engine/config.rs` (**Settings and project setup**).
 
 | Operation | Inspect fields | After a lost reply |
 | --- | --- | --- |
@@ -74,7 +88,7 @@ A worker's status comes from the engine's Board as in the renderer's `blockStatu
 
 ## The installable preview
 
-An opt-in Apple Silicon build that installs beside Effort as **Effort Rune Preview** (`com.connorbell133.effort.rune-preview`). It is not part of any release or download. It has the limits of the engine mode above: it reads this Mac's engine, and its only write is a message from the composer (**Answer a worker**).
+An opt-in Apple Silicon build that installs beside Effort as **Effort Rune Preview** (`com.connorbell133.effort.rune-preview`). It is not part of any release or download. It has the limits of the engine mode above: it reads this Mac's engine, and its writes are a message from the composer (**Answer a worker**) and the settings in **Settings and project setup**.
 
 Build it from `rune/` on an Apple Silicon Mac, with the toolchain above:
 

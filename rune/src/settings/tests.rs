@@ -1,0 +1,454 @@
+//! The commit-on-blur rules as `useCommitOnBlur` has them, then the Settings page in the window
+//! against two stand-in hosts (`tests/fixtures/rune/settings/settings-relay.py`), driven by
+//! accessibility ID as an agent would.
+
+use rune::a11y::{Action, ActionData};
+use rune::{Key, Runtime};
+use serde_json::Value;
+
+use super::*;
+use crate::tests::{act, has_state, node, press, pump, read, rect, tree, window_sized};
+
+/// Types `text` into the field as a person would after focusing it.
+fn typed(field: &mut Field, text: &str) {
+    field.edit = TextEdit::new(text);
+}
+
+#[test]
+fn a_field_commits_its_edit_on_leaving_it() {
+    let mut f = Field::default();
+    assert_eq!(f.saved("2"), None);
+    assert_eq!(f.edit.text, "2");
+    f.focus("2");
+    typed(&mut f, "9");
+    assert_eq!(f.blur("2"), Some("9".into()));
+    // Unchanged, or typed back to the saved value: nothing is written.
+    f.focus("2");
+    assert_eq!(f.blur("2"), None);
+    f.focus("2");
+    typed(&mut f, "4");
+    typed(&mut f, "2");
+    assert_eq!(f.blur("2"), None);
+}
+
+#[test]
+fn a_focused_field_with_no_edit_follows_a_value_saved_elsewhere() {
+    let mut f = Field::default();
+    f.focus("2");
+    assert_eq!(f.saved("3"), None);
+    assert_eq!(f.edit.text, "3");
+    assert_eq!(f.elsewhere("3"), None);
+    // Return writes nothing back.
+    assert_eq!(f.submit("3"), None);
+}
+
+/// EFT-331, as `config-sync.test.mjs` replays it against Electron.
+#[test]
+fn leaving_a_field_changed_elsewhere_writes_nothing() {
+    let mut f = Field::default();
+    f.saved("9");
+    f.focus("9");
+    typed(&mut f, "5");
+    assert_eq!(f.saved("3"), None, "another client saved 3");
+    assert_eq!(f.elsewhere("3"), Some("3"));
+    assert_eq!(f.blur("3"), None, "Tab writes nothing");
+    assert_eq!(f.edit.text, "5", "the draft is kept");
+    assert_eq!(f.elsewhere("3"), Some("3"), "and so is the notice");
+    // Coming back keeps the draft and what it was based on; Return chooses it.
+    f.focus("3");
+    assert_eq!(f.elsewhere("3"), Some("3"));
+    assert_eq!(f.submit("3"), Some("5".into()));
+
+    // Escape takes the newer value and writes nothing, also after leaving and coming back.
+    f.saved("5");
+    f.focus("5");
+    typed(&mut f, "7");
+    f.saved("6");
+    assert!(f.escape("6"));
+    assert_eq!(f.edit.text, "6");
+    assert_eq!(f.blur("6"), None);
+    assert!(!f.escape("6"), "nothing is left to discard");
+
+    // A conflict that clears while the field is not focused commits the draft, as leaving would.
+    f.saved("8");
+    f.focus("8");
+    typed(&mut f, "4");
+    f.saved("1");
+    assert_eq!(f.blur("1"), None);
+    assert_eq!(f.saved("8"), Some("4".into()));
+}
+
+#[test]
+fn checkout_caps_are_refused_as_the_renderer_refuses_them() {
+    for ok in ["", " ", "0", "3", " 12 ", "9007199254740991"] {
+        assert_eq!(cap_problem(ok), None, "{ok:?}");
+    }
+    let fix = "Enter 1 or more, or 0 for no cap. Not saved.";
+    for (typed, why) in [
+        ("-1", "-1 is below 0."),
+        ("1.5", "1.5 is not a whole number."),
+        ("9007199254740992", "9007199254740992 is too large."),
+        ("abc", "abc has characters other than digits."),
+        ("+3", "+3 has characters other than digits."),
+        ("1e20", "1e20 has characters other than digits."),
+        (".", ". has characters other than digits."),
+    ] {
+        assert_eq!(
+            cap_problem(typed),
+            Some(format!("{why} {fix}")),
+            "{typed:?}"
+        );
+    }
+    assert!(
+        cap_problem(&"x".repeat(30))
+            .unwrap()
+            .starts_with(&format!("{}…", "x".repeat(24)))
+    );
+}
+
+#[test]
+fn a_project_name_needs_text_and_fits_the_limit() {
+    assert_eq!(name_problem(" "), Some("Enter a project name.".into()));
+    assert_eq!(name_problem(&"n".repeat(128)), None);
+    assert_eq!(
+        name_problem(&"n".repeat(129)),
+        Some("Use 128 characters or fewer (now 129).".into())
+    );
+}
+
+fn project(name: &str, revision: Option<&str>) -> Project {
+    Project {
+        name: name.into(),
+        root: "/work".into(),
+        host: "local".into(),
+        folders: vec![],
+        revision: revision.map(str::to_owned),
+    }
+}
+
+/// EFT-290: an edited form is never silently replaced by, or saved over, a newer setup.
+#[test]
+fn a_setup_saved_elsewhere_under_an_edit_asks_before_replacing_it() {
+    let mut setup = Setup::default();
+    setup.read(project("A", Some("r1")));
+    setup.name = TextEdit::new("B");
+    setup.read(project("C", Some("r2")));
+    assert_eq!(setup.name.text, "B", "the edit stays");
+    assert!(setup.changed_elsewhere());
+    setup.keep_edits();
+    assert!(!setup.changed_elsewhere());
+    assert_eq!(
+        setup.baseline.as_ref().unwrap().revision.as_deref(),
+        Some("r2")
+    );
+
+    setup.read(project("D", Some("r3")));
+    setup.take_saved();
+    assert_eq!(setup.name.text, "D");
+    assert!(!setup.dirty());
+
+    // An engine from before EFT-290 sends no revision: nothing to compare.
+    let mut old = Setup::default();
+    old.read(project("A", None));
+    old.name = TextEdit::new("B");
+    old.read(project("C", None));
+    assert!(!old.changed_elsewhere());
+}
+
+// ---- The window --------------------------------------------------------------------------
+
+const RELAY: &str = include_str!("../../../tests/fixtures/rune/settings/settings-relay.py");
+
+fn requests(log: &std::path::Path) -> Vec<(String, String, Value)> {
+    std::fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .map(|line| {
+            let mut parts = line.splitn(3, ' ');
+            let (host, op) = (parts.next().unwrap(), parts.next().unwrap());
+            let params = serde_json::from_str(parts.next().unwrap()).unwrap();
+            (host.to_owned(), op.to_owned(), params)
+        })
+        .collect()
+}
+
+fn writes(log: &std::path::Path) -> Vec<(String, String, Value)> {
+    requests(log)
+        .into_iter()
+        .filter(|(_, op, _)| op.contains('.') && op != "project.config")
+        .collect()
+}
+
+/// Another client saves on `host` (Electron, in the replay this follows).
+fn elsewhere(log: &std::path::Path, host: &str, change: Value) {
+    let staged = format!("{}.{host}.elsewhere", log.display());
+    std::fs::write(format!("{staged}.tmp"), change.to_string()).unwrap();
+    std::fs::rename(format!("{staged}.tmp"), staged).unwrap();
+}
+
+fn set_value(rt: &mut Runtime<Shell>, key: &str, value: &str) {
+    assert!(
+        rt.accessibility_action(key, Action::SetValue, Some(ActionData::Value(value.into()))),
+        "{key} refused SetValue"
+    );
+    rt.frame(0.0);
+}
+
+fn value(nodes: &[Value], key: &str) -> String {
+    node(nodes, key).expect(key)["value"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn name(nodes: &[Value], key: &str) -> Option<String> {
+    node(nodes, key).map(|n| n["name"].as_str().unwrap_or_default().to_owned())
+}
+
+#[test]
+fn settings_follow_the_hosts_capabilities_and_never_overwrite_a_newer_save() {
+    let log = std::env::temp_dir().join(format!("rune-settings-{}", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let relay = |host: &str, mode: &str| {
+        ["python3", "-c", RELAY, log.to_str().unwrap(), host, mode]
+            .map(String::from)
+            .to_vec()
+    };
+    let mut rt = window_sized((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.connect(
+            vec![
+                ("local".into(), relay("local", "full")),
+                ("studio".into(), relay("studio", "reads")),
+            ],
+            std::sync::Arc::new(|| {}),
+        );
+    });
+    let local = Target::session("local", "Atlas");
+    let studio = Target::session("studio", "Atlas");
+    pump(&mut rt, "both namesakes", |n| {
+        node(n, &local.key("session")).is_some() && node(n, &studio.key("session")).is_some()
+    });
+
+    // Settings opens from its button on the first effort, its heading focused.
+    act(&mut rt, "settings", Action::Click);
+    let cap = local.key("cap-input");
+    pump(&mut rt, "the effort picker", |n| {
+        node(n, &local.key("settings-effort")).is_some()
+    });
+    assert!(has_state(&node(&tree(&rt), HEADING).unwrap(), "focused"));
+    act(&mut rt, &local.key("settings-effort"), Action::Click);
+    pump(&mut rt, "the local settings", |n| node(n, &cap).is_some());
+    let nodes = tree(&rt);
+    assert!(node(&nodes, "conversation").is_none());
+    let input = node(&nodes, &cap).unwrap();
+    assert_eq!(input["name"], CAP_TITLE);
+    assert!(
+        input["description"]
+            .as_str()
+            .unwrap()
+            .ends_with("saves it to Atlas on host local.")
+    );
+    assert!(has_state(
+        &node(&nodes, &local.key("settings-effort")).unwrap(),
+        "checked"
+    ));
+    assert!(!has_state(
+        &node(&nodes, &studio.key("settings-effort")).unwrap(),
+        "checked"
+    ));
+    assert!(
+        node(&nodes, &local.key("cap-reset")).is_none(),
+        "nothing of this effort's own to reset"
+    );
+
+    // The renderer's geometry for the page's critical parts at 1280 × 800: the top bar
+    // (`--workspace-topbar-height`), the `max-w-4xl px-6` column beside the 256-point sidebar,
+    // `SettingsRow`'s `px-4`, and the `size="sm"` (26) and default (30) inputs at their widths.
+    assert_eq!(rect(&rt, "settings-header")[3], crate::theme::TOPBAR_H);
+    let [x, _, w, _] = rect(&rt, &local.key("setting-cap"));
+    assert_eq!(
+        (x, w),
+        (256.0 + (1024.0 - 896.0) / 2.0 + 24.0, 896.0 - 48.0)
+    );
+    let [ix, _, iw, ih] = rect(&rt, &cap);
+    assert_eq!((iw, ih), (224.0, 26.0));
+    assert_eq!(ix + iw, x + w - 16.0, "the control ends at the row's px-4");
+    pump(&mut rt, "the setup form", |n| {
+        node(n, &local.key("project-name")).is_some()
+    });
+    let [_, _, nw, nh] = rect(&rt, &local.key("project-name"));
+    assert_eq!((nw, nh), (256.0, 30.0));
+
+    // Return saves to this effort on this host.
+    act(&mut rt, &cap, Action::Focus);
+    set_value(&mut rt, &cap, "09");
+    press(&mut rt, Key::Enter);
+    pump(&mut rt, "the saved cap", |n| value(n, &cap) == "9");
+    let set = |v: &str| {
+        (
+            "local".to_owned(),
+            "settings.set".to_owned(),
+            serde_json::json!({"key": CAP_KEY, "scope": {"effort": "Atlas", "kind": "effort"}, "value": v}),
+        )
+    };
+    assert_eq!(writes(&log), [set("9")]);
+
+    // EFT-331: Electron saves 3 while this field holds 5. Leaving writes nothing.
+    act(&mut rt, &cap, Action::Focus);
+    set_value(&mut rt, &cap, "5");
+    elsewhere(&log, "local", serde_json::json!({"cap": 3}));
+    let notice = local.key("cap-elsewhere");
+    pump(&mut rt, "the notice", |n| node(n, &notice).is_some());
+    assert_eq!(
+        name(&tree(&rt), &notice).unwrap(),
+        "Changed elsewhere to 3 while you were editing. Your edit is not saved yet: Enter saves it over 3, Esc keeps 3."
+    );
+    act(&mut rt, &local.key("cap-reset"), Action::Focus);
+    let nodes = tree(&rt);
+    assert_eq!(value(&nodes, &cap), "5", "the draft stays after leaving");
+    assert!(node(&nodes, &notice).is_some(), "and so does the notice");
+    assert_eq!(writes(&log).len(), 1, "leaving wrote nothing");
+
+    // Escape takes the newer value; Return then writes an edit over a later one, by choice.
+    act(&mut rt, &cap, Action::Focus);
+    press(&mut rt, Key::Escape);
+    let nodes = tree(&rt);
+    assert_eq!(value(&nodes, &cap), "3");
+    assert!(
+        node(&nodes, "settings-page").is_some(),
+        "the first Escape only discards"
+    );
+    set_value(&mut rt, &cap, "7");
+    elsewhere(&log, "local", serde_json::json!({"cap": 6}));
+    pump(&mut rt, "the second notice", |n| {
+        name(n, &notice).is_some_and(|t| t.starts_with("Changed elsewhere to 6"))
+    });
+    press(&mut rt, Key::Enter);
+    pump(&mut rt, "the chosen cap", |n| value(n, &cap) == "7");
+    assert_eq!(writes(&log)[1..], [set("7")]);
+
+    // Invalid input is refused here and never sent; an engine refusal says why.
+    let problem = local.key("cap-problem");
+    act(&mut rt, &cap, Action::Focus);
+    set_value(&mut rt, &cap, "-1");
+    press(&mut rt, Key::Enter);
+    assert_eq!(
+        name(&tree(&rt), &problem).unwrap(),
+        "-1 is below 0. Enter 1 or more, or 0 for no cap. Not saved."
+    );
+    assert_eq!(writes(&log).len(), 2);
+    act(&mut rt, &cap, Action::Focus);
+    set_value(&mut rt, &cap, "13");
+    press(&mut rt, Key::Enter);
+    pump(&mut rt, "the refusal", |n| {
+        name(n, &problem).is_some_and(|t| {
+            t == format!("Could not change {CAP_TITLE}: {CAP_KEY}: 13 is refused by this host")
+        })
+    });
+    assert_eq!(value(&tree(&rt), &cap), "7", "the saved value stays");
+
+    // Reset removes this effort's own value.
+    act(&mut rt, &local.key("cap-reset"), Action::Click);
+    pump(&mut rt, "the reset", |n| value(n, &cap).is_empty());
+    assert_eq!(writes(&log).last().unwrap().1, "settings.unset");
+
+    // EFT-290: the project's name saves with the revision this form loaded.
+    let name_key = local.key("project-name");
+    let save = local.key("setup-save");
+    pump(&mut rt, "the setup", |n| {
+        value(n, &name_key) == "Atlas project"
+    });
+    set_value(&mut rt, &name_key, "  Atlas two ");
+    act(&mut rt, &save, Action::Click);
+    pump(&mut rt, "the saved setup", |n| {
+        node(n, &local.key("setup-saved")).is_some()
+    });
+    let (_, op, params) = writes(&log).pop().unwrap();
+    assert_eq!(op, "project.config.update");
+    assert_eq!(params["changes"], serde_json::json!({"name": "Atlas two"}));
+    assert_eq!(params["setup_revision"], "r1");
+
+    // Saved elsewhere while edited here: Save waits for a choice, and Keep my edits saves over it.
+    set_value(&mut rt, &name_key, "Atlas three");
+    elsewhere(&log, "local", serde_json::json!({"name": "Atlas other"}));
+    let notice = local.key("setup-elsewhere");
+    pump(&mut rt, "the setup notice", |n| node(n, &notice).is_some());
+    let nodes = tree(&rt);
+    assert!(has_state(&node(&nodes, &save).unwrap(), "disabled"));
+    assert_eq!(value(&nodes, &name_key), "Atlas three");
+    act(&mut rt, &local.key("setup-keep-edits"), Action::Click);
+    act(&mut rt, &save, Action::Click);
+    pump(&mut rt, "the kept edit saved", |n| {
+        node(n, &local.key("setup-saved")).is_some() && value(n, &name_key) == "Atlas three"
+    });
+    assert!(node(&tree(&rt), &notice).is_none());
+    let (_, _, params) = writes(&log).pop().unwrap();
+    assert_eq!(params["setup_revision"], "r3");
+
+    // The namesake on the other host: its own values, read-only, and nothing is sent there.
+    let before = writes(&log).len();
+    act(&mut rt, &studio.key("settings-effort"), Action::Click);
+    pump(&mut rt, "the studio settings", |n| {
+        node(n, &studio.key("settings-read-only")).is_some()
+            && node(n, &studio.key("project-name-value")).is_some()
+    });
+    let nodes = tree(&rt);
+    assert!(node(&nodes, &studio.key("cap-input")).is_none());
+    assert!(
+        node(&nodes, &cap).is_none(),
+        "no control of the local namesake is left"
+    );
+    assert_eq!(
+        name(&nodes, &studio.key("cap-value")).unwrap(),
+        format!("{CAP_TITLE} (read-only)")
+    );
+    assert_eq!(writes(&log).len(), before);
+    assert!(requests(&log).iter().all(|(host, op, _)| host == "local"
+        || !["settings.set", "settings.unset", "project.config.update"].contains(&op.as_str())));
+
+    // Escape closes Settings and gives focus back to its button.
+    press(&mut rt, Key::Escape);
+    let nodes = tree(&rt);
+    assert!(node(&nodes, "settings-heading").is_none());
+    assert!(has_state(&node(&nodes, "settings").unwrap(), "focused"));
+    assert!(read(&mut rt, |s| s.settings.is_none()));
+    for file in [log.clone(), log.with_extension("local.elsewhere")] {
+        let _ = std::fs::remove_file(file);
+    }
+}
+
+/// Select A, then B, then A: an answer for the first A that arrives last cannot replace the
+/// newer one, and an answer for another host's namesake never lands.
+#[test]
+fn an_older_answer_never_replaces_a_newer_one() {
+    let mut rt = window_sized((1280.0, 800.0));
+    let row = |v: i64| {
+        Reply::Settings(vec![SettingRow {
+            key: CAP_KEY.into(),
+            value: v.into(),
+            source: "effort".into(),
+            problem: String::new(),
+        }])
+    };
+    let at = |host: &str, id: u64, reply: Reply| Update::Config {
+        host: host.into(),
+        session: "Atlas".into(),
+        id,
+        reply,
+    };
+    rt.update(|s, _| {
+        s.settings = Some(State::new(
+            "settings".into(),
+            Some(Target::session("local", "Atlas")),
+        ));
+        s.settings_update(at("local", 7, row(2)));
+        s.settings_update(at("local", 3, row(9)));
+        s.settings_update(at("studio", 9, row(5)));
+    });
+    rt.frame(0.0);
+    assert_eq!(
+        read(&mut rt, |s| s.settings.as_ref().unwrap().cap_saved()),
+        "2"
+    );
+}

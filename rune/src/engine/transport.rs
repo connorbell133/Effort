@@ -173,6 +173,17 @@ impl Client {
         self.reads.submissions()
     }
 
+    pub fn offers(&self, host: &str, op: &str) -> bool {
+        self.reads.offers(host, op)
+    }
+
+    /// Makes one settings or project setup call ([`super::config`]) and sends it at once.
+    pub fn config(&mut self, call: impl FnOnce(&mut Reads) -> Option<Update>) -> Option<Update> {
+        let refused = call(&mut self.reads);
+        self.flush();
+        refused
+    }
+
     /// Applies everything that has arrived, without blocking.
     pub fn poll(&mut self) -> Vec<Update> {
         let mut updates = vec![];

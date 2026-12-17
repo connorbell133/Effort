@@ -5,6 +5,7 @@ mod fixture;
 mod live;
 mod model;
 mod operator;
+mod settings;
 mod theme;
 mod view;
 
@@ -40,6 +41,8 @@ pub struct Shell {
     live: Option<live::Live>,
     /// Inbox marks and filters, and what this window sent.
     operator: operator::Operator,
+    /// Settings, while open ([`Shell::open_settings`]).
+    settings: Option<settings::State>,
 }
 
 /// `RightPanelTabs`'s surfaces.
@@ -63,6 +66,7 @@ impl Shell {
             menu: None,
             live: None,
             operator: operator::Operator::default(),
+            settings: None,
             grain: Pixels::from_rgba(
                 theme::GRAIN_TILE,
                 theme::GRAIN_TILE,
@@ -90,12 +94,13 @@ impl Shell {
         }
     }
 
-    /// Opens a target, first saving where the open transcript is scrolled to.
-    fn open(&mut self, target: Target, tx: &mut Tx) {
+    /// Saves where the open transcript is scrolled to before it unmounts, unless `staying` is
+    /// the worker it shows.
+    fn keep_scroll(&self, staying: Option<&Target>, tx: &mut Tx) {
         if let Some(left) = self
             .nav
             .open_target()
-            .filter(|t| t.worker.is_some() && **t != target)
+            .filter(|t| t.worker.is_some() && Some(*t) != staying)
             .cloned()
         {
             tx.read_scroll_offset(left.key("transcript"), move |s: &mut Shell, at, _| {
@@ -106,6 +111,13 @@ impl Shell {
                 };
             });
         }
+    }
+
+    /// Opens a target, first saving where the open transcript is scrolled to. Settings closes,
+    /// as leaving its page does in the renderer.
+    fn open(&mut self, target: Target, tx: &mut Tx) {
+        self.settings = None;
+        self.keep_scroll(Some(&target), tx);
         // The renderer swaps its route at once. Rune fades out what an input's commit removes,
         // which would paint the previous conversation (or the empty state) under this one, and
         // keep it there in a window that stops drawing frames.
