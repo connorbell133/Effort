@@ -195,6 +195,42 @@ test("a host is offered only what its bridge lists", { timeout: 5000 }, async t 
   assert.deepEqual(result.protocol.operations, ["portfolio", "board", "transcript.slice", "screen", "block.diff"]);
 });
 
+test("an effort's settings are read from its own host only, as asked, and nothing is written", { timeout: 5000 }, async t => {
+  const [studio, attic] = [await owner("studio"), await owner("attic")];
+  t.after(() => (studio.close(), attic.close()));
+  const writes = [];
+  for (const [host, interval] of [[studio, 9], [attic, 5]]) {
+    host.handlers.settings = async (...args) => (host.calls.push(["settings", ...args]),
+      { rows: [{ key: "interval", value: interval, source: "effort", area: "Effort", by: host === studio ? "studio" : "attic" }] });
+    for (const method of ["configSet", "configUnset", "configPatch"]) host.handlers[method] = async (...args) => writes.push([method, ...args]);
+  }
+  const a = start("studio", studio);
+  const b = start("attic", attic);
+  t.after(() => (a.end(), b.end()));
+  await Promise.all([a.greeted(), b.greeted()]);
+
+  assert.ok((await a.ask("ping")).result.protocol.operations.includes("settings"));
+  // The same effort name on two hosts: each answer is its own host's, and each host is asked once, for that effort.
+  assert.deepEqual((await a.ask("settings", { effort: "Atlas" })).result.rows[0], { key: "interval", value: 9, source: "effort", area: "Effort", by: "studio" });
+  assert.equal((await b.ask("settings", { effort: "Atlas" })).result.rows[0].value, 5);
+  assert.deepEqual(studio.calls.filter(([m]) => m === "settings"), [["settings", "Atlas"]]);
+  assert.deepEqual(attic.calls.filter(([m]) => m === "settings"), [["settings", "Atlas"]]);
+  // No write reaches a host, even one whose bridge offers them.
+  for (const op of ["settings.set", "settings.unset", "settings.patch", "settings.global"])
+    assert.equal((await a.ask(op, { effort: "Atlas", key: "interval", value: "1" })).code, "unsupported_operation", op);
+  assert.deepEqual(writes, []);
+});
+
+test("a host whose bridge has no settings read is not offered it and is asked nothing", { timeout: 5000 }, async t => {
+  const studio = await owner("studio");
+  t.after(studio.close);
+  const a = start("studio", studio);
+  t.after(a.end);
+  await a.greeted();
+  assert.equal((await a.ask("ping")).result.protocol.operations.includes("settings"), false);
+  assert.equal(studio.calls.some(([m]) => m === "settings"), false);
+});
+
 test("a dropped host ends the relay; the next one reads afresh and repeats nothing", { timeout: 5000 }, async t => {
   const studio = await owner("studio");
   t.after(studio.close);
