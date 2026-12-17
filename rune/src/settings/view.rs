@@ -68,7 +68,7 @@ pub fn modal(s: &Shell, state: &State, window: f32, p: &Palette) -> El {
         .role("dialog")
         .label("Settings")
         .description(
-            "Settings: this device's appearance, and an effort's checkout policy and project setup on its own host. Escape or Close returns to the conversation.",
+            "Settings: this device's appearance and dictation model, and an effort's checkout policy and project setup on its own host. Escape or Close returns to the conversation.",
         )
         // `initialFocus={popupRef}`: the surface, not its first control, so no ring shows.
         .focusable(true)
@@ -120,6 +120,7 @@ pub fn modal(s: &Shell, state: &State, window: f32, p: &Palette) -> El {
         .child(popup)
         .children(match &state.page {
             Page::Appearance(page) => page.menu.map(|m| super::appearance::view::options(s, m, p)),
+            Page::Voice(page) => page.menu.then(|| super::voice::view::options(s, page, p)),
             Page::Agents => None,
         })
 }
@@ -193,7 +194,7 @@ fn close(full: bool, p: &Palette) -> El {
 /// A nav row: its ID, label and icon.
 type NavItem = (&'static str, &'static str, &'static Icon);
 
-/// `SettingsSidebarNav`'s sections, by group. Appearance and Agents have a page in this build.
+/// `SettingsSidebarNav`'s sections, by group. Appearance, Voice and Agents have a page in this build.
 const SECTIONS: [(&str, &[NavItem]); 2] = [
     (
         "This device",
@@ -279,7 +280,7 @@ fn nav_item(
     icons: bool,
     p: &Palette,
 ) -> El {
-    let section = [Section::Appearance, Section::Agents]
+    let section = [Section::Appearance, Section::Agents, Section::Voice]
         .into_iter()
         .find(|s| s.id() == id);
     let current = section == Some(shown);
@@ -320,6 +321,7 @@ fn nav_item(
             Section::Agents => {
                 "Settings for the effort shown, on its own host: its checkout policy and project setup."
             }
+            Section::Voice => "This Mac's dictation: the model every effort transcribes speech with.",
         })
         .focusable(true)
         .focus_ring(2.0, -2.0, p.ring)
@@ -343,8 +345,10 @@ fn body(s: &Shell, state: &State, p: &Palette) -> El {
         .pt(24.0)
         .pb(48.0)
         .gap(32.0);
-    if let Page::Appearance(page) = &state.page {
-        return super::appearance::view::page(s, page, body, p);
+    match &state.page {
+        Page::Appearance(page) => return super::appearance::view::page(s, page, body, p),
+        Page::Voice(page) => return super::voice::view::page(s, page, body, p),
+        Page::Agents => {}
     }
     match (&state.target, &s.live) {
         (None, _) => body.child(note("settings-empty", "No live effort to show settings for.", p)),
