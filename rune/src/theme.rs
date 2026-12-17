@@ -27,6 +27,12 @@ pub const CHAT_LANE_INSET: f32 = 48.0;
 pub const TOPBAR_H: f32 = 52.0;
 /// The sidebar's default width (`threadSidebarWidth`), its 1 px `border-r` included.
 pub const SIDEBAR_W: f32 = 256.0;
+
+/// `threadSidebarWidth.ts`: the default width, at most what leaves the chat `40rem`, and never
+/// under `13rem`. A window that lays out in fewer points (200 % text) gets a narrower sidebar.
+pub fn sidebar_width(window: f32) -> f32 {
+    SIDEBAR_W.min((window.floor() - 640.0).max(208.0))
+}
 /// `rightPanelLayout.ts`: the inspector docks, open, when the row beside the sidebar is at
 /// least `(20 + 27.5)rem`, at `23.75rem` wide, capped at 70 % of the window and at what leaves
 /// the chat `27.5rem`.
@@ -400,6 +406,18 @@ lucide!(
     r#"<path d="M15 6a9 9 0 0 0-9 9V3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/>"#
 );
 lucide!(
+    ARROW_LEFT,
+    "arrow-left",
+    "2",
+    r#"<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>"#
+);
+lucide!(
+    ARROW_RIGHT,
+    "arrow-right",
+    "2",
+    r#"<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>"#
+);
+lucide!(
     CHEVRON_RIGHT,
     "chevron-right",
     "2",
@@ -475,4 +493,10 @@ lucide!(
     "x",
     "2",
     r#"<path d="M18 6 6 18"/><path d="m6 6 12 12"/>"#
+);
+lucide!(
+    CIRCLE_HELP,
+    "circle-question-mark",
+    "2",
+    r#"<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>"#
 );

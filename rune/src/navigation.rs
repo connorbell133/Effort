@@ -1,0 +1,170 @@
+//! Back and Forward, and the window's own keys (history and zoom).
+//!
+//! The renderer's sidebar shows Go back and Go forward in Electron (`HistoryNavigationButton`),
+//! and the browser's history returns a page with its scroll (`useRestoredScroll`) and focus
+//! (`routeFocus.ts`). Here each entry is what the window had open, the control that had focus
+//! when it was left (the row a keyboard opened something from) and where the sidebar was
+//! scrolled. A transcript's own offset is already kept per host-qualified worker (`Shell::scroll`).
+
+use rune::{Key, KeyEvent, Mods, Tx};
+
+use crate::Shell;
+use crate::model::Selection;
+
+struct Entry {
+    id: u64,
+    selection: Selection,
+    focus: Option<String>,
+    sidebar: Option<f32>,
+}
+
+#[derive(Default)]
+pub struct History {
+    back: Vec<Entry>,
+    forward: Vec<Entry>,
+    next: u64,
+    /// Session folders opened or closed here, by session key (`Sidebar.tsx`'s `expanded`).
+    folders: std::collections::HashMap<String, bool>,
+}
+
+impl History {
+    /// `isOpen`: a live window's folders start closed, so other sessions never push the open row
+    /// away; the fixture's scenes were captured with every folder open.
+    pub fn folder_open(&self, key: &str, live: bool) -> bool {
+        self.folders.get(key).copied().unwrap_or(!live)
+    }
+
+    pub fn set_folder(&mut self, key: String, open: bool) {
+        self.folders.insert(key, open);
+    }
+
+    /// A route reveals its own folder and leaves every other one as it was.
+    pub fn reveal(&mut self, target: &crate::model::Target) {
+        self.folders.insert(
+            crate::model::Target::session(&target.host, &target.session).key("session"),
+            true,
+        );
+    }
+
+    pub fn can_go_back(&self) -> bool {
+        !self.back.is_empty()
+    }
+
+    pub fn can_go_forward(&self) -> bool {
+        !self.forward.is_empty()
+    }
+
+    /// The sidebar offset read after the entry was made, once the frame it was read from is laid.
+    fn scrolled(&mut self, id: u64, y: Option<f32>) {
+        if let Some(entry) = self
+            .back
+            .iter_mut()
+            .chain(&mut self.forward)
+            .find(|e| e.id == id)
+        {
+            entry.sidebar = y;
+        }
+    }
+}
+
+/// Electron's View menu: Zoom In and Out step `zoomLevel` by 0.5, a factor of 1.2 per level.
+/// Chromium's zoom range, 25 % to 500 %, bounds the level.
+const ZOOM_LEVELS: std::ops::RangeInclusive<f32> = -7.5..=8.5;
+
+pub fn zoom_factor(level: f32) -> f32 {
+    1.2f32.powf(level)
+}
+
+impl Shell {
+    /// What is open now, to come back to.
+    fn entry(&mut self, tx: &mut Tx) -> Entry {
+        self.history.next += 1;
+        let id = self.history.next;
+        tx.read_scroll_offset("sidebar-list", move |s: &mut Shell, at, _| {
+            s.history.scrolled(id, at.map(|at| at.offset[1]));
+        });
+        Entry {
+            id,
+            selection: self.nav.selection.clone(),
+            focus: tx.focused().map(str::to_owned),
+            sidebar: None,
+        }
+    }
+
+    /// Called by every navigation before it changes the selection: a new page drops Forward.
+    pub fn remember(&mut self, tx: &mut Tx) {
+        let entry = self.entry(tx);
+        self.history.back.push(entry);
+        self.history.forward.clear();
+    }
+
+    /// Returns to the previous entry. False when there is none.
+    pub fn back(&mut self, tx: &mut Tx) -> bool {
+        // EFT-364 adds a Settings page: Back closes it (`close_settings`) before leaving the
+        // conversation. Wire that here once it lands.
+        let Some(entry) = self.history.back.pop() else {
+            return false;
+        };
+        let here = self.entry(tx);
+        self.history.forward.push(here);
+        self.restore(entry, tx);
+        true
+    }
+
+    pub fn forward(&mut self, tx: &mut Tx) -> bool {
+        let Some(entry) = self.history.forward.pop() else {
+            return false;
+        };
+        let here = self.entry(tx);
+        self.history.back.push(here);
+        self.restore(entry, tx);
+        true
+    }
+
+    /// Opens the entry again by identity, so the board decides afresh whether it still exists,
+    /// then puts the sidebar and focus back where they were.
+    fn restore(&mut self, entry: Entry, tx: &mut Tx) {
+        self.go(entry.selection, tx);
+        if let Some(y) = entry.sidebar {
+            tx.scroll_to_instant("sidebar-list", 0.0, y);
+        }
+        if let Some(key) = entry.focus {
+            tx.focus_when_shown(key, true);
+        }
+    }
+
+    fn zoom_to(&mut self, level: f32) -> bool {
+        self.zoom_level = level.clamp(*ZOOM_LEVELS.start(), *ZOOM_LEVELS.end());
+        true
+    }
+}
+
+/// Keys no focused control took: Back and Forward (⌘[ and ⌘], or a Back key), and Electron's
+/// Zoom In, Zoom Out and Actual Size (⌘=, ⌘−, ⌘0).
+pub fn on_key(s: &mut Shell, event: &KeyEvent, tx: &mut Tx) -> bool {
+    match event.key {
+        Key::BrowserBack => s.back(tx),
+        Key::BrowserForward => s.forward(tx),
+        _ if event.is_command('[') => s.back(tx),
+        _ if event.is_command(']') => s.forward(tx),
+        _ if event.is_command('=') || event.is_command('+') => s.zoom_to(s.zoom_level + 0.5),
+        _ if event.is_command('-') => s.zoom_to(s.zoom_level - 0.5),
+        _ if event.is_command('0') => s.zoom_to(0.0),
+        // The sidebar's arrow keys move between rows, so its chevrons are not in their order:
+        // Left and Right on a session's row close and open its folder.
+        Key::Left | Key::Right if event.mods == Mods::default() => {
+            match tx
+                .focused()
+                .filter(|k| k.starts_with("session:"))
+                .map(str::to_owned)
+            {
+                Some(key) => {
+                    s.history.set_folder(key, event.key == Key::Right);
+                    true
+                }
+                None => false,
+            }
+        }
+        _ => false,
+    }
+}
