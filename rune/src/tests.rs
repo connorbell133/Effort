@@ -1641,6 +1641,10 @@ fn the_dashboard_shows_owners_and_binds_archive_to_its_preview() {
             .ends_with("Known to beacon; no burst of these efforts made it.")
     );
     assert!(
+        described(&nodes, "/w/handover").contains("Merge back and Abandon run in beacon."),
+        "nothing on Beacon's lane runs in Atlas"
+    );
+    assert!(
         lane(&nodes, "/w/old-fix").is_none(),
         "a closed burst's merged worktree is folded"
     );
