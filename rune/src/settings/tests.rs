@@ -569,6 +569,12 @@ fn leaving_with_an_unsaved_project_name_asks_first() {
     act(&mut rt, KEEP_EDITING, Action::Click);
     kept(&mut rt);
 
+    // Go back (a Back key, or ⌘[) leaves Settings as well, so it asks too.
+    press(&mut rt, Key::BrowserBack);
+    asked(&mut rt);
+    act(&mut rt, KEEP_EDITING, Action::Click);
+    kept(&mut rt);
+
     // The sidebar asks too, and the conversation stays closed until the edit is discarded.
     act(&mut rt, &local.key("session"), Action::Click);
     asked(&mut rt);

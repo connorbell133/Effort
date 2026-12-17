@@ -265,15 +265,26 @@ pub enum LinkError {
     HostNotFound,
     SessionNotFound,
     WorkerNotFound,
+    /// A link whose IDs belong to another host than the one it names (`linkHost`'s mismatch).
+    HostMismatch,
+    /// A link that is not `/$host/$effort[/$block]`, or whose encoding is broken.
+    PageNotFound,
 }
 
 impl LinkError {
+    /// Decided from the link alone, so no change in hosts or boards can resolve it.
+    pub fn is_final(self) -> bool {
+        matches!(self, Self::HostMismatch | Self::PageNotFound)
+    }
+
     pub fn code(self) -> &'static str {
         match self {
             Self::HostUnavailable => "host-unavailable",
             Self::HostNotFound => "host-not-found",
             Self::SessionNotFound => "session-not-found",
             Self::WorkerNotFound => "worker-not-found",
+            Self::HostMismatch => "host-mismatch",
+            Self::PageNotFound => "page-not-found",
         }
     }
 }
@@ -285,6 +296,10 @@ impl fmt::Display for LinkError {
             Self::HostNotFound => "No connection with this host name is configured.",
             Self::SessionNotFound => "No session with this ID is on the host.",
             Self::WorkerNotFound => "No worker with this ID is in the session.",
+            Self::HostMismatch => {
+                "This link's IDs belong to another host than it names, so nothing was opened."
+            }
+            Self::PageNotFound => "This link names no page in Effort.",
         })
     }
 }

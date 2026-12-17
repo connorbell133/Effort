@@ -15,7 +15,29 @@ A window titled **Effort** opens with the sidebar and conversation, filled from 
 
 Run Cargo commands from `rune/` so rustup reads the pinned toolchain. The first build downloads the Rust toolchain, Rune, and other locked dependencies. Cargo resolves Rune's workspace companion crates from the same Git revision as the direct dependency.
 
-## Read the installed engine
+## Links, Back and text size
+
+`src/route.rs` reads Effort's links, `/$host/$effort[/$block]`, as the renderer does (`linkNotFound.logic.ts`). Each segment is percent-decoded whole, so a dotted name (`v1.2`) or an ID with `:`, `@` or `/` stays one ID. An ID whose `@host` suffix names a configured connection belongs to that host, as the gateway routes it, and the link's host segment must agree. `Shell::follow(link)` is the entry point for links inside the app; the app registers no URL scheme, as Electron registers none. A link opens nothing, selects no row and reads nothing on any host when:
+
+| Link | Shown |
+| --- | --- |
+| A host with no connection (`/otherhost/atlas`), even with a local `atlas` | `host-not-found` |
+| A segment no connection can have (`/LOCAL/atlas`) | `host-not-found` |
+| IDs of another host (`/local/atlas@studio`, `/studio/atlas`) | `host-mismatch` |
+| Not `/$host/$effort[/$block]`, or broken encoding (`/local/%ZZ`) | `page-not-found` |
+
+A host that is configured but not answering shows `host-unavailable`, and the window opens the link once the host returns. A session or worker is identified by the engine's ID, never its name, so a rename keeps its row selected and its draft.
+
+**Go back** and **Go forward** sit beside the wordmark, as in Electron, and ⌘[ and ⌘] (or a Back key) do the same. Every open (a row, an Inbox report, a link) is an entry. Back reopens the previous entry by identity, so a worker that has gone shows `worker-not-found`. It puts the sidebar's scroll back and returns focus to the control that had it when the entry was left, which is the row a keyboard opened. Each transcript keeps its own scroll, as before.
+
+A session's folder opens and closes from its chevron, or with Left and Right on its row (the sidebar's arrow keys move between rows, so the chevron is not in their order). Closed, it shows its questions waiting, else its count of blocks. A live window's folders start closed, as the renderer's do, and a link or an open reveals only its own folder. The fixture's scenes keep every folder open.
+
+A live window reads no harness session, so its workspace panel has no Session tab and opens on Inbox, as a browser on the gateway does (`offeredTab`).
+
+The workspace panel's tabs are a tab list: Tab reaches the open tab, Left and Right (and Home and End) move between tabs and wrap, and Return or Space opens one, as Base UI's tabs do.
+
+⌘=, ⌘− and ⌘0 zoom the window as Electron's View menu does: a factor of 1.2 per half step, from 25 % to 500 %. The zoom is multiplied by the system text size (`RUNE_TEXT_SCALE` sets it for headless runs). The window lays out in fewer points, so at 200 % text a 1440-point window docks no panel and opens it as a sheet, as the renderer's rem layout does. The sidebar narrows as the renderer's does (`threadSidebarWidth.ts`): 256 points, at most what leaves the chat 640, never under 208, so a 1600-point window at 200 % has a 208-point sidebar. The block's title keeps its whole name while the harness name and checkout chip give way. Below 768 points (1024 at 200 %), the renderer moves the sidebar into a drawer; Rune has no drawer yet, so its chat column there is too narrow for the title. The zoom is not saved between launches.
+
 
 ```sh
 EFFORT_RUNE_ENGINE=installed cargo run --locked
@@ -48,7 +70,7 @@ A worker's status comes from the engine's Board as in the renderer's `blockStatu
 
 ## Settings and project setup
 
-The sidebar's Settings button opens Settings in place of the conversation, on the open effort or else the first effort. Its heading takes focus. Back, or Escape when no field holds an edit, closes it and gives focus back to the button; the conversation's selection and scroll stay as they were. Opening a worker or session from the sidebar also closes it. `Shell::open_settings` and `Shell::close_settings` are the one way in and out. While the project name holds an unsaved edit, leaving asks first, as `ProjectSetup`'s `useBlocker` does in the desktop app. This covers Back, Escape, another effort in the picker and the sidebar. **Discard project setup edits?** gives focus to **Keep editing**, which (or Escape) keeps the edit and focuses the name. **Discard edits** drops it and goes where leaving was going. A press outside does nothing, and leaving never sends a write.
+The sidebar's Settings button opens Settings in place of the conversation, on the open effort or else the first effort. Its heading takes focus. Back, or Escape when no field holds an edit, closes it and gives focus back to the button; the conversation's selection and scroll stay as they were. Opening a worker or session from the sidebar also closes it, and so do Go back and Go forward (**Links, Back and text size**): Settings is no history entry of its own, so ⌘[ closes it even with nothing behind. `Shell::open_settings` and `Shell::close_settings` are the one way in and out. While the project name holds an unsaved edit, leaving asks first, as `ProjectSetup`'s `useBlocker` does in the desktop app. This covers Back, Escape, Go back and Go forward, another effort in the picker and the sidebar. **Discard project setup edits?** gives focus to **Keep editing**, which (or Escape) keeps the edit and focuses the name. **Discard edits** drops it and goes where leaving was going. A press outside does nothing, and leaving never sends a write.
 
 - **Effort** buttons list every effort on every host (plain sessions have no config). Picking one reads its settings (`settings`) and project setup (`project.config`) from its own host, and changes go to that host only. An unsent cap edit for the previous effort is dropped; an unsaved project name asks first.
 - **Checkout policy** is the renderer's section of Settings → Agents, at the effort's own scope. **Max parallel checkouts** is edited, with Reset when the effort holds its own value (`settings.set`, `settings.unset`). Mode, Protected and Pinned are shown read-only here.
@@ -181,8 +203,10 @@ Run `cargo run --locked -- --tree /tmp/effort-rune-tree.json` to export the head
 | `make-effort:HOST:SESSION` | `button` | A plain session's promotion in the sidebar, disabled in this build (only `focus`) |
 | `right-panel-toggle` | `button` | Shows or hides the workspace panel of an open worker; inside the sheet while the sheet is open |
 | `inspector:HOST:SESSION:WORKER` | `complementary` or `dialog` | The workspace panel: docked at 380 points when the window leaves the chat room for it (1016 points wide or more), else a sheet `min(42vw, 28rem)` wide that Escape closes |
-| `inspector-tab:{session,inbox,work,blocks,bursts}` | `tab` | The panel's tabs; `inspector-{tab}` is the open `tab-panel` and `inspector-tab-count:{tab}` a tab's count, amber on Inbox while a question waits |
+| `inspector-tab:{session,inbox,work,blocks,bursts}` | `tab` | The panel's tabs, in a `tablist` (`inspector-tabs`) that Left, Right, Home and End move through and Return or Space opens; `inspector-{tab}` is the open `tab-panel` and `inspector-tab-count:{tab}` a tab's count, amber on Inbox while a question waits |
 | `burst:HOST:SESSION:WORKER`, `burst-config:HOST:SESSION:WORKER` | `button` | Under Bursts: a running burst (opens its conversation; the open one is `current`) and the open burst's Config disclosure |
-| `conversation-status` | `status` | The worker's state, or a link error such as `host-not-found` |
+| `conversation-status` | `status` | The worker's state, or a link error: `host-not-found`, `host-unavailable`, `host-mismatch`, `page-not-found`, `session-not-found`, `worker-not-found` |
+| `link-error` | — | What the link named that the window cannot show |
+| `history-back`, `history-forward` | `button` | Go back and Go forward (⌘[ and ⌘]); `disabled` when there is nothing to return to |
 
 Names stay short (**Worker B**). Descriptions say what a control does and to which worker, session and host, for example “Open the conversation with Worker B (worker b) in Atlas on host studio. Status: working.” Rows report `selected` and `focused`, so an agent can focus a row by key, press Return, and confirm where the window went.

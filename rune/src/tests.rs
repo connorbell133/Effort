@@ -258,14 +258,19 @@ fn replays_the_navigation_fixture_through_the_window() {
         assert_eq!(expect["outboundCommands"], 0);
         for n in nodes.iter().filter(|n| n["role"] == "button") {
             // Only local presentation acts: an effort row's menu trigger, the workspace panel's
-            // toggle and its Config disclosure and burst rows (which open a worker), and Settings,
-            // which reads and writes nothing without an engine.
+            // toggle and its Config disclosure and burst rows (which open a worker), Back and Forward,
+            // and Settings, which reads and writes nothing without an engine.
             if n["key"].as_str().is_some_and(|k| {
-                ["row-menu:", "burst-config:", "burst:"]
+                ["row-menu:", "burst-config:", "burst:", "collapse:"]
                     .iter()
                     .any(|p| k.starts_with(p))
-                    || k == "right-panel-toggle"
-                    || k == "settings"
+                    || [
+                        "right-panel-toggle",
+                        "history-back",
+                        "history-forward",
+                        "settings",
+                    ]
+                    .contains(&k)
             }) {
                 continue;
             }
@@ -790,6 +795,11 @@ fn a_late_read_never_reaches_the_window_and_a_restarted_engine_is_read_again() {
     assert!(!Value::from(nodes).to_string().contains("0/1"));
     let a = Target::worker("local", "Atlas", "block:a");
     let b = Target::worker("local", "Atlas", "block:b");
+    // A live window's folders start closed.
+    rt.update(|s, _| {
+        s.history
+            .set_folder(Target::session("local", "Atlas").key("session"), true)
+    });
     pump(&mut rt, "the board", |n| {
         node(n, &a.key("worker")).is_some()
     });
@@ -818,6 +828,27 @@ fn a_late_read_never_reaches_the_window_and_a_restarted_engine_is_read_again() {
         "host-not-found"
     ));
     assert_eq!(std::fs::read_to_string(&log).unwrap(), sent);
+    // So does a link: an unknown host, a host segment no connection can have, or one that is not
+    // a page (EFT-365). Back over them asks nobody either. (IDs another host owns need a second
+    // host: `route.rs` and `tests/navigation.rs` cover them.)
+    for link in [
+        "/nowhere/Atlas/block%3Aa",
+        "/LOCAL/Atlas",
+        "/local/Atlas/block%3Aa/more",
+        "/local/%ZZ",
+    ] {
+        rt.update(|s, tx| s.follow(link, tx));
+        rt.frame(0.0);
+        assert!(selected_rows(&tree(&rt)).is_empty(), "{link}");
+    }
+    for _ in 0..3 {
+        rt.update(|s, tx| {
+            s.back(tx);
+        });
+        rt.frame(0.0);
+        assert!(selected_rows(&tree(&rt)).is_empty());
+    }
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), sent);
 
     // The engine goes away on this read, and the window says so rather than showing it as live.
     open_by_keyboard(&mut rt, &a);
@@ -835,6 +866,10 @@ fn a_late_read_never_reaches_the_window_and_a_restarted_engine_is_read_again() {
     };
     rt.click("right-panel-toggle");
     rt.settle_all();
+    rt.frame(0.0);
+    // `offeredTab`: no Session read, so no Session tab, and the panel opens on Inbox.
+    assert!(!drawn(&rt, "inspector-tab:session") && drawn(&rt, "inspector-inbox"));
+    rt.click("inspector-tab:work");
     rt.frame(0.0);
     assert!(drawn(&rt, "panel-unread"));
     assert!(!drawn(&rt, "session-note"));
@@ -1256,6 +1291,11 @@ fn needs_you_answer_and_a_lost_acknowledgement_agree_everywhere() {
     let a = Target::worker("local", "Atlas", "block:a");
     let b = Target::worker("local", "Atlas", "block:b");
     let scope = Target::session("local", "Atlas");
+    // A live window's folders start closed.
+    rt.update(|s, _| {
+        s.history
+            .set_folder(Target::session("local", "Atlas").key("session"), true)
+    });
     pump(&mut rt, "the board", |n| {
         node(n, &a.key("worker")).is_some()
     });
@@ -1587,3 +1627,5 @@ fn the_inbox_is_styled_as_the_renderers() {
     assert_eq!(count.text_color, Some(p.muted));
     assert_eq!(count.text_style.unwrap().weight, 400.0);
 }
+
+mod navigation;
