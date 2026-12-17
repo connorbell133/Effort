@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, Once};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use rune_notify::{Click, Notification, Permission};
 use sha2::{Digest as _, Sha256};
@@ -44,6 +45,8 @@ pub struct Notes {
     next_read: f64,
     answer: Arc<Mutex<Option<Permission>>>,
     wake: Option<rune::Waker>,
+    /// The last permission status logged.
+    logged: Option<Permission>,
 }
 
 struct Pending {
@@ -142,6 +145,9 @@ impl Notes {
     ) -> bool {
         let answer = self.answer.lock().unwrap_or_else(|e| e.into_inner()).take();
         self.reading &= answer.is_none();
+        if let Some(line) = answer.and_then(|p| self.status_change(p, SystemTime::now())) {
+            eprintln!("{line}");
+        }
         self.pending.retain_mut(|p| {
             let live = now < *p.until.get_or_insert(now + PENDING_SECS);
             if !live {
@@ -193,6 +199,17 @@ impl Notes {
             }));
         }
         true
+    }
+
+    /// The stderr line for a permission read that differs from the last one, so a run shows
+    /// what macOS answered and when. It names no notification.
+    fn status_change(&mut self, status: Permission, at: SystemTime) -> Option<String> {
+        if self.logged == Some(status) {
+            return None;
+        }
+        self.logged = Some(status);
+        let ms = at.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
+        Some(format!("notification permission: {status:?} at {ms}"))
     }
 
     /// Hears clicks on this app's notifications for the rest of the run; `wake` runs the poll

@@ -15,6 +15,7 @@
 # NOTIFY_TELL set to a command, runs it with the message). On Allow, the worker's first question
 # is answered in its terminal, it asks a second, and a person clicks that banner. The run passes
 # when the click opens exactly that host, effort and worker. It waits WAIT_MINUTES (default 5).
+# With NOTIFY_FIRST_ONLY=1 nothing is answered: the person clicks the first question's banner.
 #
 # On exit it unregisters the app, deletes only the Caches folder it made (by its exact path) and
 # stops the stage. A granted permission leaves an entry in Notification settings that only a person

@@ -1,5 +1,7 @@
 //! Notes wait for macOS permission; the reads are scripted, so nothing prompts.
 
+use std::time::{Duration, UNIX_EPOCH};
+
 use rune_notify::Permission::{self, Allowed, Denied, NotDetermined};
 
 use super::{Answer, Notes, PENDING_MAX};
@@ -140,4 +142,16 @@ fn one_permission_read_is_in_flight_at_a_time() {
     rig.flush(0.0);
     rig.flush(5.0);
     assert_eq!(rig.reads.len(), 1);
+}
+
+#[test]
+fn a_permission_status_is_logged_only_when_it_changes() {
+    let mut notes = Notes::default();
+    let at = UNIX_EPOCH + Duration::from_millis(1500);
+    assert_eq!(
+        notes.status_change(NotDetermined, at).as_deref(),
+        Some("notification permission: NotDetermined at 1500")
+    );
+    assert_eq!(notes.status_change(NotDetermined, at), None);
+    assert!(notes.status_change(Allowed, at).is_some());
 }
