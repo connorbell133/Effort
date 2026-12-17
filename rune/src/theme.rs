@@ -678,3 +678,11 @@ lucide!(
     "2",
     r#"<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/>"#
 );
+// `MarkdownCodeBlock`'s Copy, and Copied after it.
+lucide!(
+    COPY,
+    "copy",
+    "2",
+    r#"<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>"#
+);
+lucide!(CHECK, "check", "2", r#"<path d="M20 6 9 17l-5-5"/>"#);
