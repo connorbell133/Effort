@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod changes;
+mod code_block;
 mod dashboard;
 mod engine;
 mod fixture;
@@ -71,6 +72,8 @@ pub struct Shell {
     appearance: settings::appearance::Appearance,
     /// The open worker's live terminal, and which workers show theirs.
     terminal: terminal::Terminals,
+    /// Transcript code blocks' wrap and Copy state.
+    code: code_block::Blocks,
 }
 
 /// `RightPanelTabs`'s surfaces.
@@ -103,6 +106,7 @@ impl Shell {
             settings: None,
             appearance: Default::default(),
             terminal: Default::default(),
+            code: Default::default(),
             grain: Pixels::from_rgba(
                 theme::GRAIN_TILE,
                 theme::GRAIN_TILE,
@@ -175,6 +179,9 @@ impl Shell {
         // `SidebarControl` closes the drawer on any navigation.
         if next != self.nav.open_target() {
             self.close_drawer(tx);
+            // `MarkdownCodeBlock` keeps wrap and Copied in the component: a worker opens with its
+            // blocks wrapped again.
+            self.code = Default::default();
         }
         self.keep_scroll(next, tx);
         // The renderer swaps its route at once. Rune fades out what an input's commit removes,
@@ -253,6 +260,7 @@ fn shell() -> AppSpec<Shell> {
                 | s.poll(now, tx)
                 | s.poll_mic(now, tx)
                 | s.poll_terminal(tx)
+                | s.poll_code(now)
         }),
         on_key: Some(navigation::on_key),
         ..AppSpec::new(
