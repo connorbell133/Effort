@@ -100,8 +100,12 @@ impl Shell {
 
     /// Returns to the previous entry. False when there is none.
     pub fn back(&mut self, tx: &mut Tx) -> bool {
-        // EFT-364 adds a Settings page: Back closes it (`close_settings`) before leaving the
-        // conversation. Wire that here once it lands.
+        // Settings is no entry of its own: Back closes it first, as the renderer's Back leaves its
+        // Settings route, and asks first while the project name holds an edit.
+        if self.settings.is_some() {
+            self.close_settings(tx);
+            return true;
+        }
         let Some(entry) = self.history.back.pop() else {
             return false;
         };
@@ -112,6 +116,14 @@ impl Shell {
     }
 
     pub fn forward(&mut self, tx: &mut Tx) -> bool {
+        if self.history.forward.is_empty() {
+            return false;
+        }
+        // Forward leaves Settings too, asking first while the project name holds an edit.
+        if self.ask_leave(crate::settings::Leave::Close, tx) {
+            return true;
+        }
+        self.settings = None;
         let Some(entry) = self.history.forward.pop() else {
             return false;
         };

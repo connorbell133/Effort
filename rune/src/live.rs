@@ -322,6 +322,18 @@ impl Shell {
             }
         }
         self.archive_follow_up();
+        // Settings hears its own replies, and a host coming back.
+        let (config, updates): (Vec<_>, Vec<_>) = updates
+            .into_iter()
+            .partition(crate::settings::only_settings);
+        for update in config.into_iter().chain(
+            updates
+                .iter()
+                .filter(|u| matches!(u, Update::Host { .. }))
+                .cloned(),
+        ) {
+            self.settings_update(update);
+        }
         let Some(live) = &mut self.live else { return };
         live.apply(&mut self.nav, updates);
         // A send settles off screen: a refusal gives the text back to an empty draft, and a
@@ -508,7 +520,11 @@ impl Live {
                         error: None,
                     });
                 }
-                Update::Submissions | Update::Preview { .. } => {}
+                // Settings applies these ([`Shell::apply`]); the dashboard reads previews.
+                Update::Submissions
+                | Update::Preview { .. }
+                | Update::Config { .. }
+                | Update::ConfigChanged { .. } => {}
                 Update::Failed { host, read, code } => {
                     if self.news(&Update::Failed {
                         host: host.clone(),

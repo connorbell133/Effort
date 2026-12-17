@@ -54,7 +54,9 @@ fn read_worker(client: &mut Client, block: &str) -> Value {
                 Update::Sessions { .. }
                 | Update::Screen { .. }
                 | Update::Preview { .. }
-                | Update::Submissions => {}
+                | Update::Submissions
+                | Update::Config { .. }
+                | Update::ConfigChanged { .. } => {}
             }
         }
         if let (true, Some(w), Some(m)) = (ready, &worker, &messages) {
