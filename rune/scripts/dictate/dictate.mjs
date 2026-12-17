@@ -100,15 +100,30 @@ try {
   const ids = [k("worker"), k("composer"), k("dictate"), k("send")];
   const receipt = { pid, binary, bundleId: env.DICTATE_BUNDLE_ID, stage, effort, block, ids, axProxy: "/tmp/effort-port-review.0mCE5N/trusted-ax-proxy" };
   writeFileSync(join(out, "pid-receipt.json"), JSON.stringify(receipt, null, 2));
-  const ax = name => {
+  // The trusted AX reader, on this process only. A window in the back shows AppKit only its
+  // frame, so Rune comes forward for the read (retried while the tree warms) and the app that
+  // was in front gets focus back.
+  const frontApp = () => { try {
+    return /"(?:CFBundleIdentifier|bundleID)"="([^"]+)"/.exec(execFileSync("lsappinfo", ["info", "-only", "bundleid",
+      execFileSync("lsappinfo", ["front"], { encoding: "utf8" }).trim()], { encoding: "utf8" }))?.[1];
+  } catch { return undefined; } };
+  const ax = async name => {
     if (!env.DICTATE_AX) return null;
+    const before = frontApp();
     let json;
-    try { json = execFileSync(env.DICTATE_AX, [String(pid), ...ids], { encoding: "utf8", timeout: 15000 }); }
-    catch (e) { json = e.stdout || JSON.stringify({ code: e.status ?? -1, stderr: String(e.stderr ?? "") }); }
+    for (let attempt = 0; attempt < 6; attempt++) {
+      try { execFileSync("open", ["-b", env.DICTATE_BUNDLE_ID]); } catch {}
+      await delay(attempt ? 700 : 400);
+      try { json = execFileSync(env.DICTATE_AX, [String(pid), ...ids], { encoding: "utf8", timeout: 15000 }); }
+      catch (e) { json = e.stdout || JSON.stringify({ code: e.status ?? -1, stderr: String(e.stderr ?? "") }); }
+      try { if (JSON.parse(json).controls?.length) break; } catch {}
+    }
+    if (before && before !== env.DICTATE_BUNDLE_ID && before !== "com.apple.loginwindow") { try { execFileSync("open", ["-b", before]); } catch {} }
     writeFileSync(join(out, `ax-${name}.json`), json);
+    log("ax", { name, front: before ?? null, file: join(out, `ax-${name}.json`) });
     return join(out, `ax-${name}.json`);
   };
-  result.rune = { pid, idle: { name: mic.name, description: mic.description, role: mic.role, states: mic.states, actions: mic.actions }, axIdle: ax("idle") };
+  result.rune = { pid, idle: { name: mic.name, description: mic.description, role: mic.role, states: mic.states, actions: mic.actions }, axIdle: await ax("idle") };
   await rpc("snap", { path: join(out, "rune-0-idle.png") });
   log("READY", { pid, receipt: join(out, "pid-receipt.json"), runeMic: result.rune.idle, referenceMic: result.reference.label,
     next: `touch ${join(stage, "go")} once a person is at the Mac to answer the microphone prompt` });
@@ -160,20 +175,22 @@ try {
       if (m?.children?.some(c => /^0:0[1-9]$/.test(c.name ?? ""))) break;
       await delay(100);
     }
-    result.rune.axRecording = ax("recording");
     await rpc("snap", { path: join(out, "rune-1-recording.png") });
     result.rune.spokeAt = new Date().toISOString();
     log("speaking", { at: result.rune.spokeAt });
     execFileSync("afplay", [wav]);
+    // Still recording (it stops itself after 10 s of quiet): the AX read of the recording mic.
+    result.rune.axRecording = await ax("recording");
     let draft = "";
     for (let i = 0; i < 120 && !words.test(draft); i++) { draft = (await node(k("composer")))?.value ?? ""; await delay(250); }
     await press(k("dictate"));
     await delay(1000);
     result.rune.draft = (await node(k("composer")))?.value ?? "";
     result.rune.stopped = await node(k("dictate"));
+    result.rune.axStopped = await ax("stopped");
     result.pass = words.test(result.rune.draft) && words.test(result.reference.draft ?? "");
   } else if (state === "denied") {
-    result.rune.axDenied = ax("denied");
+    result.rune.axDenied = await ax("denied");
     result.pass = true; // the denial path, as asked: notice, no crash, draft kept
   }
   await rpc("snap", { path: join(out, "rune-2-done.png") });
