@@ -189,6 +189,7 @@ impl Shell {
         self.operator.use_marks(dir.join("inbox.json"));
         self.sidebar.use_saved(dir.join("sidebar.json"));
         self.appearance.use_saved(dir.join("client-settings.json"));
+        self.global_setup.load_reminders(self.appearance.saved());
         let notify = crate::settings::notifications::Prefs::read(self.appearance.saved());
         self.notes.set_prefs(notify);
         self.live = Some(Live {

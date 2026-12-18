@@ -88,6 +88,22 @@ pub enum HostState {
     Unavailable,
 }
 
+/// Standard local harnesses with a fixed, read-only setup probe contract.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetupHarnessKind {
+    Claude,
+    Codex,
+}
+
+impl SetupHarnessKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionKind {
     Effort,

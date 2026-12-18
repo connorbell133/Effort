@@ -1,7 +1,9 @@
-//! Owns one private Setup helper process per explicit read. No renderer/engine registration
+//! Owns one private Setup helper process per read. Account checks are explicit;
+//! the optional reminder's fixed metadata can be read on startup. No renderer/engine registration
 //! is needed to discover and exercise it.
 
 use super::setup_read::{ANSWER, MAX_LINE, ReadState};
+use crate::model::SetupHarnessKind;
 use std::io::{self, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -230,14 +232,46 @@ impl Adapter {
         let Some(frame) = self.state.refresh(now) else {
             return false;
         };
+        self.start(found, wake, &frame);
+        true
+    }
+
+    pub fn refresh_harness(
+        &mut self,
+        kind: SetupHarnessKind,
+        found: Found,
+        now: Instant,
+        wake: impl Fn() + Send + 'static,
+    ) -> bool {
+        let Some(frame) = self.state.refresh_harness(kind, now) else {
+            return false;
+        };
+        self.start(found, wake, &frame);
+        true
+    }
+
+    pub fn refresh_harness_identity(
+        &mut self,
+        kind: Option<SetupHarnessKind>,
+        found: Found,
+        now: Instant,
+        wake: impl Fn() + Send + 'static,
+    ) -> bool {
+        let Some(frame) = self.state.refresh_harness_identity(kind, now) else {
+            return false;
+        };
+        self.start(found, wake, &frame);
+        true
+    }
+
+    fn start(&mut self, found: Found, wake: impl Fn() + Send + 'static, frame: &str) {
         match Process::spawn(found, wake) {
             Ok(process) => {
                 self.process = Some(process);
-                self.send(&frame);
+                self.send(frame);
             }
             Err(_) => self.disconnected(),
         }
-        true
     }
 
     fn disconnected(&mut self) {

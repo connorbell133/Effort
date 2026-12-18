@@ -199,6 +199,308 @@ fn guide_shows_only_known_configured_linear_as_an_optional_issue() {
     );
 }
 
+#[test]
+fn sidebar_setup_harness_rows_use_owner_profile_and_skill_evidence_without_guessing_auth() {
+    use crate::engine::config::{SettingRow, SetupHarnessKind};
+    let mut rt = window_sized((960.0, 600.0));
+    let row = |key: &str, value: &str| SettingRow {
+        key: key.into(),
+        value: json!(value),
+        source: "global".into(),
+        problem: String::new(),
+        area: "Burst".into(),
+    };
+    let rows = |command: &str, model: &str| {
+        vec![
+            row("burst.default", "primary"),
+            row("burst.profiles.primary.agent", "fixture-codex"),
+            row("burst.profiles.primary.model", model),
+            row("burst.agents.fixture-codex.kind", "codex"),
+            row("burst.agents.fixture-codex.cmd", command),
+        ]
+    };
+    rt.update(|s, _| {
+        let now = Instant::now();
+        s.global_setup.link = HostStatus::Ready;
+        s.global_setup.settle(
+            now,
+            Some(Tools {
+                rex: true,
+                github: false,
+            }),
+        );
+        let request = s.global_setup.harness.begin(now, false, true);
+        s.global_setup
+            .harness
+            .settings(request, Some(&rows("codex", "model-one")), now);
+        s.global_setup
+            .harness
+            .skills(request, SetupHarnessKind::Codex, Some(true), now);
+    });
+    rt.frame(0.0);
+    assert_eq!(
+        node(&tree(&rt), "setup-guide-progress").unwrap()["description"],
+        "3/7"
+    );
+    act(&mut rt, "setup-guide", Action::Click);
+    let nodes = tree(&rt);
+    assert_eq!(
+        node(&nodes, "setup-guide-issue-harness").unwrap()["name"],
+        "Default harness (fixture-codex)"
+    );
+    assert!(
+        node(&nodes, "setup-guide-issue-harness").unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .contains("model model-one")
+    );
+    assert_eq!(
+        node(&nodes, "setup-guide-issue-harness-auth").unwrap()["name"],
+        "codex authentication"
+    );
+    assert!(node(&nodes, "setup-guide-issue-skills").is_none());
+
+    rt.update(|s, _| {
+        let now = Instant::now();
+        let next = s.global_setup.harness.begin(now, true, false);
+        s.global_setup
+            .harness
+            .settings(next, Some(&rows("codex", "model-two")), now);
+        s.global_setup
+            .harness
+            .skills(next - 1, SetupHarnessKind::Codex, Some(true), now);
+        s.global_setup
+            .harness
+            .skills(next, SetupHarnessKind::Codex, Some(false), now);
+    });
+    rt.frame(0.0);
+    let nodes = tree(&rt);
+    assert!(
+        node(&nodes, "setup-guide-issue-skills").unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .contains("Optional. Not found")
+    );
+    assert!(
+        node(&nodes, "setup-guide-issue-harness").unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .contains("model model-two")
+    );
+    rt.update(|s, _| {
+        let now = Instant::now();
+        let next = s.global_setup.harness.begin(now, true, true);
+        assert_eq!(
+            s.global_setup.harness.settings(
+                next,
+                Some(&rows("custom-wrapper codex", "model-two")),
+                now
+            ),
+            None
+        );
+    });
+    rt.frame(0.0);
+    let nodes = tree(&rt);
+    assert_eq!(
+        node(&nodes, "setup-guide-issue-harness").unwrap()["name"],
+        "Default harness"
+    );
+    assert!(node(&nodes, "setup-guide-issue-harness-auth").is_none());
+    assert!(node(&nodes, "setup-guide-issue-skills").is_none());
+}
+
+#[test]
+fn optional_reminder_fingerprint_survives_rechecks_and_restores_without_hiding_required_checks() {
+    use crate::engine::config::SetupHarnessKind;
+    use crate::integrations::setup_read::{
+        Authentication, Cli, HarnessCommands, HarnessIdentity, HarnessReadiness,
+    };
+    use harness::Choice;
+    let mut rt = window_sized((960.0, 600.0));
+    let dir = std::env::temp_dir().join(format!("rune-setup-reminders-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let file = dir.join("client-settings.json");
+    let key = "rex-effort:setup-reminder-dismissed:[\"harness-auth\",\"codex authentication\",\"codex login\"]";
+    let forged = "rex-effort:setup-reminder-dismissed:[\"github-auth\",\"GitHub authentication\",\"gh auth login\"]";
+    fs::write(
+        &file,
+        serde_json::json!({(forged):"1", "otherPreference":true}).to_string(),
+    )
+    .unwrap();
+    let prefs = file.clone();
+    rt.update(move |s, _| {
+        s.appearance.use_saved(prefs);
+        s.global_setup.load_reminders(s.appearance.saved());
+        s.global_setup.link = HostStatus::Ready;
+        s.global_setup.settle(
+            Instant::now(),
+            Some(Tools {
+                rex: true,
+                github: false,
+            }),
+        );
+        s.global_setup.harness.choice = Some(Choice {
+            profile: "fixture".into(),
+            agent: "codex".into(),
+            model: Some("one".into()),
+            kind: Some(SetupHarnessKind::Codex),
+        });
+        s.global_setup.harness.skills = Some(false);
+        let commands = HarnessCommands {
+            harness: "fixed install".into(),
+            authentication: Some("codex login".into()),
+            skills: Some("fixed skills".into()),
+        };
+        s.global_setup.harness.identity = Some(HarnessIdentity {
+            kind: Some(SetupHarnessKind::Codex),
+            commands: Some(commands.clone()),
+        });
+        s.global_setup.harness.readiness = Some(HarnessReadiness {
+            kind: SetupHarnessKind::Codex,
+            cli: Cli::Ready("v1.2.3".into()),
+            authentication: Authentication::Unknown,
+            commands: Some(commands),
+        });
+    });
+    rt.frame(0.0);
+    assert_eq!(
+        node(&tree(&rt), "setup-guide-progress").unwrap()["description"],
+        "3/7"
+    );
+    act(&mut rt, "setup-guide", Action::Click);
+    let nodes = tree(&rt);
+    assert!(node(&nodes, "setup-guide-dismiss-github-auth").is_none());
+    assert!(
+        node(&nodes, "setup-guide-dismiss-harness").is_none(),
+        "verified harness is not an issue"
+    );
+    let dismiss = node(&nodes, "setup-guide-dismiss-harness-auth").unwrap();
+    assert_eq!(dismiss["role"], "button");
+    assert_eq!(dismiss["name"], "Dismiss reminder: codex authentication");
+    assert!(
+        dismiss["description"]
+            .as_str()
+            .unwrap()
+            .contains("Restore it in Settings")
+    );
+    act(&mut rt, "setup-guide-dismiss-harness-auth", Action::Click);
+    let nodes = tree(&rt);
+    assert!(node(&nodes, "setup-guide-issue-harness-auth").is_none());
+    assert!(has_state(
+        &node(&nodes, "setup-guide-open-setup").unwrap(),
+        "focused"
+    ));
+    assert!(node(&nodes, "setup-guide-issue-github-auth").is_some());
+    assert_eq!(
+        node(&nodes, "setup-guide-progress").unwrap()["description"],
+        "3/6 · Optional reminders dismissed"
+    );
+    let saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(saved[key], "1");
+    assert_eq!(saved["otherPreference"], true);
+    rt.update(move |s, _| {
+        s.global_setup.load_reminders(&saved);
+        s.global_setup.harness.choice.as_mut().unwrap().model = Some("two".into());
+        // After a relaunch the read-only action identity is available before any account probe.
+        s.global_setup.harness.readiness = None;
+    });
+    rt.frame(0.0);
+    assert!(
+        node(&tree(&rt), "setup-guide-issue-harness-auth").is_none(),
+        "same exact action across model change"
+    );
+    rt.update(|s, _| {
+        s.global_setup
+            .harness
+            .identity
+            .as_mut()
+            .unwrap()
+            .commands
+            .as_mut()
+            .unwrap()
+            .authentication = Some("different fixed action".into())
+    });
+    rt.frame(0.0);
+    assert!(node(&tree(&rt), "setup-guide-issue-harness-auth").is_some());
+    rt.update(|s, _| {
+        s.global_setup
+            .harness
+            .identity
+            .as_mut()
+            .unwrap()
+            .commands
+            .as_mut()
+            .unwrap()
+            .authentication = Some("codex login".into())
+    });
+    rt.frame(0.0);
+    act(&mut rt, "setup-guide-open-setup", Action::Click);
+    let show = node(&tree(&rt), "setup-show-reminder-harness-auth").unwrap();
+    assert_eq!(show["name"], "Show reminder: codex authentication");
+    act(&mut rt, "setup-show-reminder-harness-auth", Action::Click);
+    assert!(node(&tree(&rt), "setup-show-reminder-harness-auth").is_none());
+    assert!(has_state(
+        &node(&tree(&rt), "settings-section-setup").unwrap(),
+        "focused"
+    ));
+    let saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert!(saved.get(key).is_none());
+    assert_eq!(saved["otherPreference"], true);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn custom_harness_reminder_can_use_fixed_settings_identity_without_inventing_auth_or_skill_checks()
+{
+    use crate::integrations::setup_read::{HarnessCommands, HarnessIdentity};
+    use harness::Choice;
+    let mut rt = window_sized((960.0, 600.0));
+    rt.update(|s, _| {
+        s.global_setup.link = HostStatus::Ready;
+        s.global_setup.settle(
+            Instant::now(),
+            Some(Tools {
+                rex: true,
+                github: false,
+            }),
+        );
+        s.global_setup.harness.choice = Some(Choice {
+            profile: "fixture".into(),
+            agent: "wrapper".into(),
+            model: None,
+            kind: None,
+        });
+    });
+    rt.frame(0.0);
+    act(&mut rt, "setup-guide", Action::Click);
+    assert!(node(&tree(&rt), "setup-guide-dismiss-harness").is_none());
+    rt.update(|s, _| {
+        s.global_setup.harness.identity = Some(HarnessIdentity {
+            kind: None,
+            commands: Some(HarnessCommands {
+                harness: "fixed settings action".into(),
+                authentication: None,
+                skills: None,
+            }),
+        });
+    });
+    rt.frame(0.0);
+    let nodes = tree(&rt);
+    assert!(node(&nodes, "setup-guide-issue-harness-auth").is_none());
+    assert!(node(&nodes, "setup-guide-issue-skills").is_none());
+    assert_eq!(
+        node(&nodes, "setup-guide-dismiss-harness").unwrap()["name"],
+        "Dismiss reminder: Default harness"
+    );
+    act(&mut rt, "setup-guide-dismiss-harness", Action::Click);
+    let nodes = tree(&rt);
+    assert!(node(&nodes, "setup-guide-issue-harness").is_none());
+    assert_eq!(
+        node(&nodes, "setup-guide-progress").unwrap()["description"],
+        "2/4 · Optional reminders dismissed"
+    );
+}
+
 fn local_incident_reply(history: Value) -> Vec<Update> {
     let mut reads = Reads::new(["local".into(), "studio".into()]);
     assert!(reads.setup_incidents(1).is_some());
@@ -599,6 +901,7 @@ fn a_closed_or_reopened_incident_disclosure_ignores_old_answers() {
 
 #[test]
 fn actual_setup_controls_use_private_action_pipe_and_clear_the_secure_draft() {
+    use crate::engine::config::SetupHarnessKind;
     use crate::settings::setup_action_receipt::{Identity, Source};
     use crate::settings::setup_actions::SavedKey;
     const CANDIDATE: &str = "fixture-credential-never-record";
@@ -632,6 +935,13 @@ fn actual_setup_controls_use_private_action_pipe_and_clear_the_secure_draft() {
                 github: true,
             }),
         );
+        state.harness.choice = Some(harness::Choice {
+            profile: "fixture".into(),
+            agent: "fixture-codex".into(),
+            model: None,
+            kind: Some(SetupHarnessKind::Codex),
+        });
+        state.harness.skills = Some(true);
         state.actions.inject(
             move || Found::Helper {
                 runtime: runtime.clone(),
@@ -657,9 +967,8 @@ fn actual_setup_controls_use_private_action_pipe_and_clear_the_secure_draft() {
             }
         }};
     }
-    // Opening or explicitly refreshing the compact guide performs only the
-    // accepted local/GitHub checks. The private credential helper belongs to
-    // the full Setup page, where the secure editor and its actions are visible.
+    // Optional harness and GitHub readiness do not start the credential action
+    // helper in the compact guide. Only full Setup owns the secure editor.
     act(&mut rt, "setup-guide", Action::Click);
     assert!(!dir.join("calls.txt").exists());
     act(&mut rt, "setup-guide-check-again", Action::Click);
@@ -668,6 +977,12 @@ fn actual_setup_controls_use_private_action_pipe_and_clear_the_secure_draft() {
     act(&mut rt, "setup-guide-open-setup", Action::Click);
     assert!(node(&tree(&rt), "setup-guide-popup").is_none());
     until!(node(&tree(&rt), "setup-linear-key").is_some());
+    let nodes = tree(&rt);
+    assert!(node(&nodes, "setup-status-harness-auth").is_some());
+    assert!(node(&nodes, "setup-status-skills").is_some());
+    assert!(node(&nodes, "setup-terminal-preview-harness").is_some());
+    assert!(node(&nodes, "setup-terminal-preview-harness-auth").is_none());
+    assert!(node(&nodes, "setup-terminal-preview-skills").is_none());
     assert_eq!(rect(&rt, "setup-linear-key")[3], 30.0);
     assert_eq!(rect(&rt, "setup-linear-save-key")[3], 32.0);
     assert_eq!(rect(&rt, "setup-linear-remove-key")[3], 32.0);

@@ -44,7 +44,7 @@ if mode == "hang-hello":
     hold()
 answer({"id": hello["id"], "ok": {
     "protocol": 2 if mode == "incompatible" else 1,
-    "ops": ["hello", "github"],
+    "ops": ["hello", "github", "harness", "harness-identity"] if mode in ("harness", "harness-identity") else ["hello", "github"],
 }})
 if mode == "incompatible":
     hold()
@@ -61,8 +61,18 @@ if mode == "stale":
     }})
     print("@effort-setup " + "PRIVATE_FIXTURE" * 1000, flush=True)
     print("PRIVATE_DIAGNOSTIC", flush=True)
-answer({"id": request["id"], "ok": {
-    "cli": {"state": "ready", "version": "v2.74.1"},
-    "authentication": "ready",
-}})
+if mode == "harness-identity":
+    answer({"id": request["id"], "ok": {"kind": request["kind"], "commands": {"harness": "fixed settings"}}})
+elif mode == "harness":
+    answer({"id": request["id"], "ok": {
+        "kind": request["kind"],
+        "cli": {"state": "ready", "version": "v1.2.3"},
+        "authentication": "unknown",
+        "commands": {"harness": "fixed install", "authentication": "fixed auth", "skills": "fixed skills"},
+    }})
+else:
+    answer({"id": request["id"], "ok": {
+        "cli": {"state": "ready", "version": "v2.74.1"},
+        "authentication": "ready",
+    }})
 hold()

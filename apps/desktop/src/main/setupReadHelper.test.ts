@@ -6,6 +6,7 @@ import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import type { Probe, RunProbe } from "@effort/gateway/node";
 import { ANSWER, createHandler, MAX_LINE, PROTOCOL, READ_TIMEOUT_MS, serve } from "./setupReadHelper.ts";
+import { setupAction } from "./setupActionDefinitions.ts";
 
 const host = "github.fixture";
 const sentinel = "PRIVATE_ACCOUNT_OR_TOKEN";
@@ -25,12 +26,12 @@ function fixture(probes: Probe[]) {
     assert(answer, "unexpected command");
     return answer;
   };
-  const deps = { prepare: async () => { prepared++; }, run, host };
+  const deps = { prepare: async () => { prepared++; }, run, host, actionContext: {root:"/fixture/effort",home:"/fixture/home"} };
   const handle = createHandler(deps);
   return { handle, deps, calls, prepared: () => prepared };
 }
 
-const hello = { id: 1, ok: { protocol: 1, ops: ["hello", "github"] } };
+const hello = { id: 1, ok: { protocol: 1, ops: ["hello", "github", "harness", "harness-identity"] } };
 const cli = { state: "ready", version: "v2.74.1" };
 const authCalls = [
   ["gh", "--version"],
@@ -79,6 +80,62 @@ test("installed, missing and unknown CLI outcomes follow the Electron probe", as
     assert.deepEqual(result, { id: 2, ok: { cli: { state: expected, version: null }, authentication: "unknown" } });
     assert.deepEqual(f.calls, [authCalls[0]]);
     assert(!JSON.stringify(result).includes(sentinel));
+  }
+});
+
+test("negotiated harness probe accepts only fixed standard kinds and commands", async () => {
+  for (const kind of ["opencode", "/tmp/custom", "claude --arbitrary", "", null]) {
+    const f = fixture([]);
+    await f.handle(request(1, "hello"));
+    assert.deepEqual(await f.handle({ ...request(2, "harness"), kind }), { id:2, error: "invalid-request" });
+    assert.deepEqual(await f.handle({ ...request(3, "harness"), kind:"claude", command: sentinel }), { id:3, error:"invalid-request" });
+    assert.deepEqual(f.calls, []);
+    assert.equal(f.prepared(), 0);
+  }
+  for (const kind of ["claude", "codex"] as const) {
+    const f = fixture([
+      {code:0,out:kind+" version 1.23.4-private\n"+sentinel},
+      {code:0,out:kind==="claude"?JSON.stringify({loggedIn:true,token:sentinel}):"Logged in\n"+sentinel},
+    ]);
+    await f.handle(request(1, "hello"));
+    const reply = await f.handle({ ...request(2, "harness"), kind });
+    const cmd=(id:string)=>setupAction(id,kind,"/fixture/effort","/fixture/home","github.com").command;
+    assert.deepEqual(reply,{id:2,ok:{cli:{state:"ready",version:"v1.23.4"},authentication:"ready",kind,commands:{harness:cmd("harness"),authentication:cmd("harness-auth"),skills:cmd("skills")}}});
+    assert.deepEqual(f.calls, [[kind,"--version"],kind==="claude"?[kind,"auth","status","--json"]:[kind,"login","status"]]);
+    assert(!JSON.stringify(reply).includes(sentinel));
+    assert.deepEqual(await f.handle(request(3,"github")),{id:3,error:"already-checked"});
+  }
+});
+
+test("harness auth stays unknown after missing CLI, and long action identity is withheld", async () => {
+  const f=fixture([{code:null,out:sentinel,missing:true}]);
+  await f.handle(request(1,"hello"));
+  const reply=await f.handle({...request(2,"harness"),kind:"codex"});
+  assert("ok" in reply && "authentication" in reply.ok && reply.ok.authentication==="unknown");
+  assert.deepEqual(f.calls,[["codex","--version"]]);
+  for (const [kind,out] of [["codex","Not logged in"],["claude",JSON.stringify({loggedIn:false})]] as const) {
+    const unauthenticated=fixture([{code:0,out:kind+" 1.23.4"},{code:0,out}]);
+    await unauthenticated.handle(request(1,"hello"));
+    const reply=await unauthenticated.handle({...request(2,"harness"),kind});
+    assert("ok" in reply && "authentication" in reply.ok && reply.ok.authentication==="unknown");
+  }
+  const handle=createHandler({prepare:async()=>{},run:async(_cmd,args)=>({code:0,out:args[0]==="--version"?"codex 1.2.3":"Logged in"}),actionContext:{root:"/"+"long-path".repeat(250),home:"/fixture"}});
+  await handle(request(1,"hello"));
+  assert.deepEqual(await handle({...request(2,"harness"),kind:"codex"}),{id:2,ok:{cli:{state:"ready",version:"v1.2.3"},authentication:"ready",kind:"codex",commands:null}});
+});
+
+test("only fixed metadata identities may be read at startup without CLI or PATH discovery", async () => {
+  for (const kind of ["claude", "codex", "custom"] as const) {
+    const f = fixture([]);
+    assert.deepEqual(await f.handle({...request(1,"harness-identity"),kind}),{id:1,error:"not-negotiated"});
+    await f.handle(request(2,"hello"));
+    assert.deepEqual(await f.handle({...request(3,"harness-identity"),kind:"custom wrapper"}),{id:3,error:"invalid-request"});
+    assert.deepEqual(await f.handle({...request(3,"harness-identity"),kind,command:sentinel}),{id:3,error:"invalid-request"});
+    const command=(id:string)=>setupAction(id,kind,"/fixture/effort","/fixture/home","github.com").command;
+    assert.deepEqual(await f.handle({...request(4,"harness-identity"),kind}),{id:4,ok:{kind,commands:{harness:command("harness"),...(kind==="custom"?{}:{authentication:command("harness-auth"),skills:command("skills")})}}});
+    assert.deepEqual(await f.handle({...request(5,"harness"),kind:"codex"}),{id:5,error:"already-checked"});
+    assert.equal(f.prepared(),0);
+    assert.deepEqual(f.calls,[]);
   }
 });
 
