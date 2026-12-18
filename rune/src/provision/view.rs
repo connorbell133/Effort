@@ -234,19 +234,28 @@ fn field(
 
 fn new_effort(s: &Shell, p: &Palette) -> El {
     let form = &s.provision.form;
-    let enabled = s.can_start();
+    let problem = s.start_problem();
+    let help = "Validate the directory on this Mac and start the named effort with the shown orchestrator.";
     let start = action_surface(
         "new-effort-start",
         "Start effort",
-        "Validate the directory on this Mac and start the named effort with the shown orchestrator.",
-        enabled,
-        &Palette { fg: p.bg, ..p.clone() },
+        problem.map_or_else(|| help.to_owned(), |reason| format!("{help} {reason}")),
+        problem.is_none(),
+        &Palette {
+            fg: p.bg,
+            ..p.clone()
+        },
     )
     .fill(p.fg)
     .hover_fill(p.fg.alpha(0.90))
     .gap(8.0)
     .child(icon(&theme::PLUS, 16.0).color(p.bg).a11y_hidden())
-    .child(text("Start effort").font(SM_MEDIUM).color(p.bg).a11y_hidden())
+    .child(
+        text("Start effort")
+            .font(SM_MEDIUM)
+            .color(p.bg)
+            .a11y_hidden(),
+    )
     .on_press(|s: &mut Shell| s.start_effort());
     // NewEffortPane: the page's padding is outside the max-w-md form.
     col()
@@ -610,17 +619,23 @@ fn project_page(s: &Shell, project: &ProjectRef, lead: bool, narrow: bool, p: &P
 }
 
 pub fn adopt_controls(s: &Shell, target: &Target, session: &Session, p: &Palette) -> El {
-    let enabled = s.can_adopt_session(target);
+    let problem = s.adopt_problem(target);
+    let enabled = problem.is_none();
     let target = target.clone();
+    let mut help = format!(
+        "Adopt the exact Rex session {} on {} as an effort.",
+        session.label.as_deref().unwrap_or(&session.name),
+        session.host
+    );
+    if let Some(reason) = problem {
+        help.push(' ');
+        help.push_str(reason);
+    }
     row()
         .key(target.key("make-effort"))
         .role("button")
         .label("Make this an effort")
-        .description(format!(
-            "Adopt the exact Rex session {} on {} as an effort.",
-            session.label.as_deref().unwrap_or(&session.name),
-            session.host
-        ))
+        .description(help)
         .aria_disabled(!enabled)
         .focusable(enabled)
         .press_on_return()
