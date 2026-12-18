@@ -191,3 +191,6 @@ fn empty(p: &Palette) -> El {
             .child(text("Everything shown is on this Mac. Add connections in the Effort desktop app on this Mac.")
                 .wrap().align(Align::Center).font(SM).color(p.muted)))
 }
+
+#[cfg(test)]
+mod editor;

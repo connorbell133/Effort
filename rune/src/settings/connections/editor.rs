@@ -1,0 +1,470 @@
+//! Native connection dialogs. Confirmation produces a local intent. The owner contract will
+//! bind that intent to the original revision and request receipt before registration.
+
+use rune::{El, SecretInput, SecretString, TextEdit, Tx, col, row, secret_input, text, text_input};
+
+use crate::settings::view::{button, input};
+use crate::theme::{Palette, SM, XS, XS_MEDIUM};
+
+pub(super) struct SavedHost {
+    pub name: String,
+    pub address: String,
+    pub password_saved: bool,
+}
+
+pub(super) enum Change {
+    Add,
+    Edit(SavedHost),
+    Remove(SavedHost),
+}
+
+pub(super) enum Password {
+    Keep,
+    Replace(SecretString),
+    Forget,
+}
+
+pub(super) struct Intent {
+    pub change: Change,
+    pub name: String,
+    pub address: String,
+    pub password: Password,
+}
+
+pub(super) struct Editor {
+    change: Change,
+    name: TextEdit,
+    address: TextEdit,
+    password: SecretInput,
+    forget: bool,
+    review: bool,
+}
+
+impl Editor {
+    pub fn new(change: Change) -> Self {
+        let (name, address) = match &change {
+            Change::Add => ("", ""),
+            Change::Edit(host) | Change::Remove(host) => {
+                (host.name.as_str(), host.address.as_str())
+            }
+        };
+        Self {
+            name: TextEdit::new(name),
+            address: TextEdit::new(address),
+            review: matches!(change, Change::Remove(_)),
+            change,
+            password: SecretInput::empty(),
+            forget: false,
+        }
+    }
+
+    fn scope(&self) -> String {
+        match &self.change {
+            Change::Add => "connections-local-add".into(),
+            Change::Edit(host) => format!("connections-local-host-{}-edit", host.name),
+            Change::Remove(host) => format!("connections-local-host-{}-remove", host.name),
+        }
+    }
+
+    fn name(&self) -> &str {
+        match &self.change {
+            Change::Add => self.name.text.trim(),
+            Change::Edit(host) | Change::Remove(host) => &host.name,
+        }
+    }
+
+    fn confirmed_name(&self) -> String {
+        match &self.change {
+            Change::Add => self.name().to_ascii_lowercase(),
+            Change::Edit(_) | Change::Remove(_) => self.name().to_owned(),
+        }
+    }
+
+    fn has_new_password(&self) -> bool {
+        self.password
+            .expose_secret(|password| !password.trim().is_empty())
+    }
+
+    fn ready_to_review(&self) -> bool {
+        !self.name().is_empty() && !self.address.text.trim().is_empty()
+    }
+
+    fn confirm(self) -> Option<Intent> {
+        if !self.review || !self.ready_to_review() {
+            return None;
+        }
+        let name = self.confirmed_name();
+        let address = self.address.text.trim().to_owned();
+        let mut password = self.password;
+        let password = if self.forget {
+            Password::Forget
+        } else if password.expose_secret(|value| !value.trim().is_empty()) {
+            Password::Replace(password.take_secret())
+        } else {
+            Password::Keep
+        };
+        Some(Intent {
+            change: self.change,
+            name,
+            address,
+            password,
+        })
+    }
+}
+
+/// The draft resolver lets the caller own modal focus and the lifetime of the original row.
+pub(super) fn dialog<S: 'static>(
+    editor: &Editor,
+    draft: fn(&mut S) -> Option<&mut Editor>,
+    cancel: fn(&mut S, &mut Tx),
+    confirm: fn(&mut S, &mut Tx),
+    width: f32,
+    p: &Palette,
+) -> El {
+    let key = editor.scope();
+    let remove = matches!(editor.change, Change::Remove(_));
+    let title = match (&editor.change, editor.review) {
+        (Change::Add, false) => "Add a connection".into(),
+        (Change::Add, true) => "Add this connection?".into(),
+        (Change::Edit(host), false) => format!("Edit {}", host.name),
+        (Change::Edit(host), true) => format!("Save changes to {}?", host.name),
+        (Change::Remove(host), _) => format!("Remove {}?", host.name),
+    };
+    let heading = text(title.clone())
+        .role("heading")
+        .font(rune::tok::TextStyle::new(20.0, 600.0).lh(27.5))
+        .color(p.fg);
+    let mut popup = col()
+        .key(format!("{key}-dialog"))
+        .role(if editor.review {
+            "alertdialog"
+        } else {
+            "dialog"
+        })
+        .label(title)
+        .description("Connection settings on this Mac.")
+        .w(width.min(576.0))
+        .min_w(0.0)
+        .radius(16.0)
+        .fill(p.bg)
+        .border(1.0, p.popover_border)
+        .border_layout()
+        .padding(24.0)
+        .gap(16.0)
+        .modal_tx(false, move |s: &mut S, tx: &mut Tx| cancel(s, tx))
+        .on_escape(move |s: &mut S, tx: &mut Tx| cancel(s, tx))
+        .child(heading);
+    let cancel_button = button(
+        format!("{key}-cancel"),
+        "Cancel",
+        "Discard the unsaved connection change.".into(),
+        p,
+    )
+    .on_press(move |s: &mut S, tx: &mut Tx| cancel(s, tx));
+    if editor.review {
+        let effect = if remove {
+            format!(
+                "Removing {} disconnects its projects from this Mac and clears its saved bridge password.",
+                editor.name()
+            )
+        } else {
+            let password = if editor.forget {
+                "The saved bridge password will be removed."
+            } else if editor.has_new_password() {
+                "The bridge password you entered will be saved."
+            } else {
+                "Any saved bridge password will be kept."
+            };
+            format!(
+                "Save the connection for {} on this Mac. {password}",
+                editor.confirmed_name()
+            )
+        };
+        let label = match editor.change {
+            Change::Add => "Add connection",
+            Change::Edit(_) => "Save connection",
+            Change::Remove(_) => "Remove connection",
+        };
+        let scope = key.clone();
+        let mut accept = button(format!("{key}-confirm"), label, effect.clone(), p).on_press(
+            move |s: &mut S, tx: &mut Tx| {
+                if draft(s).is_some_and(|draft| draft.scope() == scope && draft.review) {
+                    confirm(s, tx);
+                }
+            },
+        );
+        if remove {
+            accept = accept.fill(p.destructive);
+        }
+        let back = (!remove).then(|| {
+            button(
+                format!("{key}-back"),
+                "Back",
+                "Return to the unsaved connection form.".into(),
+                p,
+            )
+            .on_press(move |s: &mut S| {
+                if let Some(editor) = draft(s) {
+                    editor.review = false;
+                }
+            })
+        });
+        return popup
+            .child(text(effect).wrap().font(SM).color(p.muted))
+            .child(
+                row()
+                    .gap(8.0)
+                    .child(cancel_button)
+                    .children(back)
+                    .child(accept),
+            );
+    }
+
+    popup = popup.child(text("On the host, run rex-effort serve --http and use tailscale serve to expose it to your tailnet.")
+        .wrap().font(SM).color(p.muted));
+    let name_field = text_input(&editor.name, SM)
+        .key(format!("{key}-name"))
+        .label("Name")
+        .description(
+            "This Mac’s connection name. It follows the host’s efforts and blocks after @.",
+        )
+        .placeholder("studio", p.muted);
+    let name_field = if matches!(editor.change, Change::Add) {
+        name_field.on_edit_opt(move |s: &mut S| draft(s).map(|e| &mut e.name))
+    } else {
+        name_field.disabled(true)
+    };
+    let address_field = text_input(&editor.address, SM)
+        .key(format!("{key}-address"))
+        .label("Address")
+        .description(
+            "The address of the host’s Effort bridge, as tailscale serve status reports it.",
+        )
+        .placeholder("https://studio.your-tailnet.ts.net:8445", p.muted)
+        .on_edit_opt(move |s: &mut S| draft(s).map(|e| &mut e.address));
+    let field = |label, control, width| {
+        col()
+            .gap(6.0)
+            .child(text(label).font(XS_MEDIUM).color(p.fg).a11y_hidden())
+            .child(input(control, width, 32.0, false, p))
+    };
+    let wide = width.min(576.0) - 48.0;
+    let layout = if width >= 500.0 {
+        row()
+            .gap(12.0)
+            .child(field("Name", name_field, 144.0))
+            .child(field("Address", address_field, wide - 156.0))
+    } else {
+        col()
+            .gap(12.0)
+            .child(field("Name", name_field, wide))
+            .child(field("Address", address_field, wide))
+    };
+
+    let saved = matches!(&editor.change, Change::Edit(host) if host.password_saved);
+    let password = secret_input(&editor.password, SM)
+        .key(format!("{key}-password"))
+        .label("Password")
+        .description("The host’s bridge password. Leave blank to keep a saved password.")
+        .placeholder(
+            if saved && !editor.forget {
+                "Saved. Type a new one to change it."
+            } else {
+                "The host’s bridge password"
+            },
+            p.muted,
+        )
+        .disabled(editor.forget)
+        .on_secret_edit_opt(move |s: &mut S| draft(s).map(|e| &mut e.password));
+    let forget = saved.then(|| {
+        button(
+            format!("{key}-forget"),
+            if editor.forget {
+                "Keep the saved password"
+            } else {
+                "Forget the saved password"
+            },
+            "Choose whether to remove this host’s saved password when you confirm the edit.".into(),
+            p,
+        )
+        .on_press(move |s: &mut S| {
+            if let Some(editor) = draft(s) {
+                editor.forget = !editor.forget;
+                editor.password = SecretInput::empty();
+            }
+        })
+    });
+    let review = button(
+        format!("{key}-review"),
+        "Review change",
+        "Review this connection change before sending it to this Mac.".into(),
+        p,
+    )
+    .disabled(!editor.ready_to_review())
+    .on_press(move |s: &mut S| {
+        if let Some(editor) = draft(s).filter(|e| e.ready_to_review()) {
+            editor.review = true;
+        }
+    });
+    popup
+        .child(layout)
+        .child(field("Password (if the host has one)", password, wide))
+        .child(
+            text("On the host, rex-effort serve --password show prints its bridge password.")
+                .wrap()
+                .font(XS)
+                .color(p.muted),
+        )
+        .children(forget)
+        .child(row().gap(8.0).child(cancel_button).child(review))
+}
+
+pub(super) fn take_confirmed(draft: &mut Option<Editor>) -> Option<Intent> {
+    if !draft
+        .as_ref()
+        .is_some_and(|editor| editor.review && editor.ready_to_review())
+    {
+        return None;
+    }
+    draft.take().and_then(Editor::confirm)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::{Cx, Env, Runtime, a11y::Action};
+
+    struct Harness {
+        draft: Option<Editor>,
+        confirmed: Vec<Intent>,
+    }
+
+    fn window(editor: Editor) -> Runtime<Harness> {
+        Runtime::new(
+            Harness {
+                draft: Some(editor),
+                confirmed: Vec::new(),
+            },
+            |state: &Harness, _: &mut Cx<Harness>| {
+                state.draft.as_ref().map_or_else(col, |editor| {
+                    dialog::<Harness>(
+                        editor,
+                        |s| s.draft.as_mut(),
+                        |s, _| s.draft = None,
+                        |s, _| s.confirmed.extend(take_confirmed(&mut s.draft)),
+                        576.0,
+                        &Palette::new(false),
+                    )
+                })
+            },
+            (800.0, 600.0),
+            Env::new(false, 1.0),
+        )
+    }
+
+    fn press(window: &mut Runtime<Harness>, key: &str) {
+        assert!(
+            window.accessibility_action(key, Action::Click, None),
+            "{key}"
+        );
+        window.frame(0.0);
+    }
+
+    fn fixture_host() -> SavedHost {
+        SavedHost {
+            name: "studio".into(),
+            address: "http://127.0.0.1:4100".into(),
+            password_saved: true,
+        }
+    }
+
+    #[test]
+    fn add_requires_review_and_the_secure_input_hides_its_value() {
+        let marker = "synthetic-password-for-headless-test";
+        let mut editor = Editor::new(Change::Add);
+        editor.name = TextEdit::new("Studio");
+        editor.address = TextEdit::new("http://127.0.0.1:4100");
+        editor.password = SecretInput::new(marker);
+        let mut window = window(editor);
+        window.frame(0.0);
+        let tree = window.accessibility_json().to_string();
+        assert!(tree.contains("connections-local-add-password"));
+        assert!(tree.contains("password-input"));
+        assert!(!tree.contains(marker));
+        assert!(!format!("{:?}", window.elements()).contains(marker));
+        window.update(|s, _| {
+            assert!(take_confirmed(&mut s.draft).is_none());
+            assert!(s.draft.is_some() && s.confirmed.is_empty());
+        });
+        let bounds = |key| {
+            window
+                .elements()
+                .into_iter()
+                .find(|element| element.key.as_deref() == Some(key))
+                .unwrap()
+                .rect
+        };
+        let name = bounds("connections-local-add-name");
+        let address = bounds("connections-local-add-address");
+        assert_eq!(name[1], address[1]);
+        assert_eq!(name[3], 32.0);
+        assert!(address[0] > name[0] + name[2]);
+
+        press(&mut window, "connections-local-add-review");
+        assert!(!window.accessibility_json().to_string().contains(marker));
+        window.update(|s, _| assert!(s.confirmed.is_empty()));
+        press(&mut window, "connections-local-add-back");
+        press(&mut window, "connections-local-add-review");
+        press(&mut window, "connections-local-add-confirm");
+        window.update(|s, _| {
+            assert_eq!(s.confirmed.len(), 1);
+            let request = &s.confirmed[0];
+            assert!(matches!(request.change, Change::Add));
+            assert_eq!(request.name, "studio");
+            assert_eq!(request.address, "http://127.0.0.1:4100");
+            let Password::Replace(secret) = &request.password else {
+                panic!("expected an explicit password replacement");
+            };
+            assert!(secret.expose_secret(|word| word == marker));
+        });
+    }
+
+    #[test]
+    fn forget_replaces_a_pending_password_edit_only_after_confirmation() {
+        let mut editor = Editor::new(Change::Edit(fixture_host()));
+        editor.password = SecretInput::new("synthetic-throwaway-value");
+        let mut window = window(editor);
+        window.frame(0.0);
+        press(&mut window, "connections-local-host-studio-edit-forget");
+        window.update(|s, _| assert!(s.draft.as_ref().unwrap().password.is_empty()));
+        press(&mut window, "connections-local-host-studio-edit-review");
+        window.update(|s, _| assert!(s.confirmed.is_empty()));
+        press(&mut window, "connections-local-host-studio-edit-confirm");
+        window.update(|s, _| {
+            assert!(matches!(&s.confirmed[0].change, Change::Edit(host) if host.name == "studio"));
+            assert!(matches!(s.confirmed[0].password, Password::Forget));
+        });
+    }
+
+    #[test]
+    fn remove_cancels_or_confirms_the_intent_for_the_exact_host() {
+        let mut canceled = window(Editor::new(Change::Remove(fixture_host())));
+        canceled.frame(0.0);
+        press(&mut canceled, "connections-local-host-studio-remove-cancel");
+        canceled.update(|s, _| assert!(s.draft.is_none() && s.confirmed.is_empty()));
+
+        let mut confirmed = window(Editor::new(Change::Remove(fixture_host())));
+        confirmed.frame(0.0);
+        confirmed.update(|s, _| assert!(s.confirmed.is_empty()));
+        press(
+            &mut confirmed,
+            "connections-local-host-studio-remove-confirm",
+        );
+        confirmed.update(|s, _| {
+            assert!(
+                matches!(&s.confirmed[0].change, Change::Remove(host) if host.name == "studio")
+            );
+            assert_eq!(s.confirmed[0].name, "studio");
+        });
+    }
+}
