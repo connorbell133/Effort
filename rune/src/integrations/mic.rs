@@ -704,6 +704,9 @@ impl Shell {
                     mic.selection = Some(WHISPER.into());
                     mic.fresh = Fresh::Current;
                 }
+                Reply::Lost {
+                    call: Call::HarnessSettings { .. } | Call::SetupSkills { .. },
+                } => {}
                 Reply::Lost { .. } => mic.fresh = Fresh::Stale,
                 _ => {}
             },

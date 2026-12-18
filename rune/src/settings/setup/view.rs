@@ -19,6 +19,8 @@ use crate::theme::{self, Palette, SM, SM_MEDIUM, XS, XS_MEDIUM};
 
 const CHECK: &str = "setup-check-again";
 const INCIDENTS: &str = "setup-view-incidents";
+const REMOVAL_CONFIRMATION: &str = "setup-linear-removal-confirmation";
+const TERMINAL_CONFIRMATION: &str = "setup-terminal-confirmation";
 // The renderer uses the browser's filled `summary::marker` inside the label line.
 static DISCLOSURE_CLOSED: Icon = Icon {
     name: "setup-disclosure-closed",
@@ -34,6 +36,44 @@ static DISCLOSURE_OPEN: Icon = Icon {
 const GUIDE: &str = "setup-guide";
 const GUIDE_RETRY: &str = "setup-guide-check-again";
 const GUIDE_OPEN: &str = "setup-guide-open-setup";
+pub(super) const REMINDER_PREFIX: &str = "rex-effort:setup-reminder-dismissed:";
+
+fn reminder_key(id: &str, label: &str, command: &str) -> String {
+    format!(
+        "{REMINDER_PREFIX}{}",
+        serde_json::json!([id, label, command])
+    )
+}
+
+fn dismissed(state: &State, item: &Check) -> bool {
+    !item.required
+        && item
+            .reminder
+            .as_ref()
+            .is_some_and(|key| state.dismissed.contains(key))
+}
+
+pub(super) fn valid_reminder(state: &State, key: &str, dismiss: bool) -> bool {
+    state.snapshot.as_ref().is_some_and(|snapshot| {
+        checks(state, snapshot).iter().any(|item| {
+            !item.required
+                && item.reminder.as_deref() == Some(key)
+                && if dismiss {
+                    item.evidence.is_none() && !dismissed(state, item)
+                } else {
+                    dismissed(state, item)
+                }
+        })
+    })
+}
+
+fn dismissed_issues(state: &State) -> bool {
+    state.snapshot.as_ref().is_some_and(|snapshot| {
+        checks(state, snapshot)
+            .iter()
+            .any(|item| item.evidence.is_none() && dismissed(state, item))
+    })
+}
 
 fn guide_status(state: &State) -> &'static str {
     if state.failed || state.github_failed() {
@@ -53,7 +93,7 @@ fn guide_status(state: &State) -> &'static str {
 
 fn guide_checks(state: &State) -> Vec<Check> {
     state.snapshot.as_ref().map_or_else(Vec::new, |snapshot| {
-        // Preserve the optional harness reminder. Linear contributes only when a
+        // Preserve the optional harness reminders. Linear contributes only when a
         // full Setup check or verified change established a configured local source.
         // The guide itself neither discovers credentials nor invents a Linear issue.
         let configured_linear = state
@@ -63,7 +103,10 @@ fn guide_checks(state: &State) -> Vec<Check> {
         checks(state, snapshot)
             .into_iter()
             .filter(|item| {
-                item.required || item.id == "harness" || (item.id == "linear" && configured_linear)
+                (item.required
+                    || matches!(item.id, "harness" | "harness-auth" | "skills")
+                    || (item.id == "linear" && configured_linear))
+                    && !dismissed(state, item)
             })
             .collect()
     })
@@ -79,6 +122,16 @@ pub(crate) fn guide(state: &State, p: &Palette) -> El {
         .count();
     let total = items.len();
     let status = guide_status(state);
+    let reminder_status = if dismissed_issues(state) {
+        "Optional reminders dismissed"
+    } else {
+        ""
+    };
+    let displayed_status = if status.is_empty() {
+        reminder_status
+    } else {
+        status
+    };
     let (count, label) = if total == 0 {
         (
             if status == "Checking…" {
@@ -95,16 +148,20 @@ pub(crate) fn guide(state: &State, p: &Palette) -> El {
         } else if missing_required != 0 {
             format!("Setup · {missing_required} to check")
         } else if total == complete {
-            "Setup checked".into()
+            if reminder_status.is_empty() {
+                "Setup checked".into()
+            } else {
+                reminder_status.into()
+            }
         } else {
             format!("Setup · {} optional", total - complete)
         };
         (format!("{complete}/{total}"), label)
     };
-    let detail = if status.is_empty() || total == 0 {
+    let detail = if displayed_status.is_empty() || total == 0 {
         count.clone()
     } else {
-        format!("{count} · {status}")
+        format!("{count} · {displayed_status}")
     };
     let done = total != 0 && complete == total;
     let mut progress = row()
@@ -124,7 +181,7 @@ pub(crate) fn guide(state: &State, p: &Palette) -> El {
                     .h_full()
                     .w_frac(complete as f32 / total as f32)
                     .radius(1.0)
-                    .fill(if status.is_empty() {
+                    .fill(if displayed_status.is_empty() {
                         p.success_fg
                     } else {
                         p.muted
@@ -139,6 +196,7 @@ pub(crate) fn guide(state: &State, p: &Palette) -> El {
         .expanded(state.guide_open)
         .focusable(true)
         .focus_ring(2.0, -2.0, p.ring)
+        .press_on_return()
         .hover_fill(p.accent)
         .on_press(|s: &mut Shell, tx: &mut Tx| s.open_setup_guide(tx))
         .border(1.0, p.border)
@@ -151,8 +209,8 @@ pub(crate) fn guide(state: &State, p: &Palette) -> El {
                 .color(if total == 0 { p.muted } else if done { p.success_fg } else if missing_required != 0 { p.destructive } else { p.warning_fg }).a11y_hidden())
             .child(text("Setup guide").font(XS_MEDIUM).color(p.fg).grow(1.0))
             .child(text(count).font(XS).color(p.fg.alpha(0.7))))
-        .children((total != 0 && !status.is_empty()).then(||
-            text(status).key("setup-guide-status").role("status").font(XS).color(p.muted).wrap()))
+        .children((total != 0 && !displayed_status.is_empty()).then(||
+            text(displayed_status).key("setup-guide-status").role("status").font(XS).color(p.muted).wrap().mt(4.0)))
         .child(progress)
 }
 
@@ -176,8 +234,7 @@ pub(crate) fn guide_popup(state: &State, width: f32, p: &Palette) -> El {
             .all(|item| item.evidence.is_some());
     let problem = check_problem(state);
     let can_check = problem.is_none();
-    let help =
-        "Recheck Rex, the local Effort link, GitHub CLI version and active account on this Mac.";
+    let help = "Recheck Rex, the local Effort link, GitHub CLI and active account, and the default harness on this Mac.";
     let mut actions = row().gap(8.0).center_y();
     let retry = row()
         .key(GUIDE_RETRY)
@@ -200,6 +257,7 @@ pub(crate) fn guide_popup(state: &State, width: f32, p: &Palette) -> El {
     actions = actions.child(if can_check {
         retry
             .autofocus()
+            .press_on_return()
             .hover_fill(p.accent)
             .on_press(|s: &mut Shell, tx: &mut Tx| s.check_global_setup(tx))
     } else {
@@ -207,11 +265,19 @@ pub(crate) fn guide_popup(state: &State, width: f32, p: &Palette) -> El {
     });
     let open = row().key(GUIDE_OPEN).role("link").label("Open Setup")
         .description("Open Settings, Setup on this Mac, with the full local setup checks and incident history.")
-        .focusable(true).h(28.0).px(8.0).center_y().radius(4.0).hover_fill(p.accent)
+        .focusable(true).press_on_return().h(28.0).px(8.0).center_y().radius(4.0).hover_fill(p.accent)
         .on_press(|s: &mut Shell, tx: &mut Tx| s.open_setup_from_guide(tx))
         .child(text("Open Setup").font(XS).color(p.fg).spans(vec![Span::new(0, "Open Setup".len()).underline(p.fg)]));
     actions = actions.child(if can_check { open } else { open.autofocus() });
-    let mut body = col().key("setup-guide-content").gap(6.0).min_h(0.0);
+    let mut body = col().key("setup-guide-content").gap(8.0).min_h(0.0);
+    if state.reminder_error {
+        body = body.child(message(
+            "setup-reminder-save-error",
+            "alert",
+            "Could not save the reminder preference.",
+            p.error_fg,
+        ));
+    }
     if !status.is_empty() {
         body = body.child(
             text(status)
@@ -238,53 +304,72 @@ pub(crate) fn guide_popup(state: &State, width: f32, p: &Palette) -> El {
     for (index, item) in issues_to_show.into_iter().enumerate() {
         let detail = if item.required {
             format!("Needs setup. {}", item.detail)
-        } else if item.id == "harness" {
+        } else if item.id == "linear" {
+            format!("Optional. {}", item.detail)
+        } else if item.known_missing {
+            format!("Optional. Not found. {}", item.detail)
+        } else if item.reminder.is_some() {
+            format!("Optional. Not verified. {}", item.detail)
+        } else {
             format!(
                 "Optional. Not checked by this native build. {}",
                 item.detail
             )
-        } else {
-            format!("Optional. {}", item.detail)
         };
         let color = if item.required {
             p.error_fg
         } else {
             p.warning_fg
         };
-        let mut entry = row()
-            .key(format!("setup-guide-issue-{}", item.id))
-            .role("listitem")
-            .label(item.label)
-            .description(detail.clone())
-            .help(detail)
-            .gap(8.0)
-            .py(6.0)
-            .h(if item.required { 32.0 } else { 40.0 })
-            .center_y()
-            .child(
-                row()
-                    .size(16.0, 16.0)
-                    .center()
-                    .child(el().size(14.0, 14.0).radius(7.0).border(1.2, color))
-                    .a11y_hidden(),
-            )
-            .child(
-                text(item.label)
-                    .font(SM_MEDIUM)
-                    .color(p.fg)
-                    .min_w(0.0)
-                    .grow(1.0)
-                    .truncate(),
-            )
-            .children((!item.required).then(|| {
-                text(if item.id == "harness" {
-                    "Not checked"
-                } else {
-                    "Not verified"
-                })
-                .font(XS)
-                .color(p.muted)
-            }));
+        let mut entry =
+            row()
+                .key(format!("setup-guide-issue-{}", item.id))
+                .role("listitem")
+                .label(item.label.clone())
+                .description(detail.clone())
+                .help(detail)
+                .gap(8.0)
+                .py(6.0)
+                .h(if item.required { 32.0 } else { 40.0 }
+                    + if index + 1 == count { 0.0 } else { 1.0 })
+                .center_y()
+                .child(
+                    row()
+                        .size(16.0, 16.0)
+                        .center()
+                        .child(el().size(14.0, 14.0).radius(7.0).border(1.2, color))
+                        .a11y_hidden(),
+                )
+                .child(
+                    text(item.label.clone())
+                        .font(SM_MEDIUM)
+                        .color(p.fg)
+                        .min_w(0.0)
+                        .grow(1.0)
+                        .truncate(),
+                )
+                .children((!item.required && item.reminder.is_none()).then(|| {
+                    text(if item.id == "linear" {
+                        "Not verified"
+                    } else if item.known_missing {
+                        "Not found"
+                    } else {
+                        "Not checked"
+                    })
+                    .font(XS)
+                    .color(p.muted)
+                }))
+                .children(
+                    item.reminder
+                        .as_ref()
+                        .map(|_| reminder_button(&item, true, p)),
+                )
+                .children(
+                    state
+                        .terminal_action(item.id)
+                        .filter(|action| action.requires_verified_harness())
+                        .map(|action| compact_terminal_trigger(action, p)),
+                );
         if index + 1 != count {
             entry = entry
                 .border_sides([0.0, 0.0, 1.0, 0.0], p.border)
@@ -355,6 +440,12 @@ fn action_button(
     p: &Palette,
     press: impl Fn(&mut Shell, &mut Tx) + 'static,
 ) -> El {
+    let primary = control.id == SAVE.id;
+    let control_fill = if p.dark {
+        p.input.alpha(p.input.a * 0.32)
+    } else {
+        p.bg
+    };
     let button = row()
         .key(control.id)
         .role("button")
@@ -363,19 +454,23 @@ fn action_button(
         .h(32.0)
         .px(11.0)
         .radius(8.0)
-        .border(1.0, p.input)
+        .border(1.0, if primary { p.fg } else { p.input })
         .border_layout()
+        .fill(if primary { p.fg } else { control_fill })
         .focusable(true)
         .focus_ring(2.0, -2.0, p.ring)
         .center_y()
         .child(
             text(control.label)
                 .font(SM_MEDIUM)
-                .color(p.fg)
+                .color(if primary { p.bg } else { p.fg })
                 .a11y_hidden(),
         );
     if enabled {
-        button.hover_fill(p.accent).on_press(press)
+        button
+            .press_on_return()
+            .hover_fill(if primary { p.fg.alpha(0.9) } else { p.accent })
+            .on_press(press)
     } else {
         button.disabled(true).opacity(0.64)
     }
@@ -385,13 +480,14 @@ fn linear_key(state: &State, p: &Palette) -> El {
     let actions = &state.actions;
     let can_manage = actions.client.ready();
     let editor = actions.client.editor();
-    let mut body = col().key("setup-linear-key-row").px(16.0).pt(12.0).pb(20.0).gap(4.0)
+    let mut body = col().key("setup-linear-key-row").px(16.0).pt(12.0).pb(4.0)
+        .child(col().gap(4.0)
         .child(text("API key").font(SM_MEDIUM).color(p.fg))
         .child(text(if can_manage {
             "Enter a key from Linear → Settings → Security & access. A read-only identity check must pass before replacing the saved key."
         } else {
             "Enter or replace the key in the native Effort desktop app on this Mac. Other platforms can use LINEAR_API_KEY."
-        }).wrap().max_w(672.0).font(XS.lh(18.0)).color(p.muted));
+        }).wrap().max_w(672.0).font(XS.lh(18.0)).color(p.muted)));
     if can_manage {
         let enabled = actions.client.can_start();
         body = body.child(
@@ -410,6 +506,11 @@ fn linear_key(state: &State, p: &Palette) -> El {
                         .radius(8.0)
                         .border(1.0, p.input)
                         .border_layout()
+                        .fill(if p.dark {
+                            p.input.alpha(p.input.a * 0.32)
+                        } else {
+                            p.bg
+                        })
                         .focus_ring(2.0, -2.0, p.ring)
                         .disabled(!enabled || editor.is_removing())
                         .on_secret_edit(|s: &mut Shell| {
@@ -426,53 +527,91 @@ fn linear_key(state: &State, p: &Palette) -> El {
                     REMOVE,
                     enabled && editor.can_remove(),
                     p,
-                    |s, _| {
-                        s.global_setup.actions.client.keys().request_remove();
+                    |s, tx| {
+                        if s.global_setup.actions.client.keys().request_remove() {
+                            tx.read_scroll_offset(
+                                "settings-scroll",
+                                |s: &mut Shell, position, tx| {
+                                    s.global_setup.actions.removal_scroll =
+                                        position.map(|p| p.offset);
+                                    tx.scroll_into_view_in("settings-scroll", REMOVAL_CONFIRMATION);
+                                    tx.focus(CANCEL_REMOVE.id, true);
+                                },
+                            );
+                        }
                     },
                 )),
         );
         if editor.is_removing() {
-            body = body.child(col().gap(8.0).child(text("Remove the saved key from this Mac? This does not revoke it in Linear.").font(SM).color(p.fg).wrap())
+            body = body.child(col().key(REMOVAL_CONFIRMATION).mt(4.0).gap(8.0).child(text("Remove the saved key from this Mac? This does not revoke it in Linear.").font(SM).color(p.fg).wrap())
                 .child(row().gap(8.0)
                     .child(action_button(CONFIRM_REMOVE, enabled, p, |s, tx| s.global_setup.actions.remove(tx)))
-                    .child(action_button(CANCEL_REMOVE, enabled, p, |s, _| { s.global_setup.actions.client.keys().cancel(); }))));
+                    .child(action_button(CANCEL_REMOVE, enabled, p, |s, tx| {
+                        s.global_setup.actions.client.keys().cancel();
+                        s.global_setup.actions.restore_removal_scroll(tx);
+                        tx.focus(REMOVE.id, true);
+                    }))));
         }
     }
     if actions.client.refresh_pending() {
-        body = body.child(text("Engine refresh pending; reconnect to apply saved credentials to active work.").font(XS).color(p.muted).wrap())
-            .child(action_button(Control { id: "setup-linear-refresh", label: "Retry engine refresh", help: "Retry applying the verified local credential change without writing the key again." }, actions.client.can_start(), p, |s, tx| s.global_setup.actions.retry_refresh(tx)));
+        body = body.child(text("Engine refresh pending; reconnect to apply saved credentials to active work.").font(XS).color(p.muted).wrap().mt(4.0))
+            .child(action_button(Control { id: "setup-linear-refresh", label: "Retry engine refresh", help: "Retry applying the verified local credential change without writing the key again." }, actions.client.can_start(), p, |s, tx| s.global_setup.actions.retry_refresh(tx)).mt(4.0));
     }
-    if let Some(message) = actions.message.filter(|_| !actions.terminal_notice) {
+    if let Some(message) = actions.message {
         body = body.child(
             text(message)
                 .key("setup-action-status")
                 .role("status")
                 .font(SM)
                 .wrap()
-                .color(p.fg),
+                .color(p.fg)
+                .py(8.0),
         );
+    } else {
+        // The renderer's empty live status paragraph still supplies its py-2.
+        body = body.child(el().h(16.0));
     }
     body
 }
 
-fn terminal_title(id: &str) -> &'static str {
-    match id {
+fn terminal_title(action: TerminalAction) -> &'static str {
+    match action.id() {
         "rex" => "Set up Rex",
         "rex-link" => "Connect Rex",
         "github" => "Set up GitHub CLI",
         "github-auth" => "Sign in to GitHub",
         "harness" => "Set up default harness",
+        "harness-auth" if action.harness() == Harness::Codex => "Sign in to Codex",
+        "harness-auth" if action.harness() == Harness::Claude => "Sign in to Claude",
+        "skills" if action.harness() == Harness::Codex => "Set up Effort skill",
+        "skills" if action.harness() == Harness::Claude => "Set up Effort plugin",
         "linear" => "Set up Linear",
         _ => "Review setup command",
     }
 }
 
-fn terminal_trigger(id: &'static str, enabled: bool, p: &Palette) -> El {
-    let action = TerminalAction::for_row(id, Harness::Other).expect("fixed Setup row");
+fn compact_terminal_trigger(action: TerminalAction, p: &Palette) -> El {
+    row()
+        .key(format!("setup-guide-terminal-preview-{}",action.id()))
+        .role("button")
+        .label(format!("Review setup command: {}", terminal_title(action)))
+        .description("Review the fixed command in Settings, Setup. Terminal opens only after explicit confirmation.")
+        .focusable(true).press_on_return().focus_ring(2.0,-2.0,p.ring)
+        .size(28.0,28.0).center().radius(8.0).hover_fill(p.accent)
+        .child(icon(&theme::TERMINAL,14.0).color(p.muted).a11y_hidden())
+        .on_press(move |s: &mut Shell, tx: &mut Tx| {
+            if s.global_setup.terminal_action(action.id()) == Some(action) {
+                s.open_setup_from_guide(tx);
+                tx.focus_when_shown(action.trigger_id(),true);
+            }
+        })
+}
+
+fn terminal_trigger(action: TerminalAction, enabled: bool, p: &Palette) -> El {
     let button = row()
         .key(action.trigger_id())
         .role("button")
-        .label(format!("Open Terminal: {}", terminal_title(id)))
+        .label(format!("Open Terminal: {}", terminal_title(action)))
         .description(TERMINAL_PREVIEW_HELP)
         .focusable(true)
         .focus_ring(2.0, -2.0, p.ring)
@@ -482,33 +621,49 @@ fn terminal_trigger(id: &'static str, enabled: bool, p: &Palette) -> El {
         .child(icon(&theme::TERMINAL, 14.0).color(p.fg).a11y_hidden());
     if enabled {
         button
+            .press_on_return()
             .hover_fill(p.accent)
             .on_press(move |s: &mut Shell, tx: &mut Tx| {
-                s.global_setup.actions.request_terminal(id, tx)
+                s.global_setup.request_terminal(action, tx);
+                if s.global_setup.actions.preview.pending().is_some() {
+                    tx.scroll_into_view_in("settings-scroll", TERMINAL_CONFIRMATION);
+                    tx.focus(CANCEL_TERMINAL.id, true);
+                }
             })
     } else {
         button.disabled(true).opacity(0.64)
     }
 }
 
-fn terminal_confirmation(state: &State, id: &str, p: &Palette) -> El {
+fn terminal_confirmation(state: &State, action: TerminalAction, p: &Palette) -> El {
     let actions = &state.actions;
     let ready = actions
         .preview
         .pending()
         .is_some_and(|action| actions.client.preview_ready(action));
-    col().key("setup-terminal-confirmation").px(16.0).py(8.0).gap(8.0)
-        .child(text(terminal_title(id)).font(SM_MEDIUM).color(p.fg))
+    col().key(TERMINAL_CONFIRMATION).px(16.0).py(8.0).gap(8.0)
+        .child(text(terminal_title(action)).font(SM_MEDIUM).color(p.fg))
         .child(text("Terminal will display the fixed setup commands. Press Enter there to run, or Ctrl-C to cancel.").font(XS).color(p.muted).wrap())
         .child(row().gap(8.0)
-            .child(action_button(CONFIRM_TERMINAL, ready && actions.client.can_start(), p, |s, tx| s.global_setup.actions.open_terminal(tx)))
-            .child(action_button(CANCEL_TERMINAL, true, p, |s, tx| s.global_setup.actions.cancel_terminal(tx))))
+            .child(action_button(CONFIRM_TERMINAL, ready && actions.client.can_start(), p, |s, tx| s.global_setup.confirm_terminal(tx)))
+            .child(action_button(CANCEL_TERMINAL, true, p, |s, tx| {
+                let trigger = s.global_setup.actions.preview.pending().map(TerminalAction::trigger_id);
+                s.global_setup.cancel_terminal(tx);
+                if let Some(trigger) = trigger {
+                    tx.scroll_into_view_in("settings-scroll", trigger.clone());
+                    if s.global_setup.actions.client.can_start() {
+                        tx.focus(trigger, true);
+                    } else {
+                        tx.focus("settings-section-setup", true);
+                    }
+                }
+            })))
 }
 
 fn readiness(state: &State, p: &Palette) -> El {
     let problem = check_problem(state);
     let can_check = problem.is_none();
-    let help = "Check Rex, the local Effort link, GitHub CLI version and the active account on this Mac. Checks never install or sign in.";
+    let help = "Check Rex, the local Effort link, GitHub CLI and active account, and the default harness on this Mac. Checks never install or sign in.";
     let mut action = row()
         .key(CHECK)
         .role("button")
@@ -535,12 +690,21 @@ fn readiness(state: &State, p: &Palette) -> El {
         );
     if can_check {
         action = action
+            .press_on_return()
             .hover_fill(p.accent)
             .on_press(|s: &mut Shell, tx: &mut Tx| s.check_global_setup(tx));
     } else {
         action = action.disabled(true).opacity(0.64);
     }
     let mut results = Vec::new();
+    if state.reminder_error {
+        results.push(message(
+            "setup-reminder-save-error",
+            "alert",
+            "Could not save the reminder preference.",
+            p.error_fg,
+        ));
+    }
     if state.checking() {
         let copy = if state.snapshot.is_some() {
             "Checking setup… Showing last checked results."
@@ -580,21 +744,27 @@ fn readiness(state: &State, p: &Palette) -> El {
         let items = checks(state, snapshot);
         let count = items.len();
         for (index, item) in items.into_iter().enumerate() {
-            let mut entry = status_row(
-                &format!("setup-status-{}", item.id),
-                item.label,
-                item.required,
-                item.evidence.as_deref(),
-                &item.detail,
-                p,
-            );
-            if state.actions.client.ready() {
-                entry = entry.child(terminal_trigger(
-                    item.id,
+            let mut controls = Vec::new();
+            if dismissed(state, &item) {
+                controls.push(reminder_button(&item, false, p));
+            }
+            // Dynamic auth and skills commands are offered only for the
+            // current, verified local harness; fixed actions are unchanged.
+            if state.actions.client.ready()
+                && let Some(action) = state.terminal_action(item.id)
+            {
+                controls.push(terminal_trigger(
+                    action,
                     state.actions.client.can_start(),
                     p,
                 ));
             }
+            let entry = local_status_row(
+                &item,
+                controls,
+                state.actions.terminal_messages.get(item.id).copied(),
+                p,
+            );
             rows = rows.child(if index + 1 == count {
                 entry
             } else {
@@ -604,24 +774,10 @@ fn readiness(state: &State, p: &Palette) -> El {
             });
         }
         results.push(rows);
-        if let Some(action) = state.actions.preview.pending() {
-            results.push(terminal_confirmation(state, action.id(), p));
-        }
-        if let Some(message) = state
-            .actions
-            .message
-            .filter(|_| state.actions.terminal_notice)
+        if let Some(action) = state.actions.preview.pending()
+            && state.terminal_preview_valid()
         {
-            results.push(
-                text(message)
-                    .key("setup-action-status")
-                    .role("status")
-                    .font(SM)
-                    .wrap()
-                    .color(p.fg)
-                    .px(16.0)
-                    .py(8.0),
-            );
+            results.push(terminal_confirmation(state, action, p));
         }
         results.push(
             text(if state.stale {
@@ -733,28 +889,56 @@ fn github_rows(state: &State, found: bool) -> GithubRows<'_> {
 
 struct Check {
     id: &'static str,
-    label: &'static str,
+    label: String,
     required: bool,
     evidence: Option<String>,
     detail: String,
+    known_missing: bool,
+    reminder: Option<String>,
 }
 
 impl Check {
     fn new(
         id: &'static str,
-        label: &'static str,
+        label: &str,
         required: bool,
         evidence: Option<&str>,
         detail: &str,
     ) -> Self {
         Self {
             id,
-            label,
+            label: label.into(),
             required,
             evidence: evidence.map(str::to_owned),
             detail: detail.into(),
+            known_missing: false,
+            reminder: None,
         }
     }
+
+    fn with_reminder(mut self, command: Option<&str>) -> Self {
+        self.reminder = command.map(|command| reminder_key(self.id, &self.label, command));
+        self
+    }
+}
+
+fn reminder_button(item: &Check, dismiss: bool, p: &Palette) -> El {
+    let key = item
+        .reminder
+        .clone()
+        .expect("a reminder has an exact command identity");
+    let (id, label) = if dismiss {
+        ("setup-guide-dismiss", "Dismiss")
+    } else {
+        ("setup-show-reminder", "Show reminder")
+    };
+    row().key(format!("{id}-{}", item.id)).role("button")
+        .label(format!("{}: {}", if dismiss { "Dismiss reminder" } else { label }, item.label))
+        .description(if dismiss { "Hide this optional setup reminder from the guide and progress count. Restore it in Settings, Setup." } else { "Restore this optional setup reminder to the guide and progress count." })
+        .focusable(true).press_on_return().focus_ring(2.0, -2.0, p.ring).center_y().h(28.0).px(8.0).radius(6.0)
+        .hover_fill(p.accent)
+        .on_press(move |s: &mut Shell, tx: &mut Tx| s.set_setup_reminder(&key, dismiss, tx))
+        .child(text(label).font(SM_MEDIUM).color(p.fg))
 }
 
 fn checks(state: &State, snapshot: &super::Snapshot) -> Vec<Check> {
@@ -802,13 +986,6 @@ fn checks(state: &State, snapshot: &super::Snapshot) -> Vec<Check> {
             &github.auth_detail,
         ),
         Check::new(
-            "harness",
-            "Default harness",
-            false,
-            None,
-            "Check the default harness and its Effort skills in the Effort desktop app.",
-        ),
-        Check::new(
             "linear",
             "Linear",
             false,
@@ -847,9 +1024,11 @@ fn checks(state: &State, snapshot: &super::Snapshot) -> Vec<Check> {
             },
         ),
     ];
+    let index = items.len() - 1;
+    items.splice(index..index, harness_checks(state));
     if state.failed || state.stale {
         for item in &mut items {
-            if !matches!(item.id, "github" | "github-auth") {
+            if matches!(item.id, "rex" | "rex-link") {
                 item.evidence = None;
             }
         }
@@ -857,14 +1036,125 @@ fn checks(state: &State, snapshot: &super::Snapshot) -> Vec<Check> {
     items
 }
 
-pub(crate) fn status_row(
-    key: &str,
+fn harness_checks(state: &State) -> Vec<Check> {
+    use crate::engine::config::SetupHarnessKind;
+    let Some(choice) = state.harness.choice.as_ref() else {
+        return vec![Check::new(
+            "harness",
+            "Default harness",
+            false,
+            None,
+            "Check the default harness and its Effort skills in the Effort desktop app.",
+        )];
+    };
+    let commands = state
+        .harness
+        .identity
+        .as_ref()
+        .filter(|identity| identity.kind == choice.kind)
+        .and_then(|identity| identity.commands.as_ref());
+    let Some(kind) = choice.kind else {
+        return vec![Check::new(
+            "harness",
+            "Default harness",
+            false,
+            None,
+            "Custom command: verify installation, authentication and Effort skills in Settings → Agents.",
+        ).with_reminder(commands.map(|value| value.harness.as_str()))];
+    };
+    let skill_name = if kind == SetupHarnessKind::Claude {
+        "Effort plugin"
+    } else {
+        "Effort skill"
+    };
+    let missing = if kind == SetupHarnessKind::Claude {
+        "Install and enable re@rex-effort in Claude Code (see README)."
+    } else {
+        "Link the rex-effort skill into ~/.agents/skills (see README)."
+    };
+    let readiness = state
+        .harness
+        .readiness
+        .as_ref()
+        .filter(|value| value.kind == kind);
+    let mut skills = Check::new(
+        "skills",
+        skill_name,
+        false,
+        (state.harness.skills == Some(true)).then_some("Effort commands discovered"),
+        match state.harness.skills {
+            Some(true) => "Effort commands discovered; hook execution was not tested.",
+            Some(false) => missing,
+            None => "Owner skill discovery has not verified this harness. Check again.",
+        },
+    )
+    .with_reminder(commands.and_then(|value| value.skills.as_deref()));
+    skills.known_missing = state.harness.skills == Some(false);
+    let tool_detail = format!(
+        "Default profile {}{}: {}",
+        choice.profile,
+        choice
+            .model
+            .as_ref()
+            .map_or_else(String::new, |model| format!(", model {model}")),
+        match readiness.map(|v| &v.cli) {
+            Some(Cli::Ready(_)) => "Executable and version verified.",
+            Some(Cli::Missing) => "Executable not found.",
+            Some(Cli::Unknown) => "Could not verify the version.",
+            None => match state.harness.helper_outcome {
+                Status::Unavailable => "Could not verify the harness. Check again.",
+                Status::TimedOut => "Harness check timed out. Check again.",
+                Status::Incompatible => "Update the Effort desktop app to verify the harness here.",
+                _ => "version has not been checked.",
+            },
+        }
+    );
+    let tool_evidence = readiness.and_then(|v| match &v.cli {
+        Cli::Ready(version) => Some(version.as_str()),
+        _ => None,
+    });
+    let auth_ready = readiness.is_some_and(|v| v.authentication == Authentication::Ready);
+    let auth_detail = if auth_ready {
+        "Harness reports an authenticated account; no agent turn was run."
+    } else if readiness.is_some() {
+        if kind == SetupHarnessKind::Claude {
+            "Run claude auth login, then check again."
+        } else {
+            "Run codex login, then check again."
+        }
+    } else {
+        "Harness sign-in has not been checked by this native build."
+    };
+    let mut tool = Check::new(
+        "harness",
+        &format!("Default harness ({})", choice.agent),
+        false,
+        tool_evidence,
+        &tool_detail,
+    )
+    .with_reminder(commands.map(|value| value.harness.as_str()));
+    tool.known_missing = readiness.is_some_and(|value| value.cli == Cli::Missing);
+    vec![
+        tool,
+        Check::new(
+            "harness-auth",
+            &format!("{} authentication", kind.as_str()),
+            false,
+            auth_ready.then_some("CLI sign-in verified"),
+            auth_detail,
+        )
+        .with_reminder(commands.and_then(|value| value.authentication.as_deref())),
+        skills,
+    ]
+}
+
+fn status_content<'a>(
     label: &str,
     required: bool,
-    evidence: Option<&str>,
-    detail: &str,
+    evidence: Option<&'a str>,
+    detail: El,
     p: &Palette,
-) -> El {
+) -> (&'a str, El) {
     let (status, color) = match (evidence, required) {
         (Some(value), _) => (value, p.success_fg),
         (None, true) => ("Needs setup", p.error_fg),
@@ -874,13 +1164,8 @@ pub(crate) fn status_row(
         Some(_) => icon(&theme::CIRCLE_CHECK, 16.0).color(color),
         None => el().size(13.0, 13.0).radius(7.0).border(1.4, color),
     };
-    row()
-        .key(key.to_owned())
-        .role("listitem")
-        .label(label.to_owned())
-        .description(format!("{status}. {detail}"))
+    let content = row()
         .gap(8.0)
-        .py(6.0)
         .center_y()
         .child(row().size(16.0, 16.0).center().child(marker).a11y_hidden())
         .child(
@@ -889,17 +1174,79 @@ pub(crate) fn status_row(
                 .grow(1.0)
                 .child(
                     row()
-                        .gap(8.0)
-                        .center_y()
-                        .child(text(label.to_owned()).font(SM_MEDIUM).color(p.fg))
-                        .child(text(status.to_owned()).font(XS).color(color)),
+                        .flex_wrap()
+                        .gaps(2.0, 8.0)
+                        .items_baseline()
+                        .child(
+                            text(label.to_owned())
+                                .font(SM_MEDIUM)
+                                .color(p.fg)
+                                .max_w_full()
+                                .wrap(),
+                        )
+                        .child(
+                            text(status.to_owned())
+                                .font(XS)
+                                .color(color)
+                                .max_w_full()
+                                .wrap(),
+                        ),
                 )
-                .children(
-                    evidence
-                        .is_none()
-                        .then(|| text(detail.to_owned()).font(XS).color(p.muted).wrap()),
-                ),
-        )
+                .children(evidence.is_none().then_some(detail)),
+        );
+    (status, content)
+}
+
+/// A committed desktop peer supplies the status and its exact host-scoped key.
+/// Local Setup actions and terminal/reminder state must not be attached to this row.
+pub(crate) fn status_row(
+    key: &str,
+    label: &str,
+    required: bool,
+    evidence: Option<&str>,
+    detail: &str,
+    p: &Palette,
+) -> El {
+    let (status, content) = status_content(
+        label,
+        required,
+        evidence,
+        text(detail.to_owned()).font(XS).color(p.muted).wrap(),
+        p,
+    );
+    content
+        .key(key.to_owned())
+        .role("listitem")
+        .label(label.to_owned())
+        .description(format!("{status}. {detail}"))
+        .py(6.0)
+}
+
+fn local_status_row(item: &Check, controls: Vec<El>, notice: Option<&str>, p: &Palette) -> El {
+    let (status, content) = status_content(
+        &item.label,
+        item.required,
+        item.evidence.as_deref(),
+        text(item.detail.clone()).font(XS).color(p.muted).truncate(),
+        p,
+    );
+    col()
+        .key(format!("setup-status-{}", item.id))
+        .role("listitem")
+        .label(item.label.clone())
+        .description(format!("{status}. {}", item.detail))
+        .help(item.detail.clone())
+        .py(6.0)
+        .child(content.children(controls))
+        .children(notice.map(|message| {
+            text(message.to_owned())
+                .key(format!("setup-terminal-status-{}", item.id))
+                .role("status")
+                .font(XS)
+                .color(p.muted)
+                .ml(24.0)
+                .wrap()
+        }))
 }
 
 fn message(key: &str, role: &'static str, words: &str, color: Color) -> El {
@@ -924,6 +1271,7 @@ fn history(state: &State, p: &Palette) -> El {
         .expanded(open)
         .focusable(true)
         .focus_ring(2.0, -2.0, p.ring)
+        .press_on_return()
         .center_y()
         .gap(2.0)
         .on_press(|s: &mut Shell, tx: &mut Tx| s.toggle_local_incidents(tx))

@@ -218,6 +218,7 @@ fn terminal_preview_carries_only_fixed_ids_and_consumes_explicit_confirmation() 
             assert!(preview.confirm().is_none());
             let action = preview.request(id, harness, true).unwrap();
             assert_eq!((action.id(), action.harness()), (id, harness));
+            assert!(!action.requires_verified_harness());
             assert_eq!(preview.pending(), Some(action));
             assert_eq!(preview.confirm().map(OpenTerminal::action), Some(action));
             assert!(preview.confirm().is_none());
@@ -228,10 +229,11 @@ fn terminal_preview_carries_only_fixed_ids_and_consumes_explicit_confirmation() 
             .iter()
             .map(|v| v.as_str().unwrap())
         {
-            assert_eq!(
-                preview.request(id, harness, true).is_some(),
-                harness != Harness::Other
-            );
+            let action = preview.request(id, harness, true);
+            assert_eq!(action.is_some(), harness != Harness::Other);
+            if let Some(action) = action {
+                assert!(action.requires_verified_harness());
+            }
             preview.cancel();
             assert!(preview.confirm().is_none());
         }
