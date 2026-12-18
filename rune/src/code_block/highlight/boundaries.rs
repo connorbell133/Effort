@@ -13,6 +13,11 @@ const ENTITY: (u32, u32) = (0xd5512f, 0xff855e);
 const KEYWORD: (u32, u32) = (0xd32a61, 0xff678d);
 const NAME: (u32, u32) = (0xd5901c, 0xffab16);
 const FUNCTION: (u32, u32) = (0x693acf, 0x9d6afb);
+const VARIABLE: (u32, u32) = (0xd47628, 0xffa359);
+const STORAGE: (u32, u32) = (0xa631be, 0xd568ea);
+const NUMBER: (u32, u32) = (0x1ca1c7, 0x68cdf2);
+const CONSTANT: (u32, u32) = (0xd5a910, 0xffd452);
+const OPERATOR: (u32, u32) = (0x08c0ef, 0x08c0ef);
 
 pub(super) struct Neighbor<'a> {
     pub name: &'static str,
@@ -48,6 +53,89 @@ pub(super) fn refine(
     color: Option<(u32, u32)>,
 ) -> bool {
     match (language, capture) {
+        // The reference distinguishes assignments (including Go's split := capture) from
+        // arithmetic and comparisons. A standalone colon, such as a label, is still punctuation.
+        ("go", "operator")
+            if matches!(
+                text.trim_ascii(),
+                "=" | "+="
+                    | "-="
+                    | "*="
+                    | "/="
+                    | "%="
+                    | "&="
+                    | "|="
+                    | "^="
+                    | "<<="
+                    | ">>="
+                    | "&^="
+                    | ":="
+            ) =>
+        {
+            paint.push(offset..offset + text.len(), NAME);
+        }
+        ("go", "punctuation.delimiter")
+            if text == ":"
+                && neighbors.after.as_ref().is_some_and(|next| {
+                    next.name == "operator"
+                        && next.gap.is_empty()
+                        && next.text.trim_ascii_end() == "="
+                }) =>
+        {
+            paint.push(offset..offset + text.len(), NAME);
+        }
+        ("go", "operator")
+            if matches!(text.trim_ascii(), "==" | "!=" | "&&" | "||" | "++" | "--") =>
+        {
+            paint.push(offset..offset + text.len(), OPERATOR);
+        }
+        ("css", "number") => return css_dimensions(paint, text, offset),
+        ("php", "preproc") => return php_delimiters(paint, text, offset),
+        ("php", "variable") => return leading_marker(paint, text, offset, b'$', VARIABLE),
+        ("php", "operator") if matches!(text.trim_ascii_end(), "." | ".=" | "->") => {
+            paint.push(offset..offset + text.len(), PUNCTUATION);
+        }
+        ("php", "number")
+            if text.starts_with('.') && text.as_bytes().get(1).is_some_and(u8::is_ascii_digit) =>
+        {
+            paint.push(offset..offset + 1, PUNCTUATION);
+            paint.push(offset + 1..offset + text.len(), NUMBER);
+        }
+        ("ruby", "string.special.symbol") => return ruby_symbol(paint, text, offset),
+        ("cpp", "punctuation.delimiter") if text.contains("::") => {
+            // The reference leaves namespace separators plain, even in a native range that
+            // also contains other delimiters. Retain punctuation ink for those other bytes.
+            let mut at = 0;
+            for (start, marker) in text.match_indices("::") {
+                paint.push(offset + at..offset + start, PUNCTUATION);
+                at = start + marker.len();
+            }
+            paint.push(offset + at..offset + text.len(), PUNCTUATION);
+        }
+        ("markdown", "punctuation.bracket")
+            if text == "]("
+                && neighbors
+                    .after
+                    .as_ref()
+                    .is_some_and(|next| next.name == "link_uri" && next.gap.is_empty()) =>
+        {
+            paint.push(offset..offset + 1, PUNCTUATION);
+            paint.push(offset + 1..offset + 2, ENTITY);
+        }
+        ("markdown", "punctuation.bracket")
+            if text == ")"
+                && neighbors.before.as_ref().is_some_and(|previous| {
+                    previous.name == "link_uri" && previous.gap.is_empty()
+                }) =>
+        {
+            paint.push(offset..offset + 1, ENTITY);
+        }
+        ("svelte", "operator") if text.trim_ascii_end() == "=>" => {
+            paint.push(offset..offset + text.len(), STORAGE);
+        }
+        ("zig", "variable.special") if text.trim_ascii_end() == "_" => {
+            paint.push(offset..offset + text.len(), VARIABLE);
+        }
         ("diff", "attribute") => {
             let Some(close) = hunk_close(text) else {
                 return false;
@@ -902,6 +990,201 @@ fn rust_split_string(
         }
     }
     false
+}
+
+/// The native CSS lexer can merge consecutive complete dimensions into a single numeric capture.
+/// Split only the reference grammar's recognized unit suffixes after complete decimal numbers.
+fn css_dimensions(paint: &mut Paint, text: &str, offset: usize) -> bool {
+    let mut runs = Vec::new();
+    let mut found_unit = false;
+    let mut at = 0;
+    let bytes = text.as_bytes();
+    while at < bytes.len() {
+        while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
+            at += 1;
+        }
+        if at == bytes.len() {
+            break;
+        }
+        let start = at;
+        while bytes
+            .get(at)
+            .is_some_and(|byte| !byte.is_ascii_whitespace())
+        {
+            at += 1;
+        }
+        let word = &text[start..at];
+        if !word.is_ascii() || runs.len() >= super::MAX_SPANS {
+            return false;
+        }
+        let Some(number) = css_number_end(word.as_bytes()) else {
+            return false;
+        };
+        let unit = &word[number..];
+        if !unit.is_empty()
+            && !matches!(
+                unit.to_ascii_lowercase().as_str(),
+                "%" | "deg"
+                    | "grad"
+                    | "rad"
+                    | "turn"
+                    | "hz"
+                    | "khz"
+                    | "ch"
+                    | "cm"
+                    | "em"
+                    | "ex"
+                    | "fr"
+                    | "in"
+                    | "mm"
+                    | "mozmm"
+                    | "pc"
+                    | "pt"
+                    | "px"
+                    | "q"
+                    | "rem"
+                    | "rch"
+                    | "rex"
+                    | "rlh"
+                    | "ic"
+                    | "ric"
+                    | "rcap"
+                    | "vh"
+                    | "vw"
+                    | "vb"
+                    | "vi"
+                    | "svh"
+                    | "svw"
+                    | "svb"
+                    | "svi"
+                    | "dvh"
+                    | "dvw"
+                    | "dvb"
+                    | "dvi"
+                    | "lvh"
+                    | "lvw"
+                    | "lvb"
+                    | "lvi"
+                    | "vmax"
+                    | "vmin"
+                    | "cqw"
+                    | "cqi"
+                    | "cqh"
+                    | "cqb"
+                    | "cqmin"
+                    | "cqmax"
+                    | "dpi"
+                    | "dpcm"
+                    | "dppx"
+                    | "s"
+                    | "ms"
+            )
+        {
+            return false;
+        }
+        found_unit |= !unit.is_empty();
+        runs.push((start, start + number, at));
+    }
+    if !found_unit {
+        return false;
+    }
+    for (start, number, end) in runs {
+        paint.push(offset + start..offset + number, NUMBER);
+        paint.push(offset + number..offset + end, ENTITY);
+    }
+    true
+}
+
+fn css_number_end(bytes: &[u8]) -> Option<usize> {
+    let mut at = usize::from(matches!(bytes.first(), Some(b'+' | b'-')));
+    let integer = at;
+    while bytes.get(at).is_some_and(u8::is_ascii_digit) {
+        at += 1;
+    }
+    let integer_digits = at - integer;
+    if bytes.get(at) == Some(&b'.') {
+        at += 1;
+        let fraction = at;
+        while bytes.get(at).is_some_and(u8::is_ascii_digit) {
+            at += 1;
+        }
+        if at == fraction {
+            return None;
+        }
+    } else if integer_digits == 0 {
+        return None;
+    }
+    if matches!(bytes.get(at), Some(b'e' | b'E')) {
+        let exponent = at + 1;
+        let digits = exponent + usize::from(matches!(bytes.get(exponent), Some(b'+' | b'-')));
+        let mut end = digits;
+        while bytes.get(end).is_some_and(u8::is_ascii_digit) {
+            end += 1;
+        }
+        if end > digits {
+            at = end;
+        }
+    }
+    Some(at)
+}
+
+fn php_delimiters(paint: &mut Paint, text: &str, offset: usize) -> bool {
+    let value = text.trim_ascii_end();
+    match value.to_ascii_lowercase().as_str() {
+        "<?php" => {
+            paint.push(offset..offset + 1, OPERATOR);
+            paint.push(offset + 1..offset + 2, KEYWORD);
+            paint.push(offset + 2..offset + value.len(), CONSTANT);
+        }
+        "<?=" => {
+            paint.push(offset..offset + 1, OPERATOR);
+            paint.push(offset + 1..offset + 2, KEYWORD);
+            paint.push(offset + 2..offset + value.len(), OPERATOR);
+        }
+        "?>" => {
+            paint.push(offset..offset + 1, KEYWORD);
+            paint.push(offset + 1..offset + 2, OPERATOR);
+        }
+        _ => return false,
+    }
+    true
+}
+
+fn ruby_symbol(paint: &mut Paint, text: &str, offset: usize) -> bool {
+    let value = text.trim_ascii_end();
+    if let Some(word) = value.strip_suffix(':')
+        && symbol_name(word)
+    {
+        paint.push(offset..offset + word.len(), NUMBER);
+        paint.push(offset + word.len()..offset + value.len(), CONSTANT);
+    } else if let Some(word) = value.strip_prefix(':') {
+        if symbol_name(word) {
+            paint.push(offset..offset + 1, CONSTANT);
+            paint.push(offset + 1..offset + value.len(), OPERATOR);
+        } else if let Some(quote @ ('"' | '\'')) = word.chars().next()
+            && let Some(name) = word
+                .strip_prefix(quote)
+                .and_then(|word| word.strip_suffix(quote))
+            && symbol_name(name)
+        {
+            paint.push(offset..offset + 2, PUNCTUATION);
+            paint.push(offset + 2..offset + value.len() - 1, NUMBER);
+            paint.push(offset + value.len() - 1..offset + value.len(), PUNCTUATION);
+        } else {
+            return false;
+        }
+    } else {
+        return false;
+    }
+    true
+}
+
+fn symbol_name(value: &str) -> bool {
+    let mut chars = value.chars();
+    chars
+        .next()
+        .is_some_and(|ch| ch.is_ascii_alphabetic() || ch == '_')
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
 }
 
 fn leading_marker(

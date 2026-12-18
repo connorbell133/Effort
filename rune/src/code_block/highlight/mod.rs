@@ -335,6 +335,19 @@ fn pierre_color(language: Lang, token: &str) -> Option<(u32, u32)> {
         "string.special" if language == "css" => (0xd5a910, 0xffd452),
         "property" if language == "yaml" => (0xd5512f, 0xff855e),
         "keyword" if language == "dockerfile" => (0x693acf, 0x9d6afb),
+        // The locked Docker TextMate grammar has instruction names, comments, quoted strings,
+        // and escapes. Shell functions, argument values, and JSON delimiters have base ink.
+        "operator"
+        | "variable"
+        | "function"
+        | "number"
+        | "punctuation.bracket"
+        | "punctuation.delimiter"
+            if language == "dockerfile" =>
+        {
+            return None;
+        }
+        "constant" if language == "ruby" => (0xd5901c, 0xffab16),
         "operator" if matches!(language, "toml" | "lua" | "swift" | "graphql") => {
             (0x636363, 0x636363)
         }

@@ -154,14 +154,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 27,
-          "exactRanges": 4
+          "matching": 29,
+          "exactRanges": 7
         },
         "dark": {
-          "matching": 27,
-          "exactRanges": 4
+          "matching": 29,
+          "exactRanges": 7
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "unknown-language",
@@ -433,14 +434,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 108,
-          "exactRanges": 13
+          "matching": 111,
+          "exactRanges": 14
         },
         "dark": {
-          "matching": 108,
-          "exactRanges": 13
+          "matching": 111,
+          "exactRanges": 14
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "go",
@@ -451,11 +453,11 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 143,
+          "matching": 147,
           "exactRanges": 7
         },
         "dark": {
-          "matching": 143,
+          "matching": 147,
           "exactRanges": 7
         }
       }
@@ -487,11 +489,11 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 94,
+          "matching": 96,
           "exactRanges": 7
         },
         "dark": {
-          "matching": 94,
+          "matching": 96,
           "exactRanges": 7
         }
       }
@@ -542,12 +544,12 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 72,
-          "exactRanges": 9
+          "matching": 76,
+          "exactRanges": 15
         },
         "dark": {
-          "matching": 72,
-          "exactRanges": 9
+          "matching": 76,
+          "exactRanges": 15
         }
       }
     },
@@ -617,14 +619,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 81,
+          "matching": 82,
           "exactRanges": 2
         },
         "dark": {
-          "matching": 81,
+          "matching": 82,
           "exactRanges": 2
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "make",
@@ -801,14 +804,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 68,
-          "exactRanges": 5
+          "matching": 76,
+          "exactRanges": 12
         },
         "dark": {
-          "matching": 68,
-          "exactRanges": 5
+          "matching": 76,
+          "exactRanges": 12
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "json5",
@@ -914,14 +918,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 60,
+          "matching": 79,
           "exactRanges": 2
         },
         "dark": {
-          "matching": 60,
+          "matching": 79,
           "exactRanges": 2
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "lua-expressions",
@@ -950,12 +955,12 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 70,
-          "exactRanges": 7
+          "matching": 81,
+          "exactRanges": 9
         },
         "dark": {
-          "matching": 70,
-          "exactRanges": 7
+          "matching": 81,
+          "exactRanges": 9
         }
       }
     },
@@ -1080,14 +1085,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 65,
-          "exactRanges": 3
+          "matching": 71,
+          "exactRanges": 8
         },
         "dark": {
-          "matching": 65,
-          "exactRanges": 3
+          "matching": 71,
+          "exactRanges": 8
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "json5-literals",
@@ -1568,11 +1574,11 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 61,
+          "matching": 63,
           "exactRanges": 15
         },
         "dark": {
-          "matching": 61,
+          "matching": 63,
           "exactRanges": 15
         }
       }
@@ -1690,14 +1696,15 @@
       ],
       "expectMetrics": {
         "light": {
-          "matching": 99,
+          "matching": 100,
           "exactRanges": 6
         },
         "dark": {
-          "matching": 99,
+          "matching": 100,
           "exactRanges": 6
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "powershell-special-names",
@@ -1949,7 +1956,18 @@
         "mutable"
       ],
       "expectDistinctStyles": true,
-      "expectNative": true
+      "expectNative": true,
+      "expectMetrics": {
+        "light": {
+          "matching": 70,
+          "exactRanges": 0
+        },
+        "dark": {
+          "matching": 70,
+          "exactRanges": 0
+        }
+      },
+      "expectInkParity": true
     },
     {
       "id": "vue-embedded-const-binding",
@@ -2038,7 +2056,17 @@
         "LIMIT",
         "self.scale",
         "factor"
-      ]
+      ],
+      "expectMetrics": {
+        "light": {
+          "matching": 100,
+          "exactRanges": 8
+        },
+        "dark": {
+          "matching": 100,
+          "exactRanges": 8
+        }
+      }
     },
     {
       "id": "csharp-field-record-parameter-scope",
