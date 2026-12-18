@@ -84,6 +84,9 @@ fn project_navigation_and_new_effort_use_owner_inspection_and_recovery() {
         Action::Click,
     );
     act(&mut rt, "new-effort-level:high", Action::Click);
+    let levels = rect(&rt, "new-effort-level-choices");
+    let start = rect(&rt, "new-effort-start");
+    assert!(start[1] >= levels[1] + levels[3] + 19.0);
     act(&mut rt, "new-effort-name", Action::Focus);
     rt.paste("Synthetic launch");
     rt.frame(0.0);

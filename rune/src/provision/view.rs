@@ -7,7 +7,7 @@ use crate::model::{Selection, Session, Target};
 use crate::settings::view::{BASE_SEMIBOLD, group};
 use crate::theme::{self, Palette, SM, SM_MEDIUM, XS};
 
-fn action(
+fn action_surface(
     key: impl Into<String>,
     label: &str,
     help: impl Into<String>,
@@ -29,12 +29,21 @@ fn action(
         .px(10.0)
         .radius(8.0)
         .center_y()
-        .child(
-            text(label.to_owned())
-                .font(SM_MEDIUM)
-                .color(p.fg)
-                .a11y_hidden(),
-        )
+}
+
+fn action(
+    key: impl Into<String>,
+    label: &str,
+    help: impl Into<String>,
+    enabled: bool,
+    p: &Palette,
+) -> El {
+    action_surface(key, label, help, enabled, p).child(
+        text(label.to_owned())
+            .font(SM_MEDIUM)
+            .color(p.fg)
+            .a11y_hidden(),
+    )
 }
 
 pub fn project_picker(s: &Shell, p: &Palette) -> El {
@@ -203,7 +212,11 @@ fn field(
                 .h(28.0)
                 .px(9.0)
                 .radius(8.0)
-                .fill(if p.dark { p.input.alpha(0.32) } else { p.bg })
+                .fill(if p.dark {
+                    p.input.alpha(p.input.a * 0.32)
+                } else {
+                    p.bg
+                })
                 .border(1.0, p.input)
                 .border_layout()
                 .focus_ring(2.0, -2.0, p.ring)
@@ -222,7 +235,7 @@ fn field(
 fn new_effort(s: &Shell, p: &Palette) -> El {
     let form = &s.provision.form;
     let enabled = s.can_start();
-    let start = action(
+    let start = action_surface(
         "new-effort-start",
         "Start effort",
         "Validate the directory on this Mac and start the named effort with the shown orchestrator.",
@@ -232,6 +245,8 @@ fn new_effort(s: &Shell, p: &Palette) -> El {
     .fill(p.fg)
     .hover_fill(p.fg.alpha(0.90))
     .gap(8.0)
+    .child(icon(&theme::PLUS, 16.0).color(p.bg).a11y_hidden())
+    .child(text("Start effort").font(SM_MEDIUM).color(p.bg).a11y_hidden())
     .on_press(|s: &mut Shell| s.start_effort());
     // NewEffortPane: the page's padding is outside the max-w-md form.
     col()
@@ -288,7 +303,8 @@ fn orchestrator(s: &Shell, p: &Palette) -> El {
             } else {
                 rune::Color::TRANSPARENT
             })
-            .on_press(|s: &mut Shell| {
+            .on_press(|s: &mut Shell, tx: &mut Tx| {
+                tx.instant();
                 s.provision.form.agent = None;
                 s.provision.form.model = None;
                 s.provision.form.level = None;
@@ -313,7 +329,8 @@ fn orchestrator(s: &Shell, p: &Palette) -> El {
                 enabled, p,
             )
             .fill(if current { p.accent } else { rune::Color::TRANSPARENT })
-            .on_press(move |s: &mut Shell| {
+            .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                tx.instant();
                 s.provision.form.agent = Some(choice.clone());
                 s.provision.form.model = None;
                 s.provision.form.level = None;
@@ -342,7 +359,10 @@ fn orchestrator(s: &Shell, p: &Palette) -> El {
                     rune::Color::TRANSPARENT
                 })
                 .children(picked.then(|| icon(&theme::CHECK, 14.0).color(p.muted).a11y_hidden()))
-                .on_press(move |s: &mut Shell| s.provision.form.model = Some(model.clone())),
+                .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                    tx.instant();
+                    s.provision.form.model = Some(model.clone());
+                }),
             );
         }
     }
