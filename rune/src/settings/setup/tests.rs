@@ -35,6 +35,14 @@ fn sidebar_setup_guide_shares_required_status_and_opens_setup() {
             .unwrap()
             .contains("not checked")
     );
+    assert_eq!(
+        trigger["description"]
+            .as_str()
+            .unwrap()
+            .matches("not checked")
+            .count(),
+        1
+    );
     assert!(
         trigger["actions"]
             .as_array()

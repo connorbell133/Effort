@@ -117,7 +117,7 @@ pub(crate) fn guide(state: &State, p: &Palette) -> El {
         .key(GUIDE)
         .role("button")
         .label(format!("Setup guide · {label}"))
-        .description(format!("Open the local setup checklist. {label}. {status} Known required checks cover Rex installation and link, GitHub CLI and authentication."))
+        .description(format!("Open the local setup checklist. {label}. Known required checks cover Rex installation and link, GitHub CLI and authentication."))
         .expanded(state.guide_open)
         .focusable(true)
         .focus_ring(2.0, -2.0, p.ring)
