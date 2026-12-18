@@ -914,6 +914,11 @@ fn a_late_read_never_reaches_the_window_and_a_restarted_engine_is_read_again() {
         assert!(selected_rows(&tree(&rt)).is_empty());
     }
     assert_eq!(std::fs::read_to_string(&log).unwrap(), sent);
+    assert_eq!(
+        read(&mut rt, |s| s.sidebar_effective_scope()),
+        Some(crate::sidebar::Scope::Other)
+    );
+    assert!(node(&tree(&rt), &a.key("worker")).is_some());
 
     // The engine goes away on this read, and the window says so rather than showing it as live.
     open_by_keyboard(&mut rt, &a);
