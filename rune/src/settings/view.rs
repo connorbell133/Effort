@@ -125,7 +125,7 @@ pub fn modal(s: &Shell, state: &State, window: f32, p: &Palette) -> El {
                 Some(key) => super::effort::view::sources(s, state, key, p),
                 None => page.menu.then(|| super::effort::view::options(s, state, p)),
             },
-            Page::Notifications | Page::Connections | Page::Agents => None,
+            Page::Notifications | Page::Setup | Page::Connections | Page::Agents => None,
         })
 }
 
@@ -284,7 +284,7 @@ fn nav_item(
     icons: bool,
     p: &Palette,
 ) -> El {
-    let section = Section::ALL.into_iter().find(|s| s.id() == id);
+    let section = Section::ALL.iter().copied().find(|s| s.id() == id);
     let current = section == Some(shown);
     let mut el = row()
         .key(format!("settings-section-{id}"))
@@ -323,6 +323,7 @@ fn nav_item(
             Section::Notifications => {
                 "This device's notifications: whether new questions, completions and PRs ready to merge show as macOS notifications."
             }
+            Section::Setup => "Local readiness checks, Linear key guidance and read-only incident history for this Mac.",
             Section::Connections => {
                 "Connections saved on this device and the status of each remote Effort host."
             }
@@ -361,6 +362,7 @@ fn body(s: &Shell, state: &State, compact: bool, p: &Palette) -> El {
         Page::Effort(page) => return super::effort::view::page(s, state, page, body, p),
         Page::Notifications => return body.child(super::notifications::view::page(s, p)),
         Page::Voice(page) => return super::voice::view::page(s, page, body, p),
+        Page::Setup => return super::setup::view::page(&s.global_setup, body, p),
         Page::Connections => return body.child(super::connections::page(s, compact, p)),
         Page::Agents => {}
     }

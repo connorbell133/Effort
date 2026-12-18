@@ -69,6 +69,7 @@ pub struct Shell {
     zoom_level: f32,
     /// Settings, while open ([`Shell::open_settings`]).
     settings: Option<settings::State>,
+    global_setup: settings::setup::State,
     /// This device's appearance (Settings → Appearance), applied to the whole window.
     appearance: settings::appearance::Appearance,
     /// The open worker's live terminal, and which workers show theirs.
@@ -107,6 +108,7 @@ impl Shell {
             mic: Default::default(),
             dashboard: dashboard::Dashboard::from_fixture(),
             settings: None,
+            global_setup: Default::default(),
             appearance: Default::default(),
             terminal: Default::default(),
             code: Default::default(),
@@ -237,6 +239,7 @@ fn shell() -> AppSpec<Shell> {
             let installed = std::env::var("EFFORT_RUNE_ENGINE")
                 .map_or(engine::transport::bundled(), |v| v == "installed");
             if installed && s.live.is_none() {
+                s.global_setup.probe = Some(settings::setup::probe_tools);
                 s.notes.listen(wake.clone());
                 s.listen_for_dictation(wake.clone());
                 let mut hosts = vec![("local".into(), engine::transport::installed_relay())];
@@ -274,6 +277,7 @@ fn shell() -> AppSpec<Shell> {
                 | s.follow_launch_link(tx)
                 | s.open_clicked(tx)
                 | s.poll(now, tx)
+                | s.poll_global_setup(tx)
                 | s.poll_mic(now, tx)
                 | s.poll_terminal(tx)
                 | s.poll_code(now)
