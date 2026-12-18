@@ -66,10 +66,23 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
             tx.request_poll();
         });
     let inset = titlebar_inset(side.is_some(), window);
+    let guide = || {
+        (s.global_setup.guide_open && (side.is_some() || s.sidebar.drawer_open)).then(|| {
+            let width = side.unwrap_or_else(|| theme::sidebar_drawer_width(window));
+            crate::settings::setup::guide_popup(&s.global_setup, width, &p)
+        })
+    };
+    let sidebar_menu = || {
+        ((shown.is_some() || s.sidebar.drawer_open)
+            && (s.sidebar.scope_menu || s.sidebar.bursts_menu.is_some()))
+        .then(|| sidebar_popup(s, &p))
+    };
     if let Some(archive) = s.archived_chat.current() {
         return shell
             .child(crate::archived_chat::page(s, archive, inset, &p).paint_order(-1))
-            .children(sidebar_overlay(s, grain, side.is_some(), window, &p));
+            .children(sidebar_overlay(s, grain, side.is_some(), window, &p))
+            .children(sidebar_menu())
+            .children(guide());
     }
     // Settings opens over an empty inset, in the conversation's and workspace panel's place; a
     // drawer the sidebar opened stays under the modal.
@@ -169,11 +182,8 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     shell
         .children(toggle)
         .children(sidebar_overlay(s, grain, shown.is_some(), window, &p))
-        .children(
-            ((shown.is_some() || s.sidebar.drawer_open)
-                && (s.sidebar.scope_menu || s.sidebar.bursts_menu.is_some()))
-            .then(|| sidebar_popup(s, &p)),
-        )
+        .children(sidebar_menu())
+        .children(guide())
 }
 
 /// Whether the sidebar takes its place in the row: open (`SidebarProvider`'s `open`) in a window
@@ -296,7 +306,7 @@ fn sidebar(s: &Shell, grain: &Pixels, width: f32, drawer: bool, window: f32, p: 
         .child(sidebar_header(s, drawer, window, p))
         .child(scope_and_search(s, p))
         .child(sidebar_list(s, p))
-        .child(sidebar_footer(s.live.is_some(), p));
+        .child(sidebar_footer(s, p));
     if !drawer {
         let el = el.child(sidebar_rail(width, window, p));
         return if s.sidebar.collapsing {
@@ -519,6 +529,9 @@ fn scope_and_search(s: &Shell, p: &Palette) -> El {
         .expanded(s.sidebar.scope_menu)
         .focusable(true)
         .on_press(|s: &mut Shell, _: &mut Tx| {
+            if s.global_setup.guide_open {
+                s.global_setup.close_page();
+            }
             s.sidebar.scope_menu = !s.sidebar.scope_menu;
             s.sidebar.bursts_menu = None;
         })
@@ -1467,6 +1480,9 @@ fn bursts_header(s: &Shell, target: &Target, session: &Session, p: &Palette) -> 
             )
             .expanded(s.sidebar.bursts_menu.as_ref() == Some(target))
             .on_press(move |s: &mut Shell, _: &mut Tx| {
+                if s.global_setup.guide_open {
+                    s.global_setup.close_page();
+                }
                 if s.sidebar.bursts_menu.take().as_ref() != Some(&menu) {
                     s.sidebar.bursts_menu = Some(menu.clone());
                     s.sidebar.scope_menu = false;
@@ -1693,43 +1709,14 @@ fn reveal_row(key: String, tx: &mut Tx) {
 }
 
 /// `SidebarChromeFooter`: the setup guide and the settings button.
-fn sidebar_footer(live: bool, p: &Palette) -> El {
-    // This build runs no setup check, so only the fixture shows a count.
-    let (count, what) = if live {
-        (
-            "not checked",
-            "Opens the setup checklist; setup is not checked by this build.",
-        )
-    } else {
-        (
-            "0/1",
-            "Opens the setup checklist; 0/1 is the reference fixture's state, not a check of this Mac.",
-        )
-    };
-    let setup = chrome_on(col(), "setup-guide", "Setup guide", what);
+fn sidebar_footer(s: &Shell, p: &Palette) -> El {
     col()
         .key("sidebar-footer")
         .px(8.0)
         .pt(4.0)
         .pb(8.0)
         .gap(8.0)
-        .child(
-            setup
-                .border(1.0, p.border)
-                .border_layout()
-                .radius(6.0)
-                .px(10.0)
-                .py(8.0)
-                .child(
-                    row()
-                        .gap(8.0)
-                        .center_y()
-                        .child(icon(&theme::CIRCLE_ALERT, 14.0).color(p.destructive))
-                        .child(text("Setup guide").font(XS_MEDIUM).color(p.fg).grow(1.0))
-                        .child(text(count).font(XS).color(p.fg.alpha(0.7))),
-                )
-                .child(row().mt(8.0).h(2.0).radius(1.0).fill(p.muted_surface)),
-        )
+        .child(crate::settings::setup::guide(&s.global_setup, p))
         .child(row().child(icon_button(
             row()
                 .key("settings")
@@ -1830,7 +1817,7 @@ fn conversation(s: &Shell, docked: bool, inset: f32, window: f32, p: &Palette) -
                     let body = if s.live.is_some() && worker.shows_screen() {
                         screen(s, target, session, worker, p)
                     } else {
-                        transcript(s, target, session, worker, p)
+                        transcript(s, target, session, worker, window, p)
                     };
                     pane.child(body)
                         .child(composer(s, target, session, worker, p))
@@ -2176,10 +2163,7 @@ fn status(s: &Shell, p: &Palette) -> El {
     }
 }
 
-/// `MessagesTimeline`: a 24 pt fade header, then each line in the `--chat-content-max-width`
-/// lane: the worker's as assistant rows, the person's as a `You` bubble, and a turn Effort or
-/// another block typed as a `SentMessageRow` card headed by its sender. Then this window's sends
-/// that the transcript does not show yet, and the working line.
+/// Recorded transcript for the read-only archived chat.
 pub(crate) fn transcript_messages(
     s: &Shell,
     target: &Target,
@@ -2247,8 +2231,30 @@ pub(crate) fn transcript_messages(
     lane
 }
 
-fn transcript(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &Palette) -> El {
-    let mut lane = transcript_messages(s, target, &session.name, &worker.name, &worker.output, p);
+/// `MessagesTimeline`: a 24 pt fade header, then each line in the `--chat-content-max-width`
+/// lane: the worker's as assistant rows, the person's as a `You` bubble, and a turn Effort or
+/// another block typed as a `SentMessageRow` card headed by its sender. Then this window's sends
+/// that the transcript does not show yet, and the working line.
+fn transcript(
+    s: &Shell,
+    target: &Target,
+    session: &Session,
+    worker: &Worker,
+    window: f32,
+    p: &Palette,
+) -> El {
+    let width = if window < 640.0 {
+        crate::transcript_rows::Width::Compact
+    } else {
+        crate::transcript_rows::Width::Desktop
+    };
+    let mut lane = col()
+        .w_full()
+        .max_w(s.appearance.prefs.chat_width.max_w())
+        .self_center()
+        .children(crate::transcript_view::rows(
+            s, target, session, worker, width, p,
+        ));
     lane = deliveries(s, target, worker, lane, p);
     lane = lane.child(status(s, p));
     let mut log = col()
@@ -2403,7 +2409,7 @@ fn you_bubble(author: String, body: El, p: &Palette) -> El {
 
 /// `SentMessageRow`: `rounded-xl border border-border/65 bg-card px-3 py-2`, its `text-2xs`
 /// heading naming who sent it and why.
-fn sent_card(author: String, label: &str, body: El, p: &Palette) -> El {
+pub(crate) fn sent_card(author: String, label: &str, body: El, p: &Palette) -> El {
     col().child(
         col()
             .radius(12.0)

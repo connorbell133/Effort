@@ -9,6 +9,9 @@ use super::*;
 use fixture::{array, str};
 use model::{InboxItem, InboxKind, Selection};
 
+#[path = "tests/transcript_rows.rs"]
+mod transcript_rows;
+
 fn window() -> Runtime<Shell> {
     window_sized(shell().size)
 }
@@ -31,14 +34,19 @@ fn observed(size: (f32, f32)) -> Runtime<Shell> {
     rt
 }
 
-/// The transcript's lines, read from its `message:` rows.
+/// Plain body text uses a positional suffix; stable row and action keys use message IDs.
 fn transcript_lines(nodes: &[Value], target: &Target) -> Option<Vec<Value>> {
     let mut log = Vec::new();
     flatten(&node(nodes, &target.key("transcript"))?, &mut log);
     let prefix = format!("{}:", target.key("message"));
     Some(
         log.iter()
-            .filter(|n| n["key"].as_str().is_some_and(|k| k.starts_with(&prefix)))
+            .filter(|n| {
+                n["key"]
+                    .as_str()
+                    .and_then(|key| key.strip_prefix(&prefix))
+                    .is_some_and(|suffix| suffix.parse::<usize>().is_ok())
+            })
             .map(|n| n["name"].clone())
             .collect(),
     )
@@ -276,6 +284,13 @@ fn replays_the_navigation_fixture_through_the_window() {
         }
         assert_eq!(expect["outboundCommands"], 0);
         for n in nodes.iter().filter(|n| n["role"] == "button") {
+            if n["key"] == "setup-guide" {
+                assert!(has_state(n, "collapsed"));
+                for action in ["click", "focus", "expand"] {
+                    assert!(n["actions"].as_array().unwrap().iter().any(|a| a == action));
+                }
+                continue;
+            }
             // Only local presentation acts: an effort row's menu trigger, the workspace panel's
             // toggle and its Config disclosure, and burst rows, the dashboard's tabs and Blocks
             // rows (which open a worker), Back and Forward, and
@@ -458,8 +473,10 @@ fn arrow_keys_move_through_the_sidebar_and_return_opens() {
         read(&mut rt, |s| s.nav.open_target().cloned()),
         Some(Target::worker("studio", "atlas", "b"))
     );
-    // Tab leaves the list for the sidebar's Settings, then the conversation's controls, in
+    // Tab leaves the list for the sidebar's Setup guide and Settings, then the conversation's controls, in
     // reading order.
+    press(&mut rt, Key::Tab);
+    assert_eq!(focused(&rt), ["setup-guide"]);
     press(&mut rt, Key::Tab);
     assert_eq!(focused(&rt), ["settings"]);
     press(&mut rt, Key::Tab);

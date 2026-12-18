@@ -431,6 +431,8 @@ impl Shell {
         // under the modal in a window that stops drawing frames.
         tx.instant();
         let page = Page::Appearance(Box::new(appearance::Page::new(&self.appearance.prefs)));
+        self.sidebar.scope_menu = false;
+        self.sidebar.bursts_menu = None;
         self.global_setup.close_page();
         self.settings = Some(State::new(opener.into(), None, page));
         if let Some(target) = target {

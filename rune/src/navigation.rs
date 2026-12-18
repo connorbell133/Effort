@@ -166,6 +166,9 @@ impl Shell {
             s.menu = None;
             s.sidebar.scope_menu = false;
             s.sidebar.bursts_menu = None;
+            if s.global_setup.guide_open {
+                s.global_setup.close_page();
+            }
             if crate::theme::sidebar_is_drawer(window) {
                 if s.sidebar.drawer_open {
                     s.close_drawer(tx);
@@ -196,6 +199,9 @@ impl Shell {
             self.menu = None;
             self.sidebar.scope_menu = false;
             self.sidebar.bursts_menu = None;
+            if self.global_setup.guide_open {
+                self.global_setup.close_page();
+            }
             tx.focus("sidebar-toggle", false);
         }
     }
