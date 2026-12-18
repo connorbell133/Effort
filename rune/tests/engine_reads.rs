@@ -767,6 +767,16 @@ fn owner_inventory_never_aliases_two_same_host_selectors() {
                 read: Read::Portfolio,
                 code,
             },
+            Update::Failed {
+                read: Read::Board { session: ambiguous },
+                code: ambiguous_code,
+                ..
+            },
+            Update::Failed {
+                read: Read::Board { session: duplicate },
+                code: duplicate_code,
+                ..
+            },
         ] = updates.as_slice()
         else {
             panic!("{updates:?}")
@@ -774,6 +784,14 @@ fn owner_inventory_never_aliases_two_same_host_selectors() {
         assert_eq!(result_host, host);
         assert_eq!(error_host, host);
         assert_eq!(code, "ambiguous_session");
+        assert_eq!(
+            (ambiguous.as_str(), ambiguous_code.as_str()),
+            ("Ambiguous", "ambiguous_session")
+        );
+        assert_eq!(
+            (duplicate.as_str(), duplicate_code.as_str()),
+            ("Duplicate", "ambiguous_session")
+        );
         assert_eq!(sessions.len(), 2);
         assert_eq!(sessions[0].id, "Atlas");
         assert!(sessions[0].effort);

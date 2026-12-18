@@ -24,6 +24,12 @@ impl WorkerSelection {
         !self.ids.is_empty()
     }
 
+    pub(crate) fn forget_scope(&mut self, target: &Target) {
+        if self.in_scope(target) {
+            *self = Self::default();
+        }
+    }
+
     pub(crate) fn contains(&self, target: &Target) -> bool {
         self.in_scope(target)
             && target
