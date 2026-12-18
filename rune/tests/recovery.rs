@@ -1056,6 +1056,10 @@ fn file_save_cannot_dispatch_run_after_the_original_link_ended() {
     connect(&mut reads, "local");
     reads.saved(generation, true);
     assert!(matches!(state(&reads, &id), State::Refused(_)));
+    assert!(sent(&mut reads).is_empty());
+}
+
+#[test]
 fn fork_receipt_checks_original_parent_and_named_new_checkout_without_replay() {
     let journal = Journal::new("checkout-fork-reply");
     let mut reads = client(&journal);
