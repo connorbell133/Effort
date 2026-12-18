@@ -129,14 +129,14 @@ fn block_row(block: &Target, b: &ArchivedBlock, p: &Palette) -> El {
     ];
     if let Some(report) = &b.report {
         // The renderer opens it in the block's read-only chat, in the panel's File tab: Rune has
-        // no archived chat yet, so the path shows and does not open.
+        // report viewer is separate, so the path shows and does not open.
         description.push(
             text(report.clone())
                 .key(block.key("archived-report"))
                 .role("link")
                 .label(format!("Report of {}", b.name))
                 .description(format!(
-                    "The report {} wrote, at {report} on host {}. Opening it needs the archived chat, which this build does not have, so it does not open.",
+                    "The report {} wrote, at {report} on host {}. The read-only report viewer is unavailable.",
                     b.name, block.host
                 ))
                 .aria_disabled(true)
@@ -200,19 +200,21 @@ pub fn pr_key(block: &Target, pr: &ArchivedPr) -> String {
 }
 
 /// `Button size="sm" variant="outline"` (`h-7 px-2.5 gap-1.5`, a `size-4` icon) with
-/// `MessageSquare` and Open. Rune has no read-only archived chat yet, so it is unavailable and
-/// says so; it never changes what the conversation shows.
+/// `MessageSquare` and Open: a separate immutable conversation.
 fn open(block: &Target, name: &str, p: &Palette) -> El {
+    let target = block.clone();
     row()
         .key(block.key("archived-open"))
         .role("button")
         .label("Open")
         .description(format!(
-            "Opens {name}'s chat, read-only, from host {}. This build has no archived chat yet, so it does not open.",
-            block.host
+            "Opens {name}'s archived chat in effort {} on host {}, read-only.",
+            block.session, block.host
         ))
-        .aria_disabled(true)
-        .opacity(0.64)
+        .focusable(true)
+        .press_on_return()
+        .focus_ring(2.0, 1.0, p.ring)
+        .on_press(move |s: &mut Shell, tx: &mut Tx| s.open_archived_chat(&target, tx))
         .h(28.0)
         .px(9.0)
         .gap(6.0)
@@ -220,6 +222,7 @@ fn open(block: &Target, name: &str, p: &Palette) -> El {
         .radius(8.0)
         .border(1.0, p.input)
         .border_layout()
+        .hover_fill(p.accent)
         .child(
             icon(&theme::MESSAGE_SQUARE, 16.0)
                 .color(p.fg)

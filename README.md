@@ -97,6 +97,8 @@ Desktop package builds can take a prebuilt engine from `EFFORT_DESKTOP_ENGINE_AR
 
 In Effort, open **Settings → Setup → Check again**. Look for Rex’s version and **Live Effort link verified**. The settings command above checks configuration references. Check your chosen harness separately if it differs from the global default.
 
+In the Rune preview, opening Setup checks local executable metadata. **Check again** also verifies the GitHub CLI version and active account through the installed desktop app's private read helper. An absent or incompatible helper leaves account readiness unverified.
+
 For PR workflows, run `gh auth login` and verify access to the project repository. A local report can run without GitHub or Linear, even though Setup includes GitHub in its overall readiness check. Configure optional Linear access in the native app. [Setup and Keychain details](docs/reference/setup.md#setup-on-this-mac)
 
 Open **Settings → Setup → View local incident history** to inspect recent renderer errors and desktop hangs on this device. [Local incident history](docs/reference/setup.md#local-incident-history)

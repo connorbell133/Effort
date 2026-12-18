@@ -146,6 +146,20 @@ impl Client {
         updates
     }
 
+    pub fn archive_transcript_support(&self, host: &str) -> Option<(super::HostStatus, bool)> {
+        self.reads.archive_transcript_support(host)
+    }
+
+    pub fn read_archive_transcript(&mut self, target: &Target, generation: u64) -> Vec<Update> {
+        let updates = self.reads.read_archive_transcript(target, generation);
+        self.flush();
+        updates
+    }
+
+    pub fn cancel_archive_transcript(&mut self) {
+        self.reads.cancel_archive_transcript();
+    }
+
     /// See [`Reads::read_archived`].
     pub fn read_archived(&mut self, host: &str, session: &str) -> Vec<Update> {
         let updates = self.reads.read_archived(host, session);

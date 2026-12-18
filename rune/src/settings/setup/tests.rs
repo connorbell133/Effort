@@ -1,4 +1,5 @@
 use std::fs;
+use std::sync::Arc;
 
 use rune::a11y::Action;
 use serde_json::{Value, json};
@@ -255,6 +256,144 @@ fn global_setup_retains_results_through_refresh_and_keeps_credentials_out_of_the
     assert!(node(&nodes, "setup-incidents-unavailable").is_some());
     act(&mut rt, "setup-view-incidents", Action::Click);
     assert!(node(&tree(&rt), "setup-incidents-unavailable").is_none());
+}
+
+#[test]
+fn check_again_alone_reads_github_and_preserves_local_setup_on_close() {
+    use crate::integrations::setup_read::Authentication;
+
+    let dir = std::env::temp_dir().join(format!("rune-setup-github-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let runtime = dir.join("runtime");
+    let script = dir.join("setup-read-helper.js");
+    fs::write(
+        &runtime,
+        "#!/bin/sh\n[ \"$ELECTRON_RUN_AS_NODE\" = 1 ] || exit 91\nexec python3 \"$1\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(
+        &script,
+        include_str!("../../../../tests/fixtures/rune/setup/helper-process.py"),
+    )
+    .unwrap();
+    fs::write(dir.join("mode"), "ready").unwrap();
+
+    let (wake, ready) = mpsc::channel();
+    let mut rt = window_sized((1280.0, 820.0));
+    rt.update(|s, tx| {
+        let state = &mut s.global_setup;
+        state.probe = Some(|| Tools {
+            rex: true,
+            github: true,
+        });
+        state.github_find = Some(Box::new(move || Found::Helper {
+            runtime: runtime.clone(),
+            script: script.clone(),
+        }));
+        state.github_wake = Some(Arc::new(move || {
+            let _ = wake.send(());
+        }));
+        state.settle(
+            Instant::now(),
+            Some(Tools {
+                rex: true,
+                github: true,
+            }),
+        );
+        s.open_settings("settings", tx);
+    });
+    rt.frame(0.0);
+    act(&mut rt, "settings-section-setup", Action::Click);
+    assert!(
+        !dir.join("requests.jsonl").exists(),
+        "opening made an account read"
+    );
+    assert!(
+        node(&tree(&rt), "setup-status-github-auth").unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .starts_with("Needs setup")
+    );
+
+    act(&mut rt, "setup-check-again", Action::Click);
+    let start = Instant::now();
+    loop {
+        rt.frame(0.0);
+        if node(&tree(&rt), "setup-status-github-auth").unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .starts_with("Active account · API identity verified")
+        {
+            break;
+        }
+        ready
+            .recv_timeout(Duration::from_secs(5).saturating_sub(start.elapsed()))
+            .unwrap();
+    }
+    let nodes = tree(&rt);
+    let cli = node(&nodes, "setup-status-github").unwrap();
+    assert!(cli["description"].as_str().unwrap().starts_with("v2.74.1"));
+    let auth = node(&nodes, "setup-status-github-auth").unwrap();
+    assert!(
+        auth["description"]
+            .as_str()
+            .unwrap()
+            .contains("Repository permissions are not checked")
+    );
+    assert!(!format!("{nodes:?}").contains("PRIVATE_FIXTURE"));
+    let requests = fs::read_to_string(dir.join("requests.jsonl")).unwrap();
+    assert_eq!(requests.lines().count(), 2);
+    assert!(requests.contains("\"op\": \"hello\""));
+    assert!(requests.contains("\"op\": \"github\""));
+
+    // A refresh waiting on the helper retains prior evidence. Leaving the actual
+    // Setup section tears down that process, and reopening performs no account read.
+    fs::write(dir.join("mode"), "hang-read").unwrap();
+    rt.update(|s, _| {
+        let state = &mut s.global_setup;
+        assert_eq!(
+            state.github.state().result.as_ref().unwrap().authentication,
+            Authentication::Ready
+        );
+        state.load = None;
+    });
+    rt.frame(0.0);
+    act(&mut rt, "setup-check-again", Action::Click);
+    assert!(node(&tree(&rt), "setup-checking").is_some());
+    let start = Instant::now();
+    loop {
+        rt.frame(0.0);
+        let count = fs::read_to_string(dir.join("requests.jsonl"))
+            .unwrap()
+            .lines()
+            .count();
+        if count == 4 {
+            break;
+        }
+        ready
+            .recv_timeout(Duration::from_secs(5).saturating_sub(start.elapsed()))
+            .unwrap();
+    }
+    act(&mut rt, "settings-section-appearance", Action::Click);
+    rt.update(|s, _| assert!(s.global_setup.github.state().deadline().is_none()));
+    act(&mut rt, "settings-section-setup", Action::Click);
+    assert_eq!(
+        fs::read_to_string(dir.join("requests.jsonl"))
+            .unwrap()
+            .lines()
+            .count(),
+        4
+    );
+    let auth = node(&tree(&rt), "setup-status-github-auth").unwrap();
+    assert!(
+        auth["description"]
+            .as_str()
+            .unwrap()
+            .starts_with("Active account · API identity verified")
+    );
+    drop(rt);
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
