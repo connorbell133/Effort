@@ -484,13 +484,25 @@ mod tests {
     struct Harness {
         draft: Option<Editor>,
         confirmed: Vec<Intent>,
+        width: f32,
+        revision: u64,
     }
 
     fn window(editor: Editor) -> Runtime<Harness> {
+        window_at(editor, (800.0, 600.0))
+    }
+
+    fn window_at(editor: Editor, size: (f32, f32)) -> Runtime<Harness> {
+        let revision = match &editor.change {
+            Change::Add => 0,
+            Change::Edit(host) | Change::Remove(host) => host.revision,
+        };
         Runtime::new(
             Harness {
                 draft: Some(editor),
                 confirmed: Vec::new(),
+                width: (size.0 - 32.0).max(0.0),
+                revision,
             },
             |state: &Harness, _: &mut Cx<Harness>| {
                 col()
@@ -503,13 +515,13 @@ mod tests {
                             |s| s.draft.as_mut(),
                             |s, _| s.draft = None,
                             |s, _| s.confirmed.extend(take_confirmed(&mut s.draft)),
-                            576.0,
-                            1,
+                            state.width,
+                            state.revision,
                             &Palette::new(false),
                         )
                     }))
             },
-            (800.0, 600.0),
+            size,
             Env::new(false, 1.0),
         )
     }
@@ -533,6 +545,14 @@ mod tests {
 
     #[test]
     fn edit_form_matches_the_reference_field_and_action_layout() {
+        let mut add = window(Editor::new(Change::Add));
+        add.frame(0.0);
+        let add_dialog = add
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("connections-local-add-dialog"))
+            .unwrap()
+            .rect;
         let mut window = window(Editor::new(Change::Edit(fixture_host())));
         window.frame(0.0);
         let elements = window.elements();
@@ -550,6 +570,14 @@ mod tests {
         let password = element("password");
         let review = element("review");
         assert_eq!(dialog[2], 576.0);
+        // The reference presents both Add and Edit at 422pt. The native Add
+        // already measures about 420pt; a saved credential must not add a
+        // second full footer to the Edit form.
+        assert!(
+            (dialog[3] - add_dialog[3]).abs() <= 8.0,
+            "{dialog:?} vs {add_dialog:?}"
+        );
+        assert!((dialog[3] - 422.0).abs() <= 8.0, "{dialog:?}");
         assert_eq!(name.rect[2..], [144.0, 32.0]);
         assert_eq!(name.rect[0] + name.rect[2] + 12.0, address.rect[0]);
         assert!(name.disabled && !address.disabled);
@@ -575,8 +603,92 @@ mod tests {
                 .as_deref()
                 .is_some_and(|text| text.contains("An address outside your tailnet needs one."))
         }));
-        assert!(element("revision").rect[1] < review.rect[1]);
-        assert!(element("keep").rect[3] <= 18.0 && element("forget").rect[3] <= 18.0);
+        let revision = element("revision");
+        assert!(revision.rect[1] < review.rect[1]);
+        assert!(
+            revision
+                .text
+                .as_ref()
+                .unwrap()
+                .to_ascii_lowercase()
+                .contains("revision 1")
+        );
+        let keep = element("keep");
+        let forget = element("forget");
+        assert!(keep.rect[3] <= 18.0 && forget.rect[3] <= 18.0);
+        let tailnet = elements
+            .iter()
+            .find(|element| {
+                element.text.as_deref() == Some("An address outside your tailnet needs one.")
+            })
+            .expect("the credential warning remains visible");
+        assert!((tailnet.rect[1] - keep.rect[1]).abs() <= 2.0);
+        assert!((keep.rect[1] - forget.rect[1]).abs() <= 2.0);
+        assert!(forget.rect[0] + forget.rect[2] <= dialog[0] + dialog[2] - 24.0);
+        let tree = window.accessibility_json().to_string();
+        assert!(tree.contains("Based on saved revision 1. If this connection changes before confirmation, the change will be refused."));
+        window.update(|state, _| assert!(state.confirmed.is_empty()));
+        press(&mut window, "connections-local-host-studio-edit-review");
+        assert!(window.accessibility_json().to_string().contains("Based on saved revision 1. If this connection changes before confirmation, the change will be refused."));
+        window.update(|state, _| assert!(state.confirmed.is_empty()));
+    }
+
+    #[test]
+    fn narrow_edit_form_retains_scrollable_controls_and_the_full_revision() {
+        let mut host = fixture_host();
+        host.revision = u64::MAX;
+        let mut window = window_at(Editor::new(Change::Edit(host)), (400.0, 360.0));
+        window.frame(0.0);
+        let key = "connections-local-host-studio-edit-dialog";
+        let elements = window.elements();
+        let dialog = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some(key))
+            .unwrap();
+        assert!(
+            dialog.rect[3] <= 360.0 * 0.8 + 1.0,
+            "dialog {:?}",
+            dialog.rect
+        );
+        for suffix in ["keep", "forget", "password", "revision", "review"] {
+            let control = format!("connections-local-host-studio-edit-{suffix}");
+            let element = elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some(control.as_str()))
+                .unwrap();
+            assert!(
+                element.rect[0] >= dialog.rect[0]
+                    && element.rect[0] + element.rect[2] <= dialog.rect[0] + dialog.rect[2] + 1.0,
+                "{control} {:?}",
+                element.rect
+            );
+        }
+        assert!(
+            window
+                .accessibility_json()
+                .to_string()
+                .contains(&u64::MAX.to_string())
+        );
+        let (horizontal, vertical) = window
+            .scroll_max_f64(key)
+            .expect("the narrow dialog can scroll");
+        assert!(
+            horizontal < 1.0 && vertical > 1.0,
+            "{horizontal}, {vertical}"
+        );
+        window.update(|_, tx| tx.scroll_to_instant(key, 0.0, vertical as f32));
+        window.settle_all();
+        window.frame(0.0);
+        let review = window
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("connections-local-host-studio-edit-review"))
+            .unwrap();
+        assert!(
+            review.visible[3] >= 31.0,
+            "review remains reachable: {:?}",
+            review.visible
+        );
         window.update(|state, _| assert!(state.confirmed.is_empty()));
     }
 
