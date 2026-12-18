@@ -654,18 +654,6 @@ fn archived_report_opens_the_exact_owner_file_and_closes_independently_of_chat()
     pump(&mut rt, "studio report headings render", |nodes| {
         nodes.iter().any(|n| n["name"] == "studio synthetic report")
     });
-    let nodes = tree(&rt);
-    let tab = node(&nodes, &studio.key("archived-report-file")).unwrap();
-    assert_eq!(
-        (tab["role"].as_str(), tab["name"].as_str()),
-        (Some("tab"), Some("File: helper.md"))
-    );
-    assert!(
-        tab["description"]
-            .as_str()
-            .unwrap()
-            .contains("helper in effort Atlas on host studio")
-    );
     let [_, _, width, _] = rect(&rt, &studio.key("archived-report-panel"));
     assert_eq!(width, 380.0);
     let [_, file_y, _, _] = rect(&rt, &studio.key("file-header"));
@@ -685,8 +673,9 @@ fn archived_report_opens_the_exact_owner_file_and_closes_independently_of_chat()
     act(
         &mut rt,
         &studio.key("archived-report-file-close"),
-        Action::Click,
+        Action::Focus,
     );
+    crate::tests::press(&mut rt, rune::Key::Enter);
     assert!(node(&tree(&rt), &studio.key("file-region")).is_none());
     assert!(node(&tree(&rt), &studio.key("archived-chat")).is_some());
     assert!(has_state(
@@ -740,6 +729,59 @@ fn archived_report_distinguishes_local_and_studio_namesakes_when_both_owners_off
                 .iter()
                 .any(|node| node["name"] == format!("{} synthetic report", other.host))
         );
+        let title_key = selected.key("archived-report-file");
+        let close_key = selected.key("archived-report-file-close");
+        let context = format!("helper in effort Atlas on host {}", selected.host);
+        for (id, rendered) in [("file-source", false), ("file-rendered", true)] {
+            let view_key = selected.key(id);
+            act(&mut rt, &view_key, Action::Focus);
+            crate::tests::press(&mut rt, rune::Key::Enter);
+            let nodes = tree(&rt);
+            assert!(has_state(&node(&nodes, &view_key).unwrap(), "checked"));
+            assert_eq!(nodes.iter().any(|n| n["name"] == heading), rendered);
+
+            let title = node(&nodes, &title_key).unwrap();
+            assert_eq!(title["role"], "heading");
+            assert_eq!(title["name"], "File: helper.md");
+            assert_eq!(
+                title["description"],
+                format!("Read-only report for {context}.")
+            );
+            assert!(title["actions"].as_array().is_none_or(Vec::is_empty));
+            for state in ["disabled", "focused", "selected", "checked"] {
+                assert!(!has_state(&title, state), "{title_key} has {state}");
+            }
+            assert!(node(&nodes, &other.key("archived-report-file")).is_none());
+            assert!(!rt.accessibility_action(&title_key, Action::Focus, None));
+            assert!(!rt.accessibility_action(&title_key, Action::Click, None));
+
+            let close = node(&nodes, &close_key).unwrap();
+            assert_eq!(close["role"], "button");
+            assert_eq!(close["name"], "Close File");
+            assert_eq!(
+                close["description"],
+                format!("Closes this report and leaves the archived chat for {context} open.")
+            );
+            assert!(!has_state(&close, "disabled"));
+            let actions = close["actions"].as_array().unwrap();
+            for action in ["click", "focus"] {
+                assert!(
+                    actions.iter().any(|a| a == action),
+                    "{close_key} cannot {action}"
+                );
+            }
+            assert!(node(&nodes, &other.key("archived-report-file-close")).is_none());
+        }
+        act(&mut rt, &close_key, Action::Focus);
+        assert!(has_state(&node(&tree(&rt), &close_key).unwrap(), "focused"));
+        crate::tests::press(&mut rt, rune::Key::Enter);
+        let nodes = tree(&rt);
+        assert!(node(&nodes, &title_key).is_none());
+        assert!(node(&nodes, &selected.key("archived-chat")).is_some());
+        assert!(has_state(
+            &node(&nodes, &selected.key("archived-report-show")).unwrap(),
+            "focused"
+        ));
         act(&mut rt, &selected.key("archived-back"), Action::Click);
     }
     let reads: Vec<_> = requests(&log)

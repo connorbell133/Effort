@@ -245,19 +245,16 @@ pub(crate) fn panel(
         Shell::archived_report_action,
     )?;
     let header = row()
-        .role("tablist")
-        .label("Workspace panel")
         .h(theme::TOPBAR_H)
         .px(8.0)
         .center_y()
         .child(
             row()
                 .key(target.key("archived-report-file"))
-                .role("tab")
+                .role("heading")
+                .level(2)
                 .label(format!("File: {filename}"))
-                .description(format!("Shows the read-only report for {context}."))
-                .checked(true)
-                .controls(target.key("file-region"))
+                .description(format!("Read-only report for {context}."))
                 .min_w(0.0)
                 .h(24.0)
                 .px(6.0)
@@ -266,7 +263,14 @@ pub(crate) fn panel(
                 .radius(6.0)
                 .fill(p.accent)
                 .child(icon(&theme::FILE_TEXT, 12.0).color(p.fg).a11y_hidden())
-                .child(text(filename).font(XS).color(p.fg).min_w(0.0).truncate()),
+                .child(
+                    text(filename)
+                        .font(XS)
+                        .color(p.fg)
+                        .min_w(0.0)
+                        .truncate()
+                        .a11y_hidden(),
+                ),
         )
         .child(
             row()
