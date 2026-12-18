@@ -1106,7 +1106,8 @@ fn worker_menu(s: &Shell, target: &Target, session: &Session, worker: &Worker, p
             s.menu = None;
             tx.focus(close_to.clone(), false);
         })
-        .min_w(128.0)
+        // MenuPopup defaults to min(10rem, viewport - 2rem), growing to fit longer labels.
+        .min_w(160.0)
         .padding(4.0)
         .radius(8.0)
         .backdrop_blur(BackdropBlur::new(12.0).saturate(1.14))
@@ -1253,7 +1254,7 @@ fn worker_menu(s: &Shell, target: &Target, session: &Session, worker: &Worker, p
             .filter_map(|t| s.nav.worker(t))
             .filter(|w| close_verb(w).is_some())
             .count();
-        Some(format!("Retire {count} selected…"))
+        Some(format!("Retire {count} selected"))
     } else {
         close_verb(worker).map(|verb| format!("{verb}…"))
     };

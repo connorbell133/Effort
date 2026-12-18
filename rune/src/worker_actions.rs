@@ -209,6 +209,106 @@ mod tests {
     }
 
     #[test]
+    fn worker_menu_popup_matches_the_desktop_minimum_width_and_row_heights() {
+        use crate::model::{InboxItem, Worker};
+        use crate::tests::{act, has_state, node, open_by_keyboard, tree, window_sized};
+        use rune::a11y::Action;
+        let mut rt = window_sized((1280.0, 900.0));
+        let a = Target::worker("local", "atlas", "a");
+        let b = Target::worker("local", "atlas", "b");
+        let c = Target::worker("local", "atlas", "c-width-fixture");
+        let remote = Target::worker("studio", "atlas", "b");
+        rt.update(|s, _| {
+            for session in &mut s.nav.sessions {
+                if session.id != "atlas" {
+                    continue;
+                }
+                for worker in &mut session.workers {
+                    worker.role = Some("agent".into());
+                }
+                if session.host == "local" {
+                    session.workers.push(Worker {
+                        id: c.worker.clone().unwrap(),
+                        name: "Worker C".into(),
+                        role: Some("agent".into()),
+                        state: "idle".into(),
+                        ..Default::default()
+                    });
+                }
+                session.inbox.push(InboxItem {
+                    id: "width-report".into(),
+                    kind: InboxKind::Done,
+                    block: Some("b".into()),
+                    title: "Done".into(),
+                    text: "Synthetic".into(),
+                    generation: Some("1".into()),
+                    actionable: false,
+                });
+            }
+        });
+        rt.frame(0.0);
+        open_by_keyboard(&mut rt, &a);
+        let order = ["a", "b", "c-width-fixture"].map(str::to_owned);
+        rt.update(|s, _| {
+            s.select_worker(&b, &order, false);
+            s.select_worker(&c, &order, true);
+        });
+        rt.frame(0.0);
+        let expect = |rt: &rune::Runtime<Shell>, target: &Target, height: f64, ids: &[&str]| {
+            let nodes = tree(rt);
+            let menu = node(&nodes, &target.key("worker-menu-popup")).unwrap();
+            let bounds = menu["bounds"].as_array().unwrap();
+            assert!((bounds[2].as_f64().unwrap() - 160.0).abs() < 0.5, "{menu}");
+            assert!((bounds[3].as_f64().unwrap() - height).abs() < 0.5, "{menu}");
+            for id in ids {
+                let item = node(&nodes, &target.key(id)).expect(id);
+                let bounds = item["bounds"].as_array().unwrap();
+                assert!((bounds[2].as_f64().unwrap() - 150.0).abs() < 0.5, "{item}");
+                assert_eq!(bounds[3].as_f64(), Some(28.0));
+                assert!(
+                    item["description"]
+                        .as_str()
+                        .is_some_and(|d| d.contains(&format!("host {}", target.host)))
+                );
+            }
+        };
+        act(&mut rt, &b.key("row-menu"), Action::Click);
+        expect(
+            &rt,
+            &b,
+            103.0,
+            &[
+                "worker-mark-read",
+                "worker-clear-selection",
+                "worker-retire",
+            ],
+        );
+        let retire = node(&tree(&rt), &b.key("worker-retire")).unwrap();
+        assert_eq!(retire["name"], "Retire 3 selected");
+        assert!(has_state(&retire, "disabled"));
+        act(&mut rt, &b.key("worker-clear-selection"), Action::Click);
+        for target in [b, remote] {
+            act(&mut rt, &target.key("row-menu"), Action::Click);
+            expect(
+                &rt,
+                &target,
+                131.0,
+                &[
+                    "worker-open-in-rex",
+                    "worker-mark-read",
+                    "worker-copy-id",
+                    "worker-retire",
+                ],
+            );
+            assert_eq!(
+                node(&tree(&rt), &target.key("worker-retire")).unwrap()["name"],
+                "Retire…"
+            );
+            act(&mut rt, &target.key("worker-mark-read"), Action::Click);
+        }
+    }
+
+    #[test]
     fn explicitly_deselecting_the_current_worker_keeps_navigation_and_focus() {
         use crate::tests::{act, has_state, node, open_by_keyboard, read, tree, window_sized};
         use rune::{KeyPlatform, Mods, PhysicalInput, a11y::Action};
