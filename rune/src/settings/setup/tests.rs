@@ -404,10 +404,17 @@ fn optional_reminder_fingerprint_survives_rechecks_and_restores_without_hiding_r
         "focused"
     ));
     assert!(node(&nodes, "setup-guide-issue-github-auth").is_some());
+    // The popup is modal, so its background progress indicator is AX-hidden.
+    crate::tests::press(&mut rt, rune::Key::Escape);
+    assert!(has_state(
+        &node(&tree(&rt), "setup-guide").unwrap(),
+        "focused"
+    ));
     assert_eq!(
-        node(&nodes, "setup-guide-progress").unwrap()["description"],
+        node(&tree(&rt), "setup-guide-progress").unwrap()["description"],
         "3/6 · Optional reminders dismissed"
     );
+    focused_return(&mut rt, "setup-guide");
     let saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     assert_eq!(saved[key], "1");
     assert_eq!(saved["otherPreference"], true);
@@ -508,8 +515,13 @@ fn custom_harness_reminder_can_use_fixed_settings_identity_without_inventing_aut
     focused_return(&mut rt, "setup-guide-dismiss-harness");
     let nodes = tree(&rt);
     assert!(node(&nodes, "setup-guide-issue-harness").is_none());
+    crate::tests::press(&mut rt, rune::Key::Escape);
+    assert!(has_state(
+        &node(&tree(&rt), "setup-guide").unwrap(),
+        "focused"
+    ));
     assert_eq!(
-        node(&nodes, "setup-guide-progress").unwrap()["description"],
+        node(&tree(&rt), "setup-guide-progress").unwrap()["description"],
         "2/4 · Optional reminders dismissed"
     );
 }
