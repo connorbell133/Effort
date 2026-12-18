@@ -231,7 +231,11 @@ impl Shell {
                     key: project.key.clone(),
                 });
             }
-            self.clear_worker_selection();
+            // Explicit row opens and scope choices clear the selection at their
+            // entry points. A history or link transition only dismisses the preview.
+            if next.is_none() {
+                self.clear_worker_selection();
+            }
             self.provision.selection_changed();
             // `MarkdownCodeBlock` keeps wrap and Copied in the component: a worker opens with its
             // blocks wrapped again.

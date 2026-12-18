@@ -1520,6 +1520,8 @@ for line in sys.stdin:
     rt.frame(0.0);
     assert!(node(&tree(&rt), &key("dialog")).is_none());
     assert!(read(&mut rt, |s| s.dashboard.archive.is_none()
+        && s.worker_selection.contains(&target)
+        && !s.worker_selection.contains(&namesake)
         && s.dashboard.exact_close.is_none()
         && s.drafts[&target].text == "Keep stopped worker draft"
         && s.drafts[&other].text == "Keep current worker draft"));
