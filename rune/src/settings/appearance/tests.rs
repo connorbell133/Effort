@@ -174,7 +174,7 @@ fn appearance_is_the_first_page_and_its_mode_is_applied_and_saved() {
     let current = node(&nodes, "settings-section-appearance").unwrap();
     assert!(!has_state(&current, "disabled"));
     assert!(has_state(
-        &node(&nodes, "settings-section-voice").unwrap(),
+        &node(&nodes, "settings-section-connections").unwrap(),
         "disabled"
     ));
     assert_eq!(

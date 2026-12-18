@@ -280,11 +280,25 @@ fn reset(key: &str, label: &str, effect: &str, p: &Palette) -> El {
         .child(icon(&theme::UNDO_2, 12.0).color(p.muted).a11y_hidden())
 }
 
-/// `SelectTrigger size="sm"` (`min-h-7 px-2.5 gap-1.5 rounded-lg border-input`), as wide as
-/// the row's `min-w-40` gives it.
+/// A [`select_trigger`] as wide as the row's `min-w-40` gives it.
 fn trigger(menu: Menu, open: bool, label: &str, shown: String, help: String, p: &Palette) -> El {
+    select_trigger(menu.key(), open, label, shown, help, p)
+        .on_press(move |s: &mut Shell, _: &mut Tx| s.toggle_menu_of(menu))
+        .w(160.0)
+}
+
+/// `SelectTrigger size="sm"` (`min-h-7 px-2.5 gap-1.5 rounded-lg border-input`); the caller
+/// gives its width and press.
+pub(in crate::settings) fn select_trigger(
+    key: &str,
+    open: bool,
+    label: &str,
+    shown: String,
+    help: String,
+    p: &Palette,
+) -> El {
     row()
-        .key(menu.key())
+        .key(key.to_owned())
         .role("button")
         .label(label.to_owned())
         .description(help)
@@ -292,8 +306,6 @@ fn trigger(menu: Menu, open: bool, label: &str, shown: String, help: String, p: 
         .focusable(true)
         .no_focus_ring()
         .focus_ring(3.0, 0.0, p.ring.alpha(0.24))
-        .on_press(move |s: &mut Shell, _: &mut Tx| s.toggle_menu_of(menu))
-        .w(160.0)
         .h(28.0)
         .px(9.0)
         .gap(6.0)
@@ -348,44 +360,17 @@ pub fn options(s: &Shell, menu: Menu, p: &Palette) -> El {
                 .collect()
         }
     };
-    let mut list = col()
-        .key(format!("{}-options", menu.key()))
-        .role("listbox")
-        .label(match menu {
-            Menu::ChatWidth => "Chat width",
-            Menu::Size(Font::Sans) => "Interface font size",
-            Menu::Size(Font::Code) => "Code font size",
-        })
-        .anchored(menu.key(), rune::Side::Bottom, rune::Align::End, 4.0)
-        .anchored_round()
-        .modal_tx(true, |s: &mut Shell, tx: &mut Tx| s.close_menu_of(tx))
-        .min_w(160.0)
-        .padding(4.0)
-        .radius(8.0)
-        .backdrop_blur(BackdropBlur::new(12.0).saturate(1.14))
-        .fill(p.popover)
-        .border(1.0, p.popover_border)
-        .border_layout()
-        .box_shadow(Shadow {
-            x: 0.0,
-            y: if p.dark { 18.0 } else { 16.0 },
-            blur: if p.dark { 44.0 } else { 40.0 },
-            spread: -18.0,
-            color: rune::Color::BLACK.alpha(if p.dark { 0.8 } else { 0.55 }),
-            inset: false,
-        });
+    let label = match menu {
+        Menu::ChatWidth => "Chat width",
+        Menu::Size(Font::Sans) => "Interface font size",
+        Menu::Size(Font::Code) => "Code font size",
+    };
+    let mut list = listbox(menu.key(), label, 160.0, p)
+        .modal_tx(true, |s: &mut Shell, tx: &mut Tx| s.close_menu_of(tx));
     for (value, title, chosen) in items {
         let pick = value.clone();
-        let mut option = row()
-            .key(format!("{}-option:{value}", menu.key()))
-            .role("option")
-            .label(title.clone())
-            .checked(chosen)
-            .focusable(true)
-            .no_focus_ring()
-            .focus_fill(p.accent)
-            .hover_fill(p.accent)
-            .on_press(move |s: &mut Shell, tx: &mut Tx| {
+        let option = option(&format!("{}-option:{value}", menu.key()), title, chosen, p).on_press(
+            move |s: &mut Shell, tx: &mut Tx| {
                 s.update_prefs(|prefs| match menu {
                     Menu::ChatWidth => {
                         if let Some(w) = ChatWidth::ALL.into_iter().find(|w| w.id() == pick) {
@@ -405,20 +390,62 @@ pub fn options(s: &Shell, menu: Menu, p: &Palette) -> El {
                     }
                 });
                 s.close_menu_of(tx);
-            })
-            .min_h(28.0)
-            .px(8.0)
-            .py(4.0)
-            .center_y()
-            .radius(4.0)
-            .child(text(title).font(SM).color(p.fg).grow(1.0));
-        if chosen {
-            // `data-selected:bg-foreground/[0.08]`.
-            option = option.fill(p.fg.alpha(0.08)).autofocus();
-        }
+            },
+        );
         list = list.child(option);
     }
     list
+}
+
+/// `SelectPopup align="end"` under the trigger keyed `anchor` (`sideOffset` 4, at least `min_w`
+/// wide, `p-1 rounded-lg dropdown-glass`). The caller gives its close.
+pub(in crate::settings) fn listbox(anchor: &str, label: &str, min_w: f32, p: &Palette) -> El {
+    col()
+        .key(format!("{anchor}-options"))
+        .role("listbox")
+        .label(label.to_owned())
+        .anchored(anchor, rune::Side::Bottom, rune::Align::End, 4.0)
+        .anchored_round()
+        .min_w(min_w)
+        .padding(4.0)
+        .radius(8.0)
+        .backdrop_blur(BackdropBlur::new(12.0).saturate(1.14))
+        .fill(p.popover)
+        .border(1.0, p.popover_border)
+        .border_layout()
+        .box_shadow(Shadow {
+            x: 0.0,
+            y: if p.dark { 18.0 } else { 16.0 },
+            blur: if p.dark { 44.0 } else { 40.0 },
+            spread: -18.0,
+            color: rune::Color::BLACK.alpha(if p.dark { 0.8 } else { 0.55 }),
+            inset: false,
+        })
+}
+
+/// A `SelectItem` (`min-h-7 px-2 py-1 rounded-sm`) keyed `key`; the caller gives its press.
+pub(in crate::settings) fn option(key: &str, title: String, chosen: bool, p: &Palette) -> El {
+    let option = row()
+        .key(key.to_owned())
+        .role("option")
+        .label(title.clone())
+        .checked(chosen)
+        .focusable(true)
+        .no_focus_ring()
+        .focus_fill(p.accent)
+        .hover_fill(p.accent)
+        .min_h(28.0)
+        .px(8.0)
+        .py(4.0)
+        .center_y()
+        .radius(4.0)
+        .child(text(title).font(SM).color(p.fg).grow(1.0));
+    if chosen {
+        // `data-selected:bg-foreground/[0.08]`.
+        option.fill(p.fg.alpha(0.08)).autofocus()
+    } else {
+        option
+    }
 }
 
 /// Interface: Chat width.

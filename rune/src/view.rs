@@ -2278,7 +2278,7 @@ fn mic_button(
     blocked: Option<&str>,
     p: &Palette,
 ) -> Option<El> {
-    let model = s.mic.shown(target)?;
+    let model = s.mic.shown()?;
     let recording = s.mic.recording(target);
     let asking = s.mic.asking(target);
     let mut el = row()

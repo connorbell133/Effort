@@ -17,7 +17,7 @@ use super::dictation::{
 };
 use crate::Shell;
 use crate::engine::Update;
-use crate::engine::config::{Call, Reply};
+use crate::engine::config::{Call, Reply, SettingRow};
 use crate::model::Target;
 
 /// How long a segment waits for its effort's settings before it goes with the defaults, as the
@@ -30,15 +30,26 @@ pub const ASKING: &str = "Waiting for microphone access";
 /// A press held longer is the desktop's push to talk (`DictateButton`'s `HOLD_MS`).
 const HOLD: Duration = Duration::from_millis(300);
 
-/// What an effort's settings say for dictation.
+/// What an effort's settings say for dictation: its `dictation_vocabulary`.
 #[derive(Clone, Debug, PartialEq)]
 enum Settings {
     /// Read at this time; no answer yet.
     Asked(f64),
-    Read {
-        model: String,
-        vocabulary: Vec<String>,
-    },
+    Read(Vec<String>),
+}
+
+/// The global setting that names the dictation model, as the desktop's `dictationSelection`.
+pub const MODEL_KEY: &str = "burst.dictation_model";
+
+/// Whether [`Mic::selection`] is up to date.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Fresh {
+    /// Never read, or saved since: read it again.
+    #[default]
+    Stale,
+    /// Read at this time; no answer yet.
+    Asked(f64),
+    Current,
 }
 
 /// An error notice over the composer, as `DictateButton`'s toasts: its title and text.
@@ -80,6 +91,10 @@ pub struct Mic {
     pub notice: Option<Notice>,
     pub wake: Option<Waker>,
     settings: HashMap<(String, String), Settings>,
+    /// The model every effort dictates with: this Mac's global `burst.dictation_model`, as the
+    /// desktop reads it, since the helper that transcribes runs here. `None` until first read.
+    pub selection: Option<String>,
+    fresh: Fresh,
     /// Each effort's Board, for the glossary.
     boards: HashMap<(String, String), Value>,
     /// The poll's clock: when a recording starts, and its timer.
@@ -95,11 +110,11 @@ impl Mic {
         self.now
     }
 
-    /// The model the mic shows for `target`'s effort, once its settings and the helper answered.
-    pub fn shown(&self, target: &Target) -> Option<&Model> {
-        let model = self.selected(target)?;
+    /// The selected model's state, once the selection is read and the helper answered.
+    pub fn shown(&self) -> Option<&Model> {
+        let model = self.selection.as_ref()?;
         match &self.model {
-            Some((m, state, _)) if self.compatible && *m == model => Some(state),
+            Some((m, state, _)) if self.compatible && m == model => Some(state),
             _ => None,
         }
     }
@@ -128,19 +143,17 @@ impl Mic {
         self.fence.pending() > 0
     }
 
-    fn selected(&self, target: &Target) -> Option<String> {
-        match self.settings.get(&key(target))? {
-            Settings::Read { model, .. } => Some(model.clone()),
-            Settings::Asked(_) => None,
-        }
+    /// Whether the installed app's helper speaks this build's protocol, so it can be asked.
+    pub fn ready(&self) -> bool {
+        self.helper.is_some() && self.compatible
     }
 
-    fn id(&mut self) -> u64 {
+    pub(crate) fn id(&mut self) -> u64 {
         self.next_id += 1;
         self.next_id
     }
 
-    fn send(&mut self, id: u64, ask: &Ask) -> bool {
+    pub(crate) fn send(&mut self, id: u64, ask: &Ask) -> bool {
         let sent = self
             .helper
             .as_mut()
@@ -288,13 +301,17 @@ impl Mic {
 }
 
 /// Only `whisper` or an `ollama/` model, as the desktop's selection; anything else is whisper.
-fn model_of(rows: &[crate::engine::config::SettingRow]) -> Settings {
-    let row = |k: &str| rows.iter().find(|r| r.key == k).map(|r| &r.value);
-    let model = row("dictation_model")
-        .and_then(Value::as_str)
+fn model_of(rows: &[SettingRow]) -> String {
+    rows.iter()
+        .find(|r| r.key == MODEL_KEY)
+        .and_then(|r| r.value.as_str())
         .filter(|m| m.starts_with("ollama/"))
         .unwrap_or(WHISPER)
-        .to_owned();
+        .to_owned()
+}
+
+fn vocabulary_of(rows: &[SettingRow]) -> Settings {
+    let row = |k: &str| rows.iter().find(|r| r.key == k).map(|r| &r.value);
     let vocabulary = row("dictation_vocabulary")
         .and_then(Value::as_array)
         .map(|v| {
@@ -303,7 +320,7 @@ fn model_of(rows: &[crate::engine::config::SettingRow]) -> Settings {
                 .collect()
         })
         .unwrap_or_default();
-    Settings::Read { model, vocabulary }
+    Settings::Read(vocabulary)
 }
 
 impl Shell {
@@ -321,13 +338,13 @@ impl Shell {
         if mic.recording(target) || mic.asking(target) {
             return mic.stop();
         }
-        match mic.shown(target).cloned() {
+        match mic.shown().cloned() {
             Some(Model::Ready) => {}
             Some(Model::Downloading { .. }) | None => return,
             // Missing downloads it; an error tries again; unavailable checks again.
             Some(model) => {
                 let start = !matches!(model, Model::Unavailable(_));
-                let selected = mic.selected(target).unwrap_or(WHISPER.into());
+                let selected = mic.selection.clone().unwrap_or(WHISPER.into());
                 let id = mic.id();
                 if mic.send(
                     id,
@@ -420,7 +437,10 @@ impl Shell {
             mic.cancel();
             changed = true;
         }
-        if mic.helper.is_none() && open.is_some() {
+        // Voice in Settings asks the helper for the models too.
+        let voice = self.voice_shown();
+        let mic = &mut self.mic;
+        if mic.helper.is_none() && (open.is_some() || voice) {
             let wake = mic.wake.clone();
             match Helper::spawn(&argv, move || {
                 if let Some(wake) = &wake {
@@ -478,12 +498,16 @@ impl Shell {
         if let Some(open) = &open {
             changed |= self.ask_settings(open, now);
         }
+        if open.is_some() || voice {
+            changed |= self.ask_selection(now);
+        }
+        changed |= self.poll_voice();
         changed |= self.send_segment(now, tx);
         // The model's state for the open effort: asked once per model, and each second while
         // it downloads.
         let mic = &mut self.mic;
-        if let (Some(open), true, None) = (&open, mic.compatible, &mic.state_out)
-            && let Some(selected) = mic.selected(open)
+        if let (Some(_), true, None) = (&open, mic.compatible, &mic.state_out)
+            && let Some(selected) = mic.selection.clone()
         {
             let stale = match &mic.model {
                 Some((m, Model::Downloading { .. }, at)) => *m != selected || now - at >= 1.0,
@@ -526,20 +550,40 @@ impl Shell {
         true
     }
 
-    /// Sends the next segment when none is out and its effort's settings are read (or waited
-    /// for long enough).
+    /// Reads the selected model from this Mac's global settings when it is not current.
+    fn ask_selection(&mut self, now: f64) -> bool {
+        let (Some(live), Fresh::Stale) = (&mut self.live, self.mic.fresh) else {
+            return false;
+        };
+        self.mic.fresh = Fresh::Asked(now);
+        if let Some(update) = live.client.config(|r| r.config_global("local")) {
+            self.mic_update(&update);
+        }
+        true
+    }
+
+    /// Sends the next segment when none is out and the model and its effort's settings are read
+    /// (or waited for long enough).
     fn send_segment(&mut self, now: f64, tx: &mut Tx) -> bool {
         let mic = &mut self.mic;
         let Some(target) = mic.fence.next_for().filter(|_| mic.compatible).cloned() else {
             return false;
         };
-        let (model, vocabulary) = match mic.settings.get(&key(&target)) {
-            Some(Settings::Read { model, vocabulary }) => (model.clone(), vocabulary.clone()),
-            Some(Settings::Asked(at)) if now - at < SETTINGS_WAIT => {
-                tx.wake_after(Duration::from_millis(250));
-                return false;
-            }
-            _ => (WHISPER.into(), vec![]),
+        // `None` while a read is out and still worth waiting for.
+        let asked = |at: f64| now - at < SETTINGS_WAIT;
+        let vocabulary = match mic.settings.get(&key(&target)) {
+            Some(Settings::Asked(at)) if asked(*at) => None,
+            Some(Settings::Read(vocabulary)) => Some(vocabulary.clone()),
+            _ => Some(vec![]),
+        };
+        let model = match (&mic.selection, mic.fresh) {
+            (Some(model), _) => Some(model.clone()),
+            (None, Fresh::Asked(at)) if asked(at) => None,
+            (None, _) => Some(WHISPER.into()),
+        };
+        let (Some(model), Some(vocabulary)) = (model, vocabulary) else {
+            tx.wake_after(Duration::from_millis(250));
+            return false;
         };
         let files: Vec<String> = match self.changes.of(&target) {
             (Some(diff), _) => diff.files.iter().map(|f| f.path.clone()).collect(),
@@ -602,6 +646,10 @@ impl Shell {
                 }
                 continue;
             }
+            if self.voice_answer(id, &result) {
+                continue;
+            }
+            let mic = &mut self.mic;
             let text = result.map(|ok| ok["text"].as_str().unwrap_or_default().to_owned());
             match mic.fence.answer(id, text) {
                 Some((target, Ok(text))) => {
@@ -628,10 +676,37 @@ impl Shell {
         }
     }
 
-    /// Settings replies and Boards for the glossary, and a saved setting read again.
+    /// Settings replies and Boards for the glossary, the selected model, and a saved setting
+    /// read again.
     pub(crate) fn mic_update(&mut self, update: &Update) {
+        self.voice_update(update);
         let mic = &mut self.mic;
         match update {
+            // This Mac's global settings: the selected model. A host that cannot say leaves
+            // Whisper, as the desktop's `dictationSelection`; a write that may not have landed
+            // is read again.
+            Update::Config {
+                host,
+                session,
+                reply,
+                ..
+            } if host == "local" && session.is_empty() => match reply {
+                Reply::Global(rows) => {
+                    mic.selection = Some(model_of(rows));
+                    mic.fresh = Fresh::Current;
+                }
+                Reply::Written(rows) if rows.iter().any(|r| r.key == MODEL_KEY) => {
+                    mic.selection = Some(model_of(rows));
+                }
+                Reply::Refused {
+                    call: Call::Global, ..
+                } => {
+                    mic.selection = Some(WHISPER.into());
+                    mic.fresh = Fresh::Current;
+                }
+                Reply::Lost { .. } => mic.fresh = Fresh::Stale,
+                _ => {}
+            },
             Update::Workers {
                 host,
                 session,
@@ -648,7 +723,7 @@ impl Shell {
             } => {
                 let key = (host.clone(), session.clone());
                 let read = match reply {
-                    Reply::Settings(rows) => model_of(rows),
+                    Reply::Settings(rows) => vocabulary_of(rows),
                     // A host that cannot say: the defaults, as the desktop's glossary leaves
                     // out a part that fails.
                     Reply::Refused {
@@ -657,14 +732,20 @@ impl Shell {
                     }
                     | Reply::Lost {
                         call: Call::Settings,
-                    } => model_of(&[]),
+                    } => vocabulary_of(&[]),
                     _ => return,
                 };
                 if mic.settings.contains_key(&key) {
                     mic.settings.insert(key, read);
                 }
             }
-            Update::ConfigChanged { host } => mic.settings.retain(|(h, _), _| h != host),
+            Update::ConfigChanged { host } => {
+                mic.settings.retain(|(h, _), _| h != host);
+                // Kept while it is read again, so the mic and Voice do not flicker.
+                if host == "local" {
+                    mic.fresh = Fresh::Stale;
+                }
+            }
             _ => {}
         }
     }
