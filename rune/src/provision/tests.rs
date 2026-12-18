@@ -585,7 +585,7 @@ fn local_add_project_confirms_the_owner_root_then_recovers_one_exact_lead() {
     assert!(read(&mut rt, |s| s.provision.submission.is_none()));
 
     // Leaving and returning to the same picker must not revive the old review.
-    rt.update(|s, tx| s.back(tx));
+    rt.update(|s, tx| assert!(s.back(tx)));
     rt.update(|s, tx| s.follow("/projects/add", tx));
     pump(&mut rt, "fresh local folder picker", |nodes| {
         node(nodes, "add-project-native-choose").is_some()
