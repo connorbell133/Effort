@@ -304,6 +304,7 @@ function distribution(root, useInstalled = true) {
   const script = join(root, "Rune.app/Contents/Resources/host-relay.mjs");
   mkdirSync(dirname(script), { recursive: true });
   cpSync(fileURLToPath(new URL("./host-relay.mjs", import.meta.url)), script);
+  cpSync(fileURLToPath(new URL("./peer-project.mjs", import.meta.url)), join(dirname(script), "peer-project.mjs"));
   const app = process.env.EFFORT_RELAY_TEST_APP;
   if (app && useInstalled) return { script, node: join(app, "Contents/MacOS/Effort"), gateway: join(app, "Contents/Resources/node_modules/@effort/gateway") };
   execFileSync(process.execPath, [fileURLToPath(new URL("../../packages/gateway/scripts/build.mjs", import.meta.url))]);
@@ -452,4 +453,34 @@ test("archive history uses the scoped overload, without changing the live watch"
   studio.push({ block: "block:a" });
   assert.deepEqual((await client.until(f => f.event)).event, { event: "transcript.changed", effort: "Live", block: "block:a" });
   assert.ok(studio.calls.every(([method]) => ["portfolio", "transcriptSlice"].includes(method)));
+});
+
+test("the archived report is read only through the explicitly capable owner of the exact row and path", { timeout: 5000 }, async t => {
+  const [studio, attic] = [await owner("studio"), await owner("attic")];
+  t.after(() => (studio.close(), attic.close()));
+  const path = "/fixture/reports/report #%.md";
+  const calls = [];
+  const request = { effort: "Atlas", block: "block:a", path };
+  studio.handlers.archived = async effort => effort === "Atlas" ? [{ id: "block:a", report: path }] : [];
+  studio.handlers.readFile = async (...args) => {
+    calls.push(args);
+    return { path, kind: "text", text: "# Studio synthetic", truncated: false };
+  };
+  const a = start("studio", studio);
+  const b = start("attic", attic);
+  t.after(() => (a.end(), b.end()));
+  await Promise.all([a.greeted(), b.greeted()]);
+  assert.ok((await a.ask("ping")).result.protocol.operations.includes("archived.report"));
+  assert.equal((await b.ask("ping")).result.protocol.operations.includes("archived.report"), false);
+  assert.equal((await b.ask("archived.report", request)).code, "unsupported_operation");
+  for (const params of [{ ...request, effort: "Other" }, { ...request, block: "block:b" }, { ...request, path: "/fixture/other.md" }]) {
+    assert.equal((await a.ask("archived.report", params)).code, "unavailable");
+  }
+  assert.equal(calls.length, 0);
+  assert.equal((await a.ask("archived.report", request)).result.text, "# Studio synthetic");
+  assert.deepEqual(calls, [["Atlas", "block:a", path]]);
+  studio.handlers.archived = async () => [{ id: "block:a", report: path }, { id: "block:a", report: path }];
+  assert.equal((await a.ask("archived.report", request)).code, "unavailable");
+  assert.equal(calls.length, 1);
+  assert.ok(!attic.calls.some(([method]) => ["archived", "readFile"].includes(method)));
 });

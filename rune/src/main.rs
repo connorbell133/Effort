@@ -7,6 +7,7 @@ mod components;
 mod composer;
 mod dashboard;
 mod engine;
+mod file_inspector;
 mod fixture;
 mod inspector;
 mod integrations;
@@ -84,6 +85,7 @@ pub struct Shell {
     /// Settings, while open ([`Shell::open_settings`]).
     settings: Option<settings::State>,
     archived_chat: archived_chat::ArchivedChat,
+    archived_report: file_inspector::Inspector,
     global_setup: settings::setup::State,
     provision: provision::Provision,
     /// This device's appearance (Settings → Appearance), applied to the whole window.
@@ -130,6 +132,7 @@ impl Shell {
             dashboard: dashboard::Dashboard::from_fixture(),
             settings: None,
             archived_chat: Default::default(),
+            archived_report: Default::default(),
             global_setup: Default::default(),
             provision: Default::default(),
             appearance: Default::default(),
@@ -218,7 +221,10 @@ impl Shell {
         }
         let next = match &to {
             Selection::Open(t) | Selection::Unresolved(t, _) => Some(t),
-            Selection::None | Selection::Project(..) | Selection::NewEffort(_) => None,
+            Selection::None
+            | Selection::Project(..)
+            | Selection::NewEffort(_)
+            | Selection::AddProject => None,
         };
         // `SidebarControl` closes the drawer on any navigation.
         if to != self.nav.selection {
@@ -251,6 +257,10 @@ impl Shell {
         // which would paint the previous conversation (or the empty state) under this one, and
         // keep it there in a window that stops drawing frames.
         tx.instant();
+        if to == Selection::AddProject && self.nav.selection != Selection::AddProject {
+            self.provision.open_add_project();
+            tx.focus_when_shown("add-project", false);
+        }
         if let Selection::NewEffort(project) = &to {
             self.provision.form_for(project.as_ref());
         }
@@ -290,11 +300,14 @@ impl Shell {
 fn shell() -> AppSpec<Shell> {
     AppSpec {
         // `--scene observed` starts from the trace's board observations, for scripted checks.
-        scenes: &[("observed", |s| {
-            for step in fixture::array(&fixture::trace()["steps"]) {
-                fixture::observe(&mut s.nav, &step["action"]);
-            }
-        })],
+        scenes: &[
+            ("observed", |s| {
+                for step in fixture::array(&fixture::trace()["steps"]) {
+                    fixture::observe(&mut s.nav, &step["action"]);
+                }
+            }),
+            ("add-project", Shell::stage_add_project),
+        ],
         // The mono slot holds what `font-mono` resolves to in Chromium on a Mac; Settings →
         // Appearance puts a typed family ahead of either.
         families: (theme::FONT_SANS, settings::appearance::MONO_FALLBACK),
@@ -350,6 +363,7 @@ fn shell() -> AppSpec<Shell> {
                 | s.poll(now, tx)
                 | s.poll_burst_choices(now, tx)
                 | s.poll_global_setup(tx)
+                | s.poll_add_project()
                 | s.poll_mic(now, tx)
                 | s.poll_terminal(tx)
                 | s.open_rex.poll()

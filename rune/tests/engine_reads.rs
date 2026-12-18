@@ -40,8 +40,10 @@ fn sent(reads: &mut Reads) -> Vec<(String, Value)> {
                     | "harness.commands"
                     | "harness.models"
                     | "effort.diagnosis"
+                    | "project.folders"
                     | "profiles"
                     | "burst.check"
+                    | "archived.report"
             ) || ALL.contains(&op),
             "{op} is not a read this view may send"
         );
@@ -974,6 +976,94 @@ fn an_old_peer_relay_cannot_downgrade_an_archive_to_a_block_only_read() {
 }
 
 #[test]
+fn archived_report_uses_only_its_explicit_owner_and_discards_retired_reads() {
+    let mut reads = Reads::new(["local".into(), "studio".into(), "attic".into()]);
+    let capable = ["portfolio", "board", "archived.report"];
+    connect(&mut reads, "local", &capable);
+    connect(&mut reads, "attic", &["portfolio", "board"]);
+    connect(&mut reads, "studio", &capable);
+    let studio = Target::worker("studio", "Atlas", "block:helper");
+    let path = "/fixture/report #%.md";
+    let payload = json!({"kind":"text","path":path,"text":"# Fixture","truncated":false});
+    assert!(reads.archive_report_support("studio").unwrap().1.is_some());
+    // The same namesake under Local travels only over the existing owner link, even with Rex down.
+    let local = Target::worker("local", "Atlas", "block:helper");
+    reads.line("local", DOWN);
+    assert!(reads.read_archive_report(&local, path, 1).is_empty());
+    let outgoing = sent(&mut reads);
+    let local_id = id_of(&outgoing, "archived.report");
+    assert_eq!(outgoing[0].0, "local");
+    assert_eq!(outgoing[0].1["audience"], "app");
+    assert_eq!(
+        outgoing[0].1["params"],
+        json!({"effort":"Atlas","block":"block:helper","path":path})
+    );
+    let local_reply = reply(&mut reads, "local", local_id, payload.clone());
+    assert!(
+        matches!(&local_reply[..], [Update::ArchiveReport { target, generation:1, .. }] if target == &local)
+    );
+
+    let attic = Target::worker("attic", "Atlas", "block:helper");
+    assert!(matches!(
+        reads.read_archive_report(&attic, path, 1).as_slice(),
+        [Update::Failed { host, code, .. }] if host == "attic" && code == "unsupported_operation"
+    ));
+    assert!(sent(&mut reads).is_empty());
+    reads.read_archive_report(&studio, path, 2);
+    let old = sent(&mut reads);
+    let old_id = id_of(&old, "archived.report");
+    assert_eq!(old[0].0, studio.host);
+    assert_eq!(
+        old[0].1["params"],
+        json!({"effort":"Atlas","block":"block:helper","path":path})
+    );
+    assert!(reply(&mut reads, "attic", old_id, payload.clone()).is_empty());
+
+    let first_epoch = reads.archive_report_support("studio").unwrap().1.unwrap();
+    reads.closed("studio");
+    connect(&mut reads, "studio", &capable);
+    assert_ne!(
+        reads.archive_report_support("studio").unwrap().1,
+        Some(first_epoch)
+    );
+    reads.read_archive_report(&studio, path, 3);
+    let new_id = id_of(&sent(&mut reads), "archived.report");
+    assert_ne!(old_id, new_id);
+    assert!(reply(&mut reads, "studio", old_id, payload.clone()).is_empty());
+    let updates = reply(&mut reads, "studio", new_id, payload.clone());
+    assert!(
+        matches!(&updates[..], [Update::ArchiveReport { target, generation: 3, report: Some(report), .. }]
+        if target == &studio && report.path == path && report.text == "# Fixture")
+    );
+    reads.read_archive_report(&studio, path, 4);
+    let closed = id_of(&sent(&mut reads), "archived.report");
+    reads.cancel_archive_report();
+    assert!(reply(&mut reads, "studio", closed, payload).is_empty());
+}
+
+#[test]
+fn local_archive_report_requires_a_negotiated_app_link() {
+    let mut reads = Reads::new(["local".into()]);
+    reads.line("local", UP);
+    let ping = id_of(&sent(&mut reads), "ping");
+    reply(
+        &mut reads,
+        "local",
+        ping,
+        json!({
+            "runtime":"typescript", "protocol":{"version":1,"operations":["archived.report"]}
+        }),
+    );
+    sent(&mut reads);
+    let target = Target::worker("local", "Atlas", "block:helper");
+    assert!(
+        matches!(reads.read_archive_report(&target, "/fixture/report.md", 1).as_slice(),
+        [Update::Failed { code, .. }] if code == "unsupported_operation")
+    );
+    assert!(sent(&mut reads).is_empty());
+}
+
+#[test]
 fn different_upkeep_dry_runs_carry_the_original_action_and_skip_groups() {
     let mut reads = Reads::new(["local".into()]);
     connect(
@@ -1456,6 +1546,40 @@ fn harness_session_reads_retire_by_inspector_and_selection() {
 }
 
 #[test]
+fn an_ambiguous_owner_inventory_retires_the_local_report_and_blocks_new_reads() {
+    let mut reads = Reads::new(["local".into(), "studio".into()]);
+    let operations = ["portfolio", "board", "archived.report"];
+    let requests = connect(&mut reads, "local", &operations);
+    let portfolio = id_of(&requests, "portfolio");
+    connect(&mut reads, "studio", &operations);
+    let local = Target::worker("local", "Atlas", "block:helper");
+    let studio = Target::worker("studio", "Atlas", "block:helper");
+    let path = "/fixture/report.md";
+    assert!(reads.read_archive_report(&local, path, 1).is_empty());
+    let pending = id_of(&sent(&mut reads), "archived.report");
+    let duplicate = json!({"name":"Atlas", "effort":true, "live":true});
+    let updates = reply(
+        &mut reads,
+        "local",
+        portfolio,
+        json!([duplicate, duplicate]),
+    );
+    assert!(updates.iter().any(|update| matches!(update,
+        Update::Failed { host, read: Read::Board { session }, code }
+        if host == "local" && session == "Atlas" && code == "ambiguous_session"
+    )));
+    let late = json!({"kind":"text","path":path,"text":"retired fixture","truncated":false});
+    assert!(reply(&mut reads, "local", pending, late).is_empty());
+    assert!(
+        matches!(reads.read_archive_report(&local, path, 2).as_slice(),
+        [Update::Failed { code, .. }] if code == "ambiguous_session")
+    );
+    assert!(sent(&mut reads).is_empty());
+    assert!(reads.read_archive_report(&studio, path, 3).is_empty());
+    assert_eq!(sent(&mut reads)[0].0, "studio");
+}
+
+#[test]
 fn archive_and_inspector_reads_retire_independently() {
     let mut reads = Reads::new(["local".into(), "studio".into()]);
     connect(
@@ -1468,10 +1592,13 @@ fn archive_and_inspector_reads_retire_independently() {
             "transcript.session",
         ],
     );
-    connect(&mut reads, "studio", &ALL);
+    let studio_ops: Vec<_> = ALL.into_iter().chain(["archived.report"]).collect();
+    connect(&mut reads, "studio", &studio_ops);
     let live_a = Target::worker("local", "Atlas", "block:a");
     let live_b = Target::worker("local", "Atlas", "block:b");
     let archive = Target::worker("studio", "Atlas", "block:a");
+    let path = "/fixture/report.md";
+    let report = json!({"kind":"text","path":path,"text":"# Fixture","truncated":false});
 
     reads.select(live_a.clone());
     sent(&mut reads);
@@ -1479,6 +1606,8 @@ fn archive_and_inspector_reads_retire_independently() {
     let old_session = id_of(&sent(&mut reads), "transcript.session");
     reads.read_archive_transcript(&archive, 1);
     let archive_id = id_of(&sent(&mut reads), "transcript.slice");
+    assert!(reads.read_archive_report(&archive, path, 1).is_empty());
+    let report_id = id_of(&sent(&mut reads), "archived.report");
 
     reads.select(live_b.clone());
     sent(&mut reads);
@@ -1488,6 +1617,11 @@ fn archive_and_inspector_reads_retire_independently() {
     assert!(matches!(
         &reply(&mut reads, "studio", archive_id, slice("Archive survives live navigation"))[..],
         [Update::ArchiveTranscript { target, generation: 1, .. }] if *target == archive
+    ));
+
+    assert!(matches!(
+        &reply(&mut reads, "studio", report_id, report.clone())[..],
+        [Update::ArchiveReport { target, generation: 1, .. }] if *target == archive
     ));
 
     reads.read_archive_transcript(&archive, 2);
@@ -1502,6 +1636,10 @@ fn archive_and_inspector_reads_retire_independently() {
         )
         .is_empty()
     );
+    assert!(reads.read_archive_report(&archive, path, 2).is_empty());
+    let retired_report = id_of(&sent(&mut reads), "archived.report");
+    reads.cancel_archive_report();
+    assert!(reply(&mut reads, "studio", retired_report, report).is_empty());
     assert_eq!(
         reply(&mut reads, "local", new_session, Value::Null),
         [Update::Session {
@@ -1509,4 +1647,90 @@ fn archive_and_inspector_reads_retire_independently() {
             details: Value::Null
         }]
     );
+}
+
+#[test]
+fn private_folder_read_is_negotiated_and_reconnect_cannot_deliver_an_old_reply() {
+    use engine::config::{Call, PROJECT_FOLDERS, Reply};
+
+    let mut reads = Reads::new(["local".into(), "studio".into()]);
+    assert!(matches!(
+        reads.project_folders("local", 1, None),
+        Some(Update::Config {
+            reply: Reply::Refused { .. },
+            ..
+        })
+    ));
+    assert!(sent(&mut reads).is_empty());
+
+    reads.line("local", DOWN);
+    let hello = id_of(&sent(&mut reads), "ping");
+    reply(
+        &mut reads,
+        "local",
+        hello,
+        json!({"runtime": "typescript", "protocol": {
+            "version": 1, "operations": [PROJECT_FOLDERS], "audiences": ["app"]
+        }}),
+    );
+    assert_eq!(reads.config_epoch("local", PROJECT_FOLDERS), Some(hello));
+    assert!(matches!(
+        reads.project_folders("local", 2, Some("relative")),
+        Some(Update::Config {
+            reply: Reply::Refused { .. },
+            ..
+        })
+    ));
+    assert!(sent(&mut reads).is_empty());
+
+    let path = "/Users/fixture/Atlas:100%@studio";
+    assert!(reads.project_folders("local", 3, Some(path)).is_none());
+    let outgoing = sent(&mut reads);
+    let first_id = id_of(&outgoing, PROJECT_FOLDERS);
+    assert_eq!(
+        outgoing,
+        vec![(
+            "local".into(),
+            json!({
+                "id": first_id, "version": 1, "op": PROJECT_FOLDERS, "audience": "app",
+                "params": {"path": path}
+            })
+        )]
+    );
+    let listing = json!({
+        "path": path, "parent": "/Users/fixture", "home": "/Users/fixture",
+        "repo": true, "folders": []
+    });
+    assert!(reply(&mut reads, "studio", first_id, listing.clone()).is_empty());
+
+    let lost = reads.closed("local");
+    assert!(lost.iter().any(|update| matches!(update,
+        Update::Config { host, reply: Reply::Lost { call: Call::ProjectFolders { request: 3 } }, .. }
+            if host == "local"
+    )));
+    assert_eq!(reads.config_epoch("local", PROJECT_FOLDERS), None);
+    assert!(sent(&mut reads).is_empty());
+    connect(&mut reads, "local", &[PROJECT_FOLDERS]);
+    assert!(
+        reads
+            .config_epoch("local", PROJECT_FOLDERS)
+            .is_some_and(|epoch| epoch > hello)
+    );
+    assert!(reads.project_folders("local", 4, None).is_none());
+    let outgoing = sent(&mut reads);
+    let second_id = id_of(&outgoing, PROJECT_FOLDERS);
+    assert_eq!(outgoing[0].1["params"], json!({"path": null}));
+    assert!(reply(&mut reads, "local", first_id, listing).is_empty());
+
+    let denial = reads.line(
+        "local",
+        &json!({
+            "version": 1, "id": second_id, "code": "operation_failed", "error": "fixture denial"
+        })
+        .to_string(),
+    );
+    assert!(matches!(denial.as_slice(), [Update::Config {
+        host, reply: Reply::Refused { call: Call::ProjectFolders { request: 4 }, .. }, ..
+    }] if host == "local"));
+    assert!(sent(&mut reads).is_empty());
 }

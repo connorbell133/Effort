@@ -593,6 +593,24 @@ lucide!(
     r#"<path d="m9 18 6-6-6-6"/>"#
 );
 lucide!(
+    FOLDER,
+    "folder",
+    "2",
+    r#"<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>"#
+);
+lucide!(
+    CORNER_LEFT_UP,
+    "corner-left-up",
+    "2",
+    r#"<path d="M14 9 9 4 4 9"/><path d="M20 20h-7a4 4 0 0 1-4-4V4"/>"#
+);
+lucide!(
+    HOUSE,
+    "house",
+    "2",
+    r#"<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>"#
+);
+lucide!(
     FOLDER_GIT_2,
     "folder-git-2",
     "2",

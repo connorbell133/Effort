@@ -79,6 +79,7 @@ class RunePreviewDiskImage(unittest.TestCase):
             if relay:
                 staged.parent.mkdir()
                 shutil.copy(ROOT / "rune/relay/host-relay.mjs", staged)
+                shutil.copy(ROOT / "rune/relay/peer-project.mjs", staged.parent)
             (repo / "bin").mkdir()
             for name, body in TOOLS.items():
                 (repo / "bin" / name).write_text(f"#!/usr/bin/env bash\n{body}\n")
@@ -98,6 +99,9 @@ class RunePreviewDiskImage(unittest.TestCase):
             self.xcrun = log.read_text().splitlines() if log.exists() else []
             bundled = repo / "rune/dist/Effort Rune Preview.app/Contents/Resources/host-relay.mjs"
             self.bundled = bundled.read_bytes() if bundled.exists() else None
+            if self.bundled:
+                self.assertEqual((bundled.parent / "peer-project.mjs").read_bytes(),
+                                 (ROOT / "rune/relay/peer-project.mjs").read_bytes())
             bundler = repo / "bundler.log"
             self.bundler = bundler.read_text().splitlines() if bundler.exists() else []
             self.bundler = [line.replace(str(repo), "REPO") for line in self.bundler]

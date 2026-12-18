@@ -315,7 +315,7 @@ fn every_effort_archive_is_read_from_its_own_host_and_grouped() {
     );
     assert!(
         description(&nodes, &helper.key("archived-report"))
-            .contains("/work/reports/helper.md on host local")
+            .contains("helper in effort Atlas on host local")
     );
     assert!(node(&nodes, &twin.key("archived-report")).is_none());
 
@@ -618,5 +618,315 @@ fn archive_history_empty_unsupported_and_absent_are_distinct_read_only_states() 
         .collect();
     assert_eq!(reads.len(), 1);
     assert_eq!(reads[0].0, "local");
+    let _ = std::fs::remove_file(&log);
+}
+
+#[test]
+fn archived_report_opens_the_exact_owner_file_and_closes_independently_of_chat() {
+    let log = log("owner-report");
+    let release = log.with_extension("report-release");
+    let _ = std::fs::remove_file(&release);
+    let mut rt = connected(&log, ["full", "report"]);
+    let local = Target::worker("local", "Atlas", "block:helper");
+    let studio = Target::worker("studio", "Atlas", "block:helper");
+    let selected = read(&mut rt, |s| s.nav.selection.clone());
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    act(&mut rt, "settings", Action::Click);
+    act(&mut rt, "settings-section-archived", Action::Click);
+    pump(&mut rt, "both reports listed", |nodes| {
+        node(nodes, &studio.key("archived-report")).is_some()
+            && node(nodes, &local.key("archived-report")).is_some()
+    });
+
+    act(&mut rt, &local.key("archived-report"), Action::Click);
+    assert_eq!(
+        node(&tree(&rt), &local.key("file-status")).unwrap()["name"],
+        "File preview unavailable"
+    );
+    assert!(
+        requests(&log)
+            .iter()
+            .all(|(_, op, _)| op != "archived.report")
+    );
+    act(&mut rt, &local.key("archived-back"), Action::Click);
+    assert!(has_state(
+        &node(&tree(&rt), &local.key("archived-report")).unwrap(),
+        "focused"
+    ));
+
+    act(&mut rt, &studio.key("archived-report"), Action::Focus);
+    crate::tests::press(&mut rt, rune::Key::Enter);
+    assert_eq!(
+        node(&tree(&rt), &studio.key("file-status")).unwrap()["name"],
+        "Loading file"
+    );
+    assert!(node(&tree(&rt), &local.key("file-region")).is_none());
+    std::fs::write(&release, "").unwrap();
+    pump(&mut rt, "studio report headings render", |nodes| {
+        nodes.iter().any(|n| n["name"] == "studio synthetic report")
+    });
+    let [_, _, width, _] = rect(&rt, &studio.key("archived-report-panel"));
+    assert_eq!(width, 380.0);
+    let [_, file_y, _, _] = rect(&rt, &studio.key("file-header"));
+    assert_eq!(file_y, 52.0);
+
+    let nodes = tree(&rt);
+    let actions = nodes
+        .iter()
+        .find(|n| n["role"] == "toolbar" && n["name"] == "Code block actions")
+        .expect("File Markdown fences use the shared code block frame");
+    let actions_key = actions["key"].as_str().unwrap();
+    let base = actions_key.strip_suffix(":actions").unwrap();
+    let rendered_fill = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some(base))
+        .unwrap()
+        .fill;
+    let wrap = format!("{base}:wrap");
+    let copy = format!("{base}:copy");
+    assert_eq!(node(&nodes, &wrap).unwrap()["name"], "Disable line wrap");
+    assert_eq!(node(&nodes, &copy).unwrap()["name"], "Copy code");
+    assert!(
+        !nodes
+            .iter()
+            .any(|n| n["name"] == "Run in a new shell block")
+    );
+    act(&mut rt, &wrap, Action::Click);
+    assert_eq!(node(&tree(&rt), &wrap).unwrap()["name"], "Wrap lines");
+    act(&mut rt, &copy, Action::Click);
+    assert_eq!(
+        clipboard.text().map(|value| value.to_string()).as_deref(),
+        Some("printf fixture")
+    );
+
+    act(&mut rt, &studio.key("file-source"), Action::Click);
+    let source_key = studio.key("file-source-code");
+    let viewport = rect(&rt, &studio.key("file-content"));
+    let source = rect(&rt, &source_key);
+    // The actual Electron File source uses ChatMarkdown px-3/py-1, the shared
+    // code frame's 1pt border and 30pt header, then pre's 14.4pt/12.8pt inset.
+    assert!(
+        (source[0] - viewport[0] - 27.4).abs() < 0.2,
+        "source x: {source:?}"
+    );
+    assert!(
+        (source[1] - viewport[1] - 47.8).abs() < 0.2,
+        "source y: {source:?}"
+    );
+    let source_frame_prefix = studio.key("file-source-frame");
+    let frame = rt
+        .elements()
+        .into_iter()
+        .find(|el| {
+            el.key
+                .as_deref()
+                .is_some_and(|key| key.starts_with(&source_frame_prefix))
+        })
+        .expect("File source uses the shared code frame");
+    assert_eq!(frame.fill, rendered_fill);
+    assert!((frame.rect[0] - viewport[0] - 12.0).abs() < 0.2);
+    assert!((frame.rect[1] - viewport[1] - 4.0).abs() < 0.2);
+    assert!((frame.rect[2] - viewport[2] + 24.0).abs() < 0.2);
+    let source_frame = frame.key.unwrap();
+    let source_wrap = format!("{source_frame}:wrap");
+    let source_copy = format!("{source_frame}:copy");
+    let source_nodes = tree(&rt);
+    assert_eq!(
+        node(&source_nodes, &source_wrap).unwrap()["name"],
+        "Disable line wrap"
+    );
+    assert_eq!(
+        node(&source_nodes, &source_copy).unwrap()["name"],
+        "Copy code"
+    );
+    assert!(
+        !source_nodes
+            .iter()
+            .any(|n| n["name"] == "Run in a new shell block")
+    );
+    let source_ink: Vec<_> = rt
+        .frame_snapshot(0.0)
+        .snapshot
+        .commands
+        .into_iter()
+        .filter_map(|command| match command {
+            rune::PaintCommand::Text(run) if run.key.as_deref() == Some(source_key.as_str()) => {
+                Some((run.display[run.bytes].to_owned(), run.color))
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(source_ink.iter().any(|(text, _)| text.contains('#')));
+    assert!(
+        source_ink
+            .iter()
+            .any(|(_, color)| *color != source_ink[0].1),
+        "Markdown source has no syntax color distinctions"
+    );
+    act(&mut rt, &source_wrap, Action::Click);
+    assert_eq!(
+        node(&tree(&rt), &source_wrap).unwrap()["name"],
+        "Wrap lines"
+    );
+    act(&mut rt, &source_wrap, Action::Click);
+    assert_eq!(
+        node(&tree(&rt), &source_wrap).unwrap()["name"],
+        "Disable line wrap"
+    );
+    act(&mut rt, &source_copy, Action::Click);
+    assert_eq!(
+        clipboard.text().map(|value| value.to_string()).as_deref(),
+        Some("# studio synthetic report\n\nFixture.\n\n```sh\nprintf fixture\n```")
+    );
+    assert!(
+        !tree(&rt)
+            .iter()
+            .any(|n| n["name"] == "studio synthetic report")
+    );
+    act(&mut rt, &studio.key("file-copy-path"), Action::Click);
+    assert_eq!(
+        clipboard.text().map(|value| value.to_string()).as_deref(),
+        Some("/work/reports/helper.md")
+    );
+    act(
+        &mut rt,
+        &studio.key("archived-report-file-close"),
+        Action::Focus,
+    );
+    crate::tests::press(&mut rt, rune::Key::Enter);
+    assert!(node(&tree(&rt), &studio.key("file-region")).is_none());
+    assert!(node(&tree(&rt), &studio.key("archived-chat")).is_some());
+    assert!(has_state(
+        &node(&tree(&rt), &studio.key("archived-report-show")).unwrap(),
+        "focused"
+    ));
+    let report = rect(&rt, &studio.key("archived-report-show"));
+    let header = rect(&rt, &studio.key("archived-header"));
+    let closed = node(&tree(&rt), &studio.key("archived-closed")).unwrap();
+    assert!(closed["name"].as_str().unwrap().contains("Read-only"));
+    assert!(
+        report[1] > header[1] + 400.0,
+        "Read-only report chip belongs below the transcript"
+    );
+    assert_eq!(read(&mut rt, |s| s.nav.selection.clone()), selected);
+    assert_eq!(
+        requests(&log)
+            .into_iter()
+            .filter(|(_, op, _)| op == "archived.report")
+            .collect::<Vec<_>>(),
+        [(
+            "studio".to_owned(),
+            "archived.report".to_owned(),
+            serde_json::json!({
+                "effort": "Atlas", "block": "block:helper", "path": "/work/reports/helper.md"
+            })
+        )]
+    );
+    let _ = std::fs::remove_file(&release);
+    let _ = std::fs::remove_file(&log);
+}
+
+#[test]
+fn archived_report_distinguishes_local_and_studio_namesakes_when_both_owners_offer_it() {
+    let log = log("two-report-owners");
+    let release = log.with_extension("report-release");
+    std::fs::write(&release, "").unwrap();
+    let mut rt = connected(&log, ["report", "report"]);
+    act(&mut rt, "settings", Action::Click);
+    act(&mut rt, "settings-section-archived", Action::Click);
+    let local = Target::worker("local", "Atlas", "block:helper");
+    let studio = Target::worker("studio", "Atlas", "block:helper");
+    pump(&mut rt, "both owners list their report", |nodes| {
+        [&local, &studio]
+            .into_iter()
+            .all(|target| node(nodes, &target.key("archived-report")).is_some())
+    });
+    for (selected, other) in [(&local, &studio), (&studio, &local)] {
+        act(&mut rt, &selected.key("archived-report"), Action::Click);
+        let heading = format!("{} synthetic report", selected.host);
+        pump(&mut rt, "only the selected owner's report", |nodes| {
+            nodes.iter().any(|node| node["name"] == heading)
+        });
+        let nodes = tree(&rt);
+        assert!(node(&nodes, &selected.key("file-region")).is_some());
+        assert!(node(&nodes, &other.key("file-region")).is_none());
+        assert!(
+            !nodes
+                .iter()
+                .any(|node| node["name"] == format!("{} synthetic report", other.host))
+        );
+        let title_key = selected.key("archived-report-file");
+        let close_key = selected.key("archived-report-file-close");
+        let context = format!("helper in effort Atlas on host {}", selected.host);
+        for (id, rendered) in [("file-source", false), ("file-rendered", true)] {
+            let view_key = selected.key(id);
+            act(&mut rt, &view_key, Action::Focus);
+            crate::tests::press(&mut rt, rune::Key::Enter);
+            let nodes = tree(&rt);
+            assert!(has_state(&node(&nodes, &view_key).unwrap(), "checked"));
+            assert_eq!(nodes.iter().any(|n| n["name"] == heading), rendered);
+
+            let title = node(&nodes, &title_key).unwrap();
+            assert_eq!(title["role"], "heading");
+            assert_eq!(title["name"], "File: helper.md");
+            assert_eq!(
+                title["description"],
+                format!("Read-only report for {context}.")
+            );
+            assert!(title["actions"].as_array().is_none_or(Vec::is_empty));
+            for state in ["disabled", "focused", "selected", "checked"] {
+                assert!(!has_state(&title, state), "{title_key} has {state}");
+            }
+            assert!(node(&nodes, &other.key("archived-report-file")).is_none());
+            assert!(!rt.accessibility_action(&title_key, Action::Focus, None));
+            assert!(!rt.accessibility_action(&title_key, Action::Click, None));
+
+            let close = node(&nodes, &close_key).unwrap();
+            assert_eq!(close["role"], "button");
+            assert_eq!(close["name"], "Close File");
+            assert_eq!(
+                close["description"],
+                format!("Closes this report and leaves the archived chat for {context} open.")
+            );
+            assert!(!has_state(&close, "disabled"));
+            let actions = close["actions"].as_array().unwrap();
+            for action in ["click", "focus"] {
+                assert!(
+                    actions.iter().any(|a| a == action),
+                    "{close_key} cannot {action}"
+                );
+            }
+            assert!(node(&nodes, &other.key("archived-report-file-close")).is_none());
+        }
+        act(&mut rt, &close_key, Action::Focus);
+        assert!(has_state(&node(&tree(&rt), &close_key).unwrap(), "focused"));
+        crate::tests::press(&mut rt, rune::Key::Enter);
+        let nodes = tree(&rt);
+        assert!(node(&nodes, &title_key).is_none());
+        assert!(node(&nodes, &selected.key("archived-chat")).is_some());
+        assert!(has_state(
+            &node(&nodes, &selected.key("archived-report-show")).unwrap(),
+            "focused"
+        ));
+        act(&mut rt, &selected.key("archived-back"), Action::Click);
+    }
+    let reads: Vec<_> = requests(&log)
+        .into_iter()
+        .filter(|(_, op, _)| op == "archived.report")
+        .collect();
+    assert_eq!(
+        reads
+            .iter()
+            .map(|(host, _, _)| host.as_str())
+            .collect::<Vec<_>>(),
+        ["local", "studio"]
+    );
+    assert_eq!(
+        reads[0].2, reads[1].2,
+        "only the exact owner connection differs"
+    );
+    let _ = std::fs::remove_file(&release);
     let _ = std::fs::remove_file(&log);
 }

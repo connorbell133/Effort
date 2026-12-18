@@ -248,6 +248,485 @@ fn project_picker_keeps_stable_siblings_and_selects_the_remote_namesake() {
 }
 
 #[test]
+fn add_project_fixture_scopes_equal_paths_to_the_selected_host() {
+    let mut rt = window_sized((1280.0, 900.0));
+    rt.update(|s, _| s.stage_add_project());
+    let local_home_confirm = "add-project-confirm:local:%2FUsers%2Ffixture";
+    let local_home = "add-project-home:local:%2FUsers%2Ffixture";
+    pump(&mut rt, "local home folders", |nodes| {
+        node(nodes, local_home_confirm).is_some()
+    });
+    let popup = rect(&rt, "add-project");
+    let host = rect(&rt, "add-project-host");
+    let toolbar = rect(&rt, "add-project-folder-toolbar");
+    let folders = rect(&rt, "add-project-folders");
+    assert_eq!(popup, [352.0, 145.75, 576.0, 608.5]);
+    assert_eq!(host, [377.0, 284.25, 526.0, 32.0]);
+    assert_eq!(toolbar, [378.0, 355.25, 524.0, 37.0]);
+    assert_eq!(folders, [378.0, 392.25, 524.0, 256.0]);
+    assert_eq!(rect(&rt, local_home_confirm), [377.0, 665.25, 526.0, 32.0]);
+    let root_home = node(&tree(&rt), local_home).unwrap();
+    assert_eq!(
+        root_home["description"],
+        "You are already browsing /Users/fixture, the home folder on This Mac."
+    );
+    assert!(
+        root_home["actions"]
+            .as_array()
+            .is_none_or(|actions| !actions.iter().any(|a| a == "click"))
+    );
+
+    act(&mut rt, "add-project-host", Action::Focus);
+    crate::tests::press(&mut rt, rune::Key::Down);
+    let picker_nodes = tree(&rt);
+    let offline = node(&picker_nodes, "add-project-host:offline").unwrap();
+    assert_eq!(offline["name"], "offline (not reachable)");
+    assert!(
+        offline["actions"]
+            .as_array()
+            .is_none_or(|actions| !actions.iter().any(|a| a == "click"))
+    );
+    crate::tests::press(&mut rt, rune::Key::Down);
+    crate::tests::press(&mut rt, rune::Key::Down);
+    crate::tests::press(&mut rt, rune::Key::Enter);
+
+    let peer_atlas = "add-project-folder:studio:%2FUsers%2Ffixture%2FAtlas";
+    let peer_home_confirm = "add-project-confirm:studio:%2FUsers%2Ffixture";
+    pump(&mut rt, peer_atlas, |nodes| {
+        node(nodes, peer_atlas).is_some()
+    });
+    let peer_home_nodes = tree(&rt);
+    assert!(node(&peer_home_nodes, local_home_confirm).is_none());
+    assert!(
+        node(
+            &peer_home_nodes,
+            "add-project-folder:local:%2FUsers%2Ffixture%2FAtlas"
+        )
+        .is_none()
+    );
+    assert_eq!(
+        node(&peer_home_nodes, peer_home_confirm).unwrap()["description"],
+        "Add /Users/fixture on studio as a project."
+    );
+    let row = node(&peer_home_nodes, peer_atlas).unwrap();
+    assert_eq!(row["name"], "Atlas");
+    assert_eq!(row["description"], "Browse /Users/fixture/Atlas on studio.");
+    act(&mut rt, peer_atlas, Action::Click);
+    pump(&mut rt, "studio Atlas", |nodes| {
+        node(nodes, "add-project-empty").is_some()
+    });
+
+    let peer = tree(&rt);
+    let parent = "add-project-parent:studio:%2FUsers%2Ffixture%2FAtlas";
+    let home = "add-project-home:studio:%2FUsers%2Ffixture%2FAtlas";
+    assert_eq!(
+        node(&peer, parent).unwrap()["description"],
+        "Browse /Users/fixture, the parent of /Users/fixture/Atlas on studio."
+    );
+    assert_eq!(
+        node(&peer, home).unwrap()["description"],
+        "Browse /Users/fixture, the home folder on studio."
+    );
+    assert!(node(&peer, "add-project-fixture-confirmed").is_none());
+    act(
+        &mut rt,
+        "add-project-confirm:studio:%2FUsers%2Ffixture%2FAtlas",
+        Action::Focus,
+    );
+    crate::tests::press(&mut rt, rune::Key::Enter);
+    assert_eq!(
+        node(&tree(&rt), "add-project-fixture-confirmed").unwrap()["name"],
+        "Selected /Users/fixture/Atlas on studio (fixture)."
+    );
+
+    act(&mut rt, home, Action::Click);
+    let special = "add-project-folder:studio:%2FUsers%2Ffixture%2FAtlas%3A100%25";
+    pump(&mut rt, "studio home", |nodes| {
+        node(nodes, special).is_some()
+    });
+    assert!(node(&tree(&rt), "add-project-fixture-confirmed").is_none());
+    act(&mut rt, special, Action::Click);
+    let special_confirm = "add-project-confirm:studio:%2FUsers%2Ffixture%2FAtlas%3A100%25";
+    pump(&mut rt, "separator path", |nodes| {
+        node(nodes, special_confirm).is_some()
+    });
+    assert_eq!(
+        node(&tree(&rt), special_confirm).unwrap()["description"],
+        "Add /Users/fixture/Atlas:100% on studio as a project."
+    );
+
+    act(&mut rt, "add-project-host", Action::Click);
+    act(&mut rt, "add-project-host:local", Action::Click);
+    let unreadable = "add-project-folder:local:%2FUsers%2Ffixture%2FUnavailable";
+    pump(&mut rt, unreadable, |nodes| {
+        node(nodes, unreadable).is_some()
+    });
+    act(&mut rt, unreadable, Action::Click);
+    pump(&mut rt, "folder error", |nodes| {
+        node(nodes, "add-project-error").is_some()
+    });
+    let confirm = node(&tree(&rt), "add-project-confirm:local").unwrap();
+    assert!(
+        confirm["actions"]
+            .as_array()
+            .is_none_or(|actions| !actions.iter().any(|a| a == "click"))
+    );
+    act(&mut rt, "add-project-recover-home", Action::Click);
+    pump(&mut rt, "local home recovered", |nodes| {
+        node(nodes, unreadable).is_some()
+    });
+    act(&mut rt, "add-project-close", Action::Click);
+    assert!(node(&tree(&rt), "add-project").is_none());
+    assert!(read(&mut rt, |s| s.live.is_none()));
+}
+
+#[test]
+fn add_project_sidebar_opens_both_existing_pickers_with_no_projects_or_writes() {
+    let mut rt = window_sized((1280.0, 900.0));
+    let roster = [
+        ("local", "add-project-local"),
+        ("studio", "add-project-desktop"),
+        ("node", "add-project-node"),
+        ("old", "add-project-unadvertised"),
+    ];
+    let relay = include_str!("../../../tests/fixtures/rune/add-project-relay.py");
+    let folders = include_str!("../../../tests/fixtures/rune/add-project-folders.json");
+    rt.update(|s, _| {
+        s.connect(
+            roster
+                .map(|(host, mode)| {
+                    (
+                        host.into(),
+                        ["python3", "-c", relay, mode, folders]
+                            .map(str::to_owned)
+                            .to_vec(),
+                    )
+                })
+                .to_vec(),
+            Arc::new(|| {}),
+        );
+        s.sidebar.closed = false;
+    });
+    rt.frame(0.0);
+    assert!(read(&mut rt, |s| s.sidebar_projects().is_empty()));
+    act(&mut rt, "project-scope", Action::Focus);
+    crate::tests::press(&mut rt, rune::Key::Enter);
+    let add = node(&tree(&rt), "sidebar-scope-add-project").unwrap();
+    assert_eq!(add["role"], "menu-item");
+    assert!(!crate::tests::has_state(&add, "disabled"));
+    assert!(
+        add["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|action| action == "click")
+    );
+    assert_eq!(
+        add["description"],
+        "Open the project folder picker for This Mac or a connected desktop host."
+    );
+    act(&mut rt, "sidebar-scope-add-project", Action::Focus);
+    crate::tests::press(&mut rt, rune::Key::Enter);
+    assert!(node(&tree(&rt), "project-scope-popup").is_none());
+    assert!(!read(&mut rt, |s| s.sidebar.scope_menu));
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|element| { element.focused && element.key.as_deref() == Some("add-project") })
+    );
+    act(&mut rt, "add-project-native-choose", Action::Click);
+    rt.resolve_file_dialog(Some(std::path::PathBuf::from("/Users/fixture/Atlas")))
+        .unwrap();
+    rt.frame(0.0);
+    let local = "add-project-confirm:local:%2FUsers%2Ffixture%2FAtlas";
+    let selected = node(&tree(&rt), local).unwrap();
+    assert_eq!(
+        selected["description"],
+        "Selected /Users/fixture/Atlas on This Mac. Adding projects is unavailable here."
+    );
+    assert!(crate::tests::has_state(&selected, "disabled"));
+
+    act(&mut rt, "add-project-host", Action::Click);
+    pump(&mut rt, "known desktop and Node-only peers", |nodes| {
+        crate::tests::labelled(nodes, "add-project-host:studio", "studio")
+            && crate::tests::labelled(nodes, "add-project-host:node", "node")
+            && crate::tests::labelled(
+                nodes,
+                "add-project-host:old",
+                "old (folder browsing unavailable)",
+            )
+    });
+    let unavailable = node(&tree(&rt), "add-project-host:old").unwrap();
+    assert!(crate::tests::has_state(&unavailable, "disabled"));
+    assert_eq!(
+        unavailable["description"],
+        "old does not offer folder browsing."
+    );
+    act(&mut rt, "add-project-host:studio", Action::Click);
+    let namesake = "add-project-folder:studio:%2FUsers%2Ffixture%2FAtlas";
+    pump(&mut rt, "desktop owner folder list", |nodes| {
+        node(nodes, namesake).is_some()
+    });
+    assert!(node(&tree(&rt), local).is_none());
+    assert_eq!(
+        node(&tree(&rt), namesake).unwrap()["description"],
+        "Browse /Users/fixture/Atlas on studio."
+    );
+    let special = "add-project-folder:studio:%2FUsers%2Ffixture%2FAtlas%3A100%25";
+    act(&mut rt, special, Action::Click);
+    let peer = "add-project-confirm:studio:%2FUsers%2Ffixture%2FAtlas%3A100%25";
+    pump(&mut rt, "exact peer folder selection", |nodes| {
+        node(nodes, peer).is_some()
+    });
+    let selected = node(&tree(&rt), peer).unwrap();
+    assert_eq!(
+        selected["description"],
+        "Selected /Users/fixture/Atlas:100% on studio. Adding projects is unavailable here."
+    );
+    assert!(crate::tests::has_state(&selected, "disabled"));
+
+    act(&mut rt, "add-project-host", Action::Click);
+    act(&mut rt, "add-project-host:node", Action::Click);
+    let private_namesake = "add-project-folder:node:%2FUsers%2Ffixture%2FAtlas";
+    pump(
+        &mut rt,
+        "private owner folder list with Rex down",
+        |nodes| node(nodes, private_namesake).is_some(),
+    );
+    let nodes = tree(&rt);
+    assert!(node(&nodes, namesake).is_none());
+    assert_eq!(
+        node(&nodes, private_namesake).unwrap()["description"],
+        "Browse /Users/fixture/Atlas on node. This folder is a checkout."
+    );
+    act(
+        &mut rt,
+        "add-project-folder:node:%2FUsers%2Ffixture%2FUnavailable",
+        Action::Click,
+    );
+    pump(&mut rt, "same owner denied the selected child", |nodes| {
+        node(nodes, "add-project-error").is_some()
+    });
+    let nodes = tree(&rt);
+    assert!(
+        node(
+            &nodes,
+            "add-project-confirm:node:%2FUsers%2Ffixture%2FUnavailable"
+        )
+        .is_none()
+    );
+    assert!(node(&nodes, "add-project-recover-home").is_some());
+    assert!(read(&mut rt, |s| s.provision.submission.is_none()));
+
+    crate::tests::press(&mut rt, rune::Key::Escape);
+    assert!(node(&tree(&rt), "add-project").is_none());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|element| { element.focused && element.key.as_deref() == Some("project-scope") })
+    );
+    assert!(read(&mut rt, |s| {
+        s.nav.selection == Selection::None
+            && s.provision.inspection.is_none()
+            && s.provision.submission.is_none()
+    }));
+}
+
+#[test]
+fn add_project_native_picker_cancels_preserves_local_path_and_cannot_add() {
+    let mut rt = window_sized((1280.0, 900.0));
+    rt.update(|s, tx| s.follow("/projects/add", tx));
+    pump(&mut rt, "local chooser", |nodes| {
+        node(nodes, "add-project-native-choose").is_some()
+    });
+    act(&mut rt, "add-project-native-choose", Action::Click);
+    assert!(rt.file_dialog().is_some());
+    rt.resolve_file_dialog(None).unwrap();
+    rt.frame(0.0);
+    let selected = "add-project-native-selection:local:%2FUsers%2Ffixture%2FAtlas%3A100%25@studio";
+    assert!(node(&tree(&rt), selected).is_none());
+
+    act(&mut rt, "add-project-native-choose", Action::Click);
+    rt.resolve_file_dialog(Some(std::path::PathBuf::from(
+        "/Users/fixture/Atlas:100%@studio",
+    )))
+    .unwrap();
+    rt.frame(0.0);
+    let nodes = tree(&rt);
+    assert_eq!(
+        node(&nodes, selected).unwrap()["name"],
+        "/Users/fixture/Atlas:100%@studio"
+    );
+    let confirm = node(
+        &nodes,
+        "add-project-confirm:local:%2FUsers%2Ffixture%2FAtlas%3A100%25@studio",
+    )
+    .unwrap();
+    assert!(
+        confirm["actions"]
+            .as_array()
+            .is_none_or(|actions| !actions.iter().any(|a| a == "click"))
+    );
+
+    act(&mut rt, "add-project-native-choose", Action::Click);
+    rt.update(|s, tx| {
+        s.back(tx);
+    });
+    if rt.file_dialog().is_some() {
+        rt.resolve_file_dialog(Some(std::path::PathBuf::from("/late")))
+            .unwrap();
+    }
+    rt.frame(0.0);
+    assert!(node(&tree(&rt), "add-project").is_none());
+    assert!(read(&mut rt, |s| s.provision.submission.is_none()));
+}
+
+#[test]
+fn local_add_project_confirms_the_owner_root_then_recovers_one_exact_lead() {
+    let (mut rt, root) = window("add-uncertain");
+    let path = format!("{root}/nested");
+    let confirm = crate::model::encode_key("add-project-confirm", ["local", path.as_str()]);
+    let review = crate::model::encode_key("add-project-confirm-owner", ["local", path.as_str()]);
+    let prior = Target::session("local", "Scratch");
+    rt.update(|s, tx| {
+        s.open(prior.clone(), tx);
+        s.sidebar.search = TextEdit::new("Scratch");
+    });
+    rt.frame(0.0);
+    let prior_scope = crate::sidebar::Scope::Other;
+    assert_eq!(
+        read(&mut rt, |s| s.sidebar_effective_scope()),
+        Some(prior_scope.clone())
+    );
+    let open_add = |rt: &mut Runtime<Shell>| {
+        act(rt, "project-scope", Action::Click);
+        act(rt, "sidebar-scope-add-project", Action::Click);
+    };
+    open_add(&mut rt);
+    pump(&mut rt, "the local folder picker", |nodes| {
+        node(nodes, "add-project-native-choose").is_some()
+    });
+    act(&mut rt, "add-project-native-choose", Action::Click);
+    rt.resolve_file_dialog(Some(path.clone().into())).unwrap();
+    rt.frame(0.0);
+    assert!(read(&mut rt, |s| !s.provision.busy()));
+    let action = node(&tree(&rt), &confirm).unwrap();
+    assert!(!crate::tests::has_state(&action, "disabled"));
+    assert_eq!(
+        action["description"],
+        format!("Add {path} on This Mac after checking its owning project.")
+    );
+    act(&mut rt, &confirm, Action::Click);
+    pump(&mut rt, "explicit owning-root review", |nodes| {
+        node(nodes, &review).is_some()
+    });
+    let action = node(&tree(&rt), &review).unwrap();
+    assert_eq!(
+        action["description"],
+        format!("Open the owning project {root} on This Mac for the selected folder {path}.")
+    );
+    assert!(read(&mut rt, |s| s.provision.submission.is_none()));
+
+    // Leaving and returning to the same picker must not revive the old review.
+    rt.update(|s, tx| assert!(s.back(tx)));
+    rt.frame(0.0);
+    assert_eq!(read(&mut rt, |s| s.nav.open_target().cloned()), Some(prior));
+    assert_eq!(
+        read(&mut rt, |s| s.sidebar_effective_scope()),
+        Some(prior_scope.clone())
+    );
+    assert_eq!(read(&mut rt, |s| s.sidebar.search.text.clone()), "Scratch");
+    open_add(&mut rt);
+    pump(&mut rt, "fresh local folder picker", |nodes| {
+        node(nodes, "add-project-native-choose").is_some()
+    });
+    assert!(node(&tree(&rt), &review).is_none());
+    act(&mut rt, "add-project-native-choose", Action::Click);
+    rt.resolve_file_dialog(Some(path.clone().into())).unwrap();
+    rt.frame(0.0);
+    act(&mut rt, &confirm, Action::Click);
+    pump(&mut rt, "fresh explicit owning-root review", |nodes| {
+        node(nodes, &review).is_some()
+    });
+    act(&mut rt, &review, Action::Click);
+    pump(
+        &mut rt,
+        "uncertain Add can only check its receipt",
+        |nodes| node(nodes, "provision-receipt").is_some(),
+    );
+    assert!(crate::tests::has_state(
+        &node(&tree(&rt), &confirm).unwrap(),
+        "disabled"
+    ));
+    assert_eq!(
+        read(&mut rt, |s| s.sidebar_effective_scope()),
+        Some(prior_scope)
+    );
+    act(&mut rt, "provision-receipt", Action::Click);
+    let lead = Target::worker("local", "Atlas lead", "block:fixture-lead");
+    pump(&mut rt, "the exact returned lead conversation", |nodes| {
+        node(nodes, &lead.key("composer")).is_some()
+    });
+    assert_eq!(read(&mut rt, |s| s.nav.open_target().cloned()), Some(lead));
+    assert_eq!(
+        read(&mut rt, |s| s.sidebar_effective_scope()),
+        Some(crate::sidebar::Scope::Project {
+            host: "local".into(),
+            key: json!(["local", root]).to_string(),
+        })
+    );
+    assert!(read(&mut rt, |s| s.sidebar.query().is_empty()));
+}
+
+#[test]
+fn local_add_project_requires_receipt_lookup_from_the_same_owner() {
+    let (mut rt, root) = window("add-no-lookup");
+    let path = format!("{root}/nested");
+    let confirm = crate::model::encode_key("add-project-confirm", ["local", path.as_str()]);
+    rt.update(|s, tx| s.follow("/projects/add", tx));
+    pump(&mut rt, "local folder picker", |nodes| {
+        node(nodes, "add-project-native-choose").is_some()
+    });
+    act(&mut rt, "add-project-native-choose", Action::Click);
+    rt.resolve_file_dialog(Some(path.clone().into())).unwrap();
+    rt.frame(0.0);
+    assert!(read(&mut rt, |s| {
+        let client = &s.live.as_ref().unwrap().client;
+        client.writable("local", "project.lead.open").is_ok()
+            && client.offers("local", "project.inspect")
+            && !client.offers("local", "provisioning.lookup")
+    }));
+    let action = node(&tree(&rt), &confirm).unwrap();
+    assert!(crate::tests::has_state(&action, "disabled"));
+    assert_eq!(
+        action["description"],
+        format!("Selected {path} on This Mac. Adding projects is unavailable here.")
+    );
+    assert!(read(&mut rt, |s| !s.provision.busy()));
+}
+
+#[test]
+fn local_add_project_rejects_an_ambiguous_owner_without_a_launch() {
+    let (mut rt, root) = window("add-ambiguous");
+    let path = format!("{root}/nested");
+    let confirm = crate::model::encode_key("add-project-confirm", ["local", path.as_str()]);
+    let review = crate::model::encode_key("add-project-confirm-owner", ["local", path.as_str()]);
+    rt.update(|s, tx| s.follow("/projects/add", tx));
+    pump(&mut rt, "local folder picker", |nodes| {
+        node(nodes, "add-project-native-choose").is_some()
+    });
+    act(&mut rt, "add-project-native-choose", Action::Click);
+    rt.resolve_file_dialog(Some(path.into())).unwrap();
+    rt.frame(0.0);
+    act(&mut rt, &confirm, Action::Click);
+    pump(&mut rt, "invalid owner identity refused", |nodes| {
+        node(nodes, "provision-error").is_some()
+    });
+    assert!(node(&tree(&rt), &review).is_none());
+    assert!(read(&mut rt, |s| s.provision.submission.is_none()));
+}
+
+#[test]
 fn recent_directories_follow_live_local_boards_and_can_be_picked_without_launching() {
     let mut rt = window_sized((1280.0, 900.0));
     let fixture: Value = serde_json::from_str(include_str!(
@@ -606,4 +1085,209 @@ fn project_attention_reads_only_current_owner_portfolio_and_keeps_reports_separa
         rt.frame(0.0);
     }
     assert!(read(&mut rt, |s| s.provision.submission.is_none()));
+}
+
+#[test]
+fn remote_add_project_requires_exact_authenticated_owner_and_recovers_one_launch() {
+    let relay = include_str!("../../../tests/fixtures/rune/remote-add-project-relay.py");
+    let root = "/fixture/Project";
+    let path = "/fixture/Project/nested";
+    let folder = crate::model::encode_key("add-project-folder", ["studio", path]);
+    let confirm = crate::model::encode_key("add-project-confirm", ["studio", path]);
+    let review = crate::model::encode_key("add-project-confirm-owner", ["studio", path]);
+    for mode in [
+        "uncertain",
+        "late-switch",
+        "raw",
+        "no-lookup",
+        "wrong-root",
+        "wrong-host",
+    ] {
+        let log =
+            std::env::temp_dir().join(format!("rune-remote-add-{}-{mode}", std::process::id()));
+        let _ = std::fs::remove_file(&log);
+        let records = || {
+            std::fs::read_to_string(&log)
+                .unwrap_or_default()
+                .lines()
+                .map(|line| serde_json::from_str::<Value>(line).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let mut rt = window_sized((1280., 900.));
+        rt.update(|s, tx| {
+            s.connect(
+                ["local", "studio"]
+                    .into_iter()
+                    .map(|host| {
+                        (
+                            host.into(),
+                            ["python3", "-c", relay, host, mode, log.to_str().unwrap()]
+                                .map(str::to_owned)
+                                .to_vec(),
+                        )
+                    })
+                    .collect(),
+                Arc::new(|| {}),
+            );
+            s.follow("/projects/add", tx);
+        });
+        pump(&mut rt, "opened Add Project picker", |nodes| {
+            node(nodes, "add-project-host").is_some()
+        });
+        act(&mut rt, "add-project-host", Action::Click);
+        pump(&mut rt, "selected synthetic desktop owner", |nodes| {
+            crate::tests::labelled(nodes, "add-project-host:studio", "studio")
+        });
+        act(&mut rt, "add-project-host:studio", Action::Click);
+        pump(&mut rt, "desktop owner's private folder", |nodes| {
+            node(nodes, &folder).is_some()
+        });
+        act(&mut rt, &folder, Action::Click);
+        pump(&mut rt, "desktop owner's exact selected path", |nodes| {
+            node(nodes, &confirm).is_some()
+        });
+        let action = node(&tree(&rt), &confirm).unwrap();
+        assert_eq!(
+            crate::tests::has_state(&action, "disabled"),
+            matches!(mode, "raw" | "no-lookup"),
+            "{mode}"
+        );
+        assert!(
+            records().is_empty(),
+            "folder selection must not inspect or launch"
+        );
+        if matches!(mode, "raw" | "no-lookup") {
+            drop(rt);
+            continue;
+        }
+        act(&mut rt, &confirm, Action::Click);
+        if matches!(mode, "wrong-root" | "wrong-host") {
+            pump(&mut rt, "ambiguous owner refused", |nodes| {
+                node(nodes, "provision-error").is_some()
+            });
+            assert!(node(&tree(&rt), &review).is_none());
+            assert_eq!(records().len(), 1);
+        } else {
+            pump(&mut rt, "explicit remote owning project review", |nodes| {
+                node(nodes, &review).is_some()
+            });
+            assert_eq!(
+                node(&tree(&rt), &review).unwrap()["description"],
+                format!("Open the owning project {root} on studio for the selected folder {path}.")
+            );
+            assert_eq!(records().len(), 1);
+            // A-B-A must re-inspect even though the chosen path and owner name are identical.
+            act(&mut rt, "add-project-host", Action::Click);
+            act(&mut rt, "add-project-host:local", Action::Click);
+            assert!(node(&tree(&rt), &review).is_none());
+            act(&mut rt, "add-project-host", Action::Click);
+            act(&mut rt, "add-project-host:studio", Action::Click);
+            pump(&mut rt, "fresh desktop folder", |nodes| {
+                node(nodes, &folder).is_some()
+            });
+            act(&mut rt, &folder, Action::Click);
+            pump(&mut rt, "same path needs fresh approval", |nodes| {
+                node(nodes, &confirm).is_some()
+            });
+            assert!(node(&tree(&rt), &review).is_none());
+            act(&mut rt, &confirm, Action::Click);
+            pump(&mut rt, "fresh remote review", |nodes| {
+                node(nodes, &review).is_some()
+            });
+            act(&mut rt, &review, Action::Click);
+            pump(
+                &mut rt,
+                "only receipt recovery after ambiguous launch",
+                |nodes| node(nodes, "provision-receipt").is_some(),
+            );
+            assert!(crate::tests::has_state(
+                &node(&tree(&rt), &confirm).unwrap(),
+                "disabled"
+            ));
+            let before = records();
+            assert_eq!(
+                before
+                    .iter()
+                    .filter(|r| r[1] == "project.lead.open")
+                    .count(),
+                1
+            );
+            if mode == "late-switch" {
+                act(&mut rt, "add-project-host", Action::Click);
+                act(&mut rt, "add-project-host:local", Action::Click);
+                assert!(node(&tree(&rt), &confirm).is_none());
+                let check = node(&tree(&rt), "provision-receipt").unwrap();
+                assert!(
+                    check["description"]
+                        .as_str()
+                        .unwrap()
+                        .contains("original owner on studio")
+                );
+            }
+            act(&mut rt, "provision-receipt", Action::Click);
+            let lead = Target::worker("studio", "Fixture lead", "block:fixture-peer-lead");
+            if mode == "late-switch" {
+                pump(
+                    &mut rt,
+                    "late receipt visible without stealing another owner's picker",
+                    |nodes| node(nodes, "provision-outcome").is_some(),
+                );
+                assert_eq!(
+                    read(&mut rt, |s| s.nav.selection.clone()),
+                    Selection::AddProject
+                );
+                assert!(node(&tree(&rt), &lead.key("composer")).is_none());
+                assert!(
+                    node(&tree(&rt), "provision-outcome").unwrap()["name"]
+                        .as_str()
+                        .unwrap()
+                        .contains("Fixture lead was opened on studio")
+                );
+            } else {
+                pump(
+                    &mut rt,
+                    "exact remote receipt selects the owner's conversation",
+                    |nodes| node(nodes, &lead.key("composer")).is_some(),
+                );
+                assert_eq!(read(&mut rt, |s| s.nav.open_target().cloned()), Some(lead));
+                let launch = records()
+                    .into_iter()
+                    .find(|row| row[1] == "project.lead.open")
+                    .unwrap();
+                assert_eq!(
+                    launch[2]["expectedProject"],
+                    json!(["studio", root]).to_string()
+                );
+                assert_eq!(
+                    read(&mut rt, |s| s.sidebar_effective_scope()),
+                    Some(crate::sidebar::Scope::Project {
+                        host: "studio".into(),
+                        key: json!(["studio", root]).to_string(),
+                    })
+                );
+            }
+            let after = records();
+            assert!(after.iter().all(|record| record[0] == "studio"));
+            assert_eq!(
+                after
+                    .iter()
+                    .filter(|record| record[1] == "project.lead.open")
+                    .count(),
+                1
+            );
+            assert_eq!(
+                after
+                    .iter()
+                    .filter(|record| record[1] == "provisioning.lookup")
+                    .count(),
+                1
+            );
+            assert_eq!(
+                before.last().unwrap()[2]["requestId"],
+                after.last().unwrap()[2]["requestId"]
+            );
+        }
+        drop(rt);
+        let _ = std::fs::remove_file(&log);
+    }
 }

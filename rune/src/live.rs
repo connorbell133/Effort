@@ -485,6 +485,7 @@ impl Shell {
         for update in &updates {
             self.composer.update(update);
             self.archived_chat_update(update);
+            self.archived_report_update(update);
             self.inspector.receive(update);
             match update {
                 Update::Workers {
@@ -522,9 +523,13 @@ impl Shell {
                         self.menu = None;
                     }
                 }
-                Update::Config { host, reply, .. } if host == "local" => {
-                    self.provision.read_reply(reply)
+                Update::Config { host, reply, .. } => {
+                    if host == "local" {
+                        self.provision.read_reply(reply);
+                    }
+                    self.add_project_reply(host, reply);
                 }
+                Update::Connection { host, status: None } => self.add_project_peer_left(host),
                 Update::Diff {
                     target,
                     recorded,
@@ -543,7 +548,10 @@ impl Shell {
                     .changes
                     .failed(&Target::worker(host, session, block), *recorded, code),
                 Update::Host { host, status } if *status != HostStatus::Ready => {
-                    self.dashboard.host_left(host)
+                    self.dashboard.host_left(host);
+                    if *status != HostStatus::RexDown {
+                        self.add_project_peer_left(host);
+                    }
                 }
                 Update::Preview {
                     host,
@@ -834,6 +842,11 @@ impl Live {
                 // Settings applies the config ones ([`Shell::apply`]); the dashboard reads previews.
                 Update::Submissions
                 | Update::ArchiveTranscript { .. }
+                | Update::ArchiveReport { .. }
+                | Update::Failed {
+                    read: Read::ArchiveReport { .. },
+                    ..
+                }
                 | Update::Session { .. }
                 | Update::Archived { .. }
                 | Update::Preview { .. }

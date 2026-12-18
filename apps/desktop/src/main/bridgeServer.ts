@@ -7,7 +7,7 @@ import { bridgeNames, watchedPassword } from "./bridgeAuth.ts";
 import { writeDesktopHosts } from "./cli.ts";
 import { effortHome, STATE_DIR } from "./localPaths.ts";
 import { httpHandlers } from "@effort/gateway";
-import { legacyConnectionsAvailable, readRoutingSettings } from "@effort/gateway/node";
+import { legacyConnectionsAvailable, privateProjectPeer, readRoutingSettings } from "@effort/gateway/node";
 import { addLocalProject, dictateWith, handlers, noteEvent, runOnEngine, stopHandlers } from "./handlers.ts";
 import { hostPasswords, routeHosts } from "./hosts.ts";
 import { serveBridge } from "./http.ts";
@@ -80,6 +80,7 @@ export function startBridge(sdk?: rex.SdkRelay) {
           },
           subscribe: rex.subscribe,
         },
+        privateProjectPeer: privateProjectPeer(() => rex.desktopOwner("local")),
         auth: () => ({ password: password(), names: names() }),
       }).listen(port, "127.0.0.1");
     },
