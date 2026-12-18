@@ -276,6 +276,13 @@ fn replays_the_navigation_fixture_through_the_window() {
         }
         assert_eq!(expect["outboundCommands"], 0);
         for n in nodes.iter().filter(|n| n["role"] == "button") {
+            if n["key"] == "setup-guide" {
+                assert!(has_state(n, "collapsed"));
+                for action in ["click", "focus", "expand"] {
+                    assert!(n["actions"].as_array().unwrap().iter().any(|a| a == action));
+                }
+                continue;
+            }
             // Only local presentation acts: an effort row's menu trigger, the workspace panel's
             // toggle and its Config disclosure, and burst rows, the dashboard's tabs and Blocks
             // rows (which open a worker), Back and Forward, and
