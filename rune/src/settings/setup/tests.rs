@@ -8,6 +8,12 @@ use super::*;
 use crate::engine::Reads;
 use crate::tests::{act, has_state, node, rect, tree, window_sized};
 
+fn focused_return(rt: &mut rune::Runtime<Shell>, key: &str) {
+    act(rt, key, Action::Focus);
+    assert!(has_state(&node(&tree(rt), key).unwrap(), "focused"));
+    crate::tests::press(rt, rune::Key::Enter);
+}
+
 #[test]
 fn setup_probes_only_executable_metadata() {
     let dir = std::env::temp_dir().join(format!("rune-setup-tools-{}", std::process::id()));
@@ -26,6 +32,8 @@ fn setup_probes_only_executable_metadata() {
 fn sidebar_setup_guide_shares_required_status_and_opens_setup() {
     use crate::tests::{press, read};
     use rune::Key;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static RECHECKS: AtomicUsize = AtomicUsize::new(0);
     let mut rt = window_sized((960.0, 600.0));
     let initial = tree(&rt);
     let trigger = node(&initial, "setup-guide").unwrap();
@@ -53,7 +61,7 @@ fn sidebar_setup_guide_shares_required_status_and_opens_setup() {
         node(&initial, "setup-guide-progress").unwrap()["description"],
         "Status unknown"
     );
-    act(&mut rt, "setup-guide", Action::Click);
+    focused_return(&mut rt, "setup-guide");
     assert!(node(&tree(&rt), "setup-guide-popup").is_some());
     assert!(has_state(
         &node(&tree(&rt), "setup-guide-check-again").unwrap(),
@@ -128,17 +136,21 @@ fn sidebar_setup_guide_shares_required_status_and_opens_setup() {
         "disabled"
     ));
     rt.update(|s, _| {
-        s.global_setup.probe = Some(|| Tools {
-            rex: true,
-            github: true,
+        s.global_setup.probe = Some(|| {
+            RECHECKS.fetch_add(1, Ordering::SeqCst);
+            Tools {
+                rex: true,
+                github: true,
+            }
         });
     });
-    act(&mut rt, "setup-guide-check-again", Action::Click);
+    focused_return(&mut rt, "setup-guide-check-again");
     crate::tests::pump(&mut rt, "refreshed guide metadata", |nodes| {
         node(nodes, "setup-guide-issue-github").is_none()
             && node(nodes, "setup-guide-issue-github-auth").is_some()
     });
-    act(&mut rt, "setup-guide-open-setup", Action::Click);
+    assert_eq!(RECHECKS.load(Ordering::SeqCst), 1);
+    focused_return(&mut rt, "setup-guide-open-setup");
     assert!(node(&tree(&rt), "setup-guide-popup").is_none());
     assert!(node(&tree(&rt), "setup-readiness").is_some());
     assert_eq!(
@@ -155,6 +167,7 @@ fn sidebar_setup_guide_shares_required_status_and_opens_setup() {
         node(&tree(&rt), "setup-guide-progress").unwrap()["description"],
         "3/5"
     );
+    assert_eq!(RECHECKS.load(Ordering::SeqCst), 1);
 }
 
 #[test]
@@ -383,7 +396,7 @@ fn optional_reminder_fingerprint_survives_rechecks_and_restores_without_hiding_r
             .unwrap()
             .contains("Restore it in Settings")
     );
-    act(&mut rt, "setup-guide-dismiss-harness-auth", Action::Click);
+    focused_return(&mut rt, "setup-guide-dismiss-harness-auth");
     let nodes = tree(&rt);
     assert!(node(&nodes, "setup-guide-issue-harness-auth").is_none());
     assert!(has_state(
@@ -437,7 +450,7 @@ fn optional_reminder_fingerprint_survives_rechecks_and_restores_without_hiding_r
     act(&mut rt, "setup-guide-open-setup", Action::Click);
     let show = node(&tree(&rt), "setup-show-reminder-harness-auth").unwrap();
     assert_eq!(show["name"], "Show reminder: codex authentication");
-    act(&mut rt, "setup-show-reminder-harness-auth", Action::Click);
+    focused_return(&mut rt, "setup-show-reminder-harness-auth");
     assert!(node(&tree(&rt), "setup-show-reminder-harness-auth").is_none());
     assert!(has_state(
         &node(&tree(&rt), "settings-section-setup").unwrap(),
@@ -492,7 +505,7 @@ fn custom_harness_reminder_can_use_fixed_settings_identity_without_inventing_aut
         node(&nodes, "setup-guide-dismiss-harness").unwrap()["name"],
         "Dismiss reminder: Default harness"
     );
-    act(&mut rt, "setup-guide-dismiss-harness", Action::Click);
+    focused_return(&mut rt, "setup-guide-dismiss-harness");
     let nodes = tree(&rt);
     assert!(node(&nodes, "setup-guide-issue-harness").is_none());
     assert_eq!(
@@ -726,14 +739,14 @@ fn global_setup_retains_results_through_refresh_and_keeps_credentials_out_of_the
     rt.frame(0.0);
     assert!(node(&tree(&rt), "setup-stale").is_some());
 
-    act(&mut rt, "setup-view-incidents", Action::Click);
+    focused_return(&mut rt, "setup-view-incidents");
     let nodes = tree(&rt);
     assert!(has_state(
         &node(&nodes, "setup-view-incidents").unwrap(),
         "expanded"
     ));
     assert!(node(&nodes, "setup-incidents-unavailable").is_some());
-    act(&mut rt, "setup-view-incidents", Action::Click);
+    focused_return(&mut rt, "setup-view-incidents");
     assert!(node(&tree(&rt), "setup-incidents-unavailable").is_none());
 }
 
@@ -969,12 +982,12 @@ fn actual_setup_controls_use_private_action_pipe_and_clear_the_secure_draft() {
     }
     // Optional harness and GitHub readiness do not start the credential action
     // helper in the compact guide. Only full Setup owns the secure editor.
-    act(&mut rt, "setup-guide", Action::Click);
+    focused_return(&mut rt, "setup-guide");
     assert!(!dir.join("calls.txt").exists());
-    act(&mut rt, "setup-guide-check-again", Action::Click);
+    focused_return(&mut rt, "setup-guide-check-again");
     until!(node(&tree(&rt), "setup-guide-check-again").is_some_and(|n| !has_state(&n, "disabled")));
     assert!(!dir.join("calls.txt").exists());
-    act(&mut rt, "setup-guide-open-setup", Action::Click);
+    focused_return(&mut rt, "setup-guide-open-setup");
     assert!(node(&tree(&rt), "setup-guide-popup").is_none());
     until!(node(&tree(&rt), "setup-linear-key").is_some());
     let nodes = tree(&rt);
@@ -990,7 +1003,7 @@ fn actual_setup_controls_use_private_action_pipe_and_clear_the_secure_draft() {
         fs::read_to_string(dir.join("calls.txt")).unwrap(),
         "hello\n"
     );
-    act(&mut rt, "setup-check-again", Action::Click);
+    focused_return(&mut rt, "setup-check-again");
     until!(
         node(&tree(&rt), "setup-status-linear").unwrap()["description"]
             .as_str()
@@ -1007,6 +1020,21 @@ fn actual_setup_controls_use_private_action_pipe_and_clear_the_secure_draft() {
     });
     rt.frame(0.0);
     assert!(!format!("{:?}", tree(&rt)).contains(CANDIDATE));
+    focused_return(&mut rt, "setup-linear-key");
+    assert!(has_state(
+        &node(&tree(&rt), "setup-linear-key").unwrap(),
+        "focused"
+    ));
+    rt.update(|s, _| {
+        assert_eq!(
+            s.global_setup.actions.client.keys().draft().len(),
+            CANDIDATE.len()
+        );
+    });
+    assert_eq!(
+        fs::read_to_string(dir.join("calls.txt")).unwrap(),
+        "hello\nlinear.status\n"
+    );
     for dark in [false, true] {
         use crate::settings::appearance::Mode;
         rt.update(|s, _| s.appearance.prefs.mode = if dark { Mode::Dark } else { Mode::Light });
@@ -1031,7 +1059,7 @@ fn actual_setup_controls_use_private_action_pipe_and_clear_the_secure_draft() {
         };
         assert_eq!(find("setup-linear-key").fill, field_fill);
     }
-    act(&mut rt, "setup-linear-save-key", Action::Click);
+    focused_return(&mut rt, "setup-linear-save-key");
     until!(node(&tree(&rt), "setup-linear-refresh").is_some());
     rt.update(|s, _| {
         assert!(s.global_setup.actions.client.keys().draft().is_empty());
@@ -1044,10 +1072,10 @@ fn actual_setup_controls_use_private_action_pipe_and_clear_the_secure_draft() {
             Some((Source::Saved, Identity::Ready))
         );
     });
-    act(&mut rt, "setup-linear-refresh", Action::Click);
+    focused_return(&mut rt, "setup-linear-refresh");
     until!(node(&tree(&rt), "setup-linear-refresh").is_none());
 
-    act(&mut rt, "setup-terminal-preview-github-auth", Action::Click);
+    focused_return(&mut rt, "setup-terminal-preview-github-auth");
     until!(node(&tree(&rt), "setup-terminal-confirm").is_some_and(|n| !has_state(&n, "disabled")));
     assert!(has_state(
         &node(&tree(&rt), "setup-terminal-cancel").unwrap(),
@@ -1059,15 +1087,15 @@ fn actual_setup_controls_use_private_action_pipe_and_clear_the_secure_draft() {
         confirmation[1] >= viewport[1] - 0.1
             && confirmation[1] + confirmation[3] <= viewport[1] + viewport[3] + 0.1
     });
-    act(&mut rt, "setup-terminal-cancel", Action::Click);
+    focused_return(&mut rt, "setup-terminal-cancel");
     assert!(node(&tree(&rt), "setup-terminal-confirm").is_none());
     assert!(has_state(
         &node(&tree(&rt), "setup-terminal-preview-github-auth").unwrap(),
         "focused"
     ));
-    act(&mut rt, "setup-terminal-preview-github-auth", Action::Click);
+    focused_return(&mut rt, "setup-terminal-preview-github-auth");
     until!(node(&tree(&rt), "setup-terminal-confirm").is_some_and(|n| !has_state(&n, "disabled")));
-    act(&mut rt, "setup-terminal-confirm", Action::Click);
+    focused_return(&mut rt, "setup-terminal-confirm");
     until!(
         node(&tree(&rt), "setup-action-status").is_some_and(|n| n["label"]
             .as_str()
@@ -1079,7 +1107,7 @@ fn actual_setup_controls_use_private_action_pipe_and_clear_the_secure_draft() {
     );
     // Wait for the one fake opener receipt before requesting removal.
     until!(node(&tree(&rt), "setup-linear-remove-key").is_some_and(|n| !has_state(&n, "disabled")));
-    act(&mut rt, "setup-linear-remove-key", Action::Click);
+    focused_return(&mut rt, "setup-linear-remove-key");
     assert!(has_state(
         &node(&tree(&rt), "setup-linear-cancel-remove").unwrap(),
         "focused"
@@ -1090,13 +1118,13 @@ fn actual_setup_controls_use_private_action_pipe_and_clear_the_secure_draft() {
         confirmation[1] >= viewport[1] - 0.1
             && confirmation[1] + confirmation[3] <= viewport[1] + viewport[3] + 0.1
     });
-    act(&mut rt, "setup-linear-cancel-remove", Action::Click);
+    focused_return(&mut rt, "setup-linear-cancel-remove");
     assert!(has_state(
         &node(&tree(&rt), "setup-linear-remove-key").unwrap(),
         "focused"
     ));
-    act(&mut rt, "setup-linear-remove-key", Action::Click);
-    act(&mut rt, "setup-linear-confirm-remove", Action::Click);
+    focused_return(&mut rt, "setup-linear-remove-key");
+    focused_return(&mut rt, "setup-linear-confirm-remove");
     until!(
         node(&tree(&rt), "setup-status-linear").unwrap()["description"]
             .as_str()

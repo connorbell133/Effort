@@ -196,6 +196,7 @@ pub(crate) fn guide(state: &State, p: &Palette) -> El {
         .expanded(state.guide_open)
         .focusable(true)
         .focus_ring(2.0, -2.0, p.ring)
+        .press_on_return()
         .hover_fill(p.accent)
         .on_press(|s: &mut Shell, tx: &mut Tx| s.open_setup_guide(tx))
         .border(1.0, p.border)
@@ -232,6 +233,7 @@ pub(crate) fn guide_popup(state: &State, width: f32, p: &Palette) -> El {
     actions = actions.child(if can_check {
         retry
             .autofocus()
+            .press_on_return()
             .hover_fill(p.accent)
             .on_press(|s: &mut Shell, tx: &mut Tx| s.check_global_setup(tx))
     } else {
@@ -239,7 +241,7 @@ pub(crate) fn guide_popup(state: &State, width: f32, p: &Palette) -> El {
     });
     let open = row().key(GUIDE_OPEN).role("link").label("Open Setup")
         .description("Open Settings, Setup on this Mac, with the full local setup checks and incident history.")
-        .focusable(true).h(28.0).px(8.0).center_y().radius(4.0).hover_fill(p.accent)
+        .focusable(true).press_on_return().h(28.0).px(8.0).center_y().radius(4.0).hover_fill(p.accent)
         .on_press(|s: &mut Shell, tx: &mut Tx| s.open_setup_from_guide(tx))
         .child(text("Open Setup").font(XS).color(p.fg).spans(vec![Span::new(0, "Open Setup".len()).underline(p.fg)]));
     actions = actions.child(if can_check { open } else { open.autofocus() });
@@ -434,6 +436,7 @@ fn action_button(
         );
     if enabled {
         button
+            .press_on_return()
             .hover_fill(if primary { p.fg.alpha(0.9) } else { p.accent })
             .on_press(press)
     } else {
@@ -554,6 +557,7 @@ fn terminal_trigger(id: &'static str, enabled: bool, p: &Palette) -> El {
         .child(icon(&theme::TERMINAL, 14.0).color(p.fg).a11y_hidden());
     if enabled {
         button
+            .press_on_return()
             .hover_fill(p.accent)
             .on_press(move |s: &mut Shell, tx: &mut Tx| {
                 s.global_setup.actions.request_terminal(id, tx);
@@ -622,6 +626,7 @@ fn readiness(state: &State, p: &Palette) -> El {
         );
     if can_check {
         action = action
+            .press_on_return()
             .hover_fill(p.accent)
             .on_press(|s: &mut Shell, tx: &mut Tx| s.check_global_setup(tx));
     } else {
@@ -880,7 +885,7 @@ fn reminder_button(item: &Check, dismiss: bool, p: &Palette) -> El {
     row().key(format!("{id}-{}", item.id)).role("button")
         .label(format!("{}: {}", if dismiss { "Dismiss reminder" } else { label }, item.label))
         .description(if dismiss { "Hide this optional setup reminder from the guide and progress count. Restore it in Settings, Setup." } else { "Restore this optional setup reminder to the guide and progress count." })
-        .focusable(true).focus_ring(2.0, -2.0, p.ring).center_y().h(28.0).px(8.0).radius(6.0)
+        .focusable(true).press_on_return().focus_ring(2.0, -2.0, p.ring).center_y().h(28.0).px(8.0).radius(6.0)
         .hover_fill(p.accent)
         .on_press(move |s: &mut Shell, tx: &mut Tx| s.set_setup_reminder(&key, dismiss, tx))
         .child(text(label).font(XS_MEDIUM).color(p.fg))
@@ -1160,6 +1165,7 @@ fn history(state: &State, p: &Palette) -> El {
         .expanded(open)
         .focusable(true)
         .focus_ring(2.0, -2.0, p.ring)
+        .press_on_return()
         .center_y()
         .gap(2.0)
         .on_press(|s: &mut Shell, tx: &mut Tx| s.toggle_local_incidents(tx))
