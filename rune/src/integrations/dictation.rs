@@ -178,6 +178,8 @@ pub fn find(apps: &[PathBuf], is_effort: impl Fn(&Path) -> bool) -> Found {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Ask {
     Hello,
+    /// The Ollama models installed on this Mac that take audio, as the desktop's Voice lists them.
+    Models,
     State {
         start: bool,
         model: String,
@@ -225,6 +227,54 @@ impl Model {
 
 /// `DEFAULT_DICTATION_MODEL`.
 pub const WHISPER: &str = "whisper";
+/// `OLLAMA_DICTATION_PREFIX`.
+pub const OLLAMA: &str = "ollama/";
+
+/// Whether Ollama could list its models (`OllamaDictationModels`' `state`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ollama {
+    Ready,
+    /// Not running, or not answering on this Mac.
+    Offline,
+    /// Older than 0.40.
+    Unsupported,
+    /// Some models could not be checked for audio.
+    Partial,
+}
+
+/// The helper's `models` answer: Ollama's state and its local models that take audio. The
+/// helper already leaves out cloud and remote models and those without audio.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Models {
+    pub ollama: Ollama,
+    pub names: Vec<String>,
+}
+
+impl Models {
+    pub fn parse(ok: &serde_json::Value) -> Option<Self> {
+        let ollama = match ok["ollama"]["state"].as_str()? {
+            "ready" => Ollama::Ready,
+            "offline" => Ollama::Offline,
+            "unsupported" => Ollama::Unsupported,
+            "partial" => Ollama::Partial,
+            _ => return None,
+        };
+        let names = ok["ollama"]["names"]
+            .as_array()?
+            .iter()
+            .map(|n| n.as_str().map(str::to_owned))
+            .collect::<Option<_>>()?;
+        Some(Self { ollama, names })
+    }
+
+    /// Whether `model` can be saved now: Whisper, or one of these Ollama models.
+    pub fn offers(&self, model: &str) -> bool {
+        model == WHISPER
+            || model
+                .strip_prefix(OLLAMA)
+                .is_some_and(|name| self.names.iter().any(|n| n == name))
+    }
+}
 
 /// The words an effort's Board knows, general to specific: the effort and its PRs' repos, the
 /// other blocks', then `block`'s own (its name, branch, folder and PRs' repos). As `boardTerms`.
@@ -418,6 +468,7 @@ impl Helper {
     pub fn send(&mut self, id: u64, ask: &Ask) -> Result<(), String> {
         let request = match ask {
             Ask::Hello => serde_json::json!({"id": id, "op": "hello"}),
+            Ask::Models => serde_json::json!({"id": id, "op": "models"}),
             Ask::State { start, model } => {
                 serde_json::json!({"id": id, "op": "state", "start": start, "model": model})
             }

@@ -1629,11 +1629,20 @@ fn transcript(s: &Shell, target: &Target, session: &Session, worker: &Worker, p:
         } else {
             2.0 + 4.0
         };
-        let body = text(line.text.as_str())
-            .key(format!("{messages}:{i}"))
-            .wrap()
-            .font(theme::MESSAGE)
-            .color(p.fg);
+        let to = format!(
+            "{} in {} on host {}",
+            worker.name, session.name, session.host
+        );
+        let body = crate::code_block::view::message(
+            s,
+            target,
+            line.id.as_deref(),
+            i,
+            format!("{messages}:{i}"),
+            &line.text,
+            &to,
+            p,
+        );
         let author = format!("{}:{i}", target.key("message-author"));
         let row = match &line.author {
             Author::Worker => col().child(body),
@@ -2245,7 +2254,7 @@ fn mic_button(
     blocked: Option<&str>,
     p: &Palette,
 ) -> Option<El> {
-    let model = s.mic.shown(target)?;
+    let model = s.mic.shown()?;
     let recording = s.mic.recording(target);
     let asking = s.mic.asking(target);
     let mut el = row()

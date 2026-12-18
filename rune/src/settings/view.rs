@@ -69,7 +69,7 @@ pub fn modal(s: &Shell, state: &State, window: f32, p: &Palette) -> El {
         .role("dialog")
         .label("Settings")
         .description(
-            "Settings: this device's appearance and notifications, an effort's checkout policy and project setup on its own host, and the blocks efforts closed. Escape or Close returns to the conversation.",
+            "Settings: this device's appearance, notifications and dictation model, an effort's checkout policy and project setup on its own host, and the blocks efforts closed. Escape or Close returns to the conversation.",
         )
         // `initialFocus={popupRef}`: the surface, not its first control, so no ring shows.
         .focusable(true)
@@ -121,6 +121,7 @@ pub fn modal(s: &Shell, state: &State, window: f32, p: &Palette) -> El {
         .child(popup)
         .children(match &state.page {
             Page::Appearance(page) => page.menu.map(|m| super::appearance::view::options(s, m, p)),
+            Page::Voice(page) => page.menu.then(|| super::voice::view::options(s, page, p)),
             Page::Notifications | Page::Agents | Page::Archived(_) => None,
         })
 }
@@ -194,7 +195,7 @@ fn close(full: bool, p: &Palette) -> El {
 /// A nav row: its ID, label and icon.
 type NavItem = (&'static str, &'static str, &'static Icon);
 
-/// `SettingsSidebarNav`'s sections, by group. Appearance and Agents have a page in this build.
+/// `SettingsSidebarNav`'s sections, by group.
 const SECTIONS: [(&str, &[NavItem]); 2] = [
     (
         "This device",
@@ -322,6 +323,7 @@ fn nav_item(
             Section::Agents => {
                 "Settings for the effort shown, on its own host: its checkout policy and project setup."
             }
+            Section::Voice => "This Mac's dictation: the model every effort transcribes speech with.",
             Section::Archived => {
                 "The blocks each effort closed, read from the effort's own host and grouped by effort. Read-only."
             }
@@ -351,6 +353,7 @@ fn body(s: &Shell, state: &State, p: &Palette) -> El {
     match &state.page {
         Page::Appearance(page) => return super::appearance::view::page(s, page, body, p),
         Page::Notifications => return body.child(super::notifications::view::page(s, p)),
+        Page::Voice(page) => return super::voice::view::page(s, page, body, p),
         Page::Archived(page) => return body.children(super::archived::view::page(s, page, p)),
         Page::Agents => {}
     }
@@ -960,13 +963,13 @@ pub fn discard_dialog(state: &State, p: &Palette) -> Option<El> {
     )
 }
 
-/// `SettingsSection` around a `SettingsGroup` (`rounded-xl border border-border/60 bg-card/40 shadow-xs/5`), its rows ruled
-/// apart (`border-border/50`).
+/// `SettingsSection` around a [`card`].
 pub(super) fn group(key: &str, title: &str, description: &str, rows: Vec<El>, p: &Palette) -> El {
     section(key.to_owned(), title, description, None, p).child(card(key, rows, p))
 }
 
-/// `SettingsGroup`'s card alone, keyed `{key}-group`.
+/// `SettingsGroup` (`rounded-xl border border-border/60 bg-card/40 shadow-xs/5`), its rows ruled
+/// apart (`border-border/50`) and keyed `{key}-group`.
 pub(super) fn card(key: &str, rows: Vec<El>, p: &Palette) -> El {
     let mut card = col()
         .key(format!("{key}-group"))
