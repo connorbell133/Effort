@@ -15,6 +15,8 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "0c088668f4ddad92ceab8
 rune-notify = { git = "https://github.com/anomalyco/rune", rev = "0c088668f4ddad92ceab898561adced221d9dfbe" }
 # Parse recorded transcript Markdown at the same revision as the native rich-text renderer.
 rune-markdown = { git = "https://github.com/anomalyco/rune", rev = "0c088668f4ddad92ceab898561adced221d9dfbe" }
+# Native settled code-fence color spans use the offline lexer from the same Rune revision.
+rune-highlights = { git = "https://github.com/anomalyco/rune", rev = "0c088668f4ddad92ceab898561adced221d9dfbe" }
 # Validate external Markdown link destinations before exposing an action.
 url = "2.5"
 # Decodes the shared navigation fixture; Rune's tooling already builds it.
