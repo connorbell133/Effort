@@ -1,4 +1,6 @@
-use rune::{El, ScrollSpec, TextEdit, Tx, col, icon, row, text, text_input};
+use rune::{
+    Align, El, Key, Mods, ScrollSpec, Side, TextEdit, Tx, col, icon, row, text, text_input,
+};
 
 use super::ProjectRef;
 use crate::Shell;
@@ -185,32 +187,19 @@ pub fn page(s: &Shell, pane: El, inset: f32, window: f32, p: &Palette) -> El {
     )
 }
 
-fn field(
-    key: &str,
-    label: &str,
-    help: &str,
-    edit: &TextEdit,
-    lens: impl for<'a> Fn(&'a mut Shell) -> &'a mut TextEdit + 'static,
-    enabled: bool,
-    p: &Palette,
-) -> El {
+fn field(label: &str, help: &str, input: El, p: &Palette) -> El {
     col()
         .gap(6.0)
         .child(
             text(label.to_owned())
-                .font(SM_MEDIUM)
+                .font(SM_MEDIUM.lh(16.0))
                 .color(p.fg)
                 .a11y_hidden(),
         )
+        // Input.tsx puts the one-point frame outside the input. Autocomplete
+        // positions its popup against the inner control, including at narrow widths.
         .child(
-            text_input(edit, SM)
-                .key(key.to_owned())
-                .label(label.to_owned())
-                .description(help.to_owned())
-                .single_line()
-                // The renderer's small field is 26 px inside a 1 px input border.
-                .h(28.0)
-                .px(9.0)
+            col()
                 .radius(8.0)
                 .fill(if p.dark {
                     p.input.alpha(p.input.a * 0.32)
@@ -219,9 +208,7 @@ fn field(
                 })
                 .border(1.0, p.input)
                 .border_layout()
-                .focus_ring(2.0, -2.0, p.ring)
-                .disabled(!enabled)
-                .on_edit(lens),
+                .child(input),
         )
         .child(
             text(help.to_owned())
@@ -232,8 +219,149 @@ fn field(
         )
 }
 
+fn field_input(
+    key: &str,
+    label: &str,
+    help: &str,
+    edit: &TextEdit,
+    lens: impl for<'a> Fn(&'a mut Shell) -> &'a mut TextEdit + 'static,
+    enabled: bool,
+    p: &Palette,
+) -> El {
+    text_input(edit, SM)
+        .key(key.to_owned())
+        .label(label.to_owned())
+        .description(help.to_owned())
+        .single_line()
+        .h(26.0)
+        .px(9.0)
+        .radius(7.0)
+        .focus_ring(2.0, -2.0, p.ring)
+        .disabled(!enabled)
+        .on_edit(lens)
+}
+
+fn folder_option_key(path: &str) -> String {
+    crate::model::encode_key("new-effort-recent", ["local", path])
+}
+
+fn working_directory(s: &Shell, p: &Palette) -> El {
+    let enabled = !s.provision.busy();
+    let dir = &s.provision.form.folder;
+    let recent = s.recent_folders();
+    let help = s
+        .folder_problem()
+        .unwrap_or("Where the orchestrator starts.");
+    let input = field_input(
+        "new-effort-dir",
+        "Working directory",
+        &format!("{help} Use an absolute path on This Mac."),
+        dir,
+        |s| &mut s.provision.form.folder,
+        enabled,
+        p,
+    );
+    let input = input.placeholder(
+        if recent.is_empty() {
+            "Type an absolute path"
+        } else {
+            "Type a path, or pick a recent folder"
+        },
+        p.muted,
+    );
+    if recent.is_empty() || !enabled {
+        return field("Working directory", help, input, p);
+    }
+
+    let typed = dir.text.trim().to_lowercase();
+    let chosen = super::tidy_folder(&dir.text);
+    let show_all = typed.is_empty() || recent.contains(&chosen);
+    let options: Vec<_> = recent
+        .into_iter()
+        .filter(|path| show_all || path.to_lowercase().contains(&typed))
+        .collect();
+    let first = options.first().map(|path| folder_option_key(path));
+    let expanded = s.provision.recent_menu && !options.is_empty();
+    let field_group = col()
+        .key("new-effort-directory-suggestions")
+        .on_focus_within_change(|s: &mut Shell, within, _: &mut Tx| {
+            if !within {
+                s.provision.recent_menu = false;
+            }
+        })
+        .on_key(|s: &mut Shell, event: &rune::KeyEvent, tx: &mut Tx| {
+            if event.key != Key::Escape || !s.provision.recent_menu {
+                return false;
+            }
+            s.provision.recent_menu = false;
+            tx.focus_when_shown("new-effort-dir", true);
+            true
+        })
+        .child(
+            input
+                .expanded(expanded)
+                .on_press(|s: &mut Shell| s.provision.recent_menu = true)
+                .on_key_preview(move |s: &mut Shell, event, tx: &mut Tx| {
+                    if event.key != Key::Down || event.mods != Mods::default() {
+                        return false;
+                    }
+                    let Some(first) = &first else { return false };
+                    s.provision.recent_menu = true;
+                    tx.focus_when_shown(first.clone(), true);
+                    true
+                }),
+        )
+        .children(expanded.then(|| {
+            col()
+                .key("new-effort-recent-options")
+                .role("listbox")
+                .label("Recent working directories")
+                .focus_group()
+                .focus_group_wrap(false)
+                .anchored_fit("new-effort-dir", Side::Bottom, Align::Start, 4.0)
+                .anchored_round()
+                // The renderer portals the popup above the form and its help text.
+                .raise()
+                .w_full()
+                .max_h(208.0)
+                .scroll(ScrollSpec::default())
+                .padding(4.0)
+                .radius(8.0)
+                .fill(p.popover.alpha(1.0))
+                .border(1.0, p.popover_border)
+                .border_layout()
+                .children(options.into_iter().map(|path| {
+                    let selected_path = path.to_owned();
+                    action_surface(
+                        folder_option_key(path),
+                        path,
+                        format!("Use {path} on This Mac as the working directory."),
+                        true,
+                        p,
+                    )
+                    .role("option")
+                    .checked(path == chosen)
+                    .h(28.0)
+                    .child(
+                        text(path.to_owned())
+                            .font(XS.mono())
+                            .color(p.fg)
+                            .truncate()
+                            .a11y_hidden(),
+                    )
+                    .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                        s.pick_recent_folder(&selected_path, tx)
+                    })
+                }))
+        }));
+    field("Working directory", help, field_group, p)
+}
+
 fn new_effort(s: &Shell, p: &Palette) -> El {
     let form = &s.provision.form;
+    let name_help = s.name_problem().unwrap_or(
+        "The Rex session's label. Starts with a letter or digit, then letters, digits, spaces, _ . - (no slash), 64 at most.",
+    );
     let problem = s.start_problem();
     let help = "Validate the directory on this Mac and start the named effort with the shown orchestrator.";
     let start = action_surface(
@@ -272,20 +400,49 @@ fn new_effort(s: &Shell, p: &Palette) -> El {
                 .max_w(448.0)
                 .self_center()
                 .gap(20.0)
-                .child(text("Start a Rex session with an orchestrator in your project.").font(SM).color(p.muted).wrap())
+                .child(
+                    text("Start a Rex session with an orchestrator in your project.")
+                        .font(SM)
+                        .color(p.muted)
+                        .wrap(),
+                )
                 .child(
                     col()
                         .key("new-effort-fields")
                         .gap(16.0)
-                        .child(field("new-effort-name", "Name",
-                            s.name_problem().unwrap_or("The Rex session's label. Starts with a letter or digit, then letters, digits, spaces, _ . - (no slash), 64 at most."),
-                            &form.name, |s| &mut s.provision.form.name, !s.provision.busy(), p))
-                        .child(field("new-effort-dir", "Working directory",
-                            s.folder_problem().unwrap_or("The absolute path where the orchestrator starts."),
-                            &form.folder, |s| &mut s.provision.form.folder, !s.provision.busy(), p))
+                        .child(field(
+                            "Name",
+                            name_help,
+                            field_input(
+                                "new-effort-name",
+                                "Name",
+                                name_help,
+                                &form.name,
+                                |s| &mut s.provision.form.name,
+                                !s.provision.busy(),
+                                p,
+                            )
+                            .placeholder("Payments v2", p.muted),
+                            p,
+                        ))
+                        .child(working_directory(s, p))
                         .child(orchestrator(s, p)),
                 )
-                .child(row().key("new-effort-submit-row").justify_end().child(start))
+                .child(
+                    row()
+                        .key("new-effort-submit-row")
+                        .gap(12.0)
+                        .center_y()
+                        .justify_end()
+                        .children(problem.filter(|_| !s.provision.busy()).map(|reason| {
+                            text(reason)
+                                .key("new-effort-blocker")
+                                .font(XS)
+                                .color(p.muted)
+                                .wrap()
+                        }))
+                        .child(start),
+                )
                 .children(status(s, p)),
         )
 }
@@ -319,6 +476,7 @@ fn orchestrator(s: &Shell, p: &Palette) -> El {
                 s.provision.form.level = None;
             }),
         );
+    let mut has_models = false;
     for (agent, kind) in &s.provision.agents {
         let Some(catalog) = s
             .provision
@@ -328,6 +486,7 @@ fn orchestrator(s: &Shell, p: &Palette) -> El {
         else {
             continue;
         };
+        has_models = true;
         let current = form.agent.as_deref() == Some(agent);
         let choice = agent.clone();
         choices = choices.child(
@@ -386,13 +545,18 @@ fn orchestrator(s: &Shell, p: &Palette) -> El {
         (Some(agent), None) => format!("Choose a model for {agent}."),
         _ => "Claude Code on its default model, in the working directory.".into(),
     };
+    let kind = form
+        .agent
+        .as_ref()
+        .and_then(|agent| s.provision.agents.iter().find(|(name, _)| name == agent))
+        .map_or("claude", |(_, kind)| kind.as_str());
     let mut options = col()
         .key("new-effort-orchestrator")
         .role("group")
         .label("Orchestrator")
         .gap(6.0)
-        .child(text("Orchestrator").font(SM_MEDIUM).color(p.fg))
-        .child(
+        .child(text("Orchestrator").font(SM_MEDIUM.lh(16.0)).color(p.fg))
+        .children(has_models.then(||
             // NewEffortPane's h-48 ModelList keeps the launch action from moving with the catalog.
             col()
                 .key("new-effort-model-panel")
@@ -401,14 +565,19 @@ fn orchestrator(s: &Shell, p: &Palette) -> El {
                 .fill(p.muted_surface.alpha(p.muted_surface.a * 0.40))
                 .border(1.0, p.input)
                 .border_layout()
-                .child(choices),
-        )
+                .child(choices)))
         .child(
-            text(summary)
-                .key("new-effort-orchestrator-selection")
-                .font(XS)
-                .color(p.muted)
-                .wrap(),
+            row()
+                .gap(6.0)
+                .center_y()
+                .child(crate::components::harness_mark(kind, 12.0, p).a11y_hidden())
+                .child(
+                    text(summary)
+                        .key("new-effort-orchestrator-selection")
+                        .font(XS)
+                        .color(p.muted)
+                        .wrap(),
+                ),
         );
     if let Some(catalog) = catalog.filter(|catalog| !catalog.efforts.is_empty()) {
         let agent = form.agent.as_deref().unwrap_or_default();
@@ -467,7 +636,7 @@ fn orchestrator(s: &Shell, p: &Palette) -> El {
                 .label("Effort")
                 .mt(10.0)
                 .gap(6.0)
-                .child(text("Effort").font(SM_MEDIUM).color(p.fg))
+                .child(text("Effort").font(SM_MEDIUM.lh(16.0)).color(p.fg))
                 .child(levels),
         );
     }
