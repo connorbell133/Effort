@@ -1,5 +1,9 @@
-//! Refine only native captures whose own grammar supplies stable subranges. These rules do not
-//! scan for code outside the token range, infer declarations from nearby source, or rewrite text.
+//! Refine native captures whose grammar supplies stable subranges and immediate lexical context.
+//! Neighboring captures distinguish direct bindings, table names and split string delimiters;
+//! nothing here parses arbitrary surrounding source or rewrites it.
+
+use rune_highlights::Token;
+use std::ops::Range;
 
 use super::Paint;
 
@@ -7,6 +11,30 @@ const PUNCTUATION: (u32, u32) = (0x636363, 0x636363);
 const STRING: (u32, u32) = (0x199f43, 0x5ecc71);
 const ENTITY: (u32, u32) = (0xd5512f, 0xff855e);
 const KEYWORD: (u32, u32) = (0xd32a61, 0xff678d);
+const NAME: (u32, u32) = (0xd5901c, 0xffab16);
+const FUNCTION: (u32, u32) = (0x693acf, 0x9d6afb);
+
+pub(super) struct Neighbor<'a> {
+    pub name: &'static str,
+    pub text: &'a str,
+    pub gap: &'a str,
+}
+
+impl Neighbor<'_> {
+    fn same_line(&self) -> bool {
+        !self.gap.contains(['\n', '\r']) && self.gap.trim_ascii().is_empty()
+    }
+
+    fn escape(&self) -> bool {
+        self.name == "string.escape" && self.gap.is_empty()
+    }
+}
+
+pub(super) struct Neighbors<'a> {
+    pub before: Option<Neighbor<'a>>,
+    pub after: Option<Neighbor<'a>>,
+    pub toml_table: bool,
+}
 
 /// True when the capture received a language-specific treatment instead of its generic color.
 pub(super) fn refine(
@@ -15,7 +43,7 @@ pub(super) fn refine(
     capture: &str,
     text: &str,
     offset: usize,
-    follows_html_equals: bool,
+    neighbors: Neighbors<'_>,
     color: Option<(u32, u32)>,
 ) -> bool {
     match (language, capture) {
@@ -39,7 +67,15 @@ pub(super) fn refine(
         }
         // The HTML lexer identifies complete attribute strings, including their entity text.
         // Restrict this rule to its HTML '=' capture; embedded JS/CSS strings are not attributes.
-        ("html", "string") if follows_html_equals => attribute_string(paint, text, offset),
+        ("html", "string")
+            if neighbors.before.as_ref().is_some_and(|n| {
+                n.name == "punctuation.delimiter.html"
+                    && n.text.trim_ascii() == "="
+                    && n.gap.trim_ascii().is_empty()
+            }) =>
+        {
+            attribute_string(paint, text, offset)
+        }
         // Each of these named captures includes a grammar-defined leading punctuation marker.
         // Keep the remaining capture's generic semantic color, including its original bytes.
         ("css", "selector.class" | "selector.id" | "selector.pseudo")
@@ -62,9 +98,64 @@ pub(super) fn refine(
             };
             return leading_marker(paint, text, offset, marker, name_color);
         }
+        // The lexer identifies a simple variable immediately after a const declaration. It
+        // does not identify subsequent declarators or destructured bindings, which stay generic.
+        ("typescript" | "javascript" | "tsx" | "jsx", "variable")
+            if neighbors.before.as_ref().is_some_and(|n| {
+                n.name == "keyword.declaration" && n.text.trim_ascii() == "const" && n.same_line()
+            }) && neighbors.after.as_ref().is_some_and(|n| {
+                n.same_line()
+                    && matches!(
+                        (n.name, n.text.trim_ascii()),
+                        ("operator", "=")
+                            | ("punctuation.special" | "punctuation.delimiter", ":")
+                            | (
+                                "keyword" | "keyword.control" | "keyword.operator",
+                                "in" | "of"
+                            )
+                    )
+            }) =>
+        {
+            paint.push(offset..offset + text.len(), NAME);
+        }
+        ("powershell", "variable" | "variable.special" | "boolean" | "constant.builtin") => {
+            let Some(color) = color else { return false };
+            let value = text.trim_ascii_end();
+            if capture == "variable.special"
+                && let Some(name) = value.strip_prefix('$')
+            {
+                // The lexer distinguishes automatic variables. Named automatic variables use
+                // name ink; single-character automatic symbols use the ordinary foreground.
+                if name.starts_with(|ch: char| ch.is_ascii_alphabetic())
+                    && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                {
+                    paint.push(offset..offset + 1, PUNCTUATION);
+                    paint.push(offset + 1..offset + value.len(), NAME);
+                    return true;
+                }
+                if matches!(name, "_" | "?" | "$" | "^") {
+                    paint.push(offset..offset + 1, PUNCTUATION);
+                    return true;
+                }
+            }
+            if capture == "variable"
+                && value.starts_with("${")
+                && value.ends_with('}')
+                && value.len() > 3
+            {
+                paint.push(offset..offset + 2, PUNCTUATION);
+                paint.push(offset + 2..offset + value.len() - 1, color);
+                paint.push(offset + value.len() - 1..offset + value.len(), PUNCTUATION);
+                return true;
+            }
+            return leading_marker(paint, text, offset, b'$', color);
+        }
+        ("toml", "property") => return toml_key(paint, text, offset, &neighbors),
+        ("toml", "punctuation.delimiter")
+            if neighbors.toml_table && text.trim_ascii_end() == "." => {}
         ("markdown", "text.literal") => {
             // The inline-code capture can contain its matched backtick delimiters. A split
-            // multiline capture keeps generic string ink, just as a split Rust string does.
+            // multiline capture keeps generic string ink when the delimiters are incomplete.
             let value = text.trim_ascii_end();
             let start = value.bytes().take_while(|&byte| byte == b'`').count();
             let close = value.bytes().rev().take_while(|&byte| byte == b'`').count();
@@ -81,9 +172,15 @@ pub(super) fn refine(
         ("rust", "keyword.declaration") if text.trim_ascii_end() == "fn" => {
             paint.push(offset..offset + text.trim_ascii_end().len(), KEYWORD);
         }
+        ("zig", "keyword.declaration") if text.trim_ascii_end() == "fn" => {
+            paint.push(
+                offset..offset + text.trim_ascii_end().len(),
+                (0xa631be, 0xd568ea),
+            );
+        }
         ("rust", "string") => {
             let Some((prefix, opening_end, closing, end)) = rust_delimiters(text) else {
-                return false;
+                return rust_split_string(paint, text, offset, &neighbors);
             };
             paint.push(offset..offset + prefix, STRING);
             paint.push(offset + prefix..offset + opening_end, PUNCTUATION);
@@ -93,6 +190,133 @@ pub(super) fn refine(
         _ => return false,
     }
     true
+}
+
+fn toml_key(paint: &mut Paint, text: &str, offset: usize, neighbors: &Neighbors<'_>) -> bool {
+    let value = text.trim_ascii_end();
+    if neighbors.toml_table {
+        paint.push(offset..offset + value.len(), FUNCTION);
+        return true;
+    }
+    let assignment = neighbors
+        .after
+        .as_ref()
+        .is_some_and(|n| n.name == "operator" && n.text.trim_ascii() == "=" && n.same_line());
+    // Shiki gives complete basic quoted keys base foreground and literal quoted keys property
+    // ink. Our lexer provides the quotes within a property capture; escapes remain generic.
+    if assignment && simple_quoted_key(value) {
+        paint.push(offset..offset + 1, PUNCTUATION);
+        if value.starts_with('\'') {
+            paint.push(offset + 1..offset + value.len() - 1, (0xd47628, 0xffa359));
+        }
+        paint.push(offset + value.len() - 1..offset + value.len(), PUNCTUATION);
+        return true;
+    }
+    false
+}
+
+fn simple_quoted_key(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() >= 2
+        && matches!(bytes[0], b'\'' | b'"')
+        && bytes[0] == bytes[bytes.len() - 1]
+        && !bytes[1..bytes.len() - 1].contains(&bytes[0])
+        && !bytes[1..bytes.len() - 1].contains(&b'\\')
+}
+
+/// Recognize TOML table headers from their complete lexer sequence, never from a partial capture
+/// or an array value. Scanning starts only at a bracket capture at the beginning of a line, and
+/// accepts alternating simple key and dot captures followed by matching table brackets.
+pub(super) fn toml_table_end(
+    source: &str,
+    tokens: &[(Range<usize>, Token)],
+    start: usize,
+) -> Option<usize> {
+    let (open, token) = &tokens[start];
+    if token.name() != "punctuation.bracket" {
+        return None;
+    }
+    let close = match source[open.clone()].trim_ascii() {
+        "[" => "]",
+        "[[" => "]]",
+        _ => return None,
+    };
+    let gap = if start == 0 {
+        &source[..open.start]
+    } else {
+        &source[tokens[start - 1].0.end..open.start]
+    };
+    if start != 0 && !gap.contains('\n') || !gap.trim_ascii().is_empty() {
+        return None;
+    }
+    let mut want_key = true;
+    let mut previous_end = open.end;
+    for (index, (range, token)) in tokens.iter().enumerate().skip(start + 1) {
+        let gap = &source[previous_end..range.start];
+        let value = source[range.clone()].trim_ascii_end();
+        if gap.contains(['\n', '\r']) || !gap.trim_ascii().is_empty() {
+            return None;
+        }
+        if want_key {
+            if token.name() != "property"
+                || !(simple_quoted_key(value)
+                    || !value.is_empty()
+                        && value
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')))
+            {
+                return None;
+            }
+        } else if token.name() == "punctuation.bracket" && value.trim_ascii() == close {
+            return Some(index);
+        } else if token.name() != "punctuation.delimiter" || value != "." {
+            return None;
+        }
+        previous_end = range.end;
+        want_key = !want_key;
+    }
+    None
+}
+
+/// A Rust string capture split at an adjacent escape has explicit lexer boundaries. Paint only
+/// the opening or closing quote on the edge of that capture; do not infer multiline/raw state.
+fn rust_split_string(
+    paint: &mut Paint,
+    text: &str,
+    offset: usize,
+    neighbors: &Neighbors<'_>,
+) -> bool {
+    let before_escape = neighbors.before.as_ref().is_some_and(Neighbor::escape);
+    let after_escape = neighbors.after.as_ref().is_some_and(Neighbor::escape);
+    if after_escape && !before_escape {
+        let bytes = text.as_bytes();
+        let prefix = usize::from(matches!(bytes.first(), Some(b'b' | b'c')));
+        if matches!(bytes.get(prefix), Some(b'"' | b'\'')) {
+            paint.push(offset..offset + prefix, STRING);
+            paint.push(offset + prefix..offset + prefix + 1, PUNCTUATION);
+            paint.push(offset + prefix + 1..offset + text.len(), STRING);
+            return true;
+        }
+    }
+    if before_escape && !after_escape {
+        let value = text.trim_ascii_end();
+        if matches!(value.as_bytes().last(), Some(b'"' | b'\'')) {
+            let closing = value.len() - 1;
+            let escaped = value.as_bytes()[..closing]
+                .iter()
+                .rev()
+                .take_while(|&&b| b == b'\\')
+                .count()
+                % 2
+                != 0;
+            if !escaped {
+                paint.push(offset..offset + closing, STRING);
+                paint.push(offset + closing..offset + value.len(), PUNCTUATION);
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn leading_marker(
@@ -234,7 +458,7 @@ fn attribute_string(paint: &mut Paint, text: &str, offset: usize) {
 
 /// Opening and closing delimiters of a complete Rust string/character capture. Byte/C-string
 /// and raw-string prefixes keep string ink; their quotes/hashes get punctuation ink. Split
-/// captures around escapes or across lines stay generic rather than guessing a lexical state.
+/// captures are handled separately only when an adjacent escape identifies a lexical boundary.
 fn rust_delimiters(text: &str) -> Option<(usize, usize, usize, usize)> {
     let value = text.trim_ascii_end();
     let bytes = value.as_bytes();

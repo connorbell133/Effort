@@ -1,9 +1,10 @@
+import { connectionStoreFile } from "../shared/connectionProtocol.ts";
 import { changePlacement } from "./terminalPlacement.ts";
 import { createHash } from "node:crypto";
 import { projectConfigUpdate, projectIdentity, projectOwnedKey } from "./projectConfig.ts";
 import { EngineError } from "../shared/engineProtocol.ts";
 import { decodeSetting, settingProblem, unsetProblem, type SettingsFile } from "../shared/settingsSchema.ts";
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { changeHold, holdLines, holdMessage, holdsIn, leasePort, startService } from "./checkoutRuntime.ts";
 import { dirname, join, resolve } from "node:path";
 import {
@@ -70,6 +71,8 @@ export function config(cfg: Bag, a: Bag, effortOnly = false) {
     decoded = value;
   }
   return withLock(path + ".lock", () => {
+    if (a.glob && keys[0] === "hosts" && lstatSync(join(effortHome, connectionStoreFile), { throwIfNoEntry: false }))
+      throw new EngineError("invalid_request", "Connections now belong to the private local owner.");
     const data = a.glob && !existsSync(path) ? {} : readJson(path);
     if (!object(data)) throw Error(path + ": expected an object");
     // A profile or harness is named by its key: a new one follows the name rule the editors show at the field. One saved

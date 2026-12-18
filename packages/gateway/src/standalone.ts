@@ -1,3 +1,4 @@
+import { committedConnections, openCommittedConnection } from "./committedConnections.ts";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
@@ -18,7 +19,7 @@ import { installGatewayLogin, removeGatewayLogin, requireMac } from "./launchAge
 import { checkPassword, HostConnection, hostPasswords, PeerReplyUncertain } from "./peers.ts";
 import { effortHome, stateDir } from "./paths.ts";
 import { routeHosts, type RoutedEvent } from "./router.ts";
-import { readRoutingSettings } from "./routingSettings.ts";
+import { legacyConnectionsAvailable, readRoutingSettings } from "./routingSettings.ts";
 
 function config() {
   try { return readRoutingSettings(); } catch { return {}; }
@@ -151,22 +152,31 @@ export async function main(args: string[], version: string) {
       else emit({ host: "local" });
     },
   });
+  client.subscribe({ onConnectionState: state => {
+    if (state === "rex-down") emit({ host: "local", setup: true, portfolio: true });
+  } });
   const workflows = browserSdkHandlers(client, () => emit({ host: "local", setup: true, portfolio: true }),
     gatewayProvisioningJournal(stateDir(), socket));
+  const peerRouting = {
+    version, preserveUncertainty: true,
+    forwardArgs: (method: string, args: readonly unknown[], name: string) => browserCall(knownBrowserMethod(method), args, [name]).args,
+    forwardResult: browserResult,
+  };
   const router = routeHosts(workflows.handlers, {
     subscribe, version,
     hosts: () => config().hosts,
     saveHosts: async () => unavailable(),
+    legacyConnectionsAvailable,
     passwords: hostPasswords(),
     addProject: async () => unavailable(),
     dictate: async () => unavailable(),
     checkPassword: (name, url, cleartext) => checkPassword(name, url, cleartext, fetch),
     selectHost: (method, args, hosts) => isBrowserMethod(method) ? browserCall(method, args, hosts).host : "local",
-    connect: (host, peer) => new HostConnection(host, {
-      ...peer, version, preserveUncertainty: true,
-      forwardArgs: (method, args, name) => browserCall(knownBrowserMethod(method), args, [name]).args,
-      forwardResult: browserResult,
-    }),
+    connect: (host, peer) => new HostConnection(host, { ...peer, ...peerRouting }),
+    committed: {
+      list: () => committedConnections(),
+      connect: (selector, emit) => openCommittedConnection(selector, { emit, ...peerRouting }),
+    },
   });
   // A browser is told when this host's engine is not running, not left waiting for it (engineAvailability.ts).
   const engineWatch = watchEngine({
