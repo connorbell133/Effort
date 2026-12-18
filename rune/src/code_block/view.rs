@@ -1,11 +1,11 @@
 //! `MarkdownCodeBlock` and its frame, measured from the renderer (`chat/MarkdownCodeBlock.tsx`
 //! and `.chat-markdown-codeblock` in `index.css`). Settled fences use native syntax ink.
-//! Run and HTML preview are not drawn.
+//! Run is bound to the live projected source.
 
 use rune::tok::{Family, TextStyle};
 use rune::{El, Tx, col, icon, row, text};
 
-use super::{Part, parts};
+use super::{Part, parts, run::Fence, run_view};
 use crate::Shell;
 use crate::model::{Target, encode_key};
 use crate::theme::{self, Palette};
@@ -30,6 +30,7 @@ pub fn message(
     key: String,
     body: &str,
     to: &str,
+    can_offer_run: bool,
     p: &Palette,
 ) -> El {
     let parts = parts(body);
@@ -39,6 +40,13 @@ pub fn message(
             [&id.to_owned()],
         ),
         None => format!("{}:row:{index}", target.key("code-block")),
+    };
+    let fence = |ordinal| {
+        id.filter(|_| can_offer_run).map(|id| Fence {
+            source: target.clone(),
+            message: id.to_owned(),
+            ordinal,
+        })
     };
     // The original splitter owns fence identity and copy text. A CommonMark container can
     // disagree with the old splitter (e.g. an indented fence inside a list), so only adopt
@@ -72,7 +80,7 @@ pub fn message(
                 block(
                     s,
                     format!("{base}:{ordinal}"),
-                    Surface::Transcript,
+                    Surface::Transcript(fence(ordinal)),
                     ordinal,
                     language,
                     code,
@@ -109,7 +117,7 @@ pub fn message(
                 block(
                     s,
                     format!("{base}:{}", fences - 1),
-                    Surface::Transcript,
+                    Surface::Transcript(fence(fences - 1)),
                     fences - 1,
                     language,
                     &code,
@@ -143,34 +151,11 @@ fn prose(body: &str, key: String, p: &Palette) -> El {
         .color(p.fg)
 }
 
-/// File source uses the same readable code frame, with its own scoped source identity.
-pub(crate) enum Surface {
-    Transcript,
-    File { source_key: Option<String> },
-}
-
-/// `.chat-markdown-codeblock`: `rounded-lg border border-border/70 bg-secondary`, dark
-/// `border-transparent bg-input/32`; its header (`pt-1.5 pr-1.5 pl-3`, the language in
-/// `--contrast-foreground` at 72 %), then the code with `pre`'s `0.8rem 0.9rem` padding,
-/// wrapped (`pre-wrap`, `overflow-wrap: anywhere`) or scrolling sideways.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn block(
-    s: &Shell,
-    key: String,
-    surface: Surface,
-    ordinal: usize,
-    language: &str,
-    code: &str,
-    settled: bool,
-    to: &str,
-    p: &Palette,
-) -> El {
-    let (surface, source_key) = match surface {
-        Surface::Transcript => ("transcript", None),
-        Surface::File { source_key } => ("File pane", source_key),
+/// Names an occurrence without quoting the fence's contents or unknown info strings.
+pub(super) fn display_name(ordinal: usize, language: Option<&str>) -> String {
+    let Some(language) = language else {
+        return format!("code block {}", ordinal + 1);
     };
-    let wrapped = s.code.wrapped(&key);
-    let copied = s.code.copied(&key);
     // A fence's info string is untrusted message text. Include only known language labels
     // in help; even an unknown label is distinguished by its one-based fence number.
     let language_label = language.to_ascii_lowercase();
@@ -222,11 +207,44 @@ pub(crate) fn block(
     );
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     let known = known || super::highlight::supported_language(&language_label).is_some();
-    let name = if known {
+    if known {
         format!("code block {} ({language_label})", ordinal + 1)
     } else {
         format!("code block {}", ordinal + 1)
+    }
+}
+
+/// Only a live transcript can carry a runnable fence. An entire file also
+/// has its own selectable text identity, separate from the wrap/copy frame.
+pub(crate) enum Surface {
+    Transcript(Option<Fence>),
+    File { source_key: Option<String> },
+}
+
+/// `.chat-markdown-codeblock`: `rounded-lg border border-border/70 bg-secondary`, dark
+/// `border-transparent bg-input/32`; its header (`pt-1.5 pr-1.5 pl-3`, the language in
+/// `--contrast-foreground` at 72 %), then the code with `pre`'s `0.8rem 0.9rem` padding,
+/// wrapped (`pre-wrap`, `overflow-wrap: anywhere`) or scrolling sideways.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn block(
+    s: &Shell,
+    key: String,
+    surface: Surface,
+    ordinal: usize,
+    language: &str,
+    code: &str,
+    settled: bool,
+    to: &str,
+    p: &Palette,
+) -> El {
+    let (surface, source_key, fence) = match surface {
+        Surface::Transcript(fence) => ("transcript", None, fence),
+        Surface::File { source_key } => ("File pane", source_key, None),
     };
+    let file_source = source_key.is_some();
+    let wrapped = s.code.wrapped(&key);
+    let copied = s.code.copied(&key);
+    let name = display_name(ordinal, Some(language));
     let wrap = icon_button(
         format!("{key}:wrap"),
         if wrapped { "Disable line wrap" } else { "Wrap lines" },
@@ -251,9 +269,25 @@ pub(crate) fn block(
         p,
     )
     .on_press({
-        let (key, code) = (key.clone(), code.to_owned());
+        let copied_text = if file_source {
+            code.strip_suffix('\n').unwrap_or(code)
+        } else {
+            code
+        };
+        let (key, code) = (key.clone(), copied_text.to_owned());
         move |s: &mut Shell, tx: &mut Tx| s.copy_code(key.clone(), code.clone(), tx)
     });
+    let run = fence.and_then(|fence| run_view::draw(s, fence, language, code, settled, p));
+    let mut actions = row()
+        .key(format!("{key}:actions"))
+        .role("toolbar")
+        .label("Code block actions")
+        .gap(2.0);
+    let mut status = None;
+    if let Some(run) = run {
+        actions = actions.child(run.button);
+        status = run.status;
+    }
     let header = row()
         .pt(6.0)
         .pr(6.0)
@@ -268,46 +302,38 @@ pub(crate) fn block(
                 .min_w(0.0)
                 .truncate(),
         )
-        .child(
-            row()
-                .key(format!("{key}:actions"))
-                .role("toolbar")
-                .label("Code block actions")
-                .gap(2.0)
-                .child(wrap)
-                .child(copy),
-        );
-    let ink = text(code.to_owned())
-        .key(source_key.unwrap_or_else(|| format!("{key}:code")))
-        .font(code_font(s))
-        .selectable(true)
-        .color(p.fg);
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    let ink = ink.color_spans_shared(s.code.painter.borrow_mut().spans(
+        .child(actions.child(wrap).child(copy));
+    let ink = source_text(
+        s,
+        source_key.unwrap_or_else(|| format!("{key}:code")),
         language,
         code,
         settled,
-        if p.dark {
-            super::highlight::Theme::Dark
-        } else {
-            super::highlight::Theme::Light
-        },
-    ));
+        p,
+    );
     let code = if wrapped {
-        col().px(14.4).py(12.8).child(ink.wrap())
+        let ink = if file_source {
+            ink.wrap_anywhere()
+        } else {
+            ink.wrap()
+        };
+        col().px(14.4).py(12.8).child(ink)
     } else {
         col()
             .key(format!("{key}:scroll"))
             .scroll_x()
             .child(col().px(14.4).py(12.8).child(ink.nowrap()))
     };
-    let frame = col()
+    let mut frame = col()
         .key(key)
         .role("group")
         .label("Code block")
         .radius(8.0)
         .child(header)
         .child(code);
+    if let Some(status) = status {
+        frame = frame.child(status);
+    }
     // `dark:border-transparent` keeps the 1 pt border's room: the header sits inside it either way.
     if p.dark {
         frame
@@ -319,9 +345,40 @@ pub(crate) fn block(
     .border_layout()
 }
 
+/// Selectable, syntax-colored text shared by all read-only code frames. Large or unsupported
+/// sources retain the exact text and fall back to plain ink.
+fn source_text(
+    s: &Shell,
+    key: String,
+    language: &str,
+    source: &str,
+    settled: bool,
+    p: &Palette,
+) -> El {
+    let ink = text(source.to_owned())
+        .key(key)
+        .font(code_font(s))
+        .selectable(true)
+        .color(p.fg);
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    let ink = ink.color_spans_shared(s.code.painter.borrow_mut().spans(
+        language,
+        source,
+        settled,
+        if p.dark {
+            super::highlight::Theme::Dark
+        } else {
+            super::highlight::Theme::Light
+        },
+    ));
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    let _ = (language, settled);
+    ink
+}
+
 /// `Button size="icon-xs"` (24 at `sm`, its icon `size-3`): `secondary` while `pressed`, else
 /// `ghost-muted` (`bg-accent` on hover).
-fn icon_button(
+pub(super) fn icon_button(
     key: String,
     label: &str,
     description: String,
@@ -335,6 +392,7 @@ fn icon_button(
         .label(label.to_owned())
         .description(description)
         .focusable(true)
+        .tab_always(true)
         .focus_ring(2.0, -2.0, p.ring)
         .size(24.0, 24.0)
         .center()

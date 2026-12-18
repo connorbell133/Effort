@@ -1,0 +1,107 @@
+{
+  "actions": {
+    "scopeA": {
+      "host": "local",
+      "effort": "fixture",
+      "worker": "block:sample-a",
+      "message": "fixture:message/1"
+    },
+    "scopeB": {
+      "host": "studio",
+      "effort": "fixture",
+      "worker": "block:sample-a",
+      "message": "fixture:message/1"
+    },
+    "runControl": {
+      "id": "code-block:local:fixture:block%3Asample-a:message:fixture%3Amessage%2F1:0:run",
+      "name": "Run in a new shell block",
+      "title": "Running in a new block",
+      "action": "Open",
+      "ownerDone": {
+        "status": "done",
+        "value": {
+          "session": "session:fixture-shell",
+          "block": "block:shell-result",
+          "window": "window:shell-result"
+        }
+      }
+    }
+  },
+  "run": [
+    {
+      "id": "no-provider",
+      "language": "bash",
+      "code": "printf fixture\n",
+      "provider": false,
+      "eligible": true
+    },
+    {
+      "id": "prompt-lines",
+      "language": "text",
+      "code": "  $ printf first\n\n! printf second\n",
+      "provider": true,
+      "eligible": true,
+      "payload": "printf first\n\nprintf second"
+    },
+    {
+      "id": "explicit-shell",
+      "language": "zSh",
+      "code": "  printf fixture   \n# local fixture\n",
+      "provider": true,
+      "eligible": true,
+      "payload": "printf fixture   \n# local fixture"
+    },
+    {
+      "id": "prompt-and-output",
+      "language": "text",
+      "code": "$ printf fixture\nfixture\n",
+      "provider": true,
+      "eligible": false
+    },
+    {
+      "id": "whitespace-only",
+      "language": "sh",
+      "code": "  \n\t\n",
+      "provider": true,
+      "eligible": false
+    },
+    {
+      "id": "non-shell",
+      "language": "ts",
+      "code": "const code = 42;\n",
+      "provider": true,
+      "eligible": false
+    },
+    {
+      "id": "prefix-parity",
+      "language": "text",
+      "code": "﻿$ printf fixture\n",
+      "provider": true,
+      "eligible": true,
+      "payload": "printf fixture"
+    },
+    {
+      "id": "crlf-and-leading-prompt",
+      "language": "txt",
+      "code": "\t$ printf first\r\n\r\n ! printf second\r\n",
+      "provider": true,
+      "eligible": true,
+      "payload": "printf first\r\n\r\nprintf second"
+    },
+    {
+      "id": "next-line-is-not-js-space",
+      "language": "text",
+      "code": "$printf fixture\n",
+      "provider": true,
+      "eligible": false
+    },
+    {
+      "id": "strip-bare-prompt-in-shell",
+      "language": "shellsession",
+      "code": "$  \n",
+      "provider": true,
+      "eligible": true,
+      "payload": ""
+    }
+  ]
+}
