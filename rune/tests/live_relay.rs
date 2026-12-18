@@ -46,12 +46,14 @@ fn read_worker(client: &mut Client, block: &str) -> Value {
                 Update::Transcript {
                     target,
                     messages: m,
+                    ..
                 } => {
                     assert_eq!(target.worker.as_deref(), Some(block));
                     messages = Some(m);
                 }
                 Update::Failed { read, code, .. } => eprintln!("failed {read:?}: {code}"),
-                Update::Sessions { .. }
+                Update::Session { .. }
+                | Update::Sessions { .. }
                 | Update::Screen { .. }
                 | Update::Preview { .. }
                 | Update::Archived { .. }

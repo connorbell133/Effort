@@ -9,6 +9,9 @@ use super::*;
 use fixture::{array, str};
 use model::{InboxItem, InboxKind, Selection};
 
+#[path = "tests/transcript_rows.rs"]
+mod transcript_rows;
+
 fn window() -> Runtime<Shell> {
     window_sized(shell().size)
 }
@@ -31,14 +34,19 @@ fn observed(size: (f32, f32)) -> Runtime<Shell> {
     rt
 }
 
-/// The transcript's lines, read from its `message:` rows.
+/// Plain body text uses a positional suffix; stable row and action keys use message IDs.
 fn transcript_lines(nodes: &[Value], target: &Target) -> Option<Vec<Value>> {
     let mut log = Vec::new();
     flatten(&node(nodes, &target.key("transcript"))?, &mut log);
     let prefix = format!("{}:", target.key("message"));
     Some(
         log.iter()
-            .filter(|n| n["key"].as_str().is_some_and(|k| k.starts_with(&prefix)))
+            .filter(|n| {
+                n["key"]
+                    .as_str()
+                    .and_then(|key| key.strip_prefix(&prefix))
+                    .is_some_and(|suffix| suffix.parse::<usize>().is_ok())
+            })
             .map(|n| n["name"].clone())
             .collect(),
     )
@@ -276,6 +284,13 @@ fn replays_the_navigation_fixture_through_the_window() {
         }
         assert_eq!(expect["outboundCommands"], 0);
         for n in nodes.iter().filter(|n| n["role"] == "button") {
+            if n["key"] == "setup-guide" {
+                assert!(has_state(n, "collapsed"));
+                for action in ["click", "focus", "expand"] {
+                    assert!(n["actions"].as_array().unwrap().iter().any(|a| a == action));
+                }
+                continue;
+            }
             // Only local presentation acts: an effort row's menu trigger, the workspace panel's
             // toggle and its Config disclosure, and burst rows, the dashboard's tabs and Blocks
             // rows (which open a worker), Back and Forward, and
@@ -446,8 +461,10 @@ fn arrow_keys_move_through_the_sidebar_and_return_opens() {
         read(&mut rt, |s| s.nav.open_target().cloned()),
         Some(Target::worker("studio", "atlas", "b"))
     );
-    // Tab leaves the list for the sidebar's Settings, then the conversation's controls, in
+    // Tab leaves the list for the sidebar's Setup guide and Settings, then the conversation's controls, in
     // reading order.
+    press(&mut rt, Key::Tab);
+    assert_eq!(focused(&rt), ["setup-guide"]);
     press(&mut rt, Key::Tab);
     assert_eq!(focused(&rt), ["settings"]);
     press(&mut rt, Key::Tab);
@@ -896,11 +913,13 @@ fn a_late_read_never_reaches_the_window_and_a_restarted_engine_is_read_again() {
     rt.click("right-panel-toggle");
     rt.settle_all();
     rt.frame(0.0);
-    // `offeredTab`: no Session read, so no Session tab, and the panel opens on Inbox.
-    assert!(!drawn(&rt, "inspector-tab:session") && drawn(&rt, "inspector-inbox"));
+    assert!(drawn(&rt, "inspector-tab:session") && drawn(&rt, "inspector-session"));
+    pump(&mut rt, "the unsupported Session capability", |nodes| {
+        node(nodes, &a.key("session-unavailable")).is_some()
+    });
     rt.click("inspector-tab:work");
     rt.frame(0.0);
-    assert!(drawn(&rt, "panel-unread"));
+    assert!(drawn(&rt, "work-empty"));
     assert!(!drawn(&rt, "session-note"));
     rt.click("inspector-tab:bursts");
     rt.frame(0.0);
@@ -3253,4 +3272,205 @@ fn an_open_file_shows_every_line_the_engine_sent() {
     }
     let note = |path| node(&nodes, &model::item_key("changes-truncated", &target, path));
     assert!(note("cut").is_some() && note("whole").is_none());
+}
+
+/// A real native tree may not expose two actions for a single owner Board selector, even if
+/// a portfolio names both the configured effort and the unaddressable plain Rex label.
+#[test]
+fn same_host_portfolio_aliases_never_duplicate_native_sidebar_controls() {
+    let relay = r#"
+import sys,json
+assert sys.argv[1] in ("local", "studio")
+print(json.dumps({"version":1,"engine":"typescript","link":"up"}),flush=True)
+for line in sys.stdin:
+ f=json.loads(line); op=f['op']; p=f.get('params',{})
+ if op=='ping': result={'runtime':'typescript','protocol':{'version':1,'operations':['portfolio','board','block.send']}}
+ elif op=='portfolio': result=[{'name':'Alias','session':'Duplicate label','effort':False,'live':True},{'name':'Alias','session':'Shared label','effort':True,'live':True}, {'name':'Ambiguous','effort':False,'live':True},{'name':'Ambiguous','effort':False,'live':True}]
+ elif op=='board':
+  assert p=={'effort':'Alias'},p
+  result={'name':'Alias','host':'local','blocks':[{'id':'block:worker','name':'Worker A','role':'agent','state':'idle'}]}
+ else: raise RuntimeError(op)
+ print(json.dumps({'version':1,'id':f['id'],'result':result}),flush=True)
+"#;
+    let mut rt = window_sized((1280., 820.));
+    let a = Target::session("local", "Alias");
+    let b = Target::session("studio", "Alias");
+    rt.update(|s, _| {
+        s.connect(
+            ["local", "studio"]
+                .into_iter()
+                .map(|host| {
+                    (
+                        host.into(),
+                        vec!["python3".into(), "-c".into(), relay.into(), host.into()],
+                    )
+                })
+                .collect(),
+            std::sync::Arc::new(|| {}),
+        );
+        for target in [&a, &b] {
+            s.history.set_folder(target.key("session"), true);
+        }
+    });
+    let aw = Target::worker("local", "Alias", "block:worker");
+    let bw = Target::worker("studio", "Alias", "block:worker");
+    pump(&mut rt, "both qualified workers", |nodes| {
+        node(nodes, &aw.key("worker")).is_some() && node(nodes, &bw.key("worker")).is_some()
+    });
+    let nodes = tree(&rt);
+    for target in [&a, &b] {
+        assert!(
+            node(&nodes, &target.key("session")).unwrap()["description"]
+                .as_str()
+                .unwrap()
+                .contains("effort")
+        );
+        assert!(node(&nodes, &target.key("collapse")).is_some());
+        assert!(node(&nodes, &target.key("row-menu")).is_some());
+        assert!(
+            node(
+                &nodes,
+                &Target::session(&target.host, "Ambiguous").key("session")
+            )
+            .is_none()
+        );
+    }
+    act(&mut rt, &bw.key("worker"), Action::Click);
+    assert_eq!(
+        read(&mut rt, |s| s.nav.open_target().cloned()),
+        Some(bw.clone())
+    );
+    let draft = "Private synthetic draft";
+    rt.update(|s, _| s.drafts.entry(bw.clone()).or_default().text = draft.into());
+    assert_eq!(read(&mut rt, |s| s.send_blocked(&bw)), None);
+    // Apply exactly the invalidation emitted by the owner protocol test: the old selection and
+    // draft cannot activate actions after this selector was removed on the studio connection.
+    rt.update(|s, _| {
+        s.apply(vec![
+            engine::Update::Sessions {
+                host: "studio".into(),
+                sessions: vec![],
+            },
+            engine::Update::Failed {
+                host: "studio".into(),
+                read: engine::Read::Board {
+                    session: "Alias".into(),
+                },
+                code: "ambiguous_session".into(),
+            },
+        ])
+    });
+    rt.frame(0.0);
+    assert!(node(&tree(&rt), &bw.key("worker")).is_none());
+    assert!(node(&tree(&rt), &aw.key("worker")).is_some());
+    assert!(read(&mut rt, |s| s.nav.worker(&bw).is_none()));
+    assert!(
+        read(&mut rt, |s| s.send_blocked(&bw))
+            .unwrap()
+            .contains("not on the host")
+    );
+    rt.update(|s, _| {
+        s.send(&bw);
+        s.worker_mark_read(&bw, true);
+    });
+    assert_eq!(read(&mut rt, |s| s.drafts[&bw].text.clone()), draft);
+    assert!(read(&mut rt, |s| s
+        .live
+        .as_ref()
+        .unwrap()
+        .client
+        .submissions()
+        .is_empty()));
+    assert!(read(&mut rt, |s| s.dashboard.home(&b).is_none()));
+    // A later canonical portfolio plus a fresh owner-local Board restores the exact target;
+    // the original draft remains available for the human to send explicitly.
+    rt.update(|s, _| s.apply(vec![
+        engine::Update::Sessions {host:"studio".into(),sessions:vec![engine::SessionRow {
+            id:"Alias".into(),label:Some("Shared label".into()),effort:true,live:true,project:None,project_name:None,last_activity:None,project_lead:false,
+        }]},
+        engine::Update::Workers { host:"studio".into(),session:"Alias".into(),rows:engine::Rows {
+            workers:vec![engine::WorkerRow { id:"block:worker".into(),name:"Worker A".into(),state:"idle".into(),accepted:false,unfinished:false,since:None,role:Some("agent".into()),transcript:false,cwd:None }],
+            inbox:vec![],board:serde_json::json!({"name":"Alias","host":"local","blocks":[{"id":"block:worker","name":"Worker A","role":"agent","state":"idle"}]}),
+        }}
+    ]));
+    rt.frame(0.0);
+    assert_eq!(
+        read(&mut rt, |s| s.nav.open_target().cloned()),
+        Some(bw.clone())
+    );
+    assert_eq!(read(&mut rt, |s| s.drafts[&bw].text.clone()), draft);
+    assert_eq!(read(&mut rt, |s| s.send_blocked(&bw)), None);
+}
+
+#[test]
+fn live_inspector_surfaces_are_readable_and_scope_their_actions() {
+    let mut rt = window_sized((1280.0, 800.0));
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/fixtures/rune/inspector/relay.py"
+    );
+    rt.update(|s, _| {
+        s.connect(
+            vec![
+                ("local".into(), vec!["python3".into(), script.into()]),
+                (
+                    "studio".into(),
+                    vec!["python3".into(), script.into(), "Peer fixture model".into()],
+                ),
+            ],
+            std::sync::Arc::new(|| {}),
+        )
+    });
+    let effort = Target::session("local", "Inspector proof");
+    let worker = Target::worker("local", "Inspector proof", "block:agent");
+    let shell = Target::worker("local", "Inspector proof", "block:shell");
+    let peer = Target::worker("studio", "Inspector proof", "block:agent");
+    rt.update(|s, tx| s.open(worker.clone(), tx));
+    pump(&mut rt, "the local harness session", |nodes| {
+        labelled(nodes, &worker.key("session-model"), "Fixture model")
+    });
+    let nodes = tree(&rt);
+    let ctx = node(&nodes, &worker.key("session-context-usage")).unwrap();
+    assert_eq!(ctx["role"], "group");
+    assert_eq!(ctx["description"], "45k / 100k. 45%.");
+    assert_eq!(rect(&rt, &worker.key("session-context-usage"))[3], 24.0);
+    let finished = worker.key("session-finished");
+    let finished_row = node(&nodes, &finished).unwrap();
+    assert_eq!(finished_row["role"], "button");
+    act(&mut rt, &finished, Action::Click);
+    let agent = crate::model::item_key("session-subagent", &worker, "proof-sub");
+    assert!(labelled(&tree(&rt), &agent, "Fixture subagent"));
+
+    act(&mut rt, "inspector-tab:work", Action::Click);
+    let pr = crate::model::item_key("work-pr", &effort, "PROOF-1/proof/project#7");
+    let elements = tree(&rt);
+    let row = node(&elements, &pr).unwrap();
+    assert_eq!(row["role"], "link");
+    assert_eq!(row["name"], "#7 Fixture pull request · Ready to merge");
+    assert!(
+        row["description"]
+            .as_str()
+            .unwrap()
+            .contains("on host local")
+    );
+    let ticket = crate::model::item_key("work-ticket", &effort, "PROOF-1");
+    assert_eq!(rect(&rt, &ticket)[3], 32.0);
+
+    act(&mut rt, "inspector-tab:blocks", Action::Click);
+    let to = shell.key("inspector-block");
+    assert_eq!(node(&tree(&rt), &to).unwrap()["role"], "link");
+    assert!(node(&tree(&rt), &shell.key("inspector-block-resources")).is_some());
+    act(&mut rt, &to, Action::Click);
+    assert_eq!(read(&mut rt, |s| s.nav.open_target().cloned()), Some(shell));
+    act(&mut rt, "inspector-tab:session", Action::Click);
+    pump(&mut rt, "the shell's empty session", |nodes| {
+        node(nodes, "session-note").is_some()
+    });
+
+    rt.update(|s, tx| s.open(peer.clone(), tx));
+    rt.frame(0.0);
+    assert!(node(&tree(&rt), &worker.key("session-model")).is_none());
+    pump(&mut rt, "the peer harness session", |nodes| {
+        labelled(nodes, &peer.key("session-model"), "Peer fixture model")
+    });
 }

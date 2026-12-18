@@ -339,6 +339,18 @@ impl Client {
         updates
     }
 
+    pub fn inspect_session(&mut self, target: Option<&Target>, refresh: bool) -> Vec<Update> {
+        let updates = self.reads.inspect_session(target, refresh);
+        self.flush();
+        updates
+    }
+
+    pub fn refresh_board(&mut self, target: &Target) -> Vec<Update> {
+        let updates = self.reads.refresh_board(target);
+        self.flush();
+        updates
+    }
+
     /// See [`Reads::read_screen`].
     pub fn read_screen(&mut self) -> Vec<Update> {
         let updates = self.reads.read_screen();

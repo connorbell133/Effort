@@ -31,7 +31,11 @@ fn sent(reads: &mut Reads) -> Vec<(String, Value)> {
     for (_, frame) in &sent {
         let op = frame["op"].as_str().unwrap();
         assert!(
-            op == "ping" || op == "upkeep.preview" || op == "block.diff" || ALL.contains(&op),
+            op == "ping"
+                || op == "upkeep.preview"
+                || op == "block.diff"
+                || op == "transcript.session"
+                || ALL.contains(&op),
             "{op} is not a read this view may send"
         );
     }
@@ -697,6 +701,7 @@ fn transcript_tool_results_reuse_the_pending_call_id() {
         Update::Transcript {
             target: observed,
             messages,
+            ..
         },
     ] = first.as_slice()
     else {
@@ -723,6 +728,7 @@ fn transcript_tool_results_reuse_the_pending_call_id() {
         Update::Transcript {
             target: observed,
             messages,
+            ..
         },
     ] = result.as_slice()
     else {
@@ -733,6 +739,81 @@ fn transcript_tool_results_reuse_the_pending_call_id() {
     let tool = messages[4].tool.as_ref().unwrap();
     assert_eq!(tool.result, ResultState::Finished);
     assert!(tool.detail().ends_with("Found one example phrase."));
+}
+
+#[test]
+fn owner_inventory_never_aliases_two_same_host_selectors() {
+    let mut reads = Reads::new(["local".into(), "studio".into()]);
+    for host in ["local", "studio"] {
+        let asked = connect(&mut reads, host, &["portfolio", "board"]);
+        let portfolio = id_of(&asked, "portfolio");
+        // A configured effort takes precedence over a plain Rex label when name is equal.
+        // Neither of two plain rows with an identical selector can be addressed independently.
+        let updates = reply(
+            &mut reads,
+            host,
+            portfolio,
+            json!([
+                {"name":"Atlas", "effort":false,"live":true,"session":"Alias"},
+                {"name":"Atlas", "effort":true,"live":true,"session":"Atlas", "projectKey":"project"},
+                {"name":"Separate", "effort":false,"live":true,"session":"Separate"},
+                {"name":"Ambiguous", "effort":false,"live":true},
+                {"name":"Ambiguous", "effort":false,"live":true},
+                {"name":"Duplicate", "effort":true,"live":true},
+                {"name":"Duplicate", "effort":true,"live":true}
+            ]),
+        );
+        let [
+            Update::Sessions {
+                host: result_host,
+                sessions,
+            },
+            Update::Failed {
+                host: error_host,
+                read: Read::Portfolio,
+                code,
+            },
+            Update::Failed {
+                read: Read::Board { session: ambiguous },
+                code: ambiguous_code,
+                ..
+            },
+            Update::Failed {
+                read: Read::Board { session: duplicate },
+                code: duplicate_code,
+                ..
+            },
+        ] = updates.as_slice()
+        else {
+            panic!("{updates:?}")
+        };
+        assert_eq!(result_host, host);
+        assert_eq!(error_host, host);
+        assert_eq!(code, "ambiguous_session");
+        assert_eq!(
+            (ambiguous.as_str(), ambiguous_code.as_str()),
+            ("Ambiguous", "ambiguous_session")
+        );
+        assert_eq!(
+            (duplicate.as_str(), duplicate_code.as_str()),
+            ("Duplicate", "ambiguous_session")
+        );
+        assert_eq!(sessions.len(), 2);
+        assert_eq!(sessions[0].id, "Atlas");
+        assert!(sessions[0].effort);
+        assert_eq!(sessions[0].label.as_deref(), Some("Atlas"));
+        assert_eq!(sessions[1].id, "Separate");
+        assert!(!sessions[1].effort);
+        let frames = sent(&mut reads);
+        assert_eq!(frames.len(), 2);
+        assert!(
+            frames
+                .iter()
+                .all(|(on, frame)| on == host && frame["op"] == "board")
+        );
+        assert_eq!(frames[0].1["params"], json!({"effort":"Atlas"}));
+        assert_eq!(frames[1].1["params"], json!({"effort":"Separate"}));
+    }
 }
 
 #[test]
@@ -762,9 +843,42 @@ fn archived_transcript_is_scoped_and_independent_of_live_selection() {
     assert_eq!(texts(&updates), ["live transcript"]);
     reads.read_archive_transcript(&studio, 2);
     let second = id_of(&sent(&mut reads), "transcript.slice");
-    let updates = reply(&mut reads, "studio", second, slice("studio archive"));
+    let markdown = "Studio archive\n\n```text\nsynthetic example\n```";
+    let updates = reply(
+        &mut reads,
+        "studio",
+        second,
+        json!({
+            "start": 0,
+            "messages": [
+                {"id": "archived-prose", "role": "assistant", "text": markdown},
+                {"id": "archived-tool", "role": "tool", "text": "Read",
+                 "tool": {"name": "Read", "input": {"path": "example.txt"},
+                          "done": true, "output": "Synthetic archived result"}},
+            ],
+        }),
+    );
+    let [
+        Update::ArchiveTranscript {
+            target,
+            generation: 2,
+            messages,
+        },
+    ] = updates.as_slice()
+    else {
+        panic!("expected the current archive reply, got {updates:?}");
+    };
+    assert_eq!(*target, studio);
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[0].text, markdown);
+    assert_eq!(messages[1].id, "archived-tool");
     assert!(
-        matches!(&updates[..], [Update::ArchiveTranscript { target, generation: 2, messages }] if *target == studio && messages[0].text == "studio archive")
+        messages[1]
+            .tool
+            .as_ref()
+            .unwrap()
+            .detail()
+            .ends_with("Synthetic archived result")
     );
     assert!(sent(&mut reads).is_empty());
 }
@@ -787,4 +901,125 @@ fn an_old_peer_relay_cannot_downgrade_an_archive_to_a_block_only_read() {
         matches!(&updates[..], [Update::Failed { host, read: Read::ArchiveTranscript { target: refused, generation: 1 }, code }] if host == "studio" && *refused == target && code == "unsupported_operation")
     );
     assert!(sent(&mut reads).is_empty());
+}
+
+#[test]
+fn harness_session_reads_retire_by_inspector_and_selection() {
+    let mut reads = Reads::new(["local".into(), "studio".into(), "old".into()]);
+    let operations: Vec<_> = ALL.into_iter().chain(["transcript.session"]).collect();
+    for host in ["local", "studio"] {
+        connect(&mut reads, host, &operations);
+    }
+    connect(&mut reads, "old", &ALL);
+    let read = |reads: &mut Reads, target: &Target| {
+        reads.select(target.clone());
+        assert!(
+            sent(reads)
+                .iter()
+                .all(|(_, frame)| frame["op"] != "transcript.session")
+        );
+        assert!(reads.inspect_session(Some(target), false).is_empty());
+        let frames = sent(reads);
+        assert_eq!(frames[0].0, target.host);
+        assert_eq!(
+            frames[0].1["params"],
+            json!({"effort": target.session, "block": target.worker})
+        );
+        id_of(&frames, "transcript.session")
+    };
+    let a = Target::worker("local", "Atlas", "block:a");
+    let b = Target::worker("local", "Atlas", "block:b");
+    let namesake = Target::worker("studio", "Atlas", "block:a");
+    let a1 = read(&mut reads, &a);
+    let b1 = read(&mut reads, &b);
+    let a2 = read(&mut reads, &a);
+    assert!(reply(&mut reads, "local", a1, Value::Null).is_empty());
+    assert!(reply(&mut reads, "local", b1, Value::Null).is_empty());
+    assert!(reply(&mut reads, "studio", a2, Value::Null).is_empty());
+    assert_eq!(
+        reply(&mut reads, "local", a2, Value::Null),
+        vec![Update::Session {
+            target: a.clone(),
+            details: Value::Null
+        }]
+    );
+
+    reads.inspect_session(Some(&a), true);
+    let closed = id_of(&sent(&mut reads), "transcript.session");
+    reads.inspect_session(None, false);
+    assert!(reply(&mut reads, "local", closed, Value::Null).is_empty());
+    let peer = read(&mut reads, &namesake);
+    let details = json!({"harness":"codex","model":"Peer fixture","tokens":[],"compactions":[],"subagents":[]});
+    assert_eq!(
+        reply(&mut reads, "studio", peer, details.clone()),
+        vec![Update::Session {
+            target: namesake,
+            details
+        }]
+    );
+    let old = Target::worker("old", "Atlas", "block:a");
+    reads.select(old.clone());
+    sent(&mut reads);
+    assert!(
+        matches!(reads.inspect_session(Some(&old), false).as_slice(),
+        [Update::Failed { host, code, read: Read::Session { .. }}]
+        if host == "old" && code == "unsupported_operation")
+    );
+    assert!(sent(&mut reads).is_empty());
+}
+
+#[test]
+fn archive_and_inspector_reads_retire_independently() {
+    let mut reads = Reads::new(["local".into(), "studio".into()]);
+    connect(
+        &mut reads,
+        "local",
+        &[
+            "portfolio",
+            "board",
+            "transcript.slice",
+            "transcript.session",
+        ],
+    );
+    connect(&mut reads, "studio", &ALL);
+    let live_a = Target::worker("local", "Atlas", "block:a");
+    let live_b = Target::worker("local", "Atlas", "block:b");
+    let archive = Target::worker("studio", "Atlas", "block:a");
+
+    reads.select(live_a.clone());
+    sent(&mut reads);
+    reads.inspect_session(Some(&live_a), false);
+    let old_session = id_of(&sent(&mut reads), "transcript.session");
+    reads.read_archive_transcript(&archive, 1);
+    let archive_id = id_of(&sent(&mut reads), "transcript.slice");
+
+    reads.select(live_b.clone());
+    sent(&mut reads);
+    reads.inspect_session(Some(&live_b), false);
+    let new_session = id_of(&sent(&mut reads), "transcript.session");
+    assert!(reply(&mut reads, "local", old_session, Value::Null).is_empty());
+    assert!(matches!(
+        &reply(&mut reads, "studio", archive_id, slice("Archive survives live navigation"))[..],
+        [Update::ArchiveTranscript { target, generation: 1, .. }] if *target == archive
+    ));
+
+    reads.read_archive_transcript(&archive, 2);
+    let retired_archive = id_of(&sent(&mut reads), "transcript.slice");
+    reads.cancel_archive_transcript();
+    assert!(
+        reply(
+            &mut reads,
+            "studio",
+            retired_archive,
+            slice("Retired archive")
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        reply(&mut reads, "local", new_session, Value::Null),
+        [Update::Session {
+            target: live_b,
+            details: Value::Null
+        }]
+    );
 }

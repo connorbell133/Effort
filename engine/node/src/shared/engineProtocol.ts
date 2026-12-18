@@ -4,7 +4,10 @@ import { parseIncident } from "./incidents.ts";
 import { burstConfirmationMetric } from "./burstConfirmationMetrics.ts";
 import type { TranscriptRequests, TranscriptTarget } from "../engine/desktopTranscript.ts";
 import { terminalValidators, type TerminalOperations } from "./terminalProtocol.ts";
-import { runWindowValidators, type RunWindowParams, type RunWindowResult } from "./runWindowProtocol.ts";
+import {
+  runWindowLookupValidators, runWindowValidators, type RunWindowLookupParams, type RunWindowParams,
+  type RunWindowReceipt, type RunWindowResult,
+} from "./runWindowProtocol.ts";
 import type { ArchivedBlock, BlockModels, HarnessKind, HarnessModel, SlashCommand, BurstCreateReceipt, BurstRequest, Checkout, EffortHome, EffortSummary, Handoff, Note, OperationReceipt, PromptFile, Patch, Profile, ProjectConfig, SettingRow, SkillCheck } from "./effort.ts";
 import type { FinishOperations } from "./finishOperations.ts";
 import { signalValidators, type SignalOperations } from "./signalProtocol.ts";
@@ -23,7 +26,7 @@ export const BURST_WORKER_TIMEOUT_MS = 120_000;
 
 export function engineOperationNeedsRex(operation: string): boolean {
   return ![
-    "harness.profileModels", "harness.catalog", "operation.lookup", "archived.screen", "caller.resolve", "terminal.capture", "terminal.history", "terminal.live", "terminal.approve", "upkeep.preview", "upkeep.apply", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched", "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.answer", "recorder.lookup",
+    "harness.profileModels", "harness.catalog", "operation.lookup", "window.run.lookup", "archived.screen", "caller.resolve", "terminal.capture", "terminal.history", "terminal.live", "terminal.approve", "upkeep.preview", "upkeep.apply", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched", "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.answer", "recorder.lookup",
     "kickoff.read", "verdict.select", "verdict.accept", "queue.list", "queue.cancel", "queue.move", "project.inspect", "project.provider", "project.git", "provisioning.lookup", "provisioning.resume",
     "settings.set", "settings.patch", "settings.unset", "project.config.update", "prompt.read", "prompt.write", "notes.append", "block.diff",
     "transcript.slice", "transcript.image", "transcript.session", "diagnostics.incidents.read", "diagnostics.incidents.record", "diagnostics.burst.confirmation", "diagnostics.trace.begin", "diagnostics.trace.end", "transcript.resolve",
@@ -71,6 +74,7 @@ export type SettingsScope = { kind: "global" } | { kind: "effort"; effort: strin
 type Operations = ConnectionOperations & DiagnosticsRequests & TranscriptRequests & FinishOperations & SignalOperations & TerminalOperations & ProvisioningOperations & {
   "terminal.attach": [TerminalAttachParams, TerminalAttachment];
   "window.run": [RunWindowParams, RunWindowResult];
+  "window.run.lookup": [RunWindowLookupParams, RunWindowReceipt | null];
   portfolio: [Empty, EffortSummary[]];
   board: [Effort, EffortHome];
   "board.details": [Effort & { expanded?: string[]; includeBlockStatus?: boolean }, BoardDetails];
@@ -368,6 +372,7 @@ const validators: Validators = {
   "terminal.attach": { host: value => value === "local", effort: validEffort, block: validBlock, session: optionalRexSession },
   ...terminalValidators,
   "window.run": runWindowValidators,
+  "window.run.lookup": runWindowLookupValidators,
   portfolio: {},
   board: { effort: validEffort },
   "board.details": { effort: validEffort, expanded: optional(checkoutTexts(checkoutText)),

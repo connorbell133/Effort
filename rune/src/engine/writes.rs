@@ -116,11 +116,11 @@ impl Reads {
             .filter(|(class, _)| *class != Class::Read)
             .ok_or(not_sent("not_a_write"))?;
         recovery::kept(op).ok_or(not_sent("not_journaled"))?;
-        self.links
-            .get(host)
-            .ok_or(not_sent("unknown_host"))?
-            .can_write(op, needs_rex)
-            .map_err(not_sent)?;
+        let link = self.links.get(host).ok_or(not_sent("unknown_host"))?;
+        link.can_write(op, needs_rex).map_err(not_sent)?;
+        if let Some(effort) = params["effort"].as_str() {
+            link.can_target(effort).map_err(not_sent)?;
+        }
         let journal = self.journal.as_mut().ok_or(not_sent("no_journal"))?;
         let fields = params.as_object_mut().ok_or(not_sent("invalid_params"))?;
         fields.remove("requestId");
@@ -168,6 +168,31 @@ impl Reads {
         Ok(id)
     }
 
+    /// A write still waiting for its journal receipt has not been dispatched. An ambiguous
+    /// owner scope invalidates it immediately, even if the owner recovers before the save.
+    pub(super) fn refuse_ambiguous_held(
+        &mut self,
+        host: &str,
+        blocked: &std::collections::HashSet<String>,
+    ) -> bool {
+        let (refused, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held)
+            .into_iter()
+            .partition(|held| {
+                held.host == host
+                    && held.params["effort"]
+                        .as_str()
+                        .is_some_and(|effort| blocked.contains(effort))
+            });
+        self.held = waiting;
+        let changed = !refused.is_empty();
+        for held in refused {
+            self.update(&held.flight.submission, |e| {
+                e.state = State::Refused("ambiguous_session".into())
+            });
+        }
+        changed
+    }
+
     /// Looks the receipt up on the submission's own host. Sends no write.
     pub fn check_receipt(&mut self, id: &str) -> Result<(), &'static str> {
         let entry = self.submission(id)?;
@@ -207,10 +232,11 @@ impl Reads {
             return Err("input_changed");
         }
         let (class, needs_rex) = recovery::operation(&op).ok_or("not_repeatable")?;
-        self.links
-            .get(&host)
-            .ok_or("unknown_host")?
-            .can_write(&op, needs_rex)?;
+        let link = self.links.get(&host).ok_or("unknown_host")?;
+        link.can_write(&op, needs_rex)?;
+        if let Some(effort) = params["effort"].as_str() {
+            link.can_target(effort)?;
+        }
         if class == Class::ReceiptedWrite {
             params["requestId"] = id.into();
         }

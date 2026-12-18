@@ -1,6 +1,6 @@
 //! `MarkdownCodeBlock` and its frame, measured from the renderer (`chat/MarkdownCodeBlock.tsx`
-//! and `.chat-markdown-codeblock` in `index.css`). Highlighting, Run and HTML preview are not
-//! drawn.
+//! and `.chat-markdown-codeblock` in `index.css`). Settled fences use native syntax ink.
+//! Run and HTML preview are not drawn.
 
 use rune::tok::{Family, TextStyle};
 use rune::{El, Tx, col, icon, row, text};
@@ -57,7 +57,13 @@ pub fn message(
         p,
         |ordinal, source| {
             let split = super::parts(source);
-            if let [part @ Part::Code { language, code }] = split.as_slice()
+            if let [
+                part @ Part::Code {
+                    language,
+                    code,
+                    settled,
+                },
+            ] = split.as_slice()
                 && original
                     .get(ordinal)
                     .is_some_and(|expected| *expected == part)
@@ -69,6 +75,7 @@ pub fn message(
                     ordinal,
                     language,
                     code,
+                    *settled,
                     to,
                     p,
                 )
@@ -92,7 +99,11 @@ pub fn message(
     for (n, part) in parts.into_iter().enumerate() {
         out = out.child(match part {
             Part::Prose(t) => prose(t, format!("{key}:{n}"), p),
-            Part::Code { language, code } => {
+            Part::Code {
+                language,
+                code,
+                settled,
+            } => {
                 fences += 1;
                 block(
                     s,
@@ -100,6 +111,7 @@ pub fn message(
                     fences - 1,
                     language,
                     &code,
+                    settled,
                     to,
                     p,
                 )
@@ -133,12 +145,14 @@ fn prose(body: &str, key: String, p: &Palette) -> El {
 /// `border-transparent bg-input/32`; its header (`pt-1.5 pr-1.5 pl-3`, the language in
 /// `--contrast-foreground` at 72 %), then the code with `pre`'s `0.8rem 0.9rem` padding,
 /// wrapped (`pre-wrap`, `overflow-wrap: anywhere`) or scrolling sideways.
+#[allow(clippy::too_many_arguments)]
 fn block(
     s: &Shell,
     key: String,
     ordinal: usize,
     language: &str,
     code: &str,
+    settled: bool,
     to: &str,
     p: &Palette,
 ) -> El {
@@ -147,15 +161,58 @@ fn block(
     // A fence's info string is untrusted message text. Include only known language labels
     // in help; even an unknown label is distinguished by its one-based fence number.
     let language_label = language.to_ascii_lowercase();
-    let name = match language_label.as_str() {
-        "sh" | "bash" | "shell" | "zsh" | "fish" | "powershell" | "ps1" | "rust" | "rs"
-        | "python" | "py" | "javascript" | "js" | "typescript" | "ts" | "tsx" | "jsx" | "json"
-        | "jsonc" | "yaml" | "yml" | "toml" | "xml" | "html" | "css" | "sql" | "go" | "c"
-        | "cpp" | "c++" | "csharp" | "cs" | "java" | "kotlin" | "swift" | "ruby" | "rb" | "php"
-        | "lua" | "markdown" | "md" | "diff" | "text" | "plaintext" => {
-            format!("code block {} ({language_label})", ordinal + 1)
-        }
-        _ => format!("code block {}", ordinal + 1),
+    let known = matches!(
+        language_label.as_str(),
+        "sh" | "bash"
+            | "shell"
+            | "zsh"
+            | "fish"
+            | "powershell"
+            | "ps1"
+            | "rust"
+            | "rs"
+            | "python"
+            | "py"
+            | "javascript"
+            | "js"
+            | "typescript"
+            | "ts"
+            | "tsx"
+            | "jsx"
+            | "json"
+            | "jsonc"
+            | "yaml"
+            | "yml"
+            | "toml"
+            | "xml"
+            | "html"
+            | "css"
+            | "sql"
+            | "go"
+            | "c"
+            | "cpp"
+            | "c++"
+            | "csharp"
+            | "cs"
+            | "java"
+            | "kotlin"
+            | "swift"
+            | "ruby"
+            | "rb"
+            | "php"
+            | "lua"
+            | "markdown"
+            | "md"
+            | "diff"
+            | "text"
+            | "plaintext"
+    );
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    let known = known || super::highlight::supported_language(&language_label).is_some();
+    let name = if known {
+        format!("code block {} ({language_label})", ordinal + 1)
+    } else {
+        format!("code block {}", ordinal + 1)
     };
     let wrap = icon_button(
         format!("{key}:wrap"),
@@ -207,18 +264,29 @@ fn block(
                 .child(wrap)
                 .child(copy),
         );
-    let code = text(code.to_owned())
+    let ink = text(code.to_owned())
         .key(format!("{key}:code"))
         .font(code_font(s))
         .selectable(true)
         .color(p.fg);
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    let ink = ink.color_spans_shared(s.code.painter.borrow_mut().spans(
+        language,
+        code,
+        settled,
+        if p.dark {
+            super::highlight::Theme::Dark
+        } else {
+            super::highlight::Theme::Light
+        },
+    ));
     let code = if wrapped {
-        col().px(14.4).py(12.8).child(code.wrap())
+        col().px(14.4).py(12.8).child(ink.wrap())
     } else {
         col()
             .key(format!("{key}:scroll"))
             .scroll_x()
-            .child(col().px(14.4).py(12.8).child(code.nowrap()))
+            .child(col().px(14.4).py(12.8).child(ink.nowrap()))
     };
     let frame = col()
         .key(key)

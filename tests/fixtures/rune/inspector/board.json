@@ -1,0 +1,101 @@
+{
+  "name": "Inspector proof",
+  "session": "Inspector proof",
+  "host": "local",
+  "blocks": [
+    {
+      "id": "block:agent",
+      "name": "Proof agent",
+      "state": "idle",
+      "role": "agent",
+      "folder": null,
+      "placed": true,
+      "host": "local",
+      "cwd": "/fixture",
+      "ports": [],
+      "holds": [],
+      "now": "",
+      "task": "",
+      "ticket": null,
+      "prs": [],
+      "parent": null,
+      "profile": null,
+      "until": null,
+      "checks": [],
+      "unfinished": null,
+      "transcript": null,
+      "brief": null,
+      "report": null,
+      "branch": null,
+      "harness": null,
+      "since": null
+    },
+    {
+      "id": "block:shell",
+      "name": "Proof shell",
+      "state": "idle",
+      "role": "shell",
+      "ports": [
+        4100
+      ],
+      "holds": [
+        ":4100",
+        "fixture-resource"
+      ],
+      "now": "Waiting for fixture input",
+      "folder": null,
+      "placed": true,
+      "host": "local",
+      "cwd": "/fixture",
+      "task": "",
+      "ticket": null,
+      "prs": [],
+      "parent": null,
+      "profile": null,
+      "until": null,
+      "checks": [],
+      "unfinished": null,
+      "transcript": null,
+      "brief": null,
+      "report": null,
+      "branch": null,
+      "harness": null,
+      "since": null
+    }
+  ],
+  "prs": [
+    {
+      "repo": "proof/project",
+      "n": 7,
+      "title": "Fixture pull request",
+      "state": "open",
+      "ci": "pass",
+      "review": "approved",
+      "merge_ready": true,
+      "block": "block:agent",
+      "via": "ticket",
+      "url": "https://example.invalid/proof/project/pull/7",
+      "tickets": [
+        "PROOF-1"
+      ]
+    }
+  ],
+  "tickets": [
+    {
+      "id": "PROOF-1",
+      "title": "Fixture ticket",
+      "state": "Building",
+      "parent": null,
+      "prs": [
+        "https://example.invalid/proof/project/pull/7"
+      ]
+    }
+  ],
+  "inbox": [],
+  "workSources": {
+    "github": "ready",
+    "linear": "ready"
+  },
+  "at": "2026-12-16T18:00:00Z",
+  "orchestrator": null
+}

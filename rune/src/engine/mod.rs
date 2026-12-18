@@ -11,7 +11,7 @@ pub mod recovery;
 pub mod transport;
 mod writes;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{Value, json};
 
@@ -86,6 +86,10 @@ pub enum Read {
         target: Target,
         generation: u64,
     },
+    Session {
+        session: String,
+        block: String,
+    },
     /// `screen`: the selected worker's terminal text, which the renderer's `BlockScreen` shows
     /// in place of a conversation that has none. Read-only.
     Screen {
@@ -109,11 +113,26 @@ pub enum Read {
 }
 
 impl Read {
+    fn session(&self) -> Option<&str> {
+        match self {
+            Self::Portfolio => None,
+            Self::Board { session }
+            | Self::Transcript { session, .. }
+            | Self::Session { session, .. }
+            | Self::Screen { session, .. }
+            | Self::Preview { session, .. }
+            | Self::Diff { session, .. }
+            | Self::Archived { session } => Some(session),
+            Self::ArchiveTranscript { target, .. } => Some(&target.session),
+        }
+    }
+
     fn op(&self) -> &'static str {
         match self {
             Self::Portfolio => "portfolio",
             Self::Board { .. } => "board",
             Self::Transcript { .. } | Self::ArchiveTranscript { .. } => "transcript.slice",
+            Self::Session { .. } => "transcript.session",
             Self::Screen { .. } => "screen",
             Self::Preview { .. } => "upkeep.preview",
             Self::Diff { .. } => "block.diff",
@@ -201,6 +220,12 @@ pub struct Message {
     pub tool: Option<Tool>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct TranscriptPage {
+    pub records: Vec<Value>,
+    pub whole: bool,
+}
+
 /// What the view applies, in order. Stale replies never become one.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Update {
@@ -235,11 +260,16 @@ pub enum Update {
     Transcript {
         target: Target,
         messages: Vec<Message>,
+        page: TranscriptPage,
     },
     ArchiveTranscript {
         target: Target,
         generation: u64,
         messages: Vec<Message>,
+    },
+    Session {
+        target: Target,
+        details: Value,
     },
     /// The last [`SCREEN_LINES`] lines of the selected worker's terminal.
     Screen {
@@ -304,6 +334,9 @@ struct Link {
     /// The newest request for each thing: an older reply for it is dropped.
     latest: HashMap<Read, u64>,
     boards: HashMap<String, Board>,
+    /// Owner selectors which cannot identify a single Board. Retained until a later inventory
+    /// names a canonical selector again. No read or new write can route through one.
+    ambiguous: HashSet<String>,
     /// Unanswered writes and receipt lookups.
     writes: HashMap<u64, writes::Flight>,
     /// Unanswered settings and project setup calls.
@@ -322,6 +355,7 @@ pub const SCREEN_LINES: usize = 400;
 pub struct Reads {
     links: HashMap<String, Link>,
     selection: Option<Target>,
+    inspected: Option<(Target, Read)>,
     /// Bumped on every selection, and captured by each request as it starts.
     generation: u64,
     outgoing: Vec<(String, String)>,
@@ -344,9 +378,63 @@ impl Reads {
 
     /// An unknown host, or one that cannot answer, is sent nothing: never another host's namesake.
     pub fn select(&mut self, target: Target) -> Vec<Update> {
+        if self.selection.as_ref() != Some(&target) {
+            self.inspect_session(None, false);
+        }
         self.generation += 1;
         self.selection = Some(target);
-        self.load_selection()
+        let mut updates = self.load_selection();
+        updates.extend(self.read_inspected());
+        updates
+    }
+
+    /// Only the visible Session surface owns this read. Dropping it retires its pending ID,
+    /// even if the same worker's inspector is reopened before the reply.
+    pub fn inspect_session(&mut self, target: Option<&Target>, refresh: bool) -> Vec<Update> {
+        let target = target.filter(|target| Some(*target) == self.selection.as_ref());
+        if self.inspected.as_ref().map(|(target, _)| target) != target {
+            if let Some((target, read)) = self.inspected.take()
+                && let Some(link) = self.links.get_mut(&target.host)
+                && let Some(id) = link.latest.remove(&read)
+            {
+                link.pending.remove(&id);
+            }
+            let Some(target) = target else { return vec![] };
+            let Some(block) = target.worker.clone() else {
+                return vec![];
+            };
+            self.inspected = Some((
+                target.clone(),
+                Read::Session {
+                    session: target.session.clone(),
+                    block,
+                },
+            ));
+        } else if !refresh {
+            return vec![];
+        }
+        self.read_inspected()
+    }
+
+    fn read_inspected(&mut self) -> Vec<Update> {
+        let Some((target, read)) = self.inspected.clone() else {
+            return vec![];
+        };
+        self.request(&target.host, read).into_iter().collect()
+    }
+
+    pub fn refresh_board(&mut self, target: &Target) -> Vec<Update> {
+        let read = Read::Board {
+            session: target.session.clone(),
+        };
+        if !self
+            .links
+            .get(&target.host)
+            .is_some_and(|link| link.status == HostStatus::Ready)
+        {
+            return vec![failed(&target.host, read, "unavailable")];
+        }
+        self.request(&target.host, read).into_iter().collect()
     }
 
     fn read_connections(&mut self) {
@@ -454,6 +542,7 @@ impl Reads {
         }
         let target = match &read {
             Read::Transcript { session, block }
+            | Read::Session { session, block }
             | Read::Screen { session, block }
             | Read::Diff { session, block, .. } => Some(Target::worker(host, session, block)),
             _ => None,
@@ -466,10 +555,14 @@ impl Reads {
         if matches!(read, Read::Diff { .. }) && result["reason"] == "block_unavailable" {
             return vec![failed(host, read, "block_unavailable")];
         }
+        let mut ambiguous_inventory = HashSet::new();
         let update = match &read {
-            Read::Portfolio => sessions(result).map(|sessions| Update::Sessions {
-                host: host.into(),
-                sessions,
+            Read::Portfolio => sessions(result).map(|(sessions, ambiguous)| {
+                ambiguous_inventory = ambiguous;
+                Update::Sessions {
+                    host: host.into(),
+                    sessions,
+                }
             }),
             Read::Board { .. } => unreachable!("Board replies are reconciled above"),
             Read::Preview { session } => {
@@ -480,16 +573,38 @@ impl Reads {
                     resources,
                 })
             }
-            Read::Transcript { .. } => messages(result)
-                .zip(target)
-                .map(|(messages, target)| Update::Transcript { target, messages }),
+            Read::Transcript { .. } => {
+                messages(result)
+                    .zip(target)
+                    .map(|((messages, page), target)| Update::Transcript {
+                        target,
+                        messages,
+                        page,
+                    })
+            }
             Read::ArchiveTranscript { target, generation } => {
-                messages(result).map(|messages| Update::ArchiveTranscript {
+                messages(result).map(|(messages, _page)| Update::ArchiveTranscript {
                     target: target.clone(),
                     generation: *generation,
                     messages,
                 })
             }
+            Read::Session { .. } => frame
+                .get("result")
+                .filter(|result| {
+                    result.is_null()
+                        || (matches!(
+                            result["harness"].as_str(),
+                            Some("claude" | "codex" | "opencode")
+                        ) && ["tokens", "compactions", "subagents"]
+                            .into_iter()
+                            .all(|key| result[key].is_array()))
+                })
+                .zip(target)
+                .map(|(details, target)| Update::Session {
+                    target,
+                    details: details.clone(),
+                }),
             Read::Diff { recorded, .. } => {
                 diff(result).zip(target).map(|(diff, target)| Update::Diff {
                     target,
@@ -513,6 +628,65 @@ impl Reads {
         };
         let mut updates = vec![];
         if let Update::Sessions { sessions, .. } = &update {
+            let recovered = self
+                .selection
+                .as_ref()
+                .filter(|t| {
+                    t.host == host
+                        && self.links[host].ambiguous.contains(&t.session)
+                        && sessions.iter().any(|row| row.id == t.session && row.live)
+                })
+                .cloned();
+            let blocked = {
+                let link = self.links.get_mut(host).expect("caller found the host");
+                // A selector is usable again only when an owner inventory actually lists its
+                // canonical row. Merely omitting a previously ambiguous row is not evidence.
+                link.ambiguous
+                    .retain(|id| !sessions.iter().any(|row| row.id == *id));
+                link.ambiguous.extend(ambiguous_inventory);
+                link.boards.retain(|id, _| !link.ambiguous.contains(id));
+                let mut pending_ids = HashSet::new();
+                link.pending.retain(|id, (read, _)| {
+                    if read.session().is_some_and(|s| link.ambiguous.contains(s)) {
+                        pending_ids.insert(*id);
+                        false
+                    } else {
+                        true
+                    }
+                });
+                link.latest
+                    .retain(|read, _| !read.session().is_some_and(|s| link.ambiguous.contains(s)));
+                // Replies to already dispatched reads cannot update the Board, and reads not
+                // yet handed to the transport are no longer dispatched at all.
+                self.outgoing.retain(|(on, line)| {
+                    on != host
+                        || !serde_json::from_str::<Value>(line)
+                            .ok()
+                            .and_then(|frame| frame["id"].as_u64())
+                            .is_some_and(|id| pending_ids.contains(&id))
+                });
+                link.ambiguous.clone()
+            };
+            if !blocked.is_empty() {
+                eprintln!(
+                    "Effort owner {host} returned ambiguous session selectors; those rows were omitted."
+                );
+                updates.push(failed(host, Read::Portfolio, "ambiguous_session"));
+                let mut selectors: Vec<_> = blocked.iter().collect();
+                selectors.sort();
+                updates.extend(selectors.into_iter().map(|id| {
+                    failed(
+                        host,
+                        Read::Board {
+                            session: id.clone(),
+                        },
+                        "ambiguous_session",
+                    )
+                }));
+                if self.refuse_ambiguous_held(host, &blocked) {
+                    updates.push(Update::Submissions);
+                }
+            }
             for session in sessions.iter().filter(|s| s.live) {
                 // A selection read can finish before the inventory mounts this session.
                 if let Some(rows) = self.links[host]
@@ -526,6 +700,14 @@ impl Reads {
                     session: session.id.clone(),
                 };
                 updates.extend(self.request(host, board));
+            }
+            if let Some(Target {
+                session,
+                worker: Some(block),
+                ..
+            }) = recovered
+            {
+                updates.extend(self.request(host, Read::Transcript { session, block }));
             }
         }
         updates.insert(0, update);
@@ -599,6 +781,7 @@ impl Reads {
                         read,
                         Read::Transcript { .. }
                             | Read::ArchiveTranscript { .. }
+                            | Read::Session { .. }
                             | Read::Diff { .. }
                     )
                 });
@@ -716,12 +899,22 @@ impl Reads {
             session: open.session.clone(),
             block: open.worker.clone().unwrap_or_default(),
         };
-        self.request(host, read).into_iter().collect()
+        let refresh = self
+            .inspected
+            .as_ref()
+            .is_some_and(|(target, _)| target == open);
+        let mut updates: Vec<_> = self.request(host, read).into_iter().collect();
+        if refresh {
+            updates.extend(self.read_inspected());
+        }
+        updates
     }
 
     fn load_selection_on(&mut self, host: &str) -> Vec<Update> {
         if self.selection.as_ref().is_some_and(|t| t.host == host) {
-            self.load_selection()
+            let mut updates = self.load_selection();
+            updates.extend(self.read_inspected());
+            updates
         } else {
             vec![]
         }
@@ -863,12 +1056,20 @@ impl Reads {
         // Neither needs Rex (`operations-v1.json`, `needsRex`).
         let without_rex = matches!(
             read,
-            Read::Transcript { .. } | Read::ArchiveTranscript { .. } | Read::Diff { .. }
+            Read::Transcript { .. }
+                | Read::ArchiveTranscript { .. }
+                | Read::Session { .. }
+                | Read::Diff { .. }
         );
         match link.status {
             HostStatus::Ready => {}
             HostStatus::RexDown if without_rex => {}
             _ => return None,
+        }
+        if let Some(session) = read.session()
+            && let Err(code) = link.can_target(session)
+        {
+            return Some(failed(host, read, code));
         }
         if !link.operations.iter().any(|op| op == read.op()) {
             return Some(failed(host, read, "unsupported_operation"));
@@ -887,6 +1088,7 @@ impl Reads {
             Read::ArchiveTranscript { target, .. } => {
                 json!({"effort": target.session, "block": target.worker, "query": {"limit": 100}})
             }
+            Read::Session { session, block } => json!({"effort": session, "block": block}),
             // The desktop's `screenTail`: 64 KiB of the block's screen.
             Read::Screen { block, .. } => json!({"block": block, "bytes": 65536}),
             Read::Preview { session } => json!({"effort": session, "action": "close"}),
@@ -916,6 +1118,14 @@ impl Reads {
 }
 
 impl Link {
+    fn can_target(&self, session: &str) -> Result<(), &'static str> {
+        if self.ambiguous.contains(session) {
+            Err("ambiguous_session")
+        } else {
+            Ok(())
+        }
+    }
+
     fn frame(&self, id: u64, op: &str, params: &Value) -> Value {
         let mut frame = json!({"version": 1, "id": id, "op": op, "params": params});
         if self.app_audience {
@@ -930,7 +1140,10 @@ impl Link {
         self.latest.get(read) == Some(&id)
             && (!matches!(
                 read,
-                Read::Transcript { .. } | Read::Screen { .. } | Read::Diff { .. }
+                Read::Transcript { .. }
+                    | Read::Session { .. }
+                    | Read::Screen { .. }
+                    | Read::Diff { .. }
             ) || generation == selected)
     }
 
@@ -977,8 +1190,8 @@ fn string(value: &Value) -> Option<String> {
     value.as_str().map(str::to_owned)
 }
 
-fn sessions(result: &Value) -> Option<Vec<SessionRow>> {
-    result
+fn sessions(result: &Value) -> Option<(Vec<SessionRow>, HashSet<String>)> {
+    let rows = result
         .as_array()?
         .iter()
         .map(|s| {
@@ -994,7 +1207,36 @@ fn sessions(result: &Value) -> Option<Vec<SessionRow>> {
                 project_lead: s["isProjectLead"] == true,
             })
         })
-        .collect()
+        .collect::<Option<Vec<_>>>()?;
+    // The owner's Board takes the selector (`name`); loadConfig resolves a named effort
+    // before a plain session label. A plain alias cannot be addressed independently by
+    // this inventory, and minting a different UI key would still route to the effort.
+    let mut counts = HashMap::<String, (usize, usize)>::new();
+    for row in &rows {
+        let (efforts, plain) = counts.entry(row.id.clone()).or_default();
+        if row.effort {
+            *efforts += 1;
+        } else {
+            *plain += 1;
+        }
+    }
+    let ambiguous = counts
+        .iter()
+        .filter(|(_, (efforts, plain))| *efforts > 1 || (*efforts == 0 && *plain > 1))
+        .map(|(id, _)| id.clone())
+        .collect();
+    let canonical = rows
+        .into_iter()
+        .filter(|row| {
+            let (efforts, plain) = counts[&row.id];
+            if row.effort {
+                efforts == 1
+            } else {
+                efforts == 0 && plain == 1
+            }
+        })
+        .collect();
+    Some((canonical, ambiguous))
 }
 
 /// The `BlockDiff` of a `block.diff` result. `diffActions.ts`: a PR that could not be read is
@@ -1072,20 +1314,29 @@ fn archived(result: &Value) -> Option<Vec<ArchivedBlock>> {
         .collect()
 }
 
-fn messages(result: &Value) -> Option<Vec<Message>> {
-    result["messages"]
+pub(crate) fn transcript_message(m: &Value) -> Option<Message> {
+    let role = string(&m["role"]).unwrap_or_else(|| "raw".to_owned());
+    let text = string(&m["text"])?;
+    Some(Message {
+        id: string(&m["id"]).unwrap_or_default(),
+        tool: Tool::from_message(&role, &text, &m["tool"], &m["at"]),
+        role,
+        text,
+        sender: m["sender"].clone(),
+    })
+}
+
+fn messages(result: &Value) -> Option<(Vec<Message>, TranscriptPage)> {
+    let (messages, records) = result["messages"]
         .as_array()?
         .iter()
-        .map(|m| {
-            let role = string(&m["role"])?;
-            let text = string(&m["text"])?;
-            Some(Message {
-                id: string(&m["id"])?,
-                tool: Tool::from_message(&role, &text, &m["tool"], &m["at"]),
-                role,
-                text,
-                sender: m["sender"].clone(),
-            })
-        })
-        .collect()
+        .filter_map(|record| Some((transcript_message(record)?, record.clone())))
+        .unzip();
+    Some((
+        messages,
+        TranscriptPage {
+            records,
+            whole: result["start"].as_u64() == Some(0),
+        },
+    ))
 }
