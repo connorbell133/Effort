@@ -154,6 +154,10 @@ impl Mic {
             && (self.recording(target) || self.asking(target) || self.transcribing())
     }
 
+    pub(crate) fn burst_scope_current(&self, scope: &(Target, u64)) -> bool {
+        self.burst_scope.as_ref() == Some(scope)
+    }
+
     /// Whether the installed app's helper speaks this build's protocol, so it can be asked.
     pub fn ready(&self) -> bool {
         self.helper.is_some() && self.compatible

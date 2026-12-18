@@ -753,7 +753,7 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
                 .then(|| s.dashboard.burst_drafts.entry(scope.clone()).or_default())
         })
     };
-    let task = if s.mic.recording(target) || s.mic.asking(target) {
+    let task = if s.mic.recording(target) {
         let to = target.clone();
         task.on_submit(move |s: &mut Shell, _: &mut Tx| s.stop_burst_mic(&to))
     } else {
