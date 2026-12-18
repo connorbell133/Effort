@@ -62,6 +62,9 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         .children(shown.map(|width| sidebar(s, grain, width, false, window, &p)))
         .on_window_focus(|s: &mut Shell, focused, tx| {
             s.terminal.core.window_focused = focused;
+            if focused {
+                s.refresh_burst_profiles();
+            }
             tx.request_poll();
         });
     let inset = titlebar_inset(side.is_some(), window);

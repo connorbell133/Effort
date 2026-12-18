@@ -2507,7 +2507,20 @@ for line in sys.stdin:
     elif op == "effort.diagnosis":
         answer({"session": params["effort"], "problems": ["Fixture warning: pending test configuration" if "upkeep-geometry" in log else "Fixture warning"]})
     elif op == "profiles":
-        answer([{"name": "backend", "agent": "codex", "default": True, "until": "report", "place": "worktree"}])
+        profiles = [{"name":"backend","agent":"codex","default":True,"until":"report","place":"worktree"}]
+        if "profile-opener" in log:
+            with open(log + ".profiles", "a") as out:
+                out.write(params["effort"]+"\n")
+            if params["effort"] == "atlas":
+                def profiles_later(rid=request["id"], rows=profiles):
+                    while os.path.exists(log + ".profiles-hold"):
+                        time.sleep(0.01)
+                    say({"version":1,"id":rid,"result":rows})
+                threading.Thread(target=profiles_later, daemon=True).start()
+            else:
+                answer([])
+        else:
+            answer(profiles)
     elif op == "burst.check":
         advanced = "advanced" in log
         skills = [{"name":"base-skill","path":"/fixture/base","source":"/fixture/base","scope":"repo","delivery":None,"others":[],"available":False,"reason":"Fixture unavailable"}] if advanced else []
@@ -3764,6 +3777,109 @@ fn advanced_dashboard_burst_binds_launch_to_checked_dependency_and_run_only_skil
     let _ = std::fs::remove_file(log);
 }
 
+/// The dashboard opener describes and awaits the exact owner's profiles. A delayed response
+/// from the old route cannot enable a different effort, including when that effort has no profiles.
+#[test]
+fn dashboard_burst_requires_nonempty_current_owner_profiles() {
+    let log = std::env::temp_dir().join(format!("rune-profile-opener-{}", std::process::id()));
+    let profiles = std::path::PathBuf::from(format!("{}.profiles", log.display()));
+    let hold = std::path::PathBuf::from(format!("{}.profiles-hold", log.display()));
+    for path in [&log, &profiles, &hold] {
+        let _ = std::fs::remove_file(path);
+    }
+    std::fs::write(&hold, "").unwrap();
+    let relay = [
+        "python3",
+        "-c",
+        ARCHIVE_RELAY,
+        log.to_str().unwrap(),
+        crate::dashboard::FIXTURE,
+    ]
+    .map(String::from);
+    let mut rt = window_sized((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.connect(
+            vec![("local".into(), relay.to_vec())],
+            std::sync::Arc::new(|| {}),
+        )
+    });
+    let atlas = Target::session("local", "atlas");
+    let beacon = Target::session("local", "beacon");
+    let available = |n: &[Value], target: &Target| {
+        node(n, &target.key("dashboard-burst")).is_some_and(|x| !has_state(&x, "disabled"))
+    };
+    pump(&mut rt, "Both efforts", |n| {
+        node(n, &atlas.key("session")).is_some() && node(n, &beacon.key("session")).is_some()
+    });
+    rt.update(|s, tx| s.open(atlas.clone(), tx));
+    rt.frame(0.0);
+    pump(&mut rt, "Atlas profile read is held", |n| {
+        std::fs::read_to_string(&profiles).is_ok_and(|text| text.contains("atlas"))
+            && node(n, &atlas.key("dashboard-burst")).is_some()
+    });
+    let pending = node(&tree(&rt), &atlas.key("dashboard-burst")).unwrap();
+    assert!(has_state(&pending, "disabled"));
+    assert!(
+        pending["description"]
+            .as_str()
+            .unwrap()
+            .contains("Reading available burst profiles")
+    );
+    rt.update(|s, tx| s.open(beacon.clone(), tx));
+    rt.frame(0.0);
+    pump(&mut rt, "Beacon empty owner profiles", |n| {
+        node(n, &beacon.key("dashboard-burst")).is_some_and(|x| {
+            has_state(&x, "disabled")
+                && x["description"]
+                    .as_str()
+                    .is_some_and(|d| d.contains("no available burst profiles"))
+        })
+    });
+    std::fs::remove_file(&hold).unwrap();
+    rt.update(|s, tx| {
+        s.poll(1.0, tx);
+        // Deliver the old owner's exact projection while Beacon remains the mounted scope.
+        // Its real delayed fixture response is released above; this controls its ordering.
+        s.burst_update(&crate::engine::Update::BurstProfiles {
+            host: "local".into(),
+            session: "atlas".into(),
+            profiles: vec![crate::engine::BurstProfile {
+                name: "backend".into(),
+                agent: "codex".into(),
+                default: true,
+                model: None,
+                effort: None,
+                until: Some("report".into()),
+                place: Some("worktree".into()),
+                model_warning: None,
+            }],
+        });
+    });
+    rt.frame(0.0);
+    assert!(!available(&tree(&rt), &beacon));
+    rt.update(|s, tx| s.open(atlas.clone(), tx));
+    rt.frame(0.0);
+    pump(&mut rt, "Atlas fresh owner profiles", |n| {
+        available(n, &atlas)
+    });
+    rt.update(|s, _| s.refresh_burst_profiles());
+    rt.frame(0.0);
+    assert!(
+        !available(&tree(&rt), &atlas),
+        "focus refresh requires a fresh profile inventory"
+    );
+    pump(&mut rt, "Refreshed owner profiles", |n| {
+        available(n, &atlas)
+    });
+    act(&mut rt, &atlas.key("dashboard-burst"), Action::Click);
+    pump(&mut rt, "Atlas checked plan", |n| {
+        node(n, &atlas.key("burst-plan")).is_some()
+    });
+    assert!(node(&tree(&rt), &atlas.key("burst-start")).is_some_and(|x| has_state(&x, "disabled")));
+    assert!(!log.exists(), "profile reads never launch a burst");
+    let _ = std::fs::remove_file(profiles);
+}
+
 fn checkout_action_fixture() -> String {
     let mut fixture: Value = serde_json::from_str(crate::dashboard::FIXTURE).unwrap();
     let board = fixture["boards"]
@@ -4078,6 +4194,9 @@ fn dashboard_operator_navigation_preserves_drafts_and_serializes_same_owner_muta
         "Synthetic draft across operator routes"
     );
     navigate(&mut rt, &atlas);
+    pump(&mut rt, "Restored owner profiles", |n| {
+        node(n, &atlas.key("dashboard-burst")).is_some_and(|x| !has_state(&x, "disabled"))
+    });
     act(&mut rt, &atlas.key("dashboard-burst"), Action::Click);
     pump(&mut rt, "Restored checked draft", |n| {
         node(n, &atlas.key("burst-start")).is_some_and(|x| !has_state(&x, "disabled"))

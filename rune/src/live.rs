@@ -378,7 +378,10 @@ impl Shell {
         if self.notes.deliver(now, &self.nav) {
             tx.wake_after(std::time::Duration::from_secs(1));
         }
-        changed | self.poll_upkeep_success(now, tx) | self.poll_checkout_success(now, tx)
+        changed
+            | self.poll_burst_profiles()
+            | self.poll_upkeep_success(now, tx)
+            | self.poll_checkout_success(now, tx)
     }
 
     /// What the open worker's screen shows: its text once read (`None` while the first read

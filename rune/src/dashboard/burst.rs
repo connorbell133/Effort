@@ -23,6 +23,12 @@ pub(crate) struct Burst {
     recheck_due: Option<(BurstSpec, String, f64)>,
 }
 
+pub(super) enum ProfileState {
+    Reading,
+    Known(Vec<BurstProfile>),
+    Failed,
+}
+
 impl Burst {
     fn new(target: Target) -> Self {
         Self {
@@ -51,16 +57,31 @@ impl Shell {
             .or_else(|| live.client.writable(&target.host, "burst.create").err())
     }
 
-    pub(super) fn open_burst(&mut self, target: &Target, tx: &mut Tx) {
-        if self.burst_unavailable(target).is_some() || self.nav.open_target() != Some(target) {
-            return;
+    /// A mounted dashboard reads its owner's profiles once on entry, or again after that
+    /// owner's configuration changes. The button becomes actionable only after a non-empty
+    /// owner list arrives; a recorded unresolved launch always remains reachable for recovery.
+    pub(crate) fn poll_burst_profiles(&mut self) -> bool {
+        let target = self
+            .nav
+            .open_target()
+            .filter(|target| {
+                target.worker.is_none()
+                    && self.dashboard.home(target).is_some()
+                    && self.burst_unavailable(target).is_none()
+            })
+            .cloned();
+        let Some(target) = target else {
+            return self.dashboard.opener_profiles.take().is_some();
+        };
+        if self
+            .dashboard
+            .opener_profiles
+            .as_ref()
+            .is_some_and(|(scope, _)| scope == &target)
+        {
+            return false;
         }
-        self.dashboard.close_operator_popups();
-        self.dashboard.burst = Some(Burst::new(target.clone()));
-        self.dashboard
-            .burst_drafts
-            .entry(target.clone())
-            .or_default();
+        self.dashboard.opener_profiles = Some((target.clone(), ProfileState::Reading));
         let updates = self
             .live
             .as_mut()
@@ -68,11 +89,74 @@ impl Shell {
             .client
             .burst_profiles(&target.host, &target.session);
         self.apply(updates);
+        true
+    }
+
+    pub(crate) fn refresh_burst_profiles(&mut self) {
+        let Some((target, _)) = self.dashboard.opener_profiles.take() else {
+            return;
+        };
+        if self.nav.open_target() == Some(&target)
+            && let Some(burst) = self
+                .dashboard
+                .burst
+                .as_mut()
+                .filter(|burst| burst.target == target)
+        {
+            burst.check = None;
+            burst.requested = None;
+            burst.inputs = None;
+        }
+    }
+
+    pub(super) fn burst_opener_unavailable(&self, target: &Target) -> Option<&'static str> {
+        if self.burst_submission(target).is_some() {
+            return None;
+        }
+        self.burst_unavailable(target)
+            .or_else(|| match self.dashboard.opener_profiles.as_ref() {
+                Some((scope, ProfileState::Known(profiles))) if scope == target => profiles
+                    .is_empty()
+                    .then_some("The owner has no available burst profiles."),
+                Some((scope, ProfileState::Failed)) if scope == target => {
+                    Some("The owner could not read burst profiles.")
+                }
+                _ => Some("Reading available burst profiles from this owner."),
+            })
+    }
+
+    pub(super) fn open_burst(&mut self, target: &Target, tx: &mut Tx) {
+        if self.burst_opener_unavailable(target).is_some() || self.nav.open_target() != Some(target)
+        {
+            return;
+        }
+        let profiles = match self.dashboard.opener_profiles.as_ref() {
+            Some((scope, ProfileState::Known(profiles))) if scope == target => profiles.clone(),
+            _ => Vec::new(),
+        };
+        let default = profiles
+            .iter()
+            .find(|p| p.default)
+            .or_else(|| profiles.first())
+            .map(|p| p.name.clone());
+        self.dashboard.close_operator_popups();
+        let mut burst = Burst::new(target.clone());
+        burst.profiles = profiles;
+        self.dashboard.burst = Some(burst);
+        self.dashboard
+            .burst_drafts
+            .entry(target.clone())
+            .or_default();
+        if let Some(profile) = default {
+            self.check_burst(target, &profile);
+        }
         tx.focus(target.key("burst-task"), false);
     }
 
     fn check_burst(&mut self, target: &Target, profile: &str) {
-        if self.burst_unavailable(target).is_some() || self.burst_submission(target).is_some() {
+        if self.burst_opener_unavailable(target).is_some()
+            || self.burst_submission(target).is_some()
+        {
             return;
         }
         let Some(home) = self
@@ -143,7 +227,7 @@ impl Shell {
         let target = burst.target.clone();
         if self.nav.open_target() != Some(&target)
             || self.burst_submission(&target).is_some()
-            || self.burst_unavailable(&target).is_some()
+            || self.burst_opener_unavailable(&target).is_some()
         {
             return false;
         }
@@ -182,6 +266,45 @@ impl Shell {
     }
 
     pub(crate) fn burst_update(&mut self, update: &Update) {
+        match update {
+            Update::BurstProfiles {
+                host,
+                session,
+                profiles,
+            } => {
+                let Some((target, state)) = &mut self.dashboard.opener_profiles else {
+                    return;
+                };
+                if &target.host != host || &target.session != session {
+                    return;
+                }
+                *state = ProfileState::Known(profiles.clone());
+            }
+            Update::Failed {
+                host,
+                read: Read::Profiles { session },
+                ..
+            } => {
+                let Some((target, state)) = &mut self.dashboard.opener_profiles else {
+                    return;
+                };
+                if &target.host != host || &target.session != session {
+                    return;
+                }
+                *state = ProfileState::Failed;
+            }
+            Update::ConfigChanged { host } | Update::Host { host, .. } => {
+                if self
+                    .dashboard
+                    .opener_profiles
+                    .as_ref()
+                    .is_some_and(|(target, _)| &target.host == host)
+                {
+                    self.dashboard.opener_profiles = None;
+                }
+            }
+            _ => {}
+        }
         let mut check = None;
         if let Some(burst) = &mut self.dashboard.burst {
             let target = &burst.target;
@@ -194,11 +317,14 @@ impl Shell {
                     burst.profiles = profiles.clone();
                     if let Some(default) = profiles
                         .iter()
-                        .find(|p| p.default)
+                        .find(|p| burst.profile.as_ref() == Some(&p.name))
+                        .or_else(|| profiles.iter().find(|p| p.default))
                         .or_else(|| profiles.first())
                     {
                         check = Some((target.clone(), default.name.clone()));
                     } else {
+                        burst.profile = None;
+                        burst.check = None;
                         burst.error = Some("The owner has no available burst profiles.".into());
                     }
                 }
@@ -235,12 +361,19 @@ impl Shell {
                     burst.check = None;
                     burst.error = Some("The owner no longer has a unique effort selector. Reopen Burst after the effort is available again.".into());
                 }
+                Update::ConfigChanged { host } if &target.host == host => {
+                    burst.check = None;
+                    burst.requested = None;
+                    burst.inputs = None;
+                }
                 Update::Host { host, status }
                     if &target.host == host && *status != crate::engine::HostStatus::Ready =>
                 {
                     burst.error =
                         Some("The host is no longer available. Check the plan again.".into());
                     burst.check = None;
+                    burst.requested = None;
+                    burst.inputs = None;
                 }
                 _ => {}
             }
@@ -271,7 +404,7 @@ impl Shell {
         };
         burst.target == *target
             && self.nav.open_target() == Some(target)
-            && self.burst_unavailable(target).is_none()
+            && self.burst_opener_unavailable(target).is_none()
             && self.burst_submission(target).is_none()
             && burst
                 .check

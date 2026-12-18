@@ -57,7 +57,7 @@ pub fn actions(s: &Shell, target: &Target, session: &Session, p: &Palette) -> El
             button.on_press(move |s: &mut Shell, tx: &mut Tx| open_upkeep(s, tx, &target, u, &key))
         });
     }
-    let unavailable = s.burst_unavailable(target);
+    let unavailable = s.burst_opener_unavailable(target);
     let burst = small_button(
         target.key("dashboard-burst"),
         "Burst",
