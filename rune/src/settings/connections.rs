@@ -80,7 +80,7 @@ pub(super) fn page(shell: &Shell, compact: bool, p: &Palette) -> El {
             .collect()
     };
     let controls = if let Some(add) = add {
-        row().gap(8.0).center_y().child(check).child(add)
+        row().gap(4.0).center_y().child(check).child(add)
     } else {
         check
     };
@@ -105,7 +105,11 @@ fn environment(
         Up => ("Connected", p.muted, None),
         Outdated => ("Connected, another version", p.warning_fg, None),
         Connecting => ("Connecting…", p.muted, None),
-        Down => ("Not reachable", p.destructive, None),
+        Down => (
+            "Not reachable",
+            p.destructive,
+            Some("Check that Effort is running on this host and its saved address is correct."),
+        ),
         Locked => (
             "Password needed",
             p.warning_fg,

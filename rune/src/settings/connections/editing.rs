@@ -354,8 +354,13 @@ impl EditorState {
         }
         self.menu = None;
         self.source = self.snapshot.clone();
+        let field = match &change {
+            Change::Add => "name",
+            Change::Edit(_) => "address",
+            Change::Remove(_) => "dialog",
+        };
         let draft = Editor::new(change);
-        tx.focus(format!("{}-dialog", draft.scope()), false);
+        tx.focus_when_shown(format!("{}-{field}", draft.scope()), field != "dialog");
         self.draft = Some(draft);
         self.state = Status::Idle;
     }
@@ -485,7 +490,22 @@ pub(super) fn add(s: &Shell, p: &Palette) -> Option<El> {
     if state.snapshot.is_none() || !live.client.connection_editing_available() {
         return None;
     }
-    Some(button(ADD.into(), "Add connection", "Save a new connection on this Mac after reviewing its name, address and bridge password.".into(), p)
+    Some(row()
+        .key(ADD)
+        .role("button")
+        .label("Add connection")
+        .description("Save a new connection on this Mac after reviewing its name, address and bridge password.")
+        .focusable(true)
+        .press_on_return()
+        .focus_ring(2.0, -2.0, p.ring)
+        .hover_fill(p.accent)
+        .h(24.0)
+        .px(7.0)
+        .gap(4.5)
+        .radius(8.0)
+        .center_y()
+        .child(icon(&theme::PLUS, 12.0).color(p.muted).a11y_hidden())
+        .child(text("Add connection").font(crate::theme::XS_MEDIUM).color(p.muted).a11y_hidden())
         .disabled(!state.available(&live.client))
         .on_press(|s: &mut Shell, tx: &mut Tx| {
             if let Some(live) = &mut s.live && let Some(state) = &mut live.connection_editor {
@@ -970,7 +990,8 @@ pub(crate) fn overlay(s: &Shell, width: f32, p: &Palette) -> Option<El> {
             .key("connections-local-editor-overlay")
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .center()
-            .fill(p.bg.alpha(0.6))
+            .fill(p.bg.alpha(if p.dark { 0.64 } else { 0.6 }))
+            .backdrop_blur(BackdropBlur::new(4.0))
             .child(editor::dialog::<Shell>(
                 draft,
                 |s| s.live.as_mut()?.connection_editor.as_mut()?.draft.as_mut(),

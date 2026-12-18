@@ -1,10 +1,13 @@
 //! Native connection dialogs. Confirmation produces a single intent for the captured revision.
 
-use rune::{El, SecretInput, SecretString, TextEdit, Tx, col, row, secret_input, text, text_input};
+use rune::{
+    El, SecretInput, SecretString, Shadow, Span, TextEdit, Tx, col, icon, row, secret_input, text,
+    text_input,
+};
 
 use crate::engine::connections::{normalize_origin, valid_name};
 use crate::settings::view::{button, input};
-use crate::theme::{Palette, SM, XS, XS_MEDIUM};
+use crate::theme::{self, Palette, SM, XS, XS_MEDIUM};
 
 pub(super) struct SavedHost {
     pub name: String,
@@ -154,7 +157,7 @@ pub(super) fn dialog<S: 'static>(
         .role("heading")
         .font(rune::tok::TextStyle::new(20.0, 600.0).lh(27.5))
         .color(p.fg);
-    let mut popup = col()
+    let popup = col()
         .key(format!("{key}-dialog"))
         .role(if editor.review {
             "alertdialog"
@@ -171,11 +174,18 @@ pub(super) fn dialog<S: 'static>(
         .fill(p.bg)
         .border(1.0, p.popover_border)
         .border_layout()
+        .box_shadow(Shadow {
+            x: 0.0,
+            y: 24.0,
+            blur: if p.dark { 72.0 } else { 64.0 },
+            spread: if p.dark { -20.0 } else { -24.0 },
+            color: rune::Color::BLACK.alpha(if p.dark { 0.9 } else { 0.65 }),
+            inset: false,
+        })
         .padding(24.0)
         .gap(16.0)
         .modal_tx(false, move |s: &mut S, tx: &mut Tx| cancel(s, tx))
-        .on_escape(move |s: &mut S, tx: &mut Tx| cancel(s, tx))
-        .child(heading);
+        .on_escape(move |s: &mut S, tx: &mut Tx| cancel(s, tx));
     let cancel_button = button(
         format!("{key}-cancel"),
         "Cancel",
@@ -248,6 +258,7 @@ pub(super) fn dialog<S: 'static>(
             })
         });
         return popup
+            .child(heading)
             .child(text(effect).wrap().font(SM).color(p.muted))
             .child(revision_note())
             .child(
@@ -259,8 +270,28 @@ pub(super) fn dialog<S: 'static>(
             );
     }
 
-    popup = popup.child(text("On the host, run rex-effort serve --http and use tailscale serve to expose it to your tailnet.")
-        .wrap().font(SM).color(p.muted));
+    // Keep the review/confirmation separate, as the editor binds an immutable revision.
+    // The unsaved form uses the reference dialog's header, fields and full-width action.
+    let close = row()
+        .key(format!("{key}-cancel"))
+        .role("button")
+        .label("Cancel")
+        .description("Discard the unsaved connection change.")
+        .focusable(true)
+        .press_on_return()
+        .focus_ring(2.0, -2.0, p.ring)
+        .hover_fill(p.accent)
+        .size(28.0, 28.0)
+        .center()
+        .radius(8.0)
+        .pin(None, Some(12.0), Some(12.0), None)
+        .child(icon(&theme::X, 16.0).color(p.muted).a11y_hidden())
+        .on_press(move |s: &mut S, tx: &mut Tx| cancel(s, tx));
+    let header = col()
+        .gap(8.0)
+        .child(heading)
+        .child(text("On the host, run rex-effort serve --http and expose it to your tailnet with tailscale serve. Without a password on the host, anyone who can reach the address can act on it.")
+            .wrap().font(SM).color(p.muted));
     let name_field = text_input(&editor.name, SM)
         .key(format!("{key}-name"))
         .label("Name")
@@ -287,7 +318,7 @@ pub(super) fn dialog<S: 'static>(
             .child(text(label).font(XS_MEDIUM).color(p.fg).a11y_hidden())
             .child(input(control, width, 32.0, false, p))
     };
-    let wide = (width.min(576.0) - 48.0).max(0.0);
+    let wide = (width.min(576.0) - 50.0).max(0.0);
     let layout = if width >= 500.0 {
         row()
             .gap(12.0)
@@ -316,35 +347,52 @@ pub(super) fn dialog<S: 'static>(
         .disabled(editor.forget)
         .on_secret_edit_opt(move |s: &mut S| draft(s).map(|e| &mut e.password));
     let credentials = saved.then(|| {
+        let credential_action = |suffix: &str, label: &str, help: String, selected: bool| {
+            row()
+                .key(format!("{key}-{suffix}"))
+                .role("button")
+                .label(label.to_owned())
+                .description(help)
+                .checked(selected)
+                .focusable(true)
+                .press_on_return()
+                .focus_ring(2.0, -2.0, p.ring)
+                .hover_fill(p.accent)
+                .h(18.0)
+                .center_y()
+                .child(
+                    text(label.to_owned())
+                        .font(XS)
+                        .color(if selected { p.fg } else { p.muted })
+                        .spans(vec![Span::new(0, label.len()).underline(p.muted)])
+                        .a11y_hidden(),
+                )
+        };
         let keeping = !editor.forget && !editor.has_new_password();
-        let keep = button(
-            format!("{key}-keep"),
+        let keep = credential_action(
+            "keep",
             "Keep saved password",
             format!(
                 "Continue using the bridge password saved for {}.",
                 editor.name()
             ),
-            p,
+            keeping,
         )
-        .checked(keeping)
-        .fill(if keeping { p.accent } else { p.bg })
         .on_press(move |s: &mut S| {
             if let Some(editor) = draft(s) {
                 editor.forget = false;
                 editor.password = SecretInput::empty();
             }
         });
-        let forget = button(
-            format!("{key}-forget"),
+        let forget = credential_action(
+            "forget",
             "Forget saved password",
             format!(
                 "Clear the bridge password saved for {} when you confirm the edit.",
                 editor.name()
             ),
-            p,
+            editor.forget,
         )
-        .checked(editor.forget)
-        .fill(if editor.forget { p.accent } else { p.bg })
         .on_press(move |s: &mut S| {
             if let Some(editor) = draft(s) {
                 editor.forget = true;
@@ -377,24 +425,33 @@ pub(super) fn dialog<S: 'static>(
         "Review this connection change before sending it to this Mac.".into(),
         p,
     )
+    .w(wide)
+    .h(32.0)
+    .center()
+    .press_on_return()
     .disabled(!editor.ready_to_review())
     .on_press(move |s: &mut S| {
         if let Some(editor) = draft(s).filter(|e| e.ready_to_review()) {
             editor.review = true;
         }
     });
-    popup
-        .child(layout)
-        .children(name_error)
-        .children(address_error)
+    let password_group = col()
+        .gap(6.0)
         .child(field("Password (if the host has one)", password, wide))
         .child(
-            text("On the host, rex-effort serve --password show prints its bridge password.")
+            text("On the host, rex-effort serve --password show prints it, setting one if there is none. An address outside your tailnet needs one.")
                 .wrap()
                 .font(XS)
                 .color(p.muted),
         )
-        .children(credentials)
+        .children(credentials);
+    popup
+        .child(header)
+        .child(close)
+        .child(layout)
+        .children(name_error)
+        .children(address_error)
+        .child(password_group)
         .children(editor.invalid_password().then(|| {
             text("Use up to 1,024 printable ASCII characters for the bridge password.")
                 .key(format!("{key}-password-error"))
@@ -403,8 +460,10 @@ pub(super) fn dialog<S: 'static>(
                 .font(XS)
                 .color(p.destructive)
         }))
+        .child(text("The name follows the host's efforts and blocks after @, as in main@studio. The address is what tailscale serve status prints on that host.")
+            .wrap().font(XS).color(p.muted))
         .children((!matches!(editor.change, Change::Add)).then(revision_note))
-        .child(row().gap(8.0).child(cancel_button).child(review))
+        .child(review)
 }
 
 pub(super) fn take_confirmed(draft: &mut Option<Editor>) -> Option<Intent> {
