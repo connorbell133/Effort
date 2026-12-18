@@ -22,6 +22,7 @@ cp target/release/effort-rune "$app/Contents/MacOS/effort-rune"
 cp ../LICENSE relay/host-relay.mjs "$app/Contents/Resources/"
 # The live terminal's helper, which the installed Effort app's runtime runs as it runs host-relay.mjs.
 node scripts/terminal/bundle.mjs "$app/Contents/Resources/terminal"
+node scripts/worker-actions/bundle.mjs "$app/Contents/Resources/worker-actions"
 sips -s format icns ../packages/ui/public/icon-512.png --out "$app/Contents/Resources/icon.icns" >/dev/null
 # The identifier is what keeps this app's macOS preferences and window state apart from Electron's.
 # The microphone text is the desktop's (electron-builder.yml); the audio-input entitlement the hardened runtime also

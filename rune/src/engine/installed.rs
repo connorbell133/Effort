@@ -79,11 +79,33 @@ fn bundled_terminal(folder: &Path, apps: &[PathBuf]) -> Option<Vec<String>> {
     if !files.iter().all(|f| folder.join(f).is_file()) {
         return None;
     }
+    bundled_node_helper(&folder.join("bridge.mjs"), apps)
+}
+
+/// Open in Rex uses a private one-shot helper and the same installed runtime as the terminal.
+pub fn worker_actions_helper() -> Option<Vec<String>> {
+    if !bundled() {
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/worker-actions/main.ts");
+        return script
+            .is_file()
+            .then(|| vec!["node".into(), script.to_string_lossy().into_owned()]);
+    }
+    let macos = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    bundled_node_helper(
+        &macos.join("../Resources/worker-actions/bridge.mjs"),
+        &desktop_folders(),
+    )
+}
+
+fn bundled_node_helper(entry: &Path, apps: &[PathBuf]) -> Option<Vec<String>> {
+    if !entry.is_file() {
+        return None;
+    }
     let mut runtime = apps
         .iter()
         .find_map(|apps| desktop_engine(&apps.join("Effort.app/Contents")))?;
     runtime.pop(); // the engine's entry: the same runtime runs the helper
-    runtime.push(folder.join("bridge.mjs").to_string_lossy().into_owned());
+    runtime.push(entry.to_string_lossy().into_owned());
     Some(runtime)
 }
 
@@ -412,6 +434,30 @@ mod tests {
         );
         // Another app's identity is never the runtime.
         assert_eq!(bundled_terminal(&folder, &apps[..1]), None);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn worker_actions_helper_requires_the_exact_packaged_entry_and_desktop_identity() {
+        let root = scratch("worker actions helper");
+        let folder = root.join("Preview.app/Contents/Resources/worker-actions");
+        let entry = folder.join("bridge.mjs");
+        app(&root.join("other"), "com.example.effort");
+        let contents = app(&root.join("real"), DESKTOP_ID);
+        let apps = [root.join("other"), root.join("real")];
+        std::fs::create_dir_all(&folder).unwrap();
+        assert!(bundled_node_helper(&entry, &apps).is_none());
+        std::fs::write(&entry, "").unwrap();
+        assert!(bundled_node_helper(&entry, &apps[..1]).is_none());
+        assert_eq!(
+            bundled_node_helper(&entry, &apps).unwrap(),
+            [
+                "/usr/bin/env",
+                "ELECTRON_RUN_AS_NODE=1",
+                &contents.join("MacOS/Effort").to_string_lossy(),
+                &entry.to_string_lossy()
+            ]
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 
