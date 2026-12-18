@@ -17,6 +17,7 @@ const OPERATIONS = {
   screen: ["capture", p => [p.block]],
   "block.diff": ["diff", p => [p.effort, p.block, p.recorded === true]],
   "block.send": ["send", p => [p.effort, p.block, p.text]],
+  archived: ["archived", p => [p.effort]],
   // Read only: the effort's own rows, never the global ones, and no settings write is mapped.
   settings: ["settings", p => [p.effort]],
 };

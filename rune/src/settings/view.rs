@@ -21,7 +21,8 @@ use crate::model::Target;
 use crate::theme::{self, Palette, SM, SM_MEDIUM, XS, XS_MEDIUM};
 
 /// `text-base font-semibold` section titles.
-const BASE_SEMIBOLD: rune::tok::TextStyle = rune::tok::TextStyle::new(16.0, 600.0).lh(24.0);
+pub(super) const BASE_SEMIBOLD: rune::tok::TextStyle =
+    rune::tok::TextStyle::new(16.0, 600.0).lh(24.0);
 /// `max-w-4xl`.
 const PAGE_MAX_W: f32 = 896.0;
 
@@ -68,7 +69,7 @@ pub fn modal(s: &Shell, state: &State, window: f32, p: &Palette) -> El {
         .role("dialog")
         .label("Settings")
         .description(
-            "Settings: this device's appearance, notifications and dictation model, and an effort's checkout policy, project setup and execution settings on its own host. Escape or Close returns to the conversation.",
+            "Settings: this device's appearance, notifications, dictation model, setup and connections, an effort's checkout policy, project setup and execution settings on its own host, and the blocks efforts closed. Escape or Close returns to the conversation.",
         )
         // `initialFocus={popupRef}`: the surface, not its first control, so no ring shows.
         .focusable(true)
@@ -125,7 +126,11 @@ pub fn modal(s: &Shell, state: &State, window: f32, p: &Palette) -> El {
                 Some(key) => super::effort::view::sources(s, state, key, p),
                 None => page.menu.then(|| super::effort::view::options(s, state, p)),
             },
-            Page::Notifications | Page::Setup | Page::Connections | Page::Agents => None,
+            Page::Notifications
+            | Page::Setup
+            | Page::Connections
+            | Page::Agents
+            | Page::Archived(_) => None,
         })
 }
 
@@ -334,6 +339,9 @@ fn nav_item(
             Section::Effort => {
                 "The execution and lifecycle settings of the effort shown, as its own host resolves them. Read-only here."
             }
+            Section::Archived => {
+                "The blocks each effort closed, read from the effort's own host and grouped by effort. Read-only."
+            }
         })
         .focusable(true)
         .focus_ring(2.0, -2.0, p.ring)
@@ -364,6 +372,7 @@ fn body(s: &Shell, state: &State, compact: bool, p: &Palette) -> El {
         Page::Voice(page) => return super::voice::view::page(s, page, body, p),
         Page::Setup => return super::setup::view::page(&s.global_setup, body, p),
         Page::Connections => return body.child(super::connections::page(s, compact, p)),
+        Page::Archived(page) => return body.children(super::archived::view::page(s, page, p)),
         Page::Agents => {}
     }
     match (&state.target, &s.live) {
@@ -988,7 +997,7 @@ pub(super) fn group(key: &str, title: &str, description: &str, rows: Vec<El>, p:
 }
 
 /// `SettingsGroup` (`rounded-xl border border-border/60 bg-card/40 shadow-xs/5`), its rows ruled
-/// apart (`border-border/50`).
+/// apart (`border-border/50`) and keyed `{key}-group`.
 pub(super) fn card(key: &str, rows: Vec<El>, p: &Palette) -> El {
     let mut card = col()
         .key(format!("{key}-group"))
