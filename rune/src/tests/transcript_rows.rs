@@ -318,6 +318,12 @@ fn received_cards_attribute_the_recorded_sender_and_keep_the_exact_link() {
                 workers: vec![Worker {
                     id: "block:synthetic".into(),
                     name: name.into(),
+                    state: if host == "studio" {
+                        "blocked"
+                    } else {
+                        "working"
+                    }
+                    .into(),
                     ..Worker::default()
                 }],
                 inbox: vec![],
@@ -371,6 +377,34 @@ fn received_cards_attribute_the_recorded_sender_and_keep_the_exact_link() {
     assert!(!labels.contains(&"Local recipient".into()));
     assert!(!labels.contains(&"Effort app".into()));
 
+    // SentCard uses the raw recorded endpoint's Rex state, not the viewer's
+    // state or its derived shared status. A blocked worker without an Inbox
+    // ask still has the reference's warning-colored StateDot.
+    let dot_key = format!("{link}:state-dot");
+    let dot = super::element(&rt, &dot_key);
+    let [x, y, w, _] = rect(&rt, &link);
+    assert!(super::near(
+        dot.rect,
+        [x + w - 41.0, y + 13.0, 6.0, 6.0],
+        0.1
+    ));
+    assert_eq!(dot.fill, crate::theme::Palette::new(false).warning);
+    assert!(super::node(&super::tree(&rt), &dot_key).is_none());
+    rt.update(|s, _| {
+        let session = s
+            .nav
+            .sessions
+            .iter_mut()
+            .find(|s| s.host == "studio" && s.id == "fixture")
+            .unwrap();
+        session.workers[0].state = "done".into();
+    });
+    rt.frame(0.0);
+    assert_eq!(
+        super::element(&rt, &dot_key).fill,
+        crate::theme::Palette::new(false).success
+    );
+
     // A source whose identity is known but whose owner is not available must stay
     // noninteractive. It is still attributable to a recorded sender, not the app.
     let mut unresolved = record.clone();
@@ -378,6 +412,11 @@ fn received_cards_attribute_the_recorded_sender_and_keep_the_exact_link() {
     rt.update(|s, _| s.fixture_transcript(recipient.clone(), vec![unresolved]));
     rt.frame(0.0);
     assert!(super::node(&super::tree(&rt), &link).is_none());
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some(dot_key.as_str()))
+    );
     let row_path = super::element(&rt, &format!("{message}:row")).path + "/";
     let row_labels = |rt: &rune::Runtime<crate::Shell>| {
         rt.elements()
