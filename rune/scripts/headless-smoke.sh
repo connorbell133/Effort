@@ -46,6 +46,7 @@ CONTROL_ACTIONS = {
     # The sidebar rail: a window splitter, and its Reset sidebar width action.
     "splitter": {"focus", "increment", "decrement", "set-value", "custom-action"},
     "text-input": TEXT_INPUT_ACTIONS,
+    "search-input": TEXT_INPUT_ACTIONS,
     "multiline-text-input": TEXT_INPUT_ACTIONS,
 }
 # Include Rune's other widget roles even when disabled and exposing no actions.
@@ -75,26 +76,21 @@ def audit_control(snapshot, node, modal_anchor):
     key = node.get("key")
     role = node["role"]
     actions = set(node.get("actions", [])) - SCROLL_ACTIONS
-    # Rune maps the disabled, non-editable search chrome to a group. Static
-    # descendants can inherit "disabled", so the state alone is insufficient.
-    search_placeholder = key == "sidebar-search"
     # A modal popup that takes focus itself when it opens (Settings) is a region, not a control.
     if role == "dialog" and actions <= {"focus"}:
         return False
-    if role not in CONTROL_ROLES and not actions and not search_placeholder:
+    if role not in CONTROL_ROLES and not actions:
         return False
 
     context = f"{snapshot}: {role} {node.get('name')!r} (key {key!r})"
     for field in ("key", "name", "description"):
         value = node.get(field)
         assert isinstance(value, str) and value.strip(), f"{context}: missing {field}"
-    if search_placeholder:
-        assert role == "group" and "disabled" in states(node), context
     if key == modal_anchor:
         # Rune leaves the popup's anchor in the tree but suppresses its actions.
         assert role == "button" and "expanded" in states(node) and not actions, context
     elif "disabled" in states(node):
-        assert role in CONTROL_ROLES or search_placeholder, context
+        assert role in CONTROL_ROLES, context
         assert actions <= {"focus"}, f"{context}: disabled control exposes {sorted(actions)}"
     else:
         assert role in CONTROL_ACTIONS, f"{context}: add role/action expectations for {sorted(actions)}"
@@ -150,7 +146,7 @@ assert initial["conversation-empty"]["name"] == "Select a session or worker in t
 assert initial["sidebar-list"]["role"] == "list-box" and initial["sidebar-list"]["name"] == "Sessions and workers", initial["sidebar-list"]
 assert initial["row-menu:local:atlas"]["name"] == "Atlas: actions" and "row-menu:local:scratch" not in initial
 assert "make-effort:local:scratch" in initial and "disabled" in states(initial["make-effort:local:scratch"])
-expect(initial, "sidebar-search", "group", "disabled")
+expect(initial, "sidebar-search", "search-input")
 expect(initial, "right-panel-toggle", "button", "disabled")
 trigger = expect(initial, "row-menu:local:atlas", "button", "collapsed")
 assert "expand" in trigger["actions"], trigger

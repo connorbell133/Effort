@@ -22,6 +22,7 @@ use crate::model::{
     host_key, item_key,
 };
 use crate::operator::{FILTERS, Operator};
+use crate::sidebar::{Scope, Show, Sort};
 use crate::theme::{self, Palette, SM, SM_MEDIUM, XS, XS_MEDIUM};
 use crate::{Panel, Shell};
 
@@ -168,6 +169,11 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     shell
         .children(toggle)
         .children(sidebar_overlay(s, grain, shown.is_some(), window, &p))
+        .children(
+            ((shown.is_some() || s.sidebar.drawer_open)
+                && (s.sidebar.scope_menu || s.sidebar.bursts_menu.is_some()))
+            .then(|| sidebar_popup(s, &p)),
+        )
 }
 
 /// Whether the sidebar takes its place in the row: open (`SidebarProvider`'s `open`) in a window
@@ -270,10 +276,6 @@ fn icon_button(el: El, glyph: &'static Icon, size: f32, icon_size: f32, color: r
         .child(icon(glyph, icon_size).color(color))
 }
 
-fn chevron(p: &Palette) -> El {
-    icon(&theme::CHEVRON_DOWN, 12.0).color(p.muted)
-}
-
 // ---- Sidebar -------------------------------------------------------------------------------
 
 /// The sidebar: in the row, or (`drawer`) `Sidebar`'s mobile sheet, the same contents pinned to
@@ -292,7 +294,7 @@ fn sidebar(s: &Shell, grain: &Pixels, width: f32, drawer: bool, window: f32, p: 
         .border_sides([0.0, 1.0, 0.0, 0.0], p.border)
         .border_layout()
         .child(sidebar_header(s, drawer, window, p))
-        .child(scope_and_search(p))
+        .child(scope_and_search(s, p))
         .child(sidebar_list(s, p))
         .child(sidebar_footer(s.live.is_some(), p));
     if !drawer {
@@ -488,34 +490,65 @@ fn history_button(back: bool, can: bool, p: &Palette) -> El {
 }
 
 /// The fixed group above the list (`SidebarGroup gap-1`): the project select and search.
-fn scope_and_search(p: &Palette) -> El {
-    let select = chrome(
-        "project-scope",
-        "Project",
-        "Choose the project the sidebar lists; Other sessions is chosen.",
-    )
-    .h(32.0)
-    .pl(9.0)
-    .pr(5.0) // px-2 inside a 1 px border, and the icon's -me-1
-    .gap(8.0)
-    .center_y()
-    .radius(8.0)
-    .child(
-        text("Other sessions")
-            .font(SM)
-            .color(p.fg)
-            .grow(1.0)
-            .truncate(),
-    )
-    .child(icon(&theme::CHEVRON_DOWN, 14.0).color(p.muted).opacity(0.7));
-    let search = row()
-        .key("sidebar-search")
-        .role("searchbox")
-        .label("Search efforts and blocks")
+fn scope_and_search(s: &Shell, p: &Palette) -> El {
+    let effective_scope = s.sidebar_effective_scope();
+    let chosen = effective_scope.as_ref();
+    let label = s
+        .sidebar_projects()
+        .into_iter()
+        .find(|(scope, _)| Some(scope) == chosen)
+        .map(|(_, label)| label)
+        .unwrap_or_else(|| {
+            if s.live.is_some() && chosen.is_none() {
+                "All sessions".into()
+            } else {
+                "Other sessions".into()
+            }
+        });
+    let scope_help = match chosen {
+        Some(Scope::Project { host, key }) => format!("{label} (project {key}) on host {host}"),
+        _ => label.clone(),
+    };
+    let select = row()
+        .key("project-scope")
+        .role("button")
+        .label("Project")
         .description(format!(
-            "Filters efforts and blocks by name. {NOT_CONNECTED}"
+            "Choose which project the sidebar lists. Current: {scope_help}."
         ))
-        .aria_disabled(true)
+        .expanded(s.sidebar.scope_menu)
+        .focusable(true)
+        .on_press(|s: &mut Shell, _: &mut Tx| {
+            s.sidebar.scope_menu = !s.sidebar.scope_menu;
+            s.sidebar.bursts_menu = None;
+        })
+        .h(32.0)
+        .pl(9.0)
+        .pr(5.0) // px-2 inside a 1 px border, and the icon's -me-1
+        .gap(8.0)
+        .center_y()
+        .radius(8.0)
+        .child(text(label).font(SM).color(p.fg).grow(1.0).truncate())
+        .child(icon(&theme::CHEVRON_DOWN, 14.0).color(p.muted).opacity(0.7));
+    let search_field = text_input(&s.sidebar.search, SM_MEDIUM)
+        .key("sidebar-search").role("searchbox").label("Search efforts and blocks")
+        .description("Filters this scope's efforts and blocks by name. Return opens the first result; Down focuses it; Escape clears the search.")
+        .single_line().placeholder("Search", p.muted).on_edit(|s: &mut Shell| &mut s.sidebar.search)
+        .on_submit(|s: &mut Shell, tx: &mut Tx| {
+            if !s.sidebar.query().is_empty() && let Some(target) = s.sidebar_first_result() {
+                s.open(target, tx);
+            }
+        }).chain_on_key_preview(|s: &mut Shell, event: &KeyEvent, tx: &mut Tx| {
+            match event.key {
+                Key::Escape if !s.sidebar.search.text.is_empty() => { s.sidebar.search = TextEdit::default(); true }
+                Key::Down => {
+                    if let Some(target) = s.sidebar_first_result() { tx.focus(target.key("session"), false); }
+                    true
+                }
+                _ => false,
+            }
+        }).grow(1.0).min_w(0.0).h(24.0).color(p.fg).no_focus_ring();
+    let mut search = row()
         .h(32.0)
         .px(8.0)
         .gap(8.0)
@@ -523,14 +556,30 @@ fn scope_and_search(p: &Palette) -> El {
         .radius(6.0)
         .grow(1.0)
         .min_w(0.0)
-        .child(icon(&theme::SEARCH, 16.0).color(p.sidebar_icon))
         .child(
-            text("Search")
-                .font(SM_MEDIUM)
-                .color(p.muted)
-                .grow(1.0)
+            icon(&theme::SEARCH, 16.0)
+                .color(p.sidebar_icon)
                 .a11y_hidden(),
-        );
+        )
+        .child(search_field);
+    if !s.sidebar.search.text.is_empty() {
+        search = search.child(icon_button(
+            row()
+                .key("sidebar-clear-search")
+                .role("button")
+                .label("Clear search")
+                .description_static("Clears the sidebar search and returns focus to its field.")
+                .focusable(true)
+                .on_press(|s: &mut Shell, tx: &mut Tx| {
+                    s.sidebar.search = TextEdit::default();
+                    tx.focus("sidebar-search", false);
+                }),
+            &theme::X,
+            20.0,
+            12.0,
+            p.muted,
+        ));
+    }
     col()
         .key("sidebar-scope")
         .padding(8.0)
@@ -543,6 +592,133 @@ fn scope_and_search(p: &Palette) -> El {
             16.0,
             p.sidebar_icon,
         )))
+}
+
+fn sidebar_popup(s: &Shell, p: &Palette) -> El {
+    let anchor = s
+        .sidebar
+        .bursts_menu
+        .as_ref()
+        .map(|t| t.key("bursts-menu"))
+        .unwrap_or_else(|| "project-scope".into());
+    let close = anchor.clone();
+    let mut popup = col()
+        .key(format!("{anchor}-popup"))
+        .role("menu")
+        .label(if s.sidebar.scope_menu {
+            "Project options"
+        } else {
+            "Bursts show and sort"
+        })
+        .focus_group()
+        .anchored(anchor, rune::Side::Bottom, rune::Align::End, 4.0)
+        .anchored_round()
+        .min_w(166.0)
+        .padding(4.0)
+        .radius(8.0)
+        .fill(p.popover)
+        .border(1.0, p.popover_border)
+        .modal_tx(true, move |s: &mut Shell, tx: &mut Tx| {
+            s.sidebar.scope_menu = false;
+            s.sidebar.bursts_menu = None;
+            tx.focus(close.clone(), false);
+        });
+    let item = |key: String, label: String, description: String, selected: bool| {
+        row()
+            .key(key)
+            .role("menuitem")
+            .label(label.clone())
+            .description(description)
+            .checked(selected)
+            .focusable(true)
+            .no_focus_ring()
+            .focus_fill(p.accent)
+            .hover_fill(p.accent)
+            .min_h(28.0)
+            .px(8.0)
+            .radius(4.0)
+            .gap(6.0)
+            .center_y()
+            .child(text(label).font(SM).color(p.fg).grow(1.0))
+            .children(selected.then(|| icon(&theme::CHECK, 12.0).color(p.fg).a11y_hidden()))
+    };
+    if s.sidebar.scope_menu {
+        let mut options = vec![(Scope::Other, "Other sessions".to_owned())];
+        options.extend(s.sidebar_projects());
+        for (scope, label) in options {
+            let (key, description) = match &scope {
+                Scope::Other => (
+                    "sidebar-scope-other".into(),
+                    "Shows sessions not assigned to a project.".into(),
+                ),
+                Scope::Project { host, key } => (
+                    Target::session(host, key).key("sidebar-scope-project"),
+                    format!("Shows project {label} on host {host}."),
+                ),
+            };
+            let label = match &scope {
+                Scope::Project { host, .. } => format!("{label} · {}", host_label(host)),
+                Scope::Other => label,
+            };
+            let selected = s.sidebar_effective_scope().unwrap_or(Scope::Other) == scope;
+            popup = popup.child(item(key, label, description, selected).on_press(
+                move |s: &mut Shell, tx: &mut Tx| {
+                    s.sidebar.scope = Some(scope.clone());
+                    s.clear_worker_selection();
+                    s.sidebar.scope_menu = false;
+                    tx.focus("project-scope", false);
+                },
+            ));
+        }
+    } else if let Some(target) = &s.sidebar.bursts_menu {
+        let current_show = s.sidebar.show.unwrap_or(if s.live.is_some() {
+            Show::Active
+        } else {
+            Show::All
+        });
+        let current_sort = s.sidebar.sort.unwrap_or(Sort::Status);
+        for (name, show) in [
+            ("Active", Show::Active),
+            ("Needs you", Show::NeedsYou),
+            ("All", Show::All),
+        ] {
+            let close = target.key("bursts-menu");
+            popup = popup.child(
+                item(
+                    target.key(&format!("bursts-show-{show:?}")),
+                    name.into(),
+                    format!("Show {name} bursts across the sidebar."),
+                    show == current_show,
+                )
+                .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                    s.sidebar.show = Some(show);
+                    s.sidebar.bursts_menu = None;
+                    tx.focus(close.clone(), false);
+                }),
+            );
+        }
+        for (name, sort) in [
+            ("Status", Sort::Status),
+            ("Recent", Sort::Recent),
+            ("Name", Sort::Name),
+        ] {
+            let close = target.key("bursts-menu");
+            popup = popup.child(
+                item(
+                    target.key(&format!("bursts-sort-{sort:?}")),
+                    name.into(),
+                    format!("Sort bursts by {name} across the sidebar."),
+                    sort == current_sort,
+                )
+                .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                    s.sidebar.sort = Some(sort);
+                    s.sidebar.bursts_menu = None;
+                    tx.focus(close.clone(), false);
+                }),
+            );
+        }
+    }
+    popup
 }
 
 fn host_label(host: &str) -> &str {
@@ -561,6 +737,13 @@ fn sidebar_list(s: &Shell, p: &Palette) -> El {
         .role("listbox")
         .label("Sessions and workers")
         .description_static("Up and Down move between sessions and workers on every host; Return opens the focused one.")
+        .chain_on_key_preview(|s: &mut Shell, event: &KeyEvent, tx: &mut Tx| {
+            if event.key == Key::Up && s.sidebar_first_result().is_some_and(|target| tx.focused() == Some(target.key("session").as_str())) {
+                tx.focus("sidebar-search", false);
+                return true;
+            }
+            false
+        })
         .focus_group()
         .gap(1.0) // gap-px
         .px(8.0)
@@ -569,23 +752,33 @@ fn sidebar_list(s: &Shell, p: &Palette) -> El {
         .min_h(0.0)
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(12.0); // --fade-size
+    let filtered = s.sidebar_sessions();
+    let searching = !s.sidebar.query().is_empty();
     let hosts: Vec<&str> = s
         .nav
         .hosts
         .iter()
         .map(|(id, _)| id.as_str())
-        .filter(|h| s.nav.sessions.iter().any(|x| x.host == *h))
+        .filter(|h| filtered.iter().any(|x| x.host == *h))
         .collect();
     for host in &hosts {
-        let sessions: Vec<&Session> = s.nav.sessions.iter().filter(|x| x.host == *host).collect();
+        let sessions: Vec<&Session> = filtered
+            .iter()
+            .copied()
+            .filter(|x| x.host == *host)
+            .collect();
         if hosts.len() > 1 || *host != "local" {
-            list = list.child(shelf(host, sessions.len(), p));
+            let expanded = searching || !s.sidebar.folded_hosts.contains(*host);
+            list = list.child(shelf(host, sessions.len(), expanded, p));
+            if !expanded {
+                continue;
+            }
         }
         for session in sessions {
             let target = Target::session(&session.host, &session.id);
-            let folder = s
-                .history
-                .folder_open(&target.key("session"), s.live.is_some());
+            let folder = searching
+                || s.history
+                    .folder_open(&target.key("session"), s.live.is_some());
             list = list.child(session_row(
                 session,
                 open,
@@ -599,34 +792,59 @@ fn sidebar_list(s: &Shell, p: &Palette) -> El {
             }
         }
     }
+    if searching && filtered.is_empty() {
+        list = list.child(
+            text("No matches")
+                .key("sidebar-no-matches")
+                .font(XS)
+                .color(p.muted)
+                .padding(10.0),
+        );
+    }
     list
 }
 
 /// A host shelf (`CollapsibleSectionHeader tone="muted"`, `mx-0.5 h-8`).
-fn shelf(host: &str, count: usize, p: &Palette) -> El {
-    chrome(
-        host_key("shelf", host),
-        "Host",
-        &format!("Collapses the sessions on host {host}."),
-    )
-    .label(host_label(host).to_owned())
-    .expanded(true)
-    .mx(2.0)
-    .h(32.0)
-    .px(8.0)
-    .gap(8.0)
-    .center_y()
-    .radius(6.0)
-    .child(
-        text(host_label(host).to_owned())
-            .font(XS_MEDIUM)
+fn shelf(host: &str, count: usize, expanded: bool, p: &Palette) -> El {
+    let name = host.to_owned();
+    row()
+        .key(host_key("shelf", host))
+        .role("button")
+        .label(host_label(host).to_owned())
+        .description(format!("Shows or hides the sessions on host {host}."))
+        .expanded(expanded)
+        .on_press(move |s: &mut Shell, _: &mut Tx| {
+            if !s.sidebar.folded_hosts.remove(&name) {
+                s.sidebar.folded_hosts.insert(name.clone());
+            }
+        })
+        .mx(2.0)
+        .h(32.0)
+        .px(8.0)
+        .gap(8.0)
+        .center_y()
+        .radius(6.0)
+        .child(
+            text(host_label(host).to_owned())
+                .font(XS_MEDIUM)
+                .color(p.muted)
+                .shrink()
+                .truncate(),
+        )
+        .child(row().grow(1.0).min_w(8.0))
+        .child(text(count.to_string()).font(XS).color(p.muted))
+        .child(
+            icon(
+                if expanded {
+                    &theme::CHEVRON_DOWN
+                } else {
+                    &theme::CHEVRON_RIGHT
+                },
+                12.0,
+            )
             .color(p.muted)
-            .shrink()
-            .truncate(),
-    )
-    .child(row().grow(1.0).min_w(8.0))
-    .child(text(count.to_string()).font(XS).color(p.muted))
-    .child(chevron(p))
+            .a11y_hidden(),
+        )
 }
 
 /// A session's folder row (`SidebarProjectFolderHeader`): the effort or terminal icon, its name,
@@ -1079,10 +1297,71 @@ fn session_children(
     if let Some(el) = make_effort {
         list = list.child(el);
     }
-    list = list.child(bursts_header(&target, session, p));
-    let ordered: Vec<_> = session.workers.iter().map(|w| w.id.clone()).collect();
-    for worker in &session.workers {
-        list = list.child(worker_row(s, session, worker, open, op, p, &ordered));
+    let (rows, rest) = s.sidebar_worker_rows(session);
+    if rows.is_empty() && rest.is_empty() && !s.sidebar.query().is_empty() {
+        return list;
+    }
+    list = list.child(bursts_header(s, &target, session, p));
+    if s.sidebar.bursts_open(session) {
+        let rest_open = s.sidebar.rest_open(session);
+        let ordered: Vec<String> = rows
+            .iter()
+            .chain(rest.iter().filter(|_| rest_open))
+            .map(|worker| worker.id.clone())
+            .collect();
+        for worker in rows {
+            list = list.child(worker_row(s, session, worker, open, op, p, &ordered));
+        }
+        if !rest.is_empty() {
+            let fold = target.clone();
+            let label = if s.sidebar.show.unwrap_or(Show::Active) == Show::NeedsYou {
+                "Other"
+            } else {
+                "Completed"
+            };
+            list = list.child(
+                row()
+                    .key(target.key("bursts-rest"))
+                    .role("button")
+                    .label(format!("{label} ({})", rest.len()))
+                    .description(format!(
+                        "Shows or hides the filtered workers of {} on host {}.",
+                        session.name, session.host
+                    ))
+                    .expanded(rest_open)
+                    .on_press(move |s: &mut Shell, _: &mut Tx| {
+                        if !s.sidebar.expanded_rest.remove(&fold) {
+                            s.sidebar.expanded_rest.insert(fold.clone());
+                        }
+                    })
+                    .h(28.0)
+                    .pl(36.0)
+                    .center_y()
+                    .gap(6.0)
+                    .child(
+                        icon(
+                            if rest_open {
+                                &theme::CHEVRON_DOWN
+                            } else {
+                                &theme::CHEVRON_RIGHT
+                            },
+                            12.0,
+                        )
+                        .color(p.muted)
+                        .a11y_hidden(),
+                    )
+                    .child(
+                        text(format!("{label} ({})", rest.len()))
+                            .font(XS)
+                            .color(p.muted),
+                    ),
+            );
+            if rest_open {
+                for worker in rest {
+                    list = list.child(worker_row(s, session, worker, open, op, p, &ordered));
+                }
+            }
+        }
     }
     list
 }
@@ -1110,11 +1389,21 @@ fn make_effort(target: &Target, session: &Session, p: &Palette) -> El {
 
 /// `SidebarSectionHeader` for Bursts (`ps-7 h-8`): label, count before the quick action and the
 /// Show / Sort menu (`end-6`, two `icon-xs`), and the chevron.
-fn bursts_header(target: &Target, session: &Session, p: &Palette) -> El {
+fn bursts_header(s: &Shell, target: &Target, session: &Session, p: &Palette) -> El {
     let on = format!("{} on host {}", session.name, session.host);
     let small = |key: String, label: &'static str, what: String, glyph: &'static Icon| {
-        icon_button(chrome(key, label, &what), glyph, 24.0, 14.0, p.muted)
+        icon_button(
+            row().key(key).role("button").label(label).description(what),
+            glyph,
+            24.0,
+            14.0,
+            p.muted,
+        )
     };
+    let expanded = s.sidebar.bursts_open(session);
+    let fold = target.clone();
+    let marks = target.clone();
+    let menu = target.clone();
     row()
         .key(target.key("bursts-section"))
         .ml(28.0)
@@ -1122,31 +1411,36 @@ fn bursts_header(target: &Target, session: &Session, p: &Palette) -> El {
         .pr(8.0)
         .center_y()
         .child(
-            chrome(
-                target.key("bursts"),
-                "Bursts",
-                &format!("Collapses the bursts of {on}."),
-            )
-            .expanded(true)
-            .grow(1.0)
-            .min_w(0.0)
-            .h(32.0)
-            .pl(8.0)
-            .center_y()
-            .child(
-                text("Bursts")
-                    .font(XS_MEDIUM)
-                    .color(p.muted)
-                    .shrink()
-                    .truncate(),
-            )
-            .child(row().grow(1.0).min_w(8.0).ml(8.0))
-            .child(
-                text(session.workers.len().to_string())
-                    .font(XS)
-                    .color(p.muted)
-                    .ml(8.0),
-            ),
+            row()
+                .key(target.key("bursts"))
+                .role("button")
+                .label("Bursts")
+                .description(format!("Shows or hides the bursts of {on}."))
+                .expanded(expanded)
+                .on_press(move |s: &mut Shell, _: &mut Tx| {
+                    if !s.sidebar.folded_bursts.remove(&fold) {
+                        s.sidebar.folded_bursts.insert(fold.clone());
+                    }
+                })
+                .grow(1.0)
+                .min_w(0.0)
+                .h(32.0)
+                .pl(8.0)
+                .center_y()
+                .child(
+                    text("Bursts")
+                        .font(XS_MEDIUM)
+                        .color(p.muted)
+                        .shrink()
+                        .truncate(),
+                )
+                .child(row().grow(1.0).min_w(8.0).ml(8.0))
+                .child(
+                    text(session.workers.len().to_string())
+                        .font(XS)
+                        .color(p.muted)
+                        .ml(8.0),
+                ),
         )
         .child(
             small(
@@ -1154,6 +1448,13 @@ fn bursts_header(target: &Target, session: &Session, p: &Palette) -> El {
                 "Mark all read",
                 format!("Marks every burst of {on} read."),
                 &theme::CHECK_CHECK,
+            )
+            .on_press(move |s: &mut Shell, _: &mut Tx| s.sidebar_mark_read(&marks))
+            .aria_disabled(
+                !session
+                    .workers
+                    .iter()
+                    .any(|w| s.operator.unread_report(session, &w.id)),
             )
             .ml(8.0),
         )
@@ -1164,9 +1465,28 @@ fn bursts_header(target: &Target, session: &Session, p: &Palette) -> El {
                 format!("Chooses which bursts of {on} show and their order."),
                 &theme::LIST_FILTER,
             )
+            .expanded(s.sidebar.bursts_menu.as_ref() == Some(target))
+            .on_press(move |s: &mut Shell, _: &mut Tx| {
+                if s.sidebar.bursts_menu.take().as_ref() != Some(&menu) {
+                    s.sidebar.bursts_menu = Some(menu.clone());
+                    s.sidebar.scope_menu = false;
+                }
+            })
             .ml(4.0),
         )
-        .child(chevron(p).ml(4.0).a11y_hidden())
+        .child(
+            icon(
+                if expanded {
+                    &theme::CHEVRON_DOWN
+                } else {
+                    &theme::CHEVRON_RIGHT
+                },
+                12.0,
+            )
+            .color(p.muted)
+            .ml(4.0)
+            .a11y_hidden(),
+        )
 }
 
 /// `SidebarThreadRow`: bot icon, name and status, its title past the folder's icon (`ps-9`).
