@@ -34,6 +34,7 @@ impl Rig {
             host: "local".into(),
             id: "e".into(),
             name: "e".into(),
+            label: None,
             kind: SessionKind::Effort,
             workers: vec![],
             inbox: vec![],

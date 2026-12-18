@@ -114,6 +114,8 @@ impl Read {
 pub struct SessionRow {
     /// The engine's effort selector.
     pub id: String,
+    /// `session`: the Rex session's label, the effort's display name, when the host sends one.
+    pub label: Option<String>,
     pub effort: bool,
     pub live: bool,
     /// `projectKey`: efforts with the same key on a host share a project's checkouts.
@@ -771,6 +773,7 @@ fn sessions(result: &Value) -> Option<Vec<SessionRow>> {
         .map(|s| {
             Some(SessionRow {
                 id: string(&s["name"])?,
+                label: string(&s["session"]),
                 effort: s["effort"].as_bool()?,
                 live: s["live"].as_bool()?,
                 project: string(&s["projectKey"]),

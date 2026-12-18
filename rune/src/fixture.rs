@@ -36,6 +36,7 @@ pub fn navigator(trace: &Value) -> Navigator {
             host: str(&session["host"]).into(),
             id: str(&session["id"]).into(),
             name: str(&session["name"]).into(),
+            label: None,
             kind: match str(&session["kind"]) {
                 "effort" => SessionKind::Effort,
                 "session" => SessionKind::Plain,

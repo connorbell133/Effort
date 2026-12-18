@@ -6,6 +6,7 @@
 
 pub mod appearance;
 mod connections;
+pub mod effort;
 pub mod notifications;
 pub mod view;
 pub mod voice;
@@ -272,15 +273,18 @@ pub enum Section {
     Agents,
     /// This Mac's dictation model.
     Voice,
+    /// The shown effort's own settings, read-only.
+    Effort,
 }
 
 impl Section {
-    pub const ALL: [Section; 5] = [
+    pub const ALL: [Section; 6] = [
         Section::Appearance,
         Section::Notifications,
         Section::Voice,
         Section::Connections,
         Section::Agents,
+        Section::Effort,
     ];
 
     pub fn id(self) -> &'static str {
@@ -290,6 +294,7 @@ impl Section {
             Section::Connections => "connections",
             Section::Agents => "agents",
             Section::Voice => "voice",
+            Section::Effort => "effort",
         }
     }
 
@@ -300,6 +305,7 @@ impl Section {
             Section::Connections => "Connections",
             Section::Agents => "Agents",
             Section::Voice => "Voice",
+            Section::Effort => "Effort",
         }
     }
 }
@@ -312,6 +318,7 @@ pub enum Page {
     Connections,
     Agents,
     Voice(voice::Page),
+    Effort(effort::Page),
 }
 
 /// The discard dialog's two buttons, `Keep editing` first as the renderer focuses it.
@@ -362,6 +369,7 @@ impl State {
             Page::Connections => Section::Connections,
             Page::Agents => Section::Agents,
             Page::Voice(_) => Section::Voice,
+            Page::Effort(_) => Section::Effort,
         }
     }
 
@@ -502,6 +510,7 @@ impl Shell {
             Section::Connections => Page::Connections,
             Section::Agents => Page::Agents,
             Section::Voice => Page::Voice(voice::Page::new()),
+            Section::Effort => Page::Effort(effort::Page::default()),
         };
         let Some(state) = &mut self.settings else {
             return;
@@ -524,6 +533,11 @@ impl Shell {
                 return self.close_settings(tx);
             }
             Some(Page::Appearance(page)) => (page.menu.is_some(), true),
+            // Nothing on it is edited: a source popover or the picker's options close, then
+            // Settings does.
+            Some(Page::Effort(page)) if page.source.is_some() => return self.close_source(tx),
+            Some(Page::Effort(page)) if page.menu => return self.close_effort_picker(tx),
+            Some(Page::Effort(_)) => return self.close_settings(tx),
             Some(_) => (false, false),
         };
         if !appearance {
@@ -578,6 +592,15 @@ impl Shell {
         let page = std::mem::replace(&mut state.page, Page::Agents);
         *state = State::new(opener, Some(target), page);
         self.read_settings();
+    }
+
+    /// No effort is shown: nothing is read, and the page says there is none.
+    fn show_no_effort(&mut self) {
+        if let Some(state) = &mut self.settings {
+            let opener = std::mem::take(&mut state.opener);
+            let page = std::mem::replace(&mut state.page, Page::Agents);
+            *state = State::new(opener, None, page);
+        }
     }
 
     /// Reads both parts again from the shown effort's host.

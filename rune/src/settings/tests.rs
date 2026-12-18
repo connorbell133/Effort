@@ -499,6 +499,7 @@ fn an_older_answer_never_replaces_a_newer_one() {
             value: v.into(),
             source: "effort".into(),
             problem: String::new(),
+            area: "Checkout policy".into(),
         }])
     };
     let at = |host: &str, id: u64, reply: Reply| Update::Config {
@@ -533,6 +534,7 @@ fn a_write_answer_keeps_the_rows_it_does_not_name() {
         value: v,
         source: "effort".into(),
         problem: String::new(),
+        area: "Checkout policy".into(),
     };
     let mode = "burst.checkout_policy.mode";
     rt.update(|s, _| {
