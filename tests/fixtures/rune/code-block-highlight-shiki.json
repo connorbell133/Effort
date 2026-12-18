@@ -13524,6 +13524,48 @@
           "end": 258,
           "light": "#d47628",
           "dark": "#ffa359"
+        },
+        {
+          "start": 259,
+          "end": 271,
+          "light": "#693acf",
+          "dark": "#9d6afb"
+        },
+        {
+          "start": 271,
+          "end": 273,
+          "light": "#636363",
+          "dark": "#636363"
+        },
+        {
+          "start": 273,
+          "end": 276,
+          "light": "#d47628",
+          "dark": "#ffa359"
+        },
+        {
+          "start": 276,
+          "end": 281,
+          "light": "#0a0a0a",
+          "dark": "#fafafa"
+        },
+        {
+          "start": 282,
+          "end": 294,
+          "light": "#693acf",
+          "dark": "#9d6afb"
+        },
+        {
+          "start": 294,
+          "end": 296,
+          "light": "#636363",
+          "dark": "#636363"
+        },
+        {
+          "start": 296,
+          "end": 303,
+          "light": "#d47628",
+          "dark": "#ffa359"
         }
       ]
     },

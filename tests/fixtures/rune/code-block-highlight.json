@@ -1706,7 +1706,7 @@
     {
       "id": "powershell-scope-and-members",
       "language": "pwsh",
-      "code": "# scope and member forms\n$Global:label = 'demo'\n${Script:display name} = 'sample'\n$local:count = $global:label.Length\n$private:item = $using:value\n$env:HOME\n${env:HOME}\n$map = @{ key = 'value' }\n$values = @($local:count, $map.key.Length)\nWrite-Output @values\n",
+      "code": "# scope and member forms\n$Global:label = 'demo'\n${Script:display name} = 'sample'\n$local:count = $global:label.Length\n$private:item = $using:value\n$env:HOME\n${env:HOME}\n$map = @{ key = 'value' }\n$values = @($local:count, $map.key.Length)\nWrite-Output @values\nWrite-Output $map .key\nWrite-Output $map.key\n",
       "expectDistinctStyles": true,
       "expectNative": true,
       "matchInk": [
@@ -1715,7 +1715,8 @@
         "$private:item",
         "$using:value",
         "$env:HOME",
-        "${env:HOME}"
+        "${env:HOME}",
+        "$map.key.Length"
       ]
     },
     {

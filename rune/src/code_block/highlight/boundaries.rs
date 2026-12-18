@@ -141,11 +141,16 @@ pub(super) fn refine(
                 && neighbors.before.as_ref().is_some_and(|n| {
                     n.gap.is_empty()
                         && matches!(n.name, "variable" | "variable.special" | "property")
+                        && n.text
+                            .chars()
+                            .next_back()
+                            .is_some_and(|ch| !ch.is_whitespace())
                 })
-                && neighbors
-                    .after
-                    .as_ref()
-                    .is_some_and(|n| n.gap.is_empty() && n.name == "property") =>
+                && neighbors.after.as_ref().is_some_and(|n| {
+                    n.gap.is_empty()
+                        && n.name == "property"
+                        && n.text.chars().next().is_some_and(|ch| !ch.is_whitespace())
+                }) =>
         {
             paint.push(offset..offset + 1, (0xd47628, 0xffa359));
         }
