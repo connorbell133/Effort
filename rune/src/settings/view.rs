@@ -61,7 +61,7 @@ pub fn modal(s: &Shell, state: &State, window: f32, p: &Palette) -> El {
                 // `scrollbar-gutter: stable both-edges` with the app's 6 px scrollbar.
                 .px(6.0)
                 .scroll(ScrollSpec::default())
-                .child(body(s, state, p)),
+                .child(body(s, state, full, p)),
         );
     let mut popup = row()
         .key(MODAL)
@@ -121,7 +121,7 @@ pub fn modal(s: &Shell, state: &State, window: f32, p: &Palette) -> El {
         .children(match &state.page {
             Page::Appearance(page) => page.menu.map(|m| super::appearance::view::options(s, m, p)),
             Page::Voice(page) => page.menu.then(|| super::voice::view::options(s, page, p)),
-            Page::Notifications | Page::Agents => None,
+            Page::Notifications | Page::Connections | Page::Agents => None,
         })
 }
 
@@ -194,7 +194,7 @@ fn close(full: bool, p: &Palette) -> El {
 /// A nav row: its ID, label and icon.
 type NavItem = (&'static str, &'static str, &'static Icon);
 
-/// `SettingsSidebarNav`'s sections, by group. Appearance, Voice and Agents have a page in this build.
+/// `SettingsSidebarNav`'s sections, by group.
 const SECTIONS: [(&str, &[NavItem]); 2] = [
     (
         "This device",
@@ -319,6 +319,9 @@ fn nav_item(
             Section::Notifications => {
                 "This device's notifications: whether new questions, completions and PRs ready to merge show as macOS notifications."
             }
+            Section::Connections => {
+                "Connections saved on this device and the status of each remote Effort host."
+            }
             Section::Agents => {
                 "Settings for the effort shown, on its own host: its checkout policy and project setup."
             }
@@ -337,7 +340,7 @@ fn nav_item(
 
 /// `SettingsPageContainer` (`max-w-4xl px-6 pt-6 pb-12 gap-8`): Appearance, or Checkout policy
 /// and Project setup.
-fn body(s: &Shell, state: &State, p: &Palette) -> El {
+fn body(s: &Shell, state: &State, compact: bool, p: &Palette) -> El {
     let body = col()
         .w_full()
         .max_w(PAGE_MAX_W)
@@ -350,6 +353,7 @@ fn body(s: &Shell, state: &State, p: &Palette) -> El {
         Page::Appearance(page) => return super::appearance::view::page(s, page, body, p),
         Page::Notifications => return body.child(super::notifications::view::page(s, p)),
         Page::Voice(page) => return super::voice::view::page(s, page, body, p),
+        Page::Connections => return body.child(super::connections::page(s, compact, p)),
         Page::Agents => {}
     }
     match (&state.target, &s.live) {
