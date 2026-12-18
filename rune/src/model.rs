@@ -110,6 +110,8 @@ pub struct Worker {
     pub output: Vec<Line>,
     /// The Board's `role`; `None` where the engine named none (the fixture).
     pub role: Option<String>,
+    /// The optional Board harness hint; older projections can omit it.
+    pub harness: Option<String>,
     /// The Board names a transcript for it.
     pub transcript: bool,
     pub cwd: Option<String>,
