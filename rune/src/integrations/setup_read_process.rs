@@ -25,6 +25,14 @@ pub enum Found {
 /// not silently select a different installation. Protocol compatibility is negotiated
 /// with the executable helper, independently of its app's display version.
 pub fn find(apps: &[PathBuf], is_desktop: impl Fn(&Path) -> bool) -> Found {
+    find_entry(apps, is_desktop, HELPER)
+}
+
+pub(crate) fn find_entry(
+    apps: &[PathBuf],
+    is_desktop: impl Fn(&Path) -> bool,
+    entry: &str,
+) -> Found {
     let Some(contents) = apps
         .iter()
         .map(|folder| folder.join("Effort.app/Contents"))
@@ -32,7 +40,7 @@ pub fn find(apps: &[PathBuf], is_desktop: impl Fn(&Path) -> bool) -> Found {
     else {
         return Found::NoApp;
     };
-    let script = contents.join(HELPER);
+    let script = contents.join(entry);
     if !script.is_file() {
         return Found::NoHelper;
     }
@@ -44,9 +52,15 @@ pub fn find(apps: &[PathBuf], is_desktop: impl Fn(&Path) -> bool) -> Found {
 
 /// Read only bounded, marked frames. Ignore unmarked diagnostics and discard an
 /// oversized line through its newline without retaining or logging it.
-fn read_frames(mut stdout: impl Read, send: SyncSender<String>, wake: impl Fn()) {
+fn read_frames(
+    mut stdout: impl Read,
+    send: SyncSender<String>,
+    wake: impl Fn(),
+    marker: &str,
+    max_frame: usize,
+) {
     let mut bytes = [0; 4096];
-    let mut frame = Vec::with_capacity(MAX_FRAME);
+    let mut frame = Vec::with_capacity(max_frame);
     let mut skipping = false;
     while let Ok(count) = stdout.read(&mut bytes) {
         if count == 0 {
@@ -55,7 +69,7 @@ fn read_frames(mut stdout: impl Read, send: SyncSender<String>, wake: impl Fn())
         for &byte in &bytes[..count] {
             if byte == b'\n' {
                 if !skipping
-                    && frame.starts_with(ANSWER.as_bytes())
+                    && frame.starts_with(marker.as_bytes())
                     && let Ok(line) = String::from_utf8(std::mem::take(&mut frame))
                 {
                     if send.send(line).is_err() {
@@ -66,7 +80,7 @@ fn read_frames(mut stdout: impl Read, send: SyncSender<String>, wake: impl Fn())
                 frame.clear();
                 skipping = false;
             } else if !skipping {
-                if frame.len() == MAX_FRAME {
+                if frame.len() == max_frame {
                     frame.clear();
                     skipping = true;
                 } else {
@@ -79,7 +93,7 @@ fn read_frames(mut stdout: impl Read, send: SyncSender<String>, wake: impl Fn())
     wake();
 }
 
-struct Process {
+pub(crate) struct Process {
     child: Child,
     stdin: Option<ChildStdin>,
     answers: Option<Receiver<String>>,
@@ -88,6 +102,15 @@ struct Process {
 
 impl Process {
     fn spawn(found: Found, wake: impl Fn() + Send + 'static) -> io::Result<Self> {
+        Self::spawn_marked(found, wake, ANSWER, MAX_FRAME)
+    }
+
+    pub(crate) fn spawn_marked(
+        found: Found,
+        wake: impl Fn() + Send + 'static,
+        marker: &'static str,
+        max_frame: usize,
+    ) -> io::Result<Self> {
         let Found::Helper { runtime, script } = found else {
             return Err(io::Error::from(io::ErrorKind::NotFound));
         };
@@ -129,7 +152,7 @@ impl Process {
             thread::Builder::new()
                 .name("setup-read-helper".into())
                 .spawn(move || {
-                    read_frames(stdout, send, wake);
+                    read_frames(stdout, send, wake, marker, max_frame);
                     let _ = finished.send(());
                 })?,
             done,
@@ -137,14 +160,14 @@ impl Process {
         Ok(process)
     }
 
-    fn send(&mut self, frame: &str) -> io::Result<()> {
+    pub(crate) fn send(&mut self, frame: &str) -> io::Result<()> {
         self.stdin
             .as_mut()
             .ok_or(io::ErrorKind::BrokenPipe)?
             .write_all(frame.as_bytes())
     }
 
-    fn receive(&self) -> Result<String, TryRecvError> {
+    pub(crate) fn receive(&self) -> Result<String, TryRecvError> {
         self.answers
             .as_ref()
             .ok_or(TryRecvError::Disconnected)?

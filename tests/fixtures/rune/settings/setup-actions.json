@@ -1,0 +1,8 @@
+{
+  "fixed": [
+    "rex", "rex-link", "github", "github-auth", "harness",
+    "codex-install", "claude-install", "codex-login", "claude-login", "codex-daemon", "linear"
+  ],
+  "knownHarnessOnly": ["harness-auth", "skills"],
+  "invalid": ["", "repo", "custom-install", "github-auth --hostname example.org", "rex; whoami"]
+}
