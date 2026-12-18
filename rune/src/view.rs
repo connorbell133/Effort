@@ -34,9 +34,9 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     // Electron's page zoom times the system's text size and the interface font size, as
     // rem-sized layout scales with all three: the window lays out in fewer points, so the panel
     // turns into a sheet as a narrow one does.
-    cx.zoom(
-        crate::navigation::zoom_factor(s.zoom_level) * cx.system_text_scale() * prefs.text_scale(),
-    );
+    let zoom =
+        crate::navigation::zoom_factor(s.zoom_level) * cx.system_text_scale() * prefs.text_scale();
+    cx.zoom(zoom);
     let window = cx.window_size().0;
     // The workspace panel belongs to an open worker: docked beside it where the window is wide
     // enough (open until toggled closed), else a sheet over the window (closed until opened).
@@ -87,7 +87,7 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
             .children(crate::settings::view::discard_dialog(state, &p));
     }
     // Under the sidebar, so the rail's half over the conversation takes the pointer (`z-20`).
-    shell = shell.child(conversation(s, docked.is_some(), inset, window, &p).paint_order(-1));
+    shell = shell.child(conversation(s, docked.is_some(), inset, window, zoom, &p).paint_order(-1));
     if let (Some(width), Some(target)) = (docked, &worker) {
         shell = shell.child(inspector_panel(s, target, width, false, &p));
     }
@@ -128,6 +128,21 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     }
     if let Some(dialog) = crate::dashboard::archive_dialog(s, &p) {
         shell = shell.child(dialog);
+    }
+    if !matches!(
+        s.nav.selection,
+        Selection::Project(..) | Selection::NewEffort(_)
+    ) && let Some(status) = crate::provision::status(s, &p)
+    {
+        shell = shell.child(
+            status
+                .absolute((window - 408.0).max(8.0), 60.0)
+                .max_w(400.0)
+                .padding(12.0)
+                .fill(p.bg)
+                .radius(8.0)
+                .border(1.0, p.border),
+        );
     }
     if let (Some(n), true, Some(_)) = (s.operator.filter_menu, s.panel == Panel::Inbox, &worker) {
         shell = shell.child(filter_menu(s, n, &p));
@@ -296,7 +311,7 @@ fn sidebar(s: &Shell, grain: &Pixels, width: f32, drawer: bool, window: f32, p: 
         .border_sides([0.0, 1.0, 0.0, 0.0], p.border)
         .border_layout()
         .child(sidebar_header(s, drawer, window, p))
-        .child(scope_and_search(p))
+        .child(scope_and_search(s, p))
         .child(sidebar_list(s, p))
         .child(sidebar_footer(s, p));
     if !drawer {
@@ -492,26 +507,8 @@ fn history_button(back: bool, can: bool, p: &Palette) -> El {
 }
 
 /// The fixed group above the list (`SidebarGroup gap-1`): the project select and search.
-fn scope_and_search(p: &Palette) -> El {
-    let select = chrome(
-        "project-scope",
-        "Project",
-        "Choose the project the sidebar lists; Other sessions is chosen.",
-    )
-    .h(32.0)
-    .pl(9.0)
-    .pr(5.0) // px-2 inside a 1 px border, and the icon's -me-1
-    .gap(8.0)
-    .center_y()
-    .radius(8.0)
-    .child(
-        text("Other sessions")
-            .font(SM)
-            .color(p.fg)
-            .grow(1.0)
-            .truncate(),
-    )
-    .child(icon(&theme::CHEVRON_DOWN, 14.0).color(p.muted).opacity(0.7));
+fn scope_and_search(s: &Shell, p: &Palette) -> El {
+    let select = crate::provision::project_picker(s, p);
     let search = row()
         .key("sidebar-search")
         .role("searchbox")
@@ -540,13 +537,34 @@ fn scope_and_search(p: &Palette) -> El {
         .padding(8.0)
         .gap(4.0)
         .child(select)
-        .child(row().gap(4.0).center_y().child(search).child(icon_button(
-            chrome("new-effort", "New effort", "Starts a new effort."),
-            &theme::PLUS,
-            28.0,
-            16.0,
-            p.sidebar_icon,
-        )))
+        .child(
+            row()
+                .key("sidebar-search-actions")
+                .gap(4.0)
+                .center_y()
+                .child(search)
+                .child(icon_button(
+                    row()
+                        .key("new-effort")
+                        .role("button")
+                        .label("New effort")
+                        .description(
+                            "Open the new effort form. Starting the effort is a separate action.",
+                        )
+                        .focusable(true)
+                        .press_on_return()
+                        .hover_fill(p.accent)
+                        .focus_ring(2.0, -2.0, p.ring)
+                        .on_press(|s: &mut Shell, tx: &mut Tx| {
+                            let project = s.shown_project().cloned();
+                            s.open_provision_page(Selection::NewEffort(project), tx);
+                        }),
+                    &theme::PLUS,
+                    28.0,
+                    16.0,
+                    p.sidebar_icon,
+                )),
+        )
 }
 
 fn host_label(host: &str) -> &str {
@@ -579,10 +597,20 @@ fn sidebar_list(s: &Shell, p: &Palette) -> El {
         .hosts
         .iter()
         .map(|(id, _)| id.as_str())
-        .filter(|h| s.nav.sessions.iter().any(|x| x.host == *h))
+        .filter(|h| {
+            s.nav
+                .sessions
+                .iter()
+                .any(|x| x.host == *h && s.sidebar_session_in_scope(x))
+        })
         .collect();
     for host in &hosts {
-        let sessions: Vec<&Session> = s.nav.sessions.iter().filter(|x| x.host == *host).collect();
+        let sessions: Vec<&Session> = s
+            .nav
+            .sessions
+            .iter()
+            .filter(|x| x.host == *host && s.sidebar_session_in_scope(x))
+            .collect();
         if hosts.len() > 1 || *host != "local" {
             list = list.child(shelf(host, sessions.len(), p));
         }
@@ -692,6 +720,7 @@ fn session_row(
     }
     let fold_key = target.key("session");
     let mut trailing = row()
+        .key(target.key("session-row-actions"))
         .pin(None, Some(4.0), Some(6.0), None) // absolute inset-y-0 end-1.5, items-center
         .child(icon_button(
             row()
@@ -751,6 +780,7 @@ fn session_row(
         );
     }
     row()
+        .key(target.key("session-row"))
         .mt(8.0) // mt-2
         .hover_group_pointer()
         .child(option)
@@ -1064,8 +1094,8 @@ fn session_children(
     p: &Palette,
 ) -> El {
     let target = Target::session(&session.host, &session.id);
-    let make_effort =
-        (session.kind == SessionKind::Plain).then(|| make_effort(&target, session, p));
+    let make_effort = (session.kind == SessionKind::Plain)
+        .then(|| crate::provision::adopt_controls(s, &target, session, p));
     if session.workers.is_empty() {
         list = list.child(
             row()
@@ -1094,25 +1124,6 @@ fn session_children(
 
 /// `Make this an effort`: a text button under the plain session (`px-2.5 ps-9 py-1`, `min-h-6`).
 /// The inline button sits on a 24 pt line box, which makes the item 34 pt tall in the renderer.
-fn make_effort(target: &Target, session: &Session, p: &Palette) -> El {
-    let on = format!("{} on host {}", session.name, session.host);
-    row()
-        .key(target.key("make-effort"))
-        .role("button")
-        .label("Make this an effort")
-        .description(format!(
-            "Turn the plain Rex session {on} into an effort with a lead. {UNAVAILABLE}"
-        ))
-        .aria_disabled(true)
-        .h(34.0)
-        .pl(36.0)
-        .pr(10.0)
-        .pt(4.0)
-        .pb(6.0)
-        .center_y()
-        .child(text("Make this an effort").font(XS).color(p.muted))
-}
-
 /// `SidebarSectionHeader` for Bursts (`ps-7 h-8`): label, count before the quick action and the
 /// Show / Sort menu (`end-6`, two `icon-xs`), and the chevron.
 fn bursts_header(target: &Target, session: &Session, p: &Palette) -> El {
@@ -1407,7 +1418,7 @@ fn sidebar_footer(s: &Shell, p: &Palette) -> El {
 
 // ---- Conversation --------------------------------------------------------------------------
 
-fn conversation(s: &Shell, docked: bool, inset: f32, window: f32, p: &Palette) -> El {
+fn conversation(s: &Shell, docked: bool, inset: f32, window: f32, zoom: f32, p: &Palette) -> El {
     let pane = col()
         .key("conversation")
         .role("main")
@@ -1418,6 +1429,9 @@ fn conversation(s: &Shell, docked: bool, inset: f32, window: f32, p: &Palette) -
         .min_h(0.0)
         .fill(p.bg);
     match &s.nav.selection {
+        Selection::Project(..) | Selection::NewEffort(_) => {
+            crate::provision::page(s, pane, inset, p)
+        }
         Selection::None => pane.child(header(None, docked, inset)).child(
             col().grow(1.0).center().child(
                 text("Select a session or worker in the sidebar.")
@@ -1489,7 +1503,7 @@ fn conversation(s: &Shell, docked: bool, inset: f32, window: f32, p: &Palette) -
                         transcript(s, target, session, worker, window, p)
                     };
                     pane.child(body)
-                        .child(composer(s, target, session, worker, p))
+                        .child(composer(s, target, session, worker, zoom, p))
                 }
                 None => {
                     // `EffortDashboard`'s breadcrumb: the session's label, then Dashboard, or
@@ -1561,7 +1575,7 @@ fn header(content: Option<El>, docked: bool, inset: f32) -> El {
 }
 
 /// `HarnessIcon`'s name for a harness kind (`harnessName`).
-fn harness_name(harness: &str) -> &str {
+pub(crate) fn harness_name(harness: &str) -> &str {
     match harness {
         "claude" => "Claude Code",
         "codex" => "Codex",
@@ -2245,7 +2259,14 @@ pub(crate) fn small_button(
 
 /// `ChatComposer` in `ComposerSurface`: the Terminal peek button, then the 16 pt-round card
 /// (`p-px`, its 1 pt outline drawn inside) with the textarea and the footer row.
-fn composer(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &Palette) -> El {
+fn composer(
+    s: &Shell,
+    target: &Target,
+    session: &Session,
+    worker: &Worker,
+    zoom: f32,
+    p: &Palette,
+) -> El {
     let empty = TextEdit::default();
     let draft = s.drafts.get(target).unwrap_or(&empty);
     let attached = s.attachments.get(target).map_or(&[][..], Vec::as_slice);
@@ -2263,6 +2284,10 @@ fn composer(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &
         ))
         .placeholder(format!("Message {}…", worker.name), p.muted)
         .on_edit(move |s: &mut Shell| s.drafts.entry(edits.clone()).or_default())
+        .on_key_preview({
+            let target = target.clone();
+            move |s: &mut Shell, event: &KeyEvent, tx: &mut Tx| s.composer_key(&target, event, tx)
+        })
         // Return sends, Shift+Return starts a new line, as in `ChatComposer`. While the mic
         // records, Return stops it instead (`DictateButton`); while macOS asks for the
         // microphone, it does nothing. Neither sends.
@@ -2335,6 +2360,14 @@ fn composer(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &
     };
     let mut card = col()
         .key(target.key("composer-row"))
+        .on_layout_tx({
+            let target = target.clone();
+            move |s: &mut Shell, [_, _, width, _], tx| {
+                if !s.composer.measure_card(&target, width / zoom) {
+                    tx.live_only();
+                }
+            }
+        })
         .w_full()
         .radius(16.0)
         .fill(p.composer)
@@ -2388,6 +2421,14 @@ fn composer(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &
                     s.presentation
                         .get(target)
                         .map(|shown| model_picker(target, &to, shown, p)),
+                )
+                .children(
+                    (!fixture
+                        && matches!(
+                            worker.role.as_deref(),
+                            None | Some("agent" | "orchestrator")
+                        ))
+                    .then(|| crate::composer::model_control(s, target, &to, p)),
                 )
                 .children(if fixture {
                     Some(tool(
@@ -2449,7 +2490,8 @@ fn composer(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &
                         )
                     }),
                 )
-                .child(card),
+                .child(card)
+                .children(crate::composer::command_menu(s, target, &to, p)),
         )
         .child(row().h(20.0)) // sm:h-[calc(env(safe-area-inset-bottom)+1.25rem)]
 }

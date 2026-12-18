@@ -95,6 +95,9 @@ impl Reads {
 
     /// Whether [`Reads::submit`] would dispatch `op` to `host` now, and if not, why.
     pub fn writable(&self, host: &str, op: &str) -> Result<(), &'static str> {
+        if host != "local" && recovery::provisioning(op) {
+            return Err("local_only");
+        }
         let (_, needs_rex) = recovery::operation(op).ok_or("not_a_write")?;
         self.journal.as_ref().ok_or("no_journal")?;
         self.links
@@ -169,6 +172,9 @@ impl Reads {
         run: Option<(&str, String)>,
     ) -> Result<String, Rejected> {
         let not_sent = Rejected::NotSent;
+        if recovery::provisioning(op) && (host != "local" || params["host"] != "local") {
+            return Err(not_sent("local_only"));
+        }
         let (class, needs_rex) = recovery::operation(op)
             .filter(|(class, _)| *class != Class::Read)
             .ok_or(not_sent("not_a_write"))?;
