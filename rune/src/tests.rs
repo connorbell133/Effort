@@ -4099,7 +4099,7 @@ fn advanced_dashboard_burst_binds_launch_to_checked_dependency_and_run_only_skil
         node(&tree(&rt), &atlas.key("burst-start")).unwrap()["name"],
         "Approve and queue (1 unavailable skill)"
     );
-    assert_launch_width(&rt, 300.453125);
+    assert_launch_width(&rt, 300.453_13);
     act(&mut rt, &skill_picker, Action::Click);
     pump(&mut rt, "Run-only skill options", |n| {
         node(n, &extra).is_some()
