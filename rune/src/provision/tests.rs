@@ -230,3 +230,103 @@ fn project_picker_keeps_stable_siblings_and_selects_the_remote_namesake() {
     assert!(node(&nodes, "project-member:studio:Atlas").is_some());
     assert!(node(&nodes, "project-member:local:Atlas").is_none());
 }
+
+#[test]
+fn project_attention_reads_only_current_owner_portfolio_and_keeps_reports_separate() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/rune/project-attention.json"
+    ))
+    .unwrap();
+    let relay = include_str!("../../../tests/fixtures/rune/project-attention-relay.py");
+    let root = fixture["root"].as_str().unwrap();
+    let mut rt = window_sized((1280.0, 900.0));
+    rt.update(|s, _| {
+        let owners = ["local", "studio"].map(|host| {
+            (
+                host.to_owned(),
+                ["python3", "-c", relay, host]
+                    .map(str::to_owned)
+                    .into_iter()
+                    .chain([fixture.to_string()])
+                    .collect(),
+            )
+        });
+        s.connect(owners.to_vec(), Arc::new(|| {}));
+    });
+    pump(&mut rt, "owner portfolios", |nodes| {
+        node(nodes, "session:local:atlas").is_some()
+            && node(nodes, "session:studio:atlas").is_some()
+    });
+    rt.update(|s, _| {
+        let report = s
+            .dashboard
+            .portfolio
+            .iter()
+            .find(|member| member.host == "local" && member.name == "atlas")
+            .and_then(|member| member.signals.inbox.as_ref())
+            .and_then(|items| items.iter().find(|item| item.id == "read-report"))
+            .unwrap();
+        let session = s.nav.session("local", "atlas").unwrap();
+        s.operator.set_read(session, report, true);
+    });
+    dashboard(&mut rt, root);
+    let nodes = tree(&rt);
+    for (control, fixture_key) in [
+        ("needs-you", "actionable"),
+        ("problems", "problems"),
+        ("unread", "unread"),
+        ("ready", "ready"),
+        ("active", "active"),
+    ] {
+        let count = node(&nodes, &format!("project-count:{control}")).unwrap();
+        assert_eq!(
+            count["name"],
+            fixture["expected"]["overview"][fixture_key].to_string()
+        );
+    }
+    let exists = |key: &str| node(&nodes, key).is_some();
+    let review = "project-review:local:atlas";
+    let review_node = node(&nodes, review).unwrap();
+    assert_eq!(review_node["role"], "link");
+    assert_eq!(
+        review_node["description"],
+        "Review for Atlas local on This Mac."
+    );
+    assert!(exists("project-review:local:atlas-lead"));
+    assert!(exists("project-review:local:gone"));
+    assert!(!exists("project-review:local:archived"));
+    let report = "project-read-report:local:atlas:block%3Adone";
+    let report_node = node(&nodes, report).unwrap();
+    assert_eq!(report_node["role"], "link");
+    assert_eq!(
+        report_node["description"],
+        "Read the completion report from block:done for Atlas local on This Mac."
+    );
+    assert!(!exists("project-read-report:studio:atlas"));
+    let first_total = rect(&rt, "project-total:needs-you");
+    let last_total = rect(&rt, "project-total:active");
+    assert_eq!(first_total[1], last_total[1]);
+    assert!(last_total[0] > first_total[0]);
+    assert_eq!(rect(&rt, report)[3], 24.0);
+
+    act(&mut rt, review, Action::Focus);
+    crate::tests::press(&mut rt, rune::Key::Enter);
+    assert_eq!(
+        read(&mut rt, |s| s.nav.open_target().cloned()),
+        Some(Target::session("local", "atlas"))
+    );
+    rt.update(|s, tx| {
+        assert!(s.back(tx));
+    });
+    rt.frame(0.0);
+    act(&mut rt, report, Action::Focus);
+    crate::tests::press(&mut rt, rune::Key::Enter);
+    pump(&mut rt, "owner's report worker", |nodes| {
+        node(nodes, "worker:local:atlas:block%3Adone").is_some()
+    });
+    assert_eq!(
+        read(&mut rt, |s| s.nav.open_target().cloned()),
+        Some(Target::worker("local", "atlas", "block:done"))
+    );
+    assert!(read(&mut rt, |s| s.provision.submission.is_none()));
+}

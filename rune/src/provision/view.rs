@@ -132,7 +132,7 @@ pub fn project_picker(s: &Shell, p: &Palette) -> El {
     stack.child(menu)
 }
 
-pub fn page(s: &Shell, pane: El, inset: f32, p: &Palette) -> El {
+pub fn page(s: &Shell, pane: El, inset: f32, window: f32, p: &Palette) -> El {
     let (title, body) = match &s.nav.selection {
         Selection::NewEffort(_) => ("New effort", new_effort(s, p)),
         Selection::Project(project, lead) => (
@@ -141,7 +141,7 @@ pub fn page(s: &Shell, pane: El, inset: f32, p: &Palette) -> El {
             } else {
                 "Project dashboard"
             },
-            project_page(s, project, *lead, p),
+            project_page(s, project, *lead, window < 640.0, p),
         ),
         _ => unreachable!("only provisioning pages use this view"),
     };
@@ -465,7 +465,7 @@ fn orchestrator(s: &Shell, p: &Palette) -> El {
     options
 }
 
-fn project_page(s: &Shell, project: &ProjectRef, lead: bool, p: &Palette) -> El {
+fn project_page(s: &Shell, project: &ProjectRef, lead: bool, narrow: bool, p: &Palette) -> El {
     let members: Vec<_> = s
         .dashboard
         .portfolio
@@ -484,20 +484,21 @@ fn project_page(s: &Shell, project: &ProjectRef, lead: bool, p: &Palette) -> El 
         .px(24.0)
         .pt(24.0)
         .pb(48.0)
-        .gap(24.0)
-        .child(
-            text(name.to_owned())
-                .font(BASE_SEMIBOLD)
-                .color(p.fg)
-                .role("heading"),
-        )
-        .child(
-            text(format!("{} · {}", project.root, project.host))
-                .font(XS)
-                .color(p.muted)
-                .wrap(),
-        );
+        .gap(24.0);
     if lead {
+        body = body
+            .child(
+                text(name.to_owned())
+                    .font(BASE_SEMIBOLD)
+                    .color(p.fg)
+                    .role("heading"),
+            )
+            .child(
+                text(format!("{} · {}", project.root, project.host))
+                    .font(XS)
+                    .color(p.muted)
+                    .wrap(),
+            );
         if let Some(member) = members
             .iter()
             .find(|member| member.project_lead && member.live)
@@ -531,6 +532,9 @@ fn project_page(s: &Shell, project: &ProjectRef, lead: bool, p: &Palette) -> El 
             );
         }
     } else {
+        body = body.children(super::overview::attention(
+            s, project, name, &members, narrow, p,
+        ));
         let target = project.clone();
         let lead = project.clone();
         body = body.child(

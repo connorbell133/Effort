@@ -389,7 +389,7 @@ fn body(s: &Shell, state: &State, compact: bool, p: &Palette) -> El {
 }
 
 /// `SettingsSection`: the title with its action, then the description.
-pub(super) fn section(
+pub(crate) fn section(
     key: String,
     title: &str,
     description: &str,
@@ -1082,7 +1082,7 @@ pub(super) fn setting_row(
 }
 
 /// [`setting_row`] with a description of its own making.
-pub(super) fn setting_row_with(
+pub(crate) fn setting_row_with(
     key: String,
     title: &str,
     description: Option<El>,

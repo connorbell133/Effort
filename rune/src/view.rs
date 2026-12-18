@@ -1431,7 +1431,7 @@ fn conversation(s: &Shell, docked: bool, inset: f32, window: f32, zoom: f32, p: 
         .fill(p.bg);
     match &s.nav.selection {
         Selection::Project(..) | Selection::NewEffort(_) => {
-            crate::provision::page(s, pane, inset, p)
+            crate::provision::page(s, pane, inset, window, p)
         }
         Selection::None => pane.child(header(None, docked, inset)).child(
             col().grow(1.0).center().child(

@@ -39,6 +39,7 @@ pub struct Listing {
     pub last_activity: Option<String>,
     /// `isProjectLead`: its dashboard is the project's, with no Orchestrator tab.
     pub project_lead: bool,
+    pub signals: crate::engine::ProjectSignals,
     pub live: bool,
 }
 
@@ -126,6 +127,7 @@ impl Dashboard {
                     project_name: e["projectName"].as_str().map(str::to_owned),
                     last_activity: e["last_activity"].as_str().map(str::to_owned),
                     project_lead: e["isProjectLead"] == true,
+                    signals: crate::engine::ProjectSignals::from_portfolio(e),
                     live: e["live"] == true && e["archived"] != true,
                 })
             })
@@ -343,6 +345,7 @@ impl Dashboard {
             project_name: s.project_name.clone(),
             last_activity: s.last_activity.clone(),
             project_lead: s.project_lead,
+            signals: s.signals.clone(),
             live: s.live,
         }));
     }
