@@ -2518,7 +2518,10 @@ for line in sys.stdin:
     elif op == "burst.create":
         with open(log, "a") as out:
             out.write(json.dumps(params, sort_keys=True) + "\n")
-        answer({"phase": "queued" if params.get("after") else "started", "requestId": params["requestId"], "effort": params["effort"]})
+        if "typed-queue" in log and params.get("after"):
+            answer({"phase":"queued","requestId":params["requestId"],"effort":params["effort"],"name":params["name"],"queueId":"fixture-queue-1","after":params["after"],"afterName":"Worker A"})
+        else:
+            answer({"phase": "queued" if params.get("after") else "started", "requestId": params["requestId"], "effort": params["effort"]})
     elif op == "operation.lookup":
         answer({"operation":"burst.create", "result":{"phase":"started","requestId": params["requestId"], "effort": params["effort"]}})
     elif op == "checkout.action":
@@ -3761,6 +3764,115 @@ fn advanced_dashboard_burst_binds_launch_to_checked_dependency_and_run_only_skil
     });
     act(&mut rt, &atlas.key("burst-check-receipt"), Action::Click);
     pump(&mut rt, "Read existing receipt", |n| {
+        node(n, &atlas.key("burst-error")).is_some_and(|x| x["name"] == "Burst started.")
+    });
+    assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
+    let _ = std::fs::remove_file(log);
+}
+
+/// A complete queue receipt closes its original launch dialog and produces a scoped toast,
+/// while the durable pending journal remains reachable by reopening Burst.
+#[test]
+fn typed_queued_burst_toast_keeps_the_original_receipt_available() {
+    let log = std::env::temp_dir().join(format!("rune-typed-queue-{}", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let relay = [
+        "python3",
+        "-c",
+        ARCHIVE_RELAY,
+        log.to_str().unwrap(),
+        crate::dashboard::FIXTURE,
+    ]
+    .map(String::from);
+    let mut rt = window_sized((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.connect(
+            vec![("local".into(), relay.to_vec())],
+            std::sync::Arc::new(|| {}),
+        )
+    });
+    let atlas = Target::session("local", "atlas");
+    pump(&mut rt, "Atlas", |n| {
+        node(n, &atlas.key("session")).is_some()
+    });
+    rt.update(|s, tx| s.open(atlas.clone(), tx));
+    rt.frame(0.0);
+    pump(&mut rt, "Burst available", |n| {
+        node(n, &atlas.key("dashboard-burst")).is_some_and(|x| !has_state(&x, "disabled"))
+    });
+    act(&mut rt, &atlas.key("dashboard-burst"), Action::Click);
+    pump(&mut rt, "Checked owner plan", |n| {
+        node(n, &atlas.key("burst-plan")).is_some()
+    });
+    act(&mut rt, &atlas.key("burst-task"), Action::Focus);
+    press(&mut rt, Key::Text("Fake queued task".into()));
+    act(&mut rt, &atlas.key("burst-name"), Action::Focus);
+    press(&mut rt, Key::Text("queued-proof".into()));
+    act(&mut rt, &atlas.key("burst-run"), Action::Click);
+    let after = model::item_key("burst-after", &atlas, "a");
+    pump(&mut rt, "After option", |n| node(n, &after).is_some());
+    act(&mut rt, &after, Action::Click);
+    rt.update(|s, tx| {
+        s.poll_burst_choices(0.0, tx);
+    });
+    rt.update(|s, tx| {
+        s.poll_burst_choices(0.2, tx);
+    });
+    pump(&mut rt, "Ready after checked dependency", |n| {
+        node(n, &atlas.key("burst-start")).is_some_and(|x| !has_state(&x, "disabled"))
+    });
+    act(&mut rt, &atlas.key("burst-start"), Action::Click);
+    pump(&mut rt, "Exactly one synthetic queue dispatch", |_| {
+        std::fs::read_to_string(&log).is_ok_and(|value| value.lines().count() == 1)
+    });
+    let record = read(&mut rt, |s| {
+        s.live
+            .as_ref()
+            .unwrap()
+            .client
+            .submissions()
+            .iter()
+            .find(|e| e.op == "burst.create" && e.host == "local" && e.params["effort"] == "atlas")
+            .unwrap()
+            .id
+            .clone()
+    });
+    let toast = model::item_key("burst-submitted-toast", &atlas, &record);
+    let dismiss = model::item_key("burst-submitted-toast-dismiss", &atlas, &record);
+    pump(&mut rt, "Typed queue toast", |n| node(n, &toast).is_some());
+    let nodes = tree(&rt);
+    let status = node(&nodes, &toast).unwrap();
+    assert_eq!(status["name"], "Burst submitted");
+    assert!(
+        status["description"]
+            .as_str()
+            .unwrap()
+            .contains("atlas on host local")
+    );
+    assert!(node(&nodes, &atlas.key("burst-dialog")).is_none());
+    assert!(read(&mut rt, |s| !s
+        .dashboard
+        .burst_drafts
+        .contains_key(&atlas)));
+    assert!(read(&mut rt, |s| s
+        .live
+        .as_ref()
+        .unwrap()
+        .client
+        .submissions()
+        .iter()
+        .any(
+            |e| e.id == record && e.state == crate::engine::recovery::State::Pending
+        )));
+    act(&mut rt, &dismiss, Action::Click);
+    assert!(node(&tree(&rt), &toast).is_none());
+    act(&mut rt, &atlas.key("dashboard-burst"), Action::Click);
+    pump(&mut rt, "Original queued receipt", |n| {
+        node(n, &atlas.key("burst-check-receipt")).is_some()
+    });
+    assert!(node(&tree(&rt), &atlas.key("burst-start")).is_some_and(|x| has_state(&x, "disabled")));
+    act(&mut rt, &atlas.key("burst-check-receipt"), Action::Click);
+    pump(&mut rt, "Read original receipt", |n| {
         node(n, &atlas.key("burst-error")).is_some_and(|x| x["name"] == "Burst started.")
     });
     assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);

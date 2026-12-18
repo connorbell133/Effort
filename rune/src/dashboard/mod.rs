@@ -53,6 +53,9 @@ pub struct Dashboard {
     checkout_notices: Vec<checkout_actions::Notice>,
     pub(super) burst_drafts: HashMap<Target, rune::TextEdit>,
     pub(super) burst_submitted: HashMap<Target, String>,
+    burst_presented: HashSet<String>,
+    burst_notices: Vec<burst::Notice>,
+    burst_focus: Option<Target>,
     /// Boards by host and effort name, as the engine last reported them.
     pub homes: HashMap<(String, String), Home>,
     pub portfolio: Vec<Listing>,

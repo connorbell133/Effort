@@ -5,7 +5,10 @@ use rune::{Cx, El, ScrollSpec, TextEdit, Tx, col, icon, row, text, text_input};
 
 use super::burst_choices::{self, CheckoutChoice, Choices};
 use crate::Shell;
-use crate::engine::{BurstCheck, BurstProfile, BurstSpec, Read, Update, recovery::State};
+use crate::engine::{
+    BurstCheck, BurstProfile, BurstSpec, Read, Update,
+    recovery::{State, Submission},
+};
 use crate::model::{Target, item_key};
 use crate::theme::{self, Palette, SM, SM_MEDIUM, XS, XS_MEDIUM};
 use crate::view::small_button;
@@ -21,6 +24,14 @@ pub(crate) struct Burst {
     error: Option<String>,
     popup: Option<PickerPopup>,
     recheck_due: Option<(BurstSpec, String, f64)>,
+}
+
+pub(super) struct Notice {
+    id: String,
+    target: Target,
+    title: &'static str,
+    text: String,
+    since: Option<f64>,
 }
 
 impl Burst {
@@ -327,15 +338,54 @@ impl Shell {
     }
 
     pub(crate) fn burst_follow_up(&mut self) {
-        let targets: Vec<_> = self.dashboard.burst_submitted.keys().cloned().collect();
-        for target in targets {
-            let Some(submission) = self.burst_submission(&target).cloned() else {
-                self.dashboard.burst_submitted.remove(&target);
+        let submitted: Vec<_> = self
+            .dashboard
+            .burst_submitted
+            .iter()
+            .map(|(target, id)| (target.clone(), id.clone()))
+            .collect();
+        for (target, id) in submitted {
+            let Some(submission) = self
+                .live
+                .as_ref()
+                .and_then(|live| {
+                    live.client.submissions().iter().find(|entry| {
+                        entry.id == id
+                            && entry.host == target.host
+                            && entry.op == "burst.create"
+                            && entry.params["effort"] == target.session
+                    })
+                })
+                .cloned()
+            else {
+                if let Some(id) = self.dashboard.burst_submitted.remove(&target) {
+                    self.dashboard.burst_presented.remove(&id);
+                }
                 continue;
             };
             if !submission.state.finished() {
-                if queued(&submission) {
+                if let Some((title, text)) = confirmed_queue(&submission)
+                    && self.dashboard.burst_presented.insert(submission.id.clone())
+                {
                     self.dashboard.burst_drafts.remove(&target);
+                    self.dashboard.burst_notices.push(Notice {
+                        id: submission.id.clone(),
+                        target: target.clone(),
+                        title,
+                        text,
+                        since: None,
+                    });
+                    if self
+                        .dashboard
+                        .burst
+                        .as_ref()
+                        .is_some_and(|b| b.target == target)
+                    {
+                        self.dashboard.burst = None;
+                        if self.nav.open_target() == Some(&target) {
+                            self.dashboard.burst_focus = Some(target.clone());
+                        }
+                    }
                 }
                 continue;
             }
@@ -354,8 +404,58 @@ impl Shell {
             }
             let _ = self.live.as_mut().unwrap().client.dismiss(&submission.id);
             self.dashboard.burst_submitted.remove(&target);
+            self.dashboard.burst_presented.remove(&submission.id);
         }
     }
+
+    pub(crate) fn poll_burst_success(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let mut changed = false;
+        if let Some(target) = self.dashboard.burst_focus.take()
+            && self.nav.open_target() == Some(&target)
+            && self.dashboard.burst.is_none()
+        {
+            tx.focus(target.key("dashboard-burst"), false);
+        }
+        self.dashboard.burst_notices.retain_mut(|notice| {
+            let due = 5.0 - (now - *notice.since.get_or_insert(now));
+            if due <= 0.0 {
+                changed = true;
+                false
+            } else {
+                tx.wake_after(std::time::Duration::from_secs_f64(due));
+                true
+            }
+        });
+        changed
+    }
+}
+
+pub(super) fn success_cards(s: &Shell, p: &Palette) -> Vec<El> {
+    use rune::Shadow;
+    s.dashboard.burst_notices.iter().rev().map(|notice| {
+        let target = &notice.target;
+        let id = notice.id.clone();
+        let mut card = col()
+            .key(item_key("burst-submitted-toast", target, &notice.id))
+            .role("status").label(notice.title)
+            .description(format!("{} in {} on host {}. The original owner receipt remains available from Burst.", notice.title, target.session, target.host))
+            .padding(14.0).gap(2.0).radius(8.0).fill(p.popover).border(1.0, p.popover_border).border_layout()
+            .box_shadow(Shadow {x:0.0,y:10.0,blur:30.0,spread:0.0,color:rune::Color::BLACK.alpha(0.25),inset:false})
+            .child(row().gap(8.0).center_y()
+                .child(icon(&theme::CIRCLE_CHECK,16.0).color(p.success_fg))
+                .child(text(notice.title).font(SM_MEDIUM).color(p.fg)));
+        if s.nav.open_target()!=Some(target) {
+            card = card.child(text(format!("{} on host {}", target.session,target.host)).font(XS).color(p.muted));
+        }
+        card.child(text(notice.text.clone())
+            .key(item_key("burst-submitted-toast-item",target,&notice.id)).font(SM).color(p.muted).wrap())
+            .child(row().key(item_key("burst-submitted-toast-dismiss",target,&notice.id)).role("button").label("Dismiss")
+                .description(format!("Dismiss the Burst notification for {} on host {}. The original receipt remains available.", target.session,target.host))
+                .focusable(true).focus_ring(2.0,-2.0,p.ring).pin(None,Some(-6.0),Some(-6.0),None).size(22.0,22.0).center().radius(11.0)
+                .fill(p.popover).border(1.0,p.popover_border).hover_fill(p.accent)
+                .child(icon(&theme::X,12.0).color(p.muted))
+                .on_press(move |s:&mut Shell,_:&mut Tx|s.dashboard.burst_notices.retain(|n|n.id!=id)))
+    }).collect()
 }
 
 pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
@@ -868,7 +968,7 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
     if let Some(submission) = pending {
         let id = submission.id.clone();
         panel = panel.child(
-            text(if queued(submission) {
+            text(if confirmed_queue(submission).is_some() {
                 "Burst queued. Wait for the predecessor to be accepted or check the existing receipt."
             } else {
                 "The owner’s burst receipt is unresolved. Check its status before another launch."
@@ -1372,16 +1472,112 @@ fn input_fill(p: &Palette) -> rune::Color {
     }
 }
 
-fn queued(submission: &crate::engine::recovery::Submission) -> bool {
-    matches!(submission.state, State::Pending)
-        && submission.evidence.as_ref().is_some_and(|value| {
-            let result = if value["result"].is_object() {
-                &value["result"]
-            } else {
-                value
-            };
-            result["phase"] == "queued"
-                && result["requestId"] == submission.id
-                && result["effort"] == submission.params["effort"]
-        })
+/// A complete typed owner receipt can be presented as successful queue submission.
+/// The durable original remains Pending and checkable; incomplete or unrelated replies cannot
+/// dismiss a draft or make an unknown write look confirmed.
+fn confirmed_queue(submission: &Submission) -> Option<(&'static str, String)> {
+    if !matches!(submission.state, State::Pending) || submission.op != "burst.create" {
+        return None;
+    }
+    let evidence = submission.evidence.as_ref()?;
+    let result = if evidence["result"].is_object() {
+        if evidence["operation"] != "burst.create"
+            || evidence["host"]
+                .as_str()
+                .is_some_and(|host| host != submission.host)
+        {
+            return None;
+        }
+        &evidence["result"]
+    } else {
+        evidence
+    };
+    if result["requestId"] != submission.id || result["effort"] != submission.params["effort"] {
+        return None;
+    }
+    let queue = result["queueId"].as_str()?;
+    if queue.is_empty()
+        || queue.len() > 128
+        || !queue
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+    {
+        return None;
+    }
+    let name = result["name"]
+        .as_str()
+        .filter(|name| !name.trim().is_empty())?;
+    if submission.params["name"]
+        .as_str()
+        .is_some_and(|requested| requested != name)
+    {
+        return None;
+    }
+    result["after"]
+        .as_str()
+        .filter(|after| !after.trim().is_empty())?;
+    let after_name = result["afterName"]
+        .as_str()
+        .filter(|after| !after.trim().is_empty())?;
+    match result["phase"].as_str() {
+        Some("queued") => Some((
+            "Burst submitted",
+            format!(
+                "queued {name} after {after_name}: it starts in its checkout once rex-effort accept {after_name}"
+            ),
+        )),
+        Some("starting") => Some((
+            "Burst starting",
+            format!("starting {name}: {after_name} is already accepted"),
+        )),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod receipt_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_complete_correlated_queue_evidence_is_presentable() {
+        let owner = json!({
+            "phase":"queued", "requestId":"req", "effort":"atlas", "name":"worker",
+            "queueId":"queue_123", "after":"block:predecessor", "afterName":"Predecessor"
+        });
+        let mut submission = Submission {
+            id: "req".into(),
+            host: "local".into(),
+            op: "burst.create".into(),
+            params: json!({"effort":"atlas","name":"worker"}),
+            digest: "digest".into(),
+            evidence: Some(owner.clone()),
+            state: State::Pending,
+        };
+        assert_eq!(confirmed_queue(&submission).unwrap().0, "Burst submitted");
+        for (field, wrong) in [
+            ("requestId", json!("wrong")),
+            ("effort", json!("beacon")),
+            ("name", json!("wrong")),
+            ("queueId", json!("path/to/other")),
+            ("after", json!("")),
+            ("afterName", json!(null)),
+        ] {
+            let mut unrelated = owner.clone();
+            unrelated[field] = wrong;
+            submission.evidence = Some(unrelated);
+            assert!(confirmed_queue(&submission).is_none(), "{field}");
+        }
+        submission.evidence =
+            Some(json!({"operation":"burst.create","host":"studio","result":owner}));
+        assert!(confirmed_queue(&submission).is_none(), "other host");
+        submission.evidence =
+            Some(json!({"operation":"burst.create","host":"local","result":owner}));
+        assert!(confirmed_queue(&submission).is_some());
+        submission.state = State::CheckReceipt;
+        assert!(
+            confirmed_queue(&submission).is_none(),
+            "lost cannot be presented"
+        );
+    }
 }
