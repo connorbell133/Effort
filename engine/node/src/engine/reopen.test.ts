@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -96,7 +96,13 @@ test("the orchestrator's name picks the effort's current lead over an old orches
 test("a reopen that recreates the lost Rex session records the new session as the effort's (EFT-299)", async () => {
   const dir = mkdtempSync(join(tmpdir(), "rex-effort-reopen-session-"));
   const old = "block:" + randomUUID(), next = "block:" + randomUUID();
-  const config = join(dir, "effort.json"), state = join(dir, "state.json"), fake = join(dir, "rex");
+  const estate = join(dir, "effort");
+  const configDir = join(dir, "efforts");
+  mkdirSync(estate);
+  mkdirSync(configDir);
+  const config = join(configDir, "effort.json"), state = join(estate, "state.json"), fake = join(dir, "rex");
+  const handoff = join(estate, "handoff.md"), closed = "2026-12-17T07:00:00.000Z";
+  const beforeClose = new Date("2026-12-17T06:59:59.000Z");
   const server = createServer((peer) => peer.once("data", () => peer.end('{"running":true}\n')));
   await new Promise<void>((resolve, reject) => server.once("error", reject).listen(address(next, true), resolve));
   try {
@@ -108,7 +114,11 @@ test("a reopen that recreates the lost Rex session records the new session as th
         default: "fixture",
       },
     }));
+    utimesSync(config, beforeClose, beforeClose);
+    writeFileSync(handoff, "# Saved before the reopen\n");
+    utimesSync(handoff, beforeClose, beforeClose);
     writeFileSync(state, JSON.stringify({
+      closed,
       spawned: { [old]: { name: "ABC-1", agent: "fixture", kind: "opencode", dir } },
       transcripts: { [old]: { session_id: "conv-1", transcript_path: null, kind: "opencode" } },
     }));
@@ -124,10 +134,15 @@ test("a reopen that recreates the lost Rex session records the new session as th
       console.log(JSON.stringify(result));`);
     chmodSync(fake, 0o700);
     const reopen = new URL("./reopen.ts", import.meta.url).href, core = new URL("./core.ts", import.meta.url).href;
+    const snapshot = new URL("./handoffSnapshot.ts", import.meta.url).href;
     const env = { ...process.env, PATH: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir };
     const out = JSON.parse((await promisify(execFile)(process.execPath, ["--input-type=module", "-e",
-      `import {reopen} from ${JSON.stringify(reopen)}; import {effortSession, loadConfig, sessions} from ${JSON.stringify(core)};
+      `import assert from "node:assert/strict"; import {handoffSnapshot} from ${JSON.stringify(snapshot)};
+       import {reopen} from ${JSON.stringify(reopen)}; import {effortSession, loadConfig, loadState, sessions} from ${JSON.stringify(core)};
+       assert.equal((await handoffSnapshot("effort", async () => [])).final, true);
        await reopen(loadConfig(${JSON.stringify(config)}), "ABC-1");
+       assert.equal(loadState(loadConfig("effort")).closed, ${JSON.stringify(closed)}, "legacy reopen retains its prior close marker");
+       await assert.rejects(handoffSnapshot("effort", async () => []), /closed/i);
        console.log(JSON.stringify(effortSession(loadConfig(${JSON.stringify(config)}), sessions()) ?? null));`,
     ], { env })).stdout);
     assert.deepEqual(out, { label: "Fixture", session_id: "session:new" });
