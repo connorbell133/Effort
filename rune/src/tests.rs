@@ -1324,6 +1324,35 @@ fn keyed<'a>(nodes: &'a [Value], prefix: &str) -> Vec<&'a Value> {
 }
 
 #[test]
+fn operator_relay_phase_reader_never_observes_a_truncated_transition() {
+    use crate::engine::recovery::write_atomic;
+    use std::sync::Barrier;
+    let path =
+        std::env::temp_dir().join(format!("rune-operator-atomic-phase-{}", std::process::id()));
+    write_atomic(&path, b"running").unwrap();
+    let start = Barrier::new(2);
+    std::thread::scope(|threads| {
+        let reader = threads.spawn(|| {
+            start.wait();
+            for _ in 0..2000 {
+                let phase = std::fs::read_to_string(&path).unwrap();
+                assert!(
+                    matches!(phase.as_str(), "running" | "question"),
+                    "relay observed an incomplete phase: {phase:?}"
+                );
+                std::thread::yield_now();
+            }
+        });
+        start.wait();
+        for phase in ["question", "running"].into_iter().cycle().take(32) {
+            write_atomic(&path, phase.as_bytes()).unwrap();
+        }
+        reader.join().unwrap();
+    });
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn needs_you_answer_and_a_lost_acknowledgement_agree_everywhere() {
     let replay: Value = serde_json::from_str(OPERATOR_REPLAY).unwrap();
     let log = std::env::temp_dir().join(format!("rune-operator-{}", std::process::id()));
@@ -1363,7 +1392,9 @@ fn needs_you_answer_and_a_lost_acknowledgement_agree_everywhere() {
     rt.update(|s, _| s.panel = Panel::Inbox);
 
     let check = |rt: &mut Runtime<Shell>, phase: &str| {
-        std::fs::write(&phase_path, phase).unwrap();
+        // The Python relay watches this file concurrently. It must see the old or complete new
+        // phase, never a transient empty file that would terminate its Board-event watcher.
+        crate::engine::recovery::write_atomic(&phase_path, phase.as_bytes()).unwrap();
         let want = &replay["expect"][phase];
         let label = |code: &str| match code {
             "needs-you" => "Needs you",
