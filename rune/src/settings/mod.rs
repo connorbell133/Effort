@@ -6,8 +6,10 @@
 
 pub mod appearance;
 pub mod archived;
+mod connections;
 pub mod effort;
 pub mod notifications;
+pub mod setup;
 pub mod view;
 pub mod voice;
 
@@ -268,6 +270,8 @@ pub enum Section {
     /// `/settings` opens it, as the renderer's index route redirects there.
     Appearance,
     Notifications,
+    Setup,
+    Connections,
     /// Its Checkout policy, with Project setup.
     Agents,
     /// This Mac's dictation model.
@@ -279,10 +283,12 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 6] = [
+    pub const ALL: &[Section] = &[
         Section::Appearance,
         Section::Notifications,
         Section::Voice,
+        Section::Setup,
+        Section::Connections,
         Section::Agents,
         Section::Effort,
         Section::Archived,
@@ -292,6 +298,8 @@ impl Section {
         match self {
             Section::Appearance => "appearance",
             Section::Notifications => "notifications",
+            Section::Setup => "setup",
+            Section::Connections => "connections",
             Section::Agents => "agents",
             Section::Voice => "voice",
             Section::Effort => "effort",
@@ -303,6 +311,8 @@ impl Section {
         match self {
             Section::Appearance => "Appearance",
             Section::Notifications => "Notifications",
+            Section::Setup => "Setup",
+            Section::Connections => "Connections",
             Section::Agents => "Agents",
             Section::Voice => "Voice",
             Section::Effort => "Effort",
@@ -316,6 +326,8 @@ impl Section {
 pub enum Page {
     Appearance(Box<appearance::Page>),
     Notifications,
+    Setup,
+    Connections,
     Agents,
     Voice(voice::Page),
     Effort(effort::Page),
@@ -367,6 +379,8 @@ impl State {
         match self.page {
             Page::Appearance(_) => Section::Appearance,
             Page::Notifications => Section::Notifications,
+            Page::Setup => Section::Setup,
+            Page::Connections => Section::Connections,
             Page::Agents => Section::Agents,
             Page::Voice(_) => Section::Voice,
             Page::Effort(_) => Section::Effort,
@@ -431,6 +445,7 @@ impl Shell {
             return;
         }
         if let Some(state) = self.settings.take() {
+            self.global_setup.close_history();
             // Gone at once, as the route it stands for, not left fading in a still window.
             tx.instant();
             // `AppRouteModal`'s `finalFocus`: the opener with its ring after a keyboard (or
@@ -508,8 +523,10 @@ impl Shell {
                 self.notes.test_failed = None;
                 Page::Notifications
             }
+            Section::Connections => Page::Connections,
             Section::Agents => Page::Agents,
             Section::Voice => Page::Voice(voice::Page::new()),
+            Section::Setup => Page::Setup,
             Section::Effort => Page::Effort(effort::Page::default()),
             Section::Archived => Page::Archived(archived::Page::default()),
         };
@@ -520,6 +537,11 @@ impl Shell {
         tx.instant();
         state.page = page;
         tx.focus(format!("settings-section-{}", section.id()), false);
+        if section == Section::Setup {
+            self.open_global_setup(tx);
+        } else {
+            self.global_setup.close_history();
+        }
         self.read_archive();
     }
 
@@ -528,7 +550,7 @@ impl Shell {
     pub fn settings_escape(&mut self, tx: &mut Tx) {
         let (menu, appearance) = match self.settings.as_ref().map(|s| &s.page) {
             None => return,
-            Some(Page::Agents | Page::Notifications | Page::Archived(_)) => (false, false),
+            Some(Page::Setup) => return self.close_settings(tx),
             Some(Page::Voice(_)) => {
                 if self.close_voice_menu() {
                     return tx.focus(voice::view::SELECT, false);
@@ -541,6 +563,7 @@ impl Shell {
             Some(Page::Effort(page)) if page.source.is_some() => return self.close_source(tx),
             Some(Page::Effort(page)) if page.menu => return self.close_effort_picker(tx),
             Some(Page::Effort(_)) => return self.close_settings(tx),
+            Some(_) => (false, false),
         };
         if !appearance {
             return self.cap_escape(tx);
@@ -735,6 +758,9 @@ impl Shell {
 
     /// Applies an engine update that concerns Settings. Others are ignored.
     pub fn settings_update(&mut self, update: Update) {
+        if self.global_setup_update(&update) {
+            return;
+        }
         // The archive is every effort's, read whichever effort the page shows.
         match &update {
             Update::Host {
@@ -798,6 +824,7 @@ impl Shell {
             }
             // The host's global settings are the mic's and Voice's (`crate::settings::voice`).
             Reply::Settings(_) | Reply::Written(_) | Reply::Global(_) => {}
+            Reply::Incidents { .. } => {}
             Reply::Project(project) => {
                 if id >= state.project_id {
                     state.project_id = id;
@@ -815,6 +842,7 @@ impl Shell {
             Reply::Refused { call, message } => match call {
                 Call::Settings => state.rows = Some(Err(message)),
                 Call::Global => {}
+                Call::Incidents { .. } => {}
                 Call::Project => state.project_error = Some(message),
                 Call::Set { .. } | Call::Unset { .. } => {
                     state.cap_refused = Some(format!("Could not change {CAP_TITLE}: {message}"));
@@ -834,7 +862,7 @@ impl Shell {
                         state.setup.busy = false;
                         state.setup.error = Some(lost.into());
                     }
-                    Call::Settings | Call::Global | Call::Project => {}
+                    Call::Settings | Call::Global | Call::Project | Call::Incidents { .. } => {}
                 }
                 // The host is gone; it is read again when it comes back.
             }

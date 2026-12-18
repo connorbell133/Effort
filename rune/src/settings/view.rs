@@ -62,14 +62,14 @@ pub fn modal(s: &Shell, state: &State, window: f32, p: &Palette) -> El {
                 // `scrollbar-gutter: stable both-edges` with the app's 6 px scrollbar.
                 .px(6.0)
                 .scroll(ScrollSpec::default())
-                .child(body(s, state, p)),
+                .child(body(s, state, full, p)),
         );
     let mut popup = row()
         .key(MODAL)
         .role("dialog")
         .label("Settings")
         .description(
-            "Settings: this device's appearance, notifications and dictation model, an effort's checkout policy, project setup and execution settings on its own host, and the blocks efforts closed. Escape or Close returns to the conversation.",
+            "Settings: this device's appearance, notifications, dictation model, setup and connections, an effort's checkout policy, project setup and execution settings on its own host, and the blocks efforts closed. Escape or Close returns to the conversation.",
         )
         // `initialFocus={popupRef}`: the surface, not its first control, so no ring shows.
         .focusable(true)
@@ -126,7 +126,11 @@ pub fn modal(s: &Shell, state: &State, window: f32, p: &Palette) -> El {
                 Some(key) => super::effort::view::sources(s, state, key, p),
                 None => page.menu.then(|| super::effort::view::options(s, state, p)),
             },
-            Page::Notifications | Page::Agents | Page::Archived(_) => None,
+            Page::Notifications
+            | Page::Setup
+            | Page::Connections
+            | Page::Agents
+            | Page::Archived(_) => None,
         })
 }
 
@@ -285,7 +289,7 @@ fn nav_item(
     icons: bool,
     p: &Palette,
 ) -> El {
-    let section = Section::ALL.into_iter().find(|s| s.id() == id);
+    let section = Section::ALL.iter().copied().find(|s| s.id() == id);
     let current = section == Some(shown);
     let mut el = row()
         .key(format!("settings-section-{id}"))
@@ -324,6 +328,10 @@ fn nav_item(
             Section::Notifications => {
                 "This device's notifications: whether new questions, completions and PRs ready to merge show as macOS notifications."
             }
+            Section::Setup => "Local readiness checks, Linear key guidance and read-only incident history for this Mac.",
+            Section::Connections => {
+                "Connections saved on this device and the status of each remote Effort host."
+            }
             Section::Agents => {
                 "Settings for the effort shown, on its own host: its checkout policy and project setup."
             }
@@ -348,7 +356,7 @@ fn nav_item(
 
 /// `SettingsPageContainer` (`max-w-4xl px-6 pt-6 pb-12 gap-8`): Appearance, or Checkout policy
 /// and Project setup.
-fn body(s: &Shell, state: &State, p: &Palette) -> El {
+fn body(s: &Shell, state: &State, compact: bool, p: &Palette) -> El {
     let body = col()
         .w_full()
         .max_w(PAGE_MAX_W)
@@ -362,6 +370,8 @@ fn body(s: &Shell, state: &State, p: &Palette) -> El {
         Page::Effort(page) => return super::effort::view::page(s, state, page, body, p),
         Page::Notifications => return body.child(super::notifications::view::page(s, p)),
         Page::Voice(page) => return super::voice::view::page(s, page, body, p),
+        Page::Setup => return super::setup::view::page(&s.global_setup, body, p),
+        Page::Connections => return body.child(super::connections::page(s, compact, p)),
         Page::Archived(page) => return body.children(super::archived::view::page(s, page, p)),
         Page::Agents => {}
     }
