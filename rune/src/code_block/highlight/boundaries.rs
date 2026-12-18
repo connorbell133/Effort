@@ -113,6 +113,38 @@ pub(super) fn refine(
             paint.push(offset + 1..offset + text.len(), NUMBER);
         }
         ("ruby", "string.special.symbol") => return ruby_symbol(paint, text, offset),
+        // Named Ruby instance, class and global variables have separately styled
+        // sigils in the reference grammar. Leave special/Unicode names to the
+        // existing capture when the ordinary ASCII identifier is not present.
+        ("ruby", "variable.special") => {
+            let value = text.trim_ascii_end();
+            let (marker, name) = match value.as_bytes().first() {
+                Some(b'@') => (b'@', value.strip_prefix("@@").unwrap_or(&value[1..])),
+                Some(b'$') => (b'$', &value[1..]),
+                _ => return false,
+            };
+            if !symbol_name(name) {
+                return false;
+            }
+            return leading_marker(paint, text, offset, marker, VARIABLE);
+        }
+        // The CMake reference keeps a quoted expansion entirely in string ink.
+        // Require both adjacent native quote captures; an unquoted expansion
+        // has different lexical context and must keep its existing color.
+        ("cmake", "variable")
+            if text
+                .strip_prefix("${")
+                .and_then(|name| name.strip_suffix('}'))
+                .is_some_and(symbol_name)
+                && neighbors.before.as_ref().is_some_and(|n| {
+                    n.name == "string" && n.gap.is_empty() && n.text.starts_with('"')
+                })
+                && neighbors.after.as_ref().is_some_and(|n| {
+                    n.name == "string" && n.gap.is_empty() && n.text.ends_with('"')
+                }) =>
+        {
+            paint.push(offset..offset + text.len(), STRING);
+        }
         ("cpp", "punctuation.delimiter") if text.contains("::") => {
             // The reference leaves namespace separators plain, even in a native range that
             // also contains other delimiters. Retain punctuation ink for those other bytes.
@@ -333,6 +365,19 @@ pub(super) fn refine(
         // XML's entity rule has constant punctuation, distinct from HTML's gray delimiters.
         ("xml", "string.special") => return xml_entity(paint, text, offset),
         ("xml", "preproc") => return xml_processing_instruction(paint, text, offset).is_some(),
+        // The Java reference treats local type inference and the lambda arrow
+        // as storage syntax, and its receiver keyword as a named language value.
+        ("java", "keyword.declaration" | "operator")
+            if matches!(
+                (capture, text.trim_ascii_end()),
+                ("keyword.declaration", "var") | ("operator", "->")
+            ) =>
+        {
+            paint.push(offset..offset + text.trim_ascii_end().len(), STORAGE);
+        }
+        ("java", "variable.special") if text.trim_ascii_end() == "this" => {
+            paint.push(offset..offset + text.trim_ascii_end().len(), NAME);
+        }
         // Java's object-type rule distinguishes capitalized type uses in declarations from
         // class/interface names and inherited-class scopes. Retain the native declaration
         // context and require the following declared name, rather than recoloring every type.
