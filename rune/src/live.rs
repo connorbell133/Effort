@@ -367,7 +367,7 @@ impl Shell {
         self.apply(updates);
     }
 
-    fn apply(&mut self, updates: Vec<Update>) {
+    pub(super) fn apply(&mut self, updates: Vec<Update>) {
         if self.live.is_none() {
             return;
         }
