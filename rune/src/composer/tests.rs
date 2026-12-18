@@ -494,6 +494,14 @@ fn model_favorites_use_only_local_global_preferences_and_keep_worker_drafts() {
         node(nodes, &two).is_some()
     });
     let nodes = tree(&rt);
+    assert_eq!(
+        two,
+        "composer-model-favorite:local:Atlas:block%3Aa:codex%2Fshared-two"
+    );
+    assert_eq!(
+        option(&local, "shared-two"),
+        "composer-model-option:local:Atlas:block%3Aa:shared-two"
+    );
     let local_star = node(&nodes, &two).unwrap();
     assert_eq!(local_star["role"], "button");
     assert_eq!(local_star["name"], "Add Codex · local Two to favorites");
@@ -511,6 +519,22 @@ fn model_favorites_use_only_local_global_preferences_and_keep_worker_drafts() {
             .contains("Same in Atlas on host local")
     );
     assert!(node(&nodes, &star(&peer, "claude/shared-two")).is_none());
+    let search_node = node(&nodes, &local.key("composer-model-search")).unwrap();
+    assert_eq!(search_node["name"], "Search models");
+    assert_eq!(
+        search_node["description"],
+        "Filter the models offered for Same in Atlas on host local. Down moves to model options; Right moves to effort options."
+    );
+    let effort_node = node(
+        &nodes,
+        &crate::model::item_key("composer-effort-option", &local, "high"),
+    )
+    .unwrap();
+    assert_eq!(effort_node["name"], "High");
+    assert_eq!(
+        effort_node["description"],
+        "Set reasoning effort to High for Same in Atlas on host local. The draft remains unchanged."
+    );
     rt.frame(0.5);
     let picker = bounds(&rt, local.key("composer-model-picker"));
     let favorite_row = bounds(
@@ -655,6 +679,14 @@ fn model_favorites_use_only_local_global_preferences_and_keep_worker_drafts() {
         |nodes| node(nodes, &peer_two).is_some(),
     );
     let nodes = tree(&rt);
+    assert_eq!(
+        peer_two,
+        "composer-model-favorite:studio:Atlas:block%3Aa:claude%2Fshared-two"
+    );
+    assert_eq!(
+        option(&peer, "shared-two"),
+        "composer-model-option:studio:Atlas:block%3Aa:shared-two"
+    );
     let peer_star = node(&nodes, &peer_two).unwrap();
     assert_eq!(peer_star["role"], "button");
     assert_eq!(

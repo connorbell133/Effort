@@ -180,12 +180,18 @@ impl Favorites {
                 host,
                 status: HostStatus::Disconnected | HostStatus::Unsupported,
             } if host == "local" => {
+                let uncertain = matches!(self.pending.as_ref(), Some((_, Operation::Write(_))))
+                    || self.error == Some(WRITE_UNCONFIRMED);
                 self.confirmed = None;
                 self.pending = None;
                 self.ready = None;
                 self.queue.clear();
                 self.refresh = true;
-                self.error = Some("Model favorites are unavailable on This Mac.");
+                self.error = Some(if uncertain {
+                    WRITE_UNCONFIRMED
+                } else {
+                    "Model favorites are unavailable on This Mac."
+                });
             }
             Update::Config {
                 host,
@@ -223,9 +229,19 @@ impl Favorites {
                             }
                         }
                     }
-                    (Operation::Write(_), Reply::Written(rows)) if list(rows).is_some() => {
+                    (Operation::Write(intent), Reply::Written(rows)) => {
                         self.confirmed = list(rows);
-                        self.error = None;
+                        // A valid owner snapshot can still show that the requested membership
+                        // did not land, for example if another client's save won the race.
+                        self.error = if self
+                            .confirmed
+                            .as_ref()
+                            .is_some_and(|values| values.contains(&intent.key) == intent.on)
+                        {
+                            None
+                        } else {
+                            Some(WRITE_UNCONFIRMED)
+                        };
                         // Read back after every save, including any intervening config event.
                         self.refresh = true;
                     }
@@ -332,10 +348,11 @@ impl Shell {
                 return false;
             }
             state.refresh = false;
-            state.confirmed = None;
+            if state.confirmed.take().is_some() && state.error.is_none() {
+                state.error = Some("Model favorites are unavailable on This Mac.");
+            }
             state.ready = None;
             state.queue.clear();
-            state.error = None;
             return true;
         }
         if let Some(intent) = self.composer.favorites.ready.take()
@@ -522,6 +539,32 @@ mod tests {
             favorites.pending.is_none() && favorites.ready.is_none() && favorites.queue.is_empty()
         );
         assert_eq!(favorites.status(), Some(WRITE_UNCONFIRMED));
+    }
+
+    #[test]
+    fn owner_snapshot_without_requested_membership_and_disconnect_keep_uncertainty() {
+        let mut favorites = Favorites::default();
+        favorites.opened();
+        let requested = intent(favorites.generation, "shared");
+        favorites.pending = Some((15, Operation::Write(requested.clone())));
+        favorites.receive(&update(
+            15,
+            Reply::Written(vec![row(json!(["claude/other"]))]),
+        ));
+        assert_eq!(favorites.visible().unwrap(), ["claude/other"]);
+        assert_eq!(favorites.status(), Some(WRITE_UNCONFIRMED));
+        assert!(favorites.queue.is_empty() && favorites.refresh);
+        favorites.pending = Some((16, Operation::Write(requested)));
+        favorites.receive(&Update::Host {
+            host: "local".into(),
+            status: HostStatus::Disconnected,
+        });
+        assert_eq!(favorites.status(), Some(WRITE_UNCONFIRMED));
+        assert!(
+            favorites.pending.is_none()
+                && favorites.visible().is_none()
+                && favorites.queue.is_empty()
+        );
     }
 
     #[test]
