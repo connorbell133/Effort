@@ -1597,6 +1597,7 @@ for line in sys.stdin:
             vec![("local".into(), relay(&log, "local"))],
             std::sync::Arc::new(|| {}),
         );
+        s.sidebar.scope = Some(crate::sidebar::Scope::Other);
         s.history
             .set_folder(Target::session("local", "Fixture").key("session"), true);
     });
