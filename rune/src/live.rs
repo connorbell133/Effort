@@ -429,6 +429,7 @@ impl Shell {
         for update in &updates {
             self.archived_chat_update(update);
             self.inspector.receive(update);
+            self.live_file_update(update);
             match update {
                 Update::Workers {
                     host,
@@ -747,6 +748,8 @@ impl Live {
                 Update::Submissions
                 | Update::ArchiveTranscript { .. }
                 | Update::Session { .. }
+                | Update::FileLookup { .. }
+                | Update::LiveFile { .. }
                 | Update::Archived { .. }
                 | Update::Preview { .. }
                 | Update::Diff { .. }

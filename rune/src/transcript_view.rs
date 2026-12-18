@@ -263,10 +263,18 @@ pub fn rows(
                     let copied = copy
                         .as_ref()
                         .is_some_and(|c| s.transcript_controls.copied_until.contains_key(&c.id));
+                    let source = body_source(&model.body, &line.text);
+                    let mut body = markdown(source, p);
+                    if let Some(id) = id {
+                        let links = crate::live_file::links(s, target, id, source, p);
+                        if !links.is_empty() {
+                            body = col().gap(6.0).child(body).children(links);
+                        }
+                    }
                     presentation::prose(
                         model,
                         Prose {
-                            body: markdown(body_source(&model.body, &line.text), p),
+                            body,
                             author_key: (model.kind == Kind::User)
                                 .then(|| format!("{}:{index}", target.key("message-author"))),
                             copy: copy.as_ref(),

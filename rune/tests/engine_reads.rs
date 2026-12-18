@@ -35,6 +35,8 @@ fn sent(reads: &mut Reads) -> Vec<(String, Value)> {
                 || op == "upkeep.preview"
                 || op == "block.diff"
                 || op == "transcript.session"
+                || op == "file.find"
+                || op == "file.read"
                 || ALL.contains(&op),
             "{op} is not a read this view may send"
         );
@@ -1022,4 +1024,76 @@ fn archive_and_inspector_reads_retire_independently() {
             details: Value::Null
         }]
     );
+}
+
+#[test]
+fn conversation_file_reads_keep_owner_epoch_selection_and_canonical_path() {
+    let mut reads = Reads::new(["local".into(), "studio".into(), "attic".into()]);
+    let file_ops: Vec<_> = ALL.into_iter().chain(["file.find", "file.read"]).collect();
+    connect(&mut reads, "local", &ALL);
+    connect(&mut reads, "studio", &file_ops);
+    connect(&mut reads, "attic", &file_ops);
+    let a = Target::worker("studio", "Atlas", "block:a");
+    let b = Target::worker("attic", "Atlas", "block:a");
+    let local = Target::worker("local", "Atlas", "block:a");
+    reads.select(local.clone());
+    sent(&mut reads);
+    assert_eq!(reads.live_file_owner(&local).1, None);
+
+    reads.select(a.clone());
+    sent(&mut reads);
+    let first_epoch = reads.live_file_owner(&a).1.unwrap();
+    let lookup = Read::FileLookup {
+        target: a.clone(),
+        paths: vec!["./sample.md".into()],
+        generation: 1,
+    };
+    assert!(reads.live_file(lookup, first_epoch).is_empty());
+    let frames = sent(&mut reads);
+    assert_eq!(frames[0].0, "studio");
+    assert_eq!(
+        frames[0].1["params"],
+        json!({"effort":"Atlas","block":"block:a","paths":["./sample.md"]})
+    );
+    let id = id_of(&frames, "file.find");
+    assert!(reply(&mut reads, "attic", id, json!(["/owner/sample.md"])).is_empty());
+    let paths = reply(&mut reads, "studio", id, json!(["/owner/sample.md"]));
+    assert!(
+        matches!(&paths[..], [Update::FileLookup { target, generation: 1, paths }]
+        if *target == a && paths == &[Some("/owner/sample.md".into())])
+    );
+
+    let read = Read::LiveFile {
+        target: a.clone(),
+        path: "/owner/sample.md".into(),
+        generation: 2,
+    };
+    assert!(reads.live_file(read.clone(), first_epoch).is_empty());
+    let id = id_of(&sent(&mut reads), "file.read");
+    assert!(matches!(&reply(&mut reads, "studio", id,
+        json!({"path":"/owner/other.md","kind":"text","text":"Different","truncated":false}))[..],
+        [Update::Failed { code, .. }] if code == "invalid_result"));
+
+    assert!(reads.live_file(read.clone(), first_epoch).is_empty());
+    let old = id_of(&sent(&mut reads), "file.read");
+    reads.select(b);
+    sent(&mut reads);
+    let valid = json!({"path":"/owner/sample.md","kind":"text","text":"Fixture","truncated":false});
+    assert!(reply(&mut reads, "studio", old, valid.clone()).is_empty());
+    reads.closed("studio");
+    connect(&mut reads, "studio", &file_ops);
+    reads.select(a.clone());
+    sent(&mut reads);
+    let current = reads.live_file_owner(&a).1.unwrap();
+    assert_ne!(current, first_epoch);
+    assert!(matches!(
+        &reads.live_file(read.clone(), first_epoch)[..],
+        [Update::Failed { .. }]
+    ));
+    assert!(sent(&mut reads).is_empty());
+    assert!(reads.live_file(read, current).is_empty());
+    let new = id_of(&sent(&mut reads), "file.read");
+    assert!(matches!(&reply(&mut reads, "studio", new, valid)[..],
+        [Update::LiveFile { target, generation: 2, content: Some((text, false)), .. }]
+        if *target == a && text == "Fixture"));
 }
