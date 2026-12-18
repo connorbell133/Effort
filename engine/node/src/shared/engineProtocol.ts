@@ -1,3 +1,4 @@
+import type { ProjectFoldersParams, ProjectFoldersResult } from "../engine/projectFolders.ts";
 import { connectionValidators, type ConnectionOperations } from "./connectionProtocol.ts";
 import type { DiagnosticsRequests } from "../engine/desktopDiagnostics.ts";
 import { parseIncident } from "./incidents.ts";
@@ -27,7 +28,7 @@ export const BURST_WORKER_TIMEOUT_MS = 120_000;
 export function engineOperationNeedsRex(operation: string): boolean {
   return ![
     "harness.profileModels", "harness.catalog", "operation.lookup", "window.run.lookup", "handoff.snapshot", "archived.screen", "caller.resolve", "terminal.capture", "terminal.history", "terminal.live", "terminal.approve", "upkeep.preview", "upkeep.apply", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched", "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.answer", "recorder.lookup",
-    "kickoff.read", "verdict.select", "verdict.accept", "queue.list", "queue.cancel", "queue.move", "project.inspect", "project.provider", "project.git", "provisioning.lookup", "provisioning.resume",
+    "kickoff.read", "verdict.select", "verdict.accept", "queue.list", "queue.cancel", "queue.move", "project.inspect", "project.folders", "project.provider", "project.git", "provisioning.lookup", "provisioning.resume",
     "settings.set", "settings.patch", "settings.unset", "project.config.update", "prompt.read", "prompt.write", "notes.append", "block.diff",
     "transcript.slice", "transcript.image", "transcript.session", "diagnostics.incidents.read", "diagnostics.incidents.record", "diagnostics.burst.confirmation", "diagnostics.trace.begin", "diagnostics.trace.end", "transcript.resolve",
     "setup.skills", "effort.diagnosis", "settings.editor.set", "settings.editor.patch", "settings.editor.unset", "hosts.routes.set", "hosts.connections.read", "hosts.connections.edit", "hosts.connections.lookup",
@@ -92,6 +93,7 @@ type Operations = ConnectionOperations & DiagnosticsRequests & TranscriptRequest
   profiles: [Effort, Profile[]];
   settings: [Effort, SettingRow[]];
   "settings.global": [Empty, SettingRow[]];
+  "project.folders": [ProjectFoldersParams, ProjectFoldersResult];
   "project.config": [Effort, ProjectConfig];
   notes: [Effort, Note[]];
   "settings.set": [SettingTarget & { value: string }, SettingRow[]];
@@ -407,6 +409,7 @@ const validators: Validators = {
     session: value => typeof value === "string" && /^session:[A-Za-z0-9_-]{1,128}$/.test(value),
   },
   "project.inspect": { host: value => value === "local", checkout: optional(exactPath), effort: optional(validEffort) },
+  "project.folders": { path: value => value === null || exactPath(value) },
   "project.lead.open": {
     host: value => value === "local", requestId: validOperationId, expectedProject: nonempty,
     checkout: optional(exactPath), effort: optional(validEffort), agent: optional(nonempty),

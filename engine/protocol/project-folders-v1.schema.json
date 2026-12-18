@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "pathInput": {
+      "type": "string",
+      "pattern": "^/[^\\u0000]*$"
+    },
+    "lexicalPath": {
+      "type": "string",
+      "pattern": "^/(?:(?!\\.{1,2}(?:/|$))[^/\\u0000]+(?:/(?!\\.{1,2}(?:/|$))[^/\\u0000]+)*)?$"
+    },
+    "params": {
+      "type": "object",
+      "required": ["path"],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "oneOf": [{ "$ref": "#/$defs/pathInput" }, { "type": "null" }] }
+      }
+    },
+    "child": {
+      "type": "object",
+      "required": ["name", "path", "repo"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "pattern": "^(?!\\.)[^/\\u0000]+$" },
+        "path": { "$ref": "#/$defs/lexicalPath" },
+        "repo": { "type": "boolean" }
+      }
+    },
+    "result": {
+      "type": "object",
+      "required": ["path", "parent", "home", "repo", "folders"],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "$ref": "#/$defs/lexicalPath" },
+        "parent": { "oneOf": [{ "$ref": "#/$defs/lexicalPath" }, { "type": "null" }] },
+        "home": { "$ref": "#/$defs/lexicalPath" },
+        "repo": { "type": "boolean" },
+        "folders": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/child" },
+          "x-effort-uniqueBy": "name"
+        }
+      }
+    }
+  }
+}

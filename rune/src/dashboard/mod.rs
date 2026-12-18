@@ -11,6 +11,7 @@ mod checkout_action;
 pub(crate) mod checkout_actions;
 pub mod home;
 pub mod map;
+mod metrics;
 mod plan;
 mod view;
 

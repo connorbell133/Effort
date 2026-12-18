@@ -1,5 +1,6 @@
 import { connectionOwner } from "./connectionOwner.ts";
 import { withAudience } from "./audience.ts";
+import { projectFolders } from "./projectFolders.ts";
 import { itemAction, jump, sendKickoff } from "./boardActions.ts";
 import type { BoardDetails } from "../shared/projectionProtocol.ts";
 import { blockInventory, boardCheckoutLanes, boardDetails, withoutBlockStatus, boardPrDetails, checkoutTree, portfolioPrograms, recordingHistory, sessionInventory } from "./readProjections.ts";
@@ -1162,6 +1163,7 @@ export async function serveCommand(args: string[]) {
               return runWorkflowInWorker(new URL("./provisioningOperations.ts", import.meta.url), request.op, request.params, {
                 pool: "provisioning", timeoutMs: PROVISIONING_TIMEOUT_MS,
               });
+            case "project.folders": return projectFolders(request.params);
             case "project.git":
               return runWorkflowInWorker(new URL("./provisioningOperations.ts", import.meta.url), request.op, request.params,
                 { pool: "configuration" });

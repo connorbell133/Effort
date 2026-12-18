@@ -3,6 +3,7 @@
 mod archived_chat;
 mod changes;
 mod code_block;
+mod components;
 mod composer;
 mod dashboard;
 mod engine;
