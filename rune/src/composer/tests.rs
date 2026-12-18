@@ -542,10 +542,53 @@ fn model_favorites_use_only_local_global_preferences_and_keep_worker_drafts() {
         read(&mut rt, |s| s.drafts[&peer].text.clone()),
         "Peer draft"
     );
-    assert!(node(&tree(&rt), &local.key("composer-model-all")).is_some());
+    let disclosure = local.key("composer-model-all");
+    assert!(node(&tree(&rt), &disclosure).is_some());
     assert!(node(&tree(&rt), &option(&local, "shared-three")).is_none());
-    act(&mut rt, &local.key("composer-model-all"), Action::Click);
+    assert!(!read(&mut rt, |s| s.composer.favorites_unfolded));
+    act(&mut rt, &disclosure, Action::Focus);
+    assert!(crate::tests::has_state(
+        &node(&tree(&rt), &disclosure).unwrap(),
+        "focused"
+    ));
+    // Exactly one focused Return unfolds this worker's list and is consumed before any default
+    // activation. In particular, it must not send the selected model or the existing draft.
+    press(&mut rt, Key::Enter);
+    rt.frame(0.5);
+    assert!(read(&mut rt, |s| s.composer.favorites_unfolded));
     assert!(node(&tree(&rt), &option(&local, "shared-three")).is_some());
+    assert!(node(&tree(&rt), &option(&peer, "shared-three")).is_none());
+    assert_eq!(
+        read(&mut rt, |s| s.nav.open_target().cloned()),
+        Some(local.clone())
+    );
+    assert_eq!(
+        read(&mut rt, |s| s.drafts[&local].text.clone()),
+        "Local draft café"
+    );
+    assert_eq!(
+        read(&mut rt, |s| s.drafts[&peer].text.clone()),
+        "Peer draft"
+    );
+    let wire = std::fs::read_to_string(&local_log).unwrap();
+    let ops = wire
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        ops.iter().filter(|row| row["op"] == "settings.set").count(),
+        2
+    );
+    assert!(!ops.iter().any(|row| row["op"] == "block.send"));
+    assert!(
+        !std::fs::read_to_string(&peer_log)
+            .unwrap()
+            .contains("block.send")
+    );
+    // Pointer activation uses the same scoped toggle and still collapses the list.
+    act(&mut rt, &disclosure, Action::Click);
+    assert!(!read(&mut rt, |s| s.composer.favorites_unfolded));
+    assert!(node(&tree(&rt), &option(&local, "shared-three")).is_none());
     act(&mut rt, &local.key("composer-model-search"), Action::Focus);
     press(&mut rt, Key::Text("three".into()));
     let nodes = tree(&rt);
