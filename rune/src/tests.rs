@@ -2444,7 +2444,10 @@ fn the_dashboard_lays_out_its_sections_and_metric_grid_as_the_renderer() {
         );
         assert_eq!(shown["current"], "page");
         assert_eq!(lead["name"], "Orchestrator");
-        assert_eq!(lead["description"], "Opens Atlas lead's chat.");
+        assert_eq!(
+            lead["description"],
+            "Opens Atlas lead's chat (worker lead) in atlas on host local."
+        );
         let (a, b) = (bounds(&shown), bounds(&lead));
         assert!(a[1] == b[1] && a[3] == 32.0 && a[0] + a[2] <= b[0]);
 
@@ -2573,6 +2576,94 @@ fn an_away_hosts_dashboard_keeps_its_last_board_without_actions() {
         node(&nodes, &lane).is_some(),
         "the map keeps the sibling's lane"
     );
+}
+
+/// Identical labels and IDs are deliberately projected on two hosts. The active dashboard's
+/// contextual help and navigation targets must both follow its exact host/effort/worker.
+#[test]
+fn dashboard_needs_you_and_orchestrator_metadata_qualify_same_name_owners() {
+    let mut rt = window_sized((1280.0, 800.0));
+    let local = Target::session("local", "atlas");
+    let studio = Target::session("studio", "atlas");
+    let need_id = "ask:fixture/a";
+    rt.update(|s, _| {
+        let mut home = s.dashboard.home(&local).unwrap().clone();
+        home.needs.push(crate::dashboard::home::Need {
+            id: need_id.into(),
+            merge: false,
+            block: Some("a".into()),
+            title: "ASK Worker A".into(),
+            text: "Synthetic question".into(),
+            actionable: true,
+        });
+        s.dashboard
+            .homes
+            .insert((local.host.clone(), local.session.clone()), home.clone());
+        home.host = studio.host.clone();
+        s.dashboard
+            .homes
+            .insert((studio.host.clone(), studio.session.clone()), home);
+        let mut peer = s.nav.session(&local.host, &local.session).unwrap().clone();
+        peer.host = studio.host.clone();
+        let session = s
+            .nav
+            .sessions
+            .iter_mut()
+            .find(|s| s.host == studio.host && s.id == studio.session)
+            .unwrap();
+        *session = peer;
+    });
+    for target in [&local, &studio] {
+        rt.update(|s, tx| s.open(target.clone(), tx));
+        rt.frame(0.0);
+        let nodes = tree(&rt);
+        let lead_key = target.key("dashboard-tab-orchestrator");
+        let link_key = model::item_key("needs-you-open", target, need_id);
+        let lead = node(&nodes, &lead_key).expect("orchestrator action");
+        let link = node(&nodes, &link_key).expect("Needs you Open chat action");
+        assert_eq!(lead["role"], "button");
+        assert_eq!(link["role"], "link");
+        assert_eq!(
+            lead["description"],
+            format!(
+                "Opens Atlas lead's chat (worker lead) in atlas on host {}.",
+                target.host
+            )
+        );
+        assert_eq!(
+            link["description"],
+            format!(
+                "Open Worker A's chat (worker a) in atlas on host {} to review ASK Worker A.",
+                target.host
+            )
+        );
+        for control in [&lead, &link] {
+            let actions = control["actions"].as_array().unwrap();
+            assert!(
+                actions.contains(&Value::String("focus".into()))
+                    && actions.contains(&Value::String("click".into())),
+                "{control}"
+            );
+            assert!(!has_state(control, "disabled"));
+        }
+        assert_ne!(
+            model::item_key("needs-you-open", &local, need_id),
+            model::item_key("needs-you-open", &studio, need_id)
+        );
+        act(&mut rt, &link_key, Action::Focus);
+        press(&mut rt, Key::Enter);
+        assert_eq!(
+            read(&mut rt, |s| s.nav.open_target().cloned()),
+            Some(Target::worker(&target.host, &target.session, "a"))
+        );
+        rt.update(|s, tx| s.open(target.clone(), tx));
+        rt.frame(0.0);
+        act(&mut rt, &lead_key, Action::Click);
+        assert_eq!(
+            read(&mut rt, |s| s.nav.open_target().cloned()),
+            Some(Target::worker(&target.host, &target.session, "lead"))
+        );
+    }
 }
 
 /// An engine for Archive's Confirm: the dashboard fixture's Boards, a preview whose fingerprint

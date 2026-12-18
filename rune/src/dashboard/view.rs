@@ -611,6 +611,7 @@ pub fn view_toggle(s: &Shell, target: &Target, p: &Palette) -> Option<El> {
             .role("button")
             .label(label.to_owned())
             .focusable(true)
+            .press_on_return()
             .focus_ring(2.0, -2.0, p.ring)
             .h(32.0)
             .px(7.0)
@@ -627,7 +628,10 @@ pub fn view_toggle(s: &Shell, target: &Target, p: &Palette) -> Option<El> {
     };
     let open = crate::model::Target::worker(&target.host, &target.session, &orchestrator.id);
     let mut lead = item(target.key("dashboard-tab-orchestrator"), "Orchestrator")
-        .description(format!("Opens {}'s chat.", orchestrator.name))
+        .description(format!(
+            "Opens {}'s chat (worker {}) in {} on host {}.",
+            orchestrator.name, orchestrator.id, target.session, target.host
+        ))
         .on_press(move |s: &mut Shell, tx: &mut Tx| s.open(open.clone(), tx));
     if status != Status::Idle {
         lead = lead
@@ -643,7 +647,10 @@ pub fn view_toggle(s: &Shell, target: &Target, p: &Palette) -> Option<El> {
             .child(
                 item(target.key("dashboard-tab-dashboard"), "Dashboard")
                     .current(Current::Page)
-                    .description("The effort's dashboard, shown.")
+                    .description(format!(
+                        "The dashboard for {} on host {}, currently shown.",
+                        target.session, target.host
+                    ))
                     // `onValueChange` ignores the shown tab.
                     .on_press(|_: &mut Shell, _: &mut Tx| {})
                     .fill(p.input.alpha(p.input.a * 0.64)),
@@ -679,18 +686,23 @@ fn needs_you(target: &Target, home: &super::home::Home, p: &Palette) -> El {
                 .shrink()
                 .truncate(),
         );
-        if let Some(block) = need
+        if let Some(worker) = need
             .block
             .as_ref()
-            .filter(|b| home.blocks.iter().any(|w| &w.id == *b))
+            .and_then(|block| home.blocks.iter().find(|worker| &worker.id == block))
         {
-            let open = crate::model::Target::worker(&target.host, &target.session, block);
+            let open = crate::model::Target::worker(&target.host, &target.session, &worker.id);
             title = title.child(
                 text("Open chat")
                     .key(item_key("needs-you-open", target, &need.id))
                     .role("link")
                     .label(format!("Open chat for {}", need.title))
+                    .description(format!(
+                        "Open {}'s chat (worker {}) in {} on host {} to review {}.",
+                        worker.name, worker.id, target.session, target.host, need.title
+                    ))
                     .focusable(true)
+                    .press_on_return()
                     .focus_ring(2.0, -2.0, p.ring)
                     .font(XS)
                     .color(p.muted)
