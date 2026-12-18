@@ -759,7 +759,7 @@ fn readiness(state: &State, p: &Palette) -> El {
                     p,
                 ));
             }
-            let entry = status_row(
+            let entry = local_status_row(
                 &item,
                 controls,
                 state.actions.terminal_messages.get(item.id).copied(),
@@ -1148,13 +1148,19 @@ fn harness_checks(state: &State) -> Vec<Check> {
     ]
 }
 
-fn status_row(item: &Check, controls: Vec<El>, notice: Option<&str>, p: &Palette) -> El {
-    let (status, color) = match (item.evidence.as_deref(), item.required) {
+fn status_content<'a>(
+    label: &str,
+    required: bool,
+    evidence: Option<&'a str>,
+    detail: El,
+    p: &Palette,
+) -> (&'a str, El) {
+    let (status, color) = match (evidence, required) {
         (Some(value), _) => (value, p.success_fg),
         (None, true) => ("Needs setup", p.error_fg),
         (None, false) => ("Optional", p.warning_fg),
     };
-    let marker = match item.evidence {
+    let marker = match evidence {
         Some(_) => icon(&theme::CIRCLE_CHECK, 16.0).color(color),
         None => el().size(13.0, 13.0).radius(7.0).border(1.4, color),
     };
@@ -1172,7 +1178,7 @@ fn status_row(item: &Check, controls: Vec<El>, notice: Option<&str>, p: &Palette
                         .gaps(2.0, 8.0)
                         .items_baseline()
                         .child(
-                            text(item.label.clone())
+                            text(label.to_owned())
                                 .font(SM_MEDIUM)
                                 .color(p.fg)
                                 .max_w_full()
@@ -1186,13 +1192,44 @@ fn status_row(item: &Check, controls: Vec<El>, notice: Option<&str>, p: &Palette
                                 .wrap(),
                         ),
                 )
-                .children(
-                    item.evidence
-                        .is_none()
-                        .then(|| text(item.detail.clone()).font(XS).color(p.muted).truncate()),
-                ),
-        )
-        .children(controls);
+                .children(evidence.is_none().then_some(detail)),
+        );
+    (status, content)
+}
+
+/// A committed desktop peer supplies the status and its exact host-scoped key.
+/// Local Setup actions and terminal/reminder state must not be attached to this row.
+pub(crate) fn status_row(
+    key: &str,
+    label: &str,
+    required: bool,
+    evidence: Option<&str>,
+    detail: &str,
+    p: &Palette,
+) -> El {
+    let (status, content) = status_content(
+        label,
+        required,
+        evidence,
+        text(detail.to_owned()).font(XS).color(p.muted).wrap(),
+        p,
+    );
+    content
+        .key(key.to_owned())
+        .role("listitem")
+        .label(label.to_owned())
+        .description(format!("{status}. {detail}"))
+        .py(6.0)
+}
+
+fn local_status_row(item: &Check, controls: Vec<El>, notice: Option<&str>, p: &Palette) -> El {
+    let (status, content) = status_content(
+        &item.label,
+        item.required,
+        item.evidence.as_deref(),
+        text(item.detail.clone()).font(XS).color(p.muted).truncate(),
+        p,
+    );
     col()
         .key(format!("setup-status-{}", item.id))
         .role("listitem")
@@ -1200,7 +1237,7 @@ fn status_row(item: &Check, controls: Vec<El>, notice: Option<&str>, p: &Palette
         .description(format!("{status}. {}", item.detail))
         .help(item.detail.clone())
         .py(6.0)
-        .child(content)
+        .child(content.children(controls))
         .children(notice.map(|message| {
             text(message.to_owned())
                 .key(format!("setup-terminal-status-{}", item.id))

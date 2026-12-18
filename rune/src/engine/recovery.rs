@@ -590,11 +590,27 @@ fn lock(journal: &Path, synchronous: bool) -> Result<JournalLock, String> {
     Ok(JournalLock { file, synchronous })
 }
 
-/// Unique across restarts, and within the engine's request ID pattern.
-pub(super) fn new_id() -> std::io::Result<String> {
+fn request_random() -> std::io::Result<u128> {
     let mut bytes = [0u8; 16];
     fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    Ok(format!("rune-{:032x}", u128::from_ne_bytes(bytes)))
+    Ok(u128::from_ne_bytes(bytes))
+}
+
+/// Unique across restarts, and within the engine's request ID pattern.
+pub(super) fn new_id() -> std::io::Result<String> {
+    Ok(format!("rune-{:032x}", request_random()?))
+}
+
+pub fn connection_request_id() -> std::io::Result<String> {
+    let value = request_random()?;
+    Ok(format!(
+        "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
+        value >> 96,
+        (value >> 80) & 0xffff,
+        ((value >> 64) & 0x0fff) | 0x4000,
+        ((value >> 48) & 0x3fff) | 0x8000,
+        value & 0xffff_ffff_ffff,
+    ))
 }
 
 #[cfg(test)]

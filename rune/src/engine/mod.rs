@@ -8,6 +8,7 @@ pub mod burst;
 pub use burst::{BurstCheck, BurstSpec};
 pub mod composer;
 pub mod config;
+pub mod connections;
 mod installed;
 pub mod recovery;
 pub mod run_window;
@@ -44,6 +45,7 @@ pub enum ConnectionState {
     Down,
     Locked,
     Invalid,
+    GatewayUnavailable,
 }
 
 impl ConnectionStatus {
@@ -333,6 +335,22 @@ pub enum Update {
         host: String,
         status: Option<ConnectionStatus>,
     },
+    ConnectionInventory(connections::Inventory),
+    PeerSetupReply {
+        host: String,
+        selector: connections::Selector,
+        id: u64,
+        rows: Option<Vec<connections::setup::Item>>,
+    },
+    ConnectionReply {
+        id: u64,
+        outcome: connections::editing::Outcome,
+    },
+    /// The local owner added, removed, or changed a peer's exact committed generation.
+    PeerTopology {
+        host: String,
+        status: Option<ConnectionStatus>,
+    },
     Host {
         host: String,
         status: HostStatus,
@@ -457,6 +475,8 @@ struct Link {
     operations: Vec<String>,
     app_audience: bool,
     archive_transcript_scope: bool,
+    peer_setup: Option<bool>,
+    peer_setup_read: Option<(u64, connections::Selector)>,
     /// The discovery ping identifies the live peer for report, folder and project requests.
     epoch: u64,
     rex_up: bool,
@@ -475,6 +495,9 @@ struct Link {
     writes: HashMap<u64, writes::Flight>,
     /// Unanswered settings and project setup calls.
     config: HashMap<u64, config::Pending>,
+    /// New refreshes supersede earlier local inventory reads.
+    connection_inventory: Option<u64>,
+    connection_edit: Option<(u64, connections::editing::Scope)>,
 }
 
 /// A Rex block ID accepted by the desktop and the owner.
@@ -502,6 +525,9 @@ pub const SCREEN_LINES: usize = 400;
 #[derive(Default)]
 pub struct Reads {
     links: HashMap<String, Link>,
+    /// A replaced peer can have the same name. Its discovery ping must identify a
+    /// new owner even if removal and reconnection happen within one UI poll.
+    retired_request_id: u64,
     selection: Option<Target>,
     composer_scope: Option<Scope>,
     inspected: Option<(Target, Read)>,
@@ -598,6 +624,20 @@ impl Reads {
         self.request(&target.host, read).into_iter().collect()
     }
 
+    fn read_connections(&mut self) {
+        if !self.offers("local", connections::READ) {
+            return;
+        }
+        let link = self
+            .links
+            .get_mut("local")
+            .expect("offers found the local owner");
+        link.last_id += 1;
+        link.connection_inventory = Some(link.last_id);
+        let frame = link.frame(link.last_id, connections::READ, &json!({}));
+        self.outgoing.push(("local".into(), frame.to_string()));
+    }
+
     pub fn line(&mut self, host: &str, line: &str) -> Vec<Update> {
         let Ok(mut frame) = serde_json::from_str::<Value>(line) else {
             return vec![];
@@ -613,6 +653,45 @@ impl Reads {
         let Some(link) = self.links.get_mut(host) else {
             return vec![];
         };
+        if host == "local"
+            && link
+                .connection_edit
+                .as_ref()
+                .is_some_and(|(id, _)| frame["id"].as_u64() == Some(*id))
+        {
+            let (id, scope) = link.connection_edit.take().expect("matched request");
+            return vec![Update::ConnectionReply {
+                id,
+                outcome: scope.outcome(&frame["result"]),
+            }];
+        }
+        if host == "local"
+            && link.connection_inventory.is_some()
+            && frame["id"].as_u64() == link.connection_inventory
+        {
+            link.connection_inventory = None;
+            return vec![Update::ConnectionInventory(
+                connections::Inventory::parse(&frame["result"])
+                    .unwrap_or(connections::Inventory::Unavailable),
+            )];
+        }
+        if host != "local"
+            && link
+                .peer_setup_read
+                .as_ref()
+                .is_some_and(|(id, _)| frame["id"].as_u64() == Some(*id))
+        {
+            let (id, selector) = link
+                .peer_setup_read
+                .take()
+                .expect("matched private setup read");
+            return vec![Update::PeerSetupReply {
+                host: host.into(),
+                selector,
+                id,
+                rows: connections::setup::rows(&frame["result"]),
+            }];
+        }
         if host != "local"
             && let Some(status) = frame.get("connectionStatus")
         {
@@ -979,19 +1058,48 @@ impl Reads {
         };
         link.ping = None;
         link.run_epoch = link.run_epoch.wrapping_add(1);
+        link.connection_inventory = None;
         link.project_owner = None;
         link.operations.clear();
         link.archive_transcript_scope = false;
+        let setup = link.peer_setup_read.take();
         for board in link.boards.values_mut() {
             board.disconnected(Disconnect::Relay);
         }
         let mut updates = link.fail(host, "disconnected", self.generation, |_| true);
+        if let Some((id, _)) = link.connection_edit.take() {
+            updates.push(Update::ConnectionReply {
+                id,
+                outcome: connections::editing::Outcome::Unconfirmed,
+            });
+        }
+        if let Some((id, selector)) = setup {
+            updates.push(Update::PeerSetupReply {
+                host: host.into(),
+                selector,
+                id,
+                rows: None,
+            });
+        }
         link.latest.clear();
         updates.extend(set_status(link, host, HostStatus::Disconnected));
         if self.lose_writes(host, false) {
             updates.push(Update::Submissions);
         }
         updates.extend(self.lose_config(host));
+        updates
+    }
+
+    /// Retire the entire host link, including calls that are still waiting for the journal.
+    fn retire_peer(&mut self, host: &str) -> Vec<Update> {
+        let mut updates = self.closed(host);
+        if let Some(link) = self.links.remove(host) {
+            self.retired_request_id = self.retired_request_id.max(link.last_id);
+        }
+        self.outgoing.retain(|(owner, _)| owner != host);
+        if self.refuse_undispatched(host) {
+            updates.push(Update::Submissions);
+        }
         updates
     }
 
@@ -1054,17 +1162,20 @@ impl Reads {
                 link.operations = ["portfolio", "board"].map(str::to_owned).to_vec();
                 link.app_audience = false;
                 link.archive_transcript_scope = false;
+                link.peer_setup = Some(false);
             }
             (true, false) if protocol["version"] == 1 && operations.is_some() => {
                 link.version = 1;
                 link.archive_transcript_scope =
                     host == "local" || result["archiveTranscriptScope"] == true;
                 link.operations = operations.unwrap_or_default();
+                link.peer_setup = Some(host != "local" && result["peerSetupStatus"] == true);
                 link.app_audience = protocol["audiences"]
                     .as_array()
                     .is_some_and(|a| a.iter().any(|v| v == "app"));
             }
             _ => {
+                link.peer_setup = Some(false);
                 return set_status(link, host, HostStatus::Unsupported)
                     .into_iter()
                     .collect();

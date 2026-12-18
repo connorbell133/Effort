@@ -108,6 +108,14 @@ web build directory containing `index.html`. The executable also accepts `--sock
 connections and leaves the engine running. The gateway reads the configured host connections and their stored
 passwords. Edit these through the desktop bridge or the host configuration.
 
+Rune can edit saved connections through its local private owner when that owner already serves
+committed connections and the desktop gateway supports them. Add, Edit, and Remove require
+confirmation. Edit keeps the saved bridge password when the field is blank and also offers
+Forget. A changed revision sends the user back to the saved row. If the edit reply is lost, Rune
+checks the original receipt on the same owner. The result refreshes the saved list, and the
+gateway reconnects only the affected peer. Rune never converts legacy connection settings.
+
+
 Run `node apps/web/scripts/build-isolated.mjs /path/to/empty-directory` from a checkout to build the renderer
 from the web, UI, and SDK packages. Set `REX_EFFORT_WEB_ROOT` to that directory's `apps/web/dist`. The
 installed-browser fixture uses this build to exercise sign-in, burst submission, and event recovery.

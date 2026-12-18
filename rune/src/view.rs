@@ -97,11 +97,12 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     // Settings opens over an empty inset, in the conversation's and workspace panel's place; a
     // drawer the sidebar opened stays under the modal.
     if let Some(state) = &s.settings {
-        return shell
+        let modal = shell
             .child(crate::settings::view::inset(&p))
             .children(sidebar_overlay(s, grain, side.is_some(), window, &p))
             .child(crate::settings::view::modal(s, state, window, &p))
             .children(crate::settings::view::discard_dialog(state, &p));
+        return modal.children(crate::settings::connection_editor::overlay(s, window, &p));
     }
     // Under the sidebar, so the rail's half over the conversation takes the pointer (`z-20`).
     shell = shell.child(conversation(s, docked.is_some(), inset, window, zoom, &p).paint_order(-1));
@@ -223,6 +224,38 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
             |s: &mut Shell| s.open_rex.notice = None,
             &p,
         ));
+    }
+    if let Some(target) = &worker
+        && let Some(message) = s.composer.favorite_refusal(target)
+    {
+        let dismiss_target = target.clone();
+        let picker = target.key("composer-model-picker");
+        // A rect-anchored overlay joins the picker's modal scope while staying
+        // outside its layout, so an error never shifts the model or speed rows.
+        shell = shell.child(
+            toast_card(
+                target,
+                "composer-favorite-status",
+                "Could not change favourites",
+                message,
+                "Dismisses this notice. The favorites and the draft are kept.",
+                move |s: &mut Shell, tx: &mut Tx| {
+                    s.composer.dismiss_favorite_refusal(&dismiss_target);
+                    tx.focus(dismiss_target.key("composer-model-search"), true);
+                },
+                &p,
+            )
+            .role("status")
+            .live_region(rune::LiveRegion::Polite)
+            .w(360.0_f32.min((window - 16.0).max(1.0)))
+            .anchored_rect(
+                [(window - 32.0).max(8.0), 85.0, 0.0, 0.0],
+                rune::Side::Bottom,
+                rune::Align::End,
+                0.0,
+            )
+            .anchored_scope(picker),
+        );
     }
     shell
         .children(toggle)
@@ -2574,12 +2607,35 @@ fn toast(
     dismiss: impl Fn(&mut Shell) + 'static,
     p: &Palette,
 ) -> El {
+    toast_card(
+        target,
+        name,
+        title,
+        why,
+        dismissing,
+        move |s: &mut Shell, tx: &mut Tx| {
+            dismiss(s);
+            tx.focus(close_to.clone(), false);
+        },
+        p,
+    )
+    .role("alert")
+    .description_static(what)
+    .pin(None, Some(85.0), Some(32.0), None)
+}
+
+fn toast_card(
+    target: &Target,
+    name: &str,
+    title: &'static str,
+    why: &str,
+    dismissing: &'static str,
+    dismiss: impl Fn(&mut Shell, &mut Tx) + 'static,
+    p: &Palette,
+) -> El {
     col()
         .key(target.key(name))
-        .role("alert")
         .label(why.to_owned())
-        .description_static(what)
-        .pin(None, Some(85.0), Some(32.0), None)
         .w(360.0)
         .gap(2.0)
         .padding(14.0) // p-3.5, inside the 1 pt border
@@ -2612,10 +2668,7 @@ fn toast(
                 .focusable(true)
                 .focus_ring(2.0, -2.0, p.ring)
                 .hover_fill(p.accent)
-                .on_press(move |s: &mut Shell, tx: &mut Tx| {
-                    dismiss(s);
-                    tx.focus(close_to.clone(), false);
-                })
+                .on_press(dismiss)
                 .pin(None, Some(-6.0), Some(-6.0), None)
                 .radius(11.0)
                 .fill(p.popover)
