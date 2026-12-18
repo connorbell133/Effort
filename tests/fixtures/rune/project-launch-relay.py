@@ -6,6 +6,8 @@ root, mode = sys.argv[1:]
 key = json.dumps(["local", root], separators=(",", ":"))
 ops = ["portfolio", "board", "call", "project.inspect", "effort.create", "effort.init",
        "project.lead.open", "provisioning.lookup", "settings.global", "harness.catalog"]
+if mode == "add-no-lookup":
+    ops.remove("provisioning.lookup")
 rows = [
     {"name": "Atlas", "session": "Atlas", "effort": True, "live": True,
      "projectKey": key, "projectName": "Fixture project"},
@@ -13,6 +15,8 @@ rows = [
 ]
 receipts = {}
 deferred = set()
+adding = mode.startswith("add-")
+checkout = root + "/nested" if adding else root
 
 
 def say(value):
@@ -31,10 +35,13 @@ for line in sys.stdin:
     elif op == "board":
         result = {"name": params["effort"], "host": "local", "revision": {
             "host": "local", "epoch": "fixture", "sequence": 1, "observedAt": "2026-12-17T00:00:00Z"
-        }, "blocks": []}
+        }, "blocks": [{"id": "block:fixture-lead", "name": "Team Lead", "state": "idle", "role": "orchestrator", "transcript": "/fixture/transcript"}] if adding and params["effort"] == "Atlas lead" else []}
     elif op == "project.inspect":
-        assert params == {"host": "local", "checkout": root}, params
-        result = {"host": "local", "key": key, "name": "Fixture project", "root": root, "selected": root, "known": None}
+        assert mode != "add-no-lookup", "Add inspection without recovery"
+        assert params == {"host": "local", "checkout": checkout}, params
+        result = {"host": "local", "key": key, "name": "Fixture project", "root": root, "selected": checkout, "known": None}
+        if mode == "add-ambiguous":
+            result["root"] = root + "/different"
     elif op == "call":
         assert params == {"method": "session.list"}, params
         result = {"sessions": [{"session_id": "session:scratch-test", "label": "Scratch"}]}
@@ -56,7 +63,9 @@ for line in sys.stdin:
             name = "Scratch"
             rows = [row for row in rows if row["name"] != name]
         else:
-            assert params["checkout"] == root and params["expectedProject"] == key, params
+            assert params["checkout"] == checkout and params["expectedProject"] == key, params
+            if adding:
+                assert mode != "add-ambiguous" and not receipts and op == "project.lead.open", "unexpected Add dispatch"
             if op == "effort.create" and mode == "uncertain":
                 assert (params["agent"], params["model"], params["level"]) == ("fixture-codex", "fixture-model", "high"), params
             name = params["name"] if op == "effort.create" else "Atlas lead"
@@ -65,9 +74,9 @@ for line in sys.stdin:
                      "isProjectLead": op == "project.lead.open"})
         result = {"requestId": params["requestId"], "operation": op, "phase": "complete",
                   "effort": {"host": "local", "name": name, "session": name,
-                             "path": root + "/fixture.json", "orchestrator": None}}
+                             "path": root + "/fixture.json", "orchestrator": "block:fixture-lead" if adding else None}}
         receipts[params["requestId"]] = result
-        if mode == "uncertain":
+        if mode in ("uncertain", "add-uncertain"):
             deferred.add(params["requestId"])
             result = {"requestId": params["requestId"], "operation": op, "phase": "uncertain",
                       "message": "Synthetic missing confirmation"}

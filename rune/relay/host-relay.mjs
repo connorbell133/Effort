@@ -3,8 +3,9 @@
 // Usage: node host-relay.mjs <@effort/gateway directory> <host name> [desktop version]
 // A provisioned home requires the additional selector: --committed <owner ID> <revision>.
 import { lstatSync, realpathSync } from "node:fs";
+import { projectCall, projectOperations, projectOwner, projectPath } from "./peer-project.mjs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, posix, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -25,6 +26,39 @@ const OPERATIONS = {
   settings: ["settings", p => [p.effort]],
 };
 
+// Private Rune relay capability. The owner already exposes the desktop method "folders".
+const DESKTOP_FOLDERS = "desktop.folders";
+
+function folderPath(value) {
+  if (typeof value !== "string" || !value.startsWith("/") || value.includes("\0")) return undefined;
+  return posix.resolve(value);
+}
+
+function fields(value, names) {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    && Object.keys(value).length === names.length && names.every(name => Object.hasOwn(value, name));
+}
+
+function folderResult(value, requested, password) {
+  if (!fields(value, ["path", "parent", "home", "repo", "folders"])) return null;
+  const { path, parent, home, repo, folders } = value;
+  if (!path || folderPath(path) !== path || !home || folderPath(home) !== home
+    || path !== (requested ?? home) || parent !== (path === "/" ? null : posix.dirname(path))
+    || typeof repo !== "boolean" || !Array.isArray(folders)) return null;
+  const found = new Set();
+  const safe = text => !password || !text?.includes(password);
+  if (![path, parent, home].every(safe)) return null;
+  for (const child of folders) {
+    if (!fields(child, ["name", "path", "repo"])
+      || typeof child.name !== "string" || !child.name || child.name.startsWith(".")
+      || child.name.includes("/") || child.name.includes("\0")
+      || child.path !== posix.join(path, child.name) || typeof child.repo !== "boolean"
+      || found.has(child.path) || !safe(child.path) || !safe(child.name)) return null;
+    found.add(child.path);
+  }
+  return value;
+}
+
 // A delivered send is exactly HTTP 200 with a `null` body, on every release's bridge. The connection also
 // answers null for a 202 ("not loaded yet") and drops the body, so anything else is refused here, as lost.
 const confirmingSends = get => async (url, init) => {
@@ -34,8 +68,8 @@ const confirmingSends = get => async (url, init) => {
   throw Error("unconfirmed send");
 };
 
-export function relay({ config, password, version = "", HostConnection, bare, input, output, exit, log = () => {}, options = {},
-  connect = (route, peer) => new HostConnection(route, peer), committed = false }) {
+export function relay({ config, password, selector, version = "", HostConnection, bare, input, output, exit, log = () => {}, options = {},
+  connect = (route, peer) => new HostConnection(route, peer), committed = false, folderRouteCurrent = () => true }) {
   const write = frame => output.write(JSON.stringify(frame) + "\n");
   if (!config) {
     write({ connectionStatus: { state: "invalid" } });
@@ -72,9 +106,50 @@ export function relay({ config, password, version = "", HostConnection, bare, in
     exit();
   };
 
+  let ownerAdvertised = false;
+  let authenticatedDiscovery = false;
+  function currentProjectOwner() {
+    if (!authenticatedDiscovery || !offersFolders()) return;
+    try {
+      if (folderRouteCurrent()) return projectOwner(connection, selector);
+    } catch { /* The owner configuration is no longer readable. */ }
+  }
+  const get = confirmingSends(options.fetch ?? fetch);
+  const ownerOrigin = config.url ? new URL(config.url).origin : null;
+  const boundFetch = async (url, init) => {
+    const target = new URL(String(url));
+    const project = projectPath(target.pathname);
+    const discovery = target.pathname === "/bridge/info" || target.pathname === "/bridge";
+    const authenticated = () => {
+      const headers = new Headers(init?.headers);
+      return headers.get("x-effort-via") === "1" && /^Bearer .+/.test(headers.get("authorization"));
+    };
+    if (project && (!authenticated() || !currentProjectOwner() || target.origin !== new URL(connection.url).origin))
+      throw Error("The project owner changed.");
+    if (project || target.pathname === "/bridge/folders") {
+      if ((ownerOrigin && target.origin !== ownerOrigin) || !folderRouteCurrent())
+        throw Error("The folder owner changed.");
+      const response = await get(url, { ...init, redirect: "error" });
+      if (response.redirected || (project && response.status !== 200)) throw Error("Unconfirmed peer response.");
+      return response;
+    }
+    const response = await get(url, init);
+    if (discovery) {
+      // Preserve discovery for the other legacy operations. Only use folder advertisements
+      // delivered without a redirect from the actual bound endpoint.
+      ownerAdvertised = response.ok && !response.redirected
+        && (!ownerOrigin || target.origin === ownerOrigin);
+      // Installed gateway versions predating the private methods may still return a
+      // legacy method list. Only direct authenticated modern discovery can grant access.
+      authenticatedDiscovery = ownerAdvertised && target.pathname === "/bridge/info"
+        && authenticated() && target.origin === new URL(connection.url).origin
+        && (await response.clone().json().catch(() => null))?.auth === true;
+    }
+    return response;
+  };
   const connection = connect(config, {
     ...options,
-    fetch: confirmingSends(options.fetch ?? fetch),
+    fetch: boundFetch,
     version,
     password,
     preserveUncertainty: true,
@@ -130,13 +205,47 @@ export function relay({ config, password, version = "", HostConnection, bare, in
     }) };
   }
 
+  function offersFolders() {
+    return greeted && !done && ownerAdvertised
+      && (connection.status.state === "up" || connection.status.state === "outdated")
+      && connection.methods?.has("folders") === true;
+  }
+
+  async function readFolders(id, params) {
+    const refuse = code => write({ version: 1, id, code, error: "The selected host did not return a folder listing." });
+    if (!offersFolders()) return refuse("unsupported_operation");
+    if (!fields(params, ["path"])) return refuse("invalid_request");
+    const path = params.path === null ? null : folderPath(params.path);
+    if (path === undefined) return refuse("invalid_request");
+    try {
+      if (!folderRouteCurrent()) return refuse("unavailable");
+      const result = await connection.call("folders", [path]);
+      if (done) return;
+      if (!offersFolders() || !folderRouteCurrent()) return refuse("unavailable");
+      const listing = folderResult(result, path, password);
+      if (!listing) return refuse("invalid_reply");
+      write({ version: 1, id, result: listing });
+    } catch {
+      if (!done) refuse("host_failed");
+    }
+  }
+
   const offersReport = () => connection.methods?.has("archived") && connection.methods.has("readFile");
   async function answer({ id, op, params = {}, archiveTranscript = false }) {
     if (op === "ping") {
       // Only what this host's bridge lists, as the desktop checks before a call. A bridge too old to list is not limited.
       const offered = Object.keys(OPERATIONS).filter(name => connection.methods?.has(OPERATIONS[name][0]) ?? true);
+      if (offersFolders()) offered.push(DESKTOP_FOLDERS);
       if (offersReport()) offered.push(ARCHIVE_REPORT);
-      return write({ id, result: { runtime: "typescript", archiveTranscriptScope: true, peerSetupStatus: setupSupported(), protocol: { version: 1, operations: offered } } });
+      const projectOwner = currentProjectOwner();
+      if (projectOwner) offered.push(...projectOperations);
+      return write({ id, result: { runtime: "typescript", projectOwner, archiveTranscriptScope: true, peerSetupStatus: setupSupported(), protocol: { version: 1, operations: offered } } });
+    }
+    if (op === DESKTOP_FOLDERS) return readFolders(id, params);
+    if (projectOperations.includes(op)) {
+      const answer = await projectCall(connection, currentProjectOwner, op, params, password);
+      if (!done) write({ version: 1, id, ...answer });
+      return;
     }
     const refuse = (code, error) => write({ version: 1, id, code, error });
     if (op === "peer.setup.read") {
@@ -244,6 +353,7 @@ async function main([gateway, name, version, ...committed]) {
         ...io,
         config: { name },
         committed: true,
+        selector: { ownerId, revision },
         connect: (_route, options) => openCommittedConnection({ ownerId, name, revision }, options),
       });
     } catch {
@@ -261,11 +371,15 @@ async function main([gateway, name, version, ...committed]) {
     console.error("Could not read saved connections.");
     return relay({ ...io, config: null });
   }
+  const password = hostPasswords().read()[name];
   relay({
     config,
-    password: hostPasswords().read()[name],
+    password,
     ...io,
     HostConnection,
+    folderRouteCurrent: () => legacyAllowed(legacyConnectionsAvailable)
+      && parseHosts(readRoutingSettings().hosts).find(host => host.name === name)?.url === config?.url
+      && hostPasswords().read()[name] === password,
   });
 }
 

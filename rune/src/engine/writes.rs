@@ -29,6 +29,27 @@ pub(super) struct Held {
     params: Value,
     flight: Flight,
     run_scope: Option<(u64, String)>,
+    project_scope: Option<(u64, String)>,
+}
+
+const OPEN_LEAD: &str = "project.lead.open";
+
+fn remote_checkout(params: &Value, host: &str) -> bool {
+    let absolute = |path: &str| {
+        path.starts_with('/')
+            && !path.contains('\0')
+            && (path == "/"
+                || path[1..]
+                    .split('/')
+                    .all(|part| !matches!(part, "" | "." | "..")))
+    };
+    params.as_object().is_some_and(|fields| fields.len() == 3)
+        && params["host"] == host
+        && params["checkout"].as_str().is_some_and(absolute)
+        && params["expectedProject"]
+            .as_str()
+            .and_then(|key| serde_json::from_str::<[String; 2]>(key).ok())
+            .is_some_and(|[owner, root]| owner == host && absolute(&root))
 }
 
 impl Link {
@@ -71,6 +92,11 @@ impl Reads {
         for held in ready {
             let usable = self.links.get(&held.host).map(|link| {
                 link.can_write(&held.op, held.flight.needs_rex)?;
+                if let Some((epoch, owner)) = &held.project_scope
+                    && (link.epoch != *epoch || link.project_owner.as_ref() != Some(owner))
+                {
+                    return Err("owner_changed");
+                }
                 if let Some((epoch, owner)) = &held.run_scope {
                     if *epoch != link.run_epoch || self.local_run_owner.as_ref() != Some(owner) {
                         return Err("owner_changed");
@@ -95,7 +121,7 @@ impl Reads {
 
     /// Whether [`Reads::submit`] would dispatch `op` to `host` now, and if not, why.
     pub fn writable(&self, host: &str, op: &str) -> Result<(), &'static str> {
-        if host != "local" && recovery::provisioning(op) {
+        if host != "local" && recovery::provisioning(op) && op != OPEN_LEAD {
             return Err("local_only");
         }
         let (_, needs_rex) = recovery::operation(op).ok_or("not_a_write")?;
@@ -172,7 +198,9 @@ impl Reads {
         run: Option<(&str, String)>,
     ) -> Result<String, Rejected> {
         let not_sent = Rejected::NotSent;
-        if recovery::provisioning(op) && (host != "local" || params["host"] != "local") {
+        if recovery::provisioning(op)
+            && (params["host"] != host || (host != "local" && op != OPEN_LEAD))
+        {
             return Err(not_sent("local_only"));
         }
         let (class, needs_rex) = recovery::operation(op)
@@ -181,6 +209,19 @@ impl Reads {
         recovery::kept(op).ok_or(not_sent("not_journaled"))?;
         let link = self.links.get(host).ok_or(not_sent("unknown_host"))?;
         link.can_write(op, needs_rex).map_err(not_sent)?;
+        let project_scope = if host != "local" && op == OPEN_LEAD {
+            if !remote_checkout(&params, host) {
+                return Err(not_sent("invalid_params"));
+            }
+            Some((
+                link.epoch,
+                link.project_owner
+                    .clone()
+                    .ok_or(not_sent("owner_unknown"))?,
+            ))
+        } else {
+            None
+        };
         if let Some(effort) = params["effort"].as_str() {
             link.can_target(effort).map_err(not_sent)?;
         }
@@ -194,6 +235,9 @@ impl Reads {
             return Err(not_sent("invalid_params"));
         }
         let mut inspect = recovery::inspect_fields(op, fields);
+        if let Some((_, owner)) = &project_scope {
+            inspect["projectOwner"] = owner.clone().into();
+        }
         // Electron coalesces the same command for a worker even if its CWD display changes.
         // The owner fingerprint still includes the exact requireCwd value we send.
         let run_dedup = run.as_ref().map(|_| {
@@ -257,6 +301,7 @@ impl Reads {
                 params,
                 flight,
                 run_scope,
+                project_scope,
             }),
             Persisted::Done(_) => self.send(host, op, &params, flight),
         }
@@ -288,8 +333,10 @@ impl Reads {
         changed
     }
 
-    /// Looks the receipt up on the submission's own host. Sends no write.
-    pub fn check_receipt(&mut self, id: &str) -> Result<(), &'static str> {
+    fn receipt_target(
+        &self,
+        id: &str,
+    ) -> Result<(String, &'static str, Value, bool), &'static str> {
         let entry = self.submission(id)?;
         if entry.state.finished() || matches!(entry.state, State::Sending | State::Checking) {
             return Err("not_recoverable");
@@ -299,6 +346,14 @@ impl Reads {
         let needs_rex = recovery::operation(lookup).is_some_and(|(_, rex)| rex);
         let link = self.links.get(&host).ok_or("unknown_host")?;
         link.can_write(lookup, needs_rex)?;
+        if lookup == "provisioning.lookup"
+            && host != "local"
+            && (entry.op != OPEN_LEAD
+                || link.project_owner.is_none()
+                || link.project_owner.as_deref() != entry.params["projectOwner"].as_str())
+        {
+            return Err("owner_changed");
+        }
         if lookup == run_window::LOOKUP {
             link.can_target(params["effort"].as_str().ok_or("invalid_params")?)?;
             if self.local_run_owner.as_deref() != entry.params["owner"].as_str()
@@ -307,6 +362,16 @@ impl Reads {
                 return Err("owner_changed");
             }
         }
+        Ok((host, lookup, params, needs_rex))
+    }
+
+    pub fn can_check_receipt(&self, id: &str) -> bool {
+        self.receipt_target(id).is_ok()
+    }
+
+    /// Looks the receipt up on the submission's own host. Sends no write.
+    pub fn check_receipt(&mut self, id: &str) -> Result<(), &'static str> {
+        let (host, lookup, params, needs_rex) = self.receipt_target(id)?;
         self.update(id, |e| e.state = State::Checking);
         let flight = Flight {
             submission: id.into(),

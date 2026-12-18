@@ -374,6 +374,7 @@ pub enum Selection {
     None,
     Open(Target),
     Project(ProjectRef, bool),
+    AddProject,
     NewEffort(Option<ProjectRef>),
     /// A link that named something the window cannot show. Nothing on any host is selected.
     Unresolved(Target, LinkError),
@@ -449,7 +450,10 @@ impl Navigator {
     /// status (Needs you and the rest) shows on the worker's rows, as in the renderer.
     pub fn status(&self) -> Option<&str> {
         match &self.selection {
-            Selection::None | Selection::Project(..) | Selection::NewEffort(_) => None,
+            Selection::None
+            | Selection::Project(..)
+            | Selection::NewEffort(_)
+            | Selection::AddProject => None,
             Selection::Open(target) => self.worker(target).map(|w| w.state.as_str()),
             Selection::Unresolved(_, error) => Some(error.code()),
         }

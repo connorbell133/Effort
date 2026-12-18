@@ -34,7 +34,7 @@ const JOURNALED: [(&str, &[&str]); 10] = [
     ("checkout.action", &["effort", "action", "path", "name"]),
     ("effort.create", &["name"]),
     ("effort.init", &["session"]),
-    ("project.lead.open", &[]),
+    ("project.lead.open", &["projectOwner"]),
 ];
 
 pub fn provisioning(op: &str) -> bool {
@@ -374,6 +374,10 @@ fn provisioning_receipt(submission: &Submission, receipt: &Value) -> State {
         Some("failed") if receipt["message"].is_string() => State::Settled(receipt.clone()),
         Some("complete")
             if receipt["effort"]["host"] == submission.host
+                && (submission.host == "local"
+                    || receipt["effort"]["orchestrator"]
+                        .as_str()
+                        .is_some_and(super::valid_block_id))
                 && receipt["effort"]["name"]
                     .as_str()
                     .is_some_and(|name| !name.is_empty()) =>

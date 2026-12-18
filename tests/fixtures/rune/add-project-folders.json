@@ -1,0 +1,78 @@
+{
+  "local": {
+    "home": {
+      "path": "/Users/fixture",
+      "parent": "/Users",
+      "home": "/Users/fixture",
+      "repo": false,
+      "folders": [
+        {
+          "path": "/Users/fixture/Atlas",
+          "name": "Atlas",
+          "repo": true
+        },
+        {
+          "path": "/Users/fixture/Unavailable",
+          "name": "Unavailable",
+          "repo": false
+        }
+      ]
+    },
+    "/Users/fixture/Atlas": {
+      "path": "/Users/fixture/Atlas",
+      "parent": "/Users/fixture",
+      "home": "/Users/fixture",
+      "repo": true,
+      "folders": []
+    },
+    "/Users/fixture/Unavailable": {
+      "error": "This synthetic folder cannot be read on This Mac."
+    }
+  },
+  "studio": {
+    "home": {
+      "path": "/Users/fixture",
+      "parent": "/Users",
+      "home": "/Users/fixture",
+      "repo": false,
+      "folders": [
+        {
+          "path": "/Users/fixture/Atlas",
+          "name": "Atlas",
+          "repo": false
+        },
+        {
+          "path": "/Users/fixture/Atlas:100%",
+          "name": "Atlas:100%",
+          "repo": false
+        },
+        {
+          "path": "/Users/fixture/Shared",
+          "name": "Shared",
+          "repo": true
+        }
+      ]
+    },
+    "/Users/fixture/Atlas": {
+      "path": "/Users/fixture/Atlas",
+      "parent": "/Users/fixture",
+      "home": "/Users/fixture",
+      "repo": false,
+      "folders": []
+    },
+    "/Users/fixture/Shared": {
+      "path": "/Users/fixture/Shared",
+      "parent": "/Users/fixture",
+      "home": "/Users/fixture",
+      "repo": true,
+      "folders": []
+    },
+    "/Users/fixture/Atlas:100%": {
+      "path": "/Users/fixture/Atlas:100%",
+      "parent": "/Users/fixture",
+      "home": "/Users/fixture",
+      "repo": false,
+      "folders": []
+    }
+  }
+}
