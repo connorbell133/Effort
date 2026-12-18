@@ -210,7 +210,7 @@ pub(crate) fn guide(state: &State, p: &Palette) -> El {
             .child(text("Setup guide").font(XS_MEDIUM).color(p.fg).grow(1.0))
             .child(text(count).font(XS).color(p.fg.alpha(0.7))))
         .children((total != 0 && !displayed_status.is_empty()).then(||
-            text(displayed_status).key("setup-guide-status").role("status").font(XS).color(p.muted).wrap()))
+            text(displayed_status).key("setup-guide-status").role("status").font(XS).color(p.muted).wrap().mt(4.0)))
         .child(progress)
 }
 
@@ -234,8 +234,7 @@ pub(crate) fn guide_popup(state: &State, width: f32, p: &Palette) -> El {
             .all(|item| item.evidence.is_some());
     let problem = check_problem(state);
     let can_check = problem.is_none();
-    let help =
-        "Recheck Rex, the local Effort link, GitHub CLI and active account, and the default harness on this Mac.";
+    let help = "Recheck Rex, the local Effort link, GitHub CLI and active account, and the default harness on this Mac.";
     let mut actions = row().gap(8.0).center_y();
     let retry = row()
         .key(GUIDE_RETRY)
@@ -913,7 +912,7 @@ fn reminder_button(item: &Check, dismiss: bool, p: &Palette) -> El {
         .focusable(true).press_on_return().focus_ring(2.0, -2.0, p.ring).center_y().h(28.0).px(8.0).radius(6.0)
         .hover_fill(p.accent)
         .on_press(move |s: &mut Shell, tx: &mut Tx| s.set_setup_reminder(&key, dismiss, tx))
-        .child(text(label).font(XS_MEDIUM).color(p.fg))
+        .child(text(label).font(SM_MEDIUM).color(p.fg))
 }
 
 fn checks(state: &State, snapshot: &super::Snapshot) -> Vec<Check> {
@@ -1145,6 +1144,7 @@ fn status_row(
         .role("listitem")
         .label(label.to_owned())
         .description(format!("{status}. {detail}"))
+        .help(detail.to_owned())
         .gap(8.0)
         .py(6.0)
         .center_y()
@@ -1155,15 +1155,28 @@ fn status_row(
                 .grow(1.0)
                 .child(
                     row()
-                        .gap(8.0)
-                        .center_y()
-                        .child(text(label.to_owned()).font(SM_MEDIUM).color(p.fg))
-                        .child(text(status.to_owned()).font(XS).color(color)),
+                        .flex_wrap()
+                        .gaps(2.0, 8.0)
+                        .items_baseline()
+                        .child(
+                            text(label.to_owned())
+                                .font(SM_MEDIUM)
+                                .color(p.fg)
+                                .max_w_full()
+                                .wrap(),
+                        )
+                        .child(
+                            text(status.to_owned())
+                                .font(XS)
+                                .color(color)
+                                .max_w_full()
+                                .wrap(),
+                        ),
                 )
                 .children(
                     evidence
                         .is_none()
-                        .then(|| text(detail.to_owned()).font(XS).color(p.muted).wrap()),
+                        .then(|| text(detail.to_owned()).font(XS).color(p.muted).truncate()),
                 ),
         )
 }
