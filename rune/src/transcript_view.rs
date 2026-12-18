@@ -25,6 +25,10 @@ pub struct Controls {
 }
 
 impl Controls {
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+
     pub fn leave(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.open.clear();
@@ -243,6 +247,7 @@ pub fn rows(
                     format!("{message_keys}:{index}"),
                     body,
                     &context,
+                    matches!(model.kind, Kind::User | Kind::Assistant | Kind::Sent),
                     palette,
                 )
             };
