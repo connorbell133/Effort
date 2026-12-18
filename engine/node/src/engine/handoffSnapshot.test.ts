@@ -41,10 +41,13 @@ test("the private snapshot reads only the existing final handoff of the exact cl
   mkdirSync(standingDir);
   writeFileSync(standingConfig, JSON.stringify({ session: standing }));
   utimesSync(standingConfig, new Date(saved), new Date(saved));
-  writeFileSync(join(standingDir, "state.json"), JSON.stringify({ closed: closure }));
+  // The retired Python owner recorded whole/microseconds with an explicit +00:00 suffix.
+  writeFileSync(join(standingDir, "state.json"), JSON.stringify({ closed: "2026-12-17T07:00:00.000123+00:00" }));
   writeFileSync(join(standingDir, "handoff.md"), "# Standing fixture\n");
   utimesSync(join(standingDir, "handoff.md"), new Date(saved), new Date(saved));
   assert.equal((await handoffSnapshot(standing, offline)).text, "# Standing fixture\n");
+  writeFileSync(join(standingDir, "state.json"), JSON.stringify({ closed: "2026-12-32T07:00:00+00:00" }));
+  await assert.rejects(handoffSnapshot(standing, offline), /closed/i);
   assert.deepEqual(await handoffSnapshot("Exact Effort", offline), {
     text: "# Final fixture\n", at: saved, final: true,
   });

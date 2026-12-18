@@ -409,7 +409,8 @@ timestamp. Missing, open, ambiguous, or concurrently changed records fail the
 read. The owner checks the recorded close, recognizes an observed live session
 or a reused label, and verifies that the config, state and handoff file identities
 stayed stable across the read. The config and saved handoff must predate the
-recorded close. A later config rewrite can be a session rebind. The existing
+recorded close. The owner accepts both Node and retired Python UTC close
+timestamps. A later config rewrite can be a session rebind. The existing
 reopen lock file persists after use and the older reopen path leaves the close
 marker intact, so the owner also refuses a record with that file. Those records
 can still appear as archived in other views. The operation never calls the live

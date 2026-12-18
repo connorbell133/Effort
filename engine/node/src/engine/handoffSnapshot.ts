@@ -59,12 +59,16 @@ export async function handoffSnapshot(effort: string, observeSessions: () => Pro
   const canonical = join(realpathSync(stateDir), effort);
   if (realpathSync(directory) !== canonical) throw unavailable();
   const { closed } = loadState(cfg);
-  const closedAt = typeof closed === "string" ? Date.parse(closed) : NaN;
-  if (!Number.isFinite(closedAt) || new Date(closedAt).toISOString() !== closed) throw unavailable();
+  // The retired Python owner used UTC ISO timestamps with up to six fractional digits and a +00:00 suffix.
+  const instant = typeof closed === "string"
+    ? /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?(?:Z|\+00:00)$/.exec(closed) : null;
+  if (!instant || instant[0] !== closed) throw unavailable();
+  const second = new Date(instant[1] + "Z");
+  if (!Number.isFinite(second.valueOf()) || second.toISOString().slice(0, 19) !== instant[1]) throw unavailable();
+  const closureBoundary = BigInt(second.valueOf()) * 1_000_000n + BigInt((instant[2] ?? "").padEnd(9, "0"));
   const path = join(directory, "handoff.md");
   const handoffBefore = regular(path);
   // The close operation saves the handoff before recording closed. A later rewrite is ambiguous.
-  const closureBoundary = BigInt(closedAt) * 1_000_000n;
   // A later config rewrite can be a session rebind, even if Rex is now offline.
   if (configBefore.mtimeNs >= closureBoundary || handoffBefore.nlink !== 1n
     || handoffBefore.mtimeNs >= closureBoundary) throw unavailable();
