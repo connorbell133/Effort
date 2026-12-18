@@ -313,10 +313,16 @@ fn project_attention_reads_only_current_owner_portfolio_and_keeps_reports_separa
         });
         s.connect(owners.to_vec(), Arc::new(|| {}));
     });
-    pump(&mut rt, "owner portfolios", |nodes| {
-        node(nodes, "session:local:atlas").is_some()
-            && node(nodes, "session:studio:atlas").is_some()
-    });
+    let key = json!(["local", fixture["root"]]).to_string();
+    let local_project = format!("project-open:{}", json!(["local", key]));
+    let studio_project = format!("project-open:{}", json!(["studio", key]));
+    act(&mut rt, "project-scope", Action::Click);
+    pump(
+        &mut rt,
+        "both owner portfolios in the project scope picker",
+        |nodes| node(nodes, &local_project).is_some() && node(nodes, &studio_project).is_some(),
+    );
+    crate::tests::press(&mut rt, rune::Key::Escape);
     rt.update(|s, _| {
         let report = s
             .dashboard
