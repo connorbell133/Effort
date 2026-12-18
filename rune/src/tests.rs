@@ -2754,7 +2754,7 @@ for line in sys.stdin:
         with open(log, "a") as out:
             out.write(json.dumps(params, sort_keys=True) + "\n")
         if "typed-queue" in log and params.get("after"):
-            answer({"phase":"queued","requestId":params["requestId"],"effort":params["effort"],"name":params["name"],"queueId":"fixture-queue-1","after":params["after"],"afterName":"Worker A"})
+            answer({"phase":"queued","requestId":params["requestId"],"effort":params["effort"],"name":params["name"],"queueId":"fixture-queue-1","after":"owner-resolved-a","afterName":"Resolved Worker A"})
         else:
             answer({"phase": "queued" if params.get("after") else "started", "requestId": params["requestId"], "effort": params["effort"]})
     elif op == "operation.lookup":
@@ -4161,6 +4161,22 @@ fn typed_queued_burst_toast_keeps_the_original_receipt_available() {
     let nodes = tree(&rt);
     let status = node(&nodes, &toast).unwrap();
     assert_eq!(status["name"], "Burst submitted");
+    let notice = node(
+        &nodes,
+        &model::item_key("burst-submitted-toast-item", &atlas, &record),
+    )
+    .unwrap();
+    assert!(
+        notice["name"]
+            .as_str()
+            .unwrap()
+            .contains("after Resolved Worker A")
+    );
+    let sent: Value = serde_json::from_str(std::fs::read_to_string(&log).unwrap().trim()).unwrap();
+    assert_eq!(
+        sent["after"], "a",
+        "the original checked predecessor is still what was submitted"
+    );
     assert!(
         status["description"]
             .as_str()

@@ -30,7 +30,7 @@ pub(crate) struct Burst {
 #[derive(Clone)]
 pub(super) struct SubmittedBurst {
     id: String,
-    after: Option<String>,
+    queued: bool,
 }
 
 pub(super) struct Notice {
@@ -476,7 +476,7 @@ impl Shell {
             .without(&burst.choices.omitted);
         let task = self.dashboard.burst_drafts[target].text.trim();
         let params = spec.launch(&target.session, task, &without);
-        let after = params["after"].as_str().map(str::to_owned);
+        let queued = params["after"].is_string();
         match self
             .live
             .as_mut()
@@ -487,7 +487,7 @@ impl Shell {
             Ok(id) => {
                 self.dashboard
                     .burst_submitted
-                    .insert(target.clone(), SubmittedBurst { id, after });
+                    .insert(target.clone(), SubmittedBurst { id, queued });
             }
             Err(_) => {
                 self.dashboard.burst.as_mut().unwrap().error = Some("The burst was not sent. Inspect any existing recovery record before launching again.".into());
@@ -576,13 +576,13 @@ impl Shell {
             .burst_submitted
             .get(target)
             .filter(|sent| sent.id == submission.id);
-        if let Some(sent) = sent {
-            // The exact checked predecessor lives with the submission in this running window.
-            // Old persisted journals have no private request input and are always inspect-only.
-            confirmed_queue(submission, Some(sent.after.as_deref()?))
-        } else {
-            confirmed_queue(submission, None)
+        // The owner resolves handoffs and successors when queueing, so its canonical after ID
+        // can legitimately differ from the checked selection. A direct-run request cannot
+        // spontaneously become a queue receipt. Restored journals remain inspect-only.
+        if sent.is_some_and(|sent| !sent.queued) {
+            return None;
         }
+        confirmed_queue(submission)
     }
 
     pub(crate) fn poll_burst_success(&mut self, now: f64, tx: &mut Tx) -> bool {
@@ -1673,10 +1673,7 @@ fn input_fill(p: &Palette) -> rune::Color {
 /// A complete typed owner receipt can be presented as successful queue submission.
 /// The durable original remains Pending and checkable; incomplete or unrelated replies cannot
 /// dismiss a draft or make an unknown write look confirmed.
-fn confirmed_queue(
-    submission: &Submission,
-    expected_after: Option<&str>,
-) -> Option<(&'static str, String)> {
+fn confirmed_queue(submission: &Submission) -> Option<(&'static str, String)> {
     if !matches!(submission.state, State::Pending) || submission.op != "burst.create" {
         return None;
     }
@@ -1714,12 +1711,9 @@ fn confirmed_queue(
     {
         return None;
     }
-    let after = result["after"]
+    result["after"]
         .as_str()
         .filter(|after| !after.trim().is_empty())?;
-    if expected_after.is_some_and(|expected| expected != after) {
-        return None;
-    }
     let after_name = result["afterName"]
         .as_str()
         .filter(|after| !after.trim().is_empty())?;
@@ -1758,41 +1752,39 @@ mod receipt_tests {
             evidence: Some(owner.clone()),
             state: State::Pending,
         };
-        assert_eq!(
-            confirmed_queue(&submission, Some("block:predecessor"))
-                .unwrap()
-                .0,
-            "Burst submitted"
-        );
+        assert_eq!(confirmed_queue(&submission).unwrap().0, "Burst submitted");
         for (field, wrong) in [
             ("requestId", json!("wrong")),
             ("effort", json!("beacon")),
             ("name", json!("wrong")),
             ("queueId", json!("path/to/other")),
             ("after", json!("")),
-            ("after", json!("block:other")),
             ("afterName", json!(null)),
         ] {
             let mut unrelated = owner.clone();
             unrelated[field] = wrong;
             submission.evidence = Some(unrelated);
-            assert!(
-                confirmed_queue(&submission, Some("block:predecessor")).is_none(),
-                "{field}"
-            );
+            assert!(confirmed_queue(&submission).is_none(), "{field}");
         }
-        submission.evidence =
-            Some(json!({"operation":"burst.create","host":"studio","result":owner}));
+        let mut resolved = owner.clone();
+        resolved["after"] = json!("block:successor");
+        resolved["afterName"] = json!("Successor");
+        submission.evidence = Some(resolved);
         assert!(
-            confirmed_queue(&submission, Some("block:predecessor")).is_none(),
-            "other host"
+            confirmed_queue(&submission)
+                .unwrap()
+                .1
+                .contains("after Successor")
         );
         submission.evidence =
+            Some(json!({"operation":"burst.create","host":"studio","result":owner}));
+        assert!(confirmed_queue(&submission).is_none(), "other host");
+        submission.evidence =
             Some(json!({"operation":"burst.create","host":"local","result":owner}));
-        assert!(confirmed_queue(&submission, Some("block:predecessor")).is_some());
+        assert!(confirmed_queue(&submission).is_some());
         submission.state = State::CheckReceipt;
         assert!(
-            confirmed_queue(&submission, Some("block:predecessor")).is_none(),
+            confirmed_queue(&submission).is_none(),
             "lost cannot be presented"
         );
     }
