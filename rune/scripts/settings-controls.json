@@ -1,0 +1,12 @@
+[
+  { "t": 0.05, "focus_key": "settings" },
+  { "t": 0.10, "type": "key", "name": " " },
+  { "t": 0.40, "focus_key": "settings-section-voice" },
+  { "t": 0.45, "type": "key", "name": " " },
+  { "t": 0.90, "focus_key": "settings-section-appearance" },
+  { "t": 0.95, "type": "key", "name": " " },
+  { "t": 1.10, "focus_key": "appearance-advanced" },
+  { "t": 1.15, "type": "key", "name": " " },
+  { "t": 1.50, "focus_key": "settings-section-notifications" },
+  { "t": 1.55, "type": "key", "name": " " }
+]
