@@ -3544,6 +3544,16 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
     let session = s.nav.session(&target.host, &target.session);
     let bursts = session.map_or(0, |x| x.workers.len());
     let inbox = session.map_or(0, |x| s.operator.active(x));
+    // ChatRightPanel counts open PRs and every block without a chat.
+    let (work, blocks) = s.dashboard.home(target).map_or((0, 0), |home| {
+        let work = home.prs.iter().filter(|pr| pr.state == "open").count();
+        let blocks = home
+            .blocks
+            .iter()
+            .filter(|block| !matches!(block.role.as_deref(), Some("agent" | "orchestrator")))
+            .count();
+        (work, blocks)
+    });
     // `ChatRightPanel`: the Inbox count needs attention while an active question waits.
     let asking = session.is_some_and(|x| {
         x.inbox
@@ -3647,8 +3657,14 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
                     0,
                 ))
                 .child(tab(Panel::Inbox, "inbox", "Inbox", &theme::INBOX, inbox))
-                .child(tab(Panel::Work, "work", "Work", &theme::LIST_TODO, 0))
-                .child(tab(Panel::Blocks, "blocks", "Blocks", &theme::BOXES, 0))
+                .child(tab(Panel::Work, "work", "Work", &theme::LIST_TODO, work))
+                .child(tab(
+                    Panel::Blocks,
+                    "blocks",
+                    "Blocks",
+                    &theme::BOXES,
+                    blocks,
+                ))
                 .child(tab(Panel::Bursts, "bursts", "Bursts", &theme::ZAP, bursts))
                 .children(
                     // `hasChanges`: a source or a jj project, or the tab already open.

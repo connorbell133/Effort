@@ -9,6 +9,7 @@ use super::{Page, available, label};
 use crate::Shell;
 use crate::integrations::dictation::{OLLAMA, Ollama, WHISPER};
 use crate::settings::appearance::view::{listbox, option, select_trigger};
+use crate::settings::components::compact_viewport;
 use crate::settings::view::{card, section, setting_row};
 use crate::theme::{Palette, SM_MEDIUM, XS};
 
@@ -151,7 +152,12 @@ fn trigger(page: &Page, v: &Shown, p: &Palette) -> El {
             "The model every effort on this Mac dictates with; now {now}. Unavailable until the local models are checked."
         )
     };
-    let el = select_trigger(SELECT, page.menu, "Transcription model", now, help, p).w(SELECT_W);
+    let el = select_trigger(SELECT, page.menu, "Transcription model", now, help, p);
+    let el = if compact_viewport() {
+        el.w_full().min_w(0.0)
+    } else {
+        el.w(SELECT_W)
+    };
     if !enabled {
         return el.aria_disabled(true).opacity(DISABLED);
     }

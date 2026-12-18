@@ -3,12 +3,13 @@ use std::collections::{HashMap, HashSet};
 
 use rune::{Current, El, Tx, col, icon, row, text};
 use serde_json::Value;
+use sha2::{Digest as _, Sha256};
 
 use crate::dashboard::home::{Home, Pr};
 use crate::engine::{HostStatus, Read, Update};
 use crate::model::{Target, item_key};
 use crate::theme::{self, Palette, XS};
-use crate::view::{empty_row, panel_section, status_dot};
+use crate::view::{empty_row, harness_mark, panel_section, status_dot};
 use crate::{Panel, Shell};
 
 #[derive(Default)]
@@ -140,7 +141,7 @@ fn text_status(target: &Target, key: &str, label: &str, p: &Palette) -> El {
         .label(label.to_owned())
 }
 
-fn static_row(key: String, label: &str, value: &str, p: &Palette) -> El {
+fn static_row(key: String, label: &str, value: &str, glyph: El, p: &Palette) -> El {
     row()
         .key(key)
         .role("group")
@@ -150,6 +151,7 @@ fn static_row(key: String, label: &str, value: &str, p: &Palette) -> El {
         .px(10.0)
         .gap(10.0)
         .center_y()
+        .child(glyph.a11y_hidden())
         .child(
             text(label.to_owned())
                 .font(rune::tok::TextStyle::new(13.0, 500.0).lh(18.0))
@@ -161,7 +163,7 @@ fn static_row(key: String, label: &str, value: &str, p: &Palette) -> El {
         .child(text(value.to_owned()).font(XS).color(p.muted).truncate())
 }
 
-fn link(key: String, name: &str, help: String, p: &Palette) -> El {
+fn link(key: String, name: &str, help: String, glyph: El, p: &Palette) -> El {
     row()
         .key(key)
         .role("link")
@@ -169,13 +171,15 @@ fn link(key: String, name: &str, help: String, p: &Palette) -> El {
         .description(help.clone())
         .help(help)
         .focusable(true)
+        .press_on_return()
         .focus_ring(2.0, -2.0, p.ring)
-        .radius(6.0)
+        .radius(8.0)
         .hover_fill(p.accent)
         .min_h(32.0)
         .px(10.0)
         .gap(10.0)
         .center_y()
+        .child(glyph.a11y_hidden())
         .child(
             text(name.to_owned())
                 .font(rune::tok::TextStyle::new(13.0, 500.0).lh(18.0))
@@ -186,14 +190,16 @@ fn link(key: String, name: &str, help: String, p: &Palette) -> El {
         )
 }
 
-fn disclosure(key: String, name: &str, count: usize, open: bool, p: &Palette) -> El {
+fn disclosure(key: String, name: &str, help: String, count: usize, open: bool, p: &Palette) -> El {
     row()
         .key(key)
         .role("button")
         .label(name.to_owned())
-        .description(format!("Shows or hides {count} items."))
+        .description(help.clone())
+        .help(help)
         .expanded(open)
         .focusable(true)
+        .press_on_return()
         .focus_ring(2.0, -2.0, p.ring)
         .hover_fill(p.accent)
         .radius(6.0)
@@ -272,21 +278,24 @@ pub fn work(s: &Shell, target: &Target, p: &Palette) -> El {
                 .any(|state| matches!(state.as_str(), "stale" | "unavailable" | "disconnected"))
         {
             let into = home_target.clone();
+            let help = format!(
+                "Refreshes Work for effort {} on host {}.",
+                into.session, into.host
+            );
             surface = surface.child(
                 text("Retry work data")
                     .key(home_target.key("work-refresh"))
                     .role("button")
                     .label("Retry work data")
-                    .description(format!(
-                        "Refreshes work data for {} on host {}.",
-                        into.session, into.host
-                    ))
+                    .description(help.clone())
+                    .help(help)
                     .font(XS)
                     .color(p.muted)
                     .px(10.0)
                     .py(4.0)
                     .radius(6.0)
                     .focusable(true)
+                    .press_on_return()
                     .focus_ring(2.0, -2.0, p.ring)
                     .hover_fill(p.accent)
                     .on_press(move |s: &mut Shell, _: &mut Tx| s.refresh_inspector_work(&into)),
@@ -312,7 +321,13 @@ pub fn work(s: &Shell, target: &Target, p: &Palette) -> El {
                 .ml(16.0)
                 .border_sides([0.0, 0.0, 0.0, 1.0], p.border.alpha(0.65));
         }
-        ticket_row = ticket_row.child(static_row(key, &ticket.title, &ticket.state, p));
+        ticket_row = ticket_row.child(static_row(
+            key,
+            &ticket.title,
+            &ticket.state,
+            icon(&theme::TICKET, 16.0).color(p.muted),
+            p,
+        ));
         let mut shown = HashSet::new();
         for url in &ticket.prs {
             ticketed.insert(url.as_str());
@@ -324,24 +339,34 @@ pub fn work(s: &Shell, target: &Target, p: &Palette) -> El {
         }
         tickets = tickets.child(ticket_row);
     }
-    let mut prs = section(&home_target, "work-pull-requests", "Pull requests", true, p);
-    let mut other = Vec::new();
-    for pr in home
+    let has_tickets = !home.tickets.is_empty();
+    let (loose, other): (Vec<_>, Vec<_>) = home
         .prs
         .iter()
         .filter(|pr| !ticketed.contains(pr.url.as_str()))
-    {
-        if pr.linked {
-            prs = prs.child(pr_row(&home_target, pr, "unticketed", home, p));
-        } else {
-            other.push(pr);
-        }
+        .partition(|pr| pr.linked);
+    let has_prs = !loose.is_empty() || !other.is_empty();
+    let mut prs = section(
+        &home_target,
+        "work-pull-requests",
+        "Pull requests",
+        has_tickets,
+        p,
+    );
+    for pr in loose {
+        prs = prs.child(pr_row(&home_target, pr, "unticketed", home, p));
     }
     if !other.is_empty() {
         prs = prs.child(
             disclosure(
                 home_target.key("work-other-prs"),
                 "Other PRs in these repos",
+                format!(
+                    "Shows or hides Other PRs in these repos ({}) in Work for effort {} on host {}.",
+                    other.len(),
+                    home_target.session,
+                    home_target.host
+                ),
                 other.len(),
                 s.inspector.other_prs,
                 p,
@@ -357,51 +382,83 @@ pub fn work(s: &Shell, target: &Target, p: &Palette) -> El {
             }
         }
     }
-    surface.child(tickets).child(prs)
+    surface
+        .children(has_tickets.then_some(tickets))
+        .children(has_prs.then_some(prs))
 }
 
-fn pr_status(pr: &Pr, p: &Palette) -> (&'static str, rune::Color) {
+fn pr_status(pr: &Pr, p: &Palette) -> (&'static str, &'static rune::Icon, rune::Color) {
     match (pr.state.as_str(), pr.review.as_deref(), pr.ci.as_deref()) {
-        ("merged", _, _) => ("Merged", p.info),
-        ("closed", _, _) => ("Closed without merging", p.muted),
-        ("open", Some("changes requested"), Some("fail")) => {
-            ("Changes requested and CI failed", p.destructive)
+        ("merged", _, _) => (
+            "Merged",
+            &theme::GIT_MERGE,
+            if p.dark {
+                rune::oklch(0.702, 0.183, 293.541)
+            } else {
+                rune::oklch(0.491, 0.27, 292.581)
+            },
+        ),
+        ("closed", _, _) => ("Closed without merging", &theme::CIRCLE_X, p.muted),
+        ("open", Some("changes requested"), Some("fail")) => (
+            "Changes requested and CI failed",
+            &theme::CIRCLE_X,
+            p.destructive,
+        ),
+        ("open", Some("changes requested"), _) => {
+            ("Changes requested", &theme::CIRCLE_X, p.destructive)
         }
-        ("open", Some("changes requested"), _) => ("Changes requested", p.destructive),
-        ("open", _, Some("fail")) => ("CI failed", p.destructive),
-        ("open", _, Some("pending")) => ("CI queued or running", p.warning_fg),
-        ("open", _, _) if pr.draft => ("Draft pull request", p.muted),
-        ("open", _, _) if pr.merge_ready => ("Ready to merge", p.success),
-        ("open", _, Some("pass")) => ("CI passed · Merge readiness unconfirmed", p.muted),
-        _ => ("Merge readiness unknown", p.muted),
+        ("open", _, Some("fail")) => ("CI failed", &theme::CIRCLE_X, p.destructive),
+        ("open", _, Some("pending")) => {
+            ("CI queued or running", &theme::CIRCLE_DASHED, p.warning_fg)
+        }
+        ("open", _, _) if pr.draft => ("Draft pull request", &theme::CIRCLE, p.muted),
+        ("open", _, _) if pr.merge_ready => ("Ready to merge", &theme::CIRCLE_CHECK, p.success),
+        ("open", _, Some("pass")) => (
+            "CI passed · Merge readiness unconfirmed",
+            &theme::CIRCLE_CHECK,
+            p.muted,
+        ),
+        _ => ("Merge readiness unknown", &theme::CIRCLE, p.muted),
     }
 }
 
 fn pr_row(target: &Target, pr: &Pr, placement: &str, home: &Home, p: &Palette) -> El {
-    let (status, color) = pr_status(pr, p);
+    let (status, mark, color) = pr_status(pr, p);
+    let glyph = icon(mark, 16.0).color(color);
     let title = pr.title.as_deref().unwrap_or("Pull request");
     let Some((repo, number)) = pr.repo.as_ref().zip(pr.number) else {
+        // The owner always supplies a URL. Keep row identity stable without exposing it in AX.
+        let digest = Sha256::digest(pr.url.as_bytes());
+        let id = format!("{placement}/{digest:x}");
         return static_row(
-            item_key("work-pr-unidentified", target, placement),
+            item_key("work-pr-unidentified", target, &id),
             title,
             status,
+            glyph,
             p,
         );
     };
     let id = format!("{placement}/{repo}#{number}");
     let url = pr.url.clone();
+    let section = if placement != "unticketed" {
+        format!("Work Tickets ({placement})")
+    } else if pr.linked {
+        "Work Pull requests".into()
+    } else {
+        "Work Pull requests, Other PRs in these repos".into()
+    };
     let help = format!(
-        "Opens pull request #{number} from {} on host {} in the browser. {status}.",
+        "Opens pull request #{number} in repository {repo} in the browser. {section} for effort {} on host {}. {status}.",
         target.session, target.host
     );
     let title = if url.starts_with("https://") && !url.chars().any(char::is_control) {
-        link(item_key("work-pr", target, &id), title, help, p)
+        link(item_key("work-pr", target, &id), title, help, glyph, p)
             .label(format!("#{number} {title} · {status}"))
             .on_press(move |_: &mut Shell, tx: &mut Tx| {
                 let _ = tx.open_url_redacted(&url);
             })
     } else {
-        static_row(item_key("work-pr", target, &id), title, status, p)
+        static_row(item_key("work-pr", target, &id), title, status, glyph, p)
     };
     let mut meta = row()
         .key(item_key("work-pr-meta", target, &id))
@@ -414,22 +471,32 @@ fn pr_row(target: &Target, pr: &Pr, placement: &str, home: &Home, p: &Palette) -
     if let Some(review) = &pr.review {
         meta = meta.child(text(review.clone()).font(XS).color(p.muted).truncate());
     }
-    if let Some(block) = &pr.block
-        && home.blocks.iter().any(|row| &row.id == block)
+    meta = meta.child(row().grow(1.0));
+    if let Some(worker) = &pr.block
+        && home.blocks.iter().any(|row| &row.id == worker)
     {
-        let block = Target::worker(&target.host, &target.session, block);
+        let block = Target::worker(&target.host, &target.session, worker);
+        let help = format!(
+            "Shows Changes for worker {worker} associated with pull request #{number} in repository {repo}. {section} for effort {} on host {}.",
+            block.session, block.host
+        );
         meta = meta.child(
-            text("Changes")
+            row()
                 .key(item_key("work-pr-changes", &block, &id))
                 .role("link")
                 .label("Changes")
-                .font(XS)
-                .color(p.muted)
-                .description(format!(
-                    "Shows the changes for the worker associated with PR #{number} on host {}.",
-                    block.host
-                ))
+                .h(24.0)
+                .px(6.0)
+                .gap(4.0)
+                .radius(6.0)
+                .center_y()
+                .hover_fill(p.accent)
+                .child(icon(&theme::FILE_DIFF, 12.0).color(p.muted).a11y_hidden())
+                .child(text("Changes").font(theme::XS_MEDIUM).color(p.muted))
+                .description(help.clone())
+                .help(help)
                 .focusable(true)
+                .press_on_return()
                 .focus_ring(2.0, -2.0, p.ring)
                 .on_press(move |s: &mut Shell, tx: &mut Tx| {
                     s.open(block.clone(), tx);
@@ -440,9 +507,24 @@ fn pr_row(target: &Target, pr: &Pr, placement: &str, home: &Home, p: &Palette) -
         );
     }
     if status == "Ready to merge" {
-        meta = meta.child(text("ready").font(XS).color(color));
+        meta = meta.child(inspector_badge(
+            "ready",
+            color,
+            color.alpha(if p.dark { 0.16 } else { 0.08 }),
+        ));
     }
     col().pb(6.0).child(title).child(meta)
+}
+
+fn inspector_badge(label: &str, color: rune::Color, fill: rune::Color) -> El {
+    text(label.to_owned())
+        .font(rune::tok::TextStyle::new(10.0, 500.0).lh(14.0))
+        .color(color)
+        .fill(fill)
+        .radius(4.0)
+        .min_w(16.0)
+        .h(16.0)
+        .px(4.0)
 }
 
 pub fn blocks(s: &Shell, target: &Target, p: &Palette) -> El {
@@ -454,21 +536,29 @@ pub fn blocks(s: &Shell, target: &Target, p: &Palette) -> El {
         };
     };
     let groups = [
-        ("service", "Services"),
-        ("recorder", "Recorders"),
-        ("shell", "Shells"),
-        ("cockpit", "Board"),
+        ("service", "Services", &theme::SERVER),
+        ("recorder", "Recorders", &theme::VIDEO),
+        ("shell", "Shells", &theme::TERMINAL),
+        ("cockpit", "Board", &theme::LAYOUT_DASHBOARD),
     ];
-    if !home.blocks.iter().any(|b| {
-        groups
-            .iter()
-            .any(|(role, _)| Some(*role) == b.role.as_deref())
-    }) {
+    let mut groups = groups
+        .into_iter()
+        .filter_map(|(role, title, mark)| {
+            let mut blocks = home
+                .blocks
+                .iter()
+                .filter(|b| b.role.as_deref() == Some(role))
+                .peekable();
+            blocks.peek()?;
+            Some((role, title, mark, blocks))
+        })
+        .peekable();
+    if groups.peek().is_none() {
         return empty_row("blocks-empty", "No services, recorders or shells.", p);
     }
     let effort = Target::session(&target.host, &target.session);
     let mut surface = col();
-    for (index, (role, title)) in groups.into_iter().enumerate() {
+    for (index, (role, title, mark, blocks)) in groups.enumerate() {
         let mut group = section(
             &effort,
             &format!("inspector-blocks-{role}"),
@@ -476,11 +566,7 @@ pub fn blocks(s: &Shell, target: &Target, p: &Palette) -> El {
             index > 0,
             p,
         );
-        for block in home
-            .blocks
-            .iter()
-            .filter(|b| b.role.as_deref() == Some(role))
-        {
+        for block in blocks {
             let to = Target::worker(&target.host, &target.session, &block.id);
             let status = home.status(block);
             let open = to.clone();
@@ -489,6 +575,7 @@ pub fn blocks(s: &Shell, target: &Target, p: &Palette) -> El {
                 .role("button")
                 .label("Open in Rex")
                 .aria_disabled(true)
+                .radius(6.0)
                 .description(format!(
                     "Open {} on host {} in Rex. This action is unavailable in Rune.",
                     block.name, to.host
@@ -500,9 +587,12 @@ pub fn blocks(s: &Shell, target: &Target, p: &Palette) -> El {
                 to.key("inspector-block"),
                 &block.name,
                 format!(
-                    "Opens {} in {} on host {}. State: {}.",
-                    block.name, to.session, to.host, block.state
+                    "Opens {} (worker {}) from Blocks, {title}, in effort {} on host {}. State: {}.",
+                    block.name, block.id, to.session, to.host, block.state
                 ),
+                icon(mark, 16.0)
+                    .color(p.muted)
+                    .key(to.key("inspector-block-role-icon")),
                 p,
             )
             .grow(1.0)
@@ -523,29 +613,45 @@ pub fn blocks(s: &Shell, target: &Target, p: &Palette) -> El {
                     .child(open_in_rex),
             );
             if let Some(detail) = home.details.get(&block.id) {
-                let ports: HashSet<_> =
-                    detail.ports.iter().map(|port| format!(":{port}")).collect();
-                let mut badges = Vec::new();
-                for port in &detail.ports {
-                    let tag = format!(":{port}");
-                    if !badges.contains(&tag) {
-                        badges.push(tag);
-                    }
-                }
-                for hold in &detail.holds {
-                    if !ports.contains(hold) && !badges.contains(hold) {
-                        badges.push(hold.clone());
-                    }
-                }
+                let mut seen = HashSet::new();
+                let ports = detail
+                    .ports
+                    .iter()
+                    .map(|port| format!(":{port}"))
+                    .filter(|port| seen.insert(port.clone()))
+                    .collect::<Vec<_>>();
+                let holds = detail
+                    .holds
+                    .iter()
+                    .filter(|hold| seen.insert((*hold).clone()));
+                let badges = ports
+                    .iter()
+                    .map(|port| {
+                        inspector_badge(
+                            port,
+                            p.info,
+                            p.info.alpha(if p.dark { 0.16 } else { 0.08 }),
+                        )
+                        .key(item_key("inspector-block-port", &to, port))
+                        .font(rune::tok::TextStyle::new(10.0, 500.0).mono())
+                    })
+                    .chain(holds.map(|hold| {
+                        inspector_badge(hold, p.fg, if p.dark { p.input.alpha(0.32) } else { p.bg })
+                            .key(item_key("inspector-block-hold", &to, hold))
+                            .border(1.0, p.input)
+                    }))
+                    .collect::<Vec<_>>();
                 if !badges.is_empty() {
                     row = row.child(
-                        text(badges.join("  "))
+                        rune::row()
                             .key(to.key("inspector-block-resources"))
-                            .font(XS)
-                            .color(p.muted)
-                            .wrap()
+                            .min_h(20.0)
                             .pl(36.0)
-                            .pr(10.0),
+                            .pr(10.0)
+                            .gap(4.0)
+                            .center_y()
+                            .flex_wrap()
+                            .children(badges),
                     );
                 }
                 if !detail.now.is_empty() {
@@ -732,6 +838,11 @@ fn session_details(s: &Shell, target: &Target, details: &Value, p: &Palette) -> 
             target.key("session-model"),
             details["model"].as_str().unwrap_or(harness),
             &ago(&details["updatedAt"], now).unwrap_or_default(),
+            match string(&details["harness"]) {
+                "codex" => icon(&theme::CODEX, 16.0).color(p.fg),
+                "opencode" => icon(&theme::OPENCODE, 16.0).color(p.fg),
+                other => harness_mark(other, 16.0, p),
+            },
             p,
         ))
         .child(note("session-harness", &caption));
@@ -950,12 +1061,17 @@ fn subagents(s: &Shell, target: &Target, agents: &[Value], now: u64, p: &Palette
     let agent_row = |agent: &Value| {
         let id = string(&agent["id"]);
         let state = string(&agent["state"]);
-        let when = ago(&agent["updatedAt"], now).map(|ago| {
-            format!(
-                "{} {ago}",
-                if state == "running" { "active" } else { state }
-            )
-        });
+        let when = match (state, ago(&agent["updatedAt"], now)) {
+            ("running", time) => time.map(|ago| format!("active {ago}")),
+            (_, Some(ago)) => Some(format!("{state} {ago}")),
+            (_, None) => Some(state.to_owned()),
+        };
+        let (mark, color) = match state {
+            "running" => (&theme::LOADER_CIRCLE, p.muted),
+            "completed" => (&theme::CIRCLE_CHECK, p.success),
+            "interrupted" => (&theme::CIRCLE_X, p.warning_fg),
+            _ => (&theme::CIRCLE_HELP, p.muted),
+        };
         let meta = [
             agent["type"].as_str(),
             agent["model"].as_str(),
@@ -973,6 +1089,7 @@ fn subagents(s: &Shell, target: &Target, agents: &[Value], now: u64, p: &Palette
                 item_key("session-subagent", target, id),
                 string(&agent["name"]),
                 state,
+                icon(mark, 16.0).color(color),
                 p,
             ))
             .child(
@@ -993,6 +1110,13 @@ fn subagents(s: &Shell, target: &Target, agents: &[Value], now: u64, p: &Palette
             disclosure(
                 target.key("session-finished"),
                 "Finished",
+                format!(
+                    "Shows or hides Finished subagents ({}) in Session for worker {} in effort {} on host {}.",
+                    finished.len(),
+                    target.worker.as_deref().unwrap_or_default(),
+                    target.session,
+                    target.host
+                ),
                 finished.len(),
                 s.inspector.finished,
                 p,
