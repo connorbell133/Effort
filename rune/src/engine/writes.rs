@@ -130,12 +130,22 @@ impl Reads {
         let journal = self.journal.as_mut().ok_or(not_sent("no_journal"))?;
         let fields = params.as_object_mut().ok_or(not_sent("invalid_params"))?;
         fields.remove("requestId");
-        let inspect = recovery::inspect_fields(op, fields);
-        if let Some(open) = journal
-            .entries
-            .iter()
-            .find(|e| !e.state.finished() && e.digest == recovery::digest(&e.id, host, op, &params))
+        if op == "upkeep.apply"
+            && (fields.contains_key("block") || fields.contains_key("exactBlock"))
+            && recovery::exact_upkeep_resource(fields).is_none()
         {
+            return Err(not_sent("invalid_params"));
+        }
+        let inspect = recovery::inspect_fields(op, fields);
+        if let Some(open) = journal.entries.iter().find(|e| {
+            !e.state.finished()
+                && (e.digest == recovery::digest(&e.id, host, op, &params)
+                    || (op == "upkeep.apply"
+                        && e.op == op
+                        && e.host == host
+                        && inspect["effort"].is_string()
+                        && e.params["effort"] == inspect["effort"]))
+        }) {
             return Err(Rejected::Unconfirmed(open.id.clone()));
         }
         let id = recovery::new_id().map_err(|_| not_sent("journal_failed"))?;

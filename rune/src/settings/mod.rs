@@ -6,6 +6,7 @@
 
 pub mod appearance;
 pub mod archived;
+mod components;
 mod connections;
 pub mod effort;
 pub mod notifications;
