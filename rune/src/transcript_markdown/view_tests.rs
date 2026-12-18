@@ -310,6 +310,7 @@ fn inline_code_reserves_chip_padding_without_changing_text_or_link_ids() {
 #[test]
 fn repeated_link_labels_have_distinct_ids_help_and_safe_activation() {
     let mut rt = runtime(REPEATED, true, 1.0, 13.0, true);
+    let mut receipt = Vec::new();
     let tree = rt.accessibility_json();
     let all = nodes(&tree);
     let links: Vec<_> = all.iter().filter(|node| node["role"] == "link").collect();
@@ -345,7 +346,8 @@ fn repeated_link_labels_have_distinct_ids_help_and_safe_activation() {
                     conversation(host)
                 )
             };
-            assert_eq!(matches[0]["name"], format!("docs — {help}"));
+            let name = format!("docs — {help}");
+            assert_eq!(matches[0]["name"], name, "{key}");
             let paragraph = element(&rt, &format!("{}:0", root(host)));
             assert_eq!(
                 paragraph.text.as_deref(),
@@ -354,24 +356,50 @@ fn repeated_link_labels_have_distinct_ids_help_and_safe_activation() {
             // The pinned Rune inline Link supplies help through its own focused/hover tooltip.
             let tip = rt.help_tooltip().map(|(text, _)| text.to_owned());
             assert_eq!(tip.as_deref(), Some(help.as_str()), "{key}");
-            assert!(rt.take_url_requests().is_empty());
-            if index == 0 {
-                assert!(rt.accessibility_action(&key, Action::Focus, None), "{key}");
-                rt.frame(0.0);
-                rt.key(KeyEvent {
-                    key: Key::Enter,
-                    mods: Default::default(),
-                });
-            } else {
-                assert!(rt.accessibility_action(&key, Action::Click, None));
-            }
-            rt.frame(0.0);
+            assert!(rt.take_url_requests().is_empty(), "hover {key}");
             let destination = [
                 "https://example.com/one",
                 "https://example.com/two",
                 "mailto:help@example.com",
             ][index];
-            assert_eq!(rt.take_url_requests(), [destination]);
+
+            // Every repeated-label child must independently own focus before keyboard activation.
+            assert!(rt.accessibility_action(&key, Action::Focus, None), "{key}");
+            rt.frame(0.0);
+            let focused_tree = rt.accessibility_json();
+            let focused: Vec<_> = nodes(&focused_tree)
+                .into_iter()
+                .filter(|node| {
+                    node["states"]
+                        .as_array()
+                        .is_some_and(|states| states.iter().any(|state| state == "focused"))
+                })
+                .collect();
+            assert_eq!(focused.len(), 1, "{key}: {focused_tree}");
+            assert_eq!(focused[0]["key"], key, "{focused_tree}");
+            assert_eq!(focused[0]["name"], name, "{key}");
+            assert!(rt.take_url_requests().is_empty(), "focus {key}");
+            rt.key(KeyEvent {
+                key: Key::Enter,
+                mods: Default::default(),
+            });
+            rt.frame(0.0);
+            let keyboard_requests = rt.take_url_requests();
+            assert_eq!(keyboard_requests, [destination], "Enter {key}");
+
+            // AX Press/Click is a separate route and must produce exactly the same one request.
+            assert!(rt.accessibility_action(&key, Action::Click, None), "{key}");
+            rt.frame(0.0);
+            let click_requests = rt.take_url_requests();
+            assert_eq!(click_requests, [destination], "Click {key}");
+            receipt.push(serde_json::json!({
+                "id": key,
+                "name": matches[0]["name"],
+                "tooltip": tip,
+                "focusedId": focused[0]["key"],
+                "keyboardEnterRequests": keyboard_requests,
+                "accessibilityClickRequests": click_requests,
+            }));
         }
         let key = format!("{}:0", root(host));
         let paint = rt.frame_snapshot(0.0).snapshot;
@@ -394,6 +422,10 @@ fn repeated_link_labels_have_distinct_ids_help_and_safe_activation() {
             rt.selected_text().as_deref(),
             Some("docs and docs or docs. unsafe")
         );
+    }
+    assert_eq!(receipt.len(), 6);
+    if let Some(path) = std::env::var_os("EFFORT_TRANSCRIPT_LINK_RECEIPT") {
+        std::fs::write(path, serde_json::to_string_pretty(&receipt).unwrap()).unwrap();
     }
 }
 
