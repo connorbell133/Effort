@@ -9,6 +9,9 @@ use super::*;
 use fixture::{array, str};
 use model::{InboxItem, InboxKind, Selection};
 
+#[path = "tests/transcript_rows.rs"]
+mod transcript_rows;
+
 fn window() -> Runtime<Shell> {
     window_sized(shell().size)
 }
@@ -31,14 +34,19 @@ fn observed(size: (f32, f32)) -> Runtime<Shell> {
     rt
 }
 
-/// The transcript's lines, read from its `message:` rows.
+/// Plain body text uses a positional suffix; stable row and action keys use message IDs.
 fn transcript_lines(nodes: &[Value], target: &Target) -> Option<Vec<Value>> {
     let mut log = Vec::new();
     flatten(&node(nodes, &target.key("transcript"))?, &mut log);
     let prefix = format!("{}:", target.key("message"));
     Some(
         log.iter()
-            .filter(|n| n["key"].as_str().is_some_and(|k| k.starts_with(&prefix)))
+            .filter(|n| {
+                n["key"]
+                    .as_str()
+                    .and_then(|key| key.strip_prefix(&prefix))
+                    .is_some_and(|suffix| suffix.parse::<usize>().is_ok())
+            })
             .map(|n| n["name"].clone())
             .collect(),
     )
