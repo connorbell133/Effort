@@ -78,7 +78,7 @@ pub fn command_menu(s: &Shell, target: &Target, to: &str, p: &Palette) -> Option
     let mut list = col().key(target.key("composer-command-list")).role("listbox")
         .label(format!("Commands for {to}"))
         .description("Arrow keys navigate; Return or Tab inserts the active command into the draft. Escape closes the menu.")
-        .max_h(288.0).scroll(rune::ScrollSpec::default()).padding(6.0).gap(1.0);
+        .max_h(288.0).scroll(rune::ScrollSpec::default()).padding(8.0);
     for (i, cmd) in items.into_iter().enumerate() {
         let id = cmd.typed();
         let target = target.clone();
@@ -92,7 +92,7 @@ pub fn command_menu(s: &Shell, target: &Target, to: &str, p: &Palette) -> Option
             ))
             .checked(i == active)
             .focusable(true)
-            .min_h(32.0)
+            .min_h(28.0)
             .px(8.0)
             .py(4.0)
             .gap(8.0)
@@ -138,6 +138,7 @@ pub fn model_control(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
         .and_then(|m| m.current_effort.as_deref())
         .map(effort_label);
     let harness = models.map(|m| m.harness.as_str());
+    let fast = models.is_some_and(|m| m.fast && m.current_fast == Some(true));
     let available = models.is_some_and(|m| !m.models.is_empty() || !m.efforts.is_empty() || m.fast);
     let help = if available {
         format!("Choose the model or effort for {to}. The existing draft and files stay unchanged.")
@@ -150,7 +151,7 @@ pub fn model_control(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
         .key(key.clone())
         .role("button")
         .label(format!(
-            "Model: {}{}{}",
+            "Model: {}{}{}{}",
             harness
                 .map(|h| format!("{} · ", harness_name(h)))
                 .unwrap_or_default(),
@@ -158,7 +159,8 @@ pub fn model_control(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
             effort
                 .as_ref()
                 .map(|e| format!(" · {e}"))
-                .unwrap_or_default()
+                .unwrap_or_default(),
+            if fast { " · Fast" } else { "" }
         ))
         .description(help)
         .expanded(s.composer.picker)
@@ -191,6 +193,9 @@ pub fn model_control(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
                 .color(p.muted)
                 .a11y_hidden(),
         );
+    }
+    if fast {
+        trigger = trigger.child(icon(&theme::ZAP, 12.0).color(p.muted).a11y_hidden());
     }
     let show = target.clone();
     trigger = trigger.on_press(move |s: &mut Shell, tx: &mut Tx| {
@@ -242,7 +247,7 @@ fn picker(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
     })
     .w(498.0)
     .border_layout()
-    .max_h(370.0)
+    .max_h(420.0)
     .on_key_preview({
         let target = target.clone();
         move |s: &mut Shell, event: &KeyEvent, _: &mut Tx| s.model_shortcut(&target, event)
@@ -295,12 +300,23 @@ fn picker(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
     let model_search_effort = effort_key.clone();
     let filter = text_input(&s.composer.filter, SM).key(search.clone()).label("Search models")
         .description(format!("Filter the models offered for {to}. Down moves to model options; Right moves to effort options."))
-        .placeholder("Search models…", p.muted).single_line().on_edit(|s: &mut Shell| &mut s.composer.filter).autofocus().w_full().h(26.0).padding(4.0).color(p.fg)
+        .placeholder("Search models…", p.muted).single_line().on_edit(|s: &mut Shell| &mut s.composer.filter).autofocus().w_full().h(26.0).pl(20.0).pr(4.0).color(p.fg)
         .on_key_preview(move |_: &mut Shell, ev: &KeyEvent, tx: &mut Tx| {
             if ev.mods != Mods::default() { return false; }
             match ev.key { Key::Down => { let Some(key)=&first_model else {return false;}; tx.focus(key.clone(),true); }, Key::Right => tx.focus_next_in(&model_search_effort, true), _ => return false }
             true
         });
+    let filter = row()
+        .w_full()
+        .h(33.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.border.alpha(0.7))
+        .child(filter)
+        .child(
+            icon(&theme::SEARCH, 16.0)
+                .color(p.muted.alpha(0.55))
+                .absolute(0.0, 6.0)
+                .a11y_hidden(),
+        );
     let current = models.current().map(|m| m.id.as_str());
     let mut list = col()
         .key(models_key.clone())
@@ -310,6 +326,7 @@ fn picker(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
         .min_h(0.0)
         .scroll(rune::ScrollSpec::default())
         .px(4.0)
+        .pt(5.0)
         .pb(4.0);
     let visible = rows.len();
     let favorites = s.composer.favorites.visible();
@@ -374,12 +391,14 @@ fn picker(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
         )
         .child(content);
         let shortcut = shortcut.map(|key| {
-            text(key)
-                .font(XS)
-                .color(p.muted)
-                .px(3.0)
+            row()
+                .h(20.0)
+                .min_w(20.0)
+                .px(4.0)
+                .center()
                 .radius(3.0)
-                .fill(p.fg.alpha(0.05))
+                .fill(p.fg.alpha(0.07))
+                .child(text(key).font(XS_MEDIUM).color(p.muted))
                 .a11y_hidden()
         });
         if let Some((favorite_key, on)) = favorites.as_ref().and_then(|values| {
@@ -431,9 +450,11 @@ fn picker(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
                     .key(item_key("composer-model-row", target, &model.id))
                     .w_full()
                     .center_y()
-                    .gap(6.0)
+                    .gap(8.0)
                     .pr(8.0)
-                    .child(option.grow(1.0).min_w(0.0))
+                    .radius(4.0)
+                    .hover_fill(p.fg.alpha(0.09))
+                    .child(option.pr(0.0).grow(1.0).min_w(0.0))
                     .child(star)
                     .children(shortcut),
             );
@@ -446,7 +467,7 @@ fn picker(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
             let target = target.clone();
             list=list.child(row().key(target.key("composer-model-all")).role("button")
                 .label("All models").description("Shows or hides other models offered by this worker. Favorites and the current model remain visible.")
-                .expanded(s.composer.favorites_unfolded).focusable(true).h(28.0).px(8.0).gap(6.0).radius(4.0).center_y().hover_fill(p.accent).focus_fill(p.accent)
+                .expanded(s.composer.favorites_unfolded).focusable(true).h(28.0).mt(4.0).px(8.0).gap(6.0).radius(4.0).center_y().hover_fill(p.accent).focus_fill(p.accent)
                 .child(icon(if s.composer.favorites_unfolded {&theme::CHEVRON_DOWN}else{&theme::CHEVRON_RIGHT},14.0).color(p.muted).a11y_hidden())
                 .child(text("All models").font(XS_MEDIUM).color(p.muted).grow(1.0).a11y_hidden())
                 .child(text(hidden.to_string()).font(XS).color(p.muted).a11y_hidden())
@@ -483,15 +504,16 @@ fn picker(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
                 row()
                     .h(33.0)
                     .center_y()
-                    .gap(4.0)
+                    .gap(8.0)
                     .border_sides([0.0, 0.0, 1.0, 0.0], p.border.alpha(0.7))
-                    .child(text("Effort").font(SM_MEDIUM).color(p.fg))
+                    .child(text("Effort").font(SM).color(p.muted).grow(1.0))
                     .child(
                         text(models.label().to_owned())
                             .font(XS)
                             .color(p.muted)
                             .truncate()
-                            .grow(1.0),
+                            .min_w(0.0)
+                            .shrink(),
                     ),
             ),
         )
@@ -542,21 +564,6 @@ fn picker(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
                 .wrap(),
         );
     }
-    if models.fast {
-        for (mode, fast) in [("Standard", false), ("Fast", true)] {
-            levels = levels.child(option(
-                target,
-                "composer-fast-option",
-                mode,
-                mode,
-                &format!("Set {mode} mode for {to}."),
-                models.current_fast == Some(fast),
-                blocked.as_deref(),
-                Pick::Fast(fast),
-                p,
-            ));
-        }
-    }
     let right = effort_key.clone();
     list = list.on_key_preview(move |_: &mut Shell, event: &KeyEvent, tx: &mut Tx| {
         if event.mods != Mods::default() {
@@ -589,15 +596,67 @@ fn picker(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
         row()
             .h(346.0)
             .min_h(0.0)
+            .fill(p.muted_surface.alpha(p.muted_surface.a * 0.4))
             .child(
                 col()
                     .w(320.0)
                     .min_h(0.0)
-                    .child(row().px(12.0).pt(9.0).pb(12.0).child(filter))
+                    .child(row().px(12.0).pt(9.0).child(filter))
                     .child(list),
             )
             .child(efforts.child(levels)),
     );
+    if models.fast {
+        let mut speed = row()
+            .key(target.key("composer-speed-options"))
+            .role("radiogroup")
+            .label(format!("Speed for {to}"))
+            .radius(8.0)
+            .padding(2.0)
+            .fill(p.input.alpha(p.input.a * 0.4));
+        for (mode, fast) in [("Standard", false), ("Fast", true)] {
+            let selected = (models.current_fast == Some(true)) == fast;
+            let mut segment = option_base(
+                target,
+                "composer-fast-option",
+                mode,
+                mode,
+                &format!("Set {mode} mode for {to}. The draft remains unchanged."),
+                selected,
+                blocked.as_deref(),
+                Pick::Fast(fast),
+                p,
+            )
+            .h(24.0)
+            .min_h(24.0)
+            .py(0.0)
+            .px(8.0)
+            .gap(4.0)
+            .fill(if selected {
+                p.input.alpha(p.input.a * 0.72)
+            } else {
+                rune::Color::TRANSPARENT
+            });
+            if fast {
+                segment = segment.child(icon(&theme::ZAP, 12.0).color(p.muted).a11y_hidden());
+            }
+            speed = speed.child(
+                segment.child(
+                    text(mode)
+                        .font(XS)
+                        .color(if selected { p.fg } else { p.muted })
+                        .a11y_hidden(),
+                ),
+            );
+        }
+        popup = popup.child(
+            row()
+                .px(12.0)
+                .py(8.0)
+                .border_sides([1.0, 0.0, 0.0, 0.0], p.border.alpha(0.7))
+                .child(speed),
+        );
+    }
     if let Some(reason) = blocked {
         popup = popup.child(status(reason, target, p));
     } else if s.waiting_for_model(target) {
@@ -677,12 +736,8 @@ fn option_base(
         .py(4.0)
         .radius(4.0)
         .center_y()
-        .gap(6.0)
-        .fill(if selected {
-            p.fg.alpha(0.08)
-        } else {
-            rune::Color::TRANSPARENT
-        });
+        .gap(8.0)
+        .fill(rune::Color::TRANSPARENT);
     if blocked.is_some() {
         row.aria_disabled(true)
     } else {
@@ -690,8 +745,8 @@ fn option_base(
         let keyboard_target = target.clone();
         let keyboard_pick = pick.clone();
         row.focusable(true)
-            .hover_fill(p.accent)
-            .focus_fill(p.accent)
+            .hover_fill(p.fg.alpha(0.09))
+            .focus_fill(p.fg.alpha(0.09))
             // Native radio buttons accept Space. Electron also activates its option on Return.
             .on_key_preview(move |s: &mut Shell, event: &KeyEvent, _: &mut Tx| {
                 if event.mods == Mods::default() && event.key == Key::Enter {

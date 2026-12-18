@@ -184,6 +184,13 @@ fn actual_composer_controls_scope_draft_and_intents() {
         drawer,
         [card[0] + 22.0, card[1] - 44.0, card[2] - 44.0, 44.0],
     );
+    assert_rect(
+        bounds(
+            &rt,
+            crate::model::item_key("composer-command", &a, "/status-local"),
+        ),
+        [drawer[0] + 8.0, drawer[1] + 8.0, drawer[2] - 16.0, 28.0],
+    );
     evidence(&rt, "local-commands");
     press(&mut rt, Key::Enter);
     assert_eq!(
@@ -490,6 +497,27 @@ fn model_favorites_use_only_local_global_preferences_and_keep_worker_drafts() {
             .unwrap()
             .contains("Add")
     );
+    rt.frame(0.5);
+    let picker = bounds(&rt, local.key("composer-model-picker"));
+    let favorite_row = bounds(
+        &rt,
+        crate::model::item_key("composer-model-row", &local, "shared-two"),
+    );
+    let star_bounds = bounds(&rt, two.clone());
+    assert_rect(
+        favorite_row,
+        [picker[0] + 5.0, picker[1] + 91.75, 312.0, 43.75],
+    );
+    assert_rect(
+        star_bounds,
+        [
+            star_bounds[0],
+            favorite_row[1] + (favorite_row[3] - 24.0) / 2.0,
+            24.0,
+            24.0,
+        ],
+    );
+    evidence(&rt, "favorites-local");
     // The favorite controls are separate siblings: neither clicking nor Return on the star
     // may choose a model. Queue both writes before the first readback completes.
     act(&mut rt, &two, Action::Click);
@@ -545,6 +573,19 @@ fn model_favorites_use_only_local_global_preferences_and_keep_worker_drafts() {
             .unwrap()
             .contains("Add")
     );
+    rt.frame(0.5);
+    let fast = crate::model::item_key("composer-fast-option", &peer, "Fast");
+    let standard = crate::model::item_key("composer-fast-option", &peer, "Standard");
+    let nodes = tree(&rt);
+    let fast_node = node(&nodes, &fast).unwrap();
+    assert_eq!(fast_node["role"], "radio-button");
+    assert!(crate::tests::has_state(&fast_node, "checked"));
+    let fast_bounds = bounds(&rt, fast);
+    let standard_bounds = bounds(&rt, standard);
+    assert_eq!(fast_bounds[3], 24.0);
+    assert_eq!(fast_bounds[1], standard_bounds[1]);
+    assert!(fast_bounds[0] > standard_bounds[0]);
+    evidence(&rt, "favorites-studio-fast");
     std::fs::write(local_log.with_extension("refuse"), "fixture refusal").unwrap();
     act(&mut rt, &peer_two, Action::Click);
     let local_rows = || {

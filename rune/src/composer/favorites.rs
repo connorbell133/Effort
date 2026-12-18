@@ -36,18 +36,23 @@ pub(super) fn key(kind: &str, model: &str) -> Option<String> {
     (valid_kind(kind) && valid_model(model)).then(|| format!("{kind}/{model}"))
 }
 
-fn list(rows: &[SettingRow]) -> Vec<String> {
-    rows.iter()
-        .find(|row| row.key == KEY)
-        .and_then(|row| row.value.as_array())
-        .into_iter()
-        .flatten()
-        .filter_map(|value| {
-            let (kind, model) = value.as_str()?.split_once('/')?;
-            key(kind, model)
-        })
-        .take(MAX)
-        .collect()
+fn list(rows: &[SettingRow]) -> Option<Vec<String>> {
+    // An older owner can advertise global settings without exposing this particular key.
+    // An absent or unreadable value cannot safely authorize a whole-array replacement.
+    let row = rows
+        .iter()
+        .find(|row| row.key == KEY && row.problem.is_empty())?;
+    Some(
+        row.value
+            .as_array()?
+            .iter()
+            .filter_map(|value| {
+                let (kind, model) = value.as_str()?.split_once('/')?;
+                key(kind, model)
+            })
+            .take(MAX)
+            .collect(),
+    )
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -184,19 +189,23 @@ impl Favorites {
                             }
                             self.refresh = true;
                         } else {
-                            self.confirmed = Some(list(rows));
-                            self.ready =
-                                intent.filter(|intent| intent.generation == self.generation);
+                            self.confirmed = list(rows);
+                            self.ready = intent.filter(|intent| {
+                                self.confirmed.is_some() && intent.generation == self.generation
+                            });
                             self.refresh = false;
-                            if self.error != Some(WRITE_UNCONFIRMED) {
+                            if self.confirmed.is_none() {
+                                self.queue.clear();
+                                self.error = Some(
+                                    "This Mac did not provide a readable model favorites setting.",
+                                );
+                            } else if self.error != Some(WRITE_UNCONFIRMED) {
                                 self.error = None;
                             }
                         }
                     }
-                    (Operation::Write(_), Reply::Written(rows))
-                        if rows.iter().any(|row| row.key == KEY) =>
-                    {
-                        self.confirmed = Some(list(rows));
+                    (Operation::Write(_), Reply::Written(rows)) if list(rows).is_some() => {
+                        self.confirmed = list(rows);
                         self.error = None;
                         // Read back after every save, including any intervening config event.
                         self.refresh = true;
@@ -235,6 +244,9 @@ impl Shell {
             && self.composer.favorites.generation == intent.generation
             && self.composer.scope.as_ref() == Some(&intent.scope)
             && self.composer_target(&intent.scope.target)
+            && self.nav.worker(&intent.scope.target).is_some_and(|worker| {
+                Scope::new(intent.scope.target.clone(), worker.harness.as_deref()) == intent.scope
+            })
             && self
                 .composer
                 .available_models(&intent.scope.target)
@@ -408,7 +420,8 @@ mod tests {
                 "claude/--x y",
                 "opus",
                 3
-            ]))]),
+            ]))])
+            .unwrap(),
             ["claude/opus", "codex/namespace/model"]
         );
         assert_eq!(
@@ -416,6 +429,9 @@ mod tests {
             Some("opencode/model[1m]".into())
         );
         assert!(key("codex", "bad model").is_none());
+        assert!(list(&[]).is_none());
+        assert!(list(&[row(json!(null))]).is_none());
+        assert_eq!(list(&[row(json!([]))]), Some(vec![]));
         let mut values = vec!["claude/shared".into(), "opencode/other".into()];
         assert!(intent(1, "shared").apply(&mut values));
         assert_eq!(values, ["claude/shared", "opencode/other", "codex/shared"]);

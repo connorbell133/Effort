@@ -49,7 +49,7 @@ for line in sys.stdin:
             {"id": f"shared-{suffix}", "label": f"{host} {suffix.title()}", "description": "Private fixture"}
             for suffix in ("one", "two", "three")], "efforts": ["low", "high"],
             "effortLine": "/model {model} --reasoning={effort}" if host == "local" else "/effort {effort}",
-            "fast": False, "current": {"model": "shared-one", "effort": "low", "fast": None}})
+            "fast": host == "studio", "current": {"model": "shared-one", "effort": "low", "fast": True if host == "studio" else None}})
     elif op == "settings.global":
         assert host == "local", "favorites read escaped Local owner"
         assert params == {}, params
