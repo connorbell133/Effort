@@ -193,4 +193,6 @@ fn empty(p: &Palette) -> El {
 }
 
 #[cfg(test)]
+mod contract;
+#[cfg(test)]
 mod editor;
