@@ -263,7 +263,11 @@ fn github_rows(state: &State, found: bool) -> GithubRows<'_> {
         "Executable could not be found."
     };
     GithubRows {
-        cli_evidence: None,
+        // The local metadata check still establishes executable presence when a
+        // helper has not verified a version. Its label and help distinguish that
+        // evidence from a completed GitHub version or account check.
+        cli_evidence: (found && result.is_none() && !state.failed && !state.stale)
+            .then_some("Executable found"),
         cli_detail: match prior_version {
             Some(version) => format!("Last verified version {version}. {reason}"),
             None => format!("{local} {reason}"),
