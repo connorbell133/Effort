@@ -1234,3 +1234,182 @@ fn actual_setup_controls_use_private_action_pipe_and_clear_the_secure_draft() {
     drop(rt);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn verified_harness_terminal_routes_require_a_current_owner_and_explicit_confirmation() {
+    use crate::engine::config::{SettingRow, SetupHarnessKind};
+    use crate::integrations::setup_read::{HarnessCommands, HarnessIdentity};
+    let dir =
+        std::env::temp_dir().join(format!("rune-setup-harness-actions-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let runtime = dir.join("runtime");
+    let script = dir.join("setup-action-helper.js");
+    fs::write(
+        &runtime,
+        "#!/bin/sh\n[ \"$ELECTRON_RUN_AS_NODE\" = 1 ] || exit 91\nexec python3 \"$1\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(
+        &script,
+        include_str!("../../../../tests/fixtures/rune/settings/setup-action-process.py"),
+    )
+    .unwrap();
+    let seed = |s: &mut Shell, now: Instant, model: &str, command: &str| {
+        let state = &mut s.global_setup;
+        let row = |key: &str, value: &str| SettingRow {
+            key: key.into(),
+            value: value.into(),
+            source: "global".into(),
+            problem: String::new(),
+            area: "Burst".into(),
+        };
+        let settings = [
+            row("burst.default", "primary"),
+            row("burst.profiles.primary.agent", "fixture-codex"),
+            row("burst.profiles.primary.model", model),
+            row("burst.agents.fixture-codex.kind", "codex"),
+            row("burst.agents.fixture-codex.cmd", command),
+        ];
+        state.link = HostStatus::Ready;
+        let generation = state.harness.begin(now, false, true);
+        let kind = state.harness.settings(generation, Some(&settings), now);
+        if let Some(kind) = kind {
+            state.harness.skills(generation, kind, Some(false), now);
+        }
+        state.harness.identity = Some(HarnessIdentity {
+            kind,
+            commands: Some(HarnessCommands {
+                harness: "fixed install".into(),
+                authentication: Some("codex login".into()),
+                skills: Some("fixed synthetic skill".into()),
+            }),
+        });
+    };
+    let mut rt = window_sized((1280.0, 900.0));
+    rt.update(|s, _| {
+        let state = &mut s.global_setup;
+        state.settle(
+            Instant::now(),
+            Some(Tools {
+                rex: true,
+                github: true,
+            }),
+        );
+        state.actions.inject(
+            move || Found::Helper {
+                runtime: runtime.clone(),
+                script: script.clone(),
+            },
+            Arc::new(|| {}),
+        );
+        seed(s, Instant::now(), "one", "codex");
+    });
+    rt.frame(0.0);
+    focused_return(&mut rt, "setup-guide");
+    let compact = node(&tree(&rt), "setup-guide-terminal-preview-harness-auth").unwrap();
+    assert_eq!(compact["role"], "button");
+    assert!(compact["description"].as_str().unwrap().contains("Review"));
+    assert!(node(&tree(&rt), "setup-guide-terminal-preview-skills").is_some());
+    assert!(
+        !dir.join("calls.txt").exists(),
+        "opening the compact guide starts no action helper"
+    );
+    focused_return(&mut rt, "setup-guide-terminal-preview-harness-auth");
+    crate::tests::pump(&mut rt, "verified full Setup actions", |nodes| {
+        node(nodes, "setup-terminal-preview-harness-auth")
+            .is_some_and(|n| !has_state(&n, "disabled"))
+    });
+    assert!(node(&tree(&rt), "setup-guide-popup").is_none());
+    assert!(node(&tree(&rt), "setup-terminal-preview-skills").is_some());
+    assert!(
+        fs::read_to_string(dir.join("calls.txt"))
+            .unwrap()
+            .lines()
+            .all(|op| op == "hello"),
+        "compact route only reveals the full Preview control"
+    );
+    focused_return(&mut rt, "setup-terminal-preview-harness-auth");
+    crate::tests::pump(&mut rt, "auth preview", |nodes| {
+        node(nodes, "setup-terminal-confirm").is_some_and(|n| !has_state(&n, "disabled"))
+    });
+    assert!(
+        !fs::read_to_string(dir.join("calls.txt"))
+            .unwrap()
+            .contains("terminal.open")
+    );
+    rt.update(|s, tx| {
+        s.global_setup.harness.choice.as_mut().unwrap().model = Some("two".into());
+        s.poll_global_setup(tx);
+    });
+    rt.frame(0.0);
+    assert!(
+        node(&tree(&rt), "setup-terminal-confirm").is_none(),
+        "changed profile retires the pending preview"
+    );
+    assert!(
+        !fs::read_to_string(dir.join("calls.txt"))
+            .unwrap()
+            .contains("terminal.open")
+    );
+    rt.update(|s, _| seed(s, Instant::now(), "two", "codex"));
+    rt.frame(0.0);
+    focused_return(&mut rt, "setup-terminal-preview-skills");
+    crate::tests::pump(&mut rt, "skills preview", |nodes| {
+        node(nodes, "setup-terminal-confirm").is_some_and(|n| !has_state(&n, "disabled"))
+    });
+    rt.update(|s, tx| {
+        s.global_setup_update(&Update::Host {
+            host: "local".into(),
+            status: HostStatus::Disconnected,
+        });
+        s.poll_global_setup(tx);
+    });
+    rt.frame(0.0);
+    assert!(node(&tree(&rt), "setup-terminal-confirm").is_none());
+    assert!(node(&tree(&rt), "setup-terminal-preview-skills").is_none());
+    assert!(
+        !fs::read_to_string(dir.join("calls.txt"))
+            .unwrap()
+            .contains("terminal.open")
+    );
+    rt.update(|s, _| seed(s, Instant::now() - Duration::from_secs(61), "two", "codex"));
+    rt.frame(0.0);
+    assert!(node(&tree(&rt), "setup-terminal-preview-harness-auth").is_none());
+    rt.update(|s, _| seed(s, Instant::now(), "two", "env codex"));
+    rt.frame(0.0);
+    assert!(node(&tree(&rt), "setup-terminal-preview-skills").is_none());
+    rt.update(|s, _| seed(s, Instant::now(), "two", "codex"));
+    rt.frame(0.0);
+    focused_return(&mut rt, "setup-terminal-preview-skills");
+    crate::tests::pump(&mut rt, "current skills preview", |nodes| {
+        node(nodes, "setup-terminal-confirm").is_some_and(|n| !has_state(&n, "disabled"))
+    });
+    assert!(
+        !fs::read_to_string(dir.join("calls.txt"))
+            .unwrap()
+            .contains("terminal.open")
+    );
+    focused_return(&mut rt, "setup-terminal-confirm");
+    crate::tests::pump(&mut rt, "one confirmed fake opener", |nodes| {
+        node(nodes, "setup-terminal-status-skills").is_some_and(|n| {
+            n["name"]
+                .as_str()
+                .is_some_and(|text| text.contains("Opened in Terminal"))
+        })
+    });
+    assert_eq!(
+        fs::read_to_string(dir.join("calls.txt"))
+            .unwrap()
+            .lines()
+            .filter(|op| *op == "terminal.open")
+            .count(),
+        1
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join("terminal-actions.txt")).unwrap(),
+        "harness-auth\nskills\nskills\n"
+    );
+    drop(rt);
+    fs::remove_dir_all(dir).unwrap();
+}
