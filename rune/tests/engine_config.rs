@@ -210,3 +210,97 @@ fn another_clients_save_is_announced_for_its_host() {
         }]
     );
 }
+
+#[test]
+fn final_handoff_snapshot_uses_exact_owner_contract_with_rex_down() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../engine/protocol/reads-handoff-snapshot-v1.fixtures.json"
+    ))
+    .unwrap();
+    let mut reads = Reads::new(["local".to_owned(), "studio".to_owned()]);
+    connect(&mut reads, "local", &["handoff"]); // A legacy generator is never a snapshot.
+    connect(&mut reads, "studio", &["handoff.snapshot"]);
+    reads.line(
+        "studio",
+        r#"{"version":1,"engine":"typescript","link":"down"}"#,
+    );
+    sent(&mut reads);
+    assert!(reads.offers("studio", "handoff.snapshot"));
+    let (_, _, reply) = config(reads.closed_handoff_snapshot("local", "Exact Effort", 1));
+    assert!(matches!(
+        reply,
+        Reply::Refused {
+            call: Call::ClosedHandoffSnapshot { request: 1 },
+            ..
+        }
+    ));
+    assert!(sent(&mut reads).is_empty());
+    for (index, example) in fixture["accepted"].as_array().unwrap().iter().enumerate() {
+        let generation = index as u64 + 2;
+        let name = example["request"]["params"]["effort"].as_str().unwrap();
+        assert!(
+            reads
+                .closed_handoff_snapshot("studio", name, generation)
+                .is_none()
+        );
+        let frames = sent(&mut reads);
+        assert_eq!(frames.len(), 1);
+        let (host, frame) = &frames[0];
+        assert_eq!(host, "studio");
+        assert_eq!(frame["version"], 1);
+        assert_eq!(frame["op"], "handoff.snapshot");
+        assert_eq!(frame["params"], example["request"]["params"]);
+        let updates = reads.line(
+            "studio",
+            &json!({"version":1, "id":frame["id"], "result":example["reply"]["result"]})
+                .to_string(),
+        );
+        assert!(
+            matches!(&updates[..], [Update::Config {host, session, reply: Reply::ClosedHandoffSnapshot {request, snapshot}, ..}]
+            if host == "studio" && session == name && *request == generation && snapshot.text == "# Saved handoff\n")
+        );
+    }
+    for (index, invalid) in fixture["invalidResults"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+    {
+        let generation = index as u64 + 10;
+        assert!(
+            reads
+                .closed_handoff_snapshot("studio", "Exact Effort", generation)
+                .is_none()
+        );
+        let frame = sent(&mut reads).pop().unwrap().1;
+        let updates = reads.line(
+            "studio",
+            &json!({"version":1,"id":frame["id"],"result":invalid}).to_string(),
+        );
+        assert!(
+            matches!(&updates[..], [Update::Config { reply: Reply::Refused { call: Call::ClosedHandoffSnapshot { request }, .. }, .. }] if *request == generation)
+        );
+    }
+    assert!(
+        reads
+            .closed_handoff_snapshot("studio", "Night Shift: Ops@studio", 20)
+            .is_none()
+    );
+    let frame = sent(&mut reads).pop().unwrap().1;
+    assert_eq!(frame["params"], json!({"effort":"Night Shift: Ops@studio"}));
+    let updates = reads.line("studio", &json!({"version":1,"id":frame["id"],"code":"operation_failed","error":"No saved final handoff for that exact closed effort."}).to_string());
+    assert!(matches!(
+        &updates[..],
+        [Update::Config {
+            reply: Reply::Refused {
+                call: Call::ClosedHandoffSnapshot { request: 20 },
+                ..
+            },
+            ..
+        }]
+    ));
+    assert!(
+        sent(&mut reads).is_empty(),
+        "refusal never sends a fallback"
+    );
+}
