@@ -340,3 +340,56 @@ test("no launch on legacy discovery, a changed route or a redirected peer", { ti
   }
   assert.deepEqual(state.calls, []);
 });
+
+test("a committed peer revision pins discovery, dispatch and receipt lookup to one owner", { timeout: 5000 }, async t => {
+  const { privateProjectPeer } = await import("../../packages/gateway/src/privateProjectPeer.ts");
+  const home = mkdtempSync(join(tmpdir(), "effort-peer-project-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const ownerId = "00000000-0000-4000-8000-000000000002";
+  const requests = [];
+  const operations = [inspect, launch, lookup];
+  const peer = privateProjectPeer(async () => ({
+    runtime: "typescript", version: 1, operations, assertCurrent() {},
+    async requestEngine(op, params) {
+      requests.push([op, params]);
+      if (op === inspect)
+        return { host: "local", key: projectKey("local"), root, selected: checkout, known: null, name: "fixture" };
+      if (op === launch) {
+        // The owner finished but the stored destination changed before the response arrived.
+        store(2);
+        return complete;
+      }
+      throw Error("Retired receipt access");
+    },
+  }));
+  const studio = await owner(t, "studio", true, peer);
+  function store(revision) {
+    writeFileSync(join(home, "host-connections.v1.json"), JSON.stringify({
+      version: 1, ownerId, rows: [{ name: "studio", revision, url: studio.url, password: studio.password }],
+    }), { mode: 0o600 });
+  }
+  async function connect(revision) {
+    const selector = { ownerId, revision };
+    const client = reader(t, studio, {
+      config: { name: "studio" }, selector, password: undefined,
+      connect: (_route, options) => openCommittedConnection({ name: "studio", ...selector }, options, home),
+    });
+    await client.greeted();
+    return { client, identity: (await client.ask("ping", {})).result.projectOwner };
+  }
+  store(1);
+  const original = await connect(1);
+  assert.match(original.identity, /^[a-f0-9]{64}$/);
+  assert.equal((await connect(1)).identity, original.identity);
+  assert.equal((await original.client.ask(inspect, selection)).result.key, projectKey("studio"));
+  assert.equal((await original.client.ask(launch, lead)).code, "host_failed");
+  assert.equal((await original.client.ask(lookup, { requestId })).code, "host_failed");
+  const changed = await connect(2);
+  assert.match(changed.identity, /^[a-f0-9]{64}$/);
+  assert.notEqual(changed.identity, original.identity);
+  assert.deepEqual(requests, [
+    [inspect, { host: "local", checkout }],
+    [launch, { host: "local", checkout, expectedProject: projectKey("local"), requestId }],
+  ]);
+  assert.ok(!JSON.stringify(original.client.frames).includes(studio.password));
+});
