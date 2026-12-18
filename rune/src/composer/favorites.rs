@@ -98,7 +98,7 @@ pub(super) struct Favorites {
     revision: u64,
     generation: u64,
     active: bool,
-    pub(super) error: Option<&'static str>,
+    error: Option<&'static str>,
 }
 
 impl Favorites {
@@ -143,6 +143,25 @@ impl Favorites {
             intent.apply(&mut list);
         }
         Some(list)
+    }
+
+    /// The picker may display a cached list during a refresh. Expose that state rather than
+    /// presenting it as confirmed; a queued toggle still requires its own fresh owner read.
+    pub(super) fn status(&self) -> Option<&'static str> {
+        if let Some(error) = self.error {
+            return Some(error);
+        }
+        match self.pending.as_ref().map(|(_, operation)| operation) {
+            Some(Operation::Write(_)) => Some("Saving model favorites on This Mac…"),
+            Some(Operation::Read { .. }) if self.confirmed.is_none() => {
+                Some("Reading model favorites from This Mac…")
+            }
+            Some(Operation::Read { .. }) => Some("Refreshing model favorites from This Mac…"),
+            None if self.refresh && self.confirmed.is_some() => {
+                Some("Refreshing model favorites from This Mac…")
+            }
+            None => None,
+        }
     }
 
     pub(super) fn receive(&mut self, update: &Update) {
@@ -466,6 +485,10 @@ mod tests {
         favorites.receive(&Update::ConfigChanged {
             host: "local".into(),
         });
+        assert_eq!(
+            favorites.status(),
+            Some("Refreshing model favorites from This Mac…")
+        );
         favorites.receive(&update(
             10,
             Reply::Global(vec![row(json!(["codex/stale"]))]),
@@ -487,6 +510,10 @@ mod tests {
         assert_eq!(favorites.ready.take(), Some(intent.clone()));
         assert_eq!(favorites.confirmed.as_ref().unwrap(), &["opencode/other"]);
         favorites.pending = Some((12, Operation::Write(intent)));
+        assert_eq!(
+            favorites.status(),
+            Some("Saving model favorites on This Mac…")
+        );
         favorites.receive(&update(
             12,
             Reply::Lost {
@@ -497,7 +524,7 @@ mod tests {
         assert!(
             favorites.pending.is_none() && favorites.ready.is_none() && favorites.queue.is_empty()
         );
-        assert!(favorites.error.is_some());
+        assert_eq!(favorites.status(), Some(WRITE_UNCONFIRMED));
     }
 
     #[test]

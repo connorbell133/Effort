@@ -668,15 +668,15 @@ fn picker(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
             p,
         ));
     }
-    if let Some(error) = s.composer.favorites.error {
+    if let Some(message) = s.composer.favorites.status() {
         popup = popup.child(
             row()
                 .key(target.key("composer-favorite-status"))
                 .role("status")
-                .label(error)
+                .label(message)
                 .live_region(LiveRegion::Polite)
                 .padding(8.0)
-                .child(text(error).font(XS).color(p.muted).wrap().a11y_hidden()),
+                .child(text(message).font(XS).color(p.muted).wrap().a11y_hidden()),
         );
     }
     popup
