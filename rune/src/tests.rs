@@ -4137,3 +4137,48 @@ fn dashboard_operator_navigation_preserves_drafts_and_serializes_same_owner_muta
     assert_eq!(writes(), 2);
     clean();
 }
+
+#[test]
+fn compact_burst_uses_the_default_windows_fixed_dialog_insets() {
+    let log = std::env::temp_dir().join(format!(
+        "rune-burst-advanced-default-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&log);
+    let relay = [
+        "python3",
+        "-c",
+        ARCHIVE_RELAY,
+        log.to_str().unwrap(),
+        crate::dashboard::FIXTURE,
+    ]
+    .map(String::from);
+    let mut rt = window_sized((960.0, 600.0));
+    rt.update(|s, _| {
+        s.connect(
+            vec![("local".into(), relay.to_vec())],
+            std::sync::Arc::new(|| {}),
+        )
+    });
+    let atlas = Target::session("local", "atlas");
+    pump(&mut rt, "Atlas Board", |n| {
+        node(n, &atlas.key("session")).is_some()
+    });
+    act(&mut rt, &atlas.key("session"), Action::Focus);
+    press(&mut rt, Key::Enter);
+    pump(&mut rt, "Burst available", |n| {
+        node(n, &atlas.key("dashboard-burst")).is_some_and(|x| !has_state(&x, "disabled"))
+    });
+    act(&mut rt, &atlas.key("dashboard-burst"), Action::Click);
+    pump(&mut rt, "Checked advanced plan", |n| {
+        node(n, &atlas.key("burst-add-skill-picker")).is_some()
+    });
+    assert_eq!(
+        rect(&rt, &atlas.key("burst-dialog")),
+        [224.0, 16.0, 512.0, 568.0]
+    );
+    assert_eq!(rect(&rt, &atlas.key("burst-profiles"))[2..], [462.0, 28.0]);
+    act(&mut rt, &atlas.key("burst-cancel"), Action::Click);
+    assert!(!log.exists(), "Only owner plan reads were performed");
+    let _ = std::fs::remove_file(log);
+}

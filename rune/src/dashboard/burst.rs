@@ -345,7 +345,7 @@ impl Shell {
     }
 }
 
-pub(crate) fn view(s: &Shell, p: &Palette) -> Option<El> {
+pub(crate) fn view(s: &Shell, p: &Palette, viewport: (f32, f32)) -> Option<El> {
     let burst = s.dashboard.burst.as_ref()?;
     let target = &burst.target;
     let close_to = target.key("dashboard-burst");
@@ -947,8 +947,8 @@ pub(crate) fn view(s: &Shell, p: &Palette) -> Option<El> {
                     ))
                     .modal_tx(true, close.clone())
                     .w(512.0)
-                    .max_w_frac(0.9)
-                    .max_h_frac(0.96)
+                    .max_w((viewport.0 - 32.0).max(0.0))
+                    .max_h((viewport.1 - 32.0).max(0.0))
                     .radius(16.0)
                     .clip_rounded(16.0)
                     .border(1.0, p.popover_border)
