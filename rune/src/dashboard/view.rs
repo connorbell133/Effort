@@ -467,7 +467,7 @@ pub fn page(s: &Shell, target: &Target, session: &Session, window: f32, p: &Pale
                 );
             }
             body = body.child(needs_you(target, home, p));
-            body = body.child(blocks(target, home, p));
+            body = body.child(blocks(s, target, home, p));
             if home.checkouts.is_some() {
                 body = body.child(checkout_map(s, target, p));
             }
@@ -705,7 +705,7 @@ fn block_chip(
 
 /// `BlocksSection`: the orchestrator, then every burst nested under whoever started it (13rem
 /// name, 6.5rem state, then what it is doing). A row opens its chat.
-fn blocks(target: &Target, home: &super::home::Home, p: &Palette) -> El {
+fn blocks(s: &Shell, target: &Target, home: &super::home::Home, p: &Palette) -> El {
     let out = section(
         target.key("dashboard-blocks"),
         "Blocks",
@@ -836,18 +836,26 @@ fn blocks(target: &Target, home: &super::home::Home, p: &Palette) -> El {
                         .child(doing),
                 )
                 // `OpenInRexButton` (`size="icon-xs" variant="ghost-muted"`, `RexIcon` at `size-4`).
-                .child(
+                .child(crate::worker_actions::open_rex::control(
+                    s,
+                    Some(Target::worker(&target.host, &target.session, &block.id)),
                     row()
                         .key(item_key("dashboard-block-rex", target, &block.id))
                         .role("button")
                         .label(format!("Open {} in Rex", block.name))
-                        .description(format!("Opens {}'s Rex block. {UNAVAILABLE}", block.name))
                         .aria_disabled(true)
                         .size(24.0, 24.0)
                         .center()
                         .radius(8.0)
                         .child(icon(&theme::REX, 16.0).color(rex).a11y_hidden()),
-                ),
+                    format!(
+                        "Opens {}'s Rex block in {} on host {}.",
+                        block.name, home.name, target.host
+                    ),
+                    item_key("dashboard-block-rex", target, &block.id),
+                    false,
+                    p,
+                )),
         );
     }
     out.child(group(cards, p))
