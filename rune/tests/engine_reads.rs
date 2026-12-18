@@ -697,6 +697,7 @@ fn transcript_tool_results_reuse_the_pending_call_id() {
         Update::Transcript {
             target: observed,
             messages,
+            ..
         },
     ] = first.as_slice()
     else {
@@ -723,6 +724,7 @@ fn transcript_tool_results_reuse_the_pending_call_id() {
         Update::Transcript {
             target: observed,
             messages,
+            ..
         },
     ] = result.as_slice()
     else {
@@ -733,6 +735,81 @@ fn transcript_tool_results_reuse_the_pending_call_id() {
     let tool = messages[4].tool.as_ref().unwrap();
     assert_eq!(tool.result, ResultState::Finished);
     assert!(tool.detail().ends_with("Found one example phrase."));
+}
+
+#[test]
+fn owner_inventory_never_aliases_two_same_host_selectors() {
+    let mut reads = Reads::new(["local".into(), "studio".into()]);
+    for host in ["local", "studio"] {
+        let asked = connect(&mut reads, host, &["portfolio", "board"]);
+        let portfolio = id_of(&asked, "portfolio");
+        // A configured effort takes precedence over a plain Rex label when name is equal.
+        // Neither of two plain rows with an identical selector can be addressed independently.
+        let updates = reply(
+            &mut reads,
+            host,
+            portfolio,
+            json!([
+                {"name":"Atlas", "effort":false,"live":true,"session":"Alias"},
+                {"name":"Atlas", "effort":true,"live":true,"session":"Atlas", "projectKey":"project"},
+                {"name":"Separate", "effort":false,"live":true,"session":"Separate"},
+                {"name":"Ambiguous", "effort":false,"live":true},
+                {"name":"Ambiguous", "effort":false,"live":true},
+                {"name":"Duplicate", "effort":true,"live":true},
+                {"name":"Duplicate", "effort":true,"live":true}
+            ]),
+        );
+        let [
+            Update::Sessions {
+                host: result_host,
+                sessions,
+            },
+            Update::Failed {
+                host: error_host,
+                read: Read::Portfolio,
+                code,
+            },
+            Update::Failed {
+                read: Read::Board { session: ambiguous },
+                code: ambiguous_code,
+                ..
+            },
+            Update::Failed {
+                read: Read::Board { session: duplicate },
+                code: duplicate_code,
+                ..
+            },
+        ] = updates.as_slice()
+        else {
+            panic!("{updates:?}")
+        };
+        assert_eq!(result_host, host);
+        assert_eq!(error_host, host);
+        assert_eq!(code, "ambiguous_session");
+        assert_eq!(
+            (ambiguous.as_str(), ambiguous_code.as_str()),
+            ("Ambiguous", "ambiguous_session")
+        );
+        assert_eq!(
+            (duplicate.as_str(), duplicate_code.as_str()),
+            ("Duplicate", "ambiguous_session")
+        );
+        assert_eq!(sessions.len(), 2);
+        assert_eq!(sessions[0].id, "Atlas");
+        assert!(sessions[0].effort);
+        assert_eq!(sessions[0].label.as_deref(), Some("Atlas"));
+        assert_eq!(sessions[1].id, "Separate");
+        assert!(!sessions[1].effort);
+        let frames = sent(&mut reads);
+        assert_eq!(frames.len(), 2);
+        assert!(
+            frames
+                .iter()
+                .all(|(on, frame)| on == host && frame["op"] == "board")
+        );
+        assert_eq!(frames[0].1["params"], json!({"effort":"Atlas"}));
+        assert_eq!(frames[1].1["params"], json!({"effort":"Separate"}));
+    }
 }
 
 #[test]
@@ -762,9 +839,42 @@ fn archived_transcript_is_scoped_and_independent_of_live_selection() {
     assert_eq!(texts(&updates), ["live transcript"]);
     reads.read_archive_transcript(&studio, 2);
     let second = id_of(&sent(&mut reads), "transcript.slice");
-    let updates = reply(&mut reads, "studio", second, slice("studio archive"));
+    let markdown = "Studio archive\n\n```text\nsynthetic example\n```";
+    let updates = reply(
+        &mut reads,
+        "studio",
+        second,
+        json!({
+            "start": 0,
+            "messages": [
+                {"id": "archived-prose", "role": "assistant", "text": markdown},
+                {"id": "archived-tool", "role": "tool", "text": "Read",
+                 "tool": {"name": "Read", "input": {"path": "example.txt"},
+                          "done": true, "output": "Synthetic archived result"}},
+            ],
+        }),
+    );
+    let [
+        Update::ArchiveTranscript {
+            target,
+            generation: 2,
+            messages,
+        },
+    ] = updates.as_slice()
+    else {
+        panic!("expected the current archive reply, got {updates:?}");
+    };
+    assert_eq!(*target, studio);
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[0].text, markdown);
+    assert_eq!(messages[1].id, "archived-tool");
     assert!(
-        matches!(&updates[..], [Update::ArchiveTranscript { target, generation: 2, messages }] if *target == studio && messages[0].text == "studio archive")
+        messages[1]
+            .tool
+            .as_ref()
+            .unwrap()
+            .detail()
+            .ends_with("Synthetic archived result")
     );
     assert!(sent(&mut reads).is_empty());
 }

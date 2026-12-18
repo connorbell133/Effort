@@ -99,6 +99,7 @@ pub struct Palette {
     pub sidebar_icon: Color,
     pub row_hover: Color,
     pub row_active: Color,
+    pub row_selected: Color,
     /// The light theme's `ring-1 ring-inset ring-sidebar-border/70` on the active row.
     pub row_active_ring: Option<Color>,
     pub ring: Color,
@@ -156,6 +157,7 @@ impl Palette {
                 sidebar_icon: c("#8f8f8f"),
                 row_hover: fg.alpha(0.08),
                 row_active: fg.alpha(0.11),
+                row_selected: fg.alpha(0.07),
                 row_active_ring: None,
                 ring: oklch(0.571, 0.21, 264.0),
                 // `--color-blue-400`
@@ -198,6 +200,7 @@ impl Palette {
                 sidebar_icon: c("#848484"),
                 row_hover: c("#fafafa"),
                 row_active: c("#ffffff"),
+                row_selected: c("#ffffff"),
                 row_active_ring: Some(border.alpha(0.7)),
                 ring: oklch(0.488, 0.217, 264.0),
                 // `--color-blue-700`
