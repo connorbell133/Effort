@@ -4094,8 +4094,14 @@ fn live_file_opens_only_discovered_text_for_the_selected_conversation() {
         env!("CARGO_MANIFEST_DIR"),
         "/../tests/fixtures/rune/live-file/relay.py"
     );
-    for size in [(1280.0, 800.0), (960.0, 640.0)] {
-        let mut rt = window_sized(size);
+    for (size, dark) in [
+        ((1280.0, 800.0), false),
+        ((960.0, 640.0), false),
+        ((1280.0, 800.0), true),
+    ] {
+        let mut rt = rune::App::new(shell()).headless_runtime(size, Env::new(dark, 1.0));
+        rt.frame(0.0);
+        let p = theme::Palette::new(dark);
         rt.update(|s, _| {
             let owners = ["studio", "attic", "local"].map(|host| {
                 (
@@ -4143,6 +4149,60 @@ fn live_file_opens_only_discovered_text_for_the_selected_conversation() {
                 .iter()
                 .any(|n| n["name"] == "studio synthetic File")
         );
+        let mode = element(&rt, &studio.key("file-view"));
+        assert_eq!(mode.fill, p.input.alpha(p.input.a * 0.4));
+        let selected = element(&rt, &studio.key("file-source"));
+        assert_eq!(
+            selected.fill,
+            if dark {
+                p.input.alpha(p.input.a * 0.72)
+            } else {
+                p.bg
+            }
+        );
+        assert_eq!(element(&rt, &studio.key("file-rendered")).fill.a, 0.0);
+        let frame = rt
+            .elements()
+            .into_iter()
+            .find(|el| {
+                el.key.as_ref().is_some_and(|key| {
+                    key.starts_with(&format!("{}:", studio.key("live-file-source-frame")))
+                        && el.label.as_deref() == Some("Code block")
+                })
+            })
+            .expect("Source uses the same read-only code block frame as the renderer");
+        let frame_key = frame.key.as_ref().unwrap();
+        assert_eq!(
+            frame.fill,
+            if dark {
+                p.input.alpha(p.input.a * 0.32)
+            } else {
+                p.secondary
+            }
+        );
+        let body = rect(&rt, &studio.key("file-content"));
+        assert!((frame.rect[0] - body[0] - 12.0).abs() < 0.5);
+        assert!((frame.rect[1] - body[1] - 4.0).abs() < 0.5);
+        assert!((frame.rect[2] - body[2] + 24.0).abs() < 0.5);
+        let ink = element(&rt, &studio.key("file-source-code"));
+        assert!(
+            ink.text
+                .as_deref()
+                .unwrap()
+                .starts_with("# studio synthetic File")
+        );
+        let font = ink.text_style.unwrap();
+        assert!((font.line_height - font.size * 1.375).abs() < 0.1);
+        assert!((ink.rect[0] - frame.rect[0] - 15.4).abs() < 0.5);
+        assert!((ink.rect[1] - frame.rect[1] - 43.8).abs() < 0.5);
+        assert!(ink.wrap);
+        let nodes = tree(&rt);
+        assert!(node(&nodes, &format!("{frame_key}:wrap")).is_some());
+        assert!(node(&nodes, &format!("{frame_key}:copy")).is_some());
+        assert!(node(&nodes, &format!("{frame_key}:run")).is_none());
+        act(&mut rt, &format!("{frame_key}:wrap"), Action::Click);
+        assert!(!element(&rt, &studio.key("file-source-code")).wrap);
+        act(&mut rt, &format!("{frame_key}:wrap"), Action::Click);
         act(&mut rt, &studio.key("live-file-close"), Action::Click);
         assert!(node(&tree(&rt), &studio.key("file-region")).is_none());
         assert_eq!(
