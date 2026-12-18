@@ -622,10 +622,7 @@ impl Shell {
     fn appearance_page(&mut self) -> Option<&mut Page> {
         match &mut self.settings.as_mut()?.page {
             super::Page::Appearance(page) => Some(&mut **page),
-            super::Page::Notifications
-            | super::Page::Agents
-            | super::Page::Voice(_)
-            | super::Page::Effort(_) => None,
+            _ => None,
         }
     }
 

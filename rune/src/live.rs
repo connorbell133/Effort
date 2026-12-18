@@ -1,7 +1,7 @@
 //! Applies the engine client's updates to the window state. Selection stays a host-qualified
 //! [`Target`](crate::model::Target): updates only change what it resolves to.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 use rune::{Tx, Waker};
@@ -9,7 +9,7 @@ use serde_json::json;
 
 use crate::engine::recovery::{Rejected, State};
 use crate::engine::transport::Client;
-use crate::engine::{HostStatus, Message, Read, Update};
+use crate::engine::{ConnectionState, ConnectionStatus, HostStatus, Message, Read, Update};
 use crate::integrations::{attachments, notes};
 use crate::model::{
     Author, HostState, Line, Navigator, Selection, Session, SessionKind, Target, Worker,
@@ -18,6 +18,8 @@ use crate::{Panel, Shell};
 
 pub struct Live {
     pub client: Client,
+    /// Only this device's configured peer relays. Staged overrides have no saved route here.
+    pub connections: Option<BTreeMap<String, ConnectionStatus>>,
     /// The last conversation read per worker, which may arrive before its board row.
     transcripts: HashMap<Target, Vec<Line>>,
     /// Why the write journal could not be opened: then nothing can be sent.
@@ -32,6 +34,35 @@ struct Screen {
     target: Target,
     text: Option<String>,
     error: Option<String>,
+}
+
+/// When a relay respawns, keep last-seen metadata for its original address until it reads
+/// a new portfolio. A changed address can never inherit the former peer's metadata.
+fn peer_status(old: &ConnectionStatus, next: Option<&ConnectionStatus>) -> ConnectionStatus {
+    use ConnectionState::*;
+    let Some(next) = next else {
+        let state = match old.state {
+            Locked | Invalid => old.state,
+            _ => Down,
+        };
+        return ConnectionStatus {
+            state,
+            ..old.clone()
+        };
+    };
+    let mut row = next.clone();
+    if row.url.is_some() && row.url == old.url {
+        if row.efforts.is_none() {
+            row.efforts = old.efforts;
+        }
+        if row.version.is_none() && matches!(row.state, Connecting | Down | Locked) {
+            row.version.clone_from(&old.version);
+        }
+        if row.state == Connecting && matches!(old.state, Down | Locked) {
+            row.state = old.state;
+        }
+    }
+    row
 }
 
 /// Where the write journal and the Inbox marks are kept: the preview's bundle identifier when
@@ -131,6 +162,7 @@ impl Shell {
         self.notes.set_prefs(notify);
         self.live = Some(Live {
             client,
+            connections: None,
             transcripts: HashMap::new(),
             journal,
             screen: None,
@@ -491,6 +523,11 @@ impl Live {
     fn news(&self, update: &Update) -> bool {
         let same = |target: &Target| self.screen.as_ref().filter(|s| s.target == *target);
         match update {
+            Update::Connection { host, status } => self
+                .connections
+                .as_ref()
+                .and_then(|peers| peers.get(host))
+                .is_some_and(|old| *old != peer_status(old, status.as_ref())),
             Update::Screen { target, text } => same(target)
                 .is_none_or(|s| s.text.as_deref() != Some(text.as_str()) || s.error.is_some()),
             Update::Failed {
@@ -506,6 +543,15 @@ impl Live {
     fn apply(&mut self, nav: &mut Navigator, updates: Vec<Update>) {
         for update in updates {
             match update {
+                Update::Connection { host, status } => {
+                    if let Some(row) = self
+                        .connections
+                        .as_mut()
+                        .and_then(|peers| peers.get_mut(&host))
+                    {
+                        *row = peer_status(row, status.as_ref());
+                    }
+                }
                 Update::Host { host, status } => {
                     let state = match status {
                         HostStatus::Ready | HostStatus::RexDown => HostState::Available,

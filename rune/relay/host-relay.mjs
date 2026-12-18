@@ -1,6 +1,6 @@
 // One configured host as a Rune relay: engine wire frames on stdio, carried by the gateway's own
 // HostConnection (authentication, reconnect, uncertain replies). Nothing listens and nothing is replayed.
-// Usage: node host-relay.mjs <@effort/gateway directory> <host name>
+// Usage: node host-relay.mjs <@effort/gateway directory> <host name> [desktop version]
 import { realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -30,14 +30,33 @@ const confirmingSends = get => async (url, init) => {
   throw Error("unconfirmed send");
 };
 
-export function relay({ config, password, HostConnection, bare, input, output, exit, log = () => {}, options = {} }) {
-  if (!config) return setTimeout(exit, REREAD_MS);
+export function relay({ config, password, version = "", HostConnection, bare, input, output, exit, log = () => {}, options = {} }) {
   const write = frame => output.write(JSON.stringify(frame) + "\n");
+  if (!config) {
+    write({ connectionStatus: { state: "invalid" } });
+    return setTimeout(exit, REREAD_MS);
+  }
   const watched = new Map(); // block → effort, for the conversations asked for
   let greeted = false;
   let logged = "";
   let locked;
   let done = false;
+  let reported;
+
+  function reportStatus(force = false) {
+    const status = connection.status;
+    // The private relay frame carries only display data. Never pass gateway error text or
+    // arbitrary version strings from an HTTP peer to the inspector.
+    const safe = text => typeof text === "string" && (!password || !text.includes(password));
+    const state = status.state === "outdated" && !version ? "up" : status.state;
+    const frame = JSON.stringify({ connectionStatus: {
+      state: ["up", "outdated"].includes(state) && !status.at ? "connecting" : state,
+      url: safe(config.url) ? config.url : null,
+      version: safe(status.version) && /^\d{1,10}\.\d{1,10}\.\d{1,10}(?:-(?:rc|beta|alpha)\.\d{1,10})?$/.test(status.version) ? status.version : null,
+      efforts: status.at ? status.efforts : null,
+    } });
+    if (force || frame !== reported) output.write((reported = frame) + "\n");
+  }
 
   const stop = () => {
     if (done) return;
@@ -50,7 +69,7 @@ export function relay({ config, password, HostConnection, bare, input, output, e
   const connection = new HostConnection(config, {
     ...options,
     fetch: confirmingSends(options.fetch ?? fetch),
-    version: "",
+    version,
     password,
     preserveUncertainty: true,
     // Rune binds the host itself, so ids travel as the owner knows them.
@@ -58,6 +77,7 @@ export function relay({ config, password, HostConnection, bare, input, output, e
     forwardResult: (_method, result) => result,
     emit(event) {
       if (done) return;
+      reportStatus();
       const { state, at } = connection.status;
       // The status's own text can quote the peer's reply or a header, so only the state is logged.
       if (state !== logged) log(`${config.name}: ${(logged = state)}`);
@@ -118,19 +138,31 @@ export function relay({ config, password, HostConnection, bare, input, output, e
       } catch {
         return;
       }
-      void answer(frame ?? {});
+      // Check again re-reads the current observation, as the renderer's hosts handler does.
+      // This does not interrupt the peer's connection, retry schedule or in-flight commands.
+      if (frame?.connectionCheck === true) reportStatus(true);
+      else void answer(frame ?? {});
     })
     .on("close", stop);
+  reportStatus();
   void connection.start();
 }
 
-async function main([gateway, name]) {
+async function main([gateway, name, version]) {
   const load = file => import(pathToFileURL(join(resolve(gateway), "dist", file)).href);
   const [{ HostConnection, hostPasswords, readRoutingSettings }, { parseHosts, bare }] =
     await Promise.all([load("node.js"), load("index.js")]);
+  let config;
+  try {
+    config = parseHosts(readRoutingSettings().hosts).find(host => host.name === name);
+  } catch {
+    // A malformed settings file can make the parser quote its contents.
+    console.error("Could not read saved connections.");
+  }
   relay({
-    config: parseHosts(readRoutingSettings().hosts).find(host => host.name === name),
+    config,
     password: hostPasswords().read()[name],
+    version,
     HostConnection,
     bare,
     input: process.stdin,

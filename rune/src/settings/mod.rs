@@ -5,6 +5,7 @@
 //! write is sent and what the page says about it.
 
 pub mod appearance;
+mod connections;
 pub mod effort;
 pub mod notifications;
 pub mod view;
@@ -267,6 +268,7 @@ pub enum Section {
     /// `/settings` opens it, as the renderer's index route redirects there.
     Appearance,
     Notifications,
+    Connections,
     /// Its Checkout policy, with Project setup.
     Agents,
     /// This Mac's dictation model.
@@ -276,10 +278,11 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 5] = [
+    pub const ALL: [Section; 6] = [
         Section::Appearance,
         Section::Notifications,
         Section::Voice,
+        Section::Connections,
         Section::Agents,
         Section::Effort,
     ];
@@ -288,6 +291,7 @@ impl Section {
         match self {
             Section::Appearance => "appearance",
             Section::Notifications => "notifications",
+            Section::Connections => "connections",
             Section::Agents => "agents",
             Section::Voice => "voice",
             Section::Effort => "effort",
@@ -298,6 +302,7 @@ impl Section {
         match self {
             Section::Appearance => "Appearance",
             Section::Notifications => "Notifications",
+            Section::Connections => "Connections",
             Section::Agents => "Agents",
             Section::Voice => "Voice",
             Section::Effort => "Effort",
@@ -310,6 +315,7 @@ impl Section {
 pub enum Page {
     Appearance(Box<appearance::Page>),
     Notifications,
+    Connections,
     Agents,
     Voice(voice::Page),
     Effort(effort::Page),
@@ -360,6 +366,7 @@ impl State {
         match self.page {
             Page::Appearance(_) => Section::Appearance,
             Page::Notifications => Section::Notifications,
+            Page::Connections => Section::Connections,
             Page::Agents => Section::Agents,
             Page::Voice(_) => Section::Voice,
             Page::Effort(_) => Section::Effort,
@@ -500,6 +507,7 @@ impl Shell {
                 self.notes.test_failed = None;
                 Page::Notifications
             }
+            Section::Connections => Page::Connections,
             Section::Agents => Page::Agents,
             Section::Voice => Page::Voice(voice::Page::new()),
             Section::Effort => Page::Effort(effort::Page::default()),
@@ -518,7 +526,6 @@ impl Shell {
     pub fn settings_escape(&mut self, tx: &mut Tx) {
         let (menu, appearance) = match self.settings.as_ref().map(|s| &s.page) {
             None => return,
-            Some(Page::Agents | Page::Notifications) => (false, false),
             Some(Page::Voice(_)) => {
                 if self.close_voice_menu() {
                     return tx.focus(voice::view::SELECT, false);
@@ -531,6 +538,7 @@ impl Shell {
             Some(Page::Effort(page)) if page.source.is_some() => return self.close_source(tx),
             Some(Page::Effort(page)) if page.menu => return self.close_effort_picker(tx),
             Some(Page::Effort(_)) => return self.close_settings(tx),
+            Some(_) => (false, false),
         };
         if !appearance {
             return self.cap_escape(tx);
