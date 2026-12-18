@@ -49,8 +49,7 @@ function publicReceipt({ version, ownerId, requestId, name, revision, outcome }:
   return { version, ownerId, requestId, name, revision, outcome };
 }
 
-// Only bounded, non-secret intent enters the receipt. A repeated ID with a different
-// replacement value still returns the first outcome and cannot change the credential.
+// The receipt records only public intent. Credential replacements are recovered by lookup only.
 function publicIntent({ name, expectedRevision, action }: ConnectionEdit): string {
   return JSON.stringify([name, expectedRevision, action.kind,
     action.kind === "remove" ? null : action.url, action.kind === "remove" ? null : action.credential.kind]);
@@ -101,7 +100,11 @@ export function connectionOwner(home = effortHome, {
         if (!state) return { terminal: { status: "disabled" } } as const;
         if (state.ownerId !== ownerId) return { terminal: { status: "wrong_owner" } } as const;
         const entry = state.receipts.find(entry => entry.receipt.requestId === requestId);
-        if (entry) return { terminal: entry.intent === intent ? known(entry.receipt) : { status: "request_id_reused" as const } } as const;
+        if (entry) {
+          const changesPassword = action.kind !== "remove" && action.credential.kind === "change";
+          return { terminal: !changesPassword && entry.intent === intent
+            ? known(entry.receipt) : { status: "request_id_reused" as const } } as const;
+        }
         const row = state.rows.find(row => row.name === name);
         const revision = row?.revision ?? 0;
         const conflict = revision !== expectedRevision || (action.kind === "add" ? !!row?.url : !row?.url);

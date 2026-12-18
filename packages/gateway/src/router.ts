@@ -1,3 +1,4 @@
+import type { CommittedConnection } from "./committedConnections.ts";
 import type { CreatedEffort, HostStatus, RoutedEvent, RoutedSummary } from "./wireTypes.ts";
 import { checkHostUrl, parseHosts, type HostConfig } from "./hostAddress.ts";
 import { callHost, hostOf, validHostName } from "./hostIds.ts";
@@ -16,7 +17,7 @@ export type GlossarySource = Pick<Handlers, "board" | "settings" | "diff">;
 
 export interface HostPeer {
   readonly url: string;
-  readonly password: string | undefined;
+  readonly password?: string;
   readonly status: HostStatus;
   readonly summaries: readonly RoutedSummary[];
   start(): void | Promise<void>;
@@ -38,6 +39,10 @@ export interface RouterOptions {
   /** Writes burst.json `hosts`. */
   saveHosts: (hosts: Record<string, string>) => Promise<void>;
   legacyConnectionsAvailable?: () => boolean;
+  committed?: {
+    list(): CommittedConnection[] | null;
+    connect(selector: CommittedConnection, emit: PeerOptions["emit"]): HostPeer;
+  };
   /** The hosts' bridge passwords, by connection name; none: no connection has one. */
   passwords?: { read(): Record<string, string>; save(all: Record<string, string>): Promise<void> };
   /** A project lead for a checkout on this host. */
@@ -56,6 +61,7 @@ export interface RouterOptions {
  */
 export function routeHosts<T extends Handlers>(local: T, opts: RouterOptions) {
   const connections = new Map<string, HostPeer>();
+  const committedBindings = new Map<string, CommittedConnection>();
   const subscribers = new Set<(event: RoutedEvent) => void>();
   const emit = (event: RoutedEvent) => subscribers.forEach((cb) => cb(event));
   const names = () => [...connections.keys()];
@@ -70,9 +76,54 @@ export function routeHosts<T extends Handlers>(local: T, opts: RouterOptions) {
     return localRows || remote.length ? [...(localRows ?? []), ...remote] : PENDING;
   };
 
-  /** The connections as burst.json has them now: new ones started, removed or moved ones stopped. */
+  function stop(name: string) {
+    connections.get(name)?.stop();
+    connections.delete(name);
+    committedBindings.delete(name);
+  }
+
+  /** Reconcile just the exact owner/name/revision bindings that have changed. */
+  function syncCommitted(selectors: CommittedConnection[]) {
+    const wanted = new Map(selectors.map(selector => [selector.name, selector]));
+    let changed = false;
+    for (const name of connections.keys()) {
+      const previous = committedBindings.get(name);
+      const next = wanted.get(name);
+      if (!previous || !next || previous.ownerId !== next.ownerId || previous.revision !== next.revision) {
+        stop(name);
+        changed = true;
+      }
+    }
+    for (const selector of selectors) {
+      if (connections.has(selector.name)) continue;
+      try {
+        const peer = opts.committed!.connect(selector, emit);
+        connections.set(selector.name, peer);
+        committedBindings.set(selector.name, selector);
+        void peer.start();
+        changed = true;
+      } catch {
+        problems.push("A committed connection changed. Check its current revision.");
+      }
+    }
+    if (changed || problems.length) emit({ hosts: true, portfolio: true });
+  }
+
+  /** The legacy connections as burst.json has them now. */
   function sync() {
     problems = [];
+    let committed;
+    try {
+      committed = opts.committed?.list();
+    } catch {
+      problems.push("Private connection state is unavailable.");
+      syncCommitted([]);
+      return;
+    }
+    if (committed) {
+      syncCommitted(committed);
+      return;
+    }
     let wanted: HostConfig[] = [];
     try {
       wanted = parseHosts(opts.hosts(), problems);
@@ -82,9 +133,8 @@ export function routeHosts<T extends Handlers>(local: T, opts: RouterOptions) {
     const passwords = opts.passwords?.read() ?? {};
     let changed = false;
     for (const [name, c] of connections)
-      if (!wanted.some((w) => w.name === name && w.url === c.url && passwords[name] === c.password)) {
-        c.stop();
-        connections.delete(name);
+      if (committedBindings.has(name) || !wanted.some((w) => w.name === name && w.url === c.url && passwords[name] === c.password)) {
+        stop(name);
         changed = true;
       }
     for (const config of wanted)
@@ -104,7 +154,7 @@ export function routeHosts<T extends Handlers>(local: T, opts: RouterOptions) {
         localRows = patchSummaries(localRows ?? [], summary);
         if (!haveLocalSnapshot || localRead) localPatches.set(summary.name, summary);
       }
-    } else if (event.setup) sync(); // a `config set` anywhere on this host
+    } else if (event.setup || (event.config && opts.committed)) sync();
     emit(event);
   });
 
@@ -253,6 +303,7 @@ export function routeHosts<T extends Handlers>(local: T, opts: RouterOptions) {
       offLocal();
       for (const c of connections.values()) c.stop();
       connections.clear();
+      committedBindings.clear();
     },
   };
 }

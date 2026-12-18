@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { appVersion } from "./appPath.ts";
 import { bridgeNames, watchedPassword } from "./bridgeAuth.ts";
 import { writeDesktopHosts } from "./cli.ts";
-import { STATE_DIR } from "./localPaths.ts";
+import { effortHome, STATE_DIR } from "./localPaths.ts";
 import { httpHandlers } from "@effort/gateway";
 import { legacyConnectionsAvailable, readRoutingSettings } from "@effort/gateway/node";
 import { addLocalProject, dictateWith, handlers, noteEvent, runOnEngine, stopHandlers } from "./handlers.ts";
@@ -33,6 +33,7 @@ export function startBridge(sdk?: rex.SdkRelay) {
     subscribe: rex.subscribe,
     hosts: () => readRoutingSettings().hosts,
     legacyConnectionsAvailable,
+    committedConnectionHome: effortHome(),
     saveHosts: async (hosts) => {
       // The owner saves the connection list. Only an older Node owner without the operation uses the private helper.
       const routes = Object.entries(hosts).map(([name, url]) => ({ name, url }));
