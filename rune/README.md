@@ -86,7 +86,11 @@ It draws the renderer's source row (**Live files** / **Recorded @**), file count
 
 **Jujutsu setup** opens the owning project dashboard by click or Return. The link requires a current diff that identifies the same project as the worker's effort on that host. Back returns to the worker and its draft.
 
-Remaining gaps include syntax and word highlighting, persistent file filters, struck-through deleted filenames, refresh on window focus and windowing for large files.
+Rune saves only the include and exclude patterns in `changes-filter.json` in the app’s local state folder. A saved pattern opens the filter for each worker and on relaunch. Fixture windows keep the patterns in memory.
+
+Return activates focused toolbar controls and file headers. The single-line filter fields accept comma-separated text and glob patterns. Clearing the last pattern leaves both fields open until you hide the filter or change workers.
+
+Remaining gaps include syntax and word highlighting, struck-through deleted filenames, refresh on window focus and windowing for large files.
 
 ## Answer a worker
 
@@ -276,7 +280,8 @@ Run `cargo run --locked -- --tree /tmp/effort-rune-tree.json` to export the head
 | `burst:HOST:SESSION:WORKER`, `burst-config:HOST:SESSION:WORKER` | `button` | Under Bursts: a running burst (opens its conversation; the open one is `current`) and the open burst's Config disclosure |
 | `changes:HOST:SESSION:WORKER`, `changes-state:…`, `changes-note:…`, `changes-comparison:…` | — , `status` | The Changes tab, its reading, empty or failure line, the engine's note and what is compared |
 | `changes-source-{live,recorded}:…`, `changes-read-recorded:…`, `changes-jj-setup:…`, `changes-pr:…` (`HOST:SESSION:WORKER`) | `button`, `link` | Choose a comparison or open the verified project dashboard or pull request |
-| `changes-expand-all:…`, `changes-filter-toggle:…`, `changes-include:…`, `changes-exclude:…`, `changes-layout-{unified,split}:…`, `changes-wrap:…` | `button`, text inputs | The tab's toolbar and file filter for that worker |
+| `changes-comparison-source:…`, `changes-layout:…` | `group` | Comparison and layout choices for this worker |
+| `changes-expand-all:…`, `changes-filter-toggle:…`, `changes-include:…`, `changes-exclude:…`, `changes-layout-{unified,split}:…`, `changes-wrap:…` | `button`, `text-input` | The tab's toolbar and single-line file filters for that worker |
 | `changes-file:HOST:SESSION:WORKER:PATH`, `changes-patch:…:PATH`, `diff-line:…:PATH:HUNK:SIDE:N` | `button`, `group`, `listitem` | A file row (expanded or not), its patch, and one line of it |
 | `inspector-tab:changes` | `tab` | Changes, with the file count |
 | `conversation-status` | `status` | The worker's state, or a link error: `host-not-found`, `host-unavailable`, `host-mismatch`, `page-not-found`, `session-not-found`, `worker-not-found` |

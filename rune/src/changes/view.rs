@@ -48,19 +48,19 @@ pub fn surface(s: &Shell, target: &Target, p: &Palette) -> El {
                 .gap(6.0)
                 .border_sides([0.0, 0.0, 1.0, 0.0], p.border.alpha(0.6))
                 .child(filter_input(
-                    &changes.include,
+                    &changes.filter.include,
                     target.key("changes-include"),
                     "Files to include",
                     format!("Shows only the matching files of {to}."),
-                    |s| &mut s.changes.include,
+                    |s| &mut s.changes.filter.include,
                     p,
                 ))
                 .child(filter_input(
-                    &changes.exclude,
+                    &changes.filter.exclude,
                     target.key("changes-exclude"),
                     "Files to exclude",
                     format!("Hides the matching files of {to}."),
-                    |s| &mut s.changes.exclude,
+                    |s| &mut s.changes.filter.exclude,
                     p,
                 )),
         );
@@ -122,6 +122,7 @@ fn control(key: String, label: &str, help: String, p: &Palette) -> El {
         .description(help)
         .help(label.to_owned())
         .focusable(true)
+        .press_on_return()
         .focus_ring(2.0, -2.0, p.ring)
         .shrink_by(0.0)
         .center()
@@ -138,10 +139,12 @@ fn segment(key: String, label: &str, help: String, on: bool, p: &Palette) -> El 
     }
 }
 
-fn segmented(label: &str, p: &Palette) -> El {
+fn segmented(key: String, label: &str, help: String, p: &Palette) -> El {
     row()
+        .key(key)
         .role("group")
         .label(label.to_owned())
+        .description(help)
         .shrink_by(0.0)
         .gap(2.0)
         .padding(2.0)
@@ -180,38 +183,49 @@ fn source_row(s: &Shell, diff: &Diff, target: &Target, to: &str, p: &Palette) ->
             .focus_ring(2.0, -2.0, p.ring);
         // Only a web address leaves the app.
         if url.starts_with("https://") {
-            link = link.on_press(move |_: &mut Shell, tx: &mut Tx| {
-                let _ = tx.open_url_redacted(&url);
-            });
+            link = link
+                .press_on_return()
+                .on_press(move |_: &mut Shell, tx: &mut Tx| {
+                    let _ = tx.open_url_redacted(&url);
+                });
+        } else {
+            link = link.aria_disabled(true).description(format!(
+                "The pull request for {to} has no HTTPS address to open."
+            ));
         }
         return el.child(link);
     }
     let jj = diff.jj.as_ref();
     if jj.is_some_and(|jj| jj.enabled && jj.colocated) {
         el = el.child(
-            segmented("Comparison source", p)
-                .child(
-                    segment(
-                        target.key("changes-source-live"),
-                        "Live files",
-                        format!("Compares the files now on disk for {to}."),
-                        !recorded,
-                        p,
-                    )
-                    .on_press(|s: &mut Shell, _: &mut Tx| s.changes.set_recorded(false))
-                    .child(text("Live files").font(XS).color(p.fg)),
+            segmented(
+                target.key("changes-comparison-source"),
+                "Comparison source",
+                format!("Choose live files or the recorded Jujutsu change for {to}."),
+                p,
+            )
+            .child(
+                segment(
+                    target.key("changes-source-live"),
+                    "Live files",
+                    format!("Compares the files now on disk for {to}."),
+                    !recorded,
+                    p,
                 )
-                .child(
-                    segment(
-                        target.key("changes-source-recorded"),
-                        "Recorded @",
-                        format!("Compares the change jj last recorded for {to}."),
-                        recorded,
-                        p,
-                    )
-                    .on_press(|s: &mut Shell, _: &mut Tx| s.changes.set_recorded(true))
-                    .child(text("Recorded @").font(XS).color(p.fg)),
-                ),
+                .on_press(|s: &mut Shell, _: &mut Tx| s.changes.set_recorded(false))
+                .child(text("Live files").font(XS).color(p.fg)),
+            )
+            .child(
+                segment(
+                    target.key("changes-source-recorded"),
+                    "Recorded @",
+                    format!("Compares the change jj last recorded for {to}."),
+                    recorded,
+                    p,
+                )
+                .on_press(|s: &mut Shell, _: &mut Tx| s.changes.set_recorded(true))
+                .child(text("Recorded @").font(XS).color(p.fg)),
+            ),
         );
     } else if jj.is_some_and(|jj| jj.enabled) && !recorded {
         el = el.child(
@@ -361,7 +375,12 @@ fn toolbar(
         },
     );
     expand = if paths.is_empty() {
-        expand.aria_disabled(true)
+        let reason = if total == 0 {
+            format!("No changed files to expand for {to}.")
+        } else {
+            format!("No files match the current filter for {to}.")
+        };
+        expand.aria_disabled(true).description(reason)
     } else {
         expand.on_press(move |s: &mut Shell, _: &mut Tx| {
             s.changes.open = if all_open {
@@ -422,19 +441,24 @@ fn toolbar(
             ),
         )
         .child(
-            segmented("Diff layout", p)
-                .child(layout(
-                    "changes-layout-unified",
-                    "Unified diff view",
-                    false,
-                    &theme::ROWS_3,
-                ))
-                .child(layout(
-                    "changes-layout-split",
-                    "Split diff view",
-                    true,
-                    &theme::COLUMNS_2,
-                )),
+            segmented(
+                target.key("changes-layout"),
+                "Diff layout",
+                format!("Choose unified or split changes for {to}."),
+                p,
+            )
+            .child(layout(
+                "changes-layout-unified",
+                "Unified diff view",
+                false,
+                &theme::ROWS_3,
+            ))
+            .child(layout(
+                "changes-layout-split",
+                "Split diff view",
+                true,
+                &theme::COLUMNS_2,
+            )),
         )
         .child(
             tool(
@@ -456,14 +480,18 @@ fn filter_input(
     field: fn(&mut Shell) -> &mut TextEdit,
     p: &Palette,
 ) -> El {
-    text_input(edit, XXS)
+    text_input(edit, XXS.family(Family::Mono))
+        .single_line()
         .key(key)
         .label(label)
         .description(format!(
-            "{help} Comma-separated, text or globs (*.ts, src/**, *.{{md,py}})."
+            "{help} Comma-separated, text or globs (*.ts, src/**, *.{{md,py}}). This filter applies across workers."
         ))
         .placeholder(label, p.muted.alpha(0.7))
+        .placeholder_font(XXS)
+        .focus_ring(1.0, -1.0, p.ring)
         .on_edit(field)
+        .on_input_change(|s: &mut Shell, _: &mut Tx| s.changes.filter.save())
         .grow(1.0)
         .min_w(0.0)
         .h(28.0)
@@ -520,6 +548,7 @@ fn file_section(changes: &Changes, file: &File, target: &Target, to: &str, p: &P
         )
         .expanded(open)
         .focusable(true)
+        .press_on_return()
         .focus_ring(2.0, -2.0, p.ring)
         .hover_fill(p.accent)
         .on_press(move |s: &mut Shell, _: &mut Tx| {

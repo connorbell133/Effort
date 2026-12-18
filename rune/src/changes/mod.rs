@@ -10,11 +10,13 @@ mod tests;
 pub use view::{page_hunk, surface};
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 
 use rune::{TextEdit, Tx};
 use serde_json::Value;
 
 use crate::Shell;
+use crate::local_snapshot::SnapshotWriter;
 use crate::model::{ProjectRef, Selection, Target};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,20 +157,58 @@ pub struct Changes {
     pub open: HashSet<String>,
     pub split: bool,
     pub wrap: bool,
-    filter_shown: Option<bool>,
-    // shortcut: the filter lasts as long as the window (the renderer also keeps it over reloads).
-    pub include: TextEdit,
-    pub exclude: TextEdit,
+    filter_shown: bool,
+    filter: FileFilter,
+}
+
+/// Like ChangesSurface's savedFilter, only the two patterns persist across blocks and launches.
+#[derive(Default)]
+struct FileFilter {
+    include: TextEdit,
+    exclude: TextEdit,
+    writer: Option<SnapshotWriter>,
+}
+
+impl FileFilter {
+    fn active(&self) -> bool {
+        !self.include.text.is_empty() || !self.exclude.text.is_empty()
+    }
+
+    fn save(&self) {
+        if let Some(writer) = &self.writer {
+            writer.save(
+                serde_json::json!({
+                    "include": self.include.text,
+                    "exclude": self.exclude.text,
+                })
+                .to_string(),
+            );
+        }
+    }
 }
 
 impl Changes {
+    pub fn use_filter(&mut self, path: PathBuf) {
+        let saved: Value = std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        let field = |key: &str| TextEdit::new(saved[key].as_str().unwrap_or_default());
+        self.filter = FileFilter {
+            include: field("include"),
+            exclude: field("exclude"),
+            writer: Some(SnapshotWriter::new(path, "Changes filter")),
+        };
+        self.filter_shown = self.filter.active();
+    }
+
     /// `target` is now open: nothing read for another worker may be shown for it.
     pub fn follow(&mut self, target: &Target) {
         if self.target.as_ref() != Some(target) {
             *self = Self {
                 target: Some(target.clone()),
-                include: std::mem::take(&mut self.include),
-                exclude: std::mem::take(&mut self.exclude),
+                filter_shown: self.filter.active(),
+                filter: std::mem::take(&mut self.filter),
                 ..Self::default()
             };
         }
@@ -230,17 +270,16 @@ impl Changes {
 
     pub fn filter_shown(&self) -> bool {
         self.filter_shown
-            .unwrap_or(!self.include.text.is_empty() || !self.exclude.text.is_empty())
     }
 
     pub fn toggle_filter(&mut self) {
-        self.filter_shown = Some(!self.filter_shown());
+        self.filter_shown = !self.filter_shown;
     }
 
     /// The files the filter leaves.
     pub fn files<'a>(&self, diff: &'a Diff) -> Vec<&'a File> {
-        let include = split_patterns(&self.include.text);
-        let exclude = split_patterns(&self.exclude.text);
+        let include = split_patterns(&self.filter.include.text);
+        let exclude = split_patterns(&self.filter.exclude.text);
         let hit = |f: &File, patterns: &[String]| {
             patterns.iter().any(|p| {
                 matches_pattern(&f.path, p)
