@@ -60,7 +60,7 @@ pub fn actions(s: &Shell, target: &Target, session: &Session, p: &Palette) -> El
             button.on_press(move |s: &mut Shell, tx: &mut Tx| open_upkeep(s, tx, &target, u, &key))
         });
     }
-    let unavailable = s.burst_unavailable(target);
+    let unavailable = s.burst_opener_unavailable(target);
     let burst = small_button(
         target.key("dashboard-burst"),
         "Burst",
@@ -70,7 +70,8 @@ pub fn actions(s: &Shell, target: &Target, session: &Session, p: &Palette) -> El
         ),
         Some(&theme::ZAP),
         p,
-    );
+    )
+    .press_on_return();
     let scope = target.clone();
     bar = bar.child(if unavailable.is_some() {
         burst.aria_disabled(true).opacity(0.64)
@@ -90,11 +91,11 @@ pub fn actions(s: &Shell, target: &Target, session: &Session, p: &Palette) -> El
                 .focusable(true)
                 .focus_ring(2.0, -2.0, p.ring)
                 .on_press(move |s: &mut Shell, _: &mut Tx| {
-                    s.dashboard.menu = if s.dashboard.menu.as_ref() == Some(&toggle) {
-                        None
-                    } else {
-                        Some(toggle.clone())
-                    };
+                    let open = s.dashboard.menu.as_ref() == Some(&toggle);
+                    s.dashboard.close_operator_popups();
+                    if !open && s.nav.open_target() == Some(&toggle) {
+                        s.dashboard.menu = Some(toggle.clone());
+                    }
                 })
                 .size(24.0, 24.0)
                 .center()
@@ -298,13 +299,20 @@ pub(crate) fn open_worker_close(
     };
     s.menu = None;
     s.close_drawer(tx);
-    open_upkeep(s, tx, target, Upkeep::Retire, &opener);
+    open_upkeep_preview(s, tx, target, Upkeep::Retire, &opener);
 }
 
 fn open_upkeep(s: &mut Shell, tx: &mut Tx, target: &Target, action: Upkeep, opener: &str) {
-    if upkeep_unavailable(s, target, action).is_some() {
+    if target.worker.is_some()
+        || upkeep_unavailable(s, target, action).is_some()
+        || s.nav.open_target() != Some(target)
+    {
         return;
     }
+    open_upkeep_preview(s, tx, target, action, opener);
+}
+
+fn open_upkeep_preview(s: &mut Shell, tx: &mut Tx, target: &Target, action: Upkeep, opener: &str) {
     let read = s.dashboard.open_upkeep(target, action);
     s.dashboard.upkeep_opener = Some(opener.to_owned());
     if read {
@@ -321,7 +329,7 @@ fn dialog_item(target: &Target, action: Upkeep, purpose: &str, id: &str) -> Stri
     item_key(&format!("{}-{purpose}", action.prefix()), target, id)
 }
 
-fn popup_shadow(p: &Palette) -> Shadow {
+pub(super) fn popup_shadow(p: &Palette) -> Shadow {
     Shadow {
         x: 0.0,
         y: 18.0,
@@ -488,6 +496,9 @@ pub fn page(s: &Shell, target: &Target, session: &Session, window: f32, p: &Pale
         );
     }
     body = body.child(head);
+    if let Some(recovery) = super::checkout_actions::recovery(s, target, p) {
+        body = body.child(recovery);
+    }
     match home {
         None => {
             body = body.child(
@@ -529,7 +540,7 @@ pub fn page(s: &Shell, target: &Target, session: &Session, window: f32, p: &Pale
 }
 
 /// Its host stopped answering: what the dashboard shows is the last Board it sent.
-fn away(s: &Shell, host: &str) -> bool {
+pub(super) fn away(s: &Shell, host: &str) -> bool {
     s.nav
         .hosts
         .iter()
@@ -560,6 +571,7 @@ pub fn view_toggle(s: &Shell, target: &Target, p: &Palette) -> Option<El> {
             .role("button")
             .label(label.to_owned())
             .focusable(true)
+            .press_on_return()
             .focus_ring(2.0, -2.0, p.ring)
             .h(32.0)
             .px(7.0)
@@ -576,7 +588,10 @@ pub fn view_toggle(s: &Shell, target: &Target, p: &Palette) -> Option<El> {
     };
     let open = crate::model::Target::worker(&target.host, &target.session, &orchestrator.id);
     let mut lead = item(target.key("dashboard-tab-orchestrator"), "Orchestrator")
-        .description(format!("Opens {}'s chat.", orchestrator.name))
+        .description(format!(
+            "Opens {}'s chat (worker {}) in {} on host {}.",
+            orchestrator.name, orchestrator.id, target.session, target.host
+        ))
         .on_press(move |s: &mut Shell, tx: &mut Tx| s.open(open.clone(), tx));
     if status != Status::Idle {
         lead = lead
@@ -592,7 +607,10 @@ pub fn view_toggle(s: &Shell, target: &Target, p: &Palette) -> Option<El> {
             .child(
                 item(target.key("dashboard-tab-dashboard"), "Dashboard")
                     .current(Current::Page)
-                    .description("The effort's dashboard, shown.")
+                    .description(format!(
+                        "The dashboard for {} on host {}, currently shown.",
+                        target.session, target.host
+                    ))
                     // `onValueChange` ignores the shown tab.
                     .on_press(|_: &mut Shell, _: &mut Tx| {})
                     .fill(p.input.alpha(p.input.a * 0.64)),
@@ -628,18 +646,23 @@ fn needs_you(target: &Target, home: &super::home::Home, p: &Palette) -> El {
                 .shrink()
                 .truncate(),
         );
-        if let Some(block) = need
+        if let Some(worker) = need
             .block
             .as_ref()
-            .filter(|b| home.blocks.iter().any(|w| &w.id == *b))
+            .and_then(|block| home.blocks.iter().find(|worker| &worker.id == block))
         {
-            let open = crate::model::Target::worker(&target.host, &target.session, block);
+            let open = crate::model::Target::worker(&target.host, &target.session, &worker.id);
             title = title.child(
                 text("Open chat")
                     .key(item_key("needs-you-open", target, &need.id))
                     .role("link")
                     .label(format!("Open chat for {}", need.title))
+                    .description(format!(
+                        "Open {}'s chat (worker {}) in {} on host {} to review {}.",
+                        worker.name, worker.id, target.session, target.host, need.title
+                    ))
                     .focusable(true)
+                    .press_on_return()
                     .focus_ring(2.0, -2.0, p.ring)
                     .font(XS)
                     .color(p.muted)
@@ -801,6 +824,13 @@ fn blocks(s: &Shell, target: &Target, home: &super::home::Home, p: &Palette) -> 
             }
             description = format!("{description} {words}");
         }
+        if !description.ends_with('.') {
+            description.push('.');
+        }
+        description.push_str(&format!(
+            " Open {}'s chat (worker {}) in {} on host {}.",
+            block.name, block.id, target.session, target.host
+        ));
         // The harness it runs, as the sidebar marks it; one whose harness is unknown keeps its
         // role's icon (`ROLE_ICON`).
         let mark = match &detail.harness {
@@ -847,6 +877,7 @@ fn blocks(s: &Shell, target: &Target, home: &super::home::Home, p: &Palette) -> 
                         .label(block.name.clone())
                         .description(description)
                         .focusable(true)
+                        .press_on_return()
                         .focus_ring(2.0, -2.0, p.ring)
                         .on_press(move |s: &mut Shell, tx: &mut Tx| s.open(open.clone(), tx))
                         .grow(1.0)
@@ -1001,7 +1032,17 @@ fn checkout_map(s: &Shell, target: &Target, p: &Palette) -> El {
                 parent_key,
                 count,
                 open,
-            } => fold_row(target, r, parent_key, *count, *open, p),
+            } => fold_row(
+                target,
+                r,
+                parent_key,
+                lanes
+                    .iter()
+                    .find(|lane| lane.key.as_str() == parent_key.as_str()),
+                *count,
+                *open,
+                p,
+            ),
             RowKind::Lane(l) => lane_row(s, target, r, l, &lanes, down, p),
         });
     }
@@ -1097,12 +1138,31 @@ fn fold_row(
     target: &Target,
     r: &map::Row,
     parent_key: &str,
+    parent: Option<&Lane>,
     count: usize,
     open: bool,
     p: &Palette,
 ) -> El {
     let toggle = parent_key.to_owned();
-    let noun = if count == 1 { "checkout" } else { "checkouts" };
+    let (noun, reason) = if count == 1 {
+        (
+            "checkout",
+            "Its PR is merged or closed and nobody works in it.",
+        )
+    } else {
+        (
+            "checkouts",
+            "Their PRs are merged or closed and nobody works in them.",
+        )
+    };
+    let lane = parent.map_or_else(
+        || "the parent checkout".to_owned(),
+        |lane| format!("checkout {} on host {}", lane.name, lane.host),
+    );
+    let scope = format!(
+        "{lane} in the dashboard for {} on host {}",
+        target.session, target.host
+    );
     row()
         .key(item_key("checkout-fold", target, parent_key))
         .role("listitem")
@@ -1115,12 +1175,13 @@ fn fold_row(
                 .role("button")
                 .label(format!("{count} finished {noun}"))
                 .description(if open {
-                    format!("Folds the {count} finished {noun} under this lane again.")
+                    format!("Fold the {count} finished {noun} under {scope} again.")
                 } else {
-                    format!("Shows the {count} finished {noun} whose PR is merged or closed and nobody works in.")
+                    format!("Show the {count} finished {noun} under {scope}. {reason}")
                 })
                 .expanded(open)
                 .focusable(true)
+                .press_on_return()
                 .focus_ring(2.0, -2.0, p.ring)
                 .on_press(move |s: &mut Shell, _: &mut Tx| {
                     if !s.dashboard.expanded.remove(&toggle) {
@@ -1131,11 +1192,24 @@ fn fold_row(
                 .gap(4.0)
                 .center_y()
                 .radius(4.0)
-                .child(icon(if open { &theme::CHEVRON_DOWN } else { &theme::CHEVRON_RIGHT }, 14.0).color(p.muted))
                 .child(
-                    text(format!("{count} finished {noun}{}", if open { " · fold" } else { "" }))
-                        .font(XS)
-                        .color(p.muted),
+                    icon(
+                        if open {
+                            &theme::CHEVRON_DOWN
+                        } else {
+                            &theme::CHEVRON_RIGHT
+                        },
+                        14.0,
+                    )
+                    .color(p.muted),
+                )
+                .child(
+                    text(format!(
+                        "{count} finished {noun}{}",
+                        if open { " · fold" } else { "" }
+                    ))
+                    .font(XS)
+                    .color(p.muted),
                 ),
         )
 }
@@ -1178,13 +1252,17 @@ fn lane_row(
         name = name.child(text(format!("@{}", l.host)).font(XS).color(p.muted));
     }
     detail = detail.child(
-        col().w(176.0).min_w(0.0).child(name).child(
-            text(origin.clone())
-                .key(item_key("checkout-origin", target, &id))
-                .font(XS)
-                .color(p.muted)
-                .truncate(),
-        ),
+        col()
+            .w(176.0)
+            .min_w(0.0)
+            .child(super::checkout_actions::trigger(s, target, l, name, p))
+            .child(
+                text(origin.clone())
+                    .key(item_key("checkout-origin", target, &id))
+                    .font(XS)
+                    .color(p.muted)
+                    .truncate(),
+            ),
     );
     let tip = map::tip(l);
     detail = detail.child(
@@ -1539,8 +1617,10 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
     // Fixture mode has no engine: Confirm only says what it would send.
     let suffix = if live { "" } else { UNAVAILABLE };
     let sending = a.id.is_some();
+    let checkout_unsettled = super::checkout_actions::unsettled(s, target);
     let ready = live
         && !sending
+        && checkout_unsettled.is_none()
         && (!matches!(action, Upkeep::Sweep | Upkeep::Retire) || plan_count > 0)
         && upkeep_unavailable(s, target, action).is_none()
         && matches!(request, Some(Ok(_)));
@@ -1554,6 +1634,7 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
         _ if sending => {
             format!("The last {action_title} reply was lost. Dismiss it before confirming again.")
         }
+        _ if checkout_unsettled.is_some() => checkout_unsettled.unwrap().to_owned(),
         Some(Ok(params)) if live => format!(
             "{} {} on host {}: sends upkeep.apply once, with only the {} resource{} this preview listed.",
             if action == Upkeep::Archive {
@@ -1946,7 +2027,7 @@ fn exact_worker_close_dialog(
 }
 
 /// `DialogFooter`: `border-t bg-muted/72 px-6 py-4`, its buttons at the end.
-fn footer(p: &Palette, buttons: El) -> El {
+pub(super) fn footer(p: &Palette, buttons: El) -> El {
     buttons
         .px(24.0)
         .py(16.0)
@@ -2141,7 +2222,7 @@ fn overlay(popup: El, action: Upkeep, p: &Palette) -> El {
 }
 
 /// A ghost dialog button (`Button variant="ghost"`).
-fn small_dialog_button(key: String, label: &str, about: &str, p: &Palette) -> El {
+pub(super) fn small_dialog_button(key: String, label: &str, about: &str, p: &Palette) -> El {
     row()
         .key(key)
         .role("button")
@@ -2160,21 +2241,25 @@ fn small_dialog_button(key: String, label: &str, about: &str, p: &Palette) -> El
 /// Success follows the owner operation as a scoped top-right toast, rather than retaining
 /// the preview indefinitely. The result item IDs stay stable across the layout change.
 pub fn success_toasts(s: &Shell, p: &Palette) -> Option<El> {
-    if !s.dashboard.successes.iter().any(|toast| toast.visible) {
+    let mut checkout_cards = super::checkout_actions::success_cards(s, p);
+    checkout_cards.extend(super::burst::success_cards(s, p));
+    if checkout_cards.is_empty() && !s.dashboard.successes.iter().any(|toast| toast.visible) {
         return None;
     }
+    let reserved = checkout_cards.len().min(3);
     let mut stack = col()
         .key("upkeep-success-toasts")
         .pin(None, Some(85.0), Some(32.0), None)
         .w(360.0)
-        .gap(8.0);
+        .gap(8.0)
+        .children(checkout_cards.into_iter().take(3));
     for toast in s
         .dashboard
         .successes
         .iter()
         .rev()
         .filter(|t| t.visible)
-        .take(3)
+        .take(3 - reserved)
     {
         let target = &toast.target;
         let action = toast.action;
