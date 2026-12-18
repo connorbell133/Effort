@@ -1301,13 +1301,16 @@
       "expectDistinctStyles": true,
       "expectNative": true,
       "matchInk": [],
+      "matchReference": [
+        "\"${NAME}\""
+      ],
       "expectMetrics": {
         "light": {
-          "matching": 72,
+          "matching": 79,
           "exactRanges": 4
         },
         "dark": {
-          "matching": 72,
+          "matching": 79,
           "exactRanges": 4
         }
       }
@@ -2488,9 +2491,10 @@
         "int field =",
         "combine(String prefix, int quantity)",
         "int local = quantity;",
-        "label = prefix;",
+        "var label = prefix;",
         "local = quantity + 1;",
         "return label + local",
+        "this.field",
         "item.name",
         "if (quantity > 0)",
         "int inner = quantity;",
@@ -2509,10 +2513,11 @@
       "matchReference": [
         "int value = 1;",
         "return value +",
+        "this.value",
         "entry.value",
         "count = n;",
         "return count;",
-        "consume(n)",
+        "-> consume(n)",
         "count++"
       ]
     },
@@ -2527,6 +2532,9 @@
         "compute(first, count)",
         "value = first + count",
         "value += 1",
+        "@value = value",
+        "@@count = count",
+        "$global = value",
         "items.map",
         "|value| value + count",
         "do |item|",
