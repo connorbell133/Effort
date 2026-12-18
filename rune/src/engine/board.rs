@@ -291,7 +291,7 @@ fn rows(home: &Value) -> Option<Rows> {
 
 /// A missing or null inbox is empty. An item without its identity or kind is not shown, as the
 /// renderer cannot key or act on it either.
-fn inbox(value: &Value) -> Option<Vec<InboxItem>> {
+pub(super) fn inbox(value: &Value) -> Option<Vec<InboxItem>> {
     if value.is_null() {
         return Some(vec![]);
     }

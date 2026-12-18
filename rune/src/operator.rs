@@ -222,7 +222,11 @@ impl Operator {
     }
 
     pub fn is_read(&self, session: &Session, item: &InboxItem) -> bool {
-        item.key(&session.host, &session.id)
+        self.item_is_read(&session.host, &session.id, item)
+    }
+
+    pub fn item_is_read(&self, host: &str, effort: &str, item: &InboxItem) -> bool {
+        item.key(host, effort)
             .is_some_and(|k| self.marks.read.contains(&digest(&k)))
     }
 

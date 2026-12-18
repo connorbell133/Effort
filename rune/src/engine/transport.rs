@@ -32,7 +32,7 @@ enum Incoming {
 #[allow(unused_imports)]
 pub use super::installed::{
     RELAY_FLAG, bundled, desktop_folders, host_relays, installed_relay, is_desktop, run_relay,
-    staged_hosts, terminal_helper,
+    staged_hosts, terminal_helper, worker_actions_helper,
 };
 
 pub struct Client {
@@ -151,8 +151,8 @@ impl Client {
     }
 
     /// See [`Reads::read_preview`].
-    pub fn read_preview(&mut self, host: &str, session: &str, action: &'static str) -> Vec<Update> {
-        let updates = self.reads.read_preview(host, session, action);
+    pub fn read_preview(&mut self, target: &Target, action: &'static str) -> Vec<Update> {
+        let updates = self.reads.read_preview(target, action);
         self.flush();
         updates
     }

@@ -55,6 +55,9 @@ pub enum Call {
     SessionList {
         request: u64,
     },
+    ClosedHandoffSnapshot {
+        request: u64,
+    },
     LaunchAgents,
     LaunchCatalog {
         kind: String,
@@ -73,6 +76,7 @@ impl Call {
             Self::Incidents { .. } => "diagnostics.incidents.read",
             Self::Inspect { .. } => "project.inspect",
             Self::SessionList { .. } => "call",
+            Self::ClosedHandoffSnapshot { .. } => "handoff.snapshot",
             Self::LaunchAgents => "settings.global",
             Self::LaunchCatalog { .. } => "harness.catalog",
         }
@@ -102,6 +106,10 @@ pub enum Reply {
         request: u64,
         sessions: Vec<(String, String)>,
     },
+    ClosedHandoffSnapshot {
+        request: u64,
+        snapshot: ClosedHandoffSnapshot,
+    },
     LaunchAgents(Vec<SettingRow>),
     LaunchCatalog {
         kind: String,
@@ -118,6 +126,13 @@ pub enum Reply {
     Lost {
         call: Call,
     },
+}
+
+/// The owner's saved final document and its recorded time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClosedHandoffSnapshot {
+    pub text: String,
+    pub at: Option<String>,
 }
 
 /// A call in flight: the effort it is for and what it asked.
@@ -205,6 +220,30 @@ impl Reads {
                 summary: None,
             },
         ))
+    }
+
+    /// Read only the exact registered effort's saved final handoff on its owner.
+    /// config_call requires the advertised v1 capability even if Rex is down.
+    #[allow(dead_code)] // The closed-effort route consumes this registered adapter in its own slice.
+    pub fn closed_handoff_snapshot(
+        &mut self,
+        host: &str,
+        effort: &str,
+        request: u64,
+    ) -> Option<Update> {
+        let call = Call::ClosedHandoffSnapshot { request };
+        if !valid_handoff_effort(effort) {
+            return Some(config_update(
+                host,
+                effort,
+                0,
+                Reply::Refused {
+                    call,
+                    message: "The owner requires an exact registered closed effort name.".into(),
+                },
+            ));
+        }
+        self.config_call(host, effort, call, json!({"effort": effort}))
     }
 
     /// Whether `host` answers `op` now: connected, negotiated, and advertising it. Settings never
@@ -381,6 +420,8 @@ impl Reads {
                 Call::Settings => setting_rows(result).map(Reply::Settings),
                 Call::Global => setting_rows(result).map(Reply::Global),
                 Call::LaunchAgents => setting_rows(result).map(Reply::LaunchAgents),
+                Call::ClosedHandoffSnapshot { request } => closed_handoff_snapshot(result)
+                    .map(|snapshot| Reply::ClosedHandoffSnapshot { request, snapshot }),
                 Call::LaunchCatalog { ref kind } => catalog(kind, result),
                 Call::Set { .. } | Call::Unset { .. } => setting_rows(result).map(Reply::Written),
                 Call::Incidents { request } => Some(Reply::Incidents {
@@ -427,6 +468,32 @@ impl Reads {
             .map(|(id, p)| config_update(host, &p.session, id, Reply::Lost { call: p.call }))
             .collect()
     }
+}
+
+/// Exact owner protocol validation, without interpreting punctuation as routing.
+pub(crate) fn valid_handoff_effort(effort: &str) -> bool {
+    !effort.is_empty()
+        && !matches!(effort, "." | "..")
+        && !effort.chars().any(|c| matches!(c, '/' | '\\' | '\0'))
+}
+
+pub(crate) fn closed_handoff_snapshot(result: &Value) -> Option<ClosedHandoffSnapshot> {
+    if result.as_object()?.len() != 3 || result["final"] != true {
+        return None;
+    }
+    let at = match result.get("at")? {
+        Value::Null => None,
+        Value::String(value) => Some(value.clone()),
+        _ => return None,
+    };
+    let text = result.get("text")?.as_str()?;
+    if text.is_empty() || text.encode_utf16().count() > 262_144 {
+        return None;
+    }
+    Some(ClosedHandoffSnapshot {
+        text: text.into(),
+        at,
+    })
 }
 
 fn catalog(kind: &str, result: &Value) -> Option<Reply> {

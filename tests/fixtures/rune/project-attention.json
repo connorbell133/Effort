@@ -1,0 +1,42 @@
+{
+  "root": "/fixture/atlas",
+  "at": "2026-12-17T00:00:00Z",
+  "visited": [{"id":"read-report","generation":"already-read"}],
+  "rows": [
+    {
+      "host":"local","name":"atlas","session":"Atlas local","live":true,"merge_ready":1,
+      "inbox":[
+        {"id":"save-settings","kind":"ask","block":"block:needs-review","title":"Question","text":"Check the fixture setting."},
+        {"id":"merge-ready","kind":"merge","block":null,"title":"Merge ready","text":"Confirm fixture PR."},
+        {"id":"merge-stale","kind":"merge","block":null,"title":"Last ready","text":"Readiness could not be refreshed.","confirmed_at":null},
+        {"id":"read-report","kind":"done","block":"block:done","generation":"already-read","title":"Report","text":"Previous completion."},
+        {"id":"unread-report","kind":"done","block":"block:done","generation":"new-report","title":"Report","text":"New completion from the same worker."}
+      ]
+    },
+    {
+      "host":"local","name":"atlas-lead","session":"Atlas Team Lead","live":true,"isProjectLead":true,
+      "inbox":[{"id":"lead-question","kind":"ask","block":"block:lead","title":"Question","text":"Review the local fixture."}]
+    },
+    {
+      "host":"local","name":"gone","session":"Atlas gone","live":false,"inbox":null,"needs_you":0,
+      "problems":["Rex session ended"]
+    },
+    {
+      "host":"local","name":"archived","session":"Atlas archived","live":false,"archived":"2026-12-16T00:00:00Z","merge_ready":1,
+      "inbox":[{"id":"archived-ask","kind":"ask","block":null,"title":"Historical question","text":"Archived effort."}]
+    },
+    {
+      "host":"studio","name":"atlas@studio","session":"Atlas local","live":true,"merge_ready":2,
+      "inbox":[
+        {"id":"remote-review","kind":"ask","block":"block:needs-review","title":"Question","text":"Needs review on a different host."},
+        {"id":"remote-done","kind":"done","block":"block:done","title":"Report","text":"Same checkout path and worker ID on a different host."}
+      ]
+    }
+  ],
+  "expected":{
+    "overview":{"actionable":3,"problems":1,"unread":1,"ready":1,"active":1},
+    "remote_overview":{"actionable":1,"problems":0,"unread":1,"ready":2,"active":1},
+    "review":[["local","atlas"],["local","atlas-lead"],["local","gone"]],
+    "report":[["local","atlas","block:done","new-report"]]
+  }
+}
