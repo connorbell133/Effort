@@ -1155,7 +1155,13 @@ fn actual_setup_controls_use_private_action_pipe_and_clear_the_secure_draft() {
     focused_return(&mut rt, "setup-terminal-preview-github-auth");
     until!(node(&tree(&rt), "setup-terminal-confirm").is_some_and(|n| !has_state(&n, "disabled")));
     focused_return(&mut rt, "setup-terminal-confirm");
-    until!(node(&tree(&rt), "setup-terminal-status-github-auth").is_some());
+    until!(
+        node(&tree(&rt), "setup-terminal-status-github-auth").is_some_and(|n| n["name"]
+            .as_str()
+            .is_some_and(|name| name.contains("Opened in Terminal")))
+    );
+    rt.settle_all();
+    rt.frame(0.0);
     let notice = rect(&rt, "setup-terminal-status-github-auth");
     let github_auth = rect(&rt, "setup-status-github-auth");
     assert_eq!(
