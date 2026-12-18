@@ -461,6 +461,16 @@ impl Client {
         updates
     }
 
+    pub fn live_file_owner(&self, target: &Target) -> (super::HostStatus, Option<u64>) {
+        self.reads.live_file_owner(target)
+    }
+
+    pub fn live_file(&mut self, read: super::Read, epoch: u64) -> Vec<Update> {
+        let updates = self.reads.live_file(read, epoch);
+        self.flush();
+        updates
+    }
+
     pub fn archive_transcript_support(&self, host: &str) -> Option<(super::HostStatus, bool)> {
         self.reads.archive_transcript_support(host)
     }

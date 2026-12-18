@@ -26,6 +26,22 @@ const OPERATIONS = {
   settings: ["settings", p => [p.effort]],
 };
 
+// File destinations stay on the configured owner. Both desktop methods must be explicit
+// capabilities before this private relay offers lookup or preview.
+const LIVE_FILE_METHODS = { "file.find": "findFiles", "file.read": "readFile" };
+const filePath = value => typeof value === "string" && value.length > 0 && value.length <= 4096 && !value.includes("\0");
+
+function liveFileArgs(op, params) {
+  const { effort, block, path, paths } = params ?? {};
+  if (typeof effort !== "string" || !/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(effort)
+    || typeof block !== "string" || !/^block:[\w-]{1,64}$/.test(block)) return null;
+  if (op === "file.find") {
+    return Array.isArray(paths) && paths.length > 0 && paths.length <= 200 && paths.every(filePath)
+      ? [effort, block, paths] : null;
+  }
+  return filePath(path) ? [effort, block, path] : null;
+}
+
 // Private Rune relay capability. The owner already exposes the desktop method "folders".
 const DESKTOP_FOLDERS = "desktop.folders";
 
@@ -205,6 +221,8 @@ export function relay({ config, password, selector, version = "", HostConnection
     }) };
   }
 
+  const offersLiveFiles = () => connection.methods?.has("findFiles") && connection.methods.has("readFile");
+
   function offersFolders() {
     return greeted && !done && ownerAdvertised
       && (connection.status.state === "up" || connection.status.state === "outdated")
@@ -231,12 +249,14 @@ export function relay({ config, password, selector, version = "", HostConnection
   }
 
   const offersReport = () => connection.methods?.has("archived") && connection.methods.has("readFile");
+
   async function answer({ id, op, params = {}, archiveTranscript = false }) {
     if (op === "ping") {
       // Only what this host's bridge lists, as the desktop checks before a call. A bridge too old to list is not limited.
       const offered = Object.keys(OPERATIONS).filter(name => connection.methods?.has(OPERATIONS[name][0]) ?? true);
       if (offersFolders()) offered.push(DESKTOP_FOLDERS);
       if (offersReport()) offered.push(ARCHIVE_REPORT);
+      if (offersLiveFiles()) offered.push(...Object.keys(LIVE_FILE_METHODS));
       const projectOwner = currentProjectOwner();
       if (projectOwner) offered.push(...projectOperations);
       return write({ id, result: { runtime: "typescript", projectOwner, archiveTranscriptScope: true, peerSetupStatus: setupSupported(), protocol: { version: 1, operations: offered } } });
@@ -259,6 +279,18 @@ export function relay({ config, password, selector, version = "", HostConnection
         if (!done) refuse("host_failed", "Could not check setup for this connection.");
       }
       return;
+    }
+    if (Object.hasOwn(LIVE_FILE_METHODS, op)) {
+      if (!offersLiveFiles()) return refuse("unsupported_operation", "This owner does not offer live File reads.");
+      const args = liveFileArgs(op, params);
+      if (!args) return refuse("invalid_request", "An exact conversation and file path are required.");
+      try {
+        const result = await connection.call(LIVE_FILE_METHODS[op], args);
+        if (done || !offersLiveFiles() || result === null) return refuse("unavailable", "The file is unavailable.");
+        return write({ version: 1, id, result });
+      } catch {
+        return refuse("unavailable", "The file is unavailable.");
+      }
     }
     if (op === ARCHIVE_REPORT) {
       if (!offersReport()) return refuse("unsupported_operation", "This owner does not offer archived report reads.");

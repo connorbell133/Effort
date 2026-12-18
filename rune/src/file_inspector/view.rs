@@ -19,8 +19,24 @@ const CODE: Icon = Icon {
 
 pub type Dispatch<S> = fn(&mut S, u64, Action, &mut Tx);
 
+fn source_language(path: &str) -> String {
+    let name = path.rsplit('/').next().unwrap_or("").to_ascii_lowercase();
+    let language = match name.as_str() {
+        "dockerfile" | "makefile" => name.as_str(),
+        _ => name
+            .rsplit_once('.')
+            .filter(|(stem, _)| !stem.is_empty())
+            .map_or("text", |(_, ext)| ext),
+    };
+    match language {
+        "mdx" | "mdown" | "mkd" => "markdown".into(),
+        other => other.to_owned(),
+    }
+}
+
 /// The inspector shell owns the File tab and close, focus, and split layout. This renders only
-/// the File body. Use the shared read-only Markdown renderer for `markdown`.
+/// the File body. Both callers use read-only Markdown and source rendering. The first
+/// argument to the source callback is the language of the owner-resolved path.
 pub fn region<S: 'static>(
     inspector: &Inspector,
     p: &Palette,
@@ -41,7 +57,6 @@ pub fn region<S: 'static>(
         format!("File: {name}")
     };
     let purpose = match file.selection.origin {
-        #[cfg(test)]
         Origin::Live => format!("File preview for {context}."),
         Origin::ArchivedReport(_) => format!("Archived report preview for {context}."),
     };
@@ -154,11 +169,9 @@ pub fn region<S: 'static>(
                     .px(16.0)
                     .py(12.0)
                     .child(markdown(source, file.view)),
-                Content::Text { text: source, .. } => col()
-                    .w_full()
-                    .px(12.0)
-                    .py(4.0)
-                    .child(source_view(file.display_path(), source, file.view).w_full()),
+                Content::Text { text: source, .. } => col().w_full().px(12.0).py(4.0).child(
+                    source_view(&source_language(file.display_path()), source, file.view).w_full(),
+                ),
                 #[cfg(test)]
                 Content::Image(pixels) => {
                     let (width, height) = pixels.size();

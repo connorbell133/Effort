@@ -5696,3 +5696,164 @@ fn inspector_metadata_disambiguates_rows_and_only_focused_return_activates() {
     focused(&rt, &finished);
     assert!(rt.take_url_requests().is_empty());
 }
+
+#[test]
+fn live_file_opens_only_discovered_text_for_the_selected_conversation() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/fixtures/rune/live-file/relay.py"
+    );
+    for (size, dark) in [
+        ((1280.0, 800.0), false),
+        ((960.0, 640.0), false),
+        ((1280.0, 800.0), true),
+    ] {
+        let mut rt = rune::App::new(shell()).headless_runtime(size, Env::new(dark, 1.0));
+        rt.frame(0.0);
+        let p = theme::Palette::new(dark);
+        rt.update(|s, _| {
+            let owners = ["studio", "attic", "local"].map(|host| {
+                (
+                    host.into(),
+                    vec!["python3".into(), script.into(), host.into()],
+                )
+            });
+            s.connect(owners.into(), std::sync::Arc::new(|| {}));
+        });
+        let studio = Target::worker("studio", "Inspector proof", "block:agent");
+        let attic = Target::worker("attic", "Inspector proof", "block:agent");
+        let local = Target::worker("local", "Inspector proof", "block:agent");
+        let link = |target: &Target| {
+            format!(
+                "{}:8",
+                crate::model::item_key("live-file-link", target, "file-message")
+            )
+        };
+        let studio_link = link(&studio);
+        rt.update(|s, tx| s.open(studio.clone(), tx));
+        pump(
+            &mut rt,
+            "the Studio owner resolves its File destination",
+            |nodes| node(nodes, &studio_link).is_some(),
+        );
+        let nodes = tree(&rt);
+        let action = node(&nodes, &studio_link).unwrap();
+        assert_eq!(action["name"], "sample.md");
+        assert!(
+            action["description"]
+                .as_str()
+                .unwrap()
+                .contains("Proof agent in effort Inspector proof on host studio")
+        );
+        assert!(!nodes.iter().any(|n| n["name"] == "unresolved.md"));
+        act(&mut rt, &studio_link, Action::Click);
+        pump(&mut rt, "Studio's own report", |nodes| {
+            nodes.iter().any(|n| n["name"] == "studio synthetic File")
+        });
+        let header = studio.key("file-header");
+        assert_eq!(rect(&rt, &header)[3], 40.0);
+        act(&mut rt, &studio.key("file-source"), Action::Click);
+        assert!(
+            !tree(&rt)
+                .iter()
+                .any(|n| n["name"] == "studio synthetic File")
+        );
+        let mode = element(&rt, &studio.key("file-view"));
+        assert_eq!(mode.fill, p.input.alpha(p.input.a * 0.4));
+        let selected = element(&rt, &studio.key("file-source"));
+        assert_eq!(
+            selected.fill,
+            if dark {
+                p.input.alpha(p.input.a * 0.72)
+            } else {
+                p.bg
+            }
+        );
+        assert_eq!(element(&rt, &studio.key("file-rendered")).fill.a, 0.0);
+        let frame = rt
+            .elements()
+            .into_iter()
+            .find(|el| {
+                el.key.as_ref().is_some_and(|key| {
+                    key.starts_with(&format!("{}:", studio.key("live-file-source-frame")))
+                        && el.label.as_deref() == Some("Code block")
+                })
+            })
+            .expect("Source uses the same read-only code block frame as the renderer");
+        let frame_key = frame.key.as_ref().unwrap();
+        assert_eq!(
+            frame.fill,
+            if dark {
+                p.input.alpha(p.input.a * 0.32)
+            } else {
+                p.secondary
+            }
+        );
+        let body = rect(&rt, &studio.key("file-content"));
+        assert!((frame.rect[0] - body[0] - 12.0).abs() < 0.5);
+        assert!((frame.rect[1] - body[1] - 4.0).abs() < 0.5);
+        assert!((frame.rect[2] - body[2] + 24.0).abs() < 0.5);
+        let ink = element(&rt, &studio.key("file-source-code"));
+        assert!(
+            ink.text
+                .as_deref()
+                .unwrap()
+                .starts_with("# studio synthetic File")
+        );
+        let font = ink.text_style.unwrap();
+        assert!((font.line_height - font.size * 1.375).abs() < 0.1);
+        assert!((ink.rect[0] - frame.rect[0] - 15.4).abs() < 0.5);
+        assert!((ink.rect[1] - frame.rect[1] - 43.8).abs() < 0.5);
+        assert!(ink.wrap);
+        let nodes = tree(&rt);
+        assert!(node(&nodes, &format!("{frame_key}:wrap")).is_some());
+        assert!(node(&nodes, &format!("{frame_key}:copy")).is_some());
+        assert!(node(&nodes, &format!("{frame_key}:run")).is_none());
+        act(&mut rt, &format!("{frame_key}:wrap"), Action::Click);
+        assert!(!element(&rt, &studio.key("file-source-code")).wrap);
+        assert!(node(&tree(&rt), &studio.key("file-source-code")).is_some());
+        act(&mut rt, &format!("{frame_key}:wrap"), Action::Click);
+        assert!(element(&rt, &studio.key("file-source-code")).wrap);
+        assert!(node(&tree(&rt), &studio.key("file-source-code")).is_some());
+        act(&mut rt, &studio.key("live-file-close"), Action::Click);
+        assert!(node(&tree(&rt), &studio.key("file-region")).is_none());
+        assert_eq!(
+            read(&mut rt, |s| s.nav.open_target().cloned()),
+            Some(studio)
+        );
+        // Closing the file returns to the previous inspector tab. Dismiss the narrow
+        // sheet before choosing another worker from the underlying conversation.
+        if read(&mut rt, |s| s.sheet_open) {
+            press(&mut rt, Key::Escape);
+        }
+
+        let attic_link = link(&attic);
+        rt.update(|s, tx| s.open(attic.clone(), tx));
+        pump(&mut rt, "Attic's namesake File destination", |nodes| {
+            node(nodes, &attic_link).is_some()
+        });
+        assert!(node(&tree(&rt), &studio_link).is_none());
+        act(&mut rt, &attic_link, Action::Click);
+        pump(&mut rt, "Attic's own report", |nodes| {
+            nodes.iter().any(|n| n["name"] == "attic synthetic File")
+        });
+        assert!(
+            !tree(&rt)
+                .iter()
+                .any(|n| n["name"] == "studio synthetic File")
+        );
+
+        rt.update(|s, tx| s.open(local.clone(), tx));
+        pump(
+            &mut rt,
+            "Local's transcript without a File capability",
+            |nodes| {
+                nodes
+                    .iter()
+                    .any(|n| n["name"] == "Preview ./sample.md and ./unresolved.md.")
+            },
+        );
+        assert!(node(&tree(&rt), &link(&local)).is_none());
+        assert!(node(&tree(&rt), &attic.key("file-region")).is_none());
+    }
+}

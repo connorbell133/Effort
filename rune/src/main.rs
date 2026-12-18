@@ -12,6 +12,7 @@ mod fixture;
 mod inspector;
 mod integrations;
 mod live;
+mod live_file;
 mod local_snapshot;
 mod model;
 mod navigation;
@@ -58,6 +59,7 @@ pub struct Shell {
     /// narrow sheet is open, and whether the open burst's Config disclosure is expanded.
     panel: Panel,
     inspector: inspector::Inspector,
+    live_files: live_file::LiveFiles,
     /// The sidebar's two open states, kept apart as `SidebarProvider` keeps them, and the wide
     /// window's chosen width.
     sidebar: sidebar::Sidebar,
@@ -111,6 +113,19 @@ pub enum Panel {
     Changes,
 }
 
+impl Panel {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Session => "session",
+            Self::Inbox => "inbox",
+            Self::Work => "work",
+            Self::Blocks => "blocks",
+            Self::Bursts => "bursts",
+            Self::Changes => "changes",
+        }
+    }
+}
+
 impl Shell {
     fn from_fixture() -> Self {
         let trace = fixture::trace();
@@ -124,6 +139,7 @@ impl Shell {
             open_rex: Default::default(),
             live: None,
             inspector: Default::default(),
+            live_files: Default::default(),
             changes: changes::Changes::default(),
             operator: operator::Operator::default(),
             notes: Default::default(),
@@ -237,6 +253,14 @@ impl Shell {
             self.code = Default::default();
             self.tool_rows = Default::default();
             self.inspector.reset_work();
+            if self
+                .nav
+                .open_target()
+                .is_some_and(|old| self.live_files.filename(old).is_some())
+            {
+                self.sheet_open = false;
+            }
+            self.live_files.leave();
             self.transcript_controls.leave();
         }
         self.keep_scroll(next, tx);
@@ -351,6 +375,7 @@ fn shell() -> AppSpec<Shell> {
                 | s.follow_launch_link(tx)
                 | s.open_clicked(tx)
                 | s.poll(now, tx)
+                | s.sync_live_files()
                 | s.poll_burst_choices(now, tx)
                 | s.poll_global_setup(tx)
                 | s.poll_add_project()

@@ -311,13 +311,24 @@ pub(crate) fn block(
         settled,
         p,
     );
-    let code = if wrapped {
-        let ink = if file_source {
+    let code = if file_source {
+        // Keep the source ink in the same keyed subtree as its wrapping changes.
+        // Reparenting the ink leaves an exiting copy with its stable File ID.
+        let ink = if wrapped {
             ink.wrap_anywhere()
         } else {
-            ink.wrap()
+            ink.nowrap()
         };
-        col().px(14.4).py(12.8).child(ink)
+        let viewport = col()
+            .key(format!("{key}:scroll"))
+            .child(col().px(14.4).py(12.8).child(ink));
+        if wrapped {
+            viewport
+        } else {
+            viewport.scroll_x()
+        }
+    } else if wrapped {
+        col().px(14.4).py(12.8).child(ink.wrap())
     } else {
         col()
             .key(format!("{key}:scroll"))

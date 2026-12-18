@@ -105,6 +105,16 @@ pub enum Read {
         session: String,
         block: String,
     },
+    FileLookup {
+        target: Target,
+        paths: Vec<String>,
+        generation: u64,
+    },
+    LiveFile {
+        target: Target,
+        path: String,
+        generation: u64,
+    },
     /// `screen`: the selected worker's terminal text, which the renderer's `BlockScreen` shows
     /// in place of a conversation that has none. Read-only.
     Screen {
@@ -149,9 +159,10 @@ impl Read {
             | Self::BurstCheck { session, .. }
             | Self::Diff { session, .. }
             | Self::Archived { session } => Some(session),
-            Self::ArchiveTranscript { target, .. } | Self::ArchiveReport { target, .. } => {
-                Some(&target.session)
-            }
+            Self::ArchiveTranscript { target, .. }
+            | Self::ArchiveReport { target, .. }
+            | Self::FileLookup { target, .. }
+            | Self::LiveFile { target, .. } => Some(&target.session),
             Self::ComposerCommands(scope) | Self::ComposerModels(scope) => {
                 Some(&scope.target.session)
             }
@@ -166,6 +177,8 @@ impl Read {
             Self::Board { .. } => "board",
             Self::Transcript { .. } | Self::ArchiveTranscript { .. } => "transcript.slice",
             Self::Session { .. } => "transcript.session",
+            Self::FileLookup { .. } => "file.find",
+            Self::LiveFile { .. } => "file.read",
             Self::Screen { .. } => "screen",
             Self::Preview {
                 action: "doctor", ..
@@ -379,6 +392,17 @@ pub enum Update {
     Session {
         target: Target,
         details: Value,
+    },
+    FileLookup {
+        target: Target,
+        generation: u64,
+        paths: Vec<Option<String>>,
+    },
+    LiveFile {
+        target: Target,
+        generation: u64,
+        path: String,
+        content: Option<(String, bool)>,
     },
     /// The last [`SCREEN_LINES`] lines of the selected worker's terminal.
     Screen {
@@ -702,7 +726,10 @@ impl Reads {
         }
         if matches!(
             read,
-            Read::ArchiveTranscript { .. } | Read::ArchiveReport { .. }
+            Read::ArchiveTranscript { .. }
+                | Read::ArchiveReport { .. }
+                | Read::FileLookup { .. }
+                | Read::LiveFile { .. }
         ) {
             link.latest.remove(&read);
         }
@@ -860,6 +887,60 @@ impl Reads {
                     target,
                     details: details.clone(),
                 }),
+            Read::FileLookup {
+                target,
+                paths,
+                generation,
+            } => result
+                .as_array()
+                .filter(|files| files.len() == paths.len())
+                .and_then(|files| {
+                    let paths = files
+                        .iter()
+                        .map(|item| {
+                            if item.is_null() {
+                                Some(None)
+                            } else {
+                                canonical_file_path(item).map(Some)
+                            }
+                        })
+                        .collect::<Option<Vec<_>>>()?;
+                    Some(Update::FileLookup {
+                        target: target.clone(),
+                        generation: *generation,
+                        paths,
+                    })
+                }),
+            Read::LiveFile {
+                target,
+                path,
+                generation,
+            } => {
+                let canonical = canonical_file_path(&result["path"]);
+                if canonical.as_deref() != Some(path) {
+                    None
+                } else {
+                    match result["kind"].as_str() {
+                        Some("text") => result["text"]
+                            .as_str()
+                            .filter(|text| text.len() <= 3 * (1 << 20))
+                            .zip(result["truncated"].as_bool())
+                            .map(|(text, truncated)| Update::LiveFile {
+                                target: target.clone(),
+                                generation: *generation,
+                                path: path.clone(),
+                                content: Some((text.to_owned(), truncated)),
+                            }),
+                        Some("image") => Some(Update::LiveFile {
+                            target: target.clone(),
+                            generation: *generation,
+                            path: path.clone(),
+                            content: None,
+                        }),
+                        _ => None,
+                    }
+                }
+            }
             Read::Diff { recorded, .. } => {
                 diff(result).zip(target).map(|(diff, target)| Update::Diff {
                     target,
@@ -1489,6 +1570,45 @@ impl Reads {
         }
     }
 
+    /// File discovery and content come from the same authorized configured desktop owner.
+    pub fn live_file_owner(&self, target: &Target) -> (HostStatus, Option<u64>) {
+        let Some(link) = self.links.get(&target.host) else {
+            return (HostStatus::Disconnected, None);
+        };
+        let epoch = (link.status == HostStatus::Ready
+            && self.selection.as_ref() == Some(target)
+            && target.worker.is_some()
+            && link.can_target(&target.session).is_ok()
+            && ["file.find", "file.read"]
+                .iter()
+                .all(|op| link.operations.iter().any(|got| got == op)))
+        .then_some(link.epoch);
+        (link.status, epoch)
+    }
+
+    pub fn live_file(&mut self, read: Read, epoch: u64) -> Vec<Update> {
+        let target = match &read {
+            Read::FileLookup { target, .. } | Read::LiveFile { target, .. } => target,
+            _ => return vec![],
+        };
+        let host = target.host.clone();
+        if self.live_file_owner(target).1 != Some(epoch) {
+            return vec![failed(&host, read, "unavailable")];
+        }
+        // A new lookup or File selection retires only the older read of that kind.
+        let link = self.links.get_mut(&host).expect("checked File owner");
+        let same_kind = |previous: &Read| {
+            matches!(
+                (&read, previous),
+                (Read::FileLookup { .. }, Read::FileLookup { .. })
+                    | (Read::LiveFile { .. }, Read::LiveFile { .. })
+            )
+        };
+        link.pending.retain(|_, (pending, _)| !same_kind(pending));
+        link.latest.retain(|pending, _| !same_kind(pending));
+        self.request(&host, read).into_iter().collect()
+    }
+
     /// Queues a read if the host can answer it. A missing capability is reported with no frame.
     fn request(&mut self, host: &str, read: Read) -> Option<Update> {
         let link = self.links.get_mut(host)?;
@@ -1532,6 +1652,12 @@ impl Reads {
                 json!({"effort": target.session, "block": target.worker, "query": {"limit": 100}})
             }
             Read::Session { session, block } => json!({"effort": session, "block": block}),
+            Read::FileLookup { target, paths, .. } => {
+                json!({"effort": target.session, "block": target.worker, "paths": paths})
+            }
+            Read::LiveFile { target, path, .. } => {
+                json!({"effort": target.session, "block": target.worker, "path": path})
+            }
             // The desktop's `screenTail`: 64 KiB of the block's screen.
             Read::Screen { block, .. } => json!({"block": block, "bytes": 65536}),
             Read::Preview {
@@ -1606,6 +1732,8 @@ impl Link {
                 read,
                 Read::Transcript { .. }
                     | Read::Session { .. }
+                    | Read::FileLookup { .. }
+                    | Read::LiveFile { .. }
                     | Read::Screen { .. }
                     | Read::Diff { .. }
                     | Read::ComposerCommands(_)
@@ -1650,6 +1778,12 @@ fn failed(host: &str, read: Read, code: &str) -> Update {
         read,
         code: code.into(),
     }
+}
+
+fn canonical_file_path(value: &Value) -> Option<String> {
+    let path = value.as_str()?;
+    (path.starts_with('/') && path.len() <= 4096 && !path.chars().any(char::is_control))
+        .then(|| path.to_owned())
 }
 
 fn string(value: &Value) -> Option<String> {
