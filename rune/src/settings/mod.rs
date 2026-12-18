@@ -837,6 +837,8 @@ impl Shell {
             // The host's global settings are the mic's and Voice's (`crate::settings::voice`).
             Reply::Settings(_) | Reply::Written(_) | Reply::Global(_) => {}
             Reply::Incidents { .. }
+            | Reply::HarnessSettings { .. }
+            | Reply::SetupSkills { .. }
             | Reply::Inspected { .. }
             | Reply::SessionList { .. }
             | Reply::LaunchAgents(_)
@@ -860,6 +862,8 @@ impl Shell {
                 Call::Settings => state.rows = Some(Err(message)),
                 Call::Global => {}
                 Call::Incidents { .. }
+                | Call::HarnessSettings { .. }
+                | Call::SetupSkills { .. }
                 | Call::Inspect { .. }
                 | Call::SessionList { .. }
                 | Call::LaunchAgents
@@ -888,6 +892,8 @@ impl Shell {
                     | Call::Global
                     | Call::Project
                     | Call::Incidents { .. }
+                    | Call::HarnessSettings { .. }
+                    | Call::SetupSkills { .. }
                     | Call::Inspect { .. }
                     | Call::SessionList { .. }
                     | Call::LaunchAgents

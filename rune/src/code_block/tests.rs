@@ -681,3 +681,234 @@ fn the_saved_code_size_sets_code_only() {
         "{zoomed:?}"
     );
 }
+
+#[test]
+fn run_controls_reuse_the_exact_electron_fence_oracle() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/rune/code-block-run.json"
+    ))
+    .unwrap();
+    let fence = super::run::Fence {
+        source: Target::worker("local", "fixture", "block:sample-a"),
+        message: "fixture:message/1".into(),
+        ordinal: 0,
+    };
+    for case in fixture["run"].as_array().unwrap() {
+        let code = case["code"].as_str().unwrap();
+        let lang = case["language"].as_str().unwrap();
+        let ready = case["provider"].as_bool().unwrap();
+        let eligible = case["eligible"].as_bool().unwrap();
+        assert_eq!(super::run::eligible(code, lang), eligible, "{}", case["id"]);
+        let control = fence.control("Fixture worker", ready, code, lang);
+        assert_eq!(control.is_some(), ready && eligible);
+        if let Some(control) = control {
+            assert_eq!(control.id, fixture["actions"]["runControl"]["id"]);
+            assert_eq!(control.name, fixture["actions"]["runControl"]["name"]);
+            assert!(
+                control
+                    .help
+                    .contains("Fixture worker in fixture on host local")
+            );
+            assert!(!control.help.contains("printf"));
+        }
+        if let Some(payload) = case["payload"].as_str() {
+            assert_eq!(super::run::normalize(code), payload);
+        }
+    }
+}
+
+#[test]
+fn run_help_disambiguates_same_language_fences_and_recovers_saved_metadata() {
+    use super::run::Fence;
+
+    let source = Target::worker("local", "Fixture effort", "block:fixture");
+    let first = Fence {
+        source: source.clone(),
+        message: "message:%3A/雪".into(),
+        ordinal: 0,
+    };
+    let second = Fence {
+        ordinal: 1,
+        ..first.clone()
+    };
+    let body = "$ fixture payload";
+    for (number, fence) in [(1, first), (2, second)] {
+        let control = fence.control("Fixture worker", true, body, "SH").unwrap();
+        let scope = "in message \"message:%3A/雪\" from Fixture worker in Fixture effort on host local (worker \"block:fixture\")";
+        assert!(
+            control
+                .help
+                .contains(&format!("code block {number} (sh) {scope}"))
+        );
+        assert!(!control.help.contains(body));
+        assert_eq!(control.id, format!("{}:run", fence.key()));
+
+        let unknown = fence
+            .control("Fixture worker", true, body, "private-fence-tag")
+            .unwrap();
+        assert!(
+            unknown
+                .help
+                .contains(&format!("code block {number} {scope}"))
+        );
+        assert!(!unknown.help.contains("private-fence-tag"));
+
+        let recovered = Fence::from_key(&source, &fence.key()).unwrap();
+        assert_eq!(recovered, fence);
+        assert_eq!(
+            recovered.source_help(Some("Fixture worker"), None),
+            format!("code block {number} {scope}")
+        );
+        assert!(
+            Fence::from_key(
+                &Target::worker("local", "Other effort", "block:fixture"),
+                &fence.key()
+            )
+            .is_none()
+        );
+    }
+}
+
+#[test]
+fn explicit_run_and_receipt_use_the_same_worker_in_the_real_window() {
+    use crate::tests::{labelled, open_by_keyboard, press, pump, read};
+    use rune::{Key, KeyEvent, Mods};
+    use std::sync::Arc;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("eft393-run-proof-{nonce}"));
+    std::fs::create_dir(&dir).unwrap();
+    let saved = dir.join("synthetic-run.json");
+    let relay = [
+        "node".into(),
+        "--input-type=module".into(),
+        "-e".into(),
+        include_str!("../../../tests/fixtures/rune/code-block-run-relay.mjs").into(),
+        dir.to_str().unwrap().into(),
+    ];
+    let mut rt = window_sized((1216.0, 800.0));
+    let target = Target::worker("local", "Run fixture", "block:source");
+    let opened = Target::worker("local", "Run fixture", "block:opened");
+    let parent = Target::session("local", "Run fixture");
+    rt.update(|s, _| {
+        s.connect(vec![("local".into(), relay.to_vec())], Arc::new(|| {}));
+        s.history.set_folder(parent.key("session"), true);
+    });
+    pump(&mut rt, "synthetic board", |nodes| {
+        node(nodes, &target.key("worker")).is_some()
+    });
+    open_by_keyboard(&mut rt, &target);
+    let key = format!(
+        "{}:message:fixture%3Amessage%2F1:0",
+        target.key("code-block")
+    );
+    let button = format!("{key}:run");
+    pump(&mut rt, "Run button", |nodes| {
+        node(nodes, &button).is_some()
+    });
+    let assert_control = |action: &Value, name: &str, effect: &str| {
+        assert_eq!(action["role"], "button");
+        assert_eq!(action["name"], name);
+        let help = action["description"].as_str().unwrap();
+        assert!(help.contains(effect), "{help}");
+        assert!(
+            help.contains(
+                "code block 1 (sh) in message \"fixture:message/1\" from Synthetic worker in Run fixture on host local (worker \"block:source\")"
+            ),
+            "{help}"
+        );
+        assert!(!help.contains("fixture only"));
+        let actions = action["actions"].as_array().unwrap();
+        assert!(actions.iter().any(|kind| kind == "click"));
+        assert!(actions.iter().any(|kind| kind == "focus"));
+    };
+    let action = node(&tree(&rt), &button).unwrap();
+    assert_control(&action, "Run in a new shell block", "working directory");
+    assert!(!has_state(&action, "disabled"));
+    // The native Mac host restricts Tab to fields and lists when Keyboard navigation is off.
+    rt.set_full_keyboard_access(false);
+    act(&mut rt, &button, Action::Focus);
+    assert!(has_state(&node(&tree(&rt), &button).unwrap(), "focused"));
+    let wrap = format!("{key}:wrap");
+    let copy = format!("{key}:copy");
+    for next in [&wrap, &copy] {
+        press(&mut rt, Key::Tab);
+        assert!(
+            has_state(&node(&tree(&rt), next).unwrap(), "focused"),
+            "Tab reaches {next}"
+        );
+    }
+    for next in [&wrap, &button] {
+        rt.key(KeyEvent {
+            key: Key::Tab,
+            mods: Mods {
+                shift: true,
+                ..Default::default()
+            },
+        });
+        rt.frame(0.0);
+        assert!(
+            has_state(&node(&tree(&rt), next).unwrap(), "focused"),
+            "Shift+Tab reaches {next}"
+        );
+    }
+    assert!(!saved.exists(), "render and focus cannot dispatch Run");
+    press(&mut rt, Key::Enter);
+
+    let status = format!("{key}:run-status");
+    let check = format!("{key}:run-receipt");
+    pump(&mut rt, "explicit receipt after reconnect", |nodes| {
+        labelled(
+            nodes,
+            &status,
+            "Run is unconfirmed. Check the original owner for its receipt.",
+        ) && node(nodes, &check).is_some_and(|node| !has_state(&node, "disabled"))
+    });
+    assert!(saved.exists());
+    let rejected = node(&tree(&rt), &button).unwrap();
+    assert!(has_state(&rejected, "disabled"));
+    let before = std::fs::read(&saved).unwrap();
+    assert_control(
+        &node(&tree(&rt), &check).unwrap(),
+        "Check receipt",
+        "Sends no command.",
+    );
+    act(&mut rt, &copy, Action::Focus);
+    press(&mut rt, Key::Tab);
+    assert!(
+        has_state(&node(&tree(&rt), &check).unwrap(), "focused"),
+        "Tab reaches check"
+    );
+    press(&mut rt, Key::Enter);
+    let open = format!("{key}:run-open");
+    pump(&mut rt, "correlated synthetic Run receipt", |nodes| {
+        labelled(nodes, &open, "Open")
+    });
+    assert_eq!(
+        read(&mut rt, |s| s.nav.open_target().cloned()),
+        Some(target)
+    );
+    assert_eq!(std::fs::read(&saved).unwrap(), before);
+    assert_control(
+        &node(&tree(&rt), &open).unwrap(),
+        "Open",
+        "verified shell block \"block:opened\" in the original effort.",
+    );
+    act(&mut rt, &copy, Action::Focus);
+    press(&mut rt, Key::Tab);
+    assert!(
+        has_state(&node(&tree(&rt), &open).unwrap(), "focused"),
+        "Tab reaches open"
+    );
+    press(&mut rt, Key::Enter);
+    assert_eq!(
+        read(&mut rt, |s| s.nav.open_target().cloned()),
+        Some(opened)
+    );
+    drop(rt);
+    std::fs::remove_dir_all(dir).unwrap();
+}

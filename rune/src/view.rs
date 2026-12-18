@@ -2645,6 +2645,7 @@ pub(crate) fn transcript_messages(
             format!("{messages}:{i}"),
             &line.text,
             &to,
+            false,
             p,
         );
         let author = format!("{}:{i}", target.key("message-author"));
@@ -2950,6 +2951,9 @@ fn deliveries(s: &Shell, target: &Target, worker: &Worker, mut lane: El, p: &Pal
             );
         }
         lane = lane.child(meta);
+    }
+    for notice in crate::code_block::run_recoveries(s, target, p) {
+        lane = lane.child(notice);
     }
     lane
 }
