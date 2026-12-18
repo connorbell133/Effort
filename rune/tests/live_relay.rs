@@ -65,6 +65,7 @@ fn read_worker(client: &mut Client, block: &str) -> Value {
                 | Update::Config { .. }
                 | Update::ConfigChanged { .. }
                 | Update::ConnectionInventory(_)
+                | Update::PeerSetupReply { .. }
                 | Update::ConnectionReply { .. }
                 | Update::Connection { .. }
                 | Update::PeerTopology { .. }
