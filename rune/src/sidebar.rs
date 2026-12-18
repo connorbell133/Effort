@@ -3,14 +3,16 @@
 //! (`chat_thread_sidebar_open`, `chat_thread_sidebar_width`). The narrow window's drawer is
 //! never saved, as `SidebarProvider` keeps `openMobile` apart from `open`.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 
-use rune::{Drag, Phase, Tx};
+use rune::{Drag, Phase, TextEdit, Tx};
 use serde_json::{Value, json};
 
 use crate::Shell;
 use crate::engine::recovery::write_atomic;
+use crate::model::{Session, Status, Target, Worker};
 use crate::theme;
 
 const OPEN: &str = "chat_thread_sidebar_open";
@@ -31,8 +33,221 @@ pub struct Sidebar {
     pub width: Option<f32>,
     /// A drag past the collapse point: drawn out of the row, collapsed on release.
     pub collapsing: bool,
+    /// Sidebar selection is display-only and does not modify the Board or selected worker.
+    pub scope: Option<Scope>,
+    pub search: TextEdit,
+    pub scope_menu: bool,
+    pub bursts_menu: Option<Target>,
+    pub show: Option<Show>,
+    pub sort: Option<Sort>,
+    pub folded_hosts: HashSet<String>,
+    pub folded_bursts: HashSet<Target>,
+    pub expanded_rest: HashSet<(Target, Show)>,
     /// Where the state is saved, once the window has a state folder.
     saved: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Scope {
+    Other,
+    Project { host: String, key: String },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Show {
+    Active,
+    NeedsYou,
+    All,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sort {
+    Status,
+    Recent,
+    Name,
+}
+
+impl Sidebar {
+    pub fn query(&self) -> String {
+        self.search.text.trim().to_lowercase()
+    }
+
+    pub fn bursts_open(&self, session: &Session) -> bool {
+        !self.query().is_empty()
+            || !self
+                .folded_bursts
+                .contains(&Target::session(&session.host, &session.id))
+    }
+
+    pub fn rest_open(&self, session: &Session, show: Show) -> bool {
+        self.expanded_rest
+            .contains(&(Target::session(&session.host, &session.id), show))
+    }
+}
+
+impl Shell {
+    pub fn sidebar_show(&self) -> Show {
+        self.sidebar.show.unwrap_or(if self.live.is_some() {
+            Show::Active
+        } else {
+            Show::All
+        })
+    }
+
+    pub fn sidebar_scope_for(&self, target: &Target) -> Scope {
+        match self
+            .dashboard
+            .listing(target)
+            .and_then(|row| row.project.as_ref())
+        {
+            Some(key) => Scope::Project {
+                host: target.host.clone(),
+                key: key.clone(),
+            },
+            None => Scope::Other,
+        }
+    }
+
+    pub fn sidebar_effective_scope(&self) -> Option<Scope> {
+        self.sidebar.scope.clone().or_else(|| {
+            self.live
+                .as_ref()
+                .and_then(|_| self.nav.open_target())
+                .map(|t| self.sidebar_scope_for(t))
+        })
+    }
+
+    pub fn sidebar_projects(&self) -> Vec<(Scope, String)> {
+        let mut projects = Vec::new();
+        for row in self.dashboard.portfolio.iter().filter(|row| row.live) {
+            if let Some(key) = &row.project {
+                let scope = Scope::Project {
+                    host: row.host.clone(),
+                    key: key.clone(),
+                };
+                if !projects.iter().any(|(old, _)| old == &scope) {
+                    projects.push((
+                        scope,
+                        row.project_name.clone().unwrap_or_else(|| key.clone()),
+                    ));
+                }
+            }
+        }
+        projects.sort_by(|(_, label_a), (_, label_b)| {
+            label_a.to_lowercase().cmp(&label_b.to_lowercase())
+        });
+        projects
+    }
+
+    pub fn sidebar_session_matches(&self, session: &Session, query: &str) -> bool {
+        if query.is_empty() {
+            return true;
+        }
+        session.name.to_lowercase().contains(query)
+            || session
+                .label
+                .as_ref()
+                .is_some_and(|label| label.to_lowercase().contains(query))
+            || session.workers.iter().any(|w| {
+                w.role.as_deref() == Some("orchestrator")
+                    && (w.name.to_lowercase().contains(query) || "orchestrator".contains(query))
+            })
+    }
+
+    pub fn sidebar_sessions(&self) -> Vec<&Session> {
+        let query = self.sidebar.query();
+        let scope = self.sidebar_effective_scope();
+        self.nav
+            .sessions
+            .iter()
+            .filter(|session| {
+                let target = Target::session(&session.host, &session.id);
+                let actual = self.sidebar_scope_for(&target);
+                // Preserve the older all-host fixture until its operator chooses an explicit scope.
+                let scoped = scope.as_ref().is_none_or(|scope| *scope == actual);
+                scoped
+                    && (self.sidebar_session_matches(session, &query)
+                        || session
+                            .workers
+                            .iter()
+                            .any(|w| w.name.to_lowercase().contains(&query))
+                        || (self.live.is_some() && self.dashboard.home(&target).is_none()))
+            })
+            .collect()
+    }
+
+    /// Returns the main group and the folded out-of-preset rows, in their displayed order.
+    pub fn sidebar_worker_rows<'a>(
+        &self,
+        session: &'a Session,
+    ) -> (Vec<&'a Worker>, Vec<&'a Worker>) {
+        let query = self.sidebar.query();
+        let self_match = self.sidebar_session_matches(session, &query);
+        let show = self.sidebar_show();
+        let mut rows = Vec::new();
+        let mut rest = Vec::new();
+        for worker in &session.workers {
+            let target = Target::worker(&session.host, &session.id, &worker.id);
+            let status = session.status_of(worker);
+            let finished = matches!(status, Status::Done | Status::Accepted | Status::Exited);
+            let visible = if !query.is_empty() {
+                self_match || worker.name.to_lowercase().contains(&query)
+            } else {
+                show == Show::All
+                    || self.nav.open_target() == Some(&target)
+                    || status == Status::NeedsYou
+                    || (show == Show::Active
+                        && (!finished || self.operator.unread_report(session, &worker.id)))
+            };
+            if visible {
+                rows.push(worker);
+            } else if query.is_empty() {
+                rest.push(worker);
+            }
+        }
+        let sort = self
+            .sidebar
+            .sort
+            .or(self.live.is_some().then_some(Sort::Status));
+        let rank = |worker: &Worker| match session.status_of(worker) {
+            Status::NeedsYou => 0,
+            Status::Working => 1,
+            Status::Idle | Status::Unfinished => 2,
+            Status::Done | Status::Accepted => 3,
+            Status::Exited => 4,
+        };
+        let compare = |a: &&Worker, b: &&Worker| match sort {
+            Some(Sort::Name) => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+            Some(Sort::Recent) => b
+                .since
+                .as_deref()
+                .and_then(crate::operator::iso_ms)
+                .cmp(&a.since.as_deref().and_then(crate::operator::iso_ms)),
+            Some(Sort::Status) => rank(a).cmp(&rank(b)),
+            None => std::cmp::Ordering::Equal,
+        };
+        rows.sort_by(compare);
+        rest.sort_by(compare);
+        (rows, rest)
+    }
+
+    pub fn sidebar_first_result(&self) -> Option<Target> {
+        let sessions = self.sidebar_sessions();
+        self.nav.hosts.iter().find_map(|(host, _)| {
+            sessions
+                .iter()
+                .find(|session| &session.host == host)
+                .map(|session| Target::session(&session.host, &session.id))
+        })
+    }
+
+    pub fn sidebar_mark_read(&mut self, target: &Target) {
+        if let Some(session) = self.nav.session(&target.host, &target.session) {
+            for worker in &session.workers {
+                self.operator.visit(session, &worker.id);
+            }
+        }
+    }
 }
 
 impl Sidebar {

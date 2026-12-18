@@ -286,6 +286,11 @@ fn replays_the_navigation_fixture_through_the_window() {
                     "burst-config:",
                     "burst:",
                     "collapse:",
+                    "shelf:",
+                    "bursts:",
+                    "mark-read:",
+                    "bursts-menu:",
+                    "bursts-rest:",
                     "dashboard-more:",
                     "dashboard-tab-",
                     "dashboard-block:",
@@ -296,6 +301,8 @@ fn replays_the_navigation_fixture_through_the_window() {
                 .any(|p| k.starts_with(p))
                     || [
                         "right-panel-toggle",
+                        "project-scope",
+                        "sidebar-clear-search",
                         "sidebar-toggle",
                         "history-back",
                         "history-forward",
@@ -414,7 +421,6 @@ fn namesakes_are_targeted_by_host_qualified_id_after_reordering() {
 #[test]
 fn arrow_keys_move_through_the_sidebar_and_return_opens() {
     let mut rt = window();
-    press(&mut rt, Key::Tab);
     let focused = |rt: &Runtime<Shell>| -> Vec<String> {
         tree(rt)
             .iter()
@@ -422,6 +428,12 @@ fn arrow_keys_move_through_the_sidebar_and_return_opens() {
             .map(|n| n["key"].as_str().unwrap_or("").to_owned())
             .collect()
     };
+    // The newly actionable project selector and search field precede the session list.
+    press(&mut rt, Key::Tab);
+    assert_eq!(focused(&rt), ["project-scope"]);
+    press(&mut rt, Key::Tab);
+    assert_eq!(focused(&rt), ["sidebar-search"]);
+    act(&mut rt, "session:local:atlas", Action::Focus);
     assert_eq!(focused(&rt), ["session:local:atlas"]);
     press(&mut rt, Key::Down);
     press(&mut rt, Key::Down);
@@ -623,6 +635,7 @@ fn matches_the_renderer_geometry() {
             ("sidebar-toggle", [10.0, 12.0, 28.0, 28.0]),
             ("wordmark", [50.0, 16.0, 5089.0 * 20.0 / 1495.0, 20.0]),
             ("project-scope", [8.0, 60.0, 255.0, 32.0]),
+            ("sidebar-search", [40.0, 100.0, 183.0, 24.0]),
             ("sidebar-list", [0.0, 136.0, 271.0, 368.0]),
             ("shelf:local", [10.0, 136.0, 251.0, 32.0]),
             ("session:local:atlas", [8.0, 177.0, 255.0, 32.0]),
@@ -3381,4 +3394,145 @@ for line in sys.stdin:
     );
     assert_eq!(read(&mut rt, |s| s.drafts[&bw].text.clone()), draft);
     assert_eq!(read(&mut rt, |s| s.send_blocked(&bw)), None);
+}
+
+#[test]
+fn sidebar_search_filters_workers_and_matches_both_hosts_without_changing_the_draft() {
+    let mut rt = observed((960.0, 600.0));
+    let local = Target::worker("local", "atlas", "b");
+    let studio = Target::worker("studio", "atlas", "b");
+    rt.update(|s, tx| {
+        s.open(local.clone(), tx);
+        s.drafts.insert(local.clone(), TextEdit::new("Keep local"));
+    });
+    act(&mut rt, "sidebar-search", Action::Focus);
+    press(&mut rt, Key::Text("Worker B".into()));
+    let nodes = tree(&rt);
+    assert!(node(&nodes, &local.key("worker")).is_some());
+    assert!(node(&nodes, &studio.key("worker")).is_some());
+    assert!(node(&nodes, "worker:local:atlas:a").is_none());
+    assert!(node(&nodes, "sidebar-clear-search").is_some());
+    press(&mut rt, Key::Down);
+    assert_eq!(
+        read(&mut rt, |s| s.nav.open_target().cloned()),
+        Some(local.clone())
+    );
+    act(&mut rt, "sidebar-search", Action::Focus);
+    press(&mut rt, Key::Escape);
+    assert!(node(&tree(&rt), "worker:local:atlas:a").is_some());
+    assert_eq!(
+        read(&mut rt, |s| s.drafts.get(&local).unwrap().text.clone()),
+        "Keep local"
+    );
+}
+
+#[test]
+fn sidebar_project_scope_is_host_qualified_and_uses_portfolio_identity() {
+    let mut rt = observed((960.0, 600.0));
+    act(&mut rt, "project-scope", Action::Click);
+    let local = Target::session("local", "app").key("sidebar-scope-project");
+    let studio = Target::session("studio", "app").key("sidebar-scope-project");
+    assert!(node(&tree(&rt), &local).is_some());
+    assert!(node(&tree(&rt), &studio).is_some());
+    act(&mut rt, &studio, Action::Click);
+    let nodes = tree(&rt);
+    assert!(node(&nodes, "session:studio:atlas").is_some());
+    assert!(node(&nodes, "session:local:atlas").is_none());
+    assert!(node(&nodes, "session:local:scratch").is_none());
+}
+
+#[test]
+fn sidebar_scope_choice_clears_search_and_selection_but_keeps_the_open_draft() {
+    let mut rt = observed((960.0, 600.0));
+    let local = Target::worker("local", "atlas", "a");
+    let studio = Target::worker("studio", "atlas", "b");
+    rt.update(|s, tx| {
+        s.open(local.clone(), tx);
+        s.drafts
+            .insert(local.clone(), TextEdit::new("Draft to retain"));
+    });
+    act(&mut rt, "project-scope", Action::Click);
+    act(&mut rt, "sidebar-scope-project:local:app", Action::Click);
+    rt.update(|s, _| s.select_worker(&local, &["a".into()], false));
+    act(&mut rt, "sidebar-search", Action::Focus);
+    press(&mut rt, Key::Text("Worker A".into()));
+    assert!(read(&mut rt, |s| s.worker_selection.contains(&local)));
+    assert!(node(&tree(&rt), "sidebar-clear-search").is_some());
+
+    act(&mut rt, "project-scope", Action::Click);
+    act(&mut rt, "sidebar-scope-project:studio:app", Action::Click);
+    let nodes = tree(&rt);
+    assert!(node(&nodes, "sidebar-clear-search").is_none());
+    assert!(node(&nodes, &studio.key("worker")).is_some());
+    assert!(node(&nodes, &local.key("worker")).is_none());
+    assert!(has_state(
+        &node(&nodes, "project-scope").unwrap(),
+        "focused"
+    ));
+    assert!(!read(&mut rt, |s| s.worker_selection.contains(&local)));
+    assert_eq!(
+        read(&mut rt, |s| s.nav.open_target().cloned()),
+        Some(local.clone())
+    );
+    assert_eq!(
+        read(&mut rt, |s| s.drafts.get(&local).unwrap().text.clone()),
+        "Draft to retain"
+    );
+}
+
+#[test]
+fn sidebar_completed_and_other_folds_are_independent_by_preset_and_host() {
+    let mut rt = observed((960.0, 600.0));
+    rt.update(|s, _| {
+        for session in &mut s.nav.sessions {
+            if session.id == "atlas" {
+                session.workers[0].state = "done".into();
+            }
+        }
+    });
+    let local = Target::session("local", "atlas");
+    let studio = Target::session("studio", "atlas");
+    let folded = |rt: &Runtime<Shell>, target: &Target, label: &str| {
+        let n = node(&tree(rt), &target.key("bursts-rest")).unwrap();
+        assert!(n["name"].as_str().unwrap().starts_with(label));
+        !has_state(&n, "expanded")
+    };
+    act(&mut rt, &local.key("bursts-menu"), Action::Click);
+    act(&mut rt, &local.key("bursts-show-NeedsYou"), Action::Click);
+    assert!(folded(&rt, &local, "Other"));
+    act(&mut rt, &local.key("bursts-rest"), Action::Click);
+    assert!(!folded(&rt, &local, "Other"));
+    assert!(folded(&rt, &studio, "Other"));
+    act(&mut rt, &local.key("bursts-menu"), Action::Click);
+    act(&mut rt, &local.key("bursts-show-Active"), Action::Click);
+    assert!(folded(&rt, &local, "Completed"));
+    assert!(folded(&rt, &studio, "Completed"));
+    act(&mut rt, &local.key("bursts-rest"), Action::Click);
+    assert!(!folded(&rt, &local, "Completed"));
+    act(&mut rt, &local.key("bursts-menu"), Action::Click);
+    act(&mut rt, &local.key("bursts-show-NeedsYou"), Action::Click);
+    assert!(!folded(&rt, &local, "Other"));
+    assert!(folded(&rt, &studio, "Other"));
+}
+
+#[test]
+fn sidebar_filter_folds_hidden_workers_and_search_opens_the_host_and_bursts() {
+    let mut rt = observed((960.0, 600.0));
+    let local = Target::session("local", "atlas");
+    act(&mut rt, &local.key("bursts-menu"), Action::Click);
+    act(&mut rt, &local.key("bursts-show-NeedsYou"), Action::Click);
+    let nodes = tree(&rt);
+    assert!(node(&nodes, "worker:local:atlas:a").is_none());
+    assert!(node(&nodes, &local.key("bursts-rest")).is_some());
+    act(&mut rt, &local.key("bursts-rest"), Action::Click);
+    assert!(node(&tree(&rt), "worker:local:atlas:a").is_some());
+    act(&mut rt, &local.key("bursts"), Action::Click);
+    assert!(node(&tree(&rt), "worker:local:atlas:a").is_none());
+    act(&mut rt, "shelf:local", Action::Click);
+    assert!(node(&tree(&rt), "session:local:atlas").is_none());
+    act(&mut rt, "sidebar-search", Action::Focus);
+    press(&mut rt, Key::Text("Worker A".into()));
+    assert!(node(&tree(&rt), "worker:local:atlas:a").is_some());
+    press(&mut rt, Key::Escape);
+    assert!(node(&tree(&rt), "session:local:atlas").is_none());
 }
