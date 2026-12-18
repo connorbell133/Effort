@@ -108,6 +108,16 @@ struct Success {
 }
 
 impl Dashboard {
+    /// Only one dashboard operator popup can own focus. Drafts, submissions and their
+    /// receipts remain attached to their original targets when presentation is replaced.
+    pub(crate) fn close_operator_popups(&mut self) {
+        self.menu = None;
+        self.archive = None;
+        self.burst = None;
+        self.checkout_menu = None;
+        self.checkout_dialog = None;
+    }
+
     pub fn from_fixture() -> Self {
         let trace: Value = serde_json::from_str(FIXTURE).expect("the dashboard fixture is JSON");
         let mut d = Self::default();
@@ -223,7 +233,7 @@ impl Dashboard {
             None
         };
         let read = preview.is_none() && self.live;
-        self.menu = None;
+        self.close_operator_popups();
         self.upkeep_action = action;
         self.upkeep_opener = None;
         self.upkeep_skip.clear();

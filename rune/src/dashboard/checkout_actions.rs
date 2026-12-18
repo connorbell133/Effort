@@ -77,6 +77,23 @@ fn can_dismiss(s: &Shell, submitted: &Submission) -> bool {
             .is_some_and(|l| l.client.usable(&submitted.host, "board", true).is_ok())
 }
 
+/// An unresolved checkout mutation and an upkeep mutation must never operate concurrently
+/// on the same owner effort. Completed checkout receipts stay visible without blocking upkeep.
+pub(super) fn unsettled(s: &Shell, owner: &Target) -> Option<&'static str> {
+    s.live
+        .as_ref()?
+        .client
+        .submissions()
+        .iter()
+        .any(|e| {
+            e.op == "checkout.action"
+                && e.host == owner.host
+                && e.params["effort"] == owner.session
+                && !e.state.finished()
+        })
+        .then_some("A checkout action for this effort is unresolved. Review its result first.")
+}
+
 fn blocked(s: &Shell, selected: &Selection) -> Option<&'static str> {
     let Some(live) = &s.live else {
         return Some(crate::view::UNAVAILABLE);
@@ -183,11 +200,11 @@ pub(super) fn trigger(s: &Shell, viewer: &Target, lane: &Lane, name: El, p: &Pal
         return trigger.aria_disabled(true);
     }
     trigger.on_press(move |s: &mut Shell, _: &mut Tx| {
-        s.dashboard.checkout_menu = if s.dashboard.checkout_menu.as_ref() == Some(&menu) {
-            None
-        } else {
-            Some(menu.clone())
-        };
+        let open = s.dashboard.checkout_menu.as_ref() == Some(&menu);
+        s.dashboard.close_operator_popups();
+        if !open && s.nav.open_target() == Some(&menu.viewer) {
+            s.dashboard.checkout_menu = Some(menu.clone());
+        }
     })
 }
 
@@ -234,7 +251,7 @@ pub(crate) fn menu(s: &Shell, p: &Palette) -> Option<El> {
                 .focusable(true).focus_fill(p.accent).hover_fill(p.accent).min_h(28.0).padding(6.0).radius(6.0)
                 .autofocus().child(text("Review checkout action").font(SM).color(p.fg))
                 .on_press(move |s: &mut Shell, _: &mut Tx| {
-                    s.dashboard.checkout_menu=None;
+                    s.dashboard.close_operator_popups();
                     s.dashboard.checkout_dialog=Some(Dialog::Result{id:id.clone(),opener:opener.clone()});
                 })));
         }
@@ -278,7 +295,7 @@ pub(crate) fn menu(s: &Shell, p: &Palette) -> Option<El> {
         } else {
             item.on_press(move |s: &mut Shell, tx: &mut Tx| {
                 if current(s, &selected) && blocked(s, &selected).is_none() {
-                    s.dashboard.checkout_menu = None;
+                    s.dashboard.close_operator_popups();
                     s.dashboard.checkout_dialog = Some(Dialog::Confirm {
                         selection: Box::new(selected.clone()),
                         error: None,
@@ -520,7 +537,7 @@ pub(super) fn recovery(s: &Shell, target: &Target, p: &Palette) -> Option<El> {
         let opener = item_key("checkout-recovery-open", target, &id);
         let open = opener.clone();
         card=card.child(small_button(opener,&format!("{} · {}",e.params["action"].as_str()?,path),format!("Review the recorded action for {path} in {} on host {}. Does not repeat the operation.",target.session,target.host),None,p)
-            .on_press(move |s: &mut Shell, _: &mut Tx| {s.dashboard.checkout_dialog=Some(Dialog::Result{id:id.clone(),opener:open.clone()});}));
+            .on_press(move |s: &mut Shell, _: &mut Tx| {s.dashboard.close_operator_popups();s.dashboard.checkout_dialog=Some(Dialog::Result{id:id.clone(),opener:open.clone()});}));
     }
     Some(card)
 }

@@ -87,11 +87,11 @@ pub fn actions(s: &Shell, target: &Target, session: &Session, p: &Palette) -> El
                 .focusable(true)
                 .focus_ring(2.0, -2.0, p.ring)
                 .on_press(move |s: &mut Shell, _: &mut Tx| {
-                    s.dashboard.menu = if s.dashboard.menu.as_ref() == Some(&toggle) {
-                        None
-                    } else {
-                        Some(toggle.clone())
-                    };
+                    let open = s.dashboard.menu.as_ref() == Some(&toggle);
+                    s.dashboard.close_operator_popups();
+                    if !open && s.nav.open_target() == Some(&toggle) {
+                        s.dashboard.menu = Some(toggle.clone());
+                    }
                 })
                 .size(24.0, 24.0)
                 .center()
@@ -254,7 +254,7 @@ fn upkeep_unavailable(s: &Shell, target: &Target, action: Upkeep) -> Option<&'st
 }
 
 fn open_upkeep(s: &mut Shell, tx: &mut Tx, target: &Target, action: Upkeep, opener: &str) {
-    if upkeep_unavailable(s, target, action).is_some() {
+    if upkeep_unavailable(s, target, action).is_some() || s.nav.open_target() != Some(target) {
         return;
     }
     let read = s.dashboard.open_upkeep(target, action);
@@ -1578,8 +1578,10 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
     // Fixture mode has no engine: Confirm only says what it would send.
     let suffix = if live { "" } else { UNAVAILABLE };
     let sending = a.id.is_some();
+    let checkout_unsettled = super::checkout_actions::unsettled(s, target);
     let ready = live
         && !sending
+        && checkout_unsettled.is_none()
         && (!matches!(action, Upkeep::Sweep | Upkeep::Retire) || plan_count > 0)
         && upkeep_unavailable(s, target, action).is_none()
         && matches!(request, Some(Ok(_)));
@@ -1593,6 +1595,7 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
         _ if sending => {
             format!("The last {action_title} reply was lost. Dismiss it before confirming again.")
         }
+        _ if checkout_unsettled.is_some() => checkout_unsettled.unwrap().to_owned(),
         Some(Ok(params)) if live => format!(
             "{} {} on host {}: sends upkeep.apply once, with only the {} resource{} this preview listed.",
             if action == Upkeep::Archive {

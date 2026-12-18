@@ -2506,7 +2506,12 @@ for line in sys.stdin:
     elif op == "checkout.action":
         with open(log, "a") as out:
             out.write(json.dumps(params, sort_keys=True) + "\n")
-        answer({"command":params["action"],"path":params["path"],"parent":None,"branch":"fixture","commit":"fixture","state":None,"conflicts":[],"output":{},"text":"Fixture checkout result","exitCode":0})
+        def checkout_later(rid=request["id"], params=params):
+            while os.path.exists(log + ".checkout-hold"):
+                time.sleep(0.02)
+            result = {"command":params["action"],"path":params["path"],"parent":None,"branch":"fixture","commit":"fixture","state":None,"conflicts":[],"output":{},"text":"Fixture checkout result","exitCode":0}
+            say({"version": 1, "id": rid, "result": result})
+        threading.Thread(target=checkout_later, daemon=True).start()
     elif op == "upkeep.preview" and params["action"] in ("sweep", "retire"):
         action = params["action"]
         lines = ["would retire Worker A", "would retire Worker B"]
@@ -3660,10 +3665,7 @@ fn advanced_dashboard_burst_binds_launch_to_checked_dependency_and_run_only_skil
     let _ = std::fs::remove_file(log);
 }
 
-#[test]
-fn checkout_lane_actions_confirm_exact_identity_before_fake_owner_dispatch() {
-    let log = std::env::temp_dir().join(format!("rune-checkout-actions-ui-{}", std::process::id()));
-    let _ = std::fs::remove_file(&log);
+fn checkout_action_fixture() -> String {
     let mut fixture: Value = serde_json::from_str(crate::dashboard::FIXTURE).unwrap();
     let board = fixture["boards"]
         .as_array_mut()
@@ -3685,7 +3687,14 @@ fn checkout_lane_actions_confirm_exact_identity_before_fake_owner_dispatch() {
             };
         }
     }
-    let fixture = fixture.to_string();
+    fixture.to_string()
+}
+
+#[test]
+fn checkout_lane_actions_confirm_exact_identity_before_fake_owner_dispatch() {
+    let log = std::env::temp_dir().join(format!("rune-checkout-actions-ui-{}", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let fixture = checkout_action_fixture();
     let relay = [
         "python3",
         "-c",
@@ -3787,4 +3796,170 @@ fn checkout_lane_actions_confirm_exact_identity_before_fake_owner_dispatch() {
         );
     }
     let _ = std::fs::remove_file(log);
+}
+
+#[test]
+fn dashboard_operator_navigation_preserves_drafts_and_serializes_same_owner_mutations() {
+    let log =
+        std::env::temp_dir().join(format!("rune-combined-dashboard-ui-{}", std::process::id()));
+    let side = |ext: &str| std::path::PathBuf::from(format!("{}.{ext}", log.display()));
+    let clean = || {
+        let _ = std::fs::remove_file(&log);
+        for ext in ["reads", "checkout-hold", "hold"] {
+            let _ = std::fs::remove_file(side(ext));
+        }
+    };
+    clean();
+    let fixture = checkout_action_fixture();
+    let relay = [
+        "python3",
+        "-c",
+        ARCHIVE_RELAY,
+        log.to_str().unwrap(),
+        &fixture,
+    ]
+    .map(String::from);
+    let mut rt = window_sized((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.connect(
+            vec![("local".into(), relay.to_vec())],
+            std::sync::Arc::new(|| {}),
+        )
+    });
+    let atlas = Target::session("local", "atlas");
+    let beacon = Target::session("local", "beacon");
+    let writes = || {
+        std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    let navigate = |rt: &mut Runtime<Shell>, t: &Target| {
+        rt.update(|s, tx| s.open(t.clone(), tx));
+        rt.frame(0.0);
+        pump(rt, "Owner dashboard", |n| {
+            node(n, &t.key("dashboard-more")).is_some()
+        });
+    };
+    let archive = |rt: &mut Runtime<Shell>, t: &Target| {
+        act(rt, &t.key("dashboard-more"), Action::Click);
+        act(rt, &t.key("dashboard-menu-archive-effort"), Action::Click);
+        pump(rt, "Archive owner preview", |n| {
+            node(n, &t.key("archive-steps")).is_some()
+        });
+    };
+    pump(&mut rt, "Atlas and Beacon available", |n| {
+        node(n, &atlas.key("session")).is_some() && node(n, &beacon.key("session")).is_some()
+    });
+    navigate(&mut rt, &atlas);
+    pump(&mut rt, "Burst available", |n| {
+        node(n, &atlas.key("dashboard-burst")).is_some_and(|x| !has_state(&x, "disabled"))
+    });
+    act(&mut rt, &atlas.key("dashboard-burst"), Action::Click);
+    pump(&mut rt, "Checked owner plan", |n| {
+        node(n, &atlas.key("burst-plan")).is_some()
+    });
+    act(&mut rt, &atlas.key("burst-task"), Action::Focus);
+    press(
+        &mut rt,
+        Key::Text("Synthetic draft across operator routes".into()),
+    );
+    // A deep-link navigation unmounts the modal while retaining its effort's draft.
+    navigate(&mut rt, &beacon);
+    assert!(node(&tree(&rt), &atlas.key("burst-dialog")).is_none());
+    assert_eq!(
+        read(&mut rt, |s| s.dashboard.burst_drafts[&atlas].text.clone()),
+        "Synthetic draft across operator routes"
+    );
+    navigate(&mut rt, &atlas);
+    act(&mut rt, &atlas.key("dashboard-burst"), Action::Click);
+    pump(&mut rt, "Restored checked draft", |n| {
+        node(n, &atlas.key("burst-start")).is_some_and(|x| !has_state(&x, "disabled"))
+    });
+    act(&mut rt, &atlas.key("burst-cancel"), Action::Click);
+
+    let path = "/w/login";
+    let menu = model::item_key("checkout-menu", &atlas, &format!("local:{path}"));
+    let action = model::item_key("checkout-action-merge-back", &atlas, path);
+    let confirmation = model::item_key("checkout-confirm-merge-back", &atlas, path);
+    let dialog = model::item_key("checkout-action-dialog", &atlas, path);
+    pump(&mut rt, "Exact checkout lane", |n| {
+        node(n, &menu).is_some_and(|x| !has_state(&x, "disabled"))
+    });
+    act(&mut rt, &menu, Action::Click);
+    act(&mut rt, &action, Action::Click);
+    std::fs::write(side("checkout-hold"), "").unwrap();
+    act(&mut rt, &confirmation, Action::Click);
+    pump(&mut rt, "One pending checkout write", |_| writes() == 1);
+    let recovery_id = read(&mut rt, |s| {
+        s.live
+            .as_ref()
+            .unwrap()
+            .client
+            .submissions()
+            .iter()
+            .find(|e| e.op == "checkout.action" && e.params["path"] == path)
+            .unwrap()
+            .id
+            .clone()
+    });
+    // The same host's other effort can still review and confirm its independent archive.
+    navigate(&mut rt, &beacon);
+    assert!(node(&tree(&rt), &dialog).is_none());
+    assert!(node(&tree(&rt), &beacon.key("checkout-recovery")).is_none());
+    archive(&mut rt, &beacon);
+    assert!(
+        node(&tree(&rt), &beacon.key("archive-confirm"))
+            .is_some_and(|x| !has_state(&x, "disabled"))
+    );
+    navigate(&mut rt, &atlas);
+    assert!(node(&tree(&rt), &beacon.key("archive-dialog")).is_none());
+    archive(&mut rt, &atlas);
+    assert!(
+        node(&tree(&rt), &atlas.key("archive-confirm")).is_some_and(|n| {
+            has_state(&n, "disabled")
+                && n["description"]
+                    .as_str()
+                    .is_some_and(|d| d.contains("checkout action"))
+        })
+    );
+    // A stale queued accessibility callback cannot bypass the visual confirmation guard.
+    rt.update(|s, _| s.confirm_archive(&atlas));
+    assert_eq!(writes(), 1);
+    act(&mut rt, &atlas.key("archive-cancel"), Action::Click);
+    let recovery = model::item_key("checkout-recovery-open", &atlas, &recovery_id);
+    act(&mut rt, &recovery, Action::Click);
+    std::fs::remove_file(side("checkout-hold")).unwrap();
+    pump(&mut rt, "Original checkout result", |n| {
+        node(n, &model::item_key("checkout-action-result", &atlas, path))
+            .is_some_and(|x| x["name"] == "Fixture checkout result")
+    });
+    act(
+        &mut rt,
+        &model::item_key("checkout-dismiss-recovery", &atlas, path),
+        Action::Click,
+    );
+    assert_eq!(writes(), 1);
+
+    // Conversely an unsettled upkeep disables both new checkout mutations for that owner.
+    archive(&mut rt, &atlas);
+    std::fs::write(side("hold"), "").unwrap();
+    act(&mut rt, &atlas.key("archive-confirm"), Action::Click);
+    pump(&mut rt, "One pending upkeep write", |_| writes() == 2);
+    act(&mut rt, &atlas.key("archive-cancel"), Action::Click);
+    act(&mut rt, &menu, Action::Click);
+    assert!(node(&tree(&rt), &action).is_some_and(|n| {
+        has_state(&n, "disabled")
+            && n["description"]
+                .as_str()
+                .is_some_and(|d| d.contains("upkeep action"))
+    }));
+    std::fs::remove_file(side("hold")).unwrap();
+    pump(
+        &mut rt,
+        "The same checkout unlocks after the original upkeep result",
+        |n| node(n, &action).is_some_and(|x| !has_state(&x, "disabled")),
+    );
+    assert_eq!(writes(), 2);
+    clean();
 }

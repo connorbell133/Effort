@@ -51,6 +51,7 @@ impl Shell {
         if self.burst_unavailable(target).is_some() || self.nav.open_target() != Some(target) {
             return;
         }
+        self.dashboard.close_operator_popups();
         self.dashboard.burst = Some(Burst::new(target.clone()));
         self.dashboard
             .burst_drafts
