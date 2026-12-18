@@ -124,7 +124,9 @@ impl Read {
             | Self::Preview { session, .. }
             | Self::Diff { session, .. }
             | Self::Archived { session } => Some(session),
-            Self::ArchiveTranscript { target, .. } => Some(&target.session),
+            Self::ArchiveTranscript { target, .. } | Self::ArchiveReport { target, .. } => {
+                Some(&target.session)
+            }
         }
     }
 

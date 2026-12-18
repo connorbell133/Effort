@@ -12,6 +12,14 @@ use crate::theme::{self, Palette, XS};
 
 impl Shell {
     pub(crate) fn archive_report_path(&self, target: &Target) -> Option<&str> {
+        if !self
+            .dashboard
+            .portfolio
+            .iter()
+            .any(|row| row.effort && row.host == target.host && row.name == target.session)
+        {
+            return None;
+        }
         match &self.settings.as_ref()?.page {
             crate::settings::Page::Archived(page) => page.report_path(target),
             _ => None,
@@ -142,6 +150,17 @@ impl Shell {
                     self.archived_report
                         .complete(&request, Err(Failure::Unavailable));
                 }
+            }
+            Update::Failed {
+                host,
+                read: Read::Board { session },
+                code,
+            } if code == "ambiguous_session"
+                && self.archived_report.selection().is_some_and(|file| {
+                    file.target.host == *host && file.target.session == *session
+                }) =>
+            {
+                self.clear_archived_report();
             }
             Update::Host {
                 host,

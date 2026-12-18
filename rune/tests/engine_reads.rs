@@ -952,3 +952,37 @@ fn local_archive_report_requires_a_negotiated_app_link() {
     );
     assert!(sent(&mut reads).is_empty());
 }
+
+#[test]
+fn an_ambiguous_owner_inventory_retires_the_local_report_and_blocks_new_reads() {
+    let mut reads = Reads::new(["local".into(), "studio".into()]);
+    let operations = ["portfolio", "board", "archived.report"];
+    let requests = connect(&mut reads, "local", &operations);
+    let portfolio = id_of(&requests, "portfolio");
+    connect(&mut reads, "studio", &operations);
+    let local = Target::worker("local", "Atlas", "block:helper");
+    let studio = Target::worker("studio", "Atlas", "block:helper");
+    let path = "/fixture/report.md";
+    assert!(reads.read_archive_report(&local, path, 1).is_empty());
+    let pending = id_of(&sent(&mut reads), "archived.report");
+    let duplicate = json!({"name":"Atlas", "effort":true, "live":true});
+    let updates = reply(
+        &mut reads,
+        "local",
+        portfolio,
+        json!([duplicate, duplicate]),
+    );
+    assert!(updates.iter().any(|update| matches!(update,
+        Update::Failed { host, read: Read::Board { session }, code }
+        if host == "local" && session == "Atlas" && code == "ambiguous_session"
+    )));
+    let late = json!({"kind":"text","path":path,"text":"retired fixture","truncated":false});
+    assert!(reply(&mut reads, "local", pending, late).is_empty());
+    assert!(
+        matches!(reads.read_archive_report(&local, path, 2).as_slice(),
+        [Update::Failed { code, .. }] if code == "ambiguous_session")
+    );
+    assert!(sent(&mut reads).is_empty());
+    assert!(reads.read_archive_report(&studio, path, 3).is_empty());
+    assert_eq!(sent(&mut reads)[0].0, "studio");
+}
