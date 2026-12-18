@@ -3533,7 +3533,7 @@ fn grouped_upkeep_dialog_geometry_matches_the_recorded_reference_fixture() {
         measured.push((action, geometry, reference));
         assert_eq!(geometry[2], 512.0);
         assert!(
-            (geometry[3] - reference).abs() < 40.0,
+            (geometry[3] - reference).abs() <= 1.0,
             "{action} geometry {geometry:?} versus {reference}"
         );
         act(
@@ -3544,4 +3544,5 @@ fn grouped_upkeep_dialog_geometry_matches_the_recorded_reference_fixture() {
     }
     eprintln!("upkeep geometry relative to actual Electron recording: {measured:?}");
     assert!(!log.exists(), "Geometry only read fake owner previews");
+    let _ = std::fs::remove_file(format!("{}.reads", log.display()));
 }

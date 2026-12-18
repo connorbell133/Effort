@@ -1385,9 +1385,10 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
         .border(1.0, p.popover_border)
         .border_layout()
         .box_shadow(popup_shadow(p));
-    // `DialogHeader` (`p-6`, `pb-3`) and `DialogPanel` (`pt-1 p-6 space-y-4`) as one column.
+    // Keep the renderer's 24pt top/side inset and measured panel-to-footer spacing.
     let mut panel = col()
         .padding(24.0)
+        .pb(16.5)
         .gap(16.0)
         .child(text(action_title).role("heading").font(rune::tok::TextStyle::new(18.0, 600.0).lh(28.0)).color(p.fg))
         .child(
