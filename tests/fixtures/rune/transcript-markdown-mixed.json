@@ -1,0 +1,12 @@
+{
+  "messages": [
+    {"id":"request","role":"user","text":"Review **these synthetic examples**."},
+    {"id":"intro","role":"assistant","text":"I checked the sample."},
+    {"id":"read:1","role":"tool","text":"Read","tool":{"name":"Read","input":"{\"file_path\":\"sample.txt\"}","output":"Synthetic notes.","done":"2026-01-01T00:00:02Z"}},
+    {"id":"search:2","role":"tool","text":"Search","tool":{"name":"Search","input":"{\"query\":\"synthetic\"}","output":"Synthetic result.","done":"2026-01-01T00:00:03Z"}},
+    {"id":"formatted:1","role":"assistant","text":"# Release notes\n\nA **bold** and _italic_ `inline` example. [docs](https://example.com/one) and [docs](https://example.com/two).\n\n3. First\n4. Second\n\n  ```sh\n  first synthetic line\n  ```\n\n## Another example\n\n```text\nsecond synthetic line\n```"},
+    {"id":"another","role":"assistant","text":"More prose."},
+    {"id":"pending:3","role":"tool","text":"Search","tool":{"name":"Search","input":"{\"query\":\"pending example\"}"}}
+  ],
+  "result":{"id":"pending:3","role":"tool","text":"Search","tool":{"name":"Search","input":"{\"query\":\"pending example\"}","output":"Finished synthetic example.","done":"2026-01-01T00:00:04Z"}}
+}
