@@ -15,6 +15,7 @@ use crate::view::small_button;
 
 pub(crate) struct Burst {
     target: Target,
+    generation: u64,
     profiles: Vec<BurstProfile>,
     profile: Option<String>,
     check: Option<BurstCheck>,
@@ -41,9 +42,10 @@ pub(super) enum ProfileState {
 }
 
 impl Burst {
-    fn new(target: Target) -> Self {
+    fn new(target: Target, generation: u64) -> Self {
         Self {
             target,
+            generation,
             profiles: vec![],
             profile: None,
             check: None,
@@ -151,7 +153,8 @@ impl Shell {
             .or_else(|| profiles.first())
             .map(|p| p.name.clone());
         self.dashboard.close_operator_popups();
-        let mut burst = Burst::new(target.clone());
+        self.dashboard.next_burst_generation = self.dashboard.next_burst_generation.wrapping_add(1);
+        let mut burst = Burst::new(target.clone(), self.dashboard.next_burst_generation);
         burst.profiles = profiles;
         self.dashboard.burst = Some(burst);
         self.dashboard
@@ -162,6 +165,14 @@ impl Shell {
             self.check_burst(target, &profile);
         }
         tx.focus(target.key("burst-task"), false);
+    }
+
+    /// The mounted task editor's exact target and modal generation. Reopening the same effort
+    /// creates a new destination for microphone responses while retaining an ordinary draft.
+    pub(crate) fn burst_task_scope(&self) -> Option<(Target, u64)> {
+        let b = self.dashboard.burst.as_ref()?;
+        (self.nav.open_target() == Some(&b.target) && self.burst_submission(&b.target).is_none())
+            .then(|| (b.target.clone(), b.generation))
     }
 
     fn check_burst(&mut self, target: &Target, profile: &str) {
@@ -417,6 +428,7 @@ impl Shell {
             && self.nav.open_target() == Some(target)
             && self.burst_opener_unavailable(target).is_none()
             && self.burst_submission(target).is_none()
+            && !self.mic.burst_busy(target)
             && burst
                 .check
                 .as_ref()
@@ -695,6 +707,7 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
         .w_full()
         .min_h(66.0)
         .px(9.0)
+        .pr(40.0)
         .py(3.0)
         .color(p.fg);
     let task = if pending.is_some() {
@@ -708,6 +721,25 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
                 .then(|| s.dashboard.burst_drafts.entry(scope.clone()).or_default())
         })
     };
+    let task = if s.mic.recording(target) || s.mic.asking(target) {
+        let to = target.clone();
+        task.on_submit(move |s: &mut Shell, _: &mut Tx| s.stop_burst_mic(&to))
+    } else {
+        task
+    };
+    let destination = format!(
+        "the Burst task in {} on host {}",
+        target.session, target.host
+    );
+    let mic_blocked = if pending.is_some() {
+        Some("A burst launch is awaiting its owner's result.")
+    } else if s.mic.transcribing() && !s.mic.burst_busy(target) {
+        Some("Another draft's dictation is still being transcribed.")
+    } else {
+        None
+    };
+    let mic = crate::view::mic_button(s, target, &destination, mic_blocked, p)
+        .map(|button| button.pin(None, Some(4.0), Some(4.0), None));
     panel = panel.child(
         col()
             .key(target.key("burst-task-field"))
@@ -721,7 +753,8 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
                     .border_layout()
                     .radius(8.0)
                     .fill(input_fill(p))
-                    .child(task),
+                    .child(task)
+                    .children(mic),
             ),
     );
     let current = s
