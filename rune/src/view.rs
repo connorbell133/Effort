@@ -130,11 +130,7 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     if let Some(dialog) = crate::dashboard::archive_dialog(s, &p) {
         shell = shell.child(dialog);
     }
-    if let (Some(n), true, Some(_)) = (
-        s.operator.filter_menu,
-        shown_panel(s) == Panel::Inbox,
-        &worker,
-    ) {
+    if let (Some(n), true, Some(_)) = (s.operator.filter_menu, s.panel == Panel::Inbox, &worker) {
         shell = shell.child(filter_menu(s, n, &p));
     }
     if let Some((target, why)) = s
@@ -2828,8 +2824,7 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
             .iter()
             .any(|i| i.kind == InboxKind::Ask && !s.operator.is_archived(x, i))
     });
-    let reads_session = s.live.is_none();
-    let shown = shown_panel(s);
+    let shown = s.panel;
     let tab = |panel: Panel, id: &str, title: &'static str, glyph: &'static Icon, count: usize| {
         let active = shown == panel;
         let mut el = row()
@@ -2891,21 +2886,14 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
         }
         el
     };
-    let (title, mut surface) = match shown {
-        Panel::Session => ("Session", session_surface(s, target, p)),
+    let (title, surface) = match shown {
+        Panel::Session => ("Session", crate::inspector::session(s, target, p)),
         Panel::Inbox => ("Inbox", inbox_surface(s, target, width, p)),
-        Panel::Work => ("Work", empty_row("work-empty", "No tickets or PRs yet.", p)),
-        Panel::Blocks => (
-            "Blocks",
-            empty_row("blocks-empty", "No services, recorders or shells.", p),
-        ),
+        Panel::Work => ("Work", crate::inspector::work(s, target, p)),
+        Panel::Blocks => ("Blocks", crate::inspector::blocks(s, target, p)),
         Panel::Bursts => ("Bursts", bursts_surface(s, target, p)),
         Panel::Changes => ("Changes", crate::changes::surface(s, target, p)),
     };
-    // The other surfaces describe the fixture, so they must not speak for a real engine.
-    if s.live.is_some() && !matches!(shown, Panel::Bursts | Panel::Inbox | Panel::Changes) {
-        surface = empty_row("panel-unread", "Not read from the engine in this build.", p);
-    }
     let panel = col()
         .key(target.key("inspector"))
         .w(width)
@@ -2925,10 +2913,13 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
                 .pr(40.0)
                 .gap(4.0)
                 .center_y()
-                .children(
-                    reads_session
-                        .then(|| tab(Panel::Session, "session", "Session", &theme::ACTIVITY, 0)),
-                )
+                .child(tab(
+                    Panel::Session,
+                    "session",
+                    "Session",
+                    &theme::ACTIVITY,
+                    0,
+                ))
                 .child(tab(Panel::Inbox, "inbox", "Inbox", &theme::INBOX, inbox))
                 .child(tab(Panel::Work, "work", "Work", &theme::LIST_TODO, 0))
                 .child(tab(Panel::Blocks, "blocks", "Blocks", &theme::BOXES, 0))
@@ -2992,7 +2983,7 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
 }
 
 /// `EmptyRow` (`px-2.5 py-1.5 text-xs text-muted-foreground`).
-fn empty_row(key: &str, line: &str, p: &Palette) -> El {
+pub(crate) fn empty_row(key: &str, line: &str, p: &Palette) -> El {
     text(line.to_owned())
         .key(key.to_owned())
         .font(XS)
@@ -3000,29 +2991,6 @@ fn empty_row(key: &str, line: &str, p: &Palette) -> El {
         .wrap()
         .px(10.0)
         .py(6.0)
-}
-
-/// `offeredTab`: Session needs a client that reads harness sessions. A live window reads none,
-/// so it opens on Inbox and shows the effort's tabs, as a browser on the gateway does.
-fn shown_panel(s: &Shell) -> Panel {
-    match s.panel {
-        Panel::Session if s.live.is_some() => Panel::Inbox,
-        panel => panel,
-    }
-}
-
-/// `SessionSurface` with no harness session: what React says when none is recorded.
-fn session_surface(s: &Shell, target: &Target, p: &Palette) -> El {
-    let name = s.nav.worker(target).map_or("", |w| w.name.as_str());
-    text(format!(
-        "No harness session recorded for {name}: a shell, or an agent whose harness keeps no transcript the app can read."
-    ))
-    .key("session-note")
-    .font(rune::tok::TextStyle::new(12.0, 400.0).lh(18.0))
-    .color(p.muted)
-    .wrap()
-    .px(10.0) // px-2.5
-    .py(6.0) // py-1.5
 }
 
 /// `InboxSurface`: its three filters (`grid-cols-3 gap-1 px-2.5 pt-2 pb-1`, each a `text-2xs`
@@ -3347,7 +3315,7 @@ fn filter_menu(s: &Shell, n: usize, p: &Palette) -> El {
 }
 
 /// A `ThreadDetailsSection` (`px-2 pt-2 pb-2.5`) under its `text-2xs` heading row.
-fn panel_section(key: String, title: &str, p: &Palette) -> El {
+pub(crate) fn panel_section(key: String, title: &str, p: &Palette) -> El {
     col().key(key).px(8.0).pt(8.0).pb(10.0).child(
         row().min_h(32.0).mb(4.0).px(10.0).center_y().child(
             text(title.to_owned())
