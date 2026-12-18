@@ -3474,3 +3474,67 @@ fn live_inspector_surfaces_are_readable_and_scope_their_actions() {
         labelled(nodes, &peer.key("session-model"), "Peer fixture model")
     });
 }
+
+#[test]
+fn inspector_tab_counts_and_blocks_sections_match_the_renderer() {
+    let board: Value = serde_json::from_str(include_str!(
+        "../../tests/fixtures/rune/inspector/board.json"
+    ))
+    .unwrap();
+    let mut home = crate::dashboard::home::Home::parse(&board).unwrap();
+    for state in ["closed", "merged"] {
+        let mut pr = home.prs[0].clone();
+        pr.state = state.into();
+        home.prs.push(pr);
+    }
+    let mut lead = home.blocks[0].clone();
+    lead.id = "block:lead".into();
+    lead.role = Some("orchestrator".into());
+    home.blocks.push(lead);
+    let worker = Target::worker("local", "Inspector proof", "block:agent");
+    let effort = Target::session("local", "Inspector proof");
+    let shell = Target::worker("local", "Inspector proof", "block:shell");
+    let key = (effort.host.clone(), effort.session.clone());
+    let mut rt = window_sized((1280.0, 800.0));
+    rt.update(|s, tx| {
+        s.nav.sessions.push(model::Session {
+            host: effort.host.clone(),
+            id: effort.session.clone(),
+            name: effort.session.clone(),
+            label: None,
+            kind: model::SessionKind::Effort,
+            workers: home.blocks.clone(),
+            inbox: vec![],
+        });
+        s.dashboard.homes.insert(key.clone(), home);
+        s.open(worker, tx);
+        s.panel = Panel::Blocks;
+    });
+    rt.frame(0.0);
+    assert!(node(&tree(&rt), "inspector-tabs").is_some());
+    for tab in ["work", "blocks"] {
+        let count = element(&rt, &format!("inspector-tab-count:{tab}"));
+        assert_eq!(count.text.as_deref(), Some("1"));
+    }
+    let nodes = tree(&rt);
+    assert!(node(&nodes, &effort.key("inspector-blocks-shell")).is_some());
+    for role in ["service", "recorder", "cockpit"] {
+        assert!(node(&nodes, &effort.key(&format!("inspector-blocks-{role}"))).is_none());
+    }
+    assert_rects(
+        &rt,
+        &[(&shell.key("inspector-block"), [909.0, 96.0, 331.0, 32.0])],
+    );
+
+    rt.update(|s, _| {
+        let home = s.dashboard.homes.get_mut(&key).unwrap();
+        home.blocks.retain(|b| b.id != "block:shell");
+        home.prs.retain(|pr| pr.state != "open");
+    });
+    rt.frame(0.0);
+    assert!(node(&tree(&rt), "blocks-empty").is_some());
+    assert!(rt.elements().iter().all(|el| !matches!(
+        el.key.as_deref(),
+        Some("inspector-tab-count:work" | "inspector-tab-count:blocks")
+    )));
+}

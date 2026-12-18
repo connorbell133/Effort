@@ -447,16 +447,24 @@ pub fn blocks(s: &Shell, target: &Target, p: &Palette) -> El {
         ("shell", "Shells"),
         ("cockpit", "Board"),
     ];
-    if !home.blocks.iter().any(|b| {
-        groups
-            .iter()
-            .any(|(role, _)| Some(*role) == b.role.as_deref())
-    }) {
+    let mut groups = groups
+        .into_iter()
+        .filter_map(|(role, title)| {
+            let mut blocks = home
+                .blocks
+                .iter()
+                .filter(|b| b.role.as_deref() == Some(role))
+                .peekable();
+            blocks.peek()?;
+            Some((role, title, blocks))
+        })
+        .peekable();
+    if groups.peek().is_none() {
         return empty_row("blocks-empty", "No services, recorders or shells.", p);
     }
     let effort = Target::session(&target.host, &target.session);
     let mut surface = col();
-    for (index, (role, title)) in groups.into_iter().enumerate() {
+    for (index, (role, title, blocks)) in groups.enumerate() {
         let mut group = section(
             &effort,
             &format!("inspector-blocks-{role}"),
@@ -464,11 +472,7 @@ pub fn blocks(s: &Shell, target: &Target, p: &Palette) -> El {
             index > 0,
             p,
         );
-        for block in home
-            .blocks
-            .iter()
-            .filter(|b| b.role.as_deref() == Some(role))
-        {
+        for block in blocks {
             let to = Target::worker(&target.host, &target.session, &block.id);
             let status = home.status(block);
             let open = to.clone();
