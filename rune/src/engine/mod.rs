@@ -395,10 +395,14 @@ impl Reads {
         if matches!(read, Read::Diff { .. }) && result["reason"] == "block_unavailable" {
             return vec![failed(host, read, "block_unavailable")];
         }
+        let mut ambiguous_inventory = false;
         let update = match &read {
-            Read::Portfolio => sessions(result).map(|sessions| Update::Sessions {
-                host: host.into(),
-                sessions,
+            Read::Portfolio => sessions(result).map(|(sessions, ambiguous)| {
+                ambiguous_inventory = ambiguous;
+                Update::Sessions {
+                    host: host.into(),
+                    sessions,
+                }
             }),
             Read::Board { .. } => unreachable!("Board replies are reconciled above"),
             Read::Preview { session } => {
@@ -451,6 +455,12 @@ impl Reads {
             }
         }
         updates.insert(0, update);
+        if ambiguous_inventory {
+            eprintln!(
+                "Effort owner {host} returned ambiguous session selectors; those rows were omitted."
+            );
+            updates.push(failed(host, Read::Portfolio, "ambiguous_session"));
+        }
         updates
     }
 
@@ -825,8 +835,8 @@ fn string(value: &Value) -> Option<String> {
     value.as_str().map(str::to_owned)
 }
 
-fn sessions(result: &Value) -> Option<Vec<SessionRow>> {
-    result
+fn sessions(result: &Value) -> Option<(Vec<SessionRow>, bool)> {
+    let rows = result
         .as_array()?
         .iter()
         .map(|s| {
@@ -842,7 +852,34 @@ fn sessions(result: &Value) -> Option<Vec<SessionRow>> {
                 project_lead: s["isProjectLead"] == true,
             })
         })
-        .collect()
+        .collect::<Option<Vec<_>>>()?;
+    // The owner's Board takes the selector (`name`); loadConfig resolves a named effort
+    // before a plain session label. A plain alias cannot be addressed independently by
+    // this inventory, and minting a different UI key would still route to the effort.
+    let mut counts = HashMap::<String, (usize, usize)>::new();
+    for row in &rows {
+        let (efforts, plain) = counts.entry(row.id.clone()).or_default();
+        if row.effort {
+            *efforts += 1;
+        } else {
+            *plain += 1;
+        }
+    }
+    let ambiguous = counts
+        .values()
+        .any(|&(efforts, plain)| efforts > 1 || (efforts == 0 && plain > 1));
+    let canonical = rows
+        .into_iter()
+        .filter(|row| {
+            let (efforts, plain) = counts[&row.id];
+            if row.effort {
+                efforts == 1
+            } else {
+                efforts == 0 && plain == 1
+            }
+        })
+        .collect();
+    Some((canonical, ambiguous))
 }
 
 /// The `BlockDiff` of a `block.diff` result. `diffActions.ts`: a PR that could not be read is

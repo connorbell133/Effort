@@ -734,3 +734,60 @@ fn transcript_tool_results_reuse_the_pending_call_id() {
     assert_eq!(tool.result, ResultState::Finished);
     assert!(tool.detail().ends_with("Found one example phrase."));
 }
+
+#[test]
+fn owner_inventory_never_aliases_two_same_host_selectors() {
+    let mut reads = Reads::new(["local".into(), "studio".into()]);
+    for host in ["local", "studio"] {
+        let asked = connect(&mut reads, host, &["portfolio", "board"]);
+        let portfolio = id_of(&asked, "portfolio");
+        // A configured effort takes precedence over a plain Rex label when name is equal.
+        // Neither of two plain rows with an identical selector can be addressed independently.
+        let updates = reply(
+            &mut reads,
+            host,
+            portfolio,
+            json!([
+                {"name":"Atlas", "effort":false,"live":true,"session":"Alias"},
+                {"name":"Atlas", "effort":true,"live":true,"session":"Atlas", "projectKey":"project"},
+                {"name":"Separate", "effort":false,"live":true,"session":"Separate"},
+                {"name":"Ambiguous", "effort":false,"live":true},
+                {"name":"Ambiguous", "effort":false,"live":true},
+                {"name":"Duplicate", "effort":true,"live":true},
+                {"name":"Duplicate", "effort":true,"live":true}
+            ]),
+        );
+        let [
+            Update::Sessions {
+                host: result_host,
+                sessions,
+            },
+            Update::Failed {
+                host: error_host,
+                read: Read::Portfolio,
+                code,
+            },
+        ] = updates.as_slice()
+        else {
+            panic!("{updates:?}")
+        };
+        assert_eq!(result_host, host);
+        assert_eq!(error_host, host);
+        assert_eq!(code, "ambiguous_session");
+        assert_eq!(sessions.len(), 2);
+        assert_eq!(sessions[0].id, "Atlas");
+        assert!(sessions[0].effort);
+        assert_eq!(sessions[0].label.as_deref(), Some("Atlas"));
+        assert_eq!(sessions[1].id, "Separate");
+        assert!(!sessions[1].effort);
+        let frames = sent(&mut reads);
+        assert_eq!(frames.len(), 2);
+        assert!(
+            frames
+                .iter()
+                .all(|(on, frame)| on == host && frame["op"] == "board")
+        );
+        assert_eq!(frames[0].1["params"], json!({"effort":"Atlas"}));
+        assert_eq!(frames[1].1["params"], json!({"effort":"Separate"}));
+    }
+}

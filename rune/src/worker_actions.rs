@@ -19,6 +19,11 @@ impl WorkerSelection {
             .is_some_and(|scope| scope.host == target.host && scope.session == target.session)
     }
 
+    /// Explicit selections supersede the navigation row's default selected state.
+    pub(crate) fn active(&self) -> bool {
+        !self.ids.is_empty()
+    }
+
     pub(crate) fn contains(&self, target: &Target) -> bool {
         self.in_scope(target)
             && target
@@ -195,6 +200,68 @@ mod tests {
             Some("b")
         );
         assert!(node(&tree(&rt), &local.key("worker-menu-popup")).is_none());
+    }
+
+    #[test]
+    fn explicitly_deselecting_the_current_worker_keeps_navigation_and_focus() {
+        use crate::tests::{act, has_state, node, open_by_keyboard, read, tree, window_sized};
+        use rune::{KeyPlatform, Mods, PhysicalInput, a11y::Action};
+        let mut rt = window_sized((1280., 820.));
+        rt.set_key_platform(KeyPlatform::Mac);
+        let a = Target::worker("local", "atlas", "a");
+        let b = Target::worker("local", "atlas", "b");
+        let namesake = Target::worker("studio", "atlas", "b");
+        open_by_keyboard(&mut rt, &a);
+        act(&mut rt, &a.key("worker"), Action::Focus);
+        let row =
+            |rt: &rune::Runtime<Shell>, t: &Target| node(&tree(rt), &t.key("worker")).unwrap();
+        let cmd_click = |rt: &mut rune::Runtime<Shell>, t: &Target| {
+            let key = t.key("worker");
+            let rect = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key.as_str()))
+                .unwrap()
+                .rect;
+            let point = (rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0);
+            rt.physical_input(PhysicalInput::Modifiers(Mods::CMD));
+            rt.pointer_move(point.0, point.1);
+            rt.pointer_down(point.0, point.1);
+            rt.pointer_up(point.0, point.1);
+            rt.physical_input(PhysicalInput::Modifiers(Mods::NONE));
+            rt.frame(0.0);
+        };
+        assert!(has_state(&row(&rt, &a), "selected"));
+        assert!(has_state(&row(&rt, &a), "focused"));
+        cmd_click(&mut rt, &b);
+        assert!(has_state(&row(&rt, &a), "selected"));
+        assert!(has_state(&row(&rt, &b), "selected"));
+        cmd_click(&mut rt, &a);
+        let current = row(&rt, &a);
+        assert_eq!(current["current"], "page");
+        assert!(has_state(&current, "unselected"));
+        assert!(has_state(&current, "focused"));
+        assert!(has_state(&row(&rt, &b), "selected"));
+        assert!(has_state(&row(&rt, &namesake), "unselected"));
+        assert_eq!(
+            read(&mut rt, |s| s.nav.open_target().cloned()),
+            Some(a.clone())
+        );
+        assert!(read(&mut rt, |s| s.worker_selection.contains(&b)
+            && !s.worker_selection.contains(&a)));
+        cmd_click(&mut rt, &a);
+        assert!(has_state(&row(&rt, &a), "selected"));
+        assert_eq!(row(&rt, &a)["current"], "page");
+        assert!(has_state(&row(&rt, &b), "selected"));
+        // With no explicit worker selection left, the navigation row resumes its default AX
+        // selected state and the same worker remains current. Namesake IDs never change.
+        cmd_click(&mut rt, &b);
+        cmd_click(&mut rt, &a);
+        assert!(!read(&mut rt, |s| s.worker_selection.active()));
+        assert!(has_state(&row(&rt, &a), "selected"));
+        assert_eq!(row(&rt, &a)["current"], "page");
+        assert!(has_state(&row(&rt, &a), "focused"));
+        assert_eq!(read(&mut rt, |s| s.nav.open_target().cloned()), Some(a));
     }
 
     #[test]

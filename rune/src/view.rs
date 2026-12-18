@@ -550,6 +550,7 @@ fn sidebar_list(s: &Shell, p: &Palette) -> El {
     let mut list = col()
         .key("sidebar-list")
         .role("listbox")
+        .multiselectable(true)
         .label("Sessions and workers")
         .description_static("Up and Down move between sessions and workers on every host; Return opens the focused one.")
         .focus_group()
@@ -1238,11 +1239,16 @@ fn worker_row(
         );
     }
     let selected = s.worker_selection.contains(&target);
+    if s.worker_selection.active() {
+        // Current::Page and the active row's focus/paint stay with navigation, even when it
+        // is explicitly deselected. AccessKit maps checked on an option to selected.
+        row = row.checked(selected);
+    }
     if selected && open != Some(&target) {
-        row = row
-            .checked(true)
-            .fill(p.row_active)
-            .hover_fill(p.row_active);
+        row = row.fill(p.row_selected).hover_fill(p.row_selected);
+        if let Some(ring) = p.row_active_ring {
+            row = row.border(1.0, ring).no_focus_ring();
+        }
     }
     let ordered = ordered.to_vec();
     let toggle = target.clone();
