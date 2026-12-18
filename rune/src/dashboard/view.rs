@@ -1096,13 +1096,8 @@ fn fold_row(
         )
     };
     let lane = parent.map_or_else(
-        || format!("checkout lane {parent_key}"),
-        |lane| {
-            format!(
-                "checkout {} ({}) on host {}",
-                lane.name, lane.checkout.path, lane.host
-            )
-        },
+        || "the parent checkout".to_owned(),
+        |lane| format!("checkout {} on host {}", lane.name, lane.host),
     );
     let scope = format!(
         "{lane} in the dashboard for {} on host {}",

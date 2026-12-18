@@ -2714,7 +2714,7 @@ fn dashboard_needs_you_and_orchestrator_metadata_qualify_same_name_owners() {
         assert_eq!(
             fold["description"],
             format!(
-                "Show the 1 finished checkout under checkout app (/r/app) on host {} in the dashboard for atlas on host {}. Its PR is merged or closed and nobody works in it.",
+                "Show the 1 finished checkout under checkout app on host {} in the dashboard for atlas on host {}. Its PR is merged or closed and nobody works in it.",
                 target.host, target.host
             )
         );
@@ -2765,7 +2765,7 @@ fn dashboard_needs_you_and_orchestrator_metadata_qualify_same_name_owners() {
         assert_eq!(
             expanded["description"],
             format!(
-                "Fold the 1 finished checkout under checkout app (/r/app) on host {} in the dashboard for atlas on host {} again.",
+                "Fold the 1 finished checkout under checkout app on host {} in the dashboard for atlas on host {} again.",
                 target.host, target.host
             )
         );
