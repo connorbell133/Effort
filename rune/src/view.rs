@@ -1036,24 +1036,48 @@ fn worker_menu(s: &Shell, target: &Target, session: &Session, worker: &Worker, p
             },
         ));
     }
-    let close_verb = |worker: &Worker| match worker.role.as_deref() {
-        Some("agent" | "recorder") => Some("Retire"),
-        Some("service" | "shell") => Some("Stop"),
-        _ => None,
-    };
+    let closable = crate::worker_actions::close_targets(&s.nav, target, &targets);
     let label = if multiple {
-        let count = targets
-            .iter()
-            .filter_map(|t| s.nav.worker(t))
-            .filter(|w| close_verb(w).is_some())
-            .count();
+        let count = closable.len();
         Some(format!("Retire {count} selected…"))
     } else {
-        close_verb(worker).map(|verb| format!("{verb}…"))
+        closable.first().map(|worker| format!("{}…", worker.verb))
     };
     if let Some(label) = label {
-        menu = menu.child(row().h(1.0).mx(8.0).my(4.0).fill(p.border).a11y_hidden())
-            .child(menu_item(target.key("worker-retire"), &label, format!("Closes the selected worker scope in {} on host {}. Exact-block confirmation and recovery are not available in this build.", session.name, session.host), &theme::POWER, p.destructive, p.destructive, p));
+        let recipients = closable
+            .iter()
+            .map(|worker| {
+                format!(
+                    "{} ({}, {})",
+                    worker.name,
+                    worker.target.worker.as_deref().unwrap_or_default(),
+                    worker.verb
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let description = if recipients.is_empty() {
+            format!(
+                "No selected worker can be closed in {} on host {}.",
+                session.name, session.host
+            )
+        } else {
+            format!(
+                "Closes {recipients} in {} on host {}. Chats and screens stay readable under Archived. Worktrees and branches stay for sweep. Exact-block confirmation and recovery are not available in this build.",
+                session.name, session.host
+            )
+        };
+        menu = menu
+            .child(row().h(1.0).mx(8.0).my(4.0).fill(p.border).a11y_hidden())
+            .child(menu_item(
+                target.key("worker-retire"),
+                &label,
+                description,
+                &theme::POWER,
+                p.destructive,
+                p.destructive,
+                p,
+            ));
     }
     menu
 }

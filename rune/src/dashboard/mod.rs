@@ -222,12 +222,10 @@ impl Dashboard {
                 return false;
             }
             let mut matches = home.blocks.iter().filter(|row| row.id == block);
-            matches.next().is_some_and(|row| {
-                matches!(
-                    row.role.as_deref(),
-                    Some("agent" | "recorder" | "service" | "shell")
-                )
-            }) && matches.next().is_none()
+            matches
+                .next()
+                .is_some_and(|row| crate::worker_actions::close_verb(row).is_some())
+                && matches.next().is_none()
         })
     }
 
