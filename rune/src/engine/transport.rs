@@ -151,8 +151,20 @@ impl Client {
     }
 
     /// See [`Reads::read_preview`].
-    pub fn read_preview(&mut self, host: &str, session: &str) -> Vec<Update> {
-        let updates = self.reads.read_preview(host, session);
+    pub fn read_preview(&mut self, host: &str, session: &str, action: &'static str) -> Vec<Update> {
+        let updates = self.reads.read_preview(host, session, action);
+        self.flush();
+        updates
+    }
+
+    pub fn burst_profiles(&mut self, host: &str, session: &str) -> Vec<Update> {
+        let updates = self.reads.burst_profiles(host, session);
+        self.flush();
+        updates
+    }
+
+    pub fn burst_check(&mut self, host: &str, session: &str, profile: &str) -> Vec<Update> {
+        let updates = self.reads.burst_check(host, session, profile);
         self.flush();
         updates
     }
