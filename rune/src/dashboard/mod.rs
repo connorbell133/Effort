@@ -204,7 +204,9 @@ impl Dashboard {
             return false;
         }
         self.home(target).is_some_and(|home| {
-            if home.host != target.host || home.name != target.session {
+            // Native relays identify themselves as `local` in the raw owner Board.
+            // `home(target)` already binds the authenticated outer host and effort.
+            if home.name != target.session {
                 return false;
             }
             let mut matches = home.blocks.iter().filter(|row| row.id == block);

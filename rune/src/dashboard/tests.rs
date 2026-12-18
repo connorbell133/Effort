@@ -837,7 +837,7 @@ fn exact_retire_confirm_is_bound_to_one_worker_and_owner_preview() {
         live: true,
         ..Default::default()
     };
-    let mut owner = home(
+    let owner = home(
         "fixture",
         vec![],
         vec![
@@ -852,7 +852,8 @@ fn exact_retire_confirm_is_bound_to_one_worker_and_owner_preview() {
     );
     d.homes
         .insert(("local".into(), "fixture".into()), owner.clone());
-    owner.host = "studio".into();
+    // Both persisted owner Boards identify themselves as local, while the outer relay key
+    // distinguishes the hosts (Board::snapshot requires this owner-local payload).
     d.homes.insert(("studio".into(), "fixture".into()), owner);
     let a = Target::worker("local", "fixture", "block:a");
     let b = Target::worker("local", "fixture", "block:b");
@@ -965,4 +966,39 @@ fn exact_retire_confirm_is_bound_to_one_worker_and_owner_preview() {
         .blocks[0]
         .id = "block:successor".into();
     assert_eq!(d.archive_request(&a), Some(Err(Refusal::OtherBlock)));
+    d.applies.clear();
+    assert!(d.exact_block_available(&namesake));
+    assert!(d.open_upkeep(&namesake, Upkeep::Retire));
+    let resource = Resource {
+        id: "c".repeat(64),
+        fingerprint: "d".repeat(64),
+        label: "Worker".into(),
+        skip_key: None,
+    };
+    d.previewed_upkeep(
+        "local",
+        "fixture",
+        Some("block:a"),
+        "retire",
+        vec![],
+        vec![resource.clone()],
+    );
+    assert!(
+        d.reading,
+        "same raw owner identity over the wrong relay is still rejected"
+    );
+    d.previewed_upkeep(
+        "studio",
+        "fixture",
+        Some("block:a"),
+        "retire",
+        vec![],
+        vec![resource.clone()],
+    );
+    assert_eq!(
+        d.archive_request(&namesake),
+        Some(Ok(
+            json!({"effort":"fixture", "action":"retire", "block":"block:a", "exactBlock":true, "expected":[{"id":resource.id,"fingerprint":resource.fingerprint}]})
+        ))
+    );
 }
