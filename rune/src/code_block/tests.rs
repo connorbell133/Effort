@@ -767,6 +767,7 @@ fn explicit_run_and_receipt_use_the_same_worker_in_the_real_window() {
     assert!(!has_state(&action, "disabled"));
     act(&mut rt, &button, Action::Focus);
     assert!(!saved.exists(), "render and focus cannot dispatch Run");
+    assert!(has_state(&node(&tree(&rt), &button).unwrap(), "focused"));
     press(&mut rt, Key::Enter);
 
     let status = format!("{key}:run-status");
@@ -792,7 +793,8 @@ fn explicit_run_and_receipt_use_the_same_worker_in_the_real_window() {
         Some(target)
     );
     assert_eq!(std::fs::read(&saved).unwrap(), before);
-    act(&mut rt, &open, Action::Click);
+    act(&mut rt, &open, Action::Focus);
+    press(&mut rt, Key::Enter);
     assert_eq!(
         read(&mut rt, |s| s.nav.open_target().cloned()),
         Some(opened)

@@ -154,9 +154,11 @@ pub(super) fn draw(
         button.aria_disabled(true).focusable(false).opacity(0.64)
     } else {
         let (code, language) = (code.to_owned(), language.to_owned());
-        button.on_press(move |s: &mut Shell, _: &mut Tx| {
-            activate(s, &fence, generation, &code, &language, require_cwd)
-        })
+        button
+            .press_on_return()
+            .on_press(move |s: &mut Shell, _: &mut Tx| {
+                activate(s, &fence, generation, &code, &language, require_cwd)
+            })
     };
     Some(Elements { button, status })
 }
@@ -301,23 +303,25 @@ fn receipt_action(s: &Shell, target: &Target, key: &str, id: &str, open: bool, p
     {
         return button.aria_disabled(true).focusable(false);
     }
-    button.on_press(move |s: &mut Shell, tx: &mut Tx| {
-        if !current(s, &target, generation) {
-            return;
-        }
-        let Some(entry) = scoped(s, &target, &key).filter(|entry| entry.id == id) else {
-            return;
-        };
-        if open {
-            if let State::Settled(result) = &entry.state
-                && let Some(block) = output_block(result)
-            {
-                s.open(Target::worker(&target.host, &target.session, block), tx);
+    button
+        .press_on_return()
+        .on_press(move |s: &mut Shell, tx: &mut Tx| {
+            if !current(s, &target, generation) {
+                return;
             }
-        } else if let Some(live) = &mut s.live
-            && live.client.check_receipt(&id).is_ok()
-        {
-            s.code.run_notices.insert(key.clone(), id.clone());
-        }
-    })
+            let Some(entry) = scoped(s, &target, &key).filter(|entry| entry.id == id) else {
+                return;
+            };
+            if open {
+                if let State::Settled(result) = &entry.state
+                    && let Some(block) = output_block(result)
+                {
+                    s.open(Target::worker(&target.host, &target.session, block), tx);
+                }
+            } else if let Some(live) = &mut s.live
+                && live.client.check_receipt(&id).is_ok()
+            {
+                s.code.run_notices.insert(key.clone(), id.clone());
+            }
+        })
 }
