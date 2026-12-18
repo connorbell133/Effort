@@ -115,7 +115,7 @@ fn absolute(path: &str) -> bool {
     path.starts_with('/') && !path.contains('\0')
 }
 
-fn normalize(path: &str) -> Option<String> {
+pub(super) fn normalize(path: &str) -> Option<String> {
     if !absolute(path) {
         return None;
     }
@@ -149,6 +149,24 @@ enum FolderState {
     Failed(String),
 }
 
+/// The exact current local folder and owner negotiation, never carried across a
+/// second selection or reconnect. The request's sequence also changes for native pickers.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct AddScope {
+    pub(super) path: String,
+    generation: u64,
+    epoch: u64,
+    binding: Option<FolderBinding>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct AddReview {
+    pub(super) scope: AddScope,
+    pub(super) key: String,
+    pub(super) root: String,
+    pub(super) selected: String,
+}
+
 #[derive(Default)]
 pub(super) struct Browser {
     sequence: u64,
@@ -160,6 +178,7 @@ pub(super) struct Browser {
     return_focus: Option<&'static str>,
     fixture: Option<Value>,
     confirmed: Option<(String, String)>,
+    pub(super) review: Option<AddReview>,
 }
 
 impl Browser {
@@ -173,6 +192,7 @@ impl Browser {
         };
         self.binding = None;
         self.native_dialog = None;
+        self.review = None;
         self.sequence = self.sequence.checked_add(1)?;
         let request = FolderRequest {
             id: self.sequence,
@@ -204,6 +224,7 @@ impl Browser {
         self.native_dialog = None;
         self.return_focus = None;
         self.confirmed = None;
+        self.review = None;
     }
 
     pub(super) fn return_focus_to(&mut self, trigger: &'static str) {
@@ -257,6 +278,7 @@ impl Browser {
             return;
         };
         browser.sequence = token;
+        browser.review = None;
         browser.native_dialog = Some(token);
         let options = FileDialogOptions {
             title: "Open existing folder".into(),
@@ -403,6 +425,9 @@ impl Browser {
     }
 
     pub(super) fn peer_left(&mut self, host: &str) {
+        if host == "local" {
+            self.review = None;
+        }
         if self.fixture.is_none()
             && (host != "local" || self.binding.is_some())
             && self
@@ -439,6 +464,37 @@ impl Browser {
         }
     }
 
+    /// Only an explicit selection from the current local picker can be submitted.
+    pub(super) fn local_scope(s: &Shell) -> Option<AddScope> {
+        let browser = &s.provision.add_project;
+        let request = browser.request.as_ref()?;
+        if s.nav.selection != Selection::AddProject
+            || request.host != "local"
+            || browser.fixture.is_some()
+            || browser.native_dialog.is_some()
+        {
+            return None;
+        }
+        let path = match &browser.state {
+            FolderState::Local(Some(path)) => path,
+            FolderState::Ready(listing) => &listing.path,
+            _ => return None,
+        };
+        let client = &s.live.as_ref()?.client;
+        let epoch = client.config_epoch("local", "project.inspect")?;
+        if let Some(binding) = browser.binding
+            && client.config_epoch("local", binding.operation) != Some(binding.epoch)
+        {
+            return None;
+        }
+        Some(AddScope {
+            path: path.clone(),
+            generation: browser.sequence,
+            epoch,
+            binding: browser.binding,
+        })
+    }
+
     fn current_folder(&self) -> Option<(&str, &str)> {
         let FolderState::Ready(listing) = &self.state else {
             return None;
@@ -458,7 +514,7 @@ fn path_label(path: &str) -> &str {
         .unwrap_or("/")
 }
 
-fn folder_key(purpose: &str, host: &str, path: Option<&str>) -> String {
+pub(super) fn folder_key(purpose: &str, host: &str, path: Option<&str>) -> String {
     encode_key(purpose, std::iter::once(host).chain(path))
 }
 
@@ -956,6 +1012,10 @@ pub(super) fn view(s: &Shell, height: f32, p: &Palette) -> El {
     let expected = browser
         .current_folder()
         .map(|(host, path)| (host.to_owned(), path.to_owned()));
+    let scope = Browser::local_scope(s);
+    let available = scope.is_some()
+        && browser.review.is_none()
+        && s.launch_capable("project.lead.open", "project.inspect");
     let confirm_help = confirm_path.map_or_else(
         || {
             format!(
@@ -966,6 +1026,10 @@ pub(super) fn view(s: &Shell, height: f32, p: &Palette) -> El {
         |path| {
             if browser.fixture.is_some() {
                 format!("Add {path} on {} as a project.", host_label(host))
+            } else if available
+                || (scope.is_some() && (s.provision.busy() || browser.review.is_some()))
+            {
+                format!("Add {path} on This Mac after checking its owning project.")
             } else {
                 format!(
                     "Selected {path} on {}. Adding projects is unavailable here.",
@@ -980,7 +1044,7 @@ pub(super) fn view(s: &Shell, height: f32, p: &Palette) -> El {
                 folder_key("add-project-confirm", host, confirm_path),
                 &confirm,
                 confirm_help,
-                browser.fixture.is_some() && expected.is_some(),
+                (browser.fixture.is_some() && expected.is_some()) || available,
                 p,
             )
             .fill(if p.dark {
@@ -993,13 +1057,19 @@ pub(super) fn view(s: &Shell, height: f32, p: &Palette) -> El {
             .center()
             .child(text(confirm).font(SM).color(p.fg).a11y_hidden())
             .on_press(move |s: &mut Shell| {
-                if let Some((host, path)) = &expected {
+                if let Some(scope) = &scope {
+                    s.start_add_project(scope.clone());
+                } else if let Some((host, path)) = &expected {
                     s.provision.add_project.confirm_fixture(host, path);
                 }
             }),
         )
         .children(
-            (confirm_path.is_some() && browser.fixture.is_none()).then(|| {
+            (confirm_path.is_some()
+                && browser.fixture.is_none()
+                && (host != "local"
+                    || (!available && !s.provision.busy() && browser.review.is_none())))
+            .then(|| {
                 text("Adding projects is unavailable here.")
                     .key("add-project-confirm-unavailable")
                     .font(XS)
@@ -1020,7 +1090,56 @@ pub(super) fn view(s: &Shell, height: f32, p: &Palette) -> El {
                 .role("status")
                 .font(SM)
                 .color(p.muted)
-        }));
+        }))
+        .children(browser.review.as_ref().map(|review| {
+            let enabled = Browser::local_scope(s).as_ref() == Some(&review.scope)
+                && s.launch_capable("project.lead.open", "project.inspect");
+            let captured = review.clone();
+            col()
+                .key("add-project-owner-review")
+                .gap(8.0)
+                .child(text("Open the owning project?").font(SM).color(p.fg))
+                .child(
+                    text(format!(
+                        "Selected {}. The Team Lead will work in {}.",
+                        review.selected, review.root
+                    ))
+                    .font(SM)
+                    .color(p.muted)
+                    .wrap(),
+                )
+                .child(
+                    action(
+                        folder_key(
+                            "add-project-confirm-owner",
+                            "local",
+                            Some(&review.scope.path),
+                        ),
+                        "Open owning project",
+                        format!(
+                            "Open the owning project {} on This Mac for the selected folder {}.",
+                            review.root, review.scope.path
+                        ),
+                        enabled,
+                        p,
+                    )
+                    .on_press(move |s: &mut Shell| s.confirm_add_project(captured.clone())),
+                )
+                .child(
+                    action(
+                        "add-project-cancel-review",
+                        "Cancel",
+                        "Return to the current folder without opening a project.",
+                        true,
+                        p,
+                    )
+                    .on_press(|s: &mut Shell, tx: &mut Tx| {
+                        s.provision.add_project.review = None;
+                        tx.focus_when_shown("add-project", false);
+                    }),
+                )
+        }))
+        .children(super::status(s, p));
     let heading = col().key("add-project-header").px(24.0).pt(24.0).pb(12.0).gap(8.0)
         .child(text("Add project").key("add-project-title").role("heading")
             .font(rune::tok::TextStyle::new(20.0, 600.0).lh(27.5)).color(p.fg))

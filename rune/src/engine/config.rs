@@ -109,6 +109,8 @@ pub enum Reply {
     Inspected {
         request: u64,
         key: String,
+        root: Option<String>,
+        selected: Option<String>,
     },
     DesktopFolders {
         request: u64,
@@ -468,6 +470,8 @@ impl Reads {
                     .map(|key| Reply::Inspected {
                         request,
                         key: key.into(),
+                        root: result["root"].as_str().map(str::to_owned),
+                        selected: result["selected"].as_str().map(str::to_owned),
                     }),
                 Call::Inspect { .. } => None,
                 Call::DesktopFolders { request } => Some(Reply::DesktopFolders {
