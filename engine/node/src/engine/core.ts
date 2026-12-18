@@ -276,12 +276,15 @@ function configForSession(label: string, owns: (raw: Bag) => boolean = (raw) => 
   if (damaged) throw new DamagedFileError(damaged.path, damaged.reason,
     `cannot tell whether an effort runs in ${label}: the effort config ${damaged.path} is damaged (${damaged.reason})`);
 }
-export function loadConfig(spec = "", { allowPath = true }: { allowPath?: boolean } = {}): Bag {
+export function loadConfig(spec = "", {
+  allowPath = true, exactName = false,
+}: { allowPath?: boolean; exactName?: boolean } = {}): Bag {
   const named = join(effortHome, "efforts", spec + ".json");
   let path: string | undefined;
-  if (allowPath && spec && (spec.includes("/") || spec.endsWith(".json")) && statSync(spec, { throwIfNoEntry: false })?.isFile())
+  if (!exactName && allowPath && spec && (spec.includes("/") || spec.endsWith(".json")) && statSync(spec, { throwIfNoEntry: false })?.isFile())
     path = spec;
   else if (spec && existsSync(named)) path = named;
+  if (exactName && !path) throw Error("No configured effort has that exact name.");
   let label = spec;
   let found: Bag | undefined;
   if (!path) {
