@@ -78,6 +78,7 @@
             "archived.report",
             "archived",
             "handoff",
+            "handoff.snapshot",
             "profiles",
             "settings",
             "settings.global",

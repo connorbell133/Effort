@@ -49,6 +49,16 @@
     "recovery": "read",
     "fixtures": "reads-handoff-v1.fixtures.json"
   },
+  "handoff.snapshot": {
+    "version": 1,
+    "advertise": "handoff.snapshot",
+    "legacy": false,
+    "needsRex": false,
+    "params": "reads-v1.schema.json#/$defs/handoffSnapshotParams",
+    "result": "reads-v1.schema.json#/$defs/handoffSnapshot",
+    "recovery": "read",
+    "fixtures": "reads-handoff-snapshot-v1.fixtures.json"
+  },
   "profiles": {
     "version": 1,
     "advertise": "profiles",

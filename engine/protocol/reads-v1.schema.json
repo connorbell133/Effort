@@ -310,6 +310,43 @@
       ],
       "additionalProperties": false
     },
+    "handoffSnapshotParams": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "type": "string",
+          "pattern": "^(?!\\.{1,2}(?![\\s\\S]))[^/\\\\\\u0000]+(?![\\s\\S])"
+        }
+      },
+      "required": [
+        "effort"
+      ],
+      "additionalProperties": false
+    },
+    "handoffSnapshot": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "pattern": "^[\\s\\S]{1,262144}(?![\\s\\S])"
+        },
+        "at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "final": {
+          "const": true
+        }
+      },
+      "required": [
+        "text",
+        "at",
+        "final"
+      ],
+      "additionalProperties": false
+    },
     "archived": {
       "type": "array",
       "items": {
