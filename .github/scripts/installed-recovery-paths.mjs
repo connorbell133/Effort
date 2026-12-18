@@ -37,7 +37,7 @@ function pathspecs(pattern) {
     : [":(top" + (pattern.includes("*") ? ",glob" : ",literal") + ")" + pattern];
 }
 
-export function needsInstalledRecovery(prHead, revision, cwd = process.cwd()) {
+function mergeBase(prHead, revision, cwd) {
   assert.match(prHead, /^[a-f0-9]{40}$/, "Expected the PR head revision");
   assert.match(revision, /^[a-f0-9]{40}$/, "Expected the tested merge revision");
   const [checkedOut, ...parents] = execFileSync("git", ["rev-list", "--parents", "-n", "1", "HEAD"],
@@ -47,13 +47,44 @@ export function needsInstalledRecovery(prHead, revision, cwd = process.cwd()) {
   const [base, head] = parents;
   assert.equal(head, prHead, "Expected the PR head as second parent of the merge revision");
 
+  return base;
+}
+
+function changed(base, revision, paths, cwd) {
   // GitHub can refresh the test merge onto a newer base than the event recorded.
   // Compare its actual trees and include both ends of a move.
   const diff = spawnSync("git", ["diff", "--quiet", "--no-ext-diff", "--no-renames", "--ignore-submodules=none",
-    base, revision, "--", ...inputs.flatMap(pathspecs), ":(top,glob,exclude)**/*.md"], { cwd, encoding: "utf8" });
+    base, revision, "--", ...paths], { cwd, encoding: "utf8" });
   if (diff.error) throw diff.error;
   assert.ok(diff.status === 0 || diff.status === 1, diff.stderr || "Unable to select installed-recovery paths");
   return diff.status === 1;
 }
 
-if (import.meta.main) console.log("required=" + needsInstalledRecovery(process.env.PR_HEAD_SHA, process.env.MERGE_SHA));
+export function classifyPullRequest(prHead, revision, cwd = process.cwd()) {
+  const base = mergeBase(prHead, revision, cwd);
+  const required = changed(base, revision,
+    [...inputs.flatMap(pathspecs), ":(top,glob,exclude)**/*.md"], cwd);
+  // Only the native client, its dedicated fixtures, and documentation can
+  // bypass the standalone package graph. Unknown/shared inputs keep the full proof.
+  const packages = required || changed(base, revision, [
+    ".",
+    ":(top,glob,exclude)rune/**",
+    ":(top,glob,exclude)tests/fixtures/rune/**",
+    ":(top,exclude)README.md",
+    ":(top,exclude)CONTRIBUTING.md",
+    ":(top,exclude)AGENTS.md",
+    ":(top,glob,exclude)docs/**/*.md",
+    ":(top,glob,exclude)docs/assets/*.png",
+    ":(top,glob,exclude)docs/assets/*.svg",
+  ], cwd);
+  return { required, packages };
+}
+
+export function needsInstalledRecovery(prHead, revision, cwd = process.cwd()) {
+  return classifyPullRequest(prHead, revision, cwd).required;
+}
+
+if (import.meta.main) {
+  const { required, packages } = classifyPullRequest(process.env.PR_HEAD_SHA, process.env.MERGE_SHA);
+  console.log(`required=${required}\npackages=${packages}`);
+}

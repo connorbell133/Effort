@@ -13,6 +13,7 @@ concurrency:
 jobs:
   changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       package: ${{ steps.paths.outputs.package }}
     steps:
@@ -40,6 +41,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.package == 'true'
     runs-on: macos-15
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: apps/desktop
@@ -92,6 +94,7 @@ jobs:
     # for want of a runner leaves the run itself uncancelled, so the gate still fails then.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions: {}
     steps:
       - name: Verify required outcome

@@ -18,6 +18,7 @@ jobs:
   detect:
     if: github.ref == 'refs/heads/main' && !github.event.deleted && !github.event.created
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       tag: ${{ steps.version.outputs.tag }}
     steps:
@@ -43,6 +44,7 @@ jobs:
     needs: detect
     if: needs.detect.outputs.tag != ''
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     outputs:
@@ -68,6 +70,7 @@ jobs:
       set_sha256: ${{ steps.verify.outputs.set_sha256 }}
     environment: macos-release
     runs-on: macos-15
+    timeout-minutes: 90
     defaults:
       run:
         working-directory: apps/desktop
@@ -139,6 +142,7 @@ jobs:
     env:
       RELEASE_TAG: ${{ needs.detect.outputs.tag }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: write
     steps:
