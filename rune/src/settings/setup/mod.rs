@@ -250,15 +250,18 @@ impl Shell {
             } else {
                 self.global_setup.dismissed.remove(key);
             }
+            // The activated control has gone away. Keep focus on an available nearby action.
+            let can_check = self.global_setup.probe.is_some() && !self.global_setup.checking();
+            tx.focus(
+                match (dismissed, can_check) {
+                    (true, true) => "setup-guide-check-again",
+                    (true, false) => "setup-guide-open-setup",
+                    (false, true) => "setup-check-again",
+                    (false, false) => "settings-section-setup",
+                },
+                false,
+            );
         }
-        tx.focus(
-            if dismissed {
-                "setup-guide-check-again"
-            } else {
-                "setup-check-again"
-            },
-            false,
-        );
     }
 
     pub(crate) fn open_setup_guide(&mut self, tx: &mut Tx) {

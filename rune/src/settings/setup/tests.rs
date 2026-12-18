@@ -344,6 +344,10 @@ fn optional_reminder_fingerprint_survives_rechecks_and_restores_without_hiding_r
     act(&mut rt, "setup-guide-dismiss-harness-auth", Action::Click);
     let nodes = tree(&rt);
     assert!(node(&nodes, "setup-guide-issue-harness-auth").is_none());
+    assert!(has_state(
+        &node(&nodes, "setup-guide-open-setup").unwrap(),
+        "focused"
+    ));
     assert!(node(&nodes, "setup-guide-issue-github-auth").is_some());
     assert_eq!(
         node(&nodes, "setup-guide-progress").unwrap()["description"],
@@ -393,6 +397,10 @@ fn optional_reminder_fingerprint_survives_rechecks_and_restores_without_hiding_r
     assert_eq!(show["name"], "Show reminder: codex authentication");
     act(&mut rt, "setup-show-reminder-harness-auth", Action::Click);
     assert!(node(&tree(&rt), "setup-show-reminder-harness-auth").is_none());
+    assert!(has_state(
+        &node(&tree(&rt), "settings-section-setup").unwrap(),
+        "focused"
+    ));
     let saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     assert!(saved.get(key).is_none());
     assert_eq!(saved["otherPreference"], true);
