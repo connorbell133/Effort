@@ -9,7 +9,7 @@ use crate::model::{Selection, Session, Target};
 use crate::settings::view::{BASE_SEMIBOLD, group};
 use crate::theme::{self, Palette, SM, SM_MEDIUM, XS};
 
-fn action_surface(
+pub(super) fn action_surface(
     key: impl Into<String>,
     label: &str,
     help: impl Into<String>,
@@ -33,7 +33,7 @@ fn action_surface(
         .center_y()
 }
 
-fn action(
+pub(super) fn action(
     key: impl Into<String>,
     label: &str,
     help: impl Into<String>,
@@ -77,11 +77,16 @@ pub fn project_picker(s: &Shell, p: &Palette) -> El {
                 .find(|(project, _)| project.same_project(selected))
         })
         .map_or("Other sessions", |(_, name)| name);
+    let picker_available = s.live.is_some();
     let button = action(
         "project-scope",
         label,
-        "Choose a project dashboard by project and host.",
-        !projects.is_empty(),
+        if picker_available {
+            "Choose a project dashboard by project and host, or open Add project."
+        } else {
+            "Choose a project dashboard by project and host."
+        },
+        !projects.is_empty() || picker_available,
         p,
     )
     .w_full()
@@ -129,6 +134,34 @@ pub fn project_picker(s: &Shell, p: &Palette) -> El {
             )
             .on_press(move |s: &mut Shell, tx: &mut Tx| {
                 s.open_provision_page(Selection::Project(project.clone(), false), tx);
+            })
+        }))
+        .children(picker_available.then(|| {
+            action_surface(
+                "project-add",
+                "Add project…",
+                "Open the project folder picker for This Mac or a connected desktop host.",
+                true,
+                p,
+            )
+            .gap(6.0)
+            .child(icon(&theme::PLUS, 14.0).color(p.muted).a11y_hidden())
+            .child(
+                text("Add project…")
+                    .font(SM_MEDIUM)
+                    .color(p.fg)
+                    .a11y_hidden(),
+            )
+            .on_press(|s: &mut Shell, tx: &mut Tx| {
+                let trigger = if s.sidebar.drawer_open {
+                    "sidebar-toggle"
+                } else {
+                    "project-scope"
+                };
+                s.open_provision_page(Selection::AddProject, tx);
+                if s.nav.selection == Selection::AddProject {
+                    s.provision.add_project.return_focus_to(trigger);
+                }
             })
         }));
     stack.child(menu)
@@ -836,33 +869,71 @@ pub fn status(s: &Shell, p: &Palette) -> Option<El> {
                 .wrap(),
         );
     }
-    if s.provision.inspection.is_some() {
+    if let Some((_, intent)) = &s.provision.inspection {
+        let message = match &intent.kind {
+            super::IntentKind::Add(scope) if scope.host != "local" => {
+                format!("Checking the selection with the owner on {}…", scope.host)
+            }
+            _ => "Checking the selection with the local owner…".into(),
+        };
         return Some(
-            text("Checking the selection with the local owner…")
+            text(message)
                 .key("provision-inspecting")
                 .role("status")
                 .font(XS)
                 .color(p.muted),
         );
     }
-    let (id, _) = s.provision.submission.as_ref()?;
-    let entry = s
-        .live
-        .as_ref()?
-        .client
-        .submissions()
-        .iter()
-        .find(|entry| &entry.id == id)?;
+    let Some((id, _)) = s.provision.submission.as_ref() else {
+        return if s.nav.selection == Selection::AddProject {
+            s.provision.add_outcome.as_ref().map(|message| {
+                text(message.clone())
+                    .key("provision-outcome")
+                    .role("status")
+                    .font(XS)
+                    .color(p.muted)
+                    .wrap()
+            })
+        } else {
+            None
+        };
+    };
+    let client = &s.live.as_ref()?.client;
+    let entry = client.submissions().iter().find(|entry| &entry.id == id)?;
+    let expected_host = s
+        .provision
+        .submission_add
+        .as_ref()
+        .map_or("local", |scope| scope.host.as_str());
+    let host_label = super::add_project::host_label(expected_host);
+    let same_owner = entry.host == expected_host
+        && (s.provision.submission_add.is_none() || entry.op == "project.lead.open");
     let recover = matches!(
         entry.state,
         State::CheckReceipt | State::Pending | State::Missing | State::InspectTarget
     );
-    let message = if recover {
-        "The owner has not confirmed the outcome. Check its receipt before trying again."
+    let available = same_owner && client.can_check_receipt(id);
+    let local = expected_host == "local";
+    let message = if !same_owner {
+        "The original owner could not be identified. Preserve this unresolved submission for review.".into()
+    } else if recover && !available {
+        format!(
+            "{} has not confirmed the outcome. Reconnect to the original owner before checking its receipt.",
+            host_label
+        )
+    } else if recover && local {
+        "The owner has not confirmed the outcome. Check its receipt before trying again.".into()
+    } else if recover {
+        format!(
+            "The owner on {} has not confirmed the outcome. Check its receipt before trying again.",
+            host_label
+        )
+    } else if local {
+        "Waiting for the local owner…".into()
     } else {
-        "Waiting for the local owner…"
+        format!("Waiting for the owner on {}…", host_label)
     };
-    let layout = col().gap(8.0).child(
+    let mut layout = col().gap(8.0).child(
         text(message)
             .key("provision-status")
             .role("status")
@@ -870,19 +941,40 @@ pub fn status(s: &Shell, p: &Palette) -> Option<El> {
             .color(p.muted)
             .wrap(),
     );
+    if let Some(problem) = &s.provision.receipt_problem {
+        layout = layout.child(
+            text(problem.clone())
+                .key("provision-receipt-error")
+                .role("alert")
+                .font(XS)
+                .color(p.destructive)
+                .wrap(),
+        );
+    }
     let id = id.clone();
+    let host = expected_host.to_owned();
+    let help = if local {
+        "Look up this submission on its original local owner without sending another launch.".into()
+    } else {
+        format!(
+            "Look up this submission on its original owner on {} without sending another launch.",
+            host_label
+        )
+    };
     Some(layout.children(recover.then(|| {
         action(
             "provision-receipt",
             "Check receipt",
-            "Look up this submission on its original local owner without sending another launch.",
-            true,
+            help,
+            available,
             p,
         )
         .on_press(move |s: &mut Shell| {
-            if let Some(live) = &mut s.live {
-                let _ = live.client.check_receipt(&id);
-            }
+            if s.provision.submission.as_ref().is_none_or(|(request, _)| request != &id) { return; }
+            let Some(live) = &mut s.live else { return };
+            if !live.client.submissions().iter().any(|entry| entry.id == id && entry.host == host) || !live.client.can_check_receipt(&id) { return; }
+            let result = live.client.check_receipt(&id);
+            s.provision.receipt_problem = result.err().map(|code| format!("The original owner's receipt could not be checked ({code}). The submission is still unresolved."));
         })
     })))
 }

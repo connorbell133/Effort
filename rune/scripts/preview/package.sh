@@ -19,7 +19,7 @@ dmg="dist/Effort-Rune-Preview-$version-arm64.dmg"
 rm -rf dist
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp target/release/effort-rune "$app/Contents/MacOS/effort-rune"
-cp ../LICENSE relay/host-relay.mjs "$app/Contents/Resources/"
+cp ../LICENSE relay/host-relay.mjs relay/peer-project.mjs "$app/Contents/Resources/"
 # The live terminal's helper, which the installed Effort app's runtime runs as it runs host-relay.mjs.
 node scripts/terminal/bundle.mjs "$app/Contents/Resources/terminal"
 node scripts/worker-actions/bundle.mjs "$app/Contents/Resources/worker-actions"

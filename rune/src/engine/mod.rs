@@ -426,11 +426,14 @@ struct Link {
     status: HostStatus,
     /// The id of the unanswered discovery ping.
     ping: Option<u64>,
+    /// Digest of the authenticated peer route. Only receipt reads may outlive its epoch.
+    project_owner: Option<String>,
     /// 0 is the legacy flat dialect.
     version: u8,
     operations: Vec<String>,
     app_audience: bool,
     archive_transcript_scope: bool,
+    /// The discovery ping identifies the live peer for report, folder and project requests.
     epoch: u64,
     rex_up: bool,
     /// Invalidates a Run still waiting for its durable receipt when this link goes away.
@@ -487,8 +490,8 @@ pub struct Reads {
 }
 
 impl Reads {
-    pub fn refresh_local_portfolio(&mut self) {
-        self.request("local", Read::Portfolio);
+    pub fn refresh_portfolio(&mut self, host: &str) {
+        self.request(host, Read::Portfolio);
     }
 
     pub fn new(hosts: impl IntoIterator<Item = String>) -> Self {
@@ -895,6 +898,7 @@ impl Reads {
         };
         link.ping = None;
         link.run_epoch = link.run_epoch.wrapping_add(1);
+        link.project_owner = None;
         link.operations.clear();
         link.archive_transcript_scope = false;
         for board in link.boards.values_mut() {
@@ -955,6 +959,7 @@ impl Reads {
 
     fn negotiate(&mut self, host: &str, result: &Value) -> Vec<Update> {
         let link = self.links.get_mut(host).expect("caller found the host");
+        link.project_owner = None;
         link.epoch = link.ping.take().expect("only a discovery ping negotiates");
         let protocol = &result["protocol"];
         let operations = protocol["operations"].as_array().and_then(|ops| {
@@ -982,6 +987,33 @@ impl Reads {
                 return set_status(link, host, HostStatus::Unsupported)
                     .into_iter()
                     .collect();
+            }
+        }
+        if host != "local" {
+            // Never infer launch authority from the generic engine method list.
+            const PROJECT: [&str; 3] = [
+                "project.inspect",
+                "project.lead.open",
+                "provisioning.lookup",
+            ];
+            if link.version == 1
+                && PROJECT
+                    .iter()
+                    .chain([&"desktop.folders"])
+                    .all(|name| link.operations.iter().any(|op| op == name))
+            {
+                link.project_owner = result["projectOwner"]
+                    .as_str()
+                    .filter(|id| {
+                        id.len() == 64
+                            && id
+                                .bytes()
+                                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+                    })
+                    .map(str::to_owned);
+            }
+            if link.project_owner.is_none() {
+                link.operations.retain(|op| !PROJECT.contains(&op.as_str()));
             }
         }
         if link.rex_up {

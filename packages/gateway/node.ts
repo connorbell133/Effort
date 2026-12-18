@@ -15,3 +15,4 @@ export {
   type EngineAvailability, type EngineLink, type EngineWatch, type HostUnavailableCode,
 } from "./src/engineAvailability.ts";
 export { committedConnections, openCommittedConnection, type CommittedConnection } from "./src/committedConnections.ts";
+export { privateProjectPeer } from "./src/privateProjectPeer.ts";

@@ -1263,3 +1263,130 @@ fn exact_retire_without_remote_apply_capability_never_falls_back_to_this_mac() {
     assert!(reads.submissions().is_empty());
     assert!(sent(&mut reads).is_empty());
 }
+
+fn connect_project(reads: &mut Reads, owner: &str, lookup: bool) {
+    reads.line("studio", UP);
+    let ping = one(reads).1;
+    let mut ops = vec![
+        "portfolio",
+        "desktop.folders",
+        "project.inspect",
+        "project.lead.open",
+        "effort.create",
+        "effort.init",
+    ];
+    if lookup {
+        ops.push("provisioning.lookup");
+    }
+    reply(
+        reads,
+        "studio",
+        &ping,
+        json!({"runtime":"typescript","projectOwner":owner,
+        "protocol":{"version":1,"operations":ops}}),
+    );
+    sent(reads);
+}
+
+fn remote_folder() -> Value {
+    json!({"host":"studio", "checkout":"/fixture/private-project", "expectedProject":r#"["studio","/fixture"]"#})
+}
+
+#[test]
+fn peer_project_launch_recovers_only_on_the_original_owner_without_replay() {
+    let journal = Journal::new("project-peer");
+    let open = "project.lead.open";
+    let owner = "a".repeat(64);
+    let mut reads = Reads::new(["studio".into()]);
+    reads.use_journal(journal.0.clone()).unwrap();
+    for (token, lookup) in [("", true), (&owner[..], false), ("NOT-A-TOKEN", true)] {
+        connect_project(&mut reads, token, lookup);
+        assert!(reads.writable("studio", open).is_err());
+        assert!(!reads.offers("studio", "project.inspect"));
+        assert!(reads.submit("studio", open, remote_folder()).is_err());
+        reads.closed("studio");
+    }
+    connect_project(&mut reads, &owner, true);
+    assert!(reads.offers("studio", "project.inspect"));
+    assert!(reads.writable("studio", open).is_ok());
+    for op in ["effort.create", "effort.init"] {
+        assert!(reads.writable("studio", op).is_err());
+        assert!(reads.submit("studio", op, remote_folder()).is_err());
+    }
+    for (key, bad) in [
+        ("checkout", "/a/../repo"),
+        ("host", "local"),
+        ("expectedProject", r#"["local","/fixture"]"#),
+        ("agent", "custom"),
+        ("requestId", "forged"),
+        ("effort", "other"),
+    ] {
+        let mut args = remote_folder();
+        args[key] = bad.into();
+        assert!(reads.submit("studio", open, args).is_err());
+    }
+    assert!(sent(&mut reads).is_empty());
+    let id = reads.submit("studio", open, remote_folder()).unwrap();
+    let (host, frame) = one(&mut reads);
+    assert_eq!(host, "studio");
+    assert_eq!(frame["op"], open);
+    let mut expected = remote_folder();
+    expected["requestId"] = id.clone().into();
+    assert_eq!(frame["params"], expected);
+    reads.closed("studio");
+    drop(reads);
+    assert!(journal.text().contains(&owner));
+    assert!(!journal.text().contains("/fixture"));
+    let mut reads = Reads::new(["studio".into()]);
+    reads.use_journal(journal.0.clone()).unwrap();
+    connect_project(&mut reads, &"b".repeat(64), true);
+    assert_eq!(reads.check_receipt(&id), Err("owner_changed"));
+    assert!(sent(&mut reads).is_empty());
+    reads.closed("studio");
+    connect_project(&mut reads, &owner, true);
+    assert!(
+        matches!(reads.submit("studio",open,remote_folder()), Err(Rejected::Unconfirmed(ref known)) if *known == id)
+    );
+    for receipt in [
+        Value::Null,
+        json!({"requestId":id,"operation":open,"phase":"complete","effort":{"host":"local","name":"Atlas","orchestrator":"block:lead"}}),
+    ] {
+        reads.check_receipt(&id).unwrap();
+        let (host, lookup) = one(&mut reads);
+        assert_eq!(host, "studio");
+        assert_eq!(lookup["op"], "provisioning.lookup");
+        assert_eq!(lookup["params"], json!({"requestId":id}));
+        reply(&mut reads, "studio", &lookup, receipt);
+        assert!(!matches!(state(&reads, &id), State::Settled(_)));
+        assert!(sent(&mut reads).is_empty());
+    }
+    reads.check_receipt(&id).unwrap();
+    let lookup = one(&mut reads).1;
+    let receipt = json!({"requestId":id,"operation":open,"phase":"complete","effort":{"host":"studio","name":"Atlas","orchestrator":"block:lead"}});
+    reply(&mut reads, "studio", &lookup, receipt.clone());
+    assert_eq!(state(&reads, &id), State::Settled(receipt));
+    assert!(sent(&mut reads).is_empty());
+}
+
+#[test]
+fn pending_remote_project_write_cannot_cross_a_reconnection() {
+    use engine::recovery::Store;
+    let journal = Journal::new("project-held");
+    let mut reads = Reads::new(["studio".into()]);
+    let (send, saved) = std::sync::mpsc::channel();
+    reads
+        .use_store(journal.0.clone(), Store::Background(send))
+        .unwrap();
+    let owner = "a".repeat(64);
+    connect_project(&mut reads, &owner, true);
+    let id = reads
+        .submit("studio", "project.lead.open", remote_folder())
+        .unwrap();
+    let (generation, _) = saved.recv_timeout(Duration::from_secs(1)).unwrap();
+    assert!(sent(&mut reads).is_empty());
+    reads.closed("studio");
+    connect_project(&mut reads, &owner, true);
+    reads.saved(generation, true);
+    assert!(matches!(state(&reads, &id), State::Refused(_)));
+    assert!(sent(&mut reads).is_empty());
+}

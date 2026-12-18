@@ -16,7 +16,7 @@ app="$dir/$name.app"
 [[ ! -e "$app" ]] || fail "$app exists"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$binary" "$app/Contents/MacOS/effort-rune"
-cp "$source/LICENSE" "$source/rune/relay/host-relay.mjs" "$app/Contents/Resources/"
+cp "$source/LICENSE" "$source/rune/relay/host-relay.mjs" "$source/rune/relay/peer-project.mjs" "$app/Contents/Resources/"
 # Match the installed preview's helper discovery, including both Ghostty WASM files.
 # The same checkout that produced the binary must provide its helpers.
 node "$source/rune/scripts/terminal/bundle.mjs" "$app/Contents/Resources/terminal"
