@@ -14,6 +14,10 @@ use rune::{Color, ColorSpan};
 use rune_highlights::{Highlighter, Lang, Token};
 
 mod boundaries;
+mod contexts;
+mod declarations;
+mod references;
+mod relex;
 #[cfg(test)]
 mod tests;
 
@@ -124,7 +128,7 @@ impl Painter {
         if provisional {
             return Rc::from([]);
         }
-        let Some(colors) = paint_colors(language, prefix, tokens) else {
+        let Some(colors) = paint_colors(language, prefix, tokens, &mut self.lexer) else {
             return Rc::from([]);
         };
         let spans = colors.get(theme);
@@ -218,6 +222,7 @@ fn paint_colors(
     language: Lang,
     source: &str,
     tokens: Vec<(std::ops::Range<usize>, Token)>,
+    lexer: &mut Highlighter,
 ) -> Option<Colors> {
     let mut paint = Paint::default();
     let mut previous_end = 0;
@@ -232,6 +237,10 @@ fn paint_colors(
         }
         previous_end = range.end;
     }
+    let declaration_colors = declarations::colors(language.name(), source, tokens);
+    let context_colors = contexts::colors(language.name(), source, tokens);
+    let reference_colors = references::colors(language.name(), source, tokens);
+    let mut relexer = relex::Relexer::new(lexer);
     let mut toml_table_end = 0;
     for (index, (range, token)) in tokens.iter().enumerate() {
         let name = token.name();
@@ -254,20 +263,49 @@ fn paint_colors(
                 text: &source[other.clone()],
                 gap: &source[range.end..other.start],
             });
+        if let Some(ink) = context_colors.get(index).and_then(Option::as_ref) {
+            ink.paint(&mut paint, range);
+            if paint.full() {
+                break;
+            }
+            continue;
+        }
+        if let Some(ink) = declaration_colors.get(index).copied().flatten() {
+            if let Some(pair) = ink.color() {
+                paint.push(range.clone(), pair);
+            }
+            if paint.full() {
+                break;
+            }
+            continue;
+        }
+        if let Some(ink) = reference_colors.get(index).and_then(Option::as_ref) {
+            ink.paint(&mut paint, range);
+            if paint.full() {
+                break;
+            }
+            continue;
+        }
         let pair = pierre_color(language, name);
-        if !boundaries::refine(
-            &mut paint,
-            language.name(),
-            name,
-            value,
-            range.start,
-            boundaries::Neighbors {
-                before,
-                after,
-                toml_table: index < toml_table_end,
-            },
-            pair,
-        ) && let Some(pair) = pair
+        let neighbors = boundaries::Neighbors {
+            before,
+            after,
+            toml_table: index < toml_table_end,
+            const_before_comment: name == "variable"
+                && matches!(language.name(), "typescript" | "javascript" | "tsx" | "jsx")
+                && boundaries::const_before_comment(source, tokens, index),
+        };
+        if !relexer.refine(&mut paint, language, name, value, range.start, &neighbors)?
+            && !boundaries::refine(
+                &mut paint,
+                language.name(),
+                name,
+                value,
+                range.start,
+                neighbors,
+                pair,
+            )
+            && let Some(pair) = pair
         {
             paint.push(range.clone(), pair);
         }
@@ -315,6 +353,19 @@ fn pierre_color(language: Lang, token: &str) -> Option<(u32, u32)> {
         "string.special" if language == "css" => (0xd5a910, 0xffd452),
         "property" if language == "yaml" => (0xd5512f, 0xff855e),
         "keyword" if language == "dockerfile" => (0x693acf, 0x9d6afb),
+        // The locked Docker TextMate grammar has instruction names, comments, quoted strings,
+        // and escapes. Shell functions, argument values, and JSON delimiters have base ink.
+        "operator"
+        | "variable"
+        | "function"
+        | "number"
+        | "punctuation.bracket"
+        | "punctuation.delimiter"
+            if language == "dockerfile" =>
+        {
+            return None;
+        }
+        "constant" if language == "ruby" => (0xd5901c, 0xffab16),
         "operator" if matches!(language, "toml" | "lua" | "swift" | "graphql") => {
             (0x636363, 0x636363)
         }
@@ -327,7 +378,9 @@ fn pierre_color(language: Lang, token: &str) -> Option<(u32, u32)> {
         "punctuation.delimiter" if matches!(language, "kotlin" | "swift") => return None,
         "property.json_key" if language == "json5" => (0x199f43, 0x5ecc71),
         "number" if language == "json5" => (0xd5a910, 0xffd452),
-        "constant.builtin" if language == "powershell" => (0x1ca1c7, 0x68cdf2),
+        "constant.builtin" if matches!(language, "powershell" | "json5" | "jsonl") => {
+            (0x1ca1c7, 0x68cdf2)
+        }
         "string.special" if language == "toml" => (0xd5a910, 0xffd452),
         "function" if language == "cmake" => (0xd32a61, 0xff678d),
         "constant" | "number" | "punctuation.bracket" if language == "cmake" => return None,
