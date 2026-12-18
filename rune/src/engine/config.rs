@@ -392,6 +392,34 @@ impl Reads {
         self.config_call(host, "", Call::Set { key: key.into() }, params)
     }
 
+    /// Correlate a global read with the caller's local request ID. The wire operation and
+    /// reply are identical to `config_global`; other consumers can have global reads in flight.
+    pub fn config_global_tracked(&mut self, host: &str) -> (u64, Option<Update>) {
+        let refused = self.config_global(host);
+        let id = if refused.is_some() {
+            0
+        } else {
+            self.links[host].last_id
+        };
+        (id, refused)
+    }
+
+    /// The corresponding request ID for an existing global settings.set call.
+    pub fn config_set_global_tracked(
+        &mut self,
+        host: &str,
+        key: &str,
+        value: String,
+    ) -> (u64, Option<Update>) {
+        let refused = self.config_set_global(host, key, value);
+        let id = if refused.is_some() {
+            0
+        } else {
+            self.links[host].last_id
+        };
+        (id, refused)
+    }
+
     /// Writes `value` (a JSON text, as `rex-effort config set` takes it) as this effort's own
     /// value of `key`, or removes the effort's own value when `value` is `None`.
     pub fn config_set(

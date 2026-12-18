@@ -308,10 +308,10 @@ impl Client {
     }
 
     /// Makes one settings or project setup call ([`super::config`]) and sends it at once.
-    pub fn config(&mut self, call: impl FnOnce(&mut Reads) -> Option<Update>) -> Option<Update> {
-        let refused = call(&mut self.reads);
+    pub fn config<T>(&mut self, call: impl FnOnce(&mut Reads) -> T) -> T {
+        let result = call(&mut self.reads);
         self.flush();
-        refused
+        result
     }
 
     /// Applies everything that has arrived, without blocking.

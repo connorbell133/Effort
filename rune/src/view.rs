@@ -224,6 +224,38 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
             &p,
         ));
     }
+    if let Some(target) = &worker
+        && let Some(message) = s.composer.favorite_refusal(target)
+    {
+        let dismiss_target = target.clone();
+        let picker = target.key("composer-model-picker");
+        // A rect-anchored overlay joins the picker's modal scope while staying
+        // outside its layout, so an error never shifts the model or speed rows.
+        shell = shell.child(
+            toast_card(
+                target,
+                "composer-favorite-status",
+                "Could not change favourites",
+                message,
+                "Dismisses this notice. The favorites and the draft are kept.",
+                move |s: &mut Shell, tx: &mut Tx| {
+                    s.composer.dismiss_favorite_refusal(&dismiss_target);
+                    tx.focus(dismiss_target.key("composer-model-search"), true);
+                },
+                &p,
+            )
+            .role("status")
+            .live_region(rune::LiveRegion::Polite)
+            .w(360.0_f32.min((window - 16.0).max(1.0)))
+            .anchored_rect(
+                [(window - 32.0).max(8.0), 85.0, 0.0, 0.0],
+                rune::Side::Bottom,
+                rune::Align::End,
+                0.0,
+            )
+            .anchored_scope(picker),
+        );
+    }
     shell
         .children(toggle)
         .children(sidebar_overlay(s, grain, shown.is_some(), window, &p))
@@ -2574,12 +2606,35 @@ fn toast(
     dismiss: impl Fn(&mut Shell) + 'static,
     p: &Palette,
 ) -> El {
+    toast_card(
+        target,
+        name,
+        title,
+        why,
+        dismissing,
+        move |s: &mut Shell, tx: &mut Tx| {
+            dismiss(s);
+            tx.focus(close_to.clone(), false);
+        },
+        p,
+    )
+    .role("alert")
+    .description_static(what)
+    .pin(None, Some(85.0), Some(32.0), None)
+}
+
+fn toast_card(
+    target: &Target,
+    name: &str,
+    title: &'static str,
+    why: &str,
+    dismissing: &'static str,
+    dismiss: impl Fn(&mut Shell, &mut Tx) + 'static,
+    p: &Palette,
+) -> El {
     col()
         .key(target.key(name))
-        .role("alert")
         .label(why.to_owned())
-        .description_static(what)
-        .pin(None, Some(85.0), Some(32.0), None)
         .w(360.0)
         .gap(2.0)
         .padding(14.0) // p-3.5, inside the 1 pt border
@@ -2612,10 +2667,7 @@ fn toast(
                 .focusable(true)
                 .focus_ring(2.0, -2.0, p.ring)
                 .hover_fill(p.accent)
-                .on_press(move |s: &mut Shell, tx: &mut Tx| {
-                    dismiss(s);
-                    tx.focus(close_to.clone(), false);
-                })
+                .on_press(dismiss)
                 .pin(None, Some(-6.0), Some(-6.0), None)
                 .radius(11.0)
                 .fill(p.popover)
