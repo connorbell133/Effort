@@ -19,3 +19,7 @@ The complete archive identity comes from the selected row of the owning host's `
 4. Reuse the shared transcript/Tool Rows presentation with the archived row's stored names and existing host-qualified accessibility IDs. The archive header exposes Closed and a return action. Render the read-only message timeline without the live delivery/status/composer, terminal mode/attachment, mic or write actions. Report file viewing remains a separate read-only route.
 
 The focused synthetic fixture includes same names and block IDs on two hosts and across efforts on one host, a closed effort with Rex down, an opaque owner effort ID, saved-screen-only and missing-transcript records, and existing projected tool data. No live worker, filesystem history read or network call is performed by the standalone tests.
+
+## Scoped bridge contract probe
+
+Run `node --test rune/src/archived_chat/fixtures/scoped-bridge.test.mjs` with the workspace's built client SDK. Set `ARCHIVED_CHAT_CLIENT_DIST` to an absolute path to an equivalent built SDK entry point if using an isolated worktree. The probe imports the actual gateway route validator and SDK handlers and substitutes in-memory owner clients. It verifies the same bare object overload emitted by `TranscriptRequest::bridge_args`, the outer qualified browser identity, mixed/unknown host rejection, and the failure path's read-only portfolio classification. It exercises no network or Rex operation. Carry these checks into the gateway's existing tests when production wiring is authorized.
