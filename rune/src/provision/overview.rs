@@ -2,12 +2,12 @@
 
 use rune::{El, GridTrack, Tx, col, text};
 
-use super::view::action;
+use super::view::action_surface;
 use crate::Shell;
 use crate::dashboard::Listing;
 use crate::model::{InboxItem, InboxKind, ProjectRef, Target};
 use crate::settings::view::{group, section, setting_row_with};
-use crate::theme::{Palette, SM, SM_MEDIUM, XS};
+use crate::theme::{Palette, SM, SM_MEDIUM, XS, XS_MEDIUM};
 
 fn label(member: &Listing) -> &str {
     if member.project_lead {
@@ -31,7 +31,7 @@ pub(super) fn attention(
     members: &[&Listing],
     narrow: bool,
     p: &Palette,
-) -> Vec<El> {
+) -> El {
     let active = members
         .iter()
         .copied()
@@ -149,7 +149,11 @@ pub(super) fn attention(
             p,
         ));
     }
-    sections
+    col()
+        .key("project-attention-sections")
+        .gap(32.0)
+        .px(6.0)
+        .children(sections)
 }
 
 fn summary_section(
@@ -223,7 +227,7 @@ fn attention_row(
                 .wrap(),
         ),
         None,
-        action(
+        action_surface(
             destination.key(&format!("project-{purpose}")),
             action_label,
             help,
@@ -232,8 +236,15 @@ fn attention_row(
         )
         .role("link")
         .h(24.0)
+        .px(7.0)
         .border(1.0, p.border)
         .border_layout()
+        .child(
+            text(action_label.to_owned())
+                .font(XS_MEDIUM)
+                .color(p.fg)
+                .a11y_hidden(),
+        )
         .on_press(move |s: &mut Shell, tx: &mut Tx| s.open(destination.clone(), tx)),
         None,
         p,

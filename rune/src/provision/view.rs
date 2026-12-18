@@ -7,7 +7,7 @@ use crate::model::{Selection, Session, Target};
 use crate::settings::view::{BASE_SEMIBOLD, group};
 use crate::theme::{self, Palette, SM, SM_MEDIUM, XS};
 
-fn action_surface(
+pub(super) fn action_surface(
     key: impl Into<String>,
     label: &str,
     help: impl Into<String>,
@@ -31,7 +31,7 @@ fn action_surface(
         .center_y()
 }
 
-pub(super) fn action(
+fn action(
     key: impl Into<String>,
     label: &str,
     help: impl Into<String>,
@@ -532,7 +532,7 @@ fn project_page(s: &Shell, project: &ProjectRef, lead: bool, narrow: bool, p: &P
             );
         }
     } else {
-        body = body.children(super::overview::attention(
+        body = body.child(super::overview::attention(
             s, project, name, &members, narrow, p,
         ));
         let target = project.clone();

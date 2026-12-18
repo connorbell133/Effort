@@ -307,6 +307,11 @@ fn project_attention_reads_only_current_owner_portfolio_and_keeps_reports_separa
     let last_total = rect(&rt, "project-total:active");
     assert_eq!(first_total[1], last_total[1]);
     assert!(last_total[0] > first_total[0]);
+    assert_eq!(rect(&rt, "project-needs-you"), [302.0, 230.0, 948.0, 260.0]);
+    assert_eq!(
+        rect(&rt, "project-unread-reports"),
+        [302.0, 522.0, 948.0, 126.0]
+    );
     assert_eq!(rect(&rt, report)[3], 24.0);
 
     act(&mut rt, review, Action::Focus);
