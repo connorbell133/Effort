@@ -126,7 +126,7 @@ pub fn sentences(lines: &[String]) -> (Vec<String>, Vec<String>) {
 }
 
 /// `upkeepSentence` for a planned step: `would close x` reads `Close x`.
-fn sentence(line: &str) -> String {
+pub(super) fn sentence(line: &str) -> String {
     let step = line.strip_prefix("would ").unwrap_or(line);
     let mut chars = step.chars();
     chars

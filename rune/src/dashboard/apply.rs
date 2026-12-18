@@ -97,6 +97,34 @@ impl Shell {
         }
     }
 
+    /// Toast expiry and initial dialog focus restoration happen on the UI transaction.
+    pub(crate) fn poll_upkeep_success(&mut self, now: f64, tx: &mut rune::Tx) -> bool {
+        let mut changed = false;
+        if let Some((target, opener)) = self.dashboard.success_focus.take() {
+            if self.nav.open_target() == Some(&target) {
+                tx.focus(opener, false);
+            }
+            changed = true;
+        }
+        for toast in self
+            .dashboard
+            .successes
+            .iter_mut()
+            .filter(|toast| toast.visible)
+        {
+            let since = *toast.since.get_or_insert(now);
+            let due = 5.0 - (now - since);
+            if due > 0.0 {
+                tx.wake_after(std::time::Duration::from_secs_f64(due));
+            } else {
+                // Keep its exact owner result reviewable from the dashboard action menu.
+                toast.visible = false;
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// `target`'s dialog is the one open.
     fn showing(&self, target: &Target, action: Upkeep) -> bool {
         self.dashboard.upkeep_action == action
@@ -122,6 +150,7 @@ impl Shell {
             .find(|e| e.id == id)
             .map(|e| e.state.clone());
         let mut reread = false;
+        let mut completed = None;
         let Some(entry) = self.dashboard.applies.get_mut(&key) else {
             return;
         };
@@ -154,7 +183,28 @@ impl Shell {
                         .flatten()
                         .filter_map(|l| l.as_str().map(str::to_owned))
                         .collect();
-                    entry.done = Some(super::archive::sentences(&lines));
+                    let summary = if action == Upkeep::Archive {
+                        let (steps, kept) = super::archive::sentences(&lines);
+                        steps.into_iter().chain(kept).collect::<Vec<_>>()
+                    } else {
+                        vec![super::plan::summary(&lines)]
+                    };
+                    let summary: Vec<_> = summary
+                        .into_iter()
+                        .filter(|line| !line.is_empty())
+                        .collect();
+                    completed = Some(if summary.is_empty() {
+                        vec![
+                            match action {
+                                Upkeep::Sweep => "Nothing to sweep.",
+                                Upkeep::Retire => "Nothing to retire.",
+                                _ => "Nothing to archive.",
+                            }
+                            .into(),
+                        ]
+                    } else {
+                        summary
+                    });
                 }
                 entry.id = None;
                 let _ = live.client.dismiss(&id);
@@ -171,6 +221,26 @@ impl Shell {
                     action.label()
                 ));
             }
+        }
+        if let Some(lines) = completed {
+            if self.showing(target, action) {
+                self.dashboard.archive = None;
+                self.dashboard.reading = false;
+                if let Some(opener) = self.dashboard.upkeep_opener.take() {
+                    self.dashboard.success_focus = Some((target.clone(), opener));
+                }
+            }
+            self.dashboard
+                .successes
+                .retain(|toast| toast.target != *target || toast.action != action);
+            self.dashboard.successes.push(super::Success {
+                target: target.clone(),
+                action,
+                lines,
+                since: None,
+                visible: true,
+            });
+            self.dashboard.applies.remove(&key);
         }
         // Only its own dialog reads its effort's preview again.
         if reread && self.showing(target, action) {

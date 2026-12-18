@@ -8,13 +8,14 @@ pub mod archive;
 pub(crate) mod burst;
 pub mod home;
 pub mod map;
+mod plan;
 mod view;
 
 use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
-pub use view::{actions, archive_dialog, more_menu, page, view_toggle};
+pub use view::{actions, archive_dialog, more_menu, page, success_toasts, view_toggle};
 
 use crate::model::{SessionKind, Status, Target};
 use archive::{Preview, Resource};
@@ -75,6 +76,8 @@ pub struct Dashboard {
     /// effort's dialog is open: nothing one effort's Archive says can reach another's dialog,
     /// whichever dialog is open when it lands.
     pub applies: HashMap<(String, String, Upkeep), Apply>,
+    successes: Vec<Success>,
+    success_focus: Option<(Target, String)>,
 }
 
 /// One effort's Archive: its write until settled, then what came of it.
@@ -86,8 +89,17 @@ pub struct Apply {
     pub failure: Option<String>,
     /// `Cleanup results`: each resource applied, stale or failed, when any was not applied.
     pub outcomes: Vec<String>,
-    /// Archive ran: its result's steps and what it kept.
-    pub done: Option<(Vec<String>, Vec<String>)>,
+}
+
+/// Completed owner operations appear as a scoped success toast for five seconds, as the
+/// renderer's ToastProvider does. Uncertain and stale results remain in the original dialog.
+#[derive(Clone, Debug)]
+struct Success {
+    target: Target,
+    action: Upkeep,
+    lines: Vec<String>,
+    since: Option<f64>,
+    visible: bool,
 }
 
 impl Dashboard {

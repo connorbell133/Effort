@@ -2487,7 +2487,7 @@ for line in sys.stdin:
     elif op == "board":
         answer(home(params["effort"]))
     elif op == "effort.diagnosis":
-        answer({"session": params["effort"], "problems": ["Fixture warning"]})
+        answer({"session": params["effort"], "problems": ["Fixture warning: pending test configuration" if "upkeep-geometry" in log else "Fixture warning"]})
     elif op == "profiles":
         answer([{"name": "backend", "agent": "codex", "default": True}])
     elif op == "burst.check":
@@ -2498,7 +2498,10 @@ for line in sys.stdin:
         answer({"phase": "started", "requestId": params["requestId"], "effort": params["effort"]})
     elif op == "upkeep.preview" and params["action"] in ("sweep", "retire"):
         action = params["action"]
-        answer({"lines": ["would retire Worker A", "would retire Worker B"], "resources": [
+        lines = ["would retire Worker A", "would retire Worker B"]
+        if action == "sweep" and "upkeep-geometry" in log:
+            lines.append("kept /w/handover: another effort uses it")
+        answer({"lines": lines, "resources": [
             {"id": "d" * 64, "fingerprint": "9" * 64, "label": "Worker A", "skipKey": "Worker A"},
             {"id": "e" * 64, "fingerprint": "8" * 64, "label": "Worker B", "skipKey": "Worker B"}]})
     elif op == "upkeep.preview" and params["effort"] == "beacon":
@@ -2717,7 +2720,7 @@ fn an_archives_answer_stays_with_the_dialog_that_confirmed_it() {
         "one write per confirmed preview, none replayed"
     );
     std::fs::remove_file(side("hold")).unwrap();
-    pump(&mut rt, "Archive effort done in Atlas's dialog", |n| {
+    pump(&mut rt, "Archive effort done in Atlas's toast", |n| {
         node(n, &atlas.key("archive-done")).is_some()
     });
     assert_eq!(applies(), 2);
@@ -2858,6 +2861,20 @@ fn archive_confirm_sends_only_the_fresh_preview_it_shows() {
         ]
     );
     assert!(node(&nodes, &atlas.key("archive-confirm")).is_none());
+    assert!(node(&nodes, &atlas.key("archive-dialog")).is_none());
+    rt.update(|s, tx| {
+        s.poll_upkeep_success(1000.0, tx);
+    });
+    rt.frame(0.0);
+    assert!(node(&tree(&rt), &atlas.key("archive-done")).is_none());
+    act(&mut rt, &atlas.key("dashboard-more"), Action::Click);
+    act(
+        &mut rt,
+        &atlas.key("dashboard-review-archive-result"),
+        Action::Click,
+    );
+    assert!(node(&tree(&rt), &atlas.key("archive-done")).is_some());
+    assert_eq!(applies().len(), 2, "reviewing the result sends no write");
     act(&mut rt, &atlas.key("archive-close"), Action::Click);
     assert!(node(&tree(&rt), &atlas.key("archive-dialog")).is_none());
     for f in [&log, &phase_path] {
@@ -3361,7 +3378,11 @@ fn dashboard_doctor_and_sweep_are_previewed_before_any_write() {
             && node(n, &atlas.key("sweep-confirm")).is_some_and(|x| !has_state(&x, "disabled"))
     });
     assert!(!log.exists(), "the preview did not write anything");
+    let nodes = tree(&rt);
+    assert!(node(&nodes, &atlas.key("sweep-confirm")).is_some_and(|n| n["name"] == "Sweep 2"));
+    assert!(node(&nodes, &model::item_key("sweep-plan", &atlas, "retire")).is_some());
     act(&mut rt, &pick, Action::Click);
+    assert!(node(&tree(&rt), &atlas.key("sweep-confirm")).is_some_and(|n| n["name"] == "Sweep 1"));
     assert_eq!(
         read(&mut rt, |s| s
             .dashboard
@@ -3446,4 +3467,81 @@ fn dashboard_burst_checks_the_original_effort_and_requires_an_explicit_launch() 
     });
     assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
     let _ = std::fs::remove_file(&log);
+}
+
+#[test]
+fn grouped_upkeep_dialog_geometry_matches_the_recorded_reference_fixture() {
+    // Same synthetic lines as the paired real-renderer recording (1280x800 points).
+    let log = std::env::temp_dir().join(format!("rune-upkeep-geometry-{}", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let relay = [
+        "python3",
+        "-c",
+        ARCHIVE_RELAY,
+        log.to_str().unwrap(),
+        crate::dashboard::FIXTURE,
+    ]
+    .map(String::from);
+    let mut rt = window_sized((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.connect(
+            vec![("local".into(), relay.to_vec())],
+            std::sync::Arc::new(|| {}),
+        )
+    });
+    let atlas = Target::session("local", "atlas");
+    pump(&mut rt, "Atlas Board", |n| {
+        node(n, &atlas.key("session")).is_some()
+    });
+    act(&mut rt, &atlas.key("session"), Action::Focus);
+    press(&mut rt, Key::Enter);
+    let mut measured = Vec::new();
+    for (action, marker, reference) in [
+        (
+            "doctor",
+            model::item_key("doctor-problem", &atlas, "0"),
+            218.5,
+        ),
+        (
+            "sweep",
+            model::item_key("sweep-plan", &atlas, "retire"),
+            367.5,
+        ),
+        (
+            "retire",
+            model::item_key("retire-plan", &atlas, "retire"),
+            275.5,
+        ),
+        ("archive", atlas.key("archive-kept"), 418.5),
+    ] {
+        if action == "archive" {
+            act(&mut rt, &atlas.key("dashboard-more"), Action::Click);
+            act(
+                &mut rt,
+                &atlas.key("dashboard-menu-archive-effort"),
+                Action::Click,
+            );
+        } else {
+            let opener = atlas.key(&format!("dashboard-{action}"));
+            pump(&mut rt, "Owner action available", |n| {
+                node(n, &opener).is_some_and(|x| !has_state(&x, "disabled"))
+            });
+            act(&mut rt, &opener, Action::Click);
+        }
+        pump(&mut rt, "Owner preview", |n| node(n, &marker).is_some());
+        let geometry = rect(&rt, &atlas.key(&format!("{action}-dialog")));
+        measured.push((action, geometry, reference));
+        assert_eq!(geometry[2], 512.0);
+        assert!(
+            (geometry[3] - reference).abs() < 40.0,
+            "{action} geometry {geometry:?} versus {reference}"
+        );
+        act(
+            &mut rt,
+            &atlas.key(&format!("{action}-cancel")),
+            Action::Click,
+        );
+    }
+    eprintln!("upkeep geometry relative to actual Electron recording: {measured:?}");
+    assert!(!log.exists(), "Geometry only read fake owner previews");
 }

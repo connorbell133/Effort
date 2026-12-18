@@ -110,6 +110,9 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     }) {
         shell = shell.child(crate::dashboard::more_menu(s, menu.0, menu.1, &p));
     }
+    if let Some(toasts) = crate::dashboard::success_toasts(s, &p) {
+        shell = shell.child(toasts);
+    }
     if let Some(dialog) = crate::dashboard::burst::view(s, &p) {
         shell = shell.child(dialog);
     }
