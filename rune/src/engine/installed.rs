@@ -195,6 +195,12 @@ fn effort_home(only: Option<String>, home: &str) -> PathBuf {
 /// The connection names in `burst.json`, by the gateway's `validHostName`: they become UI ids.
 /// The relay checks each address and reads the password itself; neither is read here.
 fn host_names(effort_home: &Path) -> Vec<String> {
+    if !matches!(
+        std::fs::symlink_metadata(effort_home.join("host-connections.v1.json")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound
+    ) {
+        return vec![];
+    }
     let Ok(raw) = std::fs::read(effort_home.join("burst.json")) else {
         return vec![];
     };
@@ -458,6 +464,21 @@ mod tests {
             [PathBuf::from("/h/Applications"), "/Applications".into()]
         );
         assert_eq!(app_folders(Some("/x".into()), "/h"), [PathBuf::from("/x")]);
+    }
+
+    #[test]
+    fn provisioned_owner_disables_legacy_host_discovery() {
+        let home = scratch("private-connections");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(
+            home.join("burst.json"),
+            r#"{"hosts":{"studio":"https://s.ts.net"}}"#,
+        )
+        .unwrap();
+        assert_eq!(host_names(&home), ["studio"]);
+        std::fs::write(home.join("host-connections.v1.json"), "{}").unwrap();
+        assert!(host_names(&home).is_empty());
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

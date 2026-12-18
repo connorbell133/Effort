@@ -1,7 +1,9 @@
 // One configured host as a Rune relay: engine wire frames on stdio, carried by the gateway's own
 // HostConnection (authentication, reconnect, uncertain replies). Nothing listens and nothing is replayed.
 // Usage: node host-relay.mjs <@effort/gateway directory> <host name> [desktop version]
-import { realpathSync } from "node:fs";
+// A provisioned home requires the additional selector: --committed <owner ID> <revision>.
+import { lstatSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -47,7 +49,8 @@ const confirmingSends = get => async (url, init) => {
   throw Error("unconfirmed send");
 };
 
-export function relay({ config, password, version = "", HostConnection, bare, input, output, exit, log = () => {}, options = {} }) {
+export function relay({ config, password, version = "", HostConnection, bare, input, output, exit, log = () => {}, options = {},
+  connect = (route, peer) => new HostConnection(route, peer) }) {
   const write = frame => output.write(JSON.stringify(frame) + "\n");
   if (!config) {
     write({ connectionStatus: { state: "invalid" } });
@@ -65,10 +68,11 @@ export function relay({ config, password, version = "", HostConnection, bare, in
     // The private relay frame carries only display data. Never pass gateway error text or
     // arbitrary version strings from an HTTP peer to the inspector.
     const safe = text => typeof text === "string" && (!password || !text.includes(password));
+    const address = connection.url ?? config.url;
     const state = status.state === "outdated" && !version ? "up" : status.state;
     const frame = JSON.stringify({ connectionStatus: {
       state: ["up", "outdated"].includes(state) && !status.at ? "connecting" : state,
-      url: safe(config.url) ? config.url : null,
+      url: safe(address) ? address : null,
       version: safe(status.version) && /^\d{1,10}\.\d{1,10}\.\d{1,10}(?:-(?:rc|beta|alpha)\.\d{1,10})?$/.test(status.version) ? status.version : null,
       efforts: status.at ? status.efforts : null,
     } });
@@ -83,7 +87,7 @@ export function relay({ config, password, version = "", HostConnection, bare, in
     exit();
   };
 
-  const connection = new HostConnection(config, {
+  const connection = connect(config, {
     ...options,
     fetch: confirmingSends(options.fetch ?? fetch),
     version,
@@ -185,27 +189,56 @@ export function relay({ config, password, version = "", HostConnection, bare, in
   void connection.start();
 }
 
-async function main([gateway, name, version]) {
+function legacyAllowed(available) {
+  if (typeof available === "function") return available();
+  // A newer relay can run with an older installed gateway. That gateway cannot recognize the
+  // authority switch itself, so decline before it reads either legacy file.
+  const configured = process.env.REX_EFFORT_HOME ?? "~/.rex-effort";
+  const home = configured === "~" ? homedir()
+    : configured.startsWith("~/") ? join(homedir(), configured.slice(2)) : configured;
+  return !lstatSync(join(home, "host-connections.v1.json"), { throwIfNoEntry: false });
+}
+
+async function main([gateway, name, version, ...committed]) {
   const load = file => import(pathToFileURL(join(resolve(gateway), "dist", file)).href);
-  const [{ HostConnection, hostPasswords, readRoutingSettings }, { parseHosts, bare }] =
-    await Promise.all([load("node.js"), load("index.js")]);
+  const [gatewayNode, { parseHosts, bare }] = await Promise.all([load("node.js"), load("index.js")]);
+  const { HostConnection, hostPasswords, readRoutingSettings, legacyConnectionsAvailable, openCommittedConnection } = gatewayNode;
+  const io = {
+    version, bare, input: process.stdin, output: process.stdout,
+    exit: () => process.exit(0),
+    log: message => console.error(message),
+  };
+  if (committed.length) {
+    const [flag, ownerId, rawRevision] = committed;
+    const revision = Number(rawRevision);
+    try {
+      if (flag !== "--committed" || committed.length !== 3 || !/^[1-9][0-9]*$/.test(rawRevision)
+          || !Number.isSafeInteger(revision) || typeof openCommittedConnection !== "function") throw Error();
+      relay({
+        ...io,
+        config: { name },
+        connect: (_route, options) => openCommittedConnection({ ownerId, name, revision }, options),
+      });
+    } catch {
+      // A mismatched selection or an older gateway must never fall back to legacy credentials.
+      relay({ ...io, config: null });
+    }
+    return;
+  }
   let config;
   try {
+    if (!legacyAllowed(legacyConnectionsAvailable)) return relay({ ...io, config: null });
     config = parseHosts(readRoutingSettings().hosts).find(host => host.name === name);
   } catch {
     // A malformed settings file can make the parser quote its contents.
     console.error("Could not read saved connections.");
+    return relay({ ...io, config: null });
   }
   relay({
     config,
     password: hostPasswords().read()[name],
-    version,
+    ...io,
     HostConnection,
-    bare,
-    input: process.stdin,
-    output: process.stdout,
-    exit: () => process.exit(0),
-    log: message => console.error(message),
   });
 }
 

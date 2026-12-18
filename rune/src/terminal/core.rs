@@ -319,7 +319,13 @@ impl Terminal {
                 self.frame = Some(event);
                 if std::mem::take(&mut self.focus_on_open)
                     && self.window_focused
-                    && tx.focused().is_none_or(|key| key == self.key(self.toggle))
+                    // A fast helper can deliver its first verified frame in the same
+                    // turn as Reconnect, before the handler's focus request to the
+                    // Terminal toggle commits. The old Reconnect control is still
+                    // focused then. Other controls still cancel the focus handoff.
+                    && tx.focused().is_none_or(|key| {
+                        key == self.key(self.toggle) || key == self.key("terminal-reconnect")
+                    })
                 {
                     tx.focus_when_shown(self.key("terminal-input"), true);
                 }
