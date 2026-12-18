@@ -123,6 +123,7 @@ impl Shell {
         if self.ask_leave(crate::settings::Leave::Close, tx) {
             return true;
         }
+        self.global_setup.close_page();
         self.settings = None;
         let Some(entry) = self.history.forward.pop() else {
             return false;

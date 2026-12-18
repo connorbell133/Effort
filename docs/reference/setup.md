@@ -67,6 +67,15 @@ rows are yellow until verified. **Check again** retries status checks; failed or
 manual verification in Agents. Checks never log in, install plugins, run agents or restart services. GitHub authentication
 does not establish permissions for every repository.
 
+The Rune preview checks local executable metadata when Setup opens. Its explicit **Check again** runs a
+private read with the installed Effort desktop's runtime. The versioned stdio helper (`out/main/setup-read-helper.js`)
+uses the shared desktop GitHub probes: CLI version, active account status without refreshing sign-in, and
+a read-only API identity check when the account reports success. Rune receives only the version and readiness
+states. It retains previous evidence during a refresh, marks stale or failed checks unverified, and stops the
+owned helper on completion, timeout, or leaving Setup. An unavailable or older helper leaves the local
+metadata available and account status unverified. Harness, Terminal actions and Linear key management still
+use Electron.
+
 Setup rows have a compact terminal action. The sidebar shows only failing or unverified checks; Settings shows all
 checks and their proof. Setup guide progress keeps the last successful result unchanged during refresh or a failed request, without refresh
 or stale notices. Initial checks show unknown progress until a snapshot arrives. New results update the checks;

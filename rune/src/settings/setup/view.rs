@@ -8,6 +8,7 @@ use super::{History, State};
 use crate::Shell;
 use crate::engine::HostStatus;
 use crate::engine::config::IncidentSummary;
+use crate::integrations::setup_read::{Authentication, Cli, Status};
 use crate::settings::view::{card, group, section};
 use crate::theme::{self, Palette, SM, SM_MEDIUM, XS};
 
@@ -46,13 +47,13 @@ pub fn page(state: &State, body: El, p: &Palette) -> El {
 }
 
 fn readiness(state: &State, p: &Palette) -> El {
-    let can_check = state.probe.is_some() && state.load.is_none();
+    let can_check = state.probe.is_some() && !state.checking();
     let mut action = row()
         .key(CHECK)
         .role("button")
         .label("Check again")
         .description(
-            "Check for Rex and GitHub CLI on this Mac and refresh the local Rex link status.",
+            "Check Rex, the local Effort link, GitHub CLI version and the active account on this Mac. Checks never install or sign in.",
         )
         .focusable(true)
         .focus_ring(2.0, -2.0, p.ring)
@@ -81,7 +82,7 @@ fn readiness(state: &State, p: &Palette) -> El {
         action = action.disabled(true).opacity(0.64);
     }
     let mut results = Vec::new();
-    if state.load.is_some() {
+    if state.checking() {
         let copy = if state.snapshot.is_some() {
             "Checking setup… Showing last checked results."
         } else {
@@ -96,14 +97,14 @@ fn readiness(state: &State, p: &Palette) -> El {
             p.fg,
         ));
     }
-    if state.failed {
+    if state.failed || state.github_failed() {
         results.push(message(
             "setup-check-failed",
             "alert",
             "Setup check failed. Retained results are from the last check. Check again.",
             p.fg,
         ));
-    } else if state.stale {
+    } else if state.stale || state.github_stale {
         results.push(message(
             "setup-stale",
             "status",
@@ -126,6 +127,7 @@ fn readiness(state: &State, p: &Palette) -> El {
             .role("list")
             .label("Local setup checks")
             .px(16.0);
+        let github = github_rows(state, snapshot.tools.github);
         let items = [
             tool("rex", "Rex installed", snapshot.tools.rex),
             (
@@ -136,13 +138,19 @@ fn readiness(state: &State, p: &Palette) -> El {
                     .then_some("Live Effort link verified"),
                 link_detail,
             ),
-            tool("github", "GitHub CLI", snapshot.tools.github),
+            (
+                "github",
+                "GitHub CLI",
+                true,
+                github.cli_evidence,
+                github.cli_detail.as_str(),
+            ),
             (
                 "github-auth",
                 "GitHub authentication",
                 true,
-                None,
-                "Check the active account in Settings → Setup in the Effort desktop app.",
+                github.auth_evidence,
+                github.auth_detail.as_str(),
             ),
             (
                 "harness",
@@ -160,7 +168,8 @@ fn readiness(state: &State, p: &Palette) -> El {
             ),
         ];
         for (index, (id, label, required, evidence, detail)) in items.into_iter().enumerate() {
-            let entry = status_row(id, label, required, evidence.filter(|_| current), detail, p);
+            let evidence = evidence.filter(|_| current || matches!(id, "github" | "github-auth"));
+            let entry = status_row(id, label, required, evidence, detail, p);
             rows = rows.child(if index + 1 == items.len() {
                 entry
             } else {
@@ -186,10 +195,92 @@ fn readiness(state: &State, p: &Palette) -> El {
     section(
         "setup-readiness".into(),
         "Global setup on this Mac",
-        "This setup applies across projects on this Mac. Rex and GitHub are required checks. Harnesses and Linear are optional. For Terminal setup commands and account checks, use Settings → Setup in the Effort desktop app on this Mac.",
+        "This setup applies across projects on this Mac. Rex and GitHub are required checks. Harnesses and Linear are optional. Open setup commands in the Effort desktop app. Checks never install or sign in.",
         Some(action),
         p,
     ).child(card("setup-readiness", results, p))
+}
+
+struct GithubRows<'a> {
+    cli_evidence: Option<&'a str>,
+    cli_detail: String,
+    auth_evidence: Option<&'static str>,
+    auth_detail: String,
+}
+
+fn github_rows(state: &State, found: bool) -> GithubRows<'_> {
+    let result = state.github.state().result.as_ref();
+    if let Some(value) =
+        result.filter(|_| state.github_outcome == Status::Checked && !state.github_stale)
+    {
+        let (cli_evidence, cli_detail) = match &value.cli {
+            Cli::Ready(version) => (Some(version.as_str()), "Executable and version verified."),
+            Cli::Missing => (None, "Install gh, then check again."),
+            Cli::Unknown => (
+                None,
+                "Could not verify the version; command failed, timed out or returned an unsupported response.",
+            ),
+        };
+        let (auth_evidence, auth_detail) = match value.authentication {
+            Authentication::Ready => (
+                Some("Active account · API identity verified"),
+                "Active account authenticated. Repository permissions are not checked.",
+            ),
+            Authentication::Attention => (
+                None,
+                "Could not verify the active account. Run gh auth login, then check again.",
+            ),
+            Authentication::Unknown => (
+                None,
+                "Install gh, then run gh auth login. Repository permissions are not checked.",
+            ),
+        };
+        return GithubRows {
+            cli_evidence,
+            cli_detail: cli_detail.into(),
+            auth_evidence,
+            auth_detail: auth_detail.into(),
+        };
+    }
+
+    let reason = match state.github_outcome {
+        Status::TimedOut => "GitHub check timed out. Check again.",
+        Status::Incompatible => "Update the Effort desktop app to verify GitHub here.",
+        Status::Unavailable => state
+            .github_unavailable
+            .unwrap_or("Could not verify GitHub. Check again."),
+        _ if state.github_stale => "GitHub results are stale. Check again.",
+        _ => "Check again to verify.",
+    };
+    let prior_version = result.and_then(|v| match &v.cli {
+        Cli::Ready(version) => Some(version.as_str()),
+        _ => None,
+    });
+    let prior_account = result.is_some_and(|v| v.authentication == Authentication::Ready);
+    let local = if found {
+        "Executable found; version unverified."
+    } else {
+        "Executable could not be found."
+    };
+    GithubRows {
+        // The local metadata check still establishes executable presence when a
+        // helper has not verified a version. Its label and help distinguish that
+        // evidence from a completed GitHub version or account check.
+        cli_evidence: (found && result.is_none() && !state.failed && !state.stale)
+            .then_some("Executable found"),
+        cli_detail: match prior_version {
+            Some(version) => format!("Last verified version {version}. {reason}"),
+            None => format!("{local} {reason}"),
+        },
+        auth_evidence: None,
+        auth_detail: if prior_account {
+            format!(
+                "Active account verified at the last check. {reason} Repository permissions are not checked."
+            )
+        } else {
+            format!("Active account unverified. {reason} Repository permissions are not checked.")
+        },
+    }
 }
 
 fn tool(
