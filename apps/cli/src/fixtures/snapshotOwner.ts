@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { join, resolve } from "node:path";
-import { createInterface } from "node:readline";
+import { ownerLines } from "./ownerLines.ts";
 import type { TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -52,10 +52,9 @@ export async function assertSnapshotsThroughOwner(t: TestContext, entry: string,
   const server = createServer(socket => {
     sockets.add(socket);
     socket.once("close", () => sockets.delete(socket));
-    socket.on("error", () => {});
     const write = (message: object) => socket.write(JSON.stringify(message) + "\n");
     write({ engine: "typescript", link: "up", version: 1 });
-    createInterface({ input: socket }).on("line", line => {
+    ownerLines(socket).on("line", line => {
       const { id, op, params, version } = JSON.parse(line);
       if (op === "ping") {
         write({ id, result: { runtime: "typescript", protocol: { version: 1, operations: Object.keys(answers) } } });

@@ -241,6 +241,7 @@ impl Shell {
         if to != self.nav.selection {
             self.dashboard.dismiss_worker_close();
             self.close_drawer(tx);
+            self.dashboard.close_operator_popups();
             self.provision.selection_changed();
             // `MarkdownCodeBlock` keeps wrap and Copied in the component: a worker opens with its
             // blocks wrapped again.
@@ -354,6 +355,7 @@ fn shell() -> AppSpec<Shell> {
                 | s.open_clicked(tx)
                 | s.poll(now, tx)
                 | s.sync_live_files()
+                | s.poll_burst_choices(now, tx)
                 | s.poll_global_setup(tx)
                 | s.poll_mic(now, tx)
                 | s.poll_terminal(tx)

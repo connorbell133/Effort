@@ -4,7 +4,9 @@
 mod actions;
 pub(super) mod view;
 pub(crate) use view::{guide, guide_popup};
+mod harness;
 
+use std::collections::HashSet;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -78,6 +80,9 @@ enum History {
 pub struct State {
     pub probe: Option<fn() -> Tools>,
     pub guide_open: bool,
+    harness: harness::State,
+    dismissed: HashSet<String>,
+    reminder_error: bool,
     link: HostStatus,
     snapshot: Option<Snapshot>,
     load: Option<(Receiver<Tools>, Instant)>,
@@ -93,9 +98,22 @@ pub struct State {
     github_stale: bool,
     github_unavailable: Option<&'static str>,
     actions: actions::Actions,
+    terminal_identity: Option<harness::ActionIdentity>,
 }
 
 impl State {
+    pub fn load_reminders(&mut self, saved: &serde_json::Value) {
+        self.dismissed = saved
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(key, value)| {
+                key.starts_with(view::REMINDER_PREFIX) && value.as_str() == Some("1")
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+    }
+
     pub fn enable(&mut self, wake: Waker) {
         use crate::engine::transport::{desktop_folders, is_desktop};
         self.probe = Some(probe_tools);
@@ -105,7 +123,15 @@ impl State {
     }
 
     fn checking(&self) -> bool {
-        self.load.is_some() || self.github.state().status == Status::Checking
+        self.load.is_some()
+            || self.github.state().status == Status::Checking
+            || self.harness.pending()
+    }
+
+    fn check_harness_helper(&mut self, now: Instant) {
+        if let (Some(find), Some(wake)) = (&self.github_find, &self.github_wake) {
+            self.harness.check_helper(find(), now, wake.clone());
+        }
     }
 
     fn github_failed(&self) -> bool {
@@ -115,11 +141,87 @@ impl State {
         )
     }
 
+    fn current_terminal_identity(&self, id: &str) -> Option<harness::ActionIdentity> {
+        if !matches!(self.link, HostStatus::Ready | HostStatus::RexDown) {
+            return None;
+        }
+        self.harness.terminal_identity(id, Instant::now())
+    }
+
+    fn terminal_action(&self, id: &str) -> Option<crate::settings::setup_actions::TerminalAction> {
+        use crate::engine::config::SetupHarnessKind;
+        use crate::settings::setup_actions::{Harness, TerminalAction};
+        let harness = if matches!(id, "harness-auth" | "skills") {
+            match self.current_terminal_identity(id)?.kind() {
+                SetupHarnessKind::Codex => Harness::Codex,
+                SetupHarnessKind::Claude => Harness::Claude,
+            }
+        } else {
+            Harness::Other
+        };
+        TerminalAction::for_row(id, harness)
+    }
+
+    fn request_terminal(
+        &mut self,
+        action: crate::settings::setup_actions::TerminalAction,
+        tx: &mut Tx,
+    ) {
+        if self.terminal_action(action.id()) != Some(action) {
+            return;
+        }
+        if self.actions.request_terminal(action, tx) {
+            self.terminal_identity = self.current_terminal_identity(action.id());
+        }
+    }
+
+    fn terminal_preview_valid(&self) -> bool {
+        self.actions.preview.pending().is_some_and(|action| {
+            !action.requires_verified_harness()
+                || self.terminal_identity.as_ref().is_some_and(|identity| {
+                    self.current_terminal_identity(action.id()).as_ref() == Some(identity)
+                })
+        })
+    }
+
+    fn cancel_terminal(&mut self, tx: &mut Tx) {
+        self.terminal_identity = None;
+        self.actions.cancel_terminal(tx);
+    }
+
+    fn confirm_terminal(&mut self, tx: &mut Tx) {
+        if self.terminal_preview_valid() {
+            if self
+                .actions
+                .preview
+                .pending()
+                .is_some_and(|action| self.actions.client.preview_ready(action))
+                && self.actions.client.can_start()
+            {
+                self.terminal_identity = None;
+                self.actions.open_terminal(tx);
+            }
+        } else {
+            self.cancel_terminal(tx);
+        }
+    }
+
+    fn reconcile_terminal_preview(&mut self, tx: &mut Tx) -> bool {
+        if self.actions.preview.pending().is_some() && !self.terminal_preview_valid() {
+            self.cancel_terminal(tx);
+            tx.focus("settings-section-setup", false);
+            return true;
+        }
+        false
+    }
+
     pub fn close_page(&mut self) {
         self.guide_open = false;
+        self.terminal_identity = None;
         self.close_history();
         self.github.close();
         self.actions.close();
+        self.harness.close_helper();
     }
 
     pub(super) fn close_history(&mut self) {
@@ -158,7 +260,7 @@ impl State {
     }
 
     fn poll(&mut self, now: Instant, tx: &mut Tx) -> bool {
-        let mut changed = false;
+        let mut changed = self.harness.poll(now, tx);
         if self.github.poll(now) {
             self.settle_github(now);
             changed = true;
@@ -210,6 +312,38 @@ impl State {
 }
 
 impl Shell {
+    fn set_setup_reminder(&mut self, key: &str, dismissed: bool, tx: &mut Tx) {
+        if !view::valid_reminder(&self.global_setup, key, dismissed) {
+            return;
+        }
+        let result = self.appearance.store(|saved| {
+            if dismissed {
+                saved[key] = serde_json::json!("1");
+            } else if let Some(object) = saved.as_object_mut() {
+                object.remove(key);
+            }
+        });
+        self.global_setup.reminder_error = result.is_err();
+        if result.is_ok() {
+            if dismissed {
+                self.global_setup.dismissed.insert(key.to_owned());
+            } else {
+                self.global_setup.dismissed.remove(key);
+            }
+            // The activated control has gone away. Keep focus on an available nearby action.
+            let can_check = self.global_setup.probe.is_some() && !self.global_setup.checking();
+            tx.focus(
+                match (dismissed, can_check) {
+                    (true, true) => "setup-guide-check-again",
+                    (true, false) => "setup-guide-open-setup",
+                    (false, true) => "setup-check-again",
+                    (false, false) => "settings-section-setup",
+                },
+                false,
+            );
+        }
+    }
+
     pub(crate) fn open_setup_guide(&mut self, tx: &mut Tx) {
         self.global_setup.guide_open = true;
         self.open_global_setup(tx);
@@ -242,6 +376,11 @@ impl Shell {
         {
             self.check_setup_tools(tx);
         }
+        if self.global_setup.harness.needs_read(Instant::now()) {
+            self.read_harness(false, false);
+        } else if !self.global_setup.harness.pending() {
+            self.global_setup.check_harness_helper(Instant::now());
+        }
     }
 
     pub(super) fn check_global_setup(&mut self, tx: &mut Tx) {
@@ -272,6 +411,7 @@ impl Shell {
                 }
             }
         }
+        self.read_harness(true, false);
     }
 
     fn check_setup_tools(&mut self, tx: &mut Tx) {
@@ -298,12 +438,13 @@ impl Shell {
         let now = Instant::now();
         // Settle owned local actions even after Settings closes, so a dispatched
         // credential write cannot leave its action slot locked or lose a receipt.
-        let actions = self.global_setup.actions.poll(now, tx);
+        let mut actions = self.global_setup.reconcile_terminal_preview(tx);
+        actions |= self.global_setup.actions.poll(now, tx);
         // The sidebar shows the same local metadata as Setup, including during startup.
         // Credential verification remains an explicit Check again action.
         if self.global_setup.probe.is_some()
             && self.global_setup.snapshot.is_none()
-            && !self.global_setup.checking()
+            && self.global_setup.load.is_none()
             && !self.global_setup.failed
         {
             self.check_setup_tools(tx);
@@ -312,8 +453,10 @@ impl Shell {
         let visible = self.settings.as_ref().map(Settings::section) == Some(Section::Setup)
             || self.global_setup.guide_open
             || self.global_setup.load.is_some()
+            || self.global_setup.harness.pending()
             || self.global_setup.snapshot.is_some();
-        actions | (visible && self.global_setup.poll(now, tx))
+        let changed = visible && self.global_setup.poll(now, tx);
+        actions | changed | self.global_setup.reconcile_terminal_preview(tx)
     }
 
     fn toggle_local_incidents(&mut self, tx: &mut Tx) {
@@ -338,6 +481,9 @@ impl Shell {
     }
 
     pub(super) fn global_setup_update(&mut self, update: &Update) -> bool {
+        if self.update_harness(update) {
+            return true;
+        }
         match update {
             Update::Host { host, status } if host == "local" => self.global_setup.link = *status,
             Update::Config { host, reply, .. } if host == "local" => match reply {
@@ -353,6 +499,107 @@ impl Shell {
                     call: Call::Incidents { request },
                 } => {
                     self.global_setup.history_answer(*request, None);
+                    return true;
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+        false
+    }
+
+    fn read_harness(&mut self, explicit: bool, invalidated: bool) {
+        if invalidated {
+            self.global_setup
+                .actions
+                .terminal_messages
+                .remove("harness-auth");
+            self.global_setup.actions.terminal_messages.remove("skills");
+        }
+        let Some(live) = &mut self.live else {
+            if invalidated {
+                self.global_setup.harness.clear();
+            }
+            return;
+        };
+        let request = self
+            .global_setup
+            .harness
+            .begin(Instant::now(), explicit, invalidated);
+        if let Some(update) = live
+            .client
+            .config(|reads| reads.setup_harness_settings(request))
+        {
+            self.global_setup_update(&update);
+        }
+    }
+
+    fn update_harness(&mut self, update: &Update) -> bool {
+        let now = Instant::now();
+        match update {
+            Update::Host { host, status }
+                if host == "local" && *status != self.global_setup.link =>
+            {
+                if matches!(status, HostStatus::Ready | HostStatus::RexDown) {
+                    self.read_harness(false, true);
+                } else {
+                    self.global_setup.harness.clear();
+                    self.global_setup
+                        .actions
+                        .terminal_messages
+                        .remove("harness-auth");
+                    self.global_setup.actions.terminal_messages.remove("skills");
+                }
+            }
+            Update::ConfigChanged { host } if host == "local" => self.read_harness(false, true),
+            Update::Config { host, reply, .. } if host == "local" => match reply {
+                Reply::HarnessSettings { request, rows } => {
+                    if !self.global_setup.harness.accepts_settings(*request) {
+                        return true;
+                    }
+                    let kind = self
+                        .global_setup
+                        .harness
+                        .settings(*request, Some(rows), now);
+                    self.global_setup.check_harness_helper(now);
+                    if let Some(kind) = kind
+                        && let Some(live) = &mut self.live
+                        && let Some(update) = live
+                            .client
+                            .config(|reads| reads.setup_skills(*request, kind))
+                    {
+                        self.global_setup_update(&update);
+                    }
+                    return true;
+                }
+                Reply::SetupSkills {
+                    request,
+                    kind,
+                    available,
+                } => {
+                    self.global_setup
+                        .harness
+                        .skills(*request, *kind, Some(*available), now);
+                    return true;
+                }
+                Reply::Refused {
+                    call: Call::HarnessSettings { request },
+                    ..
+                }
+                | Reply::Lost {
+                    call: Call::HarnessSettings { request },
+                } => {
+                    self.global_setup.harness.settings(*request, None, now);
+                    return true;
+                }
+                Reply::Refused {
+                    call: Call::SetupSkills { request, kind },
+                    ..
+                }
+                | Reply::Lost {
+                    call: Call::SetupSkills { request, kind },
+                } => {
+                    self.global_setup.harness.skills(*request, *kind, None, now);
                     return true;
                 }
                 _ => {}

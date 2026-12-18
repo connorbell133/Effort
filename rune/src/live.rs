@@ -232,6 +232,7 @@ impl Shell {
         self.changes.use_filter(dir.join("changes-filter.json"));
         self.sidebar.use_saved(dir.join("sidebar.json"));
         self.appearance.use_saved(dir.join("client-settings.json"));
+        self.global_setup.load_reminders(self.appearance.saved());
         let notify = crate::settings::notifications::Prefs::read(self.appearance.saved());
         self.notes.set_prefs(notify);
         self.live = Some(Live {
@@ -400,7 +401,7 @@ impl Shell {
             if self.notes.deliver(now, &self.nav) {
                 tx.wake_after(std::time::Duration::from_secs(1));
             }
-            return false;
+            return self.poll_checkout_success(now, tx) | self.poll_burst_success(now, tx);
         };
         let mut updates = live.client.poll();
         if self.inspector.elapsed(now) {
@@ -432,7 +433,12 @@ impl Shell {
         if self.notes.deliver(now, &self.nav) {
             tx.wake_after(std::time::Duration::from_secs(1));
         }
-        self.poll_provision(tx) | changed | self.poll_upkeep_success(now, tx)
+        self.poll_provision(tx)
+            | changed
+            | self.poll_burst_profiles()
+            | self.poll_upkeep_success(now, tx)
+            | self.poll_checkout_success(now, tx)
+            | self.poll_burst_success(now, tx)
     }
 
     /// What the open worker's screen shows: its text once read (`None` while the first read
