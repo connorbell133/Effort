@@ -1331,6 +1331,9 @@ for line in sys.stdin:
             ],
             std::sync::Arc::new(|| {}),
         );
+        // Both fixture efforts are outside a project. Choose the same visible scope
+        // as the operator before checking the two hosts' identically named workers.
+        s.sidebar.scope = Some(crate::sidebar::Scope::Other);
         for host in ["local", "studio"] {
             s.history
                 .set_folder(Target::session(host, "Fixture").key("session"), true);
