@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 host, log = sys.argv[1:]
+assert host in ("local", "studio"), "fixture must use an exact synthetic owner"
 log = Path(log)
 favorites_file = log.with_suffix(".favorites.json")
 refuse_file = log.with_suffix(".refuse")
@@ -38,17 +39,22 @@ for line in sys.stdin:
             "portfolio", "board", "transcript.slice", "harness.commands", "harness.models",
             "settings.global", "settings.set", "block.send"]}})
     elif op == "portfolio":
+        assert params == {}, params
         answer(request, [{"name": "Atlas", "effort": True, "live": True}])
     elif op == "board":
+        assert params == {"effort": "Atlas"}, params
         answer(request, {"name": "Atlas", "host": "local", "revision": {
             "host": "local", "epoch": "fixture", "sequence": 1, "observedAt": "2026-12-16T10:00:00Z"},
             "blocks": [{"id": "block:a", "name": "Same", "state": "idle", "role": "agent",
                         "harness": harness, "transcript": "fixture"}]})
     elif op == "transcript.slice":
+        assert params["effort"] == "Atlas" and params["block"] == "block:a", params
         answer(request, {"messages": []})
     elif op == "harness.commands":
+        assert params == {"block": "block:a", "harness": harness}, params
         answer(request, [])
     elif op == "harness.models":
+        assert params == {"block": "block:a", "harness": harness}, params
         answer(request, {"harness": harness, "models": [
             {"id": f"shared-{suffix}", "label": f"{host} {suffix.title()}", "description": "Private fixture"}
             for suffix in ("one", "two", "three")], "efforts": ["low", "high"],
@@ -81,3 +87,5 @@ for line in sys.stdin:
             answer(request, settings())
     elif op == "block.send":
         raise AssertionError("favorite controls must not send any worker command")
+    else:
+        raise AssertionError(f"unexpected operation on synthetic {host} owner: {op}")
