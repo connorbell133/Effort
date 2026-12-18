@@ -65,6 +65,11 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
             tx.request_poll();
         });
     let inset = titlebar_inset(side.is_some(), window);
+    if let Some(archive) = s.archived_chat.current() {
+        return shell
+            .child(crate::archived_chat::page(s, archive, inset, &p).paint_order(-1))
+            .children(sidebar_overlay(s, grain, side.is_some(), window, &p));
+    }
     // Settings opens over an empty inset, in the conversation's and workspace panel's place; a
     // drawer the sidebar opened stays under the modal.
     if let Some(state) = &s.settings {
@@ -546,7 +551,11 @@ fn host_label(host: &str) -> &str {
 
 /// Sessions grouped under their host as `Other sessions` lists them, each with its workers.
 fn sidebar_list(s: &Shell, p: &Palette) -> El {
-    let open = s.nav.open_target();
+    let open = if s.archived_chat.current().is_some() {
+        None
+    } else {
+        s.nav.open_target()
+    };
     let mut list = col()
         .key("sidebar-list")
         .role("listbox")
@@ -1852,15 +1861,21 @@ fn status(s: &Shell, p: &Palette) -> El {
 /// lane: the worker's as assistant rows, the person's as a `You` bubble, and a turn Effort or
 /// another block typed as a `SentMessageRow` card headed by its sender. Then this window's sends
 /// that the transcript does not show yet, and the working line.
-fn transcript(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &Palette) -> El {
+pub(crate) fn transcript_messages(
+    s: &Shell,
+    target: &Target,
+    effort_name: &str,
+    worker_name: &str,
+    output: &[crate::model::Line],
+    p: &Palette,
+) -> El {
     let messages = target.key("message");
     let mut lane = col()
         .w_full()
         .max_w(s.appearance.prefs.chat_width.max_w())
         .self_center();
     let rows = crate::tool_rows::timeline(
-        worker
-            .output
+        output
             .iter()
             .map(|line| line.id.as_deref().zip(line.tool.as_ref())),
     );
@@ -1870,7 +1885,7 @@ fn transcript(s: &Shell, target: &Target, session: &Session, worker: &Worker, p:
                 lane = lane.child(crate::tool_rows::view::group(
                     s,
                     target,
-                    &worker.name,
+                    worker_name,
                     &group,
                     p,
                 ));
@@ -1878,8 +1893,8 @@ fn transcript(s: &Shell, target: &Target, session: &Session, worker: &Worker, p:
             }
             crate::tool_rows::Row::Message(i) => i,
         };
-        let line = &worker.output[i];
-        let next = worker.output.get(i + 1);
+        let line = &output[i];
+        let next = output.get(i + 1);
         // TimelineAssistantRows reserves the hover metadata even when it is invisible.
         // A work group breaks the run of consecutive assistant replies.
         let ends_run = match line.author {
@@ -1891,10 +1906,7 @@ fn transcript(s: &Shell, target: &Target, session: &Session, worker: &Worker, p:
         } else {
             2.0 + 4.0 // py-0.5, pb-1
         };
-        let to = format!(
-            "{} in {} on host {}",
-            worker.name, session.name, session.host
-        );
+        let to = format!("{} in {} on host {}", worker_name, effort_name, target.host);
         let body = crate::code_block::view::message(
             s,
             target,
@@ -1913,6 +1925,11 @@ fn transcript(s: &Shell, target: &Target, session: &Session, worker: &Worker, p:
         };
         lane = lane.child(row.px(4.0).pt(2.0).pb(bottom));
     }
+    lane
+}
+
+fn transcript(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &Palette) -> El {
+    let mut lane = transcript_messages(s, target, &session.name, &worker.name, &worker.output, p);
     lane = deliveries(s, target, worker, lane, p);
     lane = lane.child(status(s, p));
     let mut log = col()

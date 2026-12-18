@@ -6,6 +6,8 @@ pub mod attachments;
 pub mod dictation;
 pub mod mic;
 pub mod notes;
+pub mod setup_read;
+pub mod setup_read_process;
 
 #[cfg(test)]
 mod tests;

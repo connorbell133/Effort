@@ -98,9 +98,9 @@ function start(name, host, password = host.password) {
     frames, logs, gone, until,
     greeted: () => until(f => f.link === "up"),
     check: () => input.write('{"connectionCheck":true}\n'),
-    ask(op, params) {
+    ask(op, params, privateFields = {}) {
       const id = ++last;
-      input.write(JSON.stringify({ version: 1, id, op, params }) + "\n");
+      input.write(JSON.stringify({ version: 1, id, op, params, ...privateFields }) + "\n");
       return until(f => f.id === id);
     },
     end: () => input.end(),
@@ -353,9 +353,39 @@ test("the packaged relay reads the connection and password from the effort home"
   child.stdin.write(JSON.stringify({ version: 1, id: 5, op: "settings", params: { effort: "Atlas" } }) + "\n");
   assert.deepEqual((await next()).result, studioSettings);
   assert.deepEqual(studio.calls.filter(([method]) => method === "settings"), [["settings", "Atlas"]]);
+  child.stdin.write(JSON.stringify({ id: 6, op: "ping" }) + "\n");
+  assert.equal((await next()).result.archiveTranscriptScope, true);
+  const query = { limit: 100 };
+  child.stdin.write(JSON.stringify({ version: 1, id: 7, op: "transcript.slice", archiveTranscript: true,
+    params: { effort: "Atlas", block: "block:a", query } }) + "\n");
+  assert.equal((await next()).result.messages[0].text, "studio mail@studio");
+  assert.deepEqual(studio.calls.filter(([method]) => method === "transcriptSlice"),
+    [["transcriptSlice", { effort: "Atlas", block: "block:a" }, query]]);
+
 
   const exited = new Promise(done => child.once("exit", done));
   child.stdin.end();
   assert.equal(await exited, 0);
   assert.equal(errors.includes(studio.password), false);
+});
+
+
+test("archive history uses the scoped overload, without changing the live watch", { timeout: 5000 }, async t => {
+  const studio = await owner("studio");
+  t.after(studio.close);
+  const client = start("studio", studio);
+  t.after(client.end);
+  await client.greeted();
+  const ping = await client.ask("ping", {});
+  assert.equal(ping.result.archiveTranscriptScope, true);
+  const query = { limit: 100 };
+  await client.ask("transcript.slice", { effort: "Live", block: "block:a", query });
+  await client.ask("transcript.slice", { effort: "Archived", block: "block:a", query }, { archiveTranscript: true });
+  assert.deepEqual(studio.calls.filter(([method]) => method === "transcriptSlice"), [
+    ["transcriptSlice", "block:a", query],
+    ["transcriptSlice", { effort: "Archived", block: "block:a" }, query],
+  ]);
+  studio.push({ block: "block:a" });
+  assert.deepEqual((await client.until(f => f.event)).event, { event: "transcript.changed", effort: "Live", block: "block:a" });
+  assert.ok(studio.calls.every(([method]) => ["portfolio", "transcriptSlice"].includes(method)));
 });

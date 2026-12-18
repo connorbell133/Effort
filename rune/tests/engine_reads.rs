@@ -61,7 +61,7 @@ fn connect(reads: &mut Reads, host: &str, operations: &[&str]) -> Vec<(String, V
         reads,
         host,
         ping,
-        json!({"runtime": "typescript", "protocol": protocol}),
+        json!({"runtime": "typescript", "protocol": protocol, "archiveTranscriptScope": true}),
     );
     sent(reads)
 }
@@ -790,4 +790,58 @@ fn owner_inventory_never_aliases_two_same_host_selectors() {
         assert_eq!(frames[0].1["params"], json!({"effort":"Atlas"}));
         assert_eq!(frames[1].1["params"], json!({"effort":"Separate"}));
     }
+}
+
+#[test]
+fn archived_transcript_is_scoped_and_independent_of_live_selection() {
+    let mut reads = Reads::new(["local".into(), "studio".into()]);
+    connect(&mut reads, "local", &ALL);
+    connect(&mut reads, "studio", &ALL);
+    let local = Target::worker("local", "Atlas", "block:a");
+    let studio = Target::worker("studio", "Atlas", "block:a");
+    reads.select(local.clone());
+    let live = id_of(&sent(&mut reads), "transcript.slice");
+    assert!(reads.read_archive_transcript(&studio, 1).is_empty());
+    let requests = reads.take_outgoing();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].0, "studio");
+    let frame: Value = serde_json::from_str(&requests[0].1).unwrap();
+    assert_eq!(frame["op"], "transcript.slice");
+    assert_eq!(frame["archiveTranscript"], true);
+    assert_eq!(
+        frame["params"],
+        json!({"effort":"Atlas", "block":"block:a", "query":{"limit":100}})
+    );
+    let first = frame["id"].as_u64().unwrap();
+    reads.cancel_archive_transcript();
+    assert!(reply(&mut reads, "studio", first, slice("old archive")).is_empty());
+    let updates = reply(&mut reads, "local", live, slice("live transcript"));
+    assert_eq!(texts(&updates), ["live transcript"]);
+    reads.read_archive_transcript(&studio, 2);
+    let second = id_of(&sent(&mut reads), "transcript.slice");
+    let updates = reply(&mut reads, "studio", second, slice("studio archive"));
+    assert!(
+        matches!(&updates[..], [Update::ArchiveTranscript { target, generation: 2, messages }] if *target == studio && messages[0].text == "studio archive")
+    );
+    assert!(sent(&mut reads).is_empty());
+}
+
+#[test]
+fn an_old_peer_relay_cannot_downgrade_an_archive_to_a_block_only_read() {
+    let mut reads = Reads::new(["studio".into()]);
+    reads.line("studio", UP);
+    let ping = id_of(&sent(&mut reads), "ping");
+    reply(
+        &mut reads,
+        "studio",
+        ping,
+        json!({"runtime":"typescript", "protocol":{"version":1,"operations":ALL}}),
+    );
+    sent(&mut reads);
+    let target = Target::worker("studio", "Atlas", "block:a");
+    let updates = reads.read_archive_transcript(&target, 1);
+    assert!(
+        matches!(&updates[..], [Update::Failed { host, read: Read::ArchiveTranscript { target: refused, generation: 1 }, code }] if host == "studio" && *refused == target && code == "unsupported_operation")
+    );
+    assert!(sent(&mut reads).is_empty());
 }

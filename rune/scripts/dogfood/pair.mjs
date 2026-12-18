@@ -12,8 +12,10 @@
 //     node scripts/dogfood/pair.mjs
 //
 // DOGFOOD_TERMINAL=1 adds the live Terminal leg (EFT-377 and later): attach to exactly B with one bundled helper on
-// the stage's own Effort.app runtime, type one line, switch away and back, C offers none, the owner restart retires
+// the stage's own Effort.app runtime, type one line, switch away and back, measure C's offer, the owner restart retires
 // the helper and only Reconnect attaches again, then Chat returns to B's draft; no helper is left after each quit.
+// DOGFOOD_FINAL=1 (with DOGFOOD_TERMINAL=1) requires an actual A/B/A-style attachment switch, asserts the
+// current draft-lifetime contract, and sends one distinct message to B before Electron answers A on rollback.
 // DOGFOOD_ONLY=browser runs only the windowless browser leg (no Mac slot needed). Everything else opens
 // windows: hold the shared Mac slot. Evidence goes to $DOGFOOD_STAGE/evidence.
 import assert from "node:assert/strict";
@@ -33,6 +35,9 @@ const { DOGFOOD_STAGE: stage, DOGFOOD_EFFORT: effort, DOGFOOD_SESSION: session, 
   DOGFOOD_RECEIPT: receiptPath, DOGFOOD_ONLY: only } = env0;
 // DOGFOOD_TERMINAL=1: the preview has the live Terminal (EFT-377), and the Terminal leg is required.
 const terminalLeg = env0.DOGFOOD_TERMINAL === "1";
+const finalLeg = env0.DOGFOOD_FINAL === "1";
+assert.ok(!finalLeg || (terminalLeg && !only), "final regression requires the full Terminal pair");
+assert.ok(!finalLeg || receiptPath || ax, "final regression requires a native accessibility collector");
 let electronC = null;
 assert.match(stage ?? "", /^\/private\/tmp\/eft368\.[^/]+$/);
 const [A, B, C] = blockList.split(" ");
@@ -61,6 +66,7 @@ const E_DRAFT = "Electron draft for B: keep this across the rollback";
 const R_DRAFT = "Rune draft for B: keep this across the restart";
 const ANSWER = "main";
 const T_LINE = "typed into B through Rune's Terminal";
+const SEND_LINE = "sent to B through Rune's composer";
 const QUESTION = "Which branch should the fix land on?";
 
 // ---- The owner, read directly: the receipts' source of truth.
@@ -289,6 +295,10 @@ async function audit(rune, step) {
   writeFileSync(join(out, "rune-controls.json"), JSON.stringify(audits, null, 1));
   const bare = controls.filter(n => !n.key || !n.name || !n.role || !n.description).map(n => n.key ?? n.role);
   log("audit", { step, controls: controls.length, duplicateKeys: twice, missingMetadata: bare });
+  if (finalLeg) {
+    assert.deepEqual(twice, [], `${step}: duplicate accessible keys`);
+    assert.deepEqual(bare, [], `${step}: incomplete actionable control descriptions`);
+  }
 }
 /** The system tree's view of those IDs while they are on screen, through the trusted AX proxy. */
 async function axPoint(rune, step, ids) {
@@ -301,6 +311,15 @@ async function axPoint(rune, step, ids) {
     while (!existsSync(`${receiptPath}.done`) && performance.now() < deadline) await delay(500);
     log("ax-receipt-done", { step, done: existsSync(`${receiptPath}.done`), waited: Math.round((performance.now() - start) / 1000),
       root: existsSync(join(dirname(receiptPath), `ax-root-${step}.json`)) ? join(dirname(receiptPath), `ax-root-${step}.json`) : null });
+    if (finalLeg) {
+      assert.ok(existsSync(`${receiptPath}.done`), "the independent native accessibility receipt completed");
+      const result = JSON.parse(readFileSync(join(dirname(receiptPath), `ax-root-${step}.json`), "utf8"));
+      assert.equal(result.pid, rune.child.pid);
+      assert.deepEqual(result.missing, []);
+      assert.deepEqual(result.duplicate, []);
+      assert.deepEqual(result.controls.map(control => control.identifier).sort(), [...ids].sort());
+      assert.ok(result.controls.every(control => control.role && control.help && control.actions?.length));
+    }
   }
   if (!ax) return;
   let code = 0, json = "";
@@ -313,13 +332,54 @@ async function axPoint(rune, step, ids) {
   if (code !== 0) { await delay(1500); run(); } // a window builds its system tree on the first request
   writeFileSync(join(out, `ax-${step}.json`), json);
   log("ax", { step, code, ids: ids.length });
+  if (finalLeg) assert.equal(code, 0, "the live native accessibility collector passed");
 }
 const runeText = async rune => (await rune.tree()).nodes.map(n => [n.key, n.name, n.value].filter(Boolean).join(" ")).join("\n");
 const composerValue = async (rune, id) => { const n = await rune.node(`composer:${target(id)}`); return n?.value ?? n?.name ?? null; };
 const electronDraft = page => page.getByRole("textbox", { name: "Message Worker B" }).inputValue().catch(() => null);
 
+// A small integrated Settings pass on the same local stage. Populated peer, archive and Setup
+// scenarios use their existing dedicated fixtures; opening Setup here could inspect real accounts.
+async function finalSettings(rune) {
+  const effortConfig = join(env0.REX_EFFORT_HOME, "efforts", `${effort}.json`);
+  const globalConfig = join(env0.REX_EFFORT_HOME, "burst.json");
+  const before = [sha(effortConfig), sha(globalConfig)];
+  await rune.press("settings");
+  for (const section of ["notifications", "voice", "effort", "archived", "setup", "connections"]) {
+    const item = await until(`Settings ${section} registered`, () => rune.node(`settings-section-${section}`));
+    assert.ok(item.actions?.includes("click"), `${section} is available in integrated Settings`);
+  }
+  await rune.press("settings-section-notifications");
+  const enabled = await until("Notifications preference", () => rune.node("notifications-enabled"));
+  assert.ok(!enabled.states?.includes("checked"), "private notifications are off");
+  for (const kind of ["notifyAsk", "notifyDone", "notifyMerge"]) {
+    const node = await rune.node(`notifications-${kind}`);
+    assert.ok(node?.states?.includes("disabled"), `${kind} is disabled while notifications are off`);
+  }
+  await rune.snap("settings-notifications");
+  await rune.press("settings-section-effort");
+  await until("local Effort settings read", async () => (await rune.tree()).nodes.some(n => n.key?.startsWith("value-")));
+  await rune.snap("settings-effort");
+  await rune.press("settings-section-archived");
+  await until("empty private archive", () => rune.node("archived-empty"));
+  await rune.snap("settings-archived");
+  await rune.press("settings-section-connections");
+  await until("no saved private connections", () => rune.node("connections-local-empty"));
+  await rune.snap("settings-connections");
+  await rune.press("settings-back");
+  assert.deepEqual([sha(effortConfig), sha(globalConfig)], before, "read-only settings left configurations unchanged");
+  await until("B's draft after Settings", async () => (await composerValue(rune, B)) === R_DRAFT);
+}
+
 let web, electron, rune;
 try {
+  if (finalLeg) {
+    // A fresh, private state only. Do not enable notification banners or request a new permission.
+    assert.equal(env0.REX_EFFORT_HOME, join(stage, "config"));
+    writeFileSync(join(stage, "rune-state/client-settings.json"), JSON.stringify({
+      "rex-effort:client-settings": { notifications: false },
+    }), { flag: "wx" });
+  }
   await until("the stage's Board", async () => (await board())?.inbox?.some(i => i.kind === "ask" && i.block === A), 40000);
   if (only === "browser") {
     await receipt("browser-only-before");
@@ -409,15 +469,26 @@ try {
       await until("B echoing it", async () => (await runeText(rune)).includes(`B got: ${T_LINE}`), 15000);
       await rune.snap("b-terminal");
       await audit(rune, "b-terminal");
-      await axPoint(rune, "b-terminal", [...terminalIds(B).filter(k => !/^(terminal-reconnect|composer):/.test(k)), `worker:${target(A)}`, `worker:${target(B)}`, `worker:${target(C)}`]);
+      if (!finalLeg) await axPoint(rune, "b-terminal", [...terminalIds(B).filter(k => !/^(terminal-reconnect|composer):/.test(k)), `worker:${target(A)}`, `worker:${target(B)}`, `worker:${target(C)}`]);
 
       // 2b. Switching to A retires B's attachment; back on B it attaches afresh, without focus or input.
       await rune.press(`worker:${target(A)}`);
       await until("B's helper retired", () => helpers(B).length === 0, 10000);
+      if (finalLeg) {
+        await rune.press(`terminal:${target(A)}`);
+        await until("A attached with its own screen", async () => !!(await rune.node(`terminal-input:${target(A)}`)) && helpers(A).length === 1 && (await runeText(rune)).includes("Worker A ready."), 20000);
+        const attachedA = await terminalReceipt(rune, "2a-a-attached", A);
+        assert.equal(attachedA.allHelpers.length, 1, "only A's helper is running");
+        assert.ok(attachedA.helpers[0].stageRuntime && attachedA.helpers[0].bundle);
+        assert.notEqual(attachedA.helpers[0].pid, firstHelper);
+        assert.deepEqual(lines("worker-a-answers.log"), [], "A's question remains unanswered");
+        await rune.snap("a-terminal");
+      }
       await terminalReceipt(rune, "2-switched-to-a", A);
       await rune.press(`worker:${target(B)}`);
       await until("B attached again", async () => !!(await rune.node(`terminal-input:${target(B)}`)) && helpers(B).length === 1, 20000);
       tr = await terminalReceipt(rune, "3-back-on-b", B);
+      if (finalLeg) assert.equal(tr.allHelpers.length, 1, "A's helper retired when returning to B");
       assert.notEqual(tr.helpers[0].pid, firstHelper, "a fresh helper");
       assert.ok(!(await focusedGrid(rune, B)), "returning does not take focus");
       assert.equal(tr.typedIntoB.length, 1, "returning sent nothing");
@@ -514,7 +585,9 @@ try {
     const kept = await composerValue(rune, B);
     if (terminalLeg) log("rune-chat-after-terminal", { focused: (await rune.node(`composer:${target(B)}`))?.states?.includes("focused") ?? false });
     log("rune-draft-after-restart", { kept, same: kept === R_DRAFT });
+    if (finalLeg) assert.equal(kept, R_DRAFT, "B's own draft survives switching and restarting the owner");
     await receipt("2-after-restart", { restart, runeDraftAfterRestart: kept === R_DRAFT });
+    if (finalLeg) await finalSettings(rune);
 
     // 4. Rune quits and opens again on the same owner. Unset first, so a failed quit is not tried twice.
     const first = rune;
@@ -530,6 +603,21 @@ try {
     assert.deepEqual(helpers(), [], "a relaunch attaches nothing by itself");
     await rune.snap("b-relaunched");
     log("rune-draft-after-relaunch", { value: relaunched, same: relaunched === R_DRAFT });
+    if (finalLeg) {
+      assert.equal(relaunched, "", "ordinary unsent worker drafts are in memory on current main");
+      await rune.type(`composer:${target(B)}`, SEND_LINE);
+      await until("B's Send enabled", async () => (await rune.node(`send:${target(B)}`))?.actions?.includes("click"));
+      await rune.snap("b-send-ready");
+      await axPoint(rune, "b-send-ready", [`worker:${target(A)}`, `worker:${target(B)}`, `composer:${target(B)}`, `send:${target(B)}`]);
+      await rune.press(`send:${target(B)}`);
+      await until("B received the composer send", () => lines("worker-b-input.log").length === 2, 30000);
+      await until("accepted send cleared B's draft", async () => (await composerValue(rune, B)) === "", 15000);
+      const sent = await receipt("3a-rune-send");
+      assert.deepEqual(sent.linesTypedIntoB.map(l => l.replace(/^\S+ /, "")), [T_LINE, SEND_LINE]);
+      assert.deepEqual(sent.answersReceivedByA, [], "sending to B did not answer A");
+      assert.ok(sent.inbox.some(i => i.kind === "ask" && i.block === A), "A's open question survived B's send");
+      await rune.snap("b-send-accepted");
+    }
     const second = rune;
     rune = null;
     await second.quit();
@@ -561,10 +649,18 @@ try {
     await electron.snap("dashboard");
     const after = await receipt("4-after-rollback", { electronDraftAfterRollback: eKept === E_DRAFT });
     assert.deepEqual(after.answersReceivedByA.map(l => l.replace(/^\S+ /, "")), [ANSWER], "A got the one answer, once");
-    assert.deepEqual(after.linesTypedIntoB.map(l => l.replace(/^\S+ /, "")), terminalLeg ? [T_LINE] : [], "B got only the one line typed in Rune's Terminal, and nothing was sent");
+    assert.deepEqual(after.linesTypedIntoB.map(l => l.replace(/^\S+ /, "")), finalLeg ? [T_LINE, SEND_LINE] : terminalLeg ? [T_LINE] : [], "B got exactly the intended input, with no replay");
     assert.equal(after.rexSession, before.rexSession);
     assert.deepEqual(after.workers.map(w => w.id), before.workers.map(w => w.id), "the same workers");
     assert.deepEqual(after.checkouts.map(c => c.path), before.checkouts.map(c => c.path), "the same checkouts");
+    if (finalLeg) {
+      assert.equal(after.host, before.host);
+      assert.equal(after.effort, before.effort);
+      assert.notEqual(after.ownerPid, before.ownerPid, "the owner restarted");
+      assert.deepEqual(after.checkouts.map(({ path, branch, writer }) => ({ path, branch, writer })),
+        before.checkouts.map(({ path, branch, writer }) => ({ path, branch, writer })), "checkout branches and writers survived rollback");
+      assert.ok(after.inbox.some(i => i.kind === "done" && i.block === A), "A's question resolved to Done");
+    }
     await electron.quit();
     electron = null;
     log("done", { out });
