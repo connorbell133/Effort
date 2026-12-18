@@ -312,6 +312,7 @@ fn native_elements_expose_a_keyboard_disclosure_and_memory_only_copy() {
                     &prose.rows[0],
                     Prose {
                         body: text(prose.rows[0].body.to_string()),
+                        author_key: None,
                         copy: Some(&copy),
                         copied: false,
                         time: Some(("6:00 PM", "December 17, 2026 at 6:00 PM")),

@@ -267,6 +267,8 @@ pub fn rows(
                         model,
                         Prose {
                             body: markdown(body_source(&model.body, &line.text), p),
+                            author_key: (model.kind == Kind::User)
+                                .then(|| format!("{}:{index}", target.key("message-author"))),
                             copy: copy.as_ref(),
                             copied,
                             time: time.as_ref().map(|(s, f)| (s.as_str(), f.as_str())),
@@ -280,6 +282,7 @@ pub fn rows(
                     let muted = (model.kind == Kind::Thinking).then(|| {
                         let mut muted = p.clone();
                         muted.fg = p.muted;
+                        muted.info = p.muted;
                         markdown(&model.body, &muted)
                     });
                     let disclosure = layout.output_disclosure(index, &context, open);

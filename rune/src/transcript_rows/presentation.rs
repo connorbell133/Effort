@@ -19,6 +19,7 @@ const MONO: TextStyle = TINY.family(Family::Mono);
 
 pub struct Prose<'a> {
     pub body: El,
+    pub author_key: Option<String>,
     pub copy: Option<&'a CopyControl>,
     pub copied: bool,
     /// Already formatted using the host UI's locale.
@@ -50,21 +51,23 @@ pub fn prose<S: 'static>(line: &Row<'_>, prose: Prose<'_>, press: &Press<S>, p: 
             group = group.child(files);
         }
         if let Some(corners) = line.bubble {
-            group = group.child(
-                col()
-                    .role("group")
-                    .label("You")
-                    .max_w_frac(max_width)
-                    .fill(p.message)
-                    .padding(f32::from(Bubble::PADDING))
-                    .corners([
-                        16.0,
-                        f32::from(corners.top_right),
-                        f32::from(corners.bottom_right),
-                        16.0,
-                    ])
-                    .child(prose.body),
-            );
+            let mut bubble = col()
+                .role("group")
+                .label("You")
+                .max_w_frac(max_width)
+                .fill(p.message)
+                .padding(f32::from(Bubble::PADDING))
+                .corners([
+                    16.0,
+                    f32::from(corners.top_right),
+                    f32::from(corners.bottom_right),
+                    16.0,
+                ])
+                .child(prose.body);
+            if let Some(author) = prose.author_key {
+                bubble = bubble.key(author);
+            }
+            group = group.child(bubble);
         }
     } else {
         group = group
