@@ -271,13 +271,27 @@ function fileIdentity(path: string): string[] | null {
   return info ? [String(info.size), String(info.mtimeNs), String(info.ctimeNs)] : null;
 }
 /** What Archive acts on (see closePlanned): sorted ids and fingerprints, so a record of it reads back unchanged. */
-export interface ArchiveView { fixed: string; blocks: string[]; bursts: string[]; uncommitted: string[] }
+export interface ArchiveView {
+  session: string | null;
+  fixed: string;
+  blocks: string[];
+  bursts: string[];
+  uncommitted: string[];
+}
 
-/** Whether archiving now does nothing the person was not shown: the same guards and queue, and no new block, burst or file change. */
+function validArchiveSession(value: unknown): value is string | null {
+  return value === null || (typeof value === "string" && value.length > 0);
+}
+
+/** Whether archiving now does nothing the person was not shown: the same session (or one since gone),
+ * the same guards and queue, and no new block, burst or file change. Missing legacy session identity
+ * cannot prove which session the person saw. */
 export function archiveCovers(shown: ArchiveView, now: ArchiveView): boolean {
+  if (!validArchiveSession(shown.session) || !validArchiveSession(now.session)) return false;
+  const sameSessionOrGone = shown.session === now.session || now.session === null;
   const within = (a: string[], b: string[]) => a.every(item => b.includes(item));
-  return shown.fixed === now.fixed && within(now.blocks, shown.blocks) && within(now.bursts, shown.bursts)
-    && within(now.uncommitted, shown.uncommitted);
+  return sameSessionOrGone && shown.fixed === now.fixed && within(now.blocks, shown.blocks)
+    && within(now.bursts, shown.bursts) && within(now.uncommitted, shown.uncommitted);
 }
 function closePreviewLines(cfg: Bag, d: Bag): string[] {
   const st = loadState(cfg),
@@ -312,6 +326,7 @@ function closePreviewLines(cfg: Bag, d: Bag): string[] {
 export async function closePlanned(
   cfg: Bag, d: Bag, plan: UpkeepPlan, readSession = currentUpkeepSession,
 ): Promise<void> {
+  if (!validArchiveSession(d.sid)) throw new StaleUpkeep("its Rex session identity could not be read");
   const st = loadState(cfg);
   const guardRoot = join(dirname(cfg.state), "guards");
   const guards = () => (existsSync(guardRoot) ? readdirSync(guardRoot).sort() : []).flatMap(entry => {
@@ -330,6 +345,7 @@ export async function closePlanned(
   // back and whether a queue launch is running. A block's state, a burst's verdict and what Archive leaves on disk are
   // not in it: none of them changes what Archive does.
   const observe = (state: Bag, blocks: Bag[]): ArchiveView => ({
+    session: d.sid,
     fixed: upkeepFingerprint([state.checkout_policy ?? null, pending(state), guards()]),
     blocks: blocks.map(b => String(b.id)).sort(),
     bursts: Object.keys(state.spawned).sort(),
@@ -337,8 +353,8 @@ export async function closePlanned(
       .map(row => upkeepFingerprint([row.dir, row.code, row.path, fileIdentity(join(row.dir, row.path))])).sort(),
   });
   const now = observe(st, d.blocks);
-  // Apply holds to what the person was shown. A block or burst in it that has gone since (an orchestrator retired
-  // its burst) is still agreed to; anything new or changed needs a new preview.
+  // Apply holds to what the person was shown. The shown session and its blocks may have gone since;
+  // a newly live or replaced session, or anything new or changed, needs a new preview.
   const shown = plan.dry ? now
     : recallShown<ArchiveView>(cfg, plan.confirmed("close"), view => plan.fingerprintOf("close", view) === plan.confirmed("close"));
   const expected = shown && archiveCovers(shown, now) ? shown : now;
