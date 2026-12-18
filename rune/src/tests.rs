@@ -3261,7 +3261,7 @@ fn an_open_file_shows_every_line_the_engine_sent() {
 fn same_host_portfolio_aliases_never_duplicate_native_sidebar_controls() {
     let relay = r#"
 import sys,json
-host=sys.argv[1]
+assert sys.argv[1] in ("local", "studio")
 print(json.dumps({"version":1,"engine":"typescript","link":"up"}),flush=True)
 for line in sys.stdin:
  f=json.loads(line); op=f['op']; p=f.get('params',{})
@@ -3269,7 +3269,7 @@ for line in sys.stdin:
  elif op=='portfolio': result=[{'name':'Alias','session':'Duplicate label','effort':False,'live':True},{'name':'Alias','session':'Shared label','effort':True,'live':True}, {'name':'Ambiguous','effort':False,'live':True},{'name':'Ambiguous','effort':False,'live':True}]
  elif op=='board':
   assert p=={'effort':'Alias'},p
-  result={'name':'Alias','host':host,'blocks':[{'id':'block:worker','name':'Worker A','role':'agent','state':'idle'}]}
+  result={'name':'Alias','host':'local','blocks':[{'id':'block:worker','name':'Worker A','role':'agent','state':'idle'}]}
  else: raise RuntimeError(op)
  print(json.dumps({'version':1,'id':f['id'],'result':result}),flush=True)
 "#;
