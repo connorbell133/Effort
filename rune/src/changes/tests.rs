@@ -1,6 +1,5 @@
 use super::*;
 use crate::Panel;
-use crate::dashboard::Listing;
 use crate::tests::{act, has_state, node, press, read, rect, tree, window_sized};
 use rune::a11y::Action;
 use rune::{Key, Runtime};
@@ -9,19 +8,19 @@ use serde_json::json;
 const SHARED_PROJECT: &str = r#"["local","/shared/project"]"#;
 const DIFFERENT_PROJECT: &str = r#"["local","/other/project"]"#;
 
+fn assign_atlas(s: &mut Shell, host: &str, project: &str) {
+    let atlas = s
+        .dashboard
+        .portfolio
+        .iter_mut()
+        .find(|e| e.host == host && e.name == "atlas")
+        .expect("the dashboard fixture has Atlas on both hosts");
+    atlas.project = Some(project.into());
+    atlas.project_name = Some("Project fixture".into());
+}
+
 fn jj_fixture(target: &Target, key: Option<&str>, studio_project: &str) -> Runtime<Shell> {
     let mut rt = window_sized((1440.0, 900.0));
-    let member = |host: &str, project: &str| Listing {
-        host: host.into(),
-        name: "atlas".into(),
-        label: "Atlas".into(),
-        effort: true,
-        project: Some(project.into()),
-        project_name: Some("Project fixture".into()),
-        last_activity: None,
-        project_lead: false,
-        live: true,
-    };
     let mut jj = json!({"enabled": false, "colocated": false});
     if let Some(key) = key {
         jj["projectKey"] = json!(key);
@@ -29,10 +28,8 @@ fn jj_fixture(target: &Target, key: Option<&str>, studio_project: &str) -> Runti
     let diff =
         json!({"source": null, "files": [], "jj": jj, "note": "Enable Jujutsu in Project setup."});
     rt.update(|s, tx| {
-        s.dashboard.portfolio = vec![
-            member("local", SHARED_PROJECT),
-            member("studio", studio_project),
-        ];
+        assign_atlas(s, "local", SHARED_PROJECT);
+        assign_atlas(s, "studio", studio_project);
         s.open(target.clone(), tx);
         s.panel = Panel::Changes;
         s.changes.follow(target);
@@ -150,11 +147,12 @@ fn jj_setup_rejects_same_project_key_on_the_wrong_host_and_rechecks_on_activatio
     );
 
     // A subsequently valid link can become stale during a portfolio update before activation.
-    rt.update(|s, _| s.dashboard.portfolio[1].project = Some(SHARED_PROJECT.into()));
+    rt.update(|s, _| assign_atlas(s, "studio", SHARED_PROJECT));
     rt.frame(0.0);
     assert!(!has_state(&node(&tree(&rt), &key).unwrap(), "disabled"));
     rt.update(|s, tx| {
-        s.dashboard.portfolio[1].project = Some(DIFFERENT_PROJECT.into());
+        s.dashboard.portfolio.reverse();
+        assign_atlas(s, "studio", DIFFERENT_PROJECT);
         s.open_jj_setup(&target, &shown, tx);
         // If a fresh diff agrees with the new portfolio, it still isn't the link activated.
         s.changes.received(
