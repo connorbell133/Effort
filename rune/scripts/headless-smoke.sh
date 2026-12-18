@@ -7,7 +7,16 @@ trap 'rm -rf -- "$output"' EXIT
 
 export RUNE_CPU_FIRST=only
 unset EFFORT_RUNE_ENGINE
-run() { cargo run --locked -- --scale 1 --scene observed "$@"; }
+if [[ ${RUNE_HEADLESS_BINARY+x} ]]; then
+    if [[ "$RUNE_HEADLESS_BINARY" != /* || ! -f "$RUNE_HEADLESS_BINARY" || ! -x "$RUNE_HEADLESS_BINARY" ]]; then
+        printf '%s\n' 'RUNE_HEADLESS_BINARY must be an absolute path to an executable local file.' >&2
+        exit 2
+    fi
+    printf 'Headless smoke binary: %s\n' "$RUNE_HEADLESS_BINARY"
+    run() { "$RUNE_HEADLESS_BINARY" --scale 1 --scene observed "$@"; }
+else
+    run() { cargo run --locked -- --scale 1 --scene observed "$@"; }
+fi
 run --tree "$output/initial.json"
 run --script scripts/navigate-workers.json --at 0.8 --tree "$output/studio.json"
 run --script scripts/navigate-workers.json --at 1.2 --tree "$output/local.json"
