@@ -618,7 +618,7 @@ fn actual_setup_controls_use_private_action_pipe_and_clear_the_secure_draft() {
     )
     .unwrap();
 
-    let mut rt = window_sized((1280.0, 900.0));
+    let mut rt = window_sized((1280.0, 720.0));
     rt.update(|s, _| {
         let state = &mut s.global_setup;
         state.probe = Some(|| Tools {
@@ -648,7 +648,7 @@ fn actual_setup_controls_use_private_action_pipe_and_clear_the_secure_draft() {
         ($condition:expr) => {{
             let deadline = Instant::now() + Duration::from_secs(5);
             loop {
-                rt.frame(0.0);
+                rt.frame(0.016);
                 if $condition {
                     break;
                 }
@@ -668,6 +668,9 @@ fn actual_setup_controls_use_private_action_pipe_and_clear_the_secure_draft() {
     act(&mut rt, "setup-guide-open-setup", Action::Click);
     assert!(node(&tree(&rt), "setup-guide-popup").is_none());
     until!(node(&tree(&rt), "setup-linear-key").is_some());
+    assert_eq!(rect(&rt, "setup-linear-key")[3], 30.0);
+    assert_eq!(rect(&rt, "setup-linear-save-key")[3], 32.0);
+    assert_eq!(rect(&rt, "setup-linear-remove-key")[3], 32.0);
     assert_eq!(
         fs::read_to_string(dir.join("calls.txt")).unwrap(),
         "hello\n"
@@ -707,8 +710,22 @@ fn actual_setup_controls_use_private_action_pipe_and_clear_the_secure_draft() {
 
     act(&mut rt, "setup-terminal-preview-github-auth", Action::Click);
     until!(node(&tree(&rt), "setup-terminal-confirm").is_some_and(|n| !has_state(&n, "disabled")));
+    assert!(has_state(
+        &node(&tree(&rt), "setup-terminal-cancel").unwrap(),
+        "focused"
+    ));
+    until!({
+        let viewport = rect(&rt, "settings-scroll");
+        let confirmation = rect(&rt, "setup-terminal-confirmation");
+        confirmation[1] >= viewport[1] - 0.1
+            && confirmation[1] + confirmation[3] <= viewport[1] + viewport[3] + 0.1
+    });
     act(&mut rt, "setup-terminal-cancel", Action::Click);
     assert!(node(&tree(&rt), "setup-terminal-confirm").is_none());
+    assert!(has_state(
+        &node(&tree(&rt), "setup-terminal-preview-github-auth").unwrap(),
+        "focused"
+    ));
     act(&mut rt, "setup-terminal-preview-github-auth", Action::Click);
     until!(node(&tree(&rt), "setup-terminal-confirm").is_some_and(|n| !has_state(&n, "disabled")));
     act(&mut rt, "setup-terminal-confirm", Action::Click);
@@ -724,7 +741,21 @@ fn actual_setup_controls_use_private_action_pipe_and_clear_the_secure_draft() {
     // Wait for the one fake opener receipt before requesting removal.
     until!(node(&tree(&rt), "setup-linear-remove-key").is_some_and(|n| !has_state(&n, "disabled")));
     act(&mut rt, "setup-linear-remove-key", Action::Click);
+    assert!(has_state(
+        &node(&tree(&rt), "setup-linear-cancel-remove").unwrap(),
+        "focused"
+    ));
+    until!({
+        let viewport = rect(&rt, "settings-scroll");
+        let confirmation = rect(&rt, "setup-linear-removal-confirmation");
+        confirmation[1] >= viewport[1] - 0.1
+            && confirmation[1] + confirmation[3] <= viewport[1] + viewport[3] + 0.1
+    });
     act(&mut rt, "setup-linear-cancel-remove", Action::Click);
+    assert!(has_state(
+        &node(&tree(&rt), "setup-linear-remove-key").unwrap(),
+        "focused"
+    ));
     act(&mut rt, "setup-linear-remove-key", Action::Click);
     act(&mut rt, "setup-linear-confirm-remove", Action::Click);
     until!(

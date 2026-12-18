@@ -19,6 +19,8 @@ use crate::theme::{self, Palette, SM, SM_MEDIUM, XS, XS_MEDIUM};
 
 const CHECK: &str = "setup-check-again";
 const INCIDENTS: &str = "setup-view-incidents";
+const REMOVAL_CONFIRMATION: &str = "setup-linear-removal-confirmation";
+const TERMINAL_CONFIRMATION: &str = "setup-terminal-confirmation";
 // The renderer uses the browser's filled `summary::marker` inside the label line.
 static DISCLOSURE_CLOSED: Icon = Icon {
     name: "setup-disclosure-closed",
@@ -330,6 +332,12 @@ fn action_button(
     p: &Palette,
     press: impl Fn(&mut Shell, &mut Tx) + 'static,
 ) -> El {
+    let primary = control.id == SAVE.id;
+    let control_fill = if p.dark {
+        p.input.alpha(p.input.a * 0.32)
+    } else {
+        p.bg
+    };
     let button = row()
         .key(control.id)
         .role("button")
@@ -338,19 +346,22 @@ fn action_button(
         .h(32.0)
         .px(11.0)
         .radius(8.0)
-        .border(1.0, p.input)
+        .border(1.0, if primary { p.fg } else { p.input })
         .border_layout()
+        .fill(if primary { p.fg } else { control_fill })
         .focusable(true)
         .focus_ring(2.0, -2.0, p.ring)
         .center_y()
         .child(
             text(control.label)
                 .font(SM_MEDIUM)
-                .color(p.fg)
+                .color(if primary { p.bg } else { p.fg })
                 .a11y_hidden(),
         );
     if enabled {
-        button.hover_fill(p.accent).on_press(press)
+        button
+            .hover_fill(if primary { p.fg.alpha(0.9) } else { p.accent })
+            .on_press(press)
     } else {
         button.disabled(true).opacity(0.64)
     }
@@ -378,13 +389,18 @@ fn linear_key(state: &State, p: &Palette) -> El {
                 .child(
                     editor
                         .field(SM)
-                        .h(32.0)
+                        .h(30.0)
                         .px(10.0)
                         .grow(1.0)
                         .min_w(0.0)
                         .radius(8.0)
                         .border(1.0, p.input)
                         .border_layout()
+                        .fill(if p.dark {
+                            p.input.alpha(p.input.a * 0.32)
+                        } else {
+                            p.bg
+                        })
                         .focus_ring(2.0, -2.0, p.ring)
                         .disabled(!enabled || editor.is_removing())
                         .on_secret_edit(|s: &mut Shell| {
@@ -401,16 +417,23 @@ fn linear_key(state: &State, p: &Palette) -> El {
                     REMOVE,
                     enabled && editor.can_remove(),
                     p,
-                    |s, _| {
-                        s.global_setup.actions.client.keys().request_remove();
+                    |s, tx| {
+                        if s.global_setup.actions.client.keys().request_remove() {
+                            tx.scroll_into_view_in("settings-scroll", REMOVAL_CONFIRMATION);
+                            tx.focus(CANCEL_REMOVE.id, true);
+                        }
                     },
                 )),
         );
         if editor.is_removing() {
-            body = body.child(col().gap(8.0).child(text("Remove the saved key from this Mac? This does not revoke it in Linear.").font(SM).color(p.fg).wrap())
+            body = body.child(col().key(REMOVAL_CONFIRMATION).gap(8.0).child(text("Remove the saved key from this Mac? This does not revoke it in Linear.").font(SM).color(p.fg).wrap())
                 .child(row().gap(8.0)
                     .child(action_button(CONFIRM_REMOVE, enabled, p, |s, tx| s.global_setup.actions.remove(tx)))
-                    .child(action_button(CANCEL_REMOVE, enabled, p, |s, _| { s.global_setup.actions.client.keys().cancel(); }))));
+                    .child(action_button(CANCEL_REMOVE, enabled, p, |s, tx| {
+                        s.global_setup.actions.client.keys().cancel();
+                        tx.focus(REMOVE.id, true);
+                        tx.scroll_into_view_in("settings-scroll", REMOVE.id);
+                    }))));
         }
     }
     if actions.client.refresh_pending() {
@@ -459,7 +482,11 @@ fn terminal_trigger(id: &'static str, enabled: bool, p: &Palette) -> El {
         button
             .hover_fill(p.accent)
             .on_press(move |s: &mut Shell, tx: &mut Tx| {
-                s.global_setup.actions.request_terminal(id, tx)
+                s.global_setup.actions.request_terminal(id, tx);
+                if s.global_setup.actions.preview.pending().is_some() {
+                    tx.scroll_into_view_in("settings-scroll", TERMINAL_CONFIRMATION);
+                    tx.focus(CANCEL_TERMINAL.id, true);
+                }
             })
     } else {
         button.disabled(true).opacity(0.64)
@@ -472,12 +499,23 @@ fn terminal_confirmation(state: &State, id: &str, p: &Palette) -> El {
         .preview
         .pending()
         .is_some_and(|action| actions.client.preview_ready(action));
-    col().key("setup-terminal-confirmation").px(16.0).py(8.0).gap(8.0)
+    col().key(TERMINAL_CONFIRMATION).px(16.0).py(8.0).gap(8.0)
         .child(text(terminal_title(id)).font(SM_MEDIUM).color(p.fg))
         .child(text("Terminal will display the fixed setup commands. Press Enter there to run, or Ctrl-C to cancel.").font(XS).color(p.muted).wrap())
         .child(row().gap(8.0)
             .child(action_button(CONFIRM_TERMINAL, ready && actions.client.can_start(), p, |s, tx| s.global_setup.actions.open_terminal(tx)))
-            .child(action_button(CANCEL_TERMINAL, true, p, |s, tx| s.global_setup.actions.cancel_terminal(tx))))
+            .child(action_button(CANCEL_TERMINAL, true, p, |s, tx| {
+                let trigger = s.global_setup.actions.preview.pending().map(TerminalAction::trigger_id);
+                s.global_setup.actions.cancel_terminal(tx);
+                if let Some(trigger) = trigger {
+                    tx.scroll_into_view_in("settings-scroll", trigger.clone());
+                    if s.global_setup.actions.client.can_start() {
+                        tx.focus(trigger, true);
+                    } else {
+                        tx.focus("settings-section-setup", true);
+                    }
+                }
+            })))
 }
 
 fn readiness(state: &State, p: &Palette) -> El {
