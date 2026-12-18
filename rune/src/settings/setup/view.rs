@@ -1,13 +1,29 @@
-use rune::{Color, El, ScrollSpec, Tx, col, el, icon, row, text};
+use std::fmt::Write;
+
+use rune::tok::Family;
+use rune::{Color, El, Icon, Tx, col, el, icon, row, text};
+use serde_json::json;
 
 use super::{History, State};
 use crate::Shell;
 use crate::engine::HostStatus;
+use crate::engine::config::IncidentSummary;
 use crate::settings::view::{card, group, section};
 use crate::theme::{self, Palette, SM, SM_MEDIUM, XS};
 
 const CHECK: &str = "setup-check-again";
 const INCIDENTS: &str = "setup-view-incidents";
+// The renderer uses the browser's filled `summary::marker` inside the label line.
+static DISCLOSURE_CLOSED: Icon = Icon {
+    name: "setup-disclosure-closed",
+    view: 10.0,
+    body: r#"<path fill="currentColor" d="M0 0.5L8 5 0 9.5Z"/>"#,
+};
+static DISCLOSURE_OPEN: Icon = Icon {
+    name: "setup-disclosure-open",
+    view: 10.0,
+    body: r#"<path fill="currentColor" d="M0 1H9L4.5 9Z"/>"#,
+};
 
 pub fn page(state: &State, body: El, p: &Palette) -> El {
     body.child(readiness(state, p))
@@ -268,16 +284,16 @@ fn history(state: &State, p: &Palette) -> El {
         .focusable(true)
         .focus_ring(2.0, -2.0, p.ring)
         .center_y()
-        .gap(4.0)
+        .gap(2.0)
         .on_press(|s: &mut Shell, tx: &mut Tx| s.toggle_local_incidents(tx))
         .child(
             icon(
                 if open {
-                    &theme::CHEVRON_DOWN
+                    &DISCLOSURE_OPEN
                 } else {
-                    &theme::CHEVRON_RIGHT
+                    &DISCLOSURE_CLOSED
                 },
-                12.0,
+                10.0,
             )
             .color(p.fg)
             .a11y_hidden(),
@@ -305,41 +321,57 @@ fn history(state: &State, p: &Palette) -> El {
             History::Ready(summary) if summary.groups.is_empty() => {
                 incident_message("setup-incidents-empty", "No local incidents.", p)
             }
-            History::Ready(summary) => {
-                let mut list = col()
-                    .key("setup-incidents-summary")
-                    .role("list")
-                    .label("Local incident summary")
-                    .padding(12.0)
-                    .max_h(320.0)
-                    .scroll(ScrollSpec::default())
-                    .radius(4.0)
-                    .border(1.0, p.border)
-                    .border_layout();
-                for group in &summary.groups {
-                    list = list.child(
-                        text(format!(
-                            "{} · {} · {}",
-                            group.code, group.build, group.count
-                        ))
-                        .key(format!("setup-incident-{}-{}", group.code, group.build))
-                        .role("listitem")
-                        .font(XS)
-                        .color(p.fg)
-                        .wrap(),
-                    );
-                }
-                if summary.evicted != 0 {
-                    list = list.child(
-                        text(format!("Older groups omitted: {}", summary.evicted))
-                            .key("setup-incidents-omitted")
-                            .font(XS)
-                            .color(p.muted),
-                    );
-                }
-                list
-            }
+            History::Ready(summary) => incident_preview(summary, p),
         }))
+}
+
+/// `IncidentHistory`'s `pre`: `max-h-80 overflow-auto rounded border p-3 text-xs`.
+fn incident_preview(summary: &IncidentSummary, p: &Palette) -> El {
+    col()
+        .key("setup-incidents-summary")
+        .label("Local incident history preview")
+        .w_full()
+        .min_w(0.0)
+        .max_h(320.0)
+        .scroll_xy()
+        .radius(4.0)
+        .border(1.0, p.border)
+        .border_layout()
+        .child(
+            col().padding(12.0).child(
+                text(incident_json(summary))
+                    .key("setup-incidents-code")
+                    .font(XS.family(Family::Mono))
+                    .color(p.fg)
+                    .nowrap(),
+            ),
+        )
+}
+
+fn incident_json(summary: &IncidentSummary) -> String {
+    let mut preview =
+        String::from("{\n  \"version\": 1,\n  \"scope\": \"desktop\",\n  \"incidents\": [");
+    for (index, group) in summary.groups.iter().enumerate() {
+        if index > 0 {
+            preview.push(',');
+        }
+        // Keep the renderer's field order while quoting strings as JSON.
+        write!(
+            preview,
+            "\n    {{\n      \"code\": {},\n      \"build\": {},\n      \"count\": {}\n    }}",
+            json!(group.code),
+            json!(group.build),
+            group.count,
+        )
+        .expect("writing to String cannot fail");
+    }
+    write!(
+        preview,
+        "\n  ],\n  \"evictedGroups\": {}\n}}",
+        summary.evicted
+    )
+    .expect("writing to String cannot fail");
+    preview
 }
 
 fn incident_message(key: &str, words: &str, p: &Palette) -> El {

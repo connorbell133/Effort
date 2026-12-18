@@ -1,7 +1,7 @@
 use std::fs;
 
 use rune::a11y::Action;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::*;
 use crate::engine::Reads;
@@ -21,8 +21,7 @@ fn setup_probes_only_executable_metadata() {
     assert!(!tools.github);
 }
 
-#[test]
-fn setup_uses_the_local_application_relay_and_projects_only_summary_fields() {
+fn local_incident_reply(history: Value) -> Vec<Update> {
     let mut reads = Reads::new(["local".into(), "studio".into()]);
     assert!(reads.setup_incidents(1).is_some());
     assert!(reads.take_outgoing().is_empty());
@@ -45,12 +44,19 @@ fn setup_uses_the_local_application_relay_and_projects_only_summary_fields() {
     assert_eq!(frame["op"], "diagnostics.incidents.read");
     assert_eq!(frame["audience"], "app");
     assert_eq!(frame["params"], json!({"build": env!("CARGO_PKG_VERSION")}));
-    let payload = json!({"id": frame["id"], "result": {"scope": "desktop", "version": 1, "incidents": [
+    reads.line(
+        "local",
+        &json!({"id": frame["id"], "result": history}).to_string(),
+    )
+}
+
+#[test]
+fn setup_uses_the_local_application_relay_and_projects_only_summary_fields() {
+    let updates = local_incident_reply(json!({"scope": "desktop", "version": 1, "incidents": [
         {"code": "electron.renderer-hang", "build": "1.2.3-dev.9", "count": 3, "extra": "synthetic-private"},
         {"code": "renderer.error", "build": "synthetic-private", "count": 1},
         {"code": "synthetic-private", "build": "1.2.3", "count": 1}
-    ]}});
-    let updates = reads.line("local", &payload.to_string());
+    ]}));
     let [
         Update::Config {
             reply:
@@ -68,6 +74,90 @@ fn setup_uses_the_local_application_relay_and_projects_only_summary_fields() {
     assert_eq!(summary.groups[0].build, "1.2.3-dev.9");
     assert_eq!(summary.groups[1].build, "unknown");
     assert!(!format!("{updates:?}").contains("synthetic-private"));
+}
+
+#[test]
+fn incident_preview_formats_only_safe_fields_and_scrolls_inside_the_settings_page() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../tests/fixtures/rune/settings/incidents-scroll.json"
+    ))
+    .unwrap();
+    let viewport = |index: usize| fixture["viewport"][index].as_f64().unwrap() as f32;
+    let page_y = fixture["scroll"]["pageY"].as_f64().unwrap();
+    let preview_y = fixture["scroll"]["previewY"].as_f64().unwrap();
+    let mut rt = window_sized((viewport(0), viewport(1)));
+    rt.update(|s, tx| s.open_settings("settings", tx));
+    rt.frame(0.0);
+    act(&mut rt, "settings-section-setup", Action::Click);
+    rt.update(|s, _| {
+        let now = Instant::now();
+        s.global_setup.link = HostStatus::Ready;
+        s.global_setup.settle(
+            now,
+            Some(Tools {
+                rex: true,
+                github: true,
+            }),
+        );
+        s.global_setup.history = Some(History::Loading {
+            request: 2,
+            deadline: now + TIMEOUT,
+        });
+        for update in local_incident_reply(fixture["history"].clone()) {
+            s.settings_update(update);
+        }
+    });
+    rt.frame(0.0);
+
+    let nodes = tree(&rt);
+    let disclosure = node(&nodes, "setup-view-incidents").unwrap();
+    assert!(has_state(&disclosure, "expanded"));
+    assert!(
+        disclosure["description"]
+            .as_str()
+            .unwrap()
+            .contains("read-only summary")
+    );
+    let code = node(&nodes, "setup-incidents-code").unwrap();
+    let rendered = code["name"].as_str().unwrap();
+    assert!(
+        rendered.starts_with("{\n  \"version\": 1,\n  \"scope\": \"desktop\",\n  \"incidents\": [")
+    );
+    let parsed: Value = serde_json::from_str(rendered).unwrap();
+    let expected: Vec<_> = fixture["history"]["incidents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| json!({"code": row["code"], "build": row["build"], "count": row["count"]}))
+        .collect();
+    assert_eq!(
+        parsed,
+        json!({"version": 1, "scope": "desktop", "incidents": expected, "evictedGroups": 4})
+    );
+
+    let [x, y, width, height] = rect(&rt, "setup-view-incidents");
+    assert_eq!(
+        rect(&rt, "setup-incidents-summary"),
+        [x, y + height, width, 320.0]
+    );
+    let [text_x, text_y, _, text_h] = rect(&rt, "setup-incidents-code");
+    assert_eq!([text_x, text_y], [x + 13.0, y + height + 13.0]);
+    assert_eq!(text_h, rendered.lines().count() as f32 * 16.0);
+
+    rt.update(|_, tx| tx.scroll_to_instant_f64("settings-scroll", 0.0, page_y));
+    rt.frame(0.0);
+    assert_eq!(rt.scroll_offset_f64("settings-scroll"), Some((0.0, page_y)));
+    assert_eq!(
+        rt.scroll_offset_f64("setup-incidents-summary"),
+        Some((0.0, 0.0))
+    );
+    rt.update(|_, tx| tx.scroll_to_instant_f64("setup-incidents-summary", 0.0, preview_y));
+    rt.frame(0.0);
+    assert_eq!(rt.scroll_offset_f64("settings-scroll"), Some((0.0, page_y)));
+    assert_eq!(
+        rt.scroll_offset_f64("setup-incidents-summary"),
+        Some((0.0, preview_y))
+    );
 }
 
 #[test]
