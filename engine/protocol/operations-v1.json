@@ -1281,5 +1281,38 @@
     "result": "reads-v1.schema.json#/$defs/ok",
     "recovery": "idempotent-write",
     "fixtures": "local-hosts-routes-set-v1.fixtures.json"
+  },
+  "hosts.connections.read": {
+    "version": 1,
+    "advertise": "hosts.connections.read",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "local-v1.schema.json#/$defs/connectionRead",
+    "result": "local-v1.schema.json#/$defs/connectionReadResult",
+    "recovery": "read",
+    "fixtures": "local-host-connections-read-v1.fixtures.json"
+  },
+  "hosts.connections.edit": {
+    "version": 1,
+    "advertise": "hosts.connections.edit",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "local-v1.schema.json#/$defs/connectionEdit",
+    "result": "local-v1.schema.json#/$defs/connectionEditResult",
+    "recovery": "external-effect-uncertain",
+    "fixtures": "local-host-connections-edit-v1.fixtures.json"
+  },
+  "hosts.connections.lookup": {
+    "version": 1,
+    "advertise": "hosts.connections.lookup",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "local-v1.schema.json#/$defs/connectionLookup",
+    "result": "local-v1.schema.json#/$defs/connectionLookupResult",
+    "recovery": "read",
+    "fixtures": "local-host-connections-lookup-v1.fixtures.json"
   }
 }

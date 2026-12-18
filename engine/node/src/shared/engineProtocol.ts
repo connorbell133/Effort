@@ -1,3 +1,4 @@
+import { connectionValidators, type ConnectionOperations } from "./connectionProtocol.ts";
 import type { DiagnosticsRequests } from "../engine/desktopDiagnostics.ts";
 import { parseIncident } from "./incidents.ts";
 import { burstConfirmationMetric } from "./burstConfirmationMetrics.ts";
@@ -29,7 +30,7 @@ export function engineOperationNeedsRex(operation: string): boolean {
     "kickoff.read", "verdict.select", "verdict.accept", "queue.list", "queue.cancel", "queue.move", "project.inspect", "project.provider", "project.git", "provisioning.lookup", "provisioning.resume",
     "settings.set", "settings.patch", "settings.unset", "project.config.update", "prompt.read", "prompt.write", "notes.append", "block.diff",
     "transcript.slice", "transcript.image", "transcript.session", "diagnostics.incidents.read", "diagnostics.incidents.record", "diagnostics.burst.confirmation", "diagnostics.trace.begin", "diagnostics.trace.end", "transcript.resolve",
-    "setup.skills", "effort.diagnosis", "settings.editor.set", "settings.editor.patch", "settings.editor.unset", "hosts.routes.set",
+    "setup.skills", "effort.diagnosis", "settings.editor.set", "settings.editor.patch", "settings.editor.unset", "hosts.routes.set", "hosts.connections.read", "hosts.connections.edit", "hosts.connections.lookup",
   ].includes(operation);
 }
 
@@ -71,7 +72,7 @@ export type CheckoutTouchResult = { status: "done"; output: string; warnings: st
 type SettingTarget = { scope: SettingsScope; key: string };
 type PromptTarget = { effort: string; name: string };
 export type SettingsScope = { kind: "global" } | { kind: "effort"; effort: string };
-type Operations = DiagnosticsRequests & TranscriptRequests & FinishOperations & SignalOperations & TerminalOperations & ProvisioningOperations & {
+type Operations = ConnectionOperations & DiagnosticsRequests & TranscriptRequests & FinishOperations & SignalOperations & TerminalOperations & ProvisioningOperations & {
   "terminal.attach": [TerminalAttachParams, TerminalAttachment];
   "window.run": [RunWindowParams, RunWindowResult];
   "window.run.lookup": [RunWindowLookupParams, RunWindowReceipt | null];
@@ -151,7 +152,7 @@ export type EngineOperation = keyof Operations;
 export type EngineRead = Exclude<EngineOperation, "poll" | "linear-credential-changed" | "burst.create"
   | "burst.cli.create" | "burst.caller.create" | "effort.create" | "effort.init" | "project.lead.open" | "project.git" | "provisioning.resume"
   | "settings.set" | "settings.patch" | "settings.unset" | "project.config.update" | "prompt.write" | "notes.append"
-  | "settings.editor.set" | "settings.editor.patch" | "settings.editor.unset" | "hosts.routes.set"
+  | "settings.editor.set" | "settings.editor.patch" | "settings.editor.unset" | "hosts.routes.set" | "hosts.connections.edit"
   | "checkout.hold" | "checkout.tryHold" | "checkout.release" | "checkout.writer" | "checkout.touched"
   | "block.send" | "block.sendLocal" | "signal.ask" | "signal.done" | Exclude<keyof FinishOperations, "pr.checks" | "pr.status" | "proof.scope"> | ReviewOperation | "kickoff.ack" | "checkout.action" | "checkout.run" | "switch.harness" | "upkeep.apply"
   | "board.focus" | "board.itemAction" | "board.kickoff" | "terminal.key" | "terminal.answer" | "terminal.approve" | "terminal.place" | "terminal.detach" | "terminal.reopen" | "port.lease" | "service.start" | "window.run">;
@@ -535,6 +536,7 @@ const validators: Validators = {
   "settings.editor.patch": { ...settingTarget, fields: value => editFields(value, false) },
   "settings.editor.unset": settingTarget,
   "hosts.routes.set": { routes: hostRoutes },
+  ...connectionValidators,
 };
 
 export const engineCapabilities = {

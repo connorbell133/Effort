@@ -229,6 +229,48 @@ asks the owner for. Each operation is `localOnly`, and no gateway route builds o
 - `hosts.routes.set` replaces the saved list of other-host connections. Passwords
   never travel in it. Each name is unique, and `local` is reserved.
 
+### Private connection owner
+
+Negotiate `hosts.connections.read` on the device owner's private socket. It takes
+`{}` and returns `{status:"disabled"}` until the owner has a provisioned private
+snapshot. Once provisioned, the owner advertises `hosts.connections.edit` and
+`hosts.connections.lookup`. A successful read returns
+`{status:"ready",ownerId,rows:[{name,revision,url,passwordPresent}]}`. A removed name
+has `url:null` and keeps its revision. A name with no row has revision zero.
+
+Submit one edit with `{ownerId,requestId,name,expectedRevision,action}`.
+`action` is `{kind:"remove"}` or `{kind:"add"|"edit",url,credential}`.
+Use a normalized HTTP(S) origin. `credential` is `{kind:"keep"}`,
+`{kind:"forget"}`, or `{kind:"change",value}`. Submit a new UUID for each explicit
+user action. The owner checks the selected name again under its lock after any
+peer validation. A credential-only edit advances that name's revision. The host
+emits its existing configuration refresh event after a confirmed commit.
+
+A known result is `{status:"known",receipt:{version:1,ownerId,requestId,name,revision,outcome}}`.
+Outcomes are `committed`, `conflict`, `password_rejected`, and `limit_reached`.
+Conflicts report the revision observed by the owner. An edit may also return
+`disabled`, `wrong_owner`, `request_id_reused`, or `ambiguous` status.
+For an ambiguous result, disconnect, or timeout, send
+`hosts.connections.lookup` with the original `{ownerId,requestId}` on that device.
+Lookup returns the original known result, `unknown`, `disabled`, or `wrong_owner`.
+An unknown receipt does not authorize replay. A reused ID for a credential
+replacement returns `request_id_reused`, even when the public intent is identical.
+Use lookup for its original result. Other duplicate edits with the original
+public intent return the recorded result. Different public intent under the same
+ID is refused. Passwords are absent from reads, receipts, events and recovery metadata.
+
+The internal snapshot commits the connection and receipt in one file replacement.
+A provisioned owner refuses the legacy whole-list writer and legacy settings
+writes to `hosts`. Current gateway and Rune relay discovery hide the legacy
+pair, and the Electron legacy action refuses before contacting a peer. Updated Node
+relays consume the exact owner, name and revision from the committed snapshot.
+Their handle exports no credential, and stale selectors cannot dispatch another
+request. Reconciliation replaces or stops only changed peer bindings.
+Offline import and export are internal migration primitives exercised with
+disposable state. There is no automatic migration or shipped migration command.
+Keep legacy clients and daemons stopped during conversion. Older binaries do
+not understand the authority switch. Export while quiesced before downgrading.
+
 ## Checkout, delivery, cleanup and harness operations
 
 [Delivery schemas](delivery-v1.schema.json) describe the private socket.

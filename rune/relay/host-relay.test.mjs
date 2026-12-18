@@ -1,6 +1,8 @@
 // Two disposable owners with namesakes, each a loopback bridge with its own password, read through
 // the real HostConnection. No Effort, Rex, credential store or fixed port.
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { execFileSync, spawn } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
@@ -298,12 +300,12 @@ test("Check again returns only the named relay's safe observation", { timeout: 5
 // The files a packaged run uses: the preview's copy of the relay, and an Effort app's Resources holding the
 // built gateway and SDK. EFFORT_RELAY_TEST_APP=/Applications/Effort.app runs an installed app's own runtime
 // and gateway instead, still on the disposable home and owner below.
-function distribution(root) {
+function distribution(root, useInstalled = true) {
   const script = join(root, "Rune.app/Contents/Resources/host-relay.mjs");
   mkdirSync(dirname(script), { recursive: true });
   cpSync(fileURLToPath(new URL("./host-relay.mjs", import.meta.url)), script);
   const app = process.env.EFFORT_RELAY_TEST_APP;
-  if (app) return { script, node: join(app, "Contents/MacOS/Effort"), gateway: join(app, "Contents/Resources/node_modules/@effort/gateway") };
+  if (app && useInstalled) return { script, node: join(app, "Contents/MacOS/Effort"), gateway: join(app, "Contents/Resources/node_modules/@effort/gateway") };
   execFileSync(process.execPath, [fileURLToPath(new URL("../../packages/gateway/scripts/build.mjs", import.meta.url))]);
   const modules = join(root, "Effort.app/Contents/Resources/node_modules/@effort");
   for (const name of ["gateway", "client-ts"])
@@ -369,6 +371,68 @@ test("the packaged relay reads the connection and password from the effort home"
   assert.equal(errors.includes(studio.password), false);
 });
 
+
+test("the packaged committed launch uses only its exact selector and refuses old gateways", { timeout: 20_000 }, async t => {
+  const studio = await owner("studio");
+  const root = mkdtempSync(join(tmpdir(), "rune committed relay "));
+  t.after(() => (studio.close(), rmSync(root, { recursive: true, force: true })));
+  const { script, node, gateway } = distribution(root, false);
+  const home = join(root, "home");
+  mkdirSync(home);
+  writeFileSync(join(home, "burst.json"), JSON.stringify({ hosts: { studio: studio.url } }));
+  writeFileSync(join(home, "host-passwords.json"), JSON.stringify({ studio: studio.password }), { mode: 0o600 });
+  const ownerId = randomUUID();
+  writeFileSync(join(home, "host-connections.v1.json"), JSON.stringify({
+    version: 1, ownerId, rows: [{ name: "studio", revision: 2, url: studio.url, password: studio.password }], receipts: [],
+  }), { mode: 0o600 });
+
+  async function useRelay(args, run) {
+    const child = spawn(node, [script, gateway, "studio", "0.1.4", ...args], {
+      env: { REX_EFFORT_HOME: home, HOME: root }, stdio: ["pipe", "pipe", "pipe"],
+    });
+    const exited = once(child, "close");
+    t.after(() => child.kill());
+    const frames = [];
+    let errors = "";
+    child.stderr.on("data", chunk => { errors += chunk; });
+    const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+    const next = async () => {
+      const line = await lines.next();
+      if (line.done) throw Error("The fixture relay closed");
+      const frame = JSON.parse(line.value);
+      frames.push(frame);
+      return frame;
+    };
+    try {
+      await run(child, next);
+    } finally {
+      child.kill();
+      await exited;
+      assert.equal(JSON.stringify([frames, errors]).includes(studio.password), false);
+    }
+  }
+
+  await useRelay(["--committed", ownerId, "2"], async (child, next) => {
+    for (let frame = await next(); frame.link !== "up"; frame = await next()) {}
+    child.stdin.write(JSON.stringify({ version: 1, id: 7, op: "board", params: { effort: "Atlas" } }) + "\n");
+    for (;;) {
+      const frame = await next();
+      if (frame.id !== 7) continue;
+      assert.equal(frame.result.by, "studio");
+      break;
+    }
+  });
+  const after = studio.calls.filter(([method]) => method === "board").length;
+  for (const selector of [["--committed", ownerId, "1"], ["--committed", randomUUID(), "2"], []])
+    await useRelay(selector, async (_child, next) => assert.equal((await next()).connectionStatus.state, "invalid"));
+
+  // These exports are what a gateway from before the private committed reader offers.
+  writeFileSync(join(gateway, "dist/node.js"), 'export { HostConnection, hostPasswords } from "./peers.js";\n'
+    + 'export { readRoutingSettings } from "./routingSettings.js";\n');
+  for (const selector of [["--committed", ownerId, "2"], []])
+    await useRelay(selector, async (_child, next) => assert.equal((await next()).connectionStatus.state, "invalid"));
+  assert.equal(studio.calls.filter(([method]) => method === "board").length, after);
+});
 
 test("archive history uses the scoped overload, without changing the live watch", { timeout: 5000 }, async t => {
   const studio = await owner("studio");

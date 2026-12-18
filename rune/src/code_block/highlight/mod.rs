@@ -179,6 +179,14 @@ const LANGUAGES: &[&[&str]] = &[
     &["json5"],
     &["jsonl"],
     &["terraform", "tf", "tfvars"],
+    &["cmake"],
+    &["proto", "protobuf"],
+    &["nix"],
+    &["zig"],
+    &["r"],
+    &["vue"],
+    &["svelte"],
+    &["wgsl"],
 ];
 
 /// Strict, case-insensitive tag selection. Other languages remain plain, including native-only
@@ -213,8 +221,8 @@ fn paint_colors(
 ) -> Option<Colors> {
     let mut paint = Paint::default();
     let mut previous_end = 0;
-    let mut previous_html_equals = false;
-    for (range, token) in tokens.into_iter().take(MAX_SPANS) {
+    let tokens = &tokens[..tokens.len().min(MAX_SPANS)];
+    for (range, _) in tokens {
         if range.start < previous_end
             || range.start >= range.end
             || !source.is_char_boundary(range.start)
@@ -222,10 +230,30 @@ fn paint_colors(
         {
             return None;
         }
+        previous_end = range.end;
+    }
+    let mut toml_table_end = 0;
+    for (index, (range, token)) in tokens.iter().enumerate() {
         let name = token.name();
         let value = &source[range.clone()];
-        let follows_html_equals =
-            previous_html_equals && source[previous_end..range.start].trim_ascii().is_empty();
+        if language.name() == "toml" && index >= toml_table_end {
+            toml_table_end = boundaries::toml_table_end(source, tokens, index).unwrap_or(index);
+        }
+        let before = index.checked_sub(1).map(|i| {
+            let (other, token) = &tokens[i];
+            boundaries::Neighbor {
+                name: token.name(),
+                text: &source[other.clone()],
+                gap: &source[other.end..range.start],
+            }
+        });
+        let after = tokens
+            .get(index + 1)
+            .map(|(other, token)| boundaries::Neighbor {
+                name: token.name(),
+                text: &source[other.clone()],
+                gap: &source[range.end..other.start],
+            });
         let pair = pierre_color(language, name);
         if !boundaries::refine(
             &mut paint,
@@ -233,14 +261,16 @@ fn paint_colors(
             name,
             value,
             range.start,
-            follows_html_equals,
+            boundaries::Neighbors {
+                before,
+                after,
+                toml_table: index < toml_table_end,
+            },
             pair,
         ) && let Some(pair) = pair
         {
             paint.push(range.clone(), pair);
         }
-        previous_end = range.end;
-        previous_html_equals = name == "punctuation.delimiter.html" && value.trim_ascii() == "=";
         if paint.full() {
             break;
         }
@@ -297,6 +327,24 @@ fn pierre_color(language: Lang, token: &str) -> Option<(u32, u32)> {
         "punctuation.delimiter" if matches!(language, "kotlin" | "swift") => return None,
         "property.json_key" if language == "json5" => (0x199f43, 0x5ecc71),
         "number" if language == "json5" => (0xd5a910, 0xffd452),
+        "constant.builtin" if language == "powershell" => (0x1ca1c7, 0x68cdf2),
+        "string.special" if language == "toml" => (0xd5a910, 0xffd452),
+        "function" if language == "cmake" => (0xd32a61, 0xff678d),
+        "constant" | "number" | "punctuation.bracket" if language == "cmake" => return None,
+        "boolean" if matches!(language, "cmake" | "zig") => (0xd32a61, 0xff678d),
+        "keyword.declaration" if matches!(language, "proto" | "r" | "zig") => (0xd32a61, 0xff678d),
+        "punctuation.bracket" if matches!(language, "proto" | "r" | "zig") => return None,
+        "namespace" if language == "proto" => (0x199f43, 0x5ecc71),
+        "property" if language == "nix" => (0x18a46c, 0x60d199),
+        "function" | "variable" if language == "nix" => (0x636363, 0xa3a3a3),
+        "operator" if language == "nix" => (0x636363, 0x636363),
+        "operator" if matches!(language, "r" | "wgsl") => (0x636363, 0x636363),
+        "function.definition" if language == "r" => (0xd47628, 0xffa359),
+        "type.builtin" if language == "zig" => (0xd32a61, 0xff678d),
+        "type" | "variable.parameter" if language == "zig" => (0xd47628, 0xffa359),
+        "keyword.import" if language == "zig" => (0x693acf, 0x9d6afb),
+        "punctuation.special" if language == "vue" => return None,
+        "property" if matches!(language, "vue" | "svelte") => (0x08c0ef, 0x08c0ef),
         "comment" | "comment.doc" | "hint" => (0x737373, 0x737373),
         "keyword" | "keyword.control" | "keyword.import" | "preproc" | "emphasis" | "link_uri" => {
             (0xd32a61, 0xff678d)

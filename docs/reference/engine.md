@@ -97,6 +97,11 @@ owner is unavailable, or is another engine implementation, desktop reports the e
 operation. Setup discovery (`setup.skills`), Doctor (`effort.diagnosis`), the Agents editor's full settings scope
 (`settings.editor.set`, `.patch` and `.unset`) and saved host connections (`hosts.routes.set`) are local-only owner
 operations. Their private helpers run only for an older Node owner that lacks them.
+The provisioned local connection owner adds revision-checked edits and durable
+receipt lookup. It keeps the committed route and credential in one private
+snapshot. Legacy connection readers and writers are disabled in that mode.
+See [the private connection contract](../../engine/protocol/README.md#private-connection-owner).
+
 
 Desktop reads transcript slices, saved session details and tool images from the owner. Transcript
 changes invalidate the scoped block. After reconnect, Desktop reads visible transcripts again and
