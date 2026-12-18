@@ -140,7 +140,9 @@ pub struct Line {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Author {
-    /// The worker, its tools, or anything that is not a user turn.
+    /// An assistant reply, which reserves metadata space at the end of a consecutive run.
+    Assistant,
+    /// Other worker output and fixture lines.
     Worker,
     /// The person, typing or sending from an app.
     You,

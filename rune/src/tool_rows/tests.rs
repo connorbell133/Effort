@@ -240,3 +240,76 @@ fn activity_controls_expose_disclosure_state_and_fit_renderer_geometry() {
         30.0
     );
 }
+
+#[test]
+fn assistant_metadata_is_reserved_before_each_work_group() {
+    use crate::engine::Message;
+    use crate::tests::{act, open_by_keyboard, rect, window_sized};
+    use rune::a11y::Action;
+
+    let target = Target::worker("local", "atlas", "b");
+    let fixture = fixture();
+    let to_line = |value: &Value| {
+        crate::live::line(
+            Message {
+                id: value["id"].as_str().unwrap().into(),
+                role: value["role"].as_str().unwrap().into(),
+                text: value["text"].as_str().unwrap().into(),
+                sender: Value::Null,
+                tool: tool(value),
+            },
+            None,
+        )
+    };
+    let mut lines: Vec<_> = fixture["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(to_line)
+        .collect();
+    lines.insert(
+        0,
+        to_line(&serde_json::json!({
+            "id": "first-assistant", "role": "assistant", "text": "One more note."
+        })),
+    );
+
+    let mut rt = window_sized((1280.0, 820.0));
+    rt.update(|s, _| {
+        let worker = s
+            .nav
+            .sessions
+            .iter_mut()
+            .find(|session| session.host == target.host && session.id == target.session)
+            .and_then(|session| {
+                session
+                    .workers
+                    .iter_mut()
+                    .find(|worker| Some(&worker.id) == target.worker.as_ref())
+            })
+            .unwrap();
+        worker.output = lines;
+    });
+    rt.frame(0.0);
+    open_by_keyboard(&mut rt, &target);
+
+    let prose = |i| format!("{}:{i}", target.key("message"));
+    let first = format!("{}:toggle", item_key("work-group", &target, "read:1"));
+    let second = format!("{}:toggle", item_key("work-entry", &target, "pending:3"));
+    let last_in_first = format!("{}:toggle", item_key("work-entry", &target, "example:2"));
+    let gap = |rt: &rune::Runtime<crate::Shell>, from: &str, to: &str| {
+        let [_, y, _, height] = rect(rt, from);
+        rect(rt, to)[1] - (y + height)
+    };
+
+    // A contiguous reply has only py-0.5 and pb-1 between its text and the next row.
+    assert_eq!(gap(&rt, &prose(0), &prose(1)), 8.0);
+    // Each reply before work keeps its own invisible metadata row.
+    assert_eq!(gap(&rt, &prose(1), &first), 40.0);
+    assert_eq!(gap(&rt, &prose(4), &second), 40.0);
+    // WorkLogBlock adds eight points below a folded group, with another four below an open list.
+    assert_eq!(gap(&rt, &first, &prose(4)), 10.0);
+    act(&mut rt, &first, Action::Click);
+    assert_eq!(gap(&rt, &last_in_first, &prose(4)), 14.0);
+    assert_eq!(gap(&rt, &prose(4), &second), 40.0);
+}
