@@ -799,11 +799,12 @@ mod tests {
             &local,
             json!({
                 "id": ping["id"], "result": { "runtime": "typescript", "protocol": {
-                    "version": 1, "operations": ["hosts.connections.read"],
+                    "version": 1, "operations": [connections::READ, editing::EDIT, editing::LOOKUP],
                 }},
             }),
         ));
         let first = next();
+        assert!(!client.connection_editing_available());
         assert_eq!(first["op"], "hosts.connections.read");
         assert_eq!(first["params"], json!({}));
         let config = json!({ "event": { "event": "effort.config_changed" } });
@@ -833,9 +834,43 @@ mod tests {
             &local,
             json!({ "id": newest["id"], "result": ready }),
         ));
-        assert!(client.connections.contains_key("loft"));
-        client.refresh_connections();
+        let loft = client.connections["loft"].clone();
+        assert!(client.connection_editing_available());
+
+        let mut scope = Scope {
+            owner_id: OTHER.into(),
+            request_id: OTHER.into(),
+            name: "loft".into(),
+            expected_revision: 1,
+        };
+        let action = json!({ "kind": "edit", "url": "http://127.0.0.1:4110", "credential": { "kind": "forget" } });
+        assert!(
+            client
+                .connection_edit(scope.clone(), action.clone())
+                .is_none()
+        );
+        assert!(sent.try_recv().is_err());
+        scope.owner_id = OWNER.into();
+        let id = client
+            .connection_edit(scope.clone(), action.clone())
+            .unwrap();
+        let request = next();
+        assert_eq!(request["op"], editing::EDIT);
+        assert_eq!(request["params"], scope.edit(action));
+        let reply = json!({ "id": id, "version": 1, "result": { "status": "known", "receipt": {
+            "ownerId": OWNER, "requestId": OTHER, "name": "loft", "revision": 2,
+            "version": 1, "outcome": "committed",
+        } } });
+        assert_eq!(
+            client.apply(line("local", &local, reply)),
+            [Update::ConnectionReply {
+                id,
+                outcome: editing::Outcome::Committed(2),
+            }]
+        );
+        assert!(Arc::ptr_eq(&loft, &client.connections["loft"]));
         let refresh = next();
+        assert_eq!(refresh["op"], connections::READ);
         let updates = client.apply(line(
             "local",
             &local,
@@ -845,7 +880,9 @@ mod tests {
             updates,
             [Update::ConnectionInventory(Inventory::Unavailable)]
         );
-        assert!(client.connections.contains_key("loft"));
-        assert!(client.peers.as_ref().unwrap().owner_id.is_none());
+        assert!(Arc::ptr_eq(&loft, &client.connections["loft"]));
+        assert!(!client.connection_editing_available());
+        assert!(client.connection_lookup(scope).is_none());
+        assert!(sent.try_recv().is_err());
     }
 }
