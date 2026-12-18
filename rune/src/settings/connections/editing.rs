@@ -603,6 +603,70 @@ mod tests {
 
     #[test]
     #[ignore = "requires Node 24 or later for the isolated owner fixture"]
+    fn editable_row_actions_are_a_scoped_keyboard_overflow() {
+        use crate::tests::{press, rect};
+        use rune::Key;
+
+        let stage = Stage::new();
+        let mut rt = stage.window(&[]);
+        let trigger = format!("{STUDIO}-more");
+        let popup = format!("{STUDIO}-menu");
+        let edit = format!("{STUDIO}-edit");
+        let remove = format!("{STUDIO}-remove");
+
+        let nodes = tree(&rt);
+        let more = node(&nodes, &trigger).expect("the row has one More actions button");
+        assert_eq!(more["name"], "More actions for studio");
+        assert!(more["description"].as_str().unwrap().contains("Revision 1"));
+        assert!(more["description"].as_str().unwrap().contains("Bridge password saved"));
+        assert!(has_state(&more, "collapsed"));
+        assert_eq!(rect(&rt, &trigger)[2..], [24.0, 24.0]);
+        assert!(node(&nodes, &edit).is_none() && node(&nodes, &remove).is_none());
+
+        act(&mut rt, &trigger, Action::Focus);
+        press(&mut rt, Key::Enter);
+        rt.settle_all();
+        rt.frame(0.0);
+        let nodes = tree(&rt);
+        assert_eq!(node(&nodes, &popup).unwrap()["role"], "menu");
+        let edit_node = node(&nodes, &edit).unwrap();
+        let remove_node = node(&nodes, &remove).unwrap();
+        assert_eq!(edit_node["role"], "menu-item");
+        assert_eq!(remove_node["role"], "menu-item");
+        assert_eq!(edit_node["name"], "Edit studio");
+        assert_eq!(remove_node["name"], "Remove studio");
+        assert!(edit_node["description"].as_str().unwrap().contains("revision 1"));
+        assert!(remove_node["description"].as_str().unwrap().contains("studio"));
+        assert!(has_state(&edit_node, "focused"));
+        assert_eq!(rect(&rt, &edit)[3], 28.0);
+        assert_eq!(rect(&rt, &remove)[3], 28.0);
+        let anchor = rect(&rt, &trigger);
+        let menu = rect(&rt, &popup);
+        assert!(menu[2] >= 160.0);
+        assert!((menu[0] + menu[2] - anchor[0] - anchor[2]).abs() <= 1.0);
+
+        press(&mut rt, Key::Down);
+        assert!(has_state(&node(&tree(&rt), &remove).unwrap(), "focused"));
+        press(&mut rt, Key::Escape);
+        rt.settle_all();
+        rt.frame(0.0);
+        let nodes = tree(&rt);
+        assert!(node(&nodes, &popup).is_none());
+        assert!(node(&nodes, &edit).is_none() && node(&nodes, &remove).is_none());
+        assert!(has_state(&node(&nodes, &trigger).unwrap(), "focused"));
+
+        press(&mut rt, Key::Enter);
+        press(&mut rt, Key::Enter);
+        let nodes = tree(&rt);
+        assert!(node(&nodes, &format!("{edit}-dialog")).is_some());
+        assert!(node(&nodes, &popup).is_none());
+        assert!(node(&nodes, &format!("{edit}-confirm")).is_none());
+        click(&mut rt, &format!("{edit}-cancel"));
+        assert!(has_state(&node(&tree(&rt), &trigger).unwrap(), "focused"));
+    }
+
+    #[test]
+    #[ignore = "requires Node 24 or later for the isolated owner fixture"]
     fn confirmed_credential_edit_looks_up_its_receipt_before_replacing_studio() {
         let stage = Stage::new();
         let mut rt = stage.window(&["--ambiguous", "--unknown-lookup"]);
