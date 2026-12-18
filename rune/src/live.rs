@@ -379,6 +379,7 @@ impl Shell {
             tx.wake_after(std::time::Duration::from_secs(1));
         }
         changed
+            | self.poll_burst_profiles()
             | self.poll_upkeep_success(now, tx)
             | self.poll_checkout_success(now, tx)
             | self.poll_burst_success(now, tx)

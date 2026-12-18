@@ -48,6 +48,7 @@ pub struct Listing {
 #[derive(Default)]
 pub struct Dashboard {
     pub(super) burst: Option<burst::Burst>,
+    opener_profiles: Option<(Target, burst::ProfileState)>,
     checkout_menu: Option<checkout_actions::Menu>,
     checkout_dialog: Option<checkout_actions::Dialog>,
     checkout_notices: Vec<checkout_actions::Notice>,
