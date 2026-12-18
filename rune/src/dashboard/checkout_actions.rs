@@ -594,7 +594,7 @@ pub(crate) fn dialog(s: &Shell, p: &Palette) -> Option<El> {
             let cancel = super::view::small_dialog_button(
                 item_key("checkout-cancel", owner, path),
                 "Cancel",
-                format!(
+                &format!(
                     "Close the confirmation for {} on host {} without changing {}.",
                     owner.session, owner.host, path
                 ),
