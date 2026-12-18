@@ -2159,7 +2159,39 @@ fn burst_task_dictation_keeps_drafts_separate_and_drops_a_closed_generation() {
         });
     });
     rt.frame(0.0);
-    assert!(node(&tree(&rt), &atlas.key("dictate-error")).is_some());
+    let current_notice = tree(&rt);
+    let alert = node(&current_notice, &atlas.key("dictate-error")).unwrap();
+    assert_eq!(alert["role"], "alert");
+    let dismiss = node(&current_notice, &atlas.key("dictate-error-dismiss")).unwrap();
+    assert_eq!(dismiss["role"], "button");
+    assert!(
+        dismiss["description"]
+            .as_str()
+            .unwrap()
+            .contains("atlas on host local")
+    );
+    assert!(
+        dismiss["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|action| action == "click")
+    );
+    act(&mut rt, &atlas.key("dictate-error-dismiss"), Action::Click);
+    assert!(node(&tree(&rt), &atlas.key("dictate-error")).is_none());
+    assert_eq!(
+        read(&mut rt, |s| s.dashboard.burst_drafts[&atlas].text.clone()),
+        "Task: heard 1"
+    );
+    // A second notice tests the immediate generation switch independently of dismissal.
+    rt.update(|s, _| {
+        s.mic.notice = Some(integrations::mic::Notice {
+            target: atlas.clone(),
+            title: "Dictation failed",
+            why: "Synthetic old generation".into(),
+        })
+    });
+    rt.frame(0.0);
     act(&mut rt, &atlas.key("burst-cancel"), Action::Click);
     assert!(read(&mut rt, |s| s.burst_task_scope().is_none()));
     act(&mut rt, &atlas.key("dashboard-burst"), Action::Click);
@@ -2616,6 +2648,13 @@ fn dashboard_needs_you_and_orchestrator_metadata_qualify_same_name_owners() {
         s.dashboard
             .homes
             .insert((local.host.clone(), local.session.clone()), home.clone());
+        // Both route projections must contain the exact Board's orchestrator and worker IDs.
+        s.nav
+            .sessions
+            .iter_mut()
+            .find(|session| session.host == local.host && session.id == local.session)
+            .unwrap()
+            .workers = home.blocks.clone();
         home.host = studio.host.clone();
         s.dashboard
             .homes
@@ -4050,7 +4089,7 @@ fn advanced_dashboard_burst_binds_launch_to_checked_dependency_and_run_only_skil
     });
     assert!(node(&tree(&rt), &atlas.key("burst-start")).is_some_and(|x| has_state(&x, "disabled")));
     let required = node(&tree(&rt), &base).unwrap();
-    assert_eq!(required["role"], "checkbox");
+    assert_eq!(required["role"], "check-box");
     assert!(has_state(&required, "checked"));
     assert!(
         required["description"]

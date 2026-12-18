@@ -1212,6 +1212,35 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
                 .wrap(),
         );
     }
+    // A task-level dictation error belongs inside the active modal. A window-level toast is
+    // inert to the native accessibility bridge while the Burst dialog owns interaction.
+    if let Some(notice) = s.mic.notice.as_ref().filter(|notice| {
+        &notice.target == target
+            && s.burst_task_scope()
+                .is_some_and(|scope| s.mic.burst_scope_current(&scope))
+    }) {
+        let dismiss_to = target.clone();
+        panel = panel.child(col()
+            .key(target.key("dictate-error")).role("alert").label(notice.why.clone())
+            .description(format!("Dictation stopped for the Burst task in {} on host {}. The draft is kept.",target.session,target.host))
+            .padding(14.0).gap(2.0).radius(8.0).fill(p.popover).border(1.0,p.popover_border).border_layout()
+            .child(row().gap(8.0).center_y()
+                .child(icon(&theme::CIRCLE_ALERT,16.0).color(p.destructive))
+                .child(text(notice.title).font(SM_MEDIUM).color(p.fg)))
+            .child(text(notice.why.clone()).font(SM).color(p.muted).wrap())
+            .child(row().key(target.key("dictate-error-dismiss")).role("button").label("Dismiss")
+                .description(format!("Dismiss the Burst task dictation notice in {} on host {}. The draft is kept.",target.session,target.host))
+                .focusable(true).press_on_return().focus_ring(2.0,-2.0,p.ring)
+                .pin(None,Some(-6.0),Some(-6.0),None).size(22.0,22.0).center().radius(11.0)
+                .fill(p.popover).border(1.0,p.popover_border).border_layout().hover_fill(p.accent)
+                .child(icon(&theme::X,12.0).color(p.muted))
+                .on_press(move |s:&mut Shell,tx:&mut Tx| {
+                    if s.burst_task_scope().is_some_and(|scope|scope.0==dismiss_to && s.mic.burst_scope_current(&scope)) {
+                        s.mic.notice = None;
+                        tx.focus(dismiss_to.key("burst-task"), false);
+                    }
+                })));
+    }
     if let Some(submission) = pending {
         let id = submission.id.clone();
         panel = panel.child(

@@ -359,13 +359,17 @@ mod tests {
     }
     #[test]
     fn fork_uses_the_viewers_known_source_while_catch_up_uses_the_maker() {
-        let viewer = board(
-            "local",
-            "viewer",
-            checkout(
-                json!({"made_by":null,"fork":null,"head":"viewer-tip","elsewhere":{"effort":"maker","what":"its burst"}}),
-            ),
-        );
+        // A checkout claimed by another effort remains known to this viewer when its own
+        // agent works there. Otherwise the map intentionally excludes the viewer's claim.
+        let viewer = Home::parse(&json!({
+            "host":"local","name":"viewer",
+            "blocks":[{"id":"viewer-agent","name":"Viewer Agent","role":"agent","state":"idle"}],
+            "checkouts":[checkout(json!({
+                "made_by":null,"fork":null,"head":"viewer-tip","blocks":["viewer-agent"],
+                "elsewhere":{"effort":"maker","what":"its burst"}
+            }))]
+        }))
+        .unwrap();
         let maker = board("local", "maker", checkout(json!({"head":"maker-tip"})));
         let remote = board("studio", "viewer", checkout(json!({"head":"remote-tip"})));
         let homes = [&viewer, &maker, &remote];

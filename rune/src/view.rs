@@ -164,12 +164,12 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
             },
             &p,
         ));
-    } else if let Some(notice) = s.mic.notice.as_ref().filter(|n| {
-        s.nav.open_target() == Some(&n.target)
-            && (n.target.worker.is_some()
-                || s.burst_task_scope()
-                    .is_some_and(|scope| scope.0 == n.target && s.mic.burst_scope_current(&scope)))
-    }) {
+    } else if let Some(notice) = s
+        .mic
+        .notice
+        .as_ref()
+        .filter(|n| s.nav.open_target() == Some(&n.target) && n.target.worker.is_some())
+    {
         shell = shell.child(toast(
             &notice.target,
             "dictate-error",
