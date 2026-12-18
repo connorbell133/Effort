@@ -7,6 +7,8 @@ mod apply;
 pub mod archive;
 pub(crate) mod burst;
 mod burst_choices;
+mod checkout_action;
+pub(crate) mod checkout_actions;
 pub mod home;
 pub mod map;
 mod plan;
@@ -46,6 +48,8 @@ pub struct Listing {
 #[derive(Default)]
 pub struct Dashboard {
     pub(super) burst: Option<burst::Burst>,
+    checkout_menu: Option<checkout_actions::Menu>,
+    checkout_dialog: Option<checkout_actions::Dialog>,
     pub(super) burst_drafts: HashMap<Target, rune::TextEdit>,
     pub(super) burst_submitted: HashMap<Target, String>,
     /// Boards by host and effort name, as the engine last reported them.

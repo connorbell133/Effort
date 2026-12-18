@@ -273,7 +273,7 @@ fn dialog_item(target: &Target, action: Upkeep, purpose: &str, id: &str) -> Stri
     item_key(&format!("{}-{purpose}", action.prefix()), target, id)
 }
 
-fn popup_shadow(p: &Palette) -> Shadow {
+pub(super) fn popup_shadow(p: &Palette) -> Shadow {
     Shadow {
         x: 0.0,
         y: 18.0,
@@ -432,6 +432,9 @@ pub fn page(s: &Shell, target: &Target, session: &Session, window: f32, p: &Pale
         );
     }
     body = body.child(head);
+    if let Some(recovery) = super::checkout_actions::recovery(s, target, p) {
+        body = body.child(recovery);
+    }
     match home {
         None => {
             body = body.child(
@@ -1218,13 +1221,17 @@ fn lane_row(
         name = name.child(text(format!("@{}", l.host)).font(XS).color(p.muted));
     }
     detail = detail.child(
-        col().w(176.0).min_w(0.0).child(name).child(
-            text(origin.clone())
-                .key(item_key("checkout-origin", target, &id))
-                .font(XS)
-                .color(p.muted)
-                .truncate(),
-        ),
+        col()
+            .w(176.0)
+            .min_w(0.0)
+            .child(super::checkout_actions::trigger(s, target, l, name, p))
+            .child(
+                text(origin.clone())
+                    .key(item_key("checkout-origin", target, &id))
+                    .font(XS)
+                    .color(p.muted)
+                    .truncate(),
+            ),
     );
     let tip = map::tip(l);
     detail = detail.child(

@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 const UP: &str = r#"{"version":1,"engine":"typescript","link":"up"}"#;
 const DOWN: &str = r#"{"version":1,"engine":"typescript","link":"down"}"#;
-const OPS: [&str; 9] = [
+const OPS: [&str; 10] = [
     "burst.create",
     "operation.lookup",
     "notes.append",
@@ -29,6 +29,7 @@ const OPS: [&str; 9] = [
     "terminal.key",
     "portfolio",
     "upkeep.apply",
+    "checkout.action",
 ];
 
 /// A fresh journal path, removed with its directory when dropped.
@@ -647,4 +648,64 @@ fn a_write_waits_for_its_record_without_the_caller_waiting_on_disk() {
     );
     // The refusals rewrite the journal too: let those saves through.
     drop(release);
+}
+
+fn checkout_action(action: &str) -> Value {
+    json!({"effort":"Atlas","action":action,"path":"/fixture/fork","expected":{"main":"/fixture","branch":"feature","head":"private-head","parent":"/fixture","baseCommit":"private-base","fork":"feature"}})
+}
+
+#[test]
+fn checkout_action_journals_the_owner_and_never_replays_an_uncertain_mutation() {
+    let journal = Journal::new("checkout-action-lost");
+    let mut reads = client(&journal);
+    let params = checkout_action("merge-back");
+    let id = reads
+        .submit("studio", "checkout.action", params.clone())
+        .unwrap();
+    let (host, frame) = one(&mut reads);
+    assert_eq!(host, "studio");
+    assert_eq!(frame["params"], params);
+    assert!(frame["params"].get("requestId").is_none());
+    let stored: Value = serde_json::from_str(&journal.text()).unwrap();
+    assert_eq!(
+        stored[0]["params"],
+        json!({"effort":"Atlas","action":"merge-back","path":"/fixture/fork"})
+    );
+    assert!(!journal.text().contains("private-head"));
+    reads.line("studio", DOWN);
+    assert_eq!(state(&reads, &id), State::InspectStatus);
+    assert!(reads.confirm_repeat(&id, params.clone()).is_err());
+    assert!(reads.check_receipt(&id).is_err());
+    assert!(sent(&mut reads).is_empty());
+    drop(reads);
+    let mut reads = client(&journal);
+    assert_eq!(state(&reads, &id), State::InspectStatus);
+    assert!(sent(&mut reads).is_empty());
+    assert!(reads.confirm_repeat(&id, params).is_err());
+}
+
+#[test]
+fn checkout_action_replies_must_match_the_original_action_and_path() {
+    let journal = Journal::new("checkout-action-reply");
+    let mut reads = client(&journal);
+    let id = reads
+        .submit("local", "checkout.action", checkout_action("merge-back"))
+        .unwrap();
+    let (_, frame) = one(&mut reads);
+    reply(
+        &mut reads,
+        "local",
+        &frame,
+        json!({"command":"abandon","path":"/fixture/fork","exitCode":0,"text":"wrong action","conflicts":[]}),
+    );
+    assert_eq!(state(&reads, &id), State::InspectStatus);
+    assert!(reads.dismiss(&id).is_ok());
+    let id = reads
+        .submit("local", "checkout.action", checkout_action("merge-back"))
+        .unwrap();
+    let (_, frame) = one(&mut reads);
+    let result = json!({"command":"merge-back","path":"/fixture/fork","exitCode":1,"text":"Owner reported conflicts","conflicts":["fixture.txt"]});
+    reply(&mut reads, "local", &frame, result.clone());
+    assert_eq!(state(&reads, &id), State::Settled(result));
+    assert!(sent(&mut reads).is_empty());
 }

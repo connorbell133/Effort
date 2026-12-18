@@ -2480,7 +2480,7 @@ for line in sys.stdin:
     op, params = request["op"], request.get("params", {})
     answer = lambda result: say({"version": 1, "id": request["id"], "result": result})
     if op == "ping":
-        ops = ["portfolio", "board", "upkeep.preview", "upkeep.apply", "effort.diagnosis", "profiles", "burst.check", "burst.create", "operation.lookup"]
+        ops = ["portfolio", "board", "upkeep.preview", "upkeep.apply", "effort.diagnosis", "profiles", "burst.check", "burst.create", "operation.lookup", "checkout.action"]
         say({"id": request["id"], "result": {"runtime": "typescript", "protocol": {"version": 1, "operations": ops, "audiences": ["app"]}}})
     elif op == "portfolio":
         answer([{"name": n, "effort": True, "live": True, "projectKey": "app"} for n in ("atlas", "beacon")])
@@ -2503,6 +2503,10 @@ for line in sys.stdin:
         answer({"phase": "queued" if params.get("after") else "started", "requestId": params["requestId"], "effort": params["effort"]})
     elif op == "operation.lookup":
         answer({"operation":"burst.create", "result":{"phase":"started","requestId": params["requestId"], "effort": params["effort"]}})
+    elif op == "checkout.action":
+        with open(log, "a") as out:
+            out.write(json.dumps(params, sort_keys=True) + "\n")
+        answer({"command":params["action"],"path":params["path"],"parent":None,"branch":"fixture","commit":"fixture","state":None,"conflicts":[],"output":{},"text":"Fixture checkout result","exitCode":0})
     elif op == "upkeep.preview" and params["action"] in ("sweep", "retire"):
         action = params["action"]
         lines = ["would retire Worker A", "would retire Worker B"]
@@ -3653,5 +3657,134 @@ fn advanced_dashboard_burst_binds_launch_to_checked_dependency_and_run_only_skil
         node(n, &atlas.key("burst-error")).is_some_and(|x| x["name"] == "Burst started.")
     });
     assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
+    let _ = std::fs::remove_file(log);
+}
+
+#[test]
+fn checkout_lane_actions_confirm_exact_identity_before_fake_owner_dispatch() {
+    let log = std::env::temp_dir().join(format!("rune-checkout-actions-ui-{}", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let mut fixture: Value = serde_json::from_str(crate::dashboard::FIXTURE).unwrap();
+    let board = fixture["boards"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|b| b["host"] == "local" && b["name"] == "atlas")
+        .unwrap();
+    for checkout in board["checkouts"].as_array_mut().unwrap() {
+        if checkout["path"] == "/w/login" || checkout["path"] == "/w/search" {
+            checkout["base_commit"] = "fixture-base".into();
+            checkout["head"] = "fixture-tip".into();
+            checkout["branch"] = "fixture-branch".into();
+            checkout["parent"] = "/r/app".into();
+            checkout["own"] = false.into();
+            checkout["fork"] = if checkout["path"] == "/w/login" {
+                "login-fork".into()
+            } else {
+                "search-fork".into()
+            };
+        }
+    }
+    let fixture = fixture.to_string();
+    let relay = [
+        "python3",
+        "-c",
+        ARCHIVE_RELAY,
+        log.to_str().unwrap(),
+        &fixture,
+    ]
+    .map(String::from);
+    let mut rt = window_sized((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.connect(
+            vec![("local".into(), relay.to_vec())],
+            std::sync::Arc::new(|| {}),
+        )
+    });
+    let atlas = Target::session("local", "atlas");
+    pump(&mut rt, "Atlas Board", |n| {
+        node(n, &atlas.key("session")).is_some()
+    });
+    act(&mut rt, &atlas.key("session"), Action::Focus);
+    press(&mut rt, Key::Enter);
+    for (index, (path, action)) in [("/w/login", "merge-back"), ("/w/search", "abandon")]
+        .into_iter()
+        .enumerate()
+    {
+        let menu = model::item_key("checkout-menu", &atlas, &format!("local:{path}"));
+        pump(&mut rt, "Lane menu", |n| {
+            node(n, &menu).is_some_and(|x| !has_state(&x, "disabled"))
+        });
+        act(&mut rt, &menu, Action::Click);
+        let option = model::item_key(&format!("checkout-action-{action}"), &atlas, path);
+        assert!(node(&tree(&rt), &option).is_some_and(|n| {
+            n["description"]
+                .as_str()
+                .is_some_and(|d| d.contains(path) && d.contains("atlas") && d.contains("local"))
+        }));
+        act(&mut rt, &option, Action::Click);
+        let confirm = model::item_key(&format!("checkout-confirm-{action}"), &atlas, path);
+        assert!(node(&tree(&rt), &confirm).is_some_and(|n| !has_state(&n, "disabled")));
+        assert_eq!(
+            std::fs::read_to_string(&log)
+                .unwrap_or_default()
+                .lines()
+                .count(),
+            index
+        );
+        if index == 0 {
+            // A Board observation after opening the confirmation changes only the fork tip.
+            let update_head = |s: &mut Shell, head: &str| {
+                let checkout = s
+                    .dashboard
+                    .homes
+                    .get_mut(&("local".into(), "atlas".into()))
+                    .unwrap()
+                    .checkouts
+                    .as_mut()
+                    .unwrap()
+                    .iter_mut()
+                    .find(|c| c.path == path)
+                    .unwrap();
+                checkout.head = Some(head.into());
+            };
+            rt.update(|s, _| update_head(s, "changed-tip"));
+            rt.frame(0.0);
+            assert!(node(&tree(&rt), &confirm).is_some_and(|n| has_state(&n, "disabled")));
+            assert!(!log.exists());
+            act(
+                &mut rt,
+                &model::item_key("checkout-cancel", &atlas, path),
+                Action::Click,
+            );
+            rt.update(|s, _| update_head(s, "fixture-tip"));
+            rt.frame(0.0);
+            act(&mut rt, &menu, Action::Click);
+            act(&mut rt, &option, Action::Click);
+            assert!(node(&tree(&rt), &confirm).is_some_and(|n| !has_state(&n, "disabled")));
+        }
+        act(&mut rt, &confirm, Action::Click);
+        let result = model::item_key("checkout-action-result", &atlas, path);
+        pump(&mut rt, "Fake owner result", |n| {
+            node(n, &result).is_some_and(|x| x["name"] == "Fixture checkout result")
+        });
+        let records: Vec<Value> = std::fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(records.len(), index + 1);
+        assert_eq!(records[index]["effort"], "atlas");
+        assert_eq!(records[index]["action"], action);
+        assert_eq!(records[index]["path"], path);
+        assert_eq!(records[index]["expected"]["baseCommit"], "fixture-base");
+        assert_eq!(records[index]["expected"]["head"], "fixture-tip");
+        assert!(records[index].get("requestId").is_none());
+        act(
+            &mut rt,
+            &model::item_key("checkout-dismiss-recovery", &atlas, path),
+            Action::Click,
+        );
+    }
     let _ = std::fs::remove_file(log);
 }

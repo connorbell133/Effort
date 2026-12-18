@@ -1,0 +1,526 @@
+//! The checkout map's owner-scoped action menu, explicit confirmation, and journal recovery.
+
+use rune::{El, Tx, col, row, text};
+
+use super::{
+    checkout_action::{Action, Selection},
+    map::{self, Lane},
+};
+use crate::{
+    Shell,
+    engine::recovery::{State, Submission},
+    model::{Target, item_key},
+    theme::{Palette, SM, SM_MEDIUM},
+    view::small_button,
+};
+
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct Menu {
+    viewer: Target,
+    lane: String,
+}
+
+pub(super) enum Dialog {
+    Confirm {
+        selection: Box<Selection>,
+        error: Option<String>,
+    },
+    Result {
+        id: String,
+        opener: String,
+    },
+}
+
+fn anchor(viewer: &Target, lane: &str) -> String {
+    item_key("checkout-menu", viewer, lane)
+}
+
+fn selection(s: &Shell, viewer: &Target, lane: &str, action: Action) -> Option<Selection> {
+    let homes = s.dashboard.map_efforts(viewer);
+    let lanes = map::lanes(&homes);
+    Selection::resolve(
+        viewer,
+        lanes.iter().find(|l| l.key == lane)?,
+        &homes,
+        action,
+    )
+}
+
+fn entry<'a>(s: &'a Shell, id: &str) -> Option<&'a Submission> {
+    s.live
+        .as_ref()?
+        .client
+        .submissions()
+        .iter()
+        .find(|e| e.op == "checkout.action" && e.id == id)
+}
+
+fn pending<'a>(s: &'a Shell, selected: &Selection) -> Option<&'a Submission> {
+    s.live.as_ref()?.client.submissions().iter().find(|e| {
+        e.op == "checkout.action"
+            && e.host == selected.owner.host
+            && e.params["path"] == selected.path
+    })
+}
+
+fn can_dismiss(s: &Shell, submitted: &Submission) -> bool {
+    if submitted.state.finished() {
+        return true;
+    }
+    let Some(effort) = submitted.params["effort"].as_str() else {
+        return false;
+    };
+    !matches!(submitted.state, State::Sending | State::Checking)
+        && s.nav.open_target() == Some(&Target::session(&submitted.host, effort))
+        && s.live
+            .as_ref()
+            .is_some_and(|l| l.client.usable(&submitted.host, "board", true).is_ok())
+}
+
+fn blocked(s: &Shell, selected: &Selection) -> Option<&'static str> {
+    let Some(live) = &s.live else {
+        return Some(crate::view::UNAVAILABLE);
+    };
+    if pending(s, selected).is_some() {
+        return Some("Review the existing checkout action result before confirming another.");
+    }
+    if live.client.submissions().iter().any(|e| {
+        e.op == "upkeep.apply"
+            && e.host == selected.owner.host
+            && e.params["effort"] == selected.owner.session
+            && !e.state.finished()
+    }) {
+        return Some("An upkeep action for this effort is unresolved. Inspect its result first.");
+    }
+    live.client
+        .writable(&selected.owner.host, "checkout.action")
+        .err()
+}
+
+fn current(s: &Shell, given: &Selection) -> bool {
+    s.nav.open_target() == Some(&given.viewer)
+        && selection(s, &given.viewer, &given.lane, given.action).as_ref() == Some(given)
+}
+
+impl Shell {
+    fn confirm_checkout_action(&mut self, given: &Selection) {
+        let Some(Dialog::Confirm {
+            selection: shown, ..
+        }) = self.dashboard.checkout_dialog.as_ref()
+        else {
+            return;
+        };
+        if shown.as_ref() != given {
+            return;
+        }
+        let failure = if !current(self, given) {
+            Some(
+                "The owner Board changed. Reopen the checkout menu to review the current identity.",
+            )
+        } else {
+            blocked(self, given)
+        };
+        if let Some(reason) = failure {
+            self.dashboard.checkout_dialog = Some(Dialog::Confirm {
+                selection: Box::new(given.clone()),
+                error: Some(reason.into()),
+            });
+            return;
+        }
+        match self.live.as_mut().unwrap().client.submit(
+            &given.owner.host,
+            "checkout.action",
+            given.request(),
+        ) {
+            Ok(id) => {
+                self.dashboard.checkout_dialog = Some(Dialog::Result {
+                    id,
+                    opener: anchor(&given.viewer, &given.lane),
+                })
+            }
+            Err(_) => {
+                self.dashboard.checkout_dialog = Some(Dialog::Confirm {
+                    selection: Box::new(given.clone()),
+                    error: Some(
+                        "Nothing was sent. Inspect existing recovery records before trying again."
+                            .into(),
+                    ),
+                })
+            }
+        }
+    }
+}
+
+/// Give the lane name the same menu affordance as Electron, only for applicable actions.
+pub(super) fn trigger(s: &Shell, viewer: &Target, lane: &Lane, name: El, p: &Palette) -> El {
+    let homes = s.dashboard.map_efforts(viewer);
+    let choices = Action::ALL
+        .iter()
+        .any(|a| Selection::resolve(viewer, lane, &homes, *a).is_some());
+    if !choices {
+        return name;
+    }
+    let menu = Menu {
+        viewer: viewer.clone(),
+        lane: lane.key.clone(),
+    };
+    let open = s.dashboard.checkout_menu.as_ref() == Some(&menu);
+    let enabled = s
+        .live
+        .as_ref()
+        .is_some_and(|live| live.client.offers(&lane.host, "checkout.action"));
+    let trigger = name
+        .key(anchor(viewer, &lane.key))
+        .role("button")
+        .label(lane.name.clone())
+        .description(format!("Open checkout actions for {} on host {}. Actions are confirmed against the owning effort’s Board.", lane.checkout.path, lane.host))
+        .expanded(open)
+        .focusable(true)
+        .focus_ring(2.0, -2.0, p.ring)
+        .radius(4.0)
+        .hover_fill(p.accent);
+    if !enabled {
+        return trigger.aria_disabled(true);
+    }
+    trigger.on_press(move |s: &mut Shell, _: &mut Tx| {
+        s.dashboard.checkout_menu = if s.dashboard.checkout_menu.as_ref() == Some(&menu) {
+            None
+        } else {
+            Some(menu.clone())
+        };
+    })
+}
+
+pub(crate) fn menu(s: &Shell, p: &Palette) -> Option<El> {
+    let menu = s.dashboard.checkout_menu.as_ref()?;
+    if s.nav.open_target() != Some(&menu.viewer) {
+        return None;
+    }
+    let opener = anchor(&menu.viewer, &menu.lane);
+    let close_to = opener.clone();
+    let mut popup = col()
+        .key(item_key("checkout-menu-popup", &menu.viewer, &menu.lane))
+        .role("menu")
+        .label("Checkout actions")
+        .focus_group()
+        .anchored(opener, rune::Side::Bottom, rune::Align::Start, 4.0)
+        .anchored_round()
+        .modal_tx(true, move |s: &mut Shell, tx: &mut Tx| {
+            s.dashboard.checkout_menu = None;
+            tx.focus(close_to.clone(), false);
+        })
+        .min_w(152.0)
+        .padding(4.0)
+        .radius(8.0)
+        .fill(p.popover)
+        .border(1.0, p.popover_border)
+        .border_layout()
+        .box_shadow(super::view::popup_shadow(p));
+    let mut first = true;
+    for action in Action::ALL {
+        let Some(selected) = selection(s, &menu.viewer, &menu.lane, action) else {
+            continue;
+        };
+        let existing = pending(s, &selected);
+        if let Some(existing) = existing {
+            // Both mutation choices share the same in-flight checkout. One recovery item cannot
+            // be mistaken for a new merge or abandonment.
+            let id = existing.id.clone();
+            let opener = anchor(&selected.viewer, &selected.lane);
+            return Some(popup.child(row()
+                .key(item_key("checkout-menu-recovery", &selected.owner, &selected.path))
+                .role("menuitem").label("Review checkout action")
+                .description(format!("Review the recorded checkout action for {} in {} on host {}. Sends no mutation.",selected.path,selected.owner.session,selected.owner.host))
+                .focusable(true).focus_fill(p.accent).hover_fill(p.accent).min_h(28.0).padding(6.0).radius(6.0)
+                .autofocus().child(text("Review checkout action").font(SM).color(p.fg))
+                .on_press(move |s: &mut Shell, _: &mut Tx| {
+                    s.dashboard.checkout_menu=None;
+                    s.dashboard.checkout_dialog=Some(Dialog::Result{id:id.clone(),opener:opener.clone()});
+                })));
+        }
+        let reason = blocked(s, &selected);
+        let tone = if action == Action::Abandon {
+            p.destructive
+        } else {
+            p.fg
+        };
+        let mut item = row()
+            .key(item_key(
+                &format!("checkout-action-{}", action.op()),
+                &selected.owner,
+                &selected.path,
+            ))
+            .role("menuitem")
+            .label(action.label())
+            .description(format!(
+                "{} Confirm {} for {} on host {}. {}",
+                action.description(),
+                selected.path,
+                selected.owner.session,
+                selected.owner.host,
+                reason.unwrap_or_default()
+            ))
+            .focusable(true)
+            .no_focus_ring()
+            .focus_fill(p.accent)
+            .hover_fill(p.accent)
+            .min_h(28.0)
+            .padding(6.0)
+            .radius(6.0)
+            .center_y()
+            .child(text(action.label()).font(SM).color(tone));
+        if first {
+            item = item.autofocus();
+            first = false;
+        }
+        popup = popup.child(if reason.is_some() {
+            item.aria_disabled(true).opacity(0.64)
+        } else {
+            item.on_press(move |s: &mut Shell, tx: &mut Tx| {
+                if current(s, &selected) && blocked(s, &selected).is_none() {
+                    s.dashboard.checkout_menu = None;
+                    s.dashboard.checkout_dialog = Some(Dialog::Confirm {
+                        selection: Box::new(selected.clone()),
+                        error: None,
+                    });
+                    tx.focus(
+                        item_key("checkout-cancel", &selected.owner, &selected.path),
+                        false,
+                    );
+                }
+            })
+        });
+    }
+    (!first).then_some(popup)
+}
+
+fn frame(target: &Target, path: &str, title: &str, opener: String, p: &Palette) -> El {
+    col()
+        .key(item_key("checkout-action-dialog", target, path))
+        .role("dialog")
+        .label(title.to_owned())
+        .description(format!(
+            "{} in {} on host {} for {}.",
+            title, target.session, target.host, path
+        ))
+        .modal_tx(true, move |s: &mut Shell, tx: &mut Tx| {
+            s.dashboard.checkout_dialog = None;
+            tx.focus(opener.clone(), false);
+        })
+        .w(512.0)
+        .max_w_frac(0.9)
+        .radius(16.0)
+        .clip_rounded(16.0)
+        .backdrop_blur(rune::BackdropBlur::new(12.0).saturate(1.14))
+        .fill(p.bg.alpha(0.8))
+        .border(1.0, p.popover_border)
+        .border_layout()
+        .box_shadow(super::view::popup_shadow(p))
+}
+
+fn header(title: &str, target: &Target, path: &str, p: &Palette) -> El {
+    col()
+        .padding(24.0)
+        .gap(12.0)
+        .child(
+            text(title.to_owned())
+                .role("heading")
+                .font(rune::tok::TextStyle::new(18.0, 600.0).lh(28.0))
+                .color(p.fg),
+        )
+        .child(
+            text(format!(
+                "{} · {} on host {}",
+                path, target.session, target.host
+            ))
+            .font(SM)
+            .color(p.muted)
+            .wrap(),
+        )
+}
+
+fn overlay(panel: El, p: &Palette) -> El {
+    col()
+        .key("checkout-action-overlay")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .center()
+        .fill(p.bg.alpha(0.64))
+        .backdrop_blur(rune::BackdropBlur::new(4.0))
+        .child(panel)
+}
+
+pub(crate) fn dialog(s: &Shell, p: &Palette) -> Option<El> {
+    let dialog = s.dashboard.checkout_dialog.as_ref()?;
+    match dialog {
+        Dialog::Confirm {
+            selection: given,
+            error,
+        } => {
+            let owner = &given.owner;
+            let path = &given.path;
+            let title = format!("{} {}", given.action.label(), given.name);
+            let opener = anchor(&given.viewer, &given.lane);
+            let mut body = header(&title, owner, path, p)
+                .child(text(given.summary()).font(SM).color(p.muted).wrap())
+                .child(
+                    text(given.action.description())
+                        .font(SM)
+                        .color(p.muted)
+                        .wrap(),
+                );
+            let refusal = if !current(s, given) {
+                Some(
+                    "The owner Board changed. Reopen the checkout menu to review the current identity.",
+                )
+            } else {
+                blocked(s, given)
+            };
+            if let Some(reason) = refusal.or(error.as_deref()) {
+                body = body.child(
+                    text(reason.to_owned())
+                        .key(item_key("checkout-action-error", owner, path))
+                        .role("alert")
+                        .font(SM)
+                        .color(p.error_fg)
+                        .wrap(),
+                );
+            }
+            let close_to = opener.clone();
+            let cancel = small_button(
+                item_key("checkout-cancel", owner, path),
+                "Cancel",
+                format!(
+                    "Close the confirmation for {} on host {} without changing {}.",
+                    owner.session, owner.host, path
+                ),
+                None,
+                p,
+            )
+            .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                s.dashboard.checkout_dialog = None;
+                tx.focus(close_to.clone(), false);
+            });
+            let selected = given.clone();
+            let confirm = row().key(item_key(&format!("checkout-confirm-{}",given.action.op()),owner,path))
+                .role("button").label(given.action.label())
+                .description(format!("Confirm {} of {} in {} on host {} against the checked owner identity. No automatic retry.",given.action.label(),path,owner.session,owner.host))
+                .focusable(true).focus_ring(2.0,-2.0,p.ring).h(32.0).px(12.0).center_y().radius(8.0)
+                .fill(if given.action == Action::Abandon {p.destructive} else {p.fg})
+                .child(text(given.action.label()).font(SM_MEDIUM).color(if given.action == Action::Abandon {rune::Color::WHITE} else {p.bg}));
+            let confirm = if refusal.is_some() {
+                confirm.aria_disabled(true).opacity(0.64)
+            } else {
+                confirm
+                    .on_press(move |s: &mut Shell, _: &mut Tx| s.confirm_checkout_action(&selected))
+            };
+            Some(overlay(
+                frame(owner, path, &title, opener, p).child(body).child(
+                    row()
+                        .padding(16.0)
+                        .gap(8.0)
+                        .justify_end()
+                        .child(cancel)
+                        .child(confirm),
+                ),
+                p,
+            ))
+        }
+        Dialog::Result { id, opener } => {
+            let submitted = entry(s, id)?;
+            let owner = Target::session(&submitted.host, submitted.params["effort"].as_str()?);
+            let path = submitted.params["path"].as_str()?;
+            let title = format!("Checkout action: {}", submitted.params["action"].as_str()?);
+            let mut body = header(&title, &owner, path, p);
+            match &submitted.state {
+                State::Sending => body = body.child(text("Waiting for the owner’s result…").role("status").font(SM).color(p.muted)),
+                State::Settled(result) => {
+                    body = body.child(text(result["text"].as_str().unwrap_or_default().to_owned()).key(item_key("checkout-action-result",&owner,path)).role("status").font(SM).color(p.fg).wrap());
+                    if let Some(conflicts) = result["conflicts"].as_array() {
+                        for (i, conflict) in conflicts.iter().filter_map(|c| c.as_str()).enumerate() {
+                            body = body.child(text(conflict.to_owned()).key(item_key("checkout-action-conflict",&owner,&format!("{path}:{i}"))).font(SM).color(p.warning_fg).wrap());
+                        }
+                    }
+                }
+                State::Refused(code) => body = body.child(text(format!("The owner refused the request ({code}).")).role("alert").font(SM).color(p.error_fg)),
+                _ => body = body.child(text("The owner’s outcome is uncertain. Inspect the checkout and its parent in the owning effort before dismissing this record. The action is never repeated automatically.").key(item_key("checkout-action-uncertain",&owner,path)).role("alert").font(SM).color(p.warning_fg).wrap()),
+            }
+            let inspect_owner = owner.clone();
+            let inspect = small_button(item_key("checkout-inspect-owner",&owner,path),"Inspect owner Board",format!("Open and refresh the {} Board on host {} to inspect {}. Sends no checkout action.",owner.session,owner.host,path),None,p)
+                .on_press(move |s: &mut Shell, tx: &mut Tx| {s.dashboard.checkout_dialog=None;s.open(inspect_owner.clone(),tx);});
+            let mut footer = row().padding(16.0).gap(8.0).justify_end().child(inspect);
+            let finished = submitted.state.finished();
+            let dismissible = can_dismiss(s, submitted);
+            let dismiss_id = id.clone();
+            let close_to = opener.clone();
+            let dismiss = small_button(
+                item_key("checkout-dismiss-recovery", &owner, path),
+                if finished {
+                    "Close result"
+                } else {
+                    "Dismiss after inspection"
+                },
+                format!(
+                    "Dismiss the recorded result for {} in {} on host {}. Sends no mutation.",
+                    path, owner.session, owner.host
+                ),
+                None,
+                p,
+            );
+            footer = footer.child(if dismissible {
+                dismiss.on_press(move |s: &mut Shell, tx: &mut Tx| {
+                    if !matches!(&s.dashboard.checkout_dialog, Some(Dialog::Result { id, .. }) if id == &dismiss_id)
+                        || !entry(s, &dismiss_id).is_some_and(|e| can_dismiss(s,e))
+                    {
+                        return;
+                    }
+                    if let Some(live) = &mut s.live && live.client.dismiss(&dismiss_id).is_ok() {
+                        s.dashboard.checkout_dialog = None;
+                        tx.focus(close_to.clone(), false);
+                    }
+                })
+            } else {
+                dismiss.aria_disabled(true)
+            });
+            Some(overlay(
+                frame(&owner, path, &title, opener.clone(), p)
+                    .child(body)
+                    .child(footer),
+                p,
+            ))
+        }
+    }
+}
+
+/// A checkout may disappear after a lost response. The recovery record remains reachable on the
+/// original effort's dashboard even when the lane no longer exists.
+pub(super) fn recovery(s: &Shell, target: &Target, p: &Palette) -> Option<El> {
+    let live = s.live.as_ref()?;
+    let entries: Vec<_> = live
+        .client
+        .submissions()
+        .iter()
+        .filter(|e| {
+            e.op == "checkout.action"
+                && e.host == target.host
+                && e.params["effort"] == target.session
+        })
+        .collect();
+    if entries.is_empty() {
+        return None;
+    }
+    let mut card = col()
+        .key(target.key("checkout-recovery"))
+        .gap(8.0)
+        .px(16.0)
+        .py(8.0)
+        .child(text("Checkout actions").font(SM_MEDIUM).color(p.fg));
+    for e in entries {
+        let path = e.params["path"].as_str()?;
+        let id = e.id.clone();
+        let opener = item_key("checkout-recovery-open", target, &id);
+        let open = opener.clone();
+        card=card.child(small_button(opener,&format!("{} · {}",e.params["action"].as_str()?,path),format!("Review the recorded action for {path} in {} on host {}. Does not repeat the operation.",target.session,target.host),None,p)
+            .on_press(move |s: &mut Shell, _: &mut Tx| {s.dashboard.checkout_dialog=Some(Dialog::Result{id:id.clone(),opener:open.clone()});}));
+    }
+    Some(card)
+}

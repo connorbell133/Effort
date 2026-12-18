@@ -16,12 +16,13 @@ const BUDGET: usize = 1024 * 1024;
 /// The only writes Rune may make this way, each with the fields kept to inspect it. Every other
 /// input is private: the journal holds its digest alone. Anything not listed is refused, which
 /// keeps terminal input on its attachment and settings payloads off disk.
-const JOURNALED: [(&str, &[&str]); 5] = [
+const JOURNALED: [(&str, &[&str]); 6] = [
     ("block.send", &["effort", "block"]),
     ("burst.create", &["effort", "name"]),
     ("notes.append", &["effort"]),
     ("queue.start", &["effort", "name", "expectedQueueId"]),
     ("upkeep.apply", &["effort", "action"]),
+    ("checkout.action", &["effort", "action", "path"]),
 ];
 
 pub(super) fn kept(op: &str) -> Option<&'static [&'static str]> {
@@ -180,6 +181,20 @@ pub(super) fn answered(submission: &Submission, result: &Value) -> State {
         "queue.start" => result.is_string(),
         // Its per-resource statuses are the outcome, applied or not.
         "upkeep.apply" => result["lines"].is_array() && result["resources"].is_array(),
+        "checkout.action" => {
+            let exact = result["command"] == submission.params["action"]
+                && result["path"] == submission.params["path"]
+                && matches!(result["exitCode"].as_u64(), Some(0 | 1))
+                && result["text"].is_string()
+                && result["conflicts"]
+                    .as_array()
+                    .is_some_and(|items| items.iter().all(Value::is_string));
+            return if exact {
+                State::Settled(result.clone())
+            } else {
+                State::InspectStatus
+            };
+        }
         _ => false,
     };
     if done {
