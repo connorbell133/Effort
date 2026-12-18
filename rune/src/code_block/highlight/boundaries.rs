@@ -100,7 +100,7 @@ pub(super) fn refine(
             return leading_marker(paint, text, offset, marker, name_color);
         }
         // The lexer identifies a simple variable immediately after a const declaration. It
-        // does not identify subsequent declarators or destructured bindings, which stay generic.
+        // recognizes its declaration delimiter. Complete flat patterns are handled separately.
         ("typescript" | "javascript" | "tsx" | "jsx" | "go" | "vue", "variable")
             if (neighbors.const_before_comment
                 || neighbors.before.as_ref().is_some_and(|n| {

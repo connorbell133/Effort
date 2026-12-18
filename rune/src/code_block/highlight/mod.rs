@@ -14,6 +14,7 @@ use rune::{Color, ColorSpan};
 use rune_highlights::{Highlighter, Lang, Token};
 
 mod boundaries;
+mod declarations;
 #[cfg(test)]
 mod tests;
 
@@ -232,6 +233,7 @@ fn paint_colors(
         }
         previous_end = range.end;
     }
+    let declaration_colors = declarations::colors(language.name(), source, tokens);
     let mut toml_table_end = 0;
     for (index, (range, token)) in tokens.iter().enumerate() {
         let name = token.name();
@@ -254,6 +256,15 @@ fn paint_colors(
                 text: &source[other.clone()],
                 gap: &source[range.end..other.start],
             });
+        if let Some(ink) = declaration_colors.get(index).copied().flatten() {
+            if let Some(pair) = ink.color() {
+                paint.push(range.clone(), pair);
+            }
+            if paint.full() {
+                break;
+            }
+            continue;
+        }
         let pair = pierre_color(language, name);
         if !boundaries::refine(
             &mut paint,

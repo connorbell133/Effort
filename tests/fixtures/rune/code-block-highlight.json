@@ -340,14 +340,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 81,
-          "exactRanges": 5
+          "matching": 96,
+          "exactRanges": 6
         },
         "dark": {
-          "matching": 81,
-          "exactRanges": 5
+          "matching": 96,
+          "exactRanges": 6
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "python",
@@ -669,12 +670,12 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 59,
-          "exactRanges": 7
+          "matching": 63,
+          "exactRanges": 8
         },
         "dark": {
-          "matching": 59,
-          "exactRanges": 7
+          "matching": 63,
+          "exactRanges": 8
         }
       }
     },
@@ -687,11 +688,11 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 72,
+          "matching": 76,
           "exactRanges": 4
         },
         "dark": {
-          "matching": 72,
+          "matching": 76,
           "exactRanges": 4
         }
       }
@@ -742,14 +743,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 67,
+          "matching": 76,
           "exactRanges": 9
         },
         "dark": {
-          "matching": 67,
+          "matching": 76,
           "exactRanges": 9
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "powershell",
@@ -947,12 +949,12 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 49,
-          "exactRanges": 6
+          "matching": 70,
+          "exactRanges": 7
         },
         "dark": {
-          "matching": 49,
-          "exactRanges": 6
+          "matching": 70,
+          "exactRanges": 7
         }
       }
     },
@@ -965,11 +967,11 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 59,
+          "matching": 64,
           "exactRanges": 3
         },
         "dark": {
-          "matching": 59,
+          "matching": 64,
           "exactRanges": 3
         }
       }
@@ -1020,14 +1022,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 68,
+          "matching": 82,
           "exactRanges": 4
         },
         "dark": {
-          "matching": 68,
+          "matching": 82,
           "exactRanges": 4
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "powershell-variables",
@@ -1156,12 +1159,12 @@
       ],
       "expectMetrics": {
         "light": {
-          "matching": 216,
-          "exactRanges": 11
+          "matching": 231,
+          "exactRanges": 12
         },
         "dark": {
-          "matching": 216,
-          "exactRanges": 11
+          "matching": 231,
+          "exactRanges": 12
         }
       }
     },
@@ -1177,14 +1180,15 @@
       ],
       "expectMetrics": {
         "light": {
-          "matching": 64,
+          "matching": 68,
           "exactRanges": 4
         },
         "dark": {
-          "matching": 64,
+          "matching": 68,
           "exactRanges": 4
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "powershell-scoped",
@@ -1771,11 +1775,11 @@
       ],
       "expectMetrics": {
         "light": {
-          "matching": 149,
+          "matching": 163,
           "exactRanges": 8
         },
         "dark": {
-          "matching": 149,
+          "matching": 163,
           "exactRanges": 8
         }
       }
@@ -1857,7 +1861,17 @@
         "asserted"
       ],
       "expectDistinctStyles": true,
-      "expectNative": true
+      "expectNative": true,
+      "expectMetrics": {
+        "light": {
+          "matching": 152,
+          "exactRanges": 6
+        },
+        "dark": {
+          "matching": 152,
+          "exactRanges": 6
+        }
+      }
     },
     {
       "id": "kotlin-ordinary-and-template-vars",
@@ -1956,7 +1970,17 @@
         "String"
       ],
       "expectDistinctStyles": true,
-      "expectNative": true
+      "expectNative": true,
+      "expectMetrics": {
+        "light": {
+          "matching": 58,
+          "exactRanges": 3
+        },
+        "dark": {
+          "matching": 58,
+          "exactRanges": 3
+        }
+      }
     },
     {
       "id": "cpp-access-specifier-context",
@@ -1969,6 +1993,64 @@
       ],
       "expectDistinctStyles": true,
       "expectNative": true
+    },
+    {
+      "id": "typescript-flat-const-bindings",
+      "language": "typescript",
+      "code": "const { alpha, original: renamed } = payload;\nconst [north, south] = coordinates;\nconst initial = 9, following = 8, finalValue = 7;\nlet { mutable } = payload;\nconst result = calculate(initial, following);\nconst enum Direction { North, South = 2 }\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [
+        "alpha",
+        "renamed",
+        "north",
+        "south",
+        "following",
+        "finalValue",
+        "mutable",
+        "calculate(initial, following)",
+        "North",
+        "South"
+      ]
+    },
+    {
+      "id": "java-flat-method-parameters",
+      "language": "java",
+      "code": "class Result {\n    String combine(String prefix, int quantity) {\n        return prefix + quantity;\n    }\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [
+        "prefix",
+        "quantity"
+      ]
+    },
+    {
+      "id": "ruby-flat-method-parameters",
+      "language": "ruby",
+      "code": "class Calculator\n  def combine(left, right)\n    left + right\n  end\nend\nmodule Collection\n  LIMIT = 5\n  def self.scale(factor)\n    factor * LIMIT\n  end\nend\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [
+        "left",
+        "right",
+        "Collection",
+        "LIMIT",
+        "self.scale",
+        "factor"
+      ]
+    },
+    {
+      "id": "csharp-field-record-parameter-scope",
+      "language": "csharp",
+      "code": "public record Metric(string Title, int Amount);\nclass Box {\n    private int value = 3;\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [
+        "Metric",
+        "Box",
+        "3"
+      ],
+      "expectInkParity": true
     }
   ]
 }
