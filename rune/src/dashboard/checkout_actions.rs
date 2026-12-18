@@ -625,7 +625,7 @@ pub(crate) fn dialog(s: &Shell, p: &Palette) -> Option<El> {
                         .max_len(64).h(28.0).px(9.0).border(1.0,p.input).border_layout().radius(8.0)
                         .fill(if p.dark{p.input.alpha(p.input.a*0.32)}else{p.bg}).color(p.fg)
                         .on_edit_opt(move |s:&mut Shell|match &mut s.dashboard.checkout_dialog {
-                            Some(Dialog::Confirm{selection,name,..}) if selection.as_ref()==&edit=>Some(name),_=>None,
+                            Some(Dialog::Confirm{selection,name,..}) if selection.as_ref()==edit.as_ref()=>Some(name),_=>None,
                         })
                         .on_submit(move |s:&mut Shell,_:&mut Tx|s.confirm_checkout_action(&submit)))
             });
