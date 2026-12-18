@@ -4069,7 +4069,25 @@ fn advanced_dashboard_burst_binds_launch_to_checked_dependency_and_run_only_skil
         |x| !has_state(&x, "disabled") && x["name"] == "Approve and queue without base-skill"
     ));
     assert!(!log.exists());
-    act(&mut rt, &atlas.key("burst-start"), Action::Click);
+    act(&mut rt, &atlas.key("burst-task"), Action::Focus);
+    press(&mut rt, Key::Enter);
+    assert!(read(&mut rt, |s| s.dashboard.burst_drafts[&atlas]
+        .text
+        .ends_with('\n')));
+    assert!(
+        !log.exists(),
+        "ordinary Return never submits a checked task"
+    );
+    let primary = if cfg!(target_os = "macos") {
+        rune::Mods::CMD.union(rune::Mods::LOGO)
+    } else {
+        rune::Mods::CMD.union(rune::Mods::CTRL)
+    };
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: primary,
+    });
+    rt.frame(0.0);
     pump(&mut rt, "Synthetic queued write", |_| {
         std::fs::read_to_string(&log).is_ok_and(|x| x.lines().count() == 1)
     });

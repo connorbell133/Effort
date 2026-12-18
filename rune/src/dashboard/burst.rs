@@ -464,6 +464,14 @@ impl Shell {
                 .is_some_and(|d| !d.text.trim().is_empty() && !d.text.contains('\0'))
     }
 
+    fn submit_burst_from_key(&mut self, target: &Target) {
+        if self.mic.recording(target) {
+            self.stop_burst_mic(target);
+        } else {
+            self.submit_burst(target);
+        }
+    }
+
     fn submit_burst(&mut self, target: &Target) {
         if !self.burst_ready(target) {
             return;
@@ -759,12 +767,15 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
         );
     }
     let scope = target.clone();
+    let recording = s.mic.recording(target);
     let task = text_input(draft, SM)
+        .return_inserts_newline(!recording)
         .key(target.key("burst-task"))
         .label("Task")
         .description(format!(
-            "Describe the new burst in {} on host {}.",
-            target.session, target.host
+            "Describe the new burst in {} on host {}. {}",
+            target.session, target.host,
+            if recording { "Return stops this recording." } else { "Return adds a new line; Command+Return on Mac or Control+Return elsewhere submits the checked task." }
         ))
         .placeholder("What to do, or a ticket id", p.muted)
         .w_full()
@@ -784,11 +795,11 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
                 .then(|| s.dashboard.burst_drafts.entry(scope.clone()).or_default())
         })
     };
-    let task = if s.mic.recording(target) {
-        let to = target.clone();
+    let to = target.clone();
+    let task = if recording {
         task.on_submit(move |s: &mut Shell, _: &mut Tx| s.stop_burst_mic(&to))
     } else {
-        task
+        task.on_submit(move |s: &mut Shell, _: &mut Tx| s.submit_burst_from_key(&to))
     };
     let destination = format!(
         "the Burst task in {} on host {}",
@@ -898,13 +909,18 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
                     field.disabled(true)
                 } else {
                     let to = target.clone();
-                    field.on_edit_opt(move |s: &mut Shell| {
-                        s.dashboard
-                            .burst
-                            .as_mut()
-                            .filter(|b| b.target == to)
-                            .map(|b| &mut b.choices.path)
-                    })
+                    let submit = target.clone();
+                    field
+                        .on_submit(move |s: &mut Shell, _: &mut Tx| {
+                            s.submit_burst_from_key(&submit)
+                        })
+                        .on_edit_opt(move |s: &mut Shell| {
+                            s.dashboard
+                                .burst
+                                .as_mut()
+                                .filter(|b| b.target == to)
+                                .map(|b| &mut b.choices.path)
+                        })
                 });
             }
             panel = panel.child(checkout);
@@ -978,13 +994,15 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
         name.disabled(true)
     } else {
         let to = target.clone();
-        name.on_edit_opt(move |s: &mut Shell| {
-            s.dashboard
-                .burst
-                .as_mut()
-                .filter(|b| b.target == to)
-                .map(|b| &mut b.choices.name)
-        })
+        let submit = target.clone();
+        name.on_submit(move |s: &mut Shell, _: &mut Tx| s.submit_burst_from_key(&submit))
+            .on_edit_opt(move |s: &mut Shell| {
+                s.dashboard
+                    .burst
+                    .as_mut()
+                    .filter(|b| b.target == to)
+                    .map(|b| &mut b.choices.name)
+            })
     };
     let hint = burst
         .check
@@ -1308,6 +1326,8 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
         .map(|heights| 2.0 + heights.iter().sum::<f32>())
         .unwrap_or(max_height)
         .min(max_height);
+    let submit_target = target.clone();
+    let submit_chord = rune::Chord::parse("mod+enter").expect("valid Burst shortcut");
     Some(
         col()
             .key("burst-overlay")
@@ -1325,6 +1345,11 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
                         target.session, target.host
                     ))
                     .modal_tx(true, close.clone())
+                    .on_menu_shortcut(move |s:&mut Shell,event:&rune::KeyEvent,tx:&mut Tx| {
+                        if !submit_chord.matches_tx(event,tx) {return false;}
+                        s.submit_burst_from_key(&submit_target);
+                        true
+                    })
                     .w(512.0)
                     .max_w((viewport.0 - 32.0).max(0.0))
                     .h(dialog_height)
