@@ -31,7 +31,11 @@ fn sent(reads: &mut Reads) -> Vec<(String, Value)> {
     for (_, frame) in &sent {
         let op = frame["op"].as_str().unwrap();
         assert!(
-            op == "ping" || op == "upkeep.preview" || op == "block.diff" || ALL.contains(&op),
+            op == "ping"
+                || op == "upkeep.preview"
+                || op == "block.diff"
+                || matches!(op, "harness.commands" | "harness.models")
+                || ALL.contains(&op),
             "{op} is not a read this view may send"
         );
     }
@@ -733,4 +737,63 @@ fn transcript_tool_results_reuse_the_pending_call_id() {
     let tool = messages[4].tool.as_ref().unwrap();
     assert_eq!(tool.result, ResultState::Finished);
     assert!(tool.detail().ends_with("Found one example phrase."));
+}
+
+#[test]
+fn harness_discovery_is_exact_and_stale_a_b_a_is_discarded() {
+    use engine::composer::Scope;
+    let mut reads = Reads::new(["local".into(), "studio".into()]);
+    let ops = [
+        "portfolio",
+        "board",
+        "transcript.slice",
+        "harness.commands",
+        "harness.models",
+    ];
+    connect(&mut reads, "local", &ops);
+    connect(&mut reads, "studio", &ops);
+    let a = Scope::new(Target::worker("local", "Atlas", "block:a"), Some("codex"));
+    let b = Scope::new(Target::worker("studio", "Atlas", "block:a"), None);
+    let mut held = vec![];
+    for scope in [&a, &b, &a] {
+        reads.select(scope.target.clone());
+        sent(&mut reads);
+        assert!(reads.read_composer(scope, true, true).is_empty());
+        let requested = sent(&mut reads);
+        assert_eq!(requested.len(), 2);
+        for (host, frame) in &requested {
+            assert_eq!(host, &scope.target.host);
+            assert_eq!(
+                frame["params"],
+                json!({"block":"block:a","harness":scope.harness})
+            );
+        }
+        held.push((
+            scope.clone(),
+            id_of(&requested, "harness.models"),
+            id_of(&requested, "harness.commands"),
+        ));
+        assert!(reads.read_composer(scope, true, true).is_empty());
+        assert!(sent(&mut reads).is_empty());
+    }
+    let (scope, models, commands) = held.pop().unwrap();
+    let result = json!({"harness":"codex","models":[],"efforts":[],"fast":false,"current":{"model":null,"effort":null,"fast":null}});
+    assert!(
+        matches!(&reply(&mut reads, &scope.target.host, models, result.clone())[..], [Update::ComposerModels { scope: got, models: Some(_) }] if got == &a)
+    );
+    assert!(
+        matches!(&reply(&mut reads, &scope.target.host, commands, json!([]))[..], [Update::ComposerCommands { scope: got, commands }] if got == &a && commands.is_empty())
+    );
+    for (scope, models, commands) in held {
+        assert!(reply(&mut reads, &scope.target.host, models, result.clone()).is_empty());
+        assert!(reply(&mut reads, &scope.target.host, commands, json!([])).is_empty());
+    }
+    // An old owner does not receive unsupported discovery operations.
+    reads.line("studio", DOWN);
+    let mut old = Reads::new(["studio".into()]);
+    connect(&mut old, "studio", &ALL);
+    old.select(b.target.clone());
+    sent(&mut old);
+    assert_eq!(old.read_composer(&b, true, true).len(), 2);
+    assert!(sent(&mut old).is_empty());
 }

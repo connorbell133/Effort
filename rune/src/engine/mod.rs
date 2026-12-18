@@ -4,6 +4,7 @@
 //! first ([`recovery`]).
 
 mod board;
+pub mod composer;
 pub mod config;
 mod installed;
 pub mod recovery;
@@ -15,6 +16,7 @@ use std::collections::HashMap;
 use serde_json::{Value, json};
 
 use crate::model::{InboxItem, Target, Tool};
+use composer::Scope;
 
 use board::{Board, Disconnect, Patch};
 
@@ -72,6 +74,8 @@ pub enum HostStatus {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Read {
     Portfolio,
+    ComposerCommands(Scope),
+    ComposerModels(Scope),
     Board {
         session: String,
     },
@@ -105,6 +109,8 @@ impl Read {
     fn op(&self) -> &'static str {
         match self {
             Self::Portfolio => "portfolio",
+            Self::ComposerCommands(_) => "harness.commands",
+            Self::ComposerModels(_) => "harness.models",
             Self::Board { .. } => "board",
             Self::Transcript { .. } => "transcript.slice",
             Self::Screen { .. } => "screen",
@@ -142,6 +148,7 @@ pub struct WorkerRow {
     pub since: Option<String>,
     /// The Board's `role` (`agent`, `shell`, …).
     pub role: Option<String>,
+    pub harness: Option<String>,
     /// The Board names a transcript for it.
     pub transcript: bool,
     pub cwd: Option<String>,
@@ -210,6 +217,14 @@ pub enum Update {
         host: String,
         session: String,
         rows: Rows,
+    },
+    ComposerCommands {
+        scope: Scope,
+        commands: Vec<composer::Command>,
+    },
+    ComposerModels {
+        scope: Scope,
+        models: Option<composer::Models>,
     },
     Transcript {
         target: Target,
@@ -291,6 +306,7 @@ pub const SCREEN_LINES: usize = 400;
 pub struct Reads {
     links: HashMap<String, Link>,
     selection: Option<Target>,
+    composer_scope: Option<Scope>,
     /// Bumped on every selection, and captured by each request as it starts.
     generation: u64,
     outgoing: Vec<(String, String)>,
@@ -314,6 +330,7 @@ impl Reads {
     /// An unknown host, or one that cannot answer, is sent nothing: never another host's namesake.
     pub fn select(&mut self, target: Target) -> Vec<Update> {
         self.generation += 1;
+        self.composer_scope = None;
         self.selection = Some(target);
         self.load_selection()
     }
@@ -390,12 +407,29 @@ impl Reads {
         if let Some(code) = frame["code"].as_str() {
             return vec![failed(host, read, code)];
         }
+        if matches!(read, Read::ComposerCommands(_) | Read::ComposerModels(_))
+            && frame.get("result").is_none()
+        {
+            return vec![failed(host, read, "invalid_result")];
+        }
         let result = &frame["result"];
         // `diffActions.ts`: a block the effort does not have is a failure, not an empty diff.
         if matches!(read, Read::Diff { .. }) && result["reason"] == "block_unavailable" {
             return vec![failed(host, read, "block_unavailable")];
         }
         let update = match &read {
+            Read::ComposerCommands(scope) => {
+                composer::commands(result).map(|commands| Update::ComposerCommands {
+                    scope: scope.clone(),
+                    commands,
+                })
+            }
+            Read::ComposerModels(scope) => {
+                composer::models(result).map(|models| Update::ComposerModels {
+                    scope: scope.clone(),
+                    models,
+                })
+            }
             Read::Portfolio => sessions(result).map(|sessions| Update::Sessions {
                 host: host.into(),
                 sessions,
@@ -690,6 +724,53 @@ impl Reads {
         (true, self.request(&host, read).into_iter().collect())
     }
 
+    /// Discover only the exact selected block through its own owner, with the Board's harness hint.
+    /// Selection generation rejects old replies even after A → B → A; no profile catalog substitutes
+    /// for missing worker discovery.
+    pub fn read_composer(&mut self, scope: &Scope, commands: bool, models: bool) -> Vec<Update> {
+        if self.selection.as_ref() != Some(&scope.target) || scope.target.worker.is_none() {
+            return vec![];
+        }
+        if self.composer_scope.as_ref() != Some(scope) {
+            // A harness hint can change while the same block stays selected. Abandon reads
+            // from the earlier hint so a later A → B → A does not reuse an old A request.
+            self.composer_scope = Some(scope.clone());
+            for link in self.links.values_mut() {
+                link.pending.retain(|_, (read, _)| {
+                    !matches!(read, Read::ComposerCommands(_) | Read::ComposerModels(_))
+                });
+                link.latest.retain(|read, _| {
+                    !matches!(read, Read::ComposerCommands(_) | Read::ComposerModels(_))
+                });
+            }
+        }
+        let host = &scope.target.host;
+        let mut updates = Vec::new();
+        for (wanted, read) in [
+            (commands, Read::ComposerCommands(scope.clone())),
+            (models, Read::ComposerModels(scope.clone())),
+        ] {
+            if !wanted {
+                continue;
+            }
+            let Some(link) = self.links.get(host) else {
+                continue;
+            };
+            if link.status != HostStatus::Ready {
+                continue;
+            }
+            if link
+                .pending
+                .values()
+                .any(|(r, generation)| *r == read && *generation == self.generation)
+            {
+                continue;
+            }
+            updates.extend(self.request(host, read));
+        }
+        updates
+    }
+
     /// Reads Archive's dry run for `session` on `host`, as the dashboard's dialog asks.
     pub fn read_preview(&mut self, host: &str, session: &str) -> Vec<Update> {
         let read = Read::Preview {
@@ -731,6 +812,9 @@ impl Reads {
         let id = link.last_id;
         let params = match &read {
             Read::Portfolio => json!({}),
+            Read::ComposerCommands(scope) | Read::ComposerModels(scope) => {
+                json!({"block": scope.target.worker, "harness": scope.harness})
+            }
             Read::Board { session } => {
                 link.boards.entry(session.clone()).or_default();
                 json!({"effort": session})
@@ -778,7 +862,11 @@ impl Link {
         self.latest.get(read) == Some(&id)
             && (!matches!(
                 read,
-                Read::Transcript { .. } | Read::Screen { .. } | Read::Diff { .. }
+                Read::Transcript { .. }
+                    | Read::Screen { .. }
+                    | Read::Diff { .. }
+                    | Read::ComposerCommands(_)
+                    | Read::ComposerModels(_)
             ) || generation == selected)
     }
 

@@ -147,6 +147,7 @@ impl Shell {
             .collect();
         self.nav = Navigator::new(inventory, vec![]);
         self.presentation.clear();
+        self.composer.leave();
         self.dashboard = crate::dashboard::Dashboard::default();
         self.dashboard.live = true;
         let dir = state_dir();
@@ -208,6 +209,9 @@ impl Shell {
     /// Sends the trimmed draft to exactly this worker on its own host, through the journal. The
     /// draft clears once the send is journaled and dispatched; a refusal before dispatch keeps it.
     pub fn send(&mut self, target: &Target) {
+        if self.composer_bare(target) {
+            return;
+        }
         if self.send_blocked(target).is_some() {
             return;
         }
@@ -291,6 +295,7 @@ impl Shell {
 
     /// Tells the engine what is now selected, so it reads that and retires earlier reads.
     pub fn read_selection(&mut self, target: Target) {
+        self.composer.leave();
         if let Some(live) = &mut self.live {
             // The next poll reads the new selection's screen at once, from nothing.
             live.screen_at = None;
@@ -342,6 +347,7 @@ impl Shell {
         // The same screen again, or the same failure, changes nothing to draw.
         let changed = updates.iter().any(|u| live.news(u));
         self.apply(updates);
+        let changed = self.composer_tick(now, tx) || changed;
         if self.notes.deliver(now, &self.nav) {
             tx.wake_after(std::time::Duration::from_secs(1));
         }
@@ -373,6 +379,7 @@ impl Shell {
         }
         // Each effort's dashboard reads its own Board on its own host, as the rows do.
         for update in &updates {
+            self.composer.update(update);
             match update {
                 Update::Workers {
                     host,
@@ -624,6 +631,7 @@ impl Live {
                                 unfinished: row.unfinished,
                                 since: row.since,
                                 role: row.role,
+                                harness: row.harness,
                                 transcript: row.transcript,
                                 cwd: row.cwd,
                             }
@@ -656,7 +664,9 @@ impl Live {
                 | Update::Preview { .. }
                 | Update::Diff { .. }
                 | Update::Config { .. }
-                | Update::ConfigChanged { .. } => {}
+                | Update::ConfigChanged { .. }
+                | Update::ComposerCommands { .. }
+                | Update::ComposerModels { .. } => {}
                 Update::Failed { host, read, code } => {
                     if self.news(&Update::Failed {
                         host: host.clone(),

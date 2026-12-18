@@ -1339,7 +1339,7 @@ fn header(content: Option<El>, docked: bool, inset: f32) -> El {
 }
 
 /// `HarnessIcon`'s name for a harness kind (`harnessName`).
-fn harness_name(harness: &str) -> &str {
+pub(crate) fn harness_name(harness: &str) -> &str {
     match harness {
         "claude" => "Claude Code",
         "codex" => "Codex",
@@ -2010,6 +2010,10 @@ fn composer(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &
         ))
         .placeholder(format!("Message {}…", worker.name), p.muted)
         .on_edit(move |s: &mut Shell| s.drafts.entry(edits.clone()).or_default())
+        .on_key_preview({
+            let target = target.clone();
+            move |s: &mut Shell, event: &KeyEvent, tx: &mut Tx| s.composer_key(&target, event, tx)
+        })
         // Return sends, Shift+Return starts a new line, as in `ChatComposer`. While the mic
         // records, Return stops it instead (`DictateButton`); while macOS asks for the
         // microphone, it does nothing. Neither sends.
@@ -2136,6 +2140,14 @@ fn composer(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &
                         .get(target)
                         .map(|shown| model_picker(target, &to, shown, p)),
                 )
+                .children(
+                    (!fixture
+                        && matches!(
+                            worker.role.as_deref(),
+                            None | Some("agent" | "orchestrator")
+                        ))
+                    .then(|| crate::composer::model_control(s, target, &to, p)),
+                )
                 .children(if fixture {
                     Some(tool(
                         target.key("dictate"),
@@ -2196,7 +2208,8 @@ fn composer(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &
                         )
                     }),
                 )
-                .child(card),
+                .child(card)
+                .children(crate::composer::command_menu(s, target, &to, p)),
         )
         .child(row().h(20.0)) // sm:h-[calc(env(safe-area-inset-bottom)+1.25rem)]
 }

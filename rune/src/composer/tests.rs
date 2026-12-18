@@ -1,0 +1,313 @@
+use super::*;
+use crate::engine::composer::{commands, models};
+use crate::tests::{act, node, press, pump, read, tree, window_sized};
+use rune::a11y::Action;
+use serde_json::json;
+
+fn catalog() -> serde_json::Value {
+    json!({"harness":"codex", "models":[{"id":"default", "label":"Sample", "description":"Default alias"}, {"id":"sample-a", "label":"Sample", "description":"Fixture"}], "efforts":["low","high"], "effortLine":"/model {model} --reasoning={effort}", "fast":false, "current":{"model":"Sample", "effort":"low", "fast":null}})
+}
+
+#[test]
+fn exact_owner_choices_and_completion_preserve_suffix() {
+    let m = models(&catalog()).unwrap().unwrap();
+    assert_eq!(m.current().unwrap().id, "sample-a");
+    assert_eq!(
+        m.line(&Pick::Model("sample-a".into())).as_deref(),
+        Some("/model sample-a")
+    );
+    assert_eq!(
+        m.line(&Pick::Effort("high".into())).as_deref(),
+        Some("/model sample-a --reasoning=high")
+    );
+    assert!(
+        m.line(&Pick::Model("bad\n/model sample-a".into()))
+            .is_none()
+    );
+    assert!(m.line(&Pick::Effort("invalid".into())).is_none());
+    assert!(m.line(&Pick::Fast(true)).is_none());
+    let mut unknown = m.clone();
+    unknown.current_model = None;
+    assert!(unknown.line(&Pick::Effort("high".into())).is_none());
+    unknown.effort_line = Some("/unexpected {effort}".into());
+    assert!(unknown.line(&Pick::Effort("high".into())).is_none());
+    let older = json!({"harness":"claude", "models":[], "efforts":["high"], "fast":false, "current":{"model":null,"effort":null,"fast":null}});
+    assert_eq!(
+        models(&older)
+            .unwrap()
+            .unwrap()
+            .line(&Pick::Effort("high".into()))
+            .as_deref(),
+        Some("/effort high")
+    );
+    assert_eq!(models(&json!(null)), Some(None));
+    let cmds = commands(&json!([{"name":"status","source":"built-in","description":"Review status"},{"name":"review-status","source":"project","description":"Review"},{"name":"review","source":"personal","description":"Sample","sigil":"$"},{"name":"status","source":"plugin","description":"Duplicate"}])).unwrap();
+    assert_eq!(search(&cmds, "sta", false)[0].name, "status");
+    assert_eq!(search(&cmds, "", true)[0].typed(), "$review");
+    assert_eq!(cmds.len(), 3);
+    let mut edit = TextEdit::default();
+    edit.replace_text("/staXYZ café β");
+    edit.set_selection(4, 4);
+    assert_eq!(query(&edit), Some(("sta", false)));
+    complete(&mut edit, &cmds[0]);
+    assert_eq!(edit.text, "/status café β");
+    assert_eq!(edit.focus, 8);
+    assert!(bare(" /model \n"));
+    assert!(bare("/effort"));
+    assert!(!bare("/effort high"));
+}
+
+// The relay only receives synthetic messages, projects different catalogs for same-ID workers,
+// and records each dispatch on a private temporary file rather than changing any provider.
+const RELAY: &str = r#"
+import json, os, sys
+host, log = sys.argv[1:]
+def answer(r, result): print(json.dumps({'version':1,'id':r['id'],'result':result}),flush=True)
+print(json.dumps({'version':1,'engine':'typescript','link':'up'}),flush=True)
+for line in sys.stdin:
+ r=json.loads(line); op=r['op']; p=r.get('params',{})
+ with open(log,'a') as f: f.write(json.dumps(r)+'\n')
+ if op=='ping':
+  ops=['portfolio','board','transcript.slice','block.send'] + ([] if host=='old' else ['harness.commands','harness.models'])
+  answer(r,{'runtime':'typescript','protocol':{'version':1,'operations':ops}})
+ elif op=='portfolio': answer(r,[{'name':'Atlas','effort':True,'live':True}])
+ elif op=='board': answer(r,{'name':'Atlas','host':'local','revision':{'host':'local','epoch':'fixture','sequence':1,'observedAt':'2026-12-16T10:00:00Z'},'blocks':[{'id':'block:a','name':'Same','state':'idle','role':'agent','harness':'codex','transcript':'fixture'}]})
+ elif op=='transcript.slice': answer(r,{'messages':[]})
+ elif op=='harness.commands': answer(r,[{'name':'status-'+host,'description':'Status for '+host,'source':'built-in'},{'name':'review-'+host,'description':'Review','source':'project','sigil':'$'}])
+ elif op=='harness.models': answer(r,{'harness':'codex','models':[{'id':host+'-one','label':host+' One','description':'Fixture one'},{'id':host+'-two','label':host+' Two','description':'Fixture two'}], 'efforts':['low','high'],'effortLine':'/model {model} --reasoning={effort}','fast':False,'current':{'model':host+('-two' if host=='local' and os.path.exists(log+'.applied') else '-one'),'effort':'low','fast':None}})
+ elif op=='block.send': answer(r,{'status':'unknown' if host=='studio' else 'delivered','message':'Fixture only'})
+"#;
+
+fn evidence(rt: &rune::Runtime<Shell>, name: &str) {
+    if let Some(dir) = std::env::var_os("EFFORT_COMPOSER_PROOF") {
+        let path = std::path::PathBuf::from(dir).join(format!("{name}.json"));
+        let elements = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.key.map(|key| json!({"key":key,"rect":e.rect})))
+            .collect::<Vec<_>>();
+        std::fs::write(
+            path,
+            serde_json::to_vec_pretty(&json!({"ax":rt.accessibility_json(), "elements":elements}))
+                .unwrap(),
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn actual_composer_controls_scope_draft_and_intents() {
+    let dir = std::env::temp_dir().join(format!("composer-fixture-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let paths = [
+        dir.join("local.jsonl"),
+        dir.join("studio.jsonl"),
+        dir.join("old.jsonl"),
+    ];
+    for path in &paths {
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(format!("{}.applied", path.display()));
+    }
+    let mut rt = window_sized((1280.0, 800.0));
+    let argv = |host: &str, path: &std::path::Path| {
+        ["python3", "-c", RELAY, host, path.to_str().unwrap()]
+            .map(String::from)
+            .to_vec()
+    };
+    rt.update(|s, _| {
+        s.connect(
+            vec![
+                ("local".into(), argv("local", &paths[0])),
+                ("studio".into(), argv("studio", &paths[1])),
+                ("old".into(), argv("old", &paths[2])),
+            ],
+            std::sync::Arc::new(|| {}),
+        )
+    });
+    let a = Target::worker("local", "Atlas", "block:a");
+    let b = Target::worker("studio", "Atlas", "block:a");
+    let old = Target::worker("old", "Atlas", "block:a");
+    for target in [&a, &b, &old] {
+        pump(&mut rt, "both boards", |n| {
+            node(n, &target.session_target().key("session")).is_some()
+        });
+    }
+    let open = |rt: &mut rune::Runtime<Shell>, t: &Target| {
+        rt.update(|s, tx| s.open(t.clone(), tx));
+        rt.frame(0.0);
+        pump(rt, "owner model", |n| {
+            node(n, &t.key("model")).is_some_and(|n| {
+                n["name"]
+                    .as_str()
+                    .is_some_and(|s| s.contains(&format!("{} One", t.host)))
+            })
+        });
+    };
+    open(&mut rt, &a);
+    act(&mut rt, &a.key("composer"), Action::Focus);
+    press(&mut rt, Key::Text("/sta".into()));
+    assert!(
+        node(
+            &tree(&rt),
+            &crate::model::item_key("composer-command", &a, "/status-local")
+        )
+        .is_some()
+    );
+    let command = node(
+        &tree(&rt),
+        &crate::model::item_key("composer-command", &a, "/status-local"),
+    )
+    .unwrap();
+    assert_eq!(command["role"], "list-box-option");
+    evidence(&rt, "local-commands");
+    press(&mut rt, Key::Enter);
+    assert_eq!(
+        read(&mut rt, |s| s.drafts[&a].text.clone()),
+        "/status-local "
+    );
+    rt.update(|s, _| s.drafts.get_mut(&a).unwrap().replace_text("$rev"));
+    rt.frame(0.0);
+    press(&mut rt, Key::Tab);
+    assert_eq!(
+        read(&mut rt, |s| s.drafts[&a].text.clone()),
+        "$review-local "
+    );
+    rt.update(|s, _| s.drafts.get_mut(&a).unwrap().replace_text("/sta"));
+    rt.frame(0.0);
+    press(&mut rt, Key::Escape);
+    assert_eq!(read(&mut rt, |s| s.drafts[&a].text.clone()), "/sta");
+    assert!(node(&tree(&rt), &a.key("composer-command-list")).is_none());
+    rt.update(|s, _| {
+        let d = s.drafts.get_mut(&a).unwrap();
+        d.replace_text("/model");
+    });
+    rt.frame(0.0);
+    press(&mut rt, Key::Enter);
+    assert!(node(&tree(&rt), &a.key("composer-model-picker")).is_some());
+    assert_eq!(read(&mut rt, |s| s.drafts[&a].text.clone()), "");
+    let two = crate::model::item_key("composer-model-option", &a, "local-two");
+    assert!(
+        node(&tree(&rt), &two).unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .contains("host local")
+    );
+    assert_eq!(node(&tree(&rt), &two).unwrap()["role"], "list-box-option");
+    let bounds = |key: String| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key.as_str()))
+            .unwrap()
+            .rect
+    };
+    let picker = bounds(a.key("composer-model-picker"));
+    let trigger = bounds(a.key("model"));
+    assert!(
+        (picker[2] - 496.0).abs() <= 2.0
+            && picker[3] >= 346.0
+            && picker[1] + picker[3] <= trigger[1] + 1.0,
+        "{picker:?} vs {trigger:?}"
+    );
+    evidence(&rt, "local-picker");
+    // Preserve a pre-existing draft through a separate exact model choice.
+    rt.update(|s, _| s.drafts.get_mut(&a).unwrap().replace_text("draft A café"));
+    rt.frame(0.0);
+    act(&mut rt, &two, Action::Click);
+    pump(&mut rt, "journaled model choice", |_| {
+        std::fs::read_to_string(&paths[0])
+            .unwrap_or_default()
+            .contains("/model local-two")
+    });
+    press(&mut rt, Key::Escape);
+    open(&mut rt, &b);
+    assert!(node(&tree(&rt), &two).is_none());
+    act(&mut rt, &b.key("composer"), Action::Focus);
+    press(&mut rt, Key::Text("draft B".into()));
+    act(&mut rt, &b.key("model"), Action::Click);
+    let high = crate::model::item_key("composer-effort-option", &b, "high");
+    assert!(node(&tree(&rt), &high).is_some());
+    assert_eq!(node(&tree(&rt), &high).unwrap()["role"], "radio-button");
+    evidence(&rt, "studio-picker");
+    act(&mut rt, &high, Action::Focus);
+    assert!(crate::tests::has_state(
+        &node(&tree(&rt), &high).unwrap(),
+        "focused"
+    ));
+    press(&mut rt, Key::Enter);
+    pump(&mut rt, "studio effort choice", |_| {
+        std::fs::read_to_string(&paths[1])
+            .unwrap_or_default()
+            .contains("/model studio-one --reasoning=high")
+    });
+    let start = std::time::Instant::now();
+    while !read(&mut rt, |s| {
+        s.live
+            .as_ref()
+            .unwrap()
+            .client
+            .submissions()
+            .iter()
+            .any(|e| e.host == "studio" && matches!(e.state, Delivery::InspectTarget))
+    }) {
+        rt.update(|s, tx| {
+            s.poll(start.elapsed().as_secs_f64(), tx);
+        });
+        rt.frame(0.0);
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+    }
+    assert!(!rt.accessibility_action(&high, Action::Click, None));
+    press(&mut rt, Key::Escape);
+    rt.update(|s, tx| s.open(old.clone(), tx));
+    rt.frame(0.0);
+    pump(&mut rt, "older worker composer", |n| {
+        node(n, &old.key("composer")).is_some()
+    });
+    act(&mut rt, &old.key("composer"), Action::Focus);
+    press(&mut rt, Key::Text("/effort".into()));
+    press(&mut rt, Key::Enter);
+    assert_eq!(read(&mut rt, |s| s.drafts[&old].text.clone()), "/effort");
+    assert!(node(&tree(&rt), &old.key("composer-model-picker")).is_some());
+    evidence(&rt, "old-picker");
+    press(&mut rt, Key::Escape);
+    open(&mut rt, &a);
+    assert_eq!(read(&mut rt, |s| s.drafts[&a].text.clone()), "draft A café");
+    assert_eq!(read(&mut rt, |s| s.drafts[&b].text.clone()), "draft B");
+    for (path, expected) in paths
+        .iter()
+        .zip(["/model local-two", "/model studio-one --reasoning=high"])
+    {
+        let rows: Vec<serde_json::Value> = std::fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .filter(|f: &serde_json::Value| f["op"] == "block.send")
+            .collect();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0]["params"],
+            json!({"effort":"Atlas","block":"block:a","text":expected})
+        );
+    }
+    let old_rows = std::fs::read_to_string(&paths[2]).unwrap();
+    assert!(
+        !old_rows.contains("harness.commands")
+            && !old_rows.contains("harness.models")
+            && !old_rows.contains("block.send")
+    );
+    assert!(read(&mut rt, |s| s.effort_blocked(&a)));
+    std::fs::write(
+        format!("{}.applied", paths[0].display()),
+        "fixture owner update",
+    )
+    .unwrap();
+    rt.update(|s, _| s.composer.at = None);
+    pump(&mut rt, "owner confirms model selection", |n| {
+        node(n, &a.key("model"))
+            .is_some_and(|n| n["name"].as_str().is_some_and(|v| v.contains("local Two")))
+    });
+    assert!(!read(&mut rt, |s| s.effort_blocked(&a)));
+    assert_eq!(read(&mut rt, |s| s.drafts[&a].text.clone()), "draft A café");
+    evidence(&rt, "local-owner-confirmed");
+    drop(rt);
+    let _ = std::fs::remove_dir_all(dir);
+}
