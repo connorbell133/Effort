@@ -418,8 +418,9 @@ fn picker(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
                 if on { "from" } else { "to" }
             );
             let help = format!(
-                "{} the global favorite for {} ({}) in This Mac's settings. Does not select a model or send the draft to {to}.",
+                "{} the global favorite for {} · {} ({}) in This Mac's settings. Does not select a model or send the draft to {to}.",
                 if on { "Remove" } else { "Save" },
+                harness_name(&models.harness),
                 model.label,
                 model.id
             );
@@ -487,38 +488,25 @@ fn picker(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
             && index + 1 == main
         {
             let target = target.clone();
-            let key = target.key("composer-model-all");
-            let focused_key = key.clone();
-            let toggle = move |s: &mut Shell| {
-                if s.composer.picker && s.composer_target(&target) {
-                    s.composer.favorites_unfolded = !s.composer.favorites_unfolded;
-                }
-            };
-            let keyboard_toggle = toggle.clone();
             list = list.child(
                 row()
-                    .key(key)
+                    .key(target.key("composer-model-all"))
                     .role("button")
                     .label("All models")
-                    .description("Shows or hides other models offered by this worker. Favorites and the current model remain visible.")
+                    .description(format!("Shows or hides other models offered for {to}. Favorites and the current model remain visible."))
                     .expanded(s.composer.favorites_unfolded)
                     .focusable(true)
+                    .press_on_return()
                     .h(28.0).mt(4.0).px(8.0).gap(6.0).radius(4.0).center_y()
                     .hover_fill(p.accent).focus_fill(p.accent)
                     .child(icon(if s.composer.favorites_unfolded {&theme::CHEVRON_DOWN}else{&theme::CHEVRON_RIGHT},14.0).color(p.muted).a11y_hidden())
                     .child(text("All models").font(XS_MEDIUM).color(p.muted).grow(1.0).a11y_hidden())
                     .child(text(hidden.to_string()).font(XS).color(p.muted).a11y_hidden())
-                    .on_key_preview(move |s: &mut Shell, event: &KeyEvent, tx: &mut Tx| {
-                        if event.mods == Mods::default() && event.key == Key::Enter
-                            && tx.focused() == Some(focused_key.as_str())
-                        {
-                            keyboard_toggle(s);
-                            true
-                        } else {
-                            false
+                    .on_press(move |s: &mut Shell, _: &mut Tx| {
+                        if s.composer.picker && s.composer_target(&target) {
+                            s.composer.favorites_unfolded = !s.composer.favorites_unfolded;
                         }
-                    })
-                    .on_press(move |s: &mut Shell, _: &mut Tx| toggle(s)),
+                    }),
             );
         }
     }

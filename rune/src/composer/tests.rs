@@ -428,6 +428,7 @@ fn model_favorites_use_only_local_global_preferences_and_keep_worker_drafts() {
         &peer_log,
         &local_log.with_extension("refuse"),
         &local_log.with_extension("missing"),
+        &local_log.with_extension("intervene"),
         &local_log.with_extension("favorites.json"),
     ] {
         let _ = std::fs::remove_file(path);
@@ -492,12 +493,24 @@ fn model_favorites_use_only_local_global_preferences_and_keep_worker_drafts() {
     pump(&mut rt, "Local favorites", |nodes| {
         node(nodes, &two).is_some()
     });
+    let nodes = tree(&rt);
+    let local_star = node(&nodes, &two).unwrap();
+    assert_eq!(local_star["role"], "button");
+    assert_eq!(local_star["name"], "Add Codex · local Two to favorites");
+    assert_eq!(
+        local_star["description"],
+        "Save the global favorite for Codex · local Two (shared-two) in This Mac's settings. Does not select a model or send the draft to Same in Atlas on host local."
+    );
+    let local_row = node(&nodes, &option(&local, "shared-two")).unwrap();
+    assert_eq!(local_row["name"], "Codex · local Two");
+    assert_eq!(local_row["role"], "list-box-option");
     assert!(
-        node(&tree(&rt), &two).unwrap()["name"]
+        local_row["description"]
             .as_str()
             .unwrap()
-            .contains("Add")
+            .contains("Same in Atlas on host local")
     );
+    assert!(node(&nodes, &star(&peer, "claude/shared-two")).is_none());
     rt.frame(0.5);
     let picker = bounds(&rt, local.key("composer-model-picker"));
     let favorite_row = bounds(
@@ -523,13 +536,20 @@ fn model_favorites_use_only_local_global_preferences_and_keep_worker_drafts() {
     rt.update(|s, _| s.choose_offered(&local, "claude", Pick::Model("shared-two".into())));
 
     // The favorite controls are separate siblings: neither clicking nor Return on the star
-    // may choose a model. Queue both writes before the first readback completes.
+    // may choose a model. An intervening owner invalidation makes the first read stale, so the
+    // mutation must read again and preserve the external favorite. Queue both explicit writes.
+    std::fs::write(
+        local_log.with_extension("intervene"),
+        json!("opencode/concurrent").to_string(),
+    )
+    .unwrap();
     act(&mut rt, &two, Action::Click);
     act(&mut rt, &one, Action::Focus);
     press(&mut rt, Key::Enter);
     let expected = [
         "claude/shared-two",
         "opencode/other",
+        "opencode/concurrent",
         "codex/shared-two",
         "codex/shared-one",
     ];
@@ -543,7 +563,13 @@ fn model_favorites_use_only_local_global_preferences_and_keep_worker_drafts() {
         "Peer draft"
     );
     let disclosure = local.key("composer-model-all");
-    assert!(node(&tree(&rt), &disclosure).is_some());
+    let disclosure_node = node(&tree(&rt), &disclosure).unwrap();
+    assert_eq!(disclosure_node["role"], "button");
+    assert_eq!(disclosure_node["name"], "All models");
+    assert_eq!(
+        disclosure_node["description"],
+        "Shows or hides other models offered for Same in Atlas on host local. Favorites and the current model remain visible."
+    );
     assert!(node(&tree(&rt), &option(&local, "shared-three")).is_none());
     assert!(!read(&mut rt, |s| s.composer.favorites_unfolded));
     act(&mut rt, &disclosure, Action::Focus);
@@ -580,6 +606,26 @@ fn model_favorites_use_only_local_global_preferences_and_keep_worker_drafts() {
         2
     );
     assert!(!ops.iter().any(|row| row["op"] == "block.send"));
+    let first_write = ops
+        .iter()
+        .position(|row| row["op"] == "settings.set")
+        .unwrap();
+    assert!(
+        ops[..first_write]
+            .iter()
+            .filter(|row| row["op"] == "settings.global")
+            .count()
+            >= 3
+    );
+    let initial_write: serde_json::Value =
+        serde_json::from_str(ops[first_write]["params"]["value"].as_str().unwrap()).unwrap();
+    assert!(
+        initial_write
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|value| value == "opencode/concurrent")
+    );
     assert!(
         !std::fs::read_to_string(&peer_log)
             .unwrap()
@@ -608,24 +654,37 @@ fn model_favorites_use_only_local_global_preferences_and_keep_worker_drafts() {
         "peer uses Mac favorites for actual Claude harness",
         |nodes| node(nodes, &peer_two).is_some(),
     );
-    assert!(
-        node(&tree(&rt), &peer_two).unwrap()["name"]
-            .as_str()
-            .unwrap()
-            .contains("Remove")
+    let nodes = tree(&rt);
+    let peer_star = node(&nodes, &peer_two).unwrap();
+    assert_eq!(peer_star["role"], "button");
+    assert_eq!(
+        peer_star["name"],
+        "Remove Claude Code · studio Two from favorites"
     );
-    assert!(
-        node(&tree(&rt), &peer_one).unwrap()["name"]
-            .as_str()
-            .unwrap()
-            .contains("Add")
+    assert_eq!(
+        peer_star["description"],
+        "Remove the global favorite for Claude Code · studio Two (shared-two) in This Mac's settings. Does not select a model or send the draft to Same in Atlas on host studio."
     );
+    assert_eq!(
+        node(&nodes, &peer_one).unwrap()["name"],
+        "Add Claude Code · studio One to favorites"
+    );
+    assert_eq!(
+        node(&nodes, &option(&peer, "shared-two")).unwrap()["name"],
+        "Claude Code · studio Two"
+    );
+    assert!(node(&nodes, &two).is_none());
     rt.frame(0.5);
     let fast = crate::model::item_key("composer-fast-option", &peer, "Fast");
     let standard = crate::model::item_key("composer-fast-option", &peer, "Standard");
     let nodes = tree(&rt);
     let fast_node = node(&nodes, &fast).unwrap();
     assert_eq!(fast_node["role"], "radio-button");
+    assert_eq!(fast_node["name"], "Fast");
+    assert_eq!(
+        fast_node["description"],
+        "Set Fast mode for Same in Atlas on host studio. The draft remains unchanged."
+    );
     assert!(crate::tests::has_state(&fast_node, "checked"));
     let fast_bounds = bounds(&rt, fast);
     let standard_bounds = bounds(&rt, standard);

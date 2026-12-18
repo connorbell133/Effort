@@ -8,6 +8,7 @@ log = Path(log)
 favorites_file = log.with_suffix(".favorites.json")
 refuse_file = log.with_suffix(".refuse")
 missing_file = log.with_suffix(".missing")
+intervene_file = log.with_suffix(".intervene")
 harness = "codex" if host == "local" else "claude"
 initial = ["claude/shared-two", "opencode/other"]
 if host == "local":
@@ -56,7 +57,17 @@ for line in sys.stdin:
     elif op == "settings.global":
         assert host == "local", "favorites read escaped Local owner"
         assert params == {}, params
-        answer(request, settings())
+        snapshot = settings()
+        if intervene_file.exists():
+            # A different client changes the owner list after this read captured its snapshot.
+            # The existing invalidation event arrives before the old reply, requiring a fresh read.
+            external = json.loads(intervene_file.read_text())
+            intervene_file.unlink()
+            values = json.loads(favorites_file.read_text())
+            assert isinstance(external, str) and external not in values
+            favorites_file.write_text(json.dumps([*values, external]))
+            print(json.dumps({"version": 1, "event": {"event": "effort.config_changed"}}), flush=True)
+        answer(request, snapshot)
     elif op == "settings.set":
         assert host == "local", "favorites write escaped Local owner"
         assert params["scope"] == {"kind": "global"} and params["key"] == "burst.model_favorites", params
