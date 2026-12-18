@@ -1,0 +1,86 @@
+{
+  "scope": {
+    "host": "local",
+    "effort": "fixture",
+    "worker": "block:synthetic",
+    "name": "Fixture Worker"
+  },
+  "messages": [
+    {
+      "id": "user:first/1",
+      "role": "user",
+      "text": "  **authored** 🫖\r\n\r\n/synthetic/rex-effort/fixture/uploads/syntheti/20261217-100006-2-Figure.PNG\r\n/synthetic/rex-effort/fixture/uploads/syntheti/20261217-100007-Notes.TXT\r\n  ",
+      "at": "2026-12-17T18:00:08Z",
+      "presentation": {
+        "body": "**authored** 🫖",
+        "groups": [false, true],
+        "outsideBody": 32,
+        "copyId": "message:local:fixture:block%3Asynthetic:user%3Afirst%2F1:copy",
+        "uploads": [
+          ["Figure.PNG", "PNG", true],
+          ["Notes.TXT", "TXT", false]
+        ]
+      }
+    },
+    {
+      "id": "user-last",
+      "role": "user",
+      "text": "/synthetic/rex-effort/fixture/uploads/syntheti/1765990000-record\n",
+      "at": null,
+      "presentation": {
+        "body": "",
+        "groups": [true, false],
+        "outsideBody": 44,
+        "uploads": [["1765990000-record", null, false]]
+      }
+    },
+    {
+      "id": "assistant-a",
+      "role": "assistant",
+      "text": " First **answer**\n",
+      "at": "2026-12-17T18:00:10Z",
+      "presentation": {"groups": [false, true], "outsideBody": 8}
+    },
+    {
+      "id": "assistant-b",
+      "role": "assistant",
+      "text": "Second answer\r\n",
+      "at": null,
+      "presentation": {"groups": [true, false], "outsideBody": 42}
+    },
+    {"id": "tool-1", "role": "tool", "text": "Inert tool fixture", "at": null},
+    {
+      "id": "assistant-time",
+      "role": "assistant",
+      "text": "\t\u00a0",
+      "at": "2026-12-17T18:00:12Z",
+      "presentation": {"groups": [false, false], "outsideBody": 34}
+    },
+    {
+      "id": "user-sent",
+      "role": "user",
+      "text": "Effort sent this",
+      "at": null,
+      "sender": {"kind": "effort", "purpose": "notice"}
+    },
+    {
+      "id": "assistant-empty",
+      "role": "assistant",
+      "text": "\uFEFF\r\n ",
+      "presentation": {"groups": [false, false], "outsideBody": 18}
+    },
+    {
+      "id": "user-single",
+      "role": "user",
+      "text": "A normal path:\n/tmp/fixture.txt\n/rex-effort/fixture/uploads/syntheti/no-prefix.png",
+      "at": null,
+      "presentation": {
+        "body": "A normal path:\n/tmp/fixture.txt\n/rex-effort/fixture/uploads/syntheti/no-prefix.png",
+        "groups": [false, false],
+        "outsideBody": 44,
+        "uploads": []
+      }
+    },
+    {"id": "later-boundary", "role": "raw", "text": "Another inert row", "at": null}
+  ]
+}
