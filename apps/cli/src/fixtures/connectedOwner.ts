@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
+import { ownerLines } from "./ownerLines.ts";
 import type { TestContext } from "node:test";
 import { promisify } from "node:util";
 
@@ -25,7 +25,7 @@ export async function assertServiceThroughOwner(t: TestContext, entry: string) {
       }, 150);
     };
     reconnectRex();
-    createInterface({ input: socket }).on("line", line => {
+    ownerLines(socket).on("line", line => {
       const { id, op, params } = JSON.parse(line);
       if (op === "ping") {
         write({ id, result: { runtime: "typescript", protocol: { version: 1, operations: ["caller.resolve", "service.start"] } } });

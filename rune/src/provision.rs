@@ -6,6 +6,8 @@ mod overview;
 mod tests;
 mod view;
 
+use std::collections::HashSet;
+
 use add_project::{AddReview, AddScope, Browser};
 use rune::{El, TextEdit, Tx};
 use serde_json::{Value, json};
@@ -60,6 +62,7 @@ pub struct Provision {
     form: Form,
     add_project: add_project::Browser,
     project_menu: bool,
+    recent_menu: bool,
     sequence: u64,
     inspection: Option<(u64, Intent)>,
     submission: Option<(String, Selection)>,
@@ -108,6 +111,7 @@ impl Provision {
     pub fn selection_changed(&mut self) {
         self.project_menu = false;
         self.add_project.close();
+        self.recent_menu = false;
         self.inspection = None;
     }
 
@@ -340,6 +344,74 @@ impl Shell {
             .then_some("This Mac already has a session or effort with that name.")
     }
 
+    /// NewEffortPane's suggestions come from already-observed Boards for live local efforts.
+    /// An owner-guarded row that drops out of the portfolio cannot keep suggesting its cached paths.
+    fn recent_folders(&self) -> Vec<&str> {
+        let project = self
+            .provision
+            .form
+            .project
+            .as_ref()
+            .filter(|project| project.host == "local");
+        let mut candidates = vec![];
+        for member in self
+            .dashboard
+            .portfolio
+            .iter()
+            .filter(|member| member.host == "local" && member.effort && member.live)
+        {
+            let Some(home) = self
+                .dashboard
+                .homes
+                .get(&(member.host.clone(), member.name.clone()))
+            else {
+                continue;
+            };
+            let own_project = project.is_some_and(|project| project.contains(member));
+            for block in &home.blocks {
+                let orchestrator = home.orchestrator.as_ref() == Some(&block.id);
+                if !orchestrator && !matches!(block.role.as_deref(), Some("shell" | "service")) {
+                    continue;
+                }
+                if let Some(path) = block
+                    .cwd
+                    .as_deref()
+                    .filter(|path| path.starts_with('/') && !path.contains('\0'))
+                {
+                    candidates.push((
+                        own_project,
+                        orchestrator,
+                        block.since.as_deref().unwrap_or_default(),
+                        tidy_folder(path),
+                    ));
+                }
+            }
+        }
+        candidates.sort_unstable_by(|a, b| {
+            b.0.cmp(&a.0)
+                .then_with(|| b.1.cmp(&a.1))
+                .then_with(|| b.2.cmp(a.2))
+                .then_with(|| a.3.cmp(b.3))
+        });
+        let mut seen = HashSet::new();
+        project
+            .into_iter()
+            .map(|project| project.root.as_str())
+            .chain(candidates.into_iter().map(|row| row.3))
+            .filter(|path| seen.insert(*path))
+            .take(8)
+            .collect()
+    }
+
+    fn pick_recent_folder(&mut self, path: &str, tx: &mut Tx) {
+        if self.provision.busy() || !self.recent_folders().contains(&path) {
+            return;
+        }
+        self.provision.form.folder = TextEdit::new(path);
+        self.provision.recent_menu = false;
+        tx.focus_when_shown("new-effort-dir", true);
+    }
+
     fn folder_problem(&self) -> Option<&'static str> {
         let folder = &self.provision.form.folder.text;
         (!folder.is_empty() && (!folder.starts_with('/') || folder.contains('\0')))
@@ -354,9 +426,8 @@ impl Shell {
             self.provision.form.name.text.is_empty(),
             self.provision.form.folder.text.is_empty(),
         ) {
-            (true, true) => return Some("Enter a name and working directory."),
-            (true, false) => return Some("Enter a name."),
-            (false, true) => return Some("Enter a working directory."),
+            (true, _) => return Some("Name the effort to start it."),
+            (false, true) => return Some("Choose a working directory to start it."),
             (false, false) => {}
         }
         self.name_problem()
