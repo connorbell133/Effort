@@ -3454,7 +3454,13 @@ fn dashboard_doctor_and_sweep_are_previewed_before_any_write() {
         s.connect(
             vec![("local".into(), relay.to_vec())],
             std::sync::Arc::new(|| {}),
-        )
+        );
+        // The fixture's owner portfolio assigns Atlas to project app. Startup
+        // waits for an explicit scope just as the desktop chooser does.
+        s.sidebar.scope = Some(crate::sidebar::Scope::Project {
+            host: "local".into(),
+            key: "app".into(),
+        });
     });
     let atlas = Target::session("local", "atlas");
     pump(&mut rt, "Atlas Board", |n| {
@@ -3522,7 +3528,13 @@ fn dashboard_burst_checks_the_original_effort_and_requires_an_explicit_launch() 
         s.connect(
             vec![("local".into(), relay.to_vec())],
             std::sync::Arc::new(|| {}),
-        )
+        );
+        // The fixture's owner portfolio assigns Atlas to project app. Startup
+        // waits for an explicit scope just as the desktop chooser does.
+        s.sidebar.scope = Some(crate::sidebar::Scope::Project {
+            host: "local".into(),
+            key: "app".into(),
+        });
     });
     let atlas = Target::session("local", "atlas");
     pump(&mut rt, "Atlas Board", |n| {
@@ -3589,7 +3601,13 @@ fn grouped_upkeep_dialog_geometry_matches_the_recorded_reference_fixture() {
         s.connect(
             vec![("local".into(), relay.to_vec())],
             std::sync::Arc::new(|| {}),
-        )
+        );
+        // The fixture's owner portfolio assigns Atlas to project app. Startup
+        // waits for an explicit scope just as the desktop chooser does.
+        s.sidebar.scope = Some(crate::sidebar::Scope::Project {
+            host: "local".into(),
+            key: "app".into(),
+        });
     });
     let atlas = Target::session("local", "atlas");
     pump(&mut rt, "Atlas Board", |n| {
