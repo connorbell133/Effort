@@ -10,6 +10,11 @@ use crate::theme::{Palette, SM, SM_MEDIUM, XS, XS_MEDIUM};
 /// `text-base font-semibold` section titles.
 pub(crate) const BASE_SEMIBOLD: rune::tok::TextStyle =
     rune::tok::TextStyle::new(16.0, 600.0).lh(24.0);
+
+/// Tailwind `sm`: controls use the larger touch-friendly geometry below this viewport width.
+pub(super) fn compact_viewport() -> bool {
+    rune::memo::window_width().is_some_and(|width| width < 640.0)
+}
 /// `SettingsSection`: the title with its action, then the description.
 pub(super) fn section(
     key: String,
@@ -38,7 +43,7 @@ pub(super) fn section_with(
         .gap(10.0)
         .child(
             col()
-                .px(16.0)
+                .px(if compact_viewport() { 12.0 } else { 16.0 })
                 .gap(4.0)
                 .child(
                     row()
@@ -179,6 +184,25 @@ pub(super) fn setting_row(
     reset: Option<El>,
     p: &Palette,
 ) -> El {
+    setting_row_responsive(key, title, description, status, |_| control, reset, p)
+}
+
+/// The row's container query, independent of the viewport's compact input styles.
+pub(super) struct SettingRowLayout {
+    pub stacked: bool,
+    pub compact: bool,
+}
+
+/// Settings controls whose own CSS responds to the same container query as the row.
+pub(super) fn setting_row_responsive(
+    key: String,
+    title: &str,
+    description: &str,
+    status: Option<El>,
+    control: impl FnOnce(SettingRowLayout) -> El,
+    reset: Option<El>,
+    p: &Palette,
+) -> El {
     let description = (!description.is_empty()).then(|| {
         text(description.to_owned())
             .wrap()
@@ -186,7 +210,7 @@ pub(super) fn setting_row(
             .font(XS.lh(18.0))
             .color(p.muted)
     });
-    setting_row_with(key, title, description, status, control, reset, p)
+    setting_row_with_control(key, title, description, status, control, reset, p)
 }
 
 /// [`setting_row`] with a description of its own making.
@@ -196,6 +220,18 @@ pub(super) fn setting_row_with(
     description: Option<El>,
     status: Option<El>,
     control: El,
+    reset: Option<El>,
+    p: &Palette,
+) -> El {
+    setting_row_with_control(key, title, description, status, |_| control, reset, p)
+}
+
+fn setting_row_with_control(
+    key: String,
+    title: &str,
+    description: Option<El>,
+    status: Option<El>,
+    control: impl FnOnce(SettingRowLayout) -> El,
     reset: Option<El>,
     p: &Palette,
 ) -> El {
@@ -216,14 +252,14 @@ pub(super) fn setting_row_with(
     // before the horizontal layout applies, after the row's 12/16pt side padding.
     // Read the actual laid-out row rather than estimating from the window or a page.
     // The layout read settles on the first commit and reflows only at the breakpoint.
-    let padding = if rune::memo::window_width().is_some_and(|width| width < 640.0) {
-        12.0
-    } else {
-        16.0
-    };
+    let compact = compact_viewport();
+    let padding = if compact { 12.0 } else { 16.0 };
     let stacked =
         rune::memo::layout_with(&key, move |rect| rect[2] - 2.0 * padding < 512.0).unwrap_or(false);
-    let control = row().gap(8.0).center_y().child(control);
+    let control = row()
+        .gap(8.0)
+        .center_y()
+        .child(control(SettingRowLayout { stacked, compact }));
     let fields = if stacked {
         col()
             .gap(12.0)

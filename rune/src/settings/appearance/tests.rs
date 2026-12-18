@@ -147,6 +147,13 @@ fn opened(size: (f32, f32), file: Option<&std::path::Path>) -> Runtime<Shell> {
     rt
 }
 
+fn resize_settings(rt: &mut Runtime<Shell>, width: f32) {
+    rt.set_viewport((width, 800.0), 1.0);
+    for _ in 0..60 {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
 #[test]
 fn settings_rows_reflow_inside_the_actual_modal_and_keep_control_focus() {
     let mut rt = opened((1280.0, 800.0), None);
@@ -157,15 +164,9 @@ fn settings_rows_reflow_inside_the_actual_modal_and_keep_control_focus() {
     assert!(wide_row[2] - 32.0 >= 512.0);
     assert_eq!(wide_row[0] + wide_row[2] - wide[0] - wide[2], 16.0);
     act(&mut rt, key, Action::Focus);
-    let resize = |rt: &mut Runtime<Shell>, width| {
-        rt.set_viewport((width, 800.0), 1.0);
-        for _ in 0..60 {
-            rt.frame(1.0 / 60.0);
-        }
-    };
     // At 800pt the full 240pt Settings navigation remains, leaving a narrow content row even
     // though the viewport is desktop-sized. The control stacks under its description.
-    resize(&mut rt, 800.0);
+    resize_settings(&mut rt, 800.0);
     let narrow_row = rect(&rt, row_key);
     let narrow = rect(&rt, key);
     assert!(narrow_row[2] - 32.0 < 512.0);
@@ -174,7 +175,7 @@ fn settings_rows_reflow_inside_the_actual_modal_and_keep_control_focus() {
     assert!(has_state(&node(&tree(&rt), key).unwrap(), "focused"));
     // Crossing Settings' own md breakpoint shrinks its navigation to icons. At 720pt the
     // actual content container is now wide enough to lay out horizontally again.
-    resize(&mut rt, 720.0);
+    resize_settings(&mut rt, 720.0);
     let rail_row = rect(&rt, row_key);
     let rail_control = rect(&rt, key);
     assert!(rail_row[2] - 32.0 >= 512.0);
@@ -183,7 +184,7 @@ fn settings_rows_reflow_inside_the_actual_modal_and_keep_control_focus() {
         16.0
     );
     assert!(has_state(&node(&tree(&rt), key).unwrap(), "focused"));
-    resize(&mut rt, 800.0);
+    resize_settings(&mut rt, 800.0);
     let repeated_row = rect(&rt, row_key);
     let repeated = rect(&rt, key);
     assert_eq!(repeated_row[2..], narrow_row[2..]);
@@ -192,7 +193,7 @@ fn settings_rows_reflow_inside_the_actual_modal_and_keep_control_focus() {
         [narrow[0] - narrow_row[0], narrow[1] - narrow_row[1]]
     );
     assert!(has_state(&node(&tree(&rt), key).unwrap(), "focused"));
-    resize(&mut rt, 1280.0);
+    resize_settings(&mut rt, 1280.0);
     let restored_row = rect(&rt, row_key);
     let restored = rect(&rt, key);
     assert_eq!(restored_row[2..], wide_row[2..]);
@@ -220,6 +221,56 @@ fn settings_rows_reflow_inside_the_actual_modal_and_keep_control_focus() {
     act(&mut rt, key, Action::Focus);
     press(&mut rt, Key::Text(" ".into()));
     assert!(node(&tree(&rt), &format!("{key}-option:wide")).is_some());
+}
+
+#[test]
+fn responsive_select_and_font_widths_match_the_containing_row() {
+    let mut rt = opened((1280.0, 800.0), None);
+    let size_key = Menu::Size(Font::Sans).key();
+    act(&mut rt, size_key, Action::Focus);
+    // Measured real renderer viewports. The narrower icon navigation at 720 makes its row
+    // horizontal again; the select is min-w-40 there, min-w-36 on stacked rows. Below 640
+    // the actual outer font field grows (DOM input lies inside its 1pt border).
+    for (width, row_w, chat_w, family_w, size_w, height) in [
+        (1280.0, 846.0, 160.0, 176.0, 160.0, 28.0),
+        (800.0, 448.0, 160.0, 176.0, 144.0, 28.0),
+        (720.0, 552.0, 160.0, 176.0, 160.0, 28.0),
+        (640.0, 472.0, 160.0, 176.0, 144.0, 28.0),
+        (639.0, 529.0, 505.0, 353.0, 144.0, 32.0),
+        (600.0, 490.0, 466.0, 314.0, 144.0, 32.0),
+        (535.0, 425.0, 401.0, 249.0, 144.0, 32.0),
+        (480.0, 370.0, 346.0, 194.0, 144.0, 32.0),
+        (1280.0, 846.0, 160.0, 176.0, 160.0, 28.0),
+    ] {
+        resize_settings(&mut rt, width);
+        assert_eq!(rect(&rt, "appearance-chat-width-row")[2], row_w, "{width}");
+        assert_eq!(
+            rect(&rt, Menu::ChatWidth.key())[2..],
+            [chat_w, height],
+            "{width}"
+        );
+        for font in [Font::Sans, Font::Code] {
+            let family = rect(&rt, super::view::family_key(font));
+            let size = rect(&rt, Menu::Size(font).key());
+            assert_eq!(family[2..], [family_w, height], "{width} {:?}", font.id());
+            assert_eq!(size[2..], [size_w, height], "{width} {:?}", font.id());
+            assert_eq!(size[0] - family[0] - family[2], 8.0, "{width}");
+            assert_eq!(size[1], family[1], "{width}");
+        }
+        assert!(has_state(&node(&tree(&rt), size_key).unwrap(), "focused"));
+        press(&mut rt, Key::Enter);
+        assert!(node(&tree(&rt), &format!("{size_key}-option:16")).is_some());
+        let popup = rect(&rt, &format!("{size_key}-options"));
+        assert_eq!(popup[2], size_w, "popup at {width}");
+        assert_eq!(
+            rect(&rt, &format!("{size_key}-option:16"))[3],
+            height,
+            "option at {width}"
+        );
+        press(&mut rt, Key::Escape);
+        assert!(node(&tree(&rt), &format!("{size_key}-options")).is_none());
+        assert!(has_state(&node(&tree(&rt), size_key).unwrap(), "focused"));
+    }
 }
 
 fn private_file(name: &str) -> std::path::PathBuf {

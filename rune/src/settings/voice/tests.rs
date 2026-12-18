@@ -283,6 +283,34 @@ fn voice_saves_the_global_model_the_mic_dictates_with_in_every_effort() {
     assert!(node(&tree(&rt), "voice-model-options").is_some());
     press(&mut rt, Key::Escape);
     assert!(node(&tree(&rt), "voice-model-options").is_none());
+    // The same renderer `w-full sm:w-60` container grows below 640pt, with a 32pt
+    // trigger and menu rows. Resize the existing page and retain exact focus and draft.
+    rt.set_viewport((600.0, 800.0), 1.0);
+    for _ in 0..60 {
+        rt.frame(1.0 / 60.0);
+    }
+    let [rx, _, rw, _] = rect(&rt, "voice-model-row");
+    let [sx, _, sw, sh] = rect(&rt, view::SELECT);
+    assert_eq!((sx - rx, sw, sh), (12.0, rw - 24.0, 32.0));
+    assert!(has_state(
+        &node(&tree(&rt), view::SELECT).unwrap(),
+        "focused"
+    ));
+    press(&mut rt, Key::Enter);
+    assert!(node(&tree(&rt), "voice-model-options").is_some());
+    assert_eq!(rect(&rt, "voice-model-options")[2], sw);
+    assert_eq!(rect(&rt, &option_key(WHISPER))[3], 32.0);
+    press(&mut rt, Key::Escape);
+    assert!(node(&tree(&rt), "voice-model-options").is_none());
+    rt.set_viewport((1280.0, 800.0), 1.0);
+    for _ in 0..60 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(rect(&rt, view::SELECT)[2..], [240.0, 28.0]);
+    assert!(has_state(
+        &node(&tree(&rt), view::SELECT).unwrap(),
+        "focused"
+    ));
     act(&mut rt, view::SELECT, Action::Focus);
     press(&mut rt, Key::Text(" ".into()));
     assert!(node(&tree(&rt), "voice-model-options").is_some());

@@ -359,14 +359,14 @@ fn nav_item(
     }
 }
 
-/// `SettingsPageContainer` (`max-w-4xl px-6 pt-6 pb-12 gap-8`): Appearance, or Checkout policy
+/// `SettingsPageContainer` (`max-w-4xl px-5 sm:px-6 pt-6 pb-12 gap-8`): Appearance, or Checkout policy
 /// and Project setup.
 fn body(s: &Shell, state: &State, compact: bool, p: &Palette) -> El {
     let body = col()
         .w_full()
         .max_w(PAGE_MAX_W)
         .self_center()
-        .px(24.0)
+        .px(if compact { 20.0 } else { 24.0 })
         .pt(24.0)
         .pb(48.0)
         .gap(32.0);
