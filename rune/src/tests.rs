@@ -421,7 +421,6 @@ fn namesakes_are_targeted_by_host_qualified_id_after_reordering() {
 #[test]
 fn arrow_keys_move_through_the_sidebar_and_return_opens() {
     let mut rt = window();
-    act(&mut rt, "session:local:atlas", Action::Focus);
     let focused = |rt: &Runtime<Shell>| -> Vec<String> {
         tree(rt)
             .iter()
@@ -429,6 +428,12 @@ fn arrow_keys_move_through_the_sidebar_and_return_opens() {
             .map(|n| n["key"].as_str().unwrap_or("").to_owned())
             .collect()
     };
+    // The newly actionable project selector and search field precede the session list.
+    press(&mut rt, Key::Tab);
+    assert_eq!(focused(&rt), ["project-scope"]);
+    press(&mut rt, Key::Tab);
+    assert_eq!(focused(&rt), ["sidebar-search"]);
+    act(&mut rt, "session:local:atlas", Action::Focus);
     assert_eq!(focused(&rt), ["session:local:atlas"]);
     press(&mut rt, Key::Down);
     press(&mut rt, Key::Down);
