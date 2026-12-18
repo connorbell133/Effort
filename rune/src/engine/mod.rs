@@ -366,6 +366,10 @@ pub struct Reads {
 }
 
 impl Reads {
+    pub fn refresh_local_portfolio(&mut self) {
+        self.request("local", Read::Portfolio);
+    }
+
     pub fn new(hosts: impl IntoIterator<Item = String>) -> Self {
         Self {
             links: hosts.into_iter().map(|h| (h, Link::default())).collect(),
