@@ -277,7 +277,9 @@ fn unscoped_startup_chooses_an_owner_project_and_prefills_new_effort_from_the_wo
     rt.frame(0.0);
     act(&mut rt, "new-effort", Action::Click);
     assert_eq!(node(&tree(&rt), "new-effort-dir").unwrap()["value"], root);
-    rt.update(|s, tx| s.back(tx));
+    rt.update(|s, tx| {
+        s.back(tx);
+    });
     rt.frame(0.0);
     assert_eq!(
         read(&mut rt, |s| s.nav.open_target().cloned()),
