@@ -1,12 +1,15 @@
 //! `MarkdownCodeBlock` for transcript text: the fenced blocks in a message's projected text, and
 //! each block's wrap and Copy state. Nothing here runs or reads what a block shows.
 
+mod highlight;
 pub mod view;
 
 #[cfg(test)]
 mod tests;
 
 use std::borrow::Cow;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+use std::cell::RefCell;
 use std::collections::HashSet;
 
 use rune::Tx;
@@ -24,6 +27,7 @@ pub enum Part<'a> {
     Code {
         language: &'a str,
         code: Cow<'a, str>,
+        settled: bool,
     },
 }
 
@@ -60,6 +64,7 @@ pub fn parts(text: &str) -> Vec<Part<'_>> {
                     out.push(Part::Code {
                         language,
                         code: code(&text[start..at], indent),
+                        settled: true,
                     });
                     open = None;
                     prose = next;
@@ -72,6 +77,7 @@ pub fn parts(text: &str) -> Vec<Part<'_>> {
         Some((_, _, indent, language, start)) => out.push(Part::Code {
             language,
             code: code(&text[start..], indent),
+            settled: false,
         }),
         // No fence at all: the text exactly as the transcript holds it.
         None if out.is_empty() => return vec![Part::Prose(text)],
@@ -125,6 +131,9 @@ pub struct Blocks {
     unwrapped: HashSet<String>,
     /// The block whose Copy shows Copied, until this clock time.
     copied: Option<(String, f64)>,
+    /// Paint is a memo of exact source bytes; it owns neither fence identity nor actions.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    painter: RefCell<highlight::Painter>,
 }
 
 impl Blocks {

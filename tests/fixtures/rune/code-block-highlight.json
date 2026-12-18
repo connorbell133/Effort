@@ -1,0 +1,1096 @@
+{
+  "syntax": [
+    {
+      "id": "rust-unicode",
+      "language": "rust",
+      "code": "// sample\nfn main() {\n\tlet label = \"café 🫖\";\n\tlet count = 42;\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [
+        "// sample",
+        "main",
+        "label",
+        "café 🫖",
+        "42"
+      ],
+      "expectInkParity": true,
+      "expectMetrics": {
+        "light": {
+          "matching": 47,
+          "exactRanges": 7
+        },
+        "dark": {
+          "matching": 47,
+          "exactRanges": 7
+        }
+      }
+    },
+    {
+      "id": "typescript",
+      "language": "TS",
+      "code": "type Label = { name: string };\nconst label: Label = { name: \"sample\" };\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [
+        "type",
+        "Label",
+        "name",
+        "string",
+        "const",
+        "sample"
+      ],
+      "expectMetrics": {
+        "light": {
+          "matching": 52,
+          "exactRanges": 0
+        },
+        "dark": {
+          "matching": 52,
+          "exactRanges": 0
+        }
+      }
+    },
+    {
+      "id": "shell",
+      "language": "bash",
+      "code": "# fixture text only\nprintf '%s\\n' 'sample'\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [
+        "# fixture text only",
+        "printf",
+        "'%s\\n'",
+        "'sample'"
+      ],
+      "expectInkParity": true,
+      "expectMetrics": {
+        "light": {
+          "matching": 36,
+          "exactRanges": 1
+        },
+        "dark": {
+          "matching": 36,
+          "exactRanges": 1
+        }
+      }
+    },
+    {
+      "id": "json",
+      "language": "json",
+      "code": "{\n  \"active\": true,\n  \"count\": 2\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [
+        "\"active\"",
+        "true",
+        "\"count\"",
+        "2"
+      ],
+      "expectInkParity": true,
+      "expectMetrics": {
+        "light": {
+          "matching": 25,
+          "exactRanges": 3
+        },
+        "dark": {
+          "matching": 25,
+          "exactRanges": 3
+        }
+      }
+    },
+    {
+      "id": "html-source",
+      "language": "html",
+      "code": "<section class=\"card\">Sample &amp; detail</section>\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [
+        "<section",
+        "class",
+        "\"card\"",
+        "</section>"
+      ],
+      "expectInkParity": true,
+      "expectMetrics": {
+        "light": {
+          "matching": 48,
+          "exactRanges": 10
+        },
+        "dark": {
+          "matching": 48,
+          "exactRanges": 10
+        }
+      }
+    },
+    {
+      "id": "diff",
+      "language": "diff",
+      "code": "@@ -1 +1 @@\n-old\n+new\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [
+        "old",
+        "new"
+      ],
+      "expectInkParity": true,
+      "expectMetrics": {
+        "light": {
+          "matching": 16,
+          "exactRanges": 6
+        },
+        "dark": {
+          "matching": 16,
+          "exactRanges": 6
+        }
+      }
+    },
+    {
+      "id": "markdown-direction",
+      "language": "md",
+      "code": "# Sample\nمرحبا [sample](#sample)\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 27,
+          "exactRanges": 4
+        },
+        "dark": {
+          "matching": 27,
+          "exactRanges": 4
+        }
+      }
+    },
+    {
+      "id": "unknown-language",
+      "language": "eft-fixture-unknown",
+      "code": "const label = \"sample\";\n",
+      "expectDistinctStyles": false,
+      "expectNative": false,
+      "matchInk": [],
+      "expectInkParity": true
+    },
+    {
+      "id": "plaintext-crlf",
+      "language": "plaintext",
+      "code": "const sample = 2;\r\n  café\r\n",
+      "expectDistinctStyles": false,
+      "expectNative": false,
+      "matchInk": [],
+      "expectInkParity": true
+    },
+    {
+      "id": "empty-fence",
+      "language": "text",
+      "code": "",
+      "expectDistinctStyles": false,
+      "expectNative": false,
+      "matchInk": [],
+      "expectInkParity": true
+    },
+    {
+      "id": "long-wrap",
+      "language": "ts",
+      "code": "const fixture = \"samplesamplesamplesamplesamplesamplesamplesamplesamplesamplesamplesamplesamplesamplesamplesamplesamplesamplesamplesamplesamplesamplesamplesamplesamplesamplesamplesamplesamplesample\";\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [
+        "const",
+        "=",
+        "samplesamplesample"
+      ],
+      "expectMetrics": {
+        "light": {
+          "matching": 189,
+          "exactRanges": 1
+        },
+        "dark": {
+          "matching": 189,
+          "exactRanges": 1
+        }
+      }
+    },
+    {
+      "id": "bidi-quoted",
+      "language": "rust",
+      "code": "let sample = \"مرحبا ffi -> café 🫖\";\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [
+        "let",
+        "مرحبا ffi",
+        "café 🫖"
+      ],
+      "expectInkParity": true,
+      "expectMetrics": {
+        "light": {
+          "matching": 28,
+          "exactRanges": 3
+        },
+        "dark": {
+          "matching": 28,
+          "exactRanges": 3
+        }
+      }
+    },
+    {
+      "id": "diff-hunk-variants",
+      "language": "diff",
+      "code": "@@ -23,4 +107,8 @@ context\n-old\n+new\n@@ -0,0 +1 @@\n+x\n@@@ -1,2 -4,6 +12,8 @@@ merged\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectInkParity": true,
+      "expectMetrics": {
+        "light": {
+          "matching": 67,
+          "exactRanges": 12
+        },
+        "dark": {
+          "matching": 67,
+          "exactRanges": 12
+        }
+      }
+    },
+    {
+      "id": "html-entities",
+      "language": "html",
+      "code": "<p title=\"A &amp; B\">café &lt; &#169; &#x1F642; &not-real; &bad</p>\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectInkParity": true,
+      "expectMetrics": {
+        "light": {
+          "matching": 59,
+          "exactRanges": 16
+        },
+        "dark": {
+          "matching": 59,
+          "exactRanges": 16
+        }
+      }
+    },
+    {
+      "id": "rust-delimiters",
+      "language": "rust",
+      "code": "pub async fn render() {\n  let a = \"escaped \\\" quote\";\n  let b = r#\"raw\"#;\n  let c = b\"bytes\";\n  let d = 'x';\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [
+        "pub async fn",
+        "render",
+        "escaped",
+        "\\\"",
+        "r#\"raw\"#",
+        "b\"bytes\"",
+        "'x'"
+      ],
+      "expectMetrics": {
+        "light": {
+          "matching": 77,
+          "exactRanges": 14
+        },
+        "dark": {
+          "matching": 77,
+          "exactRanges": 14
+        }
+      }
+    },
+    {
+      "id": "typescript-declarations",
+      "language": "ts",
+      "code": "const first = 1, second = 2;\nlet mutable = 3;\nconst { item } = record;\nconst [entry] = list;\nconst typed = value as const;\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 66,
+          "exactRanges": 5
+        },
+        "dark": {
+          "matching": 66,
+          "exactRanges": 5
+        }
+      }
+    },
+    {
+      "id": "python",
+      "language": "python",
+      "code": "# café\nfrom pathlib import Path\nclass Card:\n    def greet(self, name: str = \"world\") -> str:\n        if name and True:\n            return f\"Hello {name}!\"\n        return None\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 111,
+          "exactRanges": 9
+        },
+        "dark": {
+          "matching": 111,
+          "exactRanges": 9
+        }
+      }
+    },
+    {
+      "id": "javascript",
+      "language": "js",
+      "code": "// sample\nexport function greet(name = \"café\") {\n  const count = 2;\n  return name?.trim() + count;\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 75,
+          "exactRanges": 7
+        },
+        "dark": {
+          "matching": 75,
+          "exactRanges": 7
+        }
+      }
+    },
+    {
+      "id": "jsx",
+      "language": "jsx",
+      "code": "const Card = ({ name }) => (\n  <section className=\"card\"><Title>{name}</Title><p>Hello &amp; café</p></section>\n);\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 88,
+          "exactRanges": 15
+        },
+        "dark": {
+          "matching": 88,
+          "exactRanges": 15
+        }
+      }
+    },
+    {
+      "id": "tsx",
+      "language": "tsx",
+      "code": "type Props = { name: string };\nexport function Card({ name }: Props) {\n  return <div title=\"café\"><Label value={name} /></div>;\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 106,
+          "exactRanges": 7
+        },
+        "dark": {
+          "matching": 106,
+          "exactRanges": 7
+        }
+      }
+    },
+    {
+      "id": "css",
+      "language": "css",
+      "code": "/* sample */\n.card, #title:hover {\n  color: #336699;\n  margin: 1rem 0;\n  --accent: \"café\";\n  background: var(--accent);\n  display: grid;\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 108,
+          "exactRanges": 13
+        },
+        "dark": {
+          "matching": 108,
+          "exactRanges": 13
+        }
+      }
+    },
+    {
+      "id": "go",
+      "language": "go",
+      "code": "package main\nimport \"fmt\"\n// greet\ntype Card struct { Name string }\nconst count = 2\nvar ready = true\nfunc greet(name string) string {\n  total := count + 1\n  return fmt.Sprintf(\"%s %d\", name, total)\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 138,
+          "exactRanges": 7
+        },
+        "dark": {
+          "matching": 138,
+          "exactRanges": 7
+        }
+      }
+    },
+    {
+      "id": "c",
+      "language": "c",
+      "code": "#include <stdio.h>\n// sample\nstatic int square(int n) {\n    return n * n;\n}\nint main(void) {\n    const int count = 2;\n    printf(\"%d\\n\", square(count));\n    return 0;\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 118,
+          "exactRanges": 15
+        },
+        "dark": {
+          "matching": 118,
+          "exactRanges": 15
+        }
+      }
+    },
+    {
+      "id": "cpp",
+      "language": "cpp",
+      "code": "#include <string>\n// sample\nclass Card {\npublic:\n    std::string title = \"café\";\n    int count() const { return 2; }\n};\nCard card;\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 88,
+          "exactRanges": 6
+        },
+        "dark": {
+          "matching": 88,
+          "exactRanges": 6
+        }
+      }
+    },
+    {
+      "id": "sql",
+      "language": "sql",
+      "code": "-- sample\nSELECT name, COUNT(*) AS total\nFROM cards\nWHERE active = TRUE AND hidden = false AND label = 'café'\nGROUP BY name\nORDER BY total DESC;\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 102,
+          "exactRanges": 3
+        },
+        "dark": {
+          "matching": 102,
+          "exactRanges": 3
+        }
+      }
+    },
+    {
+      "id": "yaml",
+      "language": "yaml",
+      "code": "# sample\ncard: &defaults\n  name: \"café\"\n  active: true\n  count: 2\n  tags: [sample, demo]\ncopy: *defaults\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 82,
+          "exactRanges": 7
+        },
+        "dark": {
+          "matching": 82,
+          "exactRanges": 7
+        }
+      }
+    },
+    {
+      "id": "markdown",
+      "language": "markdown",
+      "code": "# Sample **strong** heading\n\nA *note* with `code`, [docs](#sample), and ![image](image.png).\n\n- café\n> quoted text\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 72,
+          "exactRanges": 9
+        },
+        "dark": {
+          "matching": 72,
+          "exactRanges": 9
+        }
+      }
+    },
+    {
+      "id": "jsonc",
+      "language": "jsonc",
+      "code": "{\n  // sample\n  \"name\": \"café\",\n  \"enabled\": true,\n  \"count\": 2,\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 49,
+          "exactRanges": 5
+        },
+        "dark": {
+          "matching": 49,
+          "exactRanges": 5
+        }
+      }
+    },
+    {
+      "id": "toml",
+      "language": "toml",
+      "code": "# sample\n[package]\nname = \"café\"\nactive = true\ncount = 2\ntags = [\"demo\", \"sample\"]\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 60,
+          "exactRanges": 5
+        },
+        "dark": {
+          "matching": 60,
+          "exactRanges": 5
+        }
+      }
+    },
+    {
+      "id": "xml",
+      "language": "xml",
+      "code": "<?xml version=\"1.0\"?>\n<!-- sample -->\n<card id=\"demo\" active=\"true\">café &amp; tea</card>\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 55,
+          "exactRanges": 9
+        },
+        "dark": {
+          "matching": 55,
+          "exactRanges": 9
+        }
+      }
+    },
+    {
+      "id": "docker",
+      "language": "dockerfile",
+      "code": "# sample\nFROM alpine:3.20 AS build\nWORKDIR /app\nCOPY sample.txt ./sample.txt\nLABEL version=\"1\"\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 81,
+          "exactRanges": 2
+        },
+        "dark": {
+          "matching": 81,
+          "exactRanges": 2
+        }
+      }
+    },
+    {
+      "id": "make",
+      "language": "makefile",
+      "code": "# sample\nNAME := sample\n.PHONY: report\nreport: sample.txt\n\t@printf \"%s\\n\" $(NAME)\n",
+      "expectDistinctStyles": true,
+      "expectNative": false,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 0,
+          "exactRanges": 0
+        },
+        "dark": {
+          "matching": 0,
+          "exactRanges": 0
+        }
+      }
+    },
+    {
+      "id": "lua",
+      "language": "lua",
+      "code": "-- sample\nlocal count = 2\nlocal function label(name)\n  return \"café \" .. name\nend\nlocal active = true\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 77,
+          "exactRanges": 4
+        },
+        "dark": {
+          "matching": 77,
+          "exactRanges": 4
+        }
+      }
+    },
+    {
+      "id": "ruby",
+      "language": "ruby",
+      "code": "# sample\nclass Card\n  def label(name)\n    \"café #{name}\"\n  end\nend\ncount = 2\nactive = true\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 59,
+          "exactRanges": 7
+        },
+        "dark": {
+          "matching": 59,
+          "exactRanges": 7
+        }
+      }
+    },
+    {
+      "id": "java",
+      "language": "java",
+      "code": "// sample\nclass Card {\n  private int count = 2;\n  String label(String name) { return \"café \" + name; }\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 60,
+          "exactRanges": 4
+        },
+        "dark": {
+          "matching": 60,
+          "exactRanges": 4
+        }
+      }
+    },
+    {
+      "id": "kotlin",
+      "language": "kotlin",
+      "code": "// sample\nclass Card(val count: Int = 2) {\n    fun label(name: String): String = \"café $name\"\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 66,
+          "exactRanges": 4
+        },
+        "dark": {
+          "matching": 66,
+          "exactRanges": 4
+        }
+      }
+    },
+    {
+      "id": "swift",
+      "language": "swift",
+      "code": "// sample\nstruct Card {\n    let count: Int = 2\n    func label(_ name: String) -> String { \"café \\(name)\" }\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 67,
+          "exactRanges": 6
+        },
+        "dark": {
+          "matching": 67,
+          "exactRanges": 6
+        }
+      }
+    },
+    {
+      "id": "csharp",
+      "language": "csharp",
+      "code": "// sample\nclass Card {\n    private int count = 2;\n    string Label(string name) => $\"café {name}\";\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 58,
+          "exactRanges": 9
+        },
+        "dark": {
+          "matching": 58,
+          "exactRanges": 9
+        }
+      }
+    },
+    {
+      "id": "powershell",
+      "language": "powershell",
+      "code": "# sample\n$count = 2\n$name = \"café\"\nfunction Get-Label($name) {\n    return \"$name sample\"\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 68,
+          "exactRanges": 3
+        },
+        "dark": {
+          "matching": 68,
+          "exactRanges": 3
+        }
+      }
+    },
+    {
+      "id": "graphql",
+      "language": "graphql",
+      "code": "# sample\nquery Card($id: ID!) {\n  card(id: $id) { name active count }\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 53,
+          "exactRanges": 5
+        },
+        "dark": {
+          "matching": 53,
+          "exactRanges": 5
+        }
+      }
+    },
+    {
+      "id": "php",
+      "language": "php",
+      "code": "<?php\n// sample\n$count = 2;\nfunction label(string $name): string {\n    return \"café \" . $name;\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 68,
+          "exactRanges": 5
+        },
+        "dark": {
+          "matching": 68,
+          "exactRanges": 5
+        }
+      }
+    },
+    {
+      "id": "json5",
+      "language": "json5",
+      "code": "// sample\n{ name: \"café\", active: true, count: 2, tags: [\"demo\",], }\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 57,
+          "exactRanges": 2
+        },
+        "dark": {
+          "matching": 57,
+          "exactRanges": 2
+        }
+      },
+      "expectInkParity": true
+    },
+    {
+      "id": "jsonl",
+      "language": "jsonl",
+      "code": "{\"name\": \"café\", \"count\": 2}\n{\"active\": true, \"count\": 3}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 50,
+          "exactRanges": 6
+        },
+        "dark": {
+          "matching": 50,
+          "exactRanges": 6
+        }
+      },
+      "expectInkParity": true
+    },
+    {
+      "id": "terraform",
+      "language": "terraform",
+      "code": "# sample\nvariable \"name\" {\n  type = string\n  default = \"café\"\n}\nlocals { count = 2 }\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 57,
+          "exactRanges": 2
+        },
+        "dark": {
+          "matching": 57,
+          "exactRanges": 2
+        }
+      }
+    },
+    {
+      "id": "toml-values",
+      "language": "toml",
+      "code": "[metadata]\nversion = 3.2\nready = false\ncreated = 2026-01-02\n\"display name\" = \"example\"\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 42,
+          "exactRanges": 2
+        },
+        "dark": {
+          "matching": 42,
+          "exactRanges": 2
+        }
+      }
+    },
+    {
+      "id": "xml-elements",
+      "language": "xml",
+      "code": "<configuration version=\"2\">\n  <item key=\"display\">sample &lt; tag</item>\n  <empty enabled=\"false\" />\n</configuration>\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 100,
+          "exactRanges": 14
+        },
+        "dark": {
+          "matching": 100,
+          "exactRanges": 14
+        }
+      }
+    },
+    {
+      "id": "docker-instructions",
+      "language": "docker",
+      "code": "ARG VERSION=3\nFROM alpine:${VERSION}\nENV NAME=sample\nEXPOSE 8080\nCMD [\"sample\", \"report\"]\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 60,
+          "exactRanges": 2
+        },
+        "dark": {
+          "matching": 60,
+          "exactRanges": 2
+        }
+      }
+    },
+    {
+      "id": "lua-expressions",
+      "language": "lua",
+      "code": "local enabled = false\nlocal n = 3 + 4\nif n >= 2 then\n  enabled = not enabled\n  print(\"sample\", n)\nend\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 73,
+          "exactRanges": 3
+        },
+        "dark": {
+          "matching": 73,
+          "exactRanges": 3
+        }
+      }
+    },
+    {
+      "id": "ruby-collections",
+      "language": "ruby",
+      "code": "module Sample\n  DATA = { name: \"example\", count: 2 }\n  def self.total(values)\n    values.map { |v| v * 2 }.sum\n  end\nend\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 49,
+          "exactRanges": 6
+        },
+        "dark": {
+          "matching": 49,
+          "exactRanges": 6
+        }
+      }
+    },
+    {
+      "id": "java-method",
+      "language": "java",
+      "code": "public interface Sample {\n  default boolean active(int count) {\n    return count > 0;\n  }\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 59,
+          "exactRanges": 3
+        },
+        "dark": {
+          "matching": 59,
+          "exactRanges": 3
+        }
+      }
+    },
+    {
+      "id": "kotlin-data",
+      "language": "kotlin",
+      "code": "data class Sample(val text: String, val count: Int)\nfun active(count: Int): Boolean {\n    return count > 0\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 68,
+          "exactRanges": 3
+        },
+        "dark": {
+          "matching": 68,
+          "exactRanges": 3
+        }
+      }
+    },
+    {
+      "id": "swift-types",
+      "language": "swift",
+      "code": "enum Sample {\n    case ready(Int)\n}\nlet items: [String] = [\"one\", \"two\"]\nlet ok: Bool = items.count > 0\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 47,
+          "exactRanges": 8
+        },
+        "dark": {
+          "matching": 47,
+          "exactRanges": 8
+        }
+      }
+    },
+    {
+      "id": "csharp-types",
+      "language": "cs",
+      "code": "public record Sample(string Name, int Count);\nstatic bool Active(int count) { return count > 0; }\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 56,
+          "exactRanges": 2
+        },
+        "dark": {
+          "matching": 56,
+          "exactRanges": 2
+        }
+      }
+    },
+    {
+      "id": "powershell-variables",
+      "language": "pwsh",
+      "code": "# sample\n$items = @(\"one\", \"two\")\nif ($items.Count -gt 0) {\n    Write-Output $items.Count\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 68,
+          "exactRanges": 5
+        },
+        "dark": {
+          "matching": 68,
+          "exactRanges": 5
+        }
+      }
+    },
+    {
+      "id": "graphql-mutation",
+      "language": "graphql",
+      "code": "mutation Save($sample: String!) {\n  save(name: $sample) {\n    id\n    name\n  }\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 50,
+          "exactRanges": 5
+        },
+        "dark": {
+          "matching": 50,
+          "exactRanges": 5
+        }
+      }
+    },
+    {
+      "id": "php-types",
+      "language": "php",
+      "code": "<?php\nclass Sample {\n    public function active(int $count): bool {\n        return $count > 0;\n    }\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 65,
+          "exactRanges": 3
+        },
+        "dark": {
+          "matching": 65,
+          "exactRanges": 3
+        }
+      }
+    },
+    {
+      "id": "json5-literals",
+      "language": "json5",
+      "code": "{ \"quoted\": 0x10, unquoted: -2.5, positive: +3, empty: null, ready: false }\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 60,
+          "exactRanges": 0
+        },
+        "dark": {
+          "matching": 60,
+          "exactRanges": 0
+        }
+      }
+    },
+    {
+      "id": "jsonl-records",
+      "language": "jsonl",
+      "code": "{\"items\": [\"one\", \"two\"], \"ready\": false}\n{\"count\": 3, \"empty\": null}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 57,
+          "exactRanges": 7
+        },
+        "dark": {
+          "matching": 57,
+          "exactRanges": 7
+        }
+      }
+    },
+    {
+      "id": "terraform-object",
+      "language": "tf",
+      "code": "locals {\n  metadata = {\n    name = \"sample\"\n    active = true\n  }\n}\noutput \"name\" { value = local.metadata.name }\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 71,
+          "exactRanges": 4
+        },
+        "dark": {
+          "matching": 71,
+          "exactRanges": 4
+        }
+      }
+    }
+  ]
+}
