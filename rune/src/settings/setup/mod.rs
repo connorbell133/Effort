@@ -2,6 +2,7 @@
 //! again also reads GitHub readiness through the installed desktop's private helper.
 
 pub(super) mod view;
+pub(crate) use view::{guide, guide_popup};
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -75,6 +76,7 @@ enum History {
 #[derive(Default)]
 pub struct State {
     pub probe: Option<fn() -> Tools>,
+    pub guide_open: bool,
     link: HostStatus,
     snapshot: Option<Snapshot>,
     load: Option<(Receiver<Tools>, Instant)>,
@@ -111,6 +113,7 @@ impl State {
     }
 
     pub fn close_page(&mut self) {
+        self.guide_open = false;
         self.close_history();
         self.github.close();
     }
@@ -203,6 +206,23 @@ impl State {
 }
 
 impl Shell {
+    pub(crate) fn open_setup_guide(&mut self, tx: &mut Tx) {
+        self.global_setup.guide_open = true;
+        self.open_global_setup(tx);
+    }
+
+    pub(crate) fn close_setup_guide(&mut self, tx: &mut Tx) {
+        if self.global_setup.guide_open {
+            self.global_setup.close_page();
+            tx.focus("setup-guide", false);
+        }
+    }
+
+    pub(crate) fn open_setup_from_guide(&mut self, tx: &mut Tx) {
+        self.open_settings("setup-guide", tx);
+        self.choose_section(Section::Setup, tx);
+    }
+
     pub(super) fn open_global_setup(&mut self, tx: &mut Tx) {
         let state = &mut self.global_setup;
         state.close_history();
@@ -265,8 +285,20 @@ impl Shell {
     }
 
     pub fn poll_global_setup(&mut self, tx: &mut Tx) -> bool {
+        // The sidebar shows the same local metadata as Setup, including during startup.
+        // Credential verification remains an explicit Check again action.
+        if self.global_setup.probe.is_some()
+            && self.global_setup.snapshot.is_none()
+            && !self.global_setup.checking()
+            && !self.global_setup.failed
+        {
+            self.check_setup_tools(tx);
+            return true;
+        }
         (self.settings.as_ref().map(Settings::section) == Some(Section::Setup)
-            || self.global_setup.load.is_some())
+            || self.global_setup.guide_open
+            || self.global_setup.load.is_some()
+            || self.global_setup.snapshot.is_some())
             && self.global_setup.poll(Instant::now(), tx)
     }
 

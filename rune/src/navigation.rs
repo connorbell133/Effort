@@ -164,6 +164,9 @@ impl Shell {
                 return;
             };
             s.menu = None;
+            if s.global_setup.guide_open {
+                s.global_setup.close_page();
+            }
             if crate::theme::sidebar_is_drawer(window) {
                 if s.sidebar.drawer_open {
                     s.close_drawer(tx);
@@ -192,6 +195,9 @@ impl Shell {
     pub fn close_drawer(&mut self, tx: &mut Tx) {
         if std::mem::take(&mut self.sidebar.drawer_open) {
             self.menu = None;
+            if self.global_setup.guide_open {
+                self.global_setup.close_page();
+            }
             tx.focus("sidebar-toggle", false);
         }
     }

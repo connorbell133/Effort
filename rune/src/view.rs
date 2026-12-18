@@ -65,10 +65,17 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
             tx.request_poll();
         });
     let inset = titlebar_inset(side.is_some(), window);
+    let guide = || {
+        (s.global_setup.guide_open && (side.is_some() || s.sidebar.drawer_open)).then(|| {
+            let width = side.unwrap_or_else(|| theme::sidebar_drawer_width(window));
+            crate::settings::setup::guide_popup(&s.global_setup, width, &p)
+        })
+    };
     if let Some(archive) = s.archived_chat.current() {
         return shell
             .child(crate::archived_chat::page(s, archive, inset, &p).paint_order(-1))
-            .children(sidebar_overlay(s, grain, side.is_some(), window, &p));
+            .children(sidebar_overlay(s, grain, side.is_some(), window, &p))
+            .children(guide());
     }
     // Settings opens over an empty inset, in the conversation's and workspace panel's place; a
     // drawer the sidebar opened stays under the modal.
@@ -169,6 +176,7 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     shell
         .children(toggle)
         .children(sidebar_overlay(s, grain, shown.is_some(), window, &p))
+        .children(guide())
 }
 
 /// Whether the sidebar takes its place in the row: open (`SidebarProvider`'s `open`) in a window
@@ -295,7 +303,7 @@ fn sidebar(s: &Shell, grain: &Pixels, width: f32, drawer: bool, window: f32, p: 
         .child(sidebar_header(s, drawer, window, p))
         .child(scope_and_search(p))
         .child(sidebar_list(s, p))
-        .child(sidebar_footer(s.live.is_some(), p));
+        .child(sidebar_footer(s, p));
     if !drawer {
         let el = el.child(sidebar_rail(width, window, p));
         return if s.sidebar.collapsing {
@@ -1375,43 +1383,14 @@ fn reveal_row(key: String, tx: &mut Tx) {
 }
 
 /// `SidebarChromeFooter`: the setup guide and the settings button.
-fn sidebar_footer(live: bool, p: &Palette) -> El {
-    // This build runs no setup check, so only the fixture shows a count.
-    let (count, what) = if live {
-        (
-            "not checked",
-            "Opens the setup checklist; setup is not checked by this build.",
-        )
-    } else {
-        (
-            "0/1",
-            "Opens the setup checklist; 0/1 is the reference fixture's state, not a check of this Mac.",
-        )
-    };
-    let setup = chrome_on(col(), "setup-guide", "Setup guide", what);
+fn sidebar_footer(s: &Shell, p: &Palette) -> El {
     col()
         .key("sidebar-footer")
         .px(8.0)
         .pt(4.0)
         .pb(8.0)
         .gap(8.0)
-        .child(
-            setup
-                .border(1.0, p.border)
-                .border_layout()
-                .radius(6.0)
-                .px(10.0)
-                .py(8.0)
-                .child(
-                    row()
-                        .gap(8.0)
-                        .center_y()
-                        .child(icon(&theme::CIRCLE_ALERT, 14.0).color(p.destructive))
-                        .child(text("Setup guide").font(XS_MEDIUM).color(p.fg).grow(1.0))
-                        .child(text(count).font(XS).color(p.fg.alpha(0.7))),
-                )
-                .child(row().mt(8.0).h(2.0).radius(1.0).fill(p.muted_surface)),
-        )
+        .child(crate::settings::setup::guide(&s.global_setup, p))
         .child(row().child(icon_button(
             row()
                 .key("settings")

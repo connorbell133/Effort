@@ -284,6 +284,13 @@ fn replays_the_navigation_fixture_through_the_window() {
         }
         assert_eq!(expect["outboundCommands"], 0);
         for n in nodes.iter().filter(|n| n["role"] == "button") {
+            if n["key"] == "setup-guide" {
+                assert!(has_state(n, "collapsed"));
+                for action in ["click", "focus", "expand"] {
+                    assert!(n["actions"].as_array().unwrap().iter().any(|a| a == action));
+                }
+                continue;
+            }
             // Only local presentation acts: an effort row's menu trigger, the workspace panel's
             // toggle and its Config disclosure, and burst rows, the dashboard's tabs and Blocks
             // rows (which open a worker), Back and Forward, and
@@ -455,8 +462,10 @@ fn arrow_keys_move_through_the_sidebar_and_return_opens() {
         read(&mut rt, |s| s.nav.open_target().cloned()),
         Some(Target::worker("studio", "atlas", "b"))
     );
-    // Tab leaves the list for the sidebar's Settings, then the conversation's controls, in
+    // Tab leaves the list for the sidebar's Setup guide and Settings, then the conversation's controls, in
     // reading order.
+    press(&mut rt, Key::Tab);
+    assert_eq!(focused(&rt), ["setup-guide"]);
     press(&mut rt, Key::Tab);
     assert_eq!(focused(&rt), ["settings"]);
     press(&mut rt, Key::Tab);
