@@ -143,8 +143,9 @@ fn render(s: &Harness, _: &mut Cx<Harness>) -> El {
                         .child(text(heading.trim_start_matches("# ")).font(theme::SM_MEDIUM))
                         .child(text(rest).font(theme::MESSAGE).wrap())
                 },
-                |_, source| {
+                |_, source, _| {
                     text(source)
+                        .wrap_anywhere()
                         .font(
                             rune::tok::TextStyle::new(13.0, 400.0)
                                 .lh(13.0 * 1.375)

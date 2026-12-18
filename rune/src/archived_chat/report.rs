@@ -249,7 +249,7 @@ pub(crate) fn panel(
         &s.archived_report,
         p,
         |body, view| report_markdown(s, body, target, &context, view, p),
-        |path, body| {
+        |path, body, view| {
             let name = path.rsplit('/').next().unwrap_or("").to_ascii_lowercase();
             let language = match name.as_str() {
                 "dockerfile" | "makefile" => name.as_str(),
@@ -262,12 +262,16 @@ pub(crate) fn panel(
                 "mdx" | "mdown" | "mkd" => "markdown",
                 other => other,
             };
-            crate::code_block::view::source_text(
+            crate::code_block::view::block(
                 s,
-                target.key("file-source-code"),
+                format!("{}:{view}", target.key("file-source-frame")),
+                Some(target.key("file-source-code")),
+                0,
                 language,
                 body,
                 true,
+                &context,
+                "File pane",
                 p,
             )
         },
@@ -382,6 +386,7 @@ fn report_markdown(
             ] => crate::code_block::view::block(
                 s,
                 format!("{}:{view}:{ordinal}", target.key("file-code-block")),
+                None,
                 ordinal,
                 language,
                 code,

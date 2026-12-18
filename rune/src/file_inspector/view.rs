@@ -25,7 +25,7 @@ pub fn region<S: 'static>(
     inspector: &Inspector,
     p: &Palette,
     markdown: impl FnOnce(&str, u64) -> El,
-    source_view: impl FnOnce(&str, &str) -> El,
+    source_view: impl FnOnce(&str, &str, u64) -> El,
     dispatch: Dispatch<S>,
 ) -> Option<El> {
     let file = inspector.open.as_ref()?;
@@ -154,11 +154,11 @@ pub fn region<S: 'static>(
                     .px(16.0)
                     .py(12.0)
                     .child(markdown(source, file.view)),
-                Content::Text { text: source, .. } => col().w_full().px(12.0).py(4.0).child(
-                    source_view(file.display_path(), source)
-                        .w_full()
-                        .wrap_anywhere(),
-                ),
+                Content::Text { text: source, .. } => col()
+                    .w_full()
+                    .px(12.0)
+                    .py(4.0)
+                    .child(source_view(file.display_path(), source, file.view).w_full()),
                 #[cfg(test)]
                 Content::Image(pixels) => {
                     let (width, height) = pixels.size();
@@ -191,6 +191,8 @@ pub fn region<S: 'static>(
                         .min_h(0.0)
                         .w_full()
                         .scroll(ScrollSpec::default())
+                        .scroll_edge_fade(24.0)
+                        .scroll_margin(24.0)
                         .child(inner),
                 )
         }

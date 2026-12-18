@@ -72,6 +72,7 @@ pub fn message(
                 block(
                     s,
                     format!("{base}:{ordinal}"),
+                    None,
                     ordinal,
                     language,
                     code,
@@ -109,6 +110,7 @@ pub fn message(
                 block(
                     s,
                     format!("{base}:{}", fences - 1),
+                    None,
                     fences - 1,
                     language,
                     &code,
@@ -151,6 +153,7 @@ fn prose(body: &str, key: String, p: &Palette) -> El {
 pub(crate) fn block(
     s: &Shell,
     key: String,
+    source_key: Option<String>,
     ordinal: usize,
     language: &str,
     code: &str,
@@ -161,6 +164,9 @@ pub(crate) fn block(
 ) -> El {
     let wrapped = s.code.wrapped(&key);
     let copied = s.code.copied(&key);
+    // An entire File source keeps its established exact text identity, distinct from the
+    // frame and per-file wrap/copy controls. Its text still wraps at arbitrary long tokens.
+    let file_source = source_key.is_some();
     // A fence's info string is untrusted message text. Include only known language labels
     // in help; even an unknown label is distinguished by its one-based fence number.
     let language_label = language.to_ascii_lowercase();
@@ -241,7 +247,12 @@ pub(crate) fn block(
         p,
     )
     .on_press({
-        let (key, code) = (key.clone(), code.to_owned());
+        let copied_text = if file_source {
+            code.strip_suffix('\n').unwrap_or(code)
+        } else {
+            code
+        };
+        let (key, code) = (key.clone(), copied_text.to_owned());
         move |s: &mut Shell, tx: &mut Tx| s.copy_code(key.clone(), code.clone(), tx)
     });
     let header = row()
@@ -267,9 +278,21 @@ pub(crate) fn block(
                 .child(wrap)
                 .child(copy),
         );
-    let ink = source_text(s, format!("{key}:code"), language, code, settled, p);
+    let ink = source_text(
+        s,
+        source_key.unwrap_or_else(|| format!("{key}:code")),
+        language,
+        code,
+        settled,
+        p,
+    );
     let code = if wrapped {
-        col().px(14.4).py(12.8).child(ink.wrap())
+        let ink = if file_source {
+            ink.wrap_anywhere()
+        } else {
+            ink.wrap()
+        };
+        col().px(14.4).py(12.8).child(ink)
     } else {
         col()
             .key(format!("{key}:scroll"))
@@ -294,9 +317,9 @@ pub(crate) fn block(
     .border_layout()
 }
 
-/// The selectable, syntax-colored source is shared by fences and the read-only File source
-/// surface. Large or unsupported sources retain the exact text and fall back to plain ink.
-pub(crate) fn source_text(
+/// Selectable, syntax-colored text shared by all read-only code frames. Large or unsupported
+/// sources retain the exact text and fall back to plain ink.
+fn source_text(
     s: &Shell,
     key: String,
     language: &str,
