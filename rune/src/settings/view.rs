@@ -21,7 +21,7 @@ use crate::model::Target;
 use crate::theme::{self, Palette, SM, SM_MEDIUM, XS, XS_MEDIUM};
 
 /// `text-base font-semibold` section titles.
-pub(super) const BASE_SEMIBOLD: rune::tok::TextStyle =
+pub(crate) const BASE_SEMIBOLD: rune::tok::TextStyle =
     rune::tok::TextStyle::new(16.0, 600.0).lh(24.0);
 /// `max-w-4xl`.
 const PAGE_MAX_W: f32 = 896.0;
@@ -992,7 +992,7 @@ pub fn discard_dialog(state: &State, p: &Palette) -> Option<El> {
 }
 
 /// `SettingsSection` around a [`card`].
-pub(super) fn group(key: &str, title: &str, description: &str, rows: Vec<El>, p: &Palette) -> El {
+pub(crate) fn group(key: &str, title: &str, description: &str, rows: Vec<El>, p: &Palette) -> El {
     section(key.to_owned(), title, description, None, p).child(card(key, rows, p))
 }
 

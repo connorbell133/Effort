@@ -530,27 +530,32 @@ fn scope_and_search(s: &Shell, p: &Palette) -> El {
         .gap(4.0)
         .child(select)
         .child(
-            row().gap(4.0).center_y().child(search).child(icon_button(
-                row()
-                    .key("new-effort")
-                    .role("button")
-                    .label("New effort")
-                    .description(
-                        "Open the new effort form. Starting the effort is a separate action.",
-                    )
-                    .focusable(true)
-                    .press_on_return()
-                    .hover_fill(p.accent)
-                    .focus_ring(2.0, -2.0, p.ring)
-                    .on_press(|s: &mut Shell, tx: &mut Tx| {
-                        let project = s.shown_project().cloned();
-                        s.open_provision_page(Selection::NewEffort(project), tx);
-                    }),
-                &theme::PLUS,
-                28.0,
-                16.0,
-                p.sidebar_icon,
-            )),
+            row()
+                .key("sidebar-search-actions")
+                .gap(4.0)
+                .center_y()
+                .child(search)
+                .child(icon_button(
+                    row()
+                        .key("new-effort")
+                        .role("button")
+                        .label("New effort")
+                        .description(
+                            "Open the new effort form. Starting the effort is a separate action.",
+                        )
+                        .focusable(true)
+                        .press_on_return()
+                        .hover_fill(p.accent)
+                        .focus_ring(2.0, -2.0, p.ring)
+                        .on_press(|s: &mut Shell, tx: &mut Tx| {
+                            let project = s.shown_project().cloned();
+                            s.open_provision_page(Selection::NewEffort(project), tx);
+                        }),
+                    &theme::PLUS,
+                    28.0,
+                    16.0,
+                    p.sidebar_icon,
+                )),
         )
 }
 
@@ -706,6 +711,7 @@ fn session_row(
     }
     let fold_key = target.key("session");
     let mut trailing = row()
+        .key(target.key("session-row-actions"))
         .pin(None, Some(4.0), Some(6.0), None) // absolute inset-y-0 end-1.5, items-center
         .child(icon_button(
             row()
@@ -765,6 +771,7 @@ fn session_row(
         );
     }
     row()
+        .key(target.key("session-row"))
         .mt(8.0) // mt-2
         .hover_group_pointer()
         .child(option)

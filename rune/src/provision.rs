@@ -15,8 +15,16 @@ use crate::model::{ProjectRef, Selection, SessionKind, Target};
 pub use view::{adopt_controls, page, project_picker, status};
 
 impl ProjectRef {
+    fn same_project(&self, other: &Self) -> bool {
+        self.host == other.host && self.root == other.root
+    }
+
     fn contains(&self, member: &crate::dashboard::Listing) -> bool {
-        member.host == self.host && member.project.as_deref() == Some(self.key.as_str())
+        member
+            .project
+            .as_deref()
+            .and_then(|key| Self::from_key(&member.host, key))
+            .is_some_and(|project| self.same_project(&project))
     }
 }
 
@@ -451,7 +459,8 @@ impl Shell {
                 Ok("effort.create")
             }
             (IntentKind::Lead(project), Reply::Inspected { key, .. })
-                if key == project.key || project.key == project.root =>
+                if ProjectRef::from_key("local", &key)
+                    .is_some_and(|confirmed| project.same_project(&confirmed)) =>
             {
                 intent.params["expectedProject"] = key.into();
                 Ok("project.lead.open")

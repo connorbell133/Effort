@@ -167,7 +167,11 @@ fn selection(link: &str, hosts: &[(String, HostState)]) -> Selection {
         })
     };
     if path == "/new" {
-        let project = query("project").as_deref().and_then(ProjectRef::parse);
+        let project = query("project").and_then(|key| {
+            // The renderer serializes the picker key as a JSON string in the search params.
+            let key = serde_json::from_str::<String>(&key).unwrap_or(key);
+            ProjectRef::parse(&key)
+        });
         return Selection::NewEffort(project);
     }
     if let Some(segment) = path.strip_prefix("/projects/") {

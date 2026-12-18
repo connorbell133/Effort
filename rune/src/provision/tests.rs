@@ -5,7 +5,7 @@ use rune::a11y::Action;
 use serde_json::json;
 
 use super::*;
-use crate::tests::{act, node, pump, read, tree, window_sized};
+use crate::tests::{act, node, pump, read, rect, tree, window_sized};
 
 const RELAY: &str = include_str!("../../../tests/fixtures/rune/project-launch-relay.py");
 
@@ -53,6 +53,15 @@ fn project_navigation_and_new_effort_use_owner_inspection_and_recovery() {
     act(&mut rt, "project-new-effort", Action::Click);
     let field = node(&tree(&rt), "new-effort-dir").unwrap();
     assert_eq!(field["value"], root);
+    let name = rect(&rt, "new-effort-name");
+    let dir = rect(&rt, "new-effort-dir");
+    let model_panel = rect(&rt, "new-effort-model-panel");
+    assert_eq!([name[0], name[2], name[3]], [552.0, 448.0, 28.0]);
+    assert_eq!([dir[0], dir[2], dir[3]], [552.0, 448.0, 28.0]);
+    assert_eq!(
+        [model_panel[0], model_panel[2], model_panel[3]],
+        [552.0, 448.0, 192.0]
+    );
     rt.update(|s, tx| {
         s.back(tx);
     });
@@ -153,4 +162,68 @@ fn remote_project_never_prefills_a_remote_filesystem_path() {
             .iter()
             .any(|act| act == "click")
     );
+}
+
+#[test]
+fn electron_project_links_resolve_owner_members_and_prefill_only_local_paths() {
+    let (mut rt, root) = window("complete");
+    let canonical = json!(["local", root]).to_string();
+    rt.update(|s, tx| s.follow(&format!("/projects/{}", encode(&canonical)), tx));
+    rt.frame(0.0);
+    let nodes = tree(&rt);
+    assert!(node(&nodes, "project-member:local:Atlas").is_some());
+    assert!(node(&nodes, "session:local:Scratch").is_none());
+    let member = rect(&rt, "project-member:local:Atlas");
+    let group = rect(&rt, "project-named-efforts-group");
+    assert_eq!(group[0], 296.0);
+    assert_eq!(member[3], 44.0);
+    assert!(member[0] >= group[0] && member[0] + member[2] <= group[0] + group[2]);
+
+    let picker_key = json!(["local", canonical]).to_string();
+    let serialized_query = json!(picker_key).to_string();
+    rt.update(|s, tx| s.follow(&format!("/new?project={}", encode(&serialized_query)), tx));
+    rt.frame(0.0);
+    assert_eq!(node(&tree(&rt), "new-effort-dir").unwrap()["value"], root);
+}
+
+#[test]
+fn project_picker_keeps_stable_siblings_and_selects_the_remote_namesake() {
+    let (mut rt, root) = window("complete");
+    rt.update(|s, _| {
+        s.nav
+            .hosts
+            .push(("studio".into(), crate::model::HostState::Available));
+        let mut peer = s
+            .dashboard
+            .portfolio
+            .iter()
+            .find(|e| e.name == "Atlas")
+            .unwrap()
+            .clone();
+        peer.host = "studio".into();
+        s.dashboard.portfolio.push(peer);
+    });
+    rt.frame(0.0);
+    let owner_key = json!(["local", root]).to_string();
+    let remote_option = format!("project-open:{}", json!(["studio", owner_key]));
+    assert!(node(&tree(&rt), &remote_option).is_none());
+    act(&mut rt, "project-scope", Action::Click);
+    assert!(node(&tree(&rt), &remote_option).is_some());
+    let _ = rect(&rt, "project-scope-stack");
+    let _ = rect(&rt, "sidebar-search-actions");
+    let _ = rect(&rt, "session-row:local:Atlas");
+    act(&mut rt, &remote_option, Action::Click);
+    let nodes = tree(&rt);
+    assert!(node(&nodes, &remote_option).is_none());
+    assert!(node(&nodes, "project-member:studio:Atlas").is_some());
+    assert!(node(&nodes, "project-member:local:Atlas").is_none());
+    let _ = rect(&rt, "project-scope-stack");
+    let _ = rect(&rt, "sidebar-search-actions");
+
+    let route = json!(["studio", root]).to_string();
+    rt.update(|s, tx| s.follow(&format!("/projects/{}", encode(&route)), tx));
+    rt.frame(0.0);
+    let nodes = tree(&rt);
+    assert!(node(&nodes, "project-member:studio:Atlas").is_some());
+    assert!(node(&nodes, "project-member:local:Atlas").is_none());
 }
