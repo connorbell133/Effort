@@ -88,6 +88,17 @@ fn mixed_recorded_markdown_preserves_tool_rows_fences_links_and_live_identity() 
         node(&nodes, &format!("{second_fence}:code")).unwrap()["name"],
         "second synthetic line"
     );
+    for (key, name) in [
+        (&first_fence, "code block 1 (sh)"),
+        (&second_fence, "code block 2 (text)"),
+    ] {
+        for action in ["wrap", "copy"] {
+            let control = node(&nodes, &format!("{key}:{action}")).unwrap();
+            let help = control["description"].as_str().unwrap();
+            assert!(help.contains(name), "{help}");
+            assert!(!help.contains("synthetic line"), "{help}");
+        }
+    }
     assert!(!has_state(&node(&nodes, &folded).unwrap(), "expanded"));
 
     let prose = &original[4].text;
@@ -100,14 +111,18 @@ fn mixed_recorded_markdown_preserves_tool_rows_fences_links_and_live_identity() 
             )
         })
         .collect();
-    let descriptions = node(&nodes, &paragraph).unwrap()["description"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    assert!(descriptions.contains("docs: Opens link 1 to example.com"));
-    assert!(descriptions.contains("docs: Opens link 2 to example.com"));
+    assert_eq!(
+        node(&nodes, &paragraph).unwrap()["name"],
+        "A bold and italic inline example. docs and docs."
+    );
     for (index, link) in link_keys.iter().enumerate() {
-        assert_eq!(node(&nodes, link).unwrap()["name"], "docs");
+        assert_eq!(
+            node(&nodes, link).unwrap()["name"],
+            format!(
+                "docs — Opens link {} to example.com from Worker B in Atlas on host local in the default browser.",
+                index + 1
+            )
+        );
         act(&mut rt, link, Action::Click);
         assert_eq!(
             rt.take_url_requests(),
@@ -176,8 +191,14 @@ fn mixed_recorded_markdown_preserves_tool_rows_fences_links_and_live_identity() 
             .next_back(),
         Some("Finished synthetic example.")
     );
-    for key in &link_keys {
-        assert_eq!(node(&nodes, key).unwrap()["name"], "docs");
+    for (index, key) in link_keys.iter().enumerate() {
+        assert_eq!(
+            node(&nodes, key).unwrap()["name"],
+            format!(
+                "docs — Opens link {} to example.com from Worker B in Atlas on host local in the default browser.",
+                index + 1
+            )
+        );
     }
     // Keyboard activation still targets the same source link after a prepend and append.
     act(&mut rt, &link_keys[1], Action::Focus);
@@ -193,7 +214,7 @@ fn mixed_recorded_markdown_preserves_tool_rows_fences_links_and_live_identity() 
 fn legacy_fence_disagreement_keeps_original_ordinals_and_copy_source() {
     let mut rt = window_sized((960.0, 600.0));
     let target = Target::worker("local", "atlas", "b");
-    let body = "- Item\n\n  ```sh\n  nested\n  ```\n\n```text\ntop-level\n```";
+    let body = "- Item\n\n  ```private-synthetic-label\n  nested\n  ```\n\n```text\ntop-level\n```";
     rt.update(|s, _| {
         s.nav
             .sessions
@@ -215,6 +236,12 @@ fn legacy_fence_disagreement_keeps_original_ordinals_and_copy_source() {
         node(&tree, &format!("{base}:1:code")).unwrap()["name"],
         "top-level"
     );
+    let help = node(&tree, &format!("{base}:0:copy")).unwrap()["description"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(help.contains("code block 1"));
+    assert!(!help.contains("private-synthetic-label"));
 }
 
 fn code<'a>(language: &'a str, code: &'a str) -> Part<'a> {

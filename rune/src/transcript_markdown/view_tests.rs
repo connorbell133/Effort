@@ -267,7 +267,6 @@ fn repeated_link_labels_have_distinct_ids_help_and_safe_activation() {
             );
             let matches: Vec<_> = links.iter().filter(|node| node["key"] == key).collect();
             assert_eq!(matches.len(), 1, "{key}: {tree}");
-            assert_eq!(matches[0]["name"], "docs");
             // Hover each separate link's actual accessibility box. Rune's inline link help
             // uses the existing pointer tooltip with the application's default HelpLook.
             let bounds = matches[0]["bounds"].as_array().unwrap();
@@ -287,15 +286,11 @@ fn repeated_link_labels_have_distinct_ids_help_and_safe_activation() {
                     conversation(host)
                 )
             };
-            let parent = all
-                .iter()
-                .find(|node| node["key"] == format!("{}:0", root(host)))
-                .unwrap();
-            assert!(
-                parent["description"]
-                    .as_str()
-                    .unwrap()
-                    .contains(&format!("docs: {help}"))
+            assert_eq!(matches[0]["name"], format!("docs — {help}"));
+            let paragraph = element(&rt, &format!("{}:0", root(host)));
+            assert_eq!(
+                paragraph.text.as_deref(),
+                Some("docs and docs or docs. unsafe")
             );
             // The pinned Rune inline Link supplies help through its own focused/hover tooltip.
             let tip = rt.help_tooltip().map(|(text, _)| text.to_owned());
@@ -319,6 +314,27 @@ fn repeated_link_labels_have_distinct_ids_help_and_safe_activation() {
             ][index];
             assert_eq!(rt.take_url_requests(), [destination]);
         }
+        let key = format!("{}:0", root(host));
+        let paint = rt.frame_snapshot(0.0).snapshot;
+        let visible_links: Vec<_> = paint
+            .commands
+            .iter()
+            .filter_map(|command| match command {
+                PaintCommand::Text(run)
+                    if run.key.as_deref() == Some(key.as_str()) && run.link_url.is_some() =>
+                {
+                    Some(&run.display[run.bytes.clone()])
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(visible_links, ["docs", "docs", "docs"]);
+        rt.update(|_, tx| tx.select_all_text(key.clone()));
+        rt.frame(0.0);
+        assert_eq!(
+            rt.selected_text().as_deref(),
+            Some("docs and docs or docs. unsafe")
+        );
     }
 }
 

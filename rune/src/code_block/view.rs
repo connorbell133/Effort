@@ -63,7 +63,15 @@ pub fn message(
                     .is_some_and(|expected| *expected == part)
             {
                 matched += 1;
-                block(s, format!("{base}:{ordinal}"), language, code, to, p)
+                block(
+                    s,
+                    format!("{base}:{ordinal}"),
+                    ordinal,
+                    language,
+                    code,
+                    to,
+                    p,
+                )
             } else {
                 compatible = false;
                 rune::el()
@@ -86,7 +94,15 @@ pub fn message(
             Part::Prose(t) => prose(t, format!("{key}:{n}"), p),
             Part::Code { language, code } => {
                 fences += 1;
-                block(s, format!("{base}:{}", fences - 1), language, &code, to, p)
+                block(
+                    s,
+                    format!("{base}:{}", fences - 1),
+                    fences - 1,
+                    language,
+                    &code,
+                    to,
+                    p,
+                )
             }
         });
     }
@@ -117,14 +133,35 @@ fn prose(body: &str, key: String, p: &Palette) -> El {
 /// `border-transparent bg-input/32`; its header (`pt-1.5 pr-1.5 pl-3`, the language in
 /// `--contrast-foreground` at 72 %), then the code with `pre`'s `0.8rem 0.9rem` padding,
 /// wrapped (`pre-wrap`, `overflow-wrap: anywhere`) or scrolling sideways.
-fn block(s: &Shell, key: String, language: &str, code: &str, to: &str, p: &Palette) -> El {
+fn block(
+    s: &Shell,
+    key: String,
+    ordinal: usize,
+    language: &str,
+    code: &str,
+    to: &str,
+    p: &Palette,
+) -> El {
     let wrapped = s.code.wrapped(&key);
     let copied = s.code.copied(&key);
+    // A fence's info string is untrusted message text. Include only known language labels
+    // in help; even an unknown label is distinguished by its one-based fence number.
+    let language_label = language.to_ascii_lowercase();
+    let name = match language_label.as_str() {
+        "sh" | "bash" | "shell" | "zsh" | "fish" | "powershell" | "ps1" | "rust" | "rs"
+        | "python" | "py" | "javascript" | "js" | "typescript" | "ts" | "tsx" | "jsx" | "json"
+        | "jsonc" | "yaml" | "yml" | "toml" | "xml" | "html" | "css" | "sql" | "go" | "c"
+        | "cpp" | "c++" | "csharp" | "cs" | "java" | "kotlin" | "swift" | "ruby" | "rb" | "php"
+        | "lua" | "markdown" | "md" | "diff" | "text" | "plaintext" => {
+            format!("code block {} ({language_label})", ordinal + 1)
+        }
+        _ => format!("code block {}", ordinal + 1),
+    };
     let wrap = icon_button(
         format!("{key}:wrap"),
         if wrapped { "Disable line wrap" } else { "Wrap lines" },
         format!(
-            "Wraps the long lines of this code block from {to} to the transcript's width; off, the block scrolls sideways. Changes only this window's view."
+            "Wraps the long lines of {name} from {to} to the transcript's width; off, the block scrolls sideways. Changes only this window's view."
         ),
         &theme::TEXT_WRAP,
         wrapped,
@@ -138,7 +175,7 @@ fn block(s: &Shell, key: String, language: &str, code: &str, to: &str, p: &Palet
     let copy = icon_button(
         format!("{key}:copy"),
         if copied { "Copied" } else { "Copy code" },
-        format!("Copies this code block from {to} to the clipboard. Runs nothing."),
+        format!("Copies {name} from {to} to the clipboard. Runs nothing."),
         if copied { &theme::CHECK } else { &theme::COPY },
         false,
         p,

@@ -246,7 +246,6 @@ impl Context<'_> {
         }
         let mut actions = Vec::new();
         let mut links = Vec::new();
-        let mut descriptions = Vec::new();
         for link in &content.links {
             let ordinal = self.link_ordinal.get() + 1;
             let Some(access) = link.target.accessibility(
@@ -261,11 +260,13 @@ impl Context<'_> {
             self.link_ordinal.set(ordinal);
             spans.push(Span::new(link.range.start, link.range.end).color(p.info));
             let destination = link.target.destination().to_owned();
-            descriptions.push(format!("{}: {}", access.label, access.help));
             links.push(
                 Link::new(link.range.clone(), access.id.clone())
                     .href(destination.clone())
-                    .label(access.label)
+                    // The pinned native Rune bridge omits Link.help from inline AX nodes.
+                    // Expose the context on each individually targetable AX name. Link.label
+                    // does not change the selectable authored text or laid-out glyphs.
+                    .label(format!("{} — {}", access.label, access.help))
                     .help(access.help)
                     .hover(LinkPaint::new().underline(p.info))
                     .focused(LinkPaint::new().underline(p.info)),
@@ -289,10 +290,6 @@ impl Context<'_> {
         }
         if !actions.is_empty() {
             view = view
-                // The pinned Rune revision publishes link help as a tooltip, but not as native
-                // per-link AXDescription. The text node also exposes each distinct description
-                // to native readers, while the inline links preserve selection and their names.
-                .description(descriptions.join("\n"))
                 .link_menu(false)
                 .on_link(move |_: &mut S, id, tx: &mut Tx| {
                     if let Some((_, url)) = actions.iter().find(|(key, _)| key == id) {
