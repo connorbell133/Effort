@@ -772,6 +772,13 @@ fn blocks(target: &Target, home: &super::home::Home, p: &Palette) -> El {
             }
             description = format!("{description} {words}");
         }
+        if !description.ends_with('.') {
+            description.push('.');
+        }
+        description.push_str(&format!(
+            " Open {}'s chat (worker {}) in {} on host {}.",
+            block.name, block.id, target.session, target.host
+        ));
         // The harness it runs, as the sidebar marks it; one whose harness is unknown keeps its
         // role's icon (`ROLE_ICON`).
         let mark = match &detail.harness {
@@ -818,6 +825,7 @@ fn blocks(target: &Target, home: &super::home::Home, p: &Palette) -> El {
                         .label(block.name.clone())
                         .description(description)
                         .focusable(true)
+                        .press_on_return()
                         .focus_ring(2.0, -2.0, p.ring)
                         .on_press(move |s: &mut Shell, tx: &mut Tx| s.open(open.clone(), tx))
                         .grow(1.0)
@@ -964,7 +972,17 @@ fn checkout_map(s: &Shell, target: &Target, p: &Palette) -> El {
                 parent_key,
                 count,
                 open,
-            } => fold_row(target, r, parent_key, *count, *open, p),
+            } => fold_row(
+                target,
+                r,
+                parent_key,
+                lanes
+                    .iter()
+                    .find(|lane| lane.key.as_str() == parent_key.as_str()),
+                *count,
+                *open,
+                p,
+            ),
             RowKind::Lane(l) => lane_row(s, target, r, l, &lanes, down, p),
         });
     }
@@ -1060,12 +1078,36 @@ fn fold_row(
     target: &Target,
     r: &map::Row,
     parent_key: &str,
+    parent: Option<&Lane>,
     count: usize,
     open: bool,
     p: &Palette,
 ) -> El {
     let toggle = parent_key.to_owned();
-    let noun = if count == 1 { "checkout" } else { "checkouts" };
+    let (noun, reason) = if count == 1 {
+        (
+            "checkout",
+            "Its PR is merged or closed and nobody works in it.",
+        )
+    } else {
+        (
+            "checkouts",
+            "Their PRs are merged or closed and nobody works in them.",
+        )
+    };
+    let lane = parent.map_or_else(
+        || format!("checkout lane {parent_key}"),
+        |lane| {
+            format!(
+                "checkout {} ({}) on host {}",
+                lane.name, lane.checkout.path, lane.host
+            )
+        },
+    );
+    let scope = format!(
+        "{lane} in the dashboard for {} on host {}",
+        target.session, target.host
+    );
     row()
         .key(item_key("checkout-fold", target, parent_key))
         .role("listitem")
@@ -1078,12 +1120,13 @@ fn fold_row(
                 .role("button")
                 .label(format!("{count} finished {noun}"))
                 .description(if open {
-                    format!("Folds the {count} finished {noun} under this lane again.")
+                    format!("Fold the {count} finished {noun} under {scope} again.")
                 } else {
-                    format!("Shows the {count} finished {noun} whose PR is merged or closed and nobody works in.")
+                    format!("Show the {count} finished {noun} under {scope}. {reason}")
                 })
                 .expanded(open)
                 .focusable(true)
+                .press_on_return()
                 .focus_ring(2.0, -2.0, p.ring)
                 .on_press(move |s: &mut Shell, _: &mut Tx| {
                     if !s.dashboard.expanded.remove(&toggle) {
@@ -1094,11 +1137,24 @@ fn fold_row(
                 .gap(4.0)
                 .center_y()
                 .radius(4.0)
-                .child(icon(if open { &theme::CHEVRON_DOWN } else { &theme::CHEVRON_RIGHT }, 14.0).color(p.muted))
                 .child(
-                    text(format!("{count} finished {noun}{}", if open { " · fold" } else { "" }))
-                        .font(XS)
-                        .color(p.muted),
+                    icon(
+                        if open {
+                            &theme::CHEVRON_DOWN
+                        } else {
+                            &theme::CHEVRON_RIGHT
+                        },
+                        14.0,
+                    )
+                    .color(p.muted),
+                )
+                .child(
+                    text(format!(
+                        "{count} finished {noun}{}",
+                        if open { " · fold" } else { "" }
+                    ))
+                    .font(XS)
+                    .color(p.muted),
                 ),
         )
 }
