@@ -293,7 +293,31 @@ pub fn rows(
                                 p,
                             )
                         });
-                    let lane = presentation::cards(&cards, attached, &context, open, &press, p);
+                    let sender_name = |sender: &Target| {
+                        let worker = s.nav.worker(sender)?;
+                        let name = if worker.role.as_deref() == Some("orchestrator") {
+                            if s.dashboard
+                                .listing(sender)
+                                .is_some_and(|listing| listing.project_lead)
+                            {
+                                "Team Lead"
+                            } else {
+                                "Orchestrator"
+                            }
+                        } else {
+                            &worker.name
+                        };
+                        Some(name.to_owned())
+                    };
+                    let lane = presentation::cards(
+                        &cards,
+                        &sender_name,
+                        attached,
+                        &context,
+                        open,
+                        &press,
+                        p,
+                    );
                     if let Some(id) = id {
                         lane.key(format!(
                             "{}:row",

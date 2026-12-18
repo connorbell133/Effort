@@ -234,6 +234,8 @@ impl<'a> Action<'a> {
 pub struct Card<'a> {
     pub title: String,
     pub received: bool,
+    /// The recorded sender identity, independent of whether its conversation can be opened.
+    pub sender: Option<Target>,
     pub action: &'a Action<'a>,
     pub text: Option<&'a str>,
     pub report_path: Option<&'a str>,
@@ -351,9 +353,15 @@ impl<'a> Timeline<'a> {
                     .as_ref()
                     .and_then(|_| action.destination(self.target))
                     .filter(|t| available.contains(t));
+                let received = action.received(self.target);
                 Card {
                     title: action.title(self.target),
-                    received: action.received(self.target),
+                    received,
+                    sender: if received {
+                        action.sender(self.target)
+                    } else {
+                        None
+                    },
                     action,
                     key,
                     route,

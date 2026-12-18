@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use rune::{Color, Cursor, El, ScrollSpec, Tx, col, icon, row, text, tok::Family, tok::TextStyle};
 
+use crate::model::Target;
 use crate::theme::{self, Palette};
 
 use super::projected::{ActionKind, Card, Disclosure};
@@ -300,6 +301,7 @@ pub fn special<S: 'static>(
 
 pub fn cards<S: 'static>(
     cards: &[Card<'_>],
+    sender_name: &impl Fn(&Target) -> Option<String>,
     attached_work: Option<El>,
     context: &str,
     open: &HashSet<String>,
@@ -333,7 +335,7 @@ pub fn cards<S: 'static>(
             ActionKind::Send => {
                 lane = lane.child(
                     section
-                        .child(send_destination(card, press, p))
+                        .child(send_destination(card, sender_name, press, p))
                         .child(send_text(card, context, open, press, p)),
                 );
                 continue;
@@ -480,18 +482,33 @@ fn note_destination<S: 'static>(card: &Card<'_>, press: &Press<S>, p: &Palette) 
     }
 }
 
-fn send_destination<S: 'static>(card: &Card<'_>, press: &Press<S>, p: &Palette) -> El {
+fn send_destination<S: 'static>(
+    card: &Card<'_>,
+    sender_name: &impl Fn(&Target) -> Option<String>,
+    press: &Press<S>,
+    p: &Palette,
+) -> El {
     let fields = card.action.fields;
-    let endpoint = if card.received {
+    let endpoint = if let Some(sender) = &card.sender {
+        sender_name(sender).unwrap_or_else(|| "Sender".into())
+    } else if card.received {
         match fields["by"].as_str() {
             Some("app") => "Effort app",
             Some("board") => "Board",
             _ => "Sender unknown",
         }
+        .into()
     } else {
-        fields["name"].as_str().unwrap_or("Recipient unknown")
+        fields["name"]
+            .as_str()
+            .unwrap_or("Recipient unknown")
+            .to_owned()
     };
-    let effort = card.route.as_ref().map(|target| target.session.as_str());
+    let effort = card
+        .sender
+        .as_ref()
+        .or(card.route.as_ref())
+        .map(|target| target.session.as_str());
     let caption = effort.unwrap_or("Received in this conversation");
     let mut row = destination_row()
         .child(
