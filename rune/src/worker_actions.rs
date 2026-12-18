@@ -3,8 +3,53 @@ pub(crate) mod open_rex;
 use std::collections::HashSet;
 
 use crate::Shell;
-use crate::model::{InboxKind, Target};
+use crate::model::{InboxKind, Navigator, Target, Worker};
 use rune::Tx;
+
+/// `Sidebar.logic.closeVerb`: the two user-facing names of the same exact owner close action.
+pub(crate) fn close_verb(worker: &Worker) -> Option<&'static str> {
+    match worker.role.as_deref() {
+        Some("agent" | "recorder") => Some("Retire"),
+        Some("service" | "shell") => Some("Stop"),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CloseTarget {
+    pub target: Target,
+    pub name: String,
+    pub role: String,
+    pub verb: &'static str,
+}
+
+/// The exact visible recipients of a close confirmation. Role and identity come from the same
+/// host-qualified inventory row; a duplicate or disappeared block cannot join the action.
+pub(crate) fn close_targets(
+    nav: &Navigator,
+    scope: &Target,
+    targets: &[Target],
+) -> Vec<CloseTarget> {
+    targets
+        .iter()
+        .filter(|target| target.host == scope.host && target.session == scope.session)
+        .filter_map(|target| {
+            let id = target.worker.as_deref()?;
+            let session = nav.session(&target.host, &target.session)?;
+            let mut matches = session.workers.iter().filter(|row| row.id == id);
+            let worker = matches.next()?;
+            if matches.next().is_some() {
+                return None;
+            }
+            Some(CloseTarget {
+                target: target.clone(),
+                name: worker.name.clone(),
+                role: worker.role.clone()?,
+                verb: close_verb(worker)?,
+            })
+        })
+        .collect()
+}
 
 #[derive(Default)]
 pub(crate) struct WorkerSelection {
@@ -27,6 +72,22 @@ impl WorkerSelection {
 
     pub(crate) fn forget_scope(&mut self, target: &Target) {
         if self.in_scope(target) {
+            *self = Self::default();
+        }
+    }
+
+    /// A successful exact close removes only its own selection. Cancel and uncertain outcomes
+    /// leave the other inspected rows alone.
+    pub(crate) fn forget_target(&mut self, target: &Target) {
+        if !self.contains(target) {
+            return;
+        }
+        let id = target.worker.as_ref().expect("selected worker");
+        self.ids.remove(id);
+        if self.anchor.as_ref() == Some(id) {
+            self.anchor = None;
+        }
+        if self.ids.is_empty() {
             *self = Self::default();
         }
     }
@@ -148,6 +209,124 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn close_intents_keep_eligible_exact_roles_and_namesake_host_ids() {
+        let mut shell = Shell::from_fixture();
+        let a = Target::worker("local", "atlas", "block:a");
+        let b = Target::worker("local", "atlas", "block:b");
+        let lead = Target::worker("local", "atlas", "block:lead");
+        let namesake = Target::worker("studio", "atlas", "block:b");
+        let worker = |id: &str, name: &str, role: &str| Worker {
+            id: id.into(),
+            name: name.into(),
+            role: Some(role.into()),
+            ..Worker::default()
+        };
+        let local = shell
+            .nav
+            .sessions
+            .iter_mut()
+            .find(|row| row.host == "local" && row.id == "atlas")
+            .unwrap();
+        local.workers = vec![
+            worker("block:a", "Agent A", "agent"),
+            worker("block:b", "Shell B", "shell"),
+            worker("block:lead", "Lead", "orchestrator"),
+        ];
+        let studio = shell
+            .nav
+            .sessions
+            .iter_mut()
+            .find(|row| row.host == "studio" && row.id == "atlas")
+            .unwrap();
+        studio.workers = vec![worker("block:b", "Worker B", "recorder")];
+        let targets = [a.clone(), b.clone(), lead, namesake.clone()];
+        assert_eq!(
+            close_targets(&shell.nav, &a, &targets),
+            vec![
+                CloseTarget {
+                    target: a.clone(),
+                    name: "Agent A".into(),
+                    role: "agent".into(),
+                    verb: "Retire"
+                },
+                CloseTarget {
+                    target: b.clone(),
+                    name: "Shell B".into(),
+                    role: "shell".into(),
+                    verb: "Stop"
+                },
+            ]
+        );
+        assert_eq!(
+            close_targets(&shell.nav, &namesake, &targets),
+            vec![CloseTarget {
+                target: namesake,
+                name: "Worker B".into(),
+                role: "recorder".into(),
+                verb: "Retire"
+            }]
+        );
+        let local = shell
+            .nav
+            .sessions
+            .iter_mut()
+            .find(|row| row.host == "local" && row.id == "atlas")
+            .unwrap();
+        local.workers.push(worker("block:b", "Duplicate", "shell"));
+        assert_eq!(close_targets(&shell.nav, &a, &[a.clone(), b]).len(), 1);
+        let b = Target::worker("local", "atlas", "block:b");
+        let order = ["block:a".into(), "block:b".into()];
+        let mut selection = WorkerSelection::default();
+        selection.choose(&b, Some(&a), &order, false);
+        selection.forget_target(&Target::worker("studio", "atlas", "block:b"));
+        assert!(selection.contains(&a) && selection.contains(&b));
+        selection.forget_target(&b);
+        assert!(selection.contains(&a) && !selection.contains(&b));
+    }
+
+    #[test]
+    fn disabled_close_control_describes_exact_recipient_and_archive_effect() {
+        use crate::tests::{act, has_state, node, tree, window_sized};
+        use rune::a11y::Action;
+        let mut rt = window_sized((1280., 820.));
+        let local = Target::worker("local", "atlas", "block:b");
+        let studio = Target::worker("studio", "atlas", "block:b");
+        rt.update(|s, _| {
+            for session in &mut s.nav.sessions {
+                if session.id == "atlas"
+                    && let Some(worker) = session.workers.iter_mut().find(|w| w.id == "b")
+                {
+                    worker.id = "block:b".into();
+                    worker.role = Some(
+                        if session.host == "local" {
+                            "shell"
+                        } else {
+                            "agent"
+                        }
+                        .into(),
+                    );
+                }
+            }
+        });
+        rt.frame(0.);
+        for (target, label) in [(&local, "Stop…"), (&studio, "Retire…")] {
+            act(&mut rt, &target.key("row-menu"), Action::Click);
+            let close = node(&tree(&rt), &target.key("worker-retire")).unwrap();
+            assert_eq!(close["name"], label);
+            assert!(has_state(&close, "disabled"));
+            let help = close["description"].as_str().unwrap();
+            assert!(
+                help.contains("block:b")
+                    && help.contains(&format!("host {}", target.host))
+                    && help.contains("Archived")
+                    && help.contains("Worktrees and branches stay")
+            );
+            rt.update(|s, _| s.menu = None);
+            rt.frame(0.);
+        }
+    }
+
     #[test]
     fn worker_menu_marks_and_copies_only_its_scoped_recipient() {
         use crate::model::InboxItem;

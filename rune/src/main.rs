@@ -221,6 +221,7 @@ impl Shell {
         };
         // `SidebarControl` closes the drawer on any navigation.
         if to != self.nav.selection {
+            self.dashboard.dismiss_worker_close();
             self.close_drawer(tx);
             self.provision.selection_changed();
             // `MarkdownCodeBlock` keeps wrap and Copied in the component: a worker opens with its

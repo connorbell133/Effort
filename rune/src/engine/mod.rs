@@ -101,6 +101,7 @@ pub enum Read {
     /// `upkeep.preview`: a dry run of this exact action, read-only.
     Preview {
         session: String,
+        block: Option<String>,
         action: &'static str,
     },
     Profiles {
@@ -305,6 +306,7 @@ pub enum Update {
     Preview {
         host: String,
         session: String,
+        block: Option<String>,
         action: &'static str,
         lines: Vec<String>,
         resources: Vec<PreviewResource>,
@@ -373,6 +375,24 @@ struct Link {
     writes: HashMap<u64, writes::Flight>,
     /// Unanswered settings and project setup calls.
     config: HashMap<u64, config::Pending>,
+}
+
+/// A Rex block ID accepted by the desktop and the owner.
+pub(crate) fn valid_block_id(id: &str) -> bool {
+    id.strip_prefix("block:").is_some_and(|suffix| {
+        (1..=64).contains(&suffix.len())
+            && suffix
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    })
+}
+
+/// An upkeep resource ID or fingerprint (SHA-256 hex).
+pub(crate) fn valid_fingerprint(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
 }
 
 /// The desktop keeps the last 400 lines of a screen.
@@ -579,7 +599,11 @@ impl Reads {
                 }
             }),
             Read::Board { .. } => unreachable!("Board replies are reconciled above"),
-            Read::Preview { session, action } => {
+            Read::Preview {
+                session,
+                block,
+                action,
+            } => {
                 let dry = if *action == "doctor" {
                     diagnosis(result).map(|lines| (lines, vec![]))
                 } else {
@@ -588,6 +612,7 @@ impl Reads {
                 dry.map(|(lines, resources)| Update::Preview {
                     host: host.into(),
                     session: session.clone(),
+                    block: block.clone(),
                     action,
                     lines,
                     resources,
@@ -1053,11 +1078,20 @@ impl Reads {
     }
 
     /// Reads Archive's dry run for `session` on `host`, as the dashboard's dialog asks.
-    pub fn read_preview(&mut self, host: &str, session: &str, action: &'static str) -> Vec<Update> {
+    pub fn read_preview(&mut self, target: &Target, action: &'static str) -> Vec<Update> {
+        let host = &target.host;
         let read = Read::Preview {
-            session: session.into(),
+            session: target.session.clone(),
+            block: target.worker.clone(),
             action,
         };
+        if target
+            .worker
+            .as_ref()
+            .is_some_and(|block| action != "retire" || !valid_block_id(block))
+        {
+            return vec![failed(host, read, "invalid_params")];
+        }
         if action == "doctor" && host != "local" {
             return vec![failed(host, read, "local_only")];
         }
@@ -1201,8 +1235,20 @@ impl Reads {
             Read::Preview {
                 session,
                 action: "doctor",
+                ..
             } => json!({"effort": session}),
-            Read::Preview { session, action } => json!({"effort": session, "action": action}),
+            Read::Preview {
+                session,
+                block,
+                action,
+            } => {
+                let mut params = json!({"effort": session, "action": action});
+                if let Some(block) = block {
+                    params["block"] = json!(block);
+                    params["exactBlock"] = json!(true);
+                }
+                params
+            }
             Read::Profiles { session } => json!({"effort": session}),
             Read::BurstCheck { session, profile } => json!({"effort": session, "profile": profile}),
             Read::Diff {
