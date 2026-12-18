@@ -332,6 +332,13 @@ pub(super) fn refine(
                 (0xa631be, 0xd568ea),
             );
         }
+        ("python" | "rust", "operator") if text.trim_ascii_end() == "->" => {
+            paint.push(offset..offset + text.len(), PUNCTUATION);
+        }
+        ("rust", "operator") if text.trim_ascii_end() == "+" => {
+            paint.push(offset..offset + text.len(), PUNCTUATION);
+        }
+        ("python", "string") => return python_fstring_literal(paint, text, offset, &neighbors),
         ("rust", "string") => {
             let Some((prefix, opening_end, closing, end)) = rust_delimiters(text) else {
                 return rust_split_string(paint, text, offset, &neighbors);
@@ -804,6 +811,56 @@ pub(super) fn toml_table_end(
         want_key = !want_key;
     }
     None
+}
+
+/// A native f-string opening capture retains its actual prefix. TextMate colors the storage
+/// prefix separately and treats doubled braces as escapes. A literal chunk immediately after a
+/// replacement-field delimiter has the same brace-escape scope.
+fn python_fstring_literal(
+    paint: &mut Paint,
+    text: &str,
+    offset: usize,
+    neighbors: &Neighbors<'_>,
+) -> bool {
+    let continuation = neighbors
+        .before
+        .as_ref()
+        .is_some_and(|n| n.name == "punctuation.special" && n.text == "}" && n.gap.is_empty());
+    let mut start = 0;
+    if !continuation {
+        if neighbors.before.as_ref().is_some_and(|n| {
+            n.gap.is_empty() && matches!(n.name, "string" | "string.escape" | "punctuation.special")
+        }) {
+            return false;
+        }
+        let prefix = text.bytes().take_while(u8::is_ascii_alphabetic).count();
+        if !matches!(text.as_bytes().get(prefix), Some(b'\'' | b'"'))
+            || !["f", "fr", "rf"]
+                .iter()
+                .any(|value| text[..prefix].eq_ignore_ascii_case(value))
+        {
+            return false;
+        }
+        paint.push(offset..offset + prefix, (0xa631be, 0xd568ea));
+        start = prefix;
+    }
+    let mut plain = start;
+    let bytes = text.as_bytes();
+    while start + 1 < bytes.len() {
+        if matches!(&bytes[start..start + 2], b"{{" | b"}}") {
+            paint.push(offset + plain..offset + start, STRING);
+            paint.push(offset + start..offset + start + 2, (0x16a994, 0x61d5c0));
+            start += 2;
+            plain = start;
+        } else {
+            start += 1;
+        }
+        if paint.full() {
+            return true;
+        }
+    }
+    paint.push(offset + plain..offset + text.len(), STRING);
+    true
 }
 
 /// A Rust string capture split at an adjacent escape has explicit lexer boundaries. Paint only

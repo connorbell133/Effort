@@ -15,6 +15,7 @@ use rune_highlights::{Highlighter, Lang, Token};
 
 mod boundaries;
 mod declarations;
+mod relex;
 #[cfg(test)]
 mod tests;
 
@@ -125,7 +126,7 @@ impl Painter {
         if provisional {
             return Rc::from([]);
         }
-        let Some(colors) = paint_colors(language, prefix, tokens) else {
+        let Some(colors) = paint_colors(language, prefix, tokens, &mut self.lexer) else {
             return Rc::from([]);
         };
         let spans = colors.get(theme);
@@ -219,6 +220,7 @@ fn paint_colors(
     language: Lang,
     source: &str,
     tokens: Vec<(std::ops::Range<usize>, Token)>,
+    lexer: &mut Highlighter,
 ) -> Option<Colors> {
     let mut paint = Paint::default();
     let mut previous_end = 0;
@@ -234,6 +236,7 @@ fn paint_colors(
         previous_end = range.end;
     }
     let declaration_colors = declarations::colors(language.name(), source, tokens);
+    let mut relexer = relex::Relexer::new(lexer);
     let mut toml_table_end = 0;
     for (index, (range, token)) in tokens.iter().enumerate() {
         let name = token.name();
@@ -266,22 +269,25 @@ fn paint_colors(
             continue;
         }
         let pair = pierre_color(language, name);
-        if !boundaries::refine(
-            &mut paint,
-            language.name(),
-            name,
-            value,
-            range.start,
-            boundaries::Neighbors {
-                before,
-                after,
-                toml_table: index < toml_table_end,
-                const_before_comment: name == "variable"
-                    && matches!(language.name(), "typescript" | "javascript" | "tsx" | "jsx")
-                    && boundaries::const_before_comment(source, tokens, index),
-            },
-            pair,
-        ) && let Some(pair) = pair
+        let neighbors = boundaries::Neighbors {
+            before,
+            after,
+            toml_table: index < toml_table_end,
+            const_before_comment: name == "variable"
+                && matches!(language.name(), "typescript" | "javascript" | "tsx" | "jsx")
+                && boundaries::const_before_comment(source, tokens, index),
+        };
+        if !relexer.refine(&mut paint, language, name, value, range.start, &neighbors)?
+            && !boundaries::refine(
+                &mut paint,
+                language.name(),
+                name,
+                value,
+                range.start,
+                neighbors,
+                pair,
+            )
+            && let Some(pair) = pair
         {
             paint.push(range.clone(), pair);
         }

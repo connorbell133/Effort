@@ -137,12 +137,20 @@ fn bounded_prefix_and_range_validation() {
     let tok = Token::from_name("number").unwrap();
     let language = Lang::from_name("ts").unwrap();
     let dense_tokens = (0..MAX_SPANS + 1).map(|i| (i..i + 1, tok)).collect();
-    let bounded = paint_colors(language, &dense, dense_tokens).unwrap();
+    let bounded = paint_colors(language, &dense, dense_tokens, &mut Highlighter::new()).unwrap();
     assert_eq!(bounded.light.len(), MAX_SPANS);
     assert_eq!(bounded.dark.len(), MAX_SPANS);
-    assert!(paint_colors(language, "é", vec![(0..1, tok)]).is_none());
-    assert!(paint_colors(language, "123", vec![(0..2, tok), (1..3, tok)]).is_none());
-    assert!(paint_colors(language, "123", vec![(0..10, tok)]).is_none());
+    assert!(paint_colors(language, "é", vec![(0..1, tok)], &mut Highlighter::new()).is_none());
+    assert!(
+        paint_colors(
+            language,
+            "123",
+            vec![(0..2, tok), (1..3, tok)],
+            &mut Highlighter::new()
+        )
+        .is_none()
+    );
+    assert!(paint_colors(language, "123", vec![(0..10, tok)], &mut Highlighter::new()).is_none());
 
     // A single native HTML string capture can split into thousands of entities. The cap
     // applies to those emitted ranges too, not just the number of lexer records.
@@ -154,6 +162,7 @@ fn bounded_prefix_and_range_validation() {
         html,
         &entities,
         vec![(0..1, equals), (1..entities.len(), string)],
+        &mut Highlighter::new(),
     )
     .unwrap();
     assert_eq!(colors.light.len(), MAX_SPANS);
@@ -165,7 +174,13 @@ fn bounded_prefix_and_range_validation() {
     let diff = Lang::from_name("diff").unwrap();
     let malformed = "@@ -bad +1 @@";
     let attribute = Token::from_name("attribute").unwrap();
-    let colors = paint_colors(diff, malformed, vec![(0..malformed.len(), attribute)]).unwrap();
+    let colors = paint_colors(
+        diff,
+        malformed,
+        vec![(0..malformed.len(), attribute)],
+        &mut Highlighter::new(),
+    )
+    .unwrap();
     assert_eq!(colors.light.len(), 1);
     assert_eq!(colors.light[0].end as usize, malformed.len());
     let attribute_source = "=\"&bad &foo-bar; &#xGG; &amp;\"";
@@ -173,6 +188,7 @@ fn bounded_prefix_and_range_validation() {
         html,
         attribute_source,
         vec![(0..1, equals), (1..attribute_source.len(), string)],
+        &mut Highlighter::new(),
     )
     .unwrap();
     for invalid in ["&bad", "&foo-bar;", "&#xGG;"] {
@@ -185,6 +201,21 @@ fn bounded_prefix_and_range_validation() {
     assert_eq!(
         native_color_at(&colors.light, attribute_source.find("&amp;").unwrap()).as_deref(),
         Some("#636363")
+    );
+}
+
+#[test]
+fn python_field_lexing_keeps_bounded_work_and_native_fallback() {
+    let line = "f\"{name}\"\n";
+    let source = line.repeat(300);
+    let mut painter = Painter::default();
+    let dark = painter.spans("python", &source, true, Theme::Dark);
+    valid_spans(&source, &dark);
+    let field = line.find("name").unwrap();
+    assert_eq!(native_color_at(&dark, field), None);
+    assert_eq!(
+        native_color_at(&dark, 299 * line.len() + field).as_deref(),
+        Some("#5ecc71")
     );
 }
 

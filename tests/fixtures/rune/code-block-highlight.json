@@ -359,14 +359,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 111,
-          "exactRanges": 9
+          "matching": 118,
+          "exactRanges": 10
         },
         "dark": {
-          "matching": 111,
-          "exactRanges": 9
+          "matching": 118,
+          "exactRanges": 10
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "javascript",
@@ -2050,6 +2051,100 @@
         "Box",
         "3"
       ],
+      "expectInkParity": true
+    },
+    {
+      "id": "rust-unicode-identifiers",
+      "language": "rust",
+      "code": "fn café(λ: i32) -> i32 {\n    let 値 = λ + 1;\n    let café = 値;\n    let 𝒙 = café;\n    𝒙\n}\nfn sum() -> i32 { 2 + 3 }\nfn λcalc() -> i32 { 3 }\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 86,
+          "exactRanges": 9
+        },
+        "dark": {
+          "matching": 86,
+          "exactRanges": 9
+        }
+      },
+      "expectInkParity": true
+    },
+    {
+      "id": "rust-unicode-type-and-literal",
+      "language": "rust",
+      "code": "struct Café { valeur: i32 }\nfn main() {\n    let donnée = Café { valeur: 2 };\n    let 文字 = r#\"かな 🫖\"#;\n    let ch = 'é';\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 82,
+          "exactRanges": 10
+        },
+        "dark": {
+          "matching": 82,
+          "exactRanges": 10
+        }
+      },
+      "expectInkParity": true
+    },
+    {
+      "id": "python-fstring-simple-fields",
+      "language": "python",
+      "code": "name = \"café\"\nplain = \"literal {name}\"\ntext = f\"Hello {name}!\"\nupper = F'{name}'\nraw = rf\"raw {name}\"\nother = fr'{name}'\nescaped = f\"{{braces}} {name}\"\ntail = f\"{name}f\"\nordinary = \"prefix\\nf\"\ntrailing = f\"{name}{{literal}}f\"\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 186,
+          "exactRanges": 35
+        },
+        "dark": {
+          "matching": 186,
+          "exactRanges": 35
+        }
+      }
+    },
+    {
+      "id": "python-fstring-expressions",
+      "language": "python",
+      "code": "message = f\"{value + 2} {obj.name} {render(name)} {True} {None}\"\nformatted = f\"{amount:.2f} {name!r} {count:04d}\"\nquoted = f\"{{literal}} {name!s}\"\ncalls = f\"{render(name, value)} {len(items)} {obj.method(name)}\"\ndebug = f\"{name=} {amount=!r} {value=:.2f}\"\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 227,
+          "exactRanges": 59
+        },
+        "dark": {
+          "matching": 227,
+          "exactRanges": 59
+        }
+      },
+      "expectInkParity": true
+    },
+    {
+      "id": "python-fstring-unicode-and-triple",
+      "language": "python",
+      "code": "def greet(nom: str) -> str:\n    return f\"\"\"Bonjour {nom}\n    {城市} {café} 🫖\"\"\"\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 60,
+          "exactRanges": 9
+        },
+        "dark": {
+          "matching": 60,
+          "exactRanges": 9
+        }
+      },
       "expectInkParity": true
     }
   ]
