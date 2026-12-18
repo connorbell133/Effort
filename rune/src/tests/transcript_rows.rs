@@ -246,3 +246,123 @@ fn command_output_composites_the_shared_surface_and_keyboard_outline() {
             .all(|(got, expected)| (got - expected).abs() <= 3.0 / 255.0)
     );
 }
+
+#[test]
+fn received_cards_attribute_the_recorded_sender_and_keep_the_exact_link() {
+    use crate::model::{Session, SessionKind, Worker};
+
+    let recipient = Target::worker("local", "fixture", "block:synthetic");
+    let sender = Target::worker("studio", "fixture", "block:synthetic");
+    let record = output_fixture()
+        .into_iter()
+        .find(|row| row["id"] == "action:loose")
+        .unwrap();
+    let mut rt = window_sized((1280.0, 820.0));
+    rt.update(|s, tx| {
+        for (host, name) in [("local", "Local recipient"), ("studio", "Studio sender")] {
+            s.nav.sessions.push(Session {
+                host: host.into(),
+                id: "fixture".into(),
+                name: "Fixture".into(),
+                label: None,
+                kind: SessionKind::Effort,
+                workers: vec![Worker {
+                    id: "block:synthetic".into(),
+                    name: name.into(),
+                    ..Worker::default()
+                }],
+                inbox: vec![],
+            });
+        }
+        s.open(recipient.clone(), tx);
+        s.dock_closed = true;
+        s.fixture_transcript(recipient.clone(), vec![record.clone()]);
+    });
+    rt.frame(0.0);
+    rt.settle_all();
+    rt.frame(0.0);
+
+    let message = item_key("message", &recipient, "action:loose");
+    let link = format!(
+        "{message}:action:send:fixture:2026-12-17T18%3A01%3A00Z:block%3Asynthetic:app:open"
+    );
+    let control = super::node(&super::tree(&rt), &link).expect("the recorded sender is routable");
+    assert_eq!(control["role"], "link");
+    assert_eq!(control["name"], "Open conversation");
+    assert_eq!(
+        control["description"],
+        "Opens the recorded destination in fixture on host studio."
+    );
+    assert!(
+        control["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a == "focus")
+    );
+    assert!(
+        control["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a == "click")
+    );
+
+    let link_path = super::element(&rt, &link).path + "/";
+    let labels: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| e.path.starts_with(&link_path))
+        .filter_map(|e| e.text)
+        .collect();
+    assert!(
+        labels.contains(&"Studio sender".into()),
+        "received title row: {labels:?}"
+    );
+    assert!(!labels.contains(&"Local recipient".into()));
+    assert!(!labels.contains(&"Effort app".into()));
+
+    // A source whose identity is known but whose owner is not available must stay
+    // noninteractive. It is still attributable to a recorded sender, not the app.
+    let mut unresolved = record.clone();
+    unresolved["tool"]["actions"][0]["source"]["host"] = json!("attic");
+    rt.update(|s, _| s.fixture_transcript(recipient.clone(), vec![unresolved]));
+    rt.frame(0.0);
+    assert!(super::node(&super::tree(&rt), &link).is_none());
+    let row_path = super::element(&rt, &format!("{message}:row")).path + "/";
+    let row_labels = |rt: &rune::Runtime<crate::Shell>| {
+        rt.elements()
+            .into_iter()
+            .filter(|e| e.path.starts_with(&row_path))
+            .filter_map(|e| e.text)
+            .collect::<Vec<_>>()
+    };
+    let labels = row_labels(&rt);
+    assert!(
+        labels.contains(&"Sender".into()),
+        "unresolved title row: {labels:?}"
+    );
+    assert!(!labels.contains(&"Effort app".into()));
+    for (by, fallback) in [("app", "Effort app"), ("board", "Board")] {
+        let mut source_free = record.clone();
+        let action = source_free["tool"]["actions"][0].as_object_mut().unwrap();
+        action.remove("source");
+        action.insert("by".into(), json!(by));
+        rt.update(|s, _| s.fixture_transcript(recipient.clone(), vec![source_free]));
+        rt.frame(0.0);
+        let labels = row_labels(&rt);
+        assert!(
+            labels.contains(&fallback.into()),
+            "source-free title row: {labels:?}"
+        );
+    }
+
+    rt.update(|s, _| s.fixture_transcript(recipient.clone(), vec![record]));
+    rt.frame(0.0);
+    act(&mut rt, &link, Action::Focus);
+    super::press(&mut rt, rune::Key::Enter);
+    assert_eq!(
+        super::read(&mut rt, |s| s.nav.open_target().cloned()),
+        Some(sender)
+    );
+}
