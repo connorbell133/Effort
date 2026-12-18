@@ -137,6 +137,34 @@ pub struct Blocks {
 }
 
 impl Blocks {
+    /// Reuse the settled-source lexer for file content already present in a patch.
+    /// No checkout, language auto-detection or transcript state changes are involved.
+    pub(crate) fn source_spans(
+        &self,
+        tag: &str,
+        source: &str,
+        dark: bool,
+    ) -> std::rc::Rc<[rune::ColorSpan]> {
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        {
+            self.painter.borrow_mut().spans(
+                tag,
+                source,
+                true,
+                if dark {
+                    highlight::Theme::Dark
+                } else {
+                    highlight::Theme::Light
+                },
+            )
+        }
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        {
+            let _ = (tag, source, dark);
+            std::rc::Rc::from([])
+        }
+    }
+
     pub fn wrapped(&self, key: &str) -> bool {
         !self.unwrapped.contains(key)
     }
