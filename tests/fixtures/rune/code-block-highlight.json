@@ -340,11 +340,11 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 76,
+          "matching": 81,
           "exactRanges": 5
         },
         "dark": {
-          "matching": 76,
+          "matching": 81,
           "exactRanges": 5
         }
       }
@@ -449,11 +449,11 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 138,
+          "matching": 143,
           "exactRanges": 7
         },
         "dark": {
-          "matching": 138,
+          "matching": 143,
           "exactRanges": 7
         }
       }
@@ -485,12 +485,12 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 88,
-          "exactRanges": 6
+          "matching": 94,
+          "exactRanges": 7
         },
         "dark": {
-          "matching": 88,
-          "exactRanges": 6
+          "matching": 94,
+          "exactRanges": 7
         }
       }
     },
@@ -596,14 +596,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 55,
-          "exactRanges": 9
+          "matching": 80,
+          "exactRanges": 17
         },
         "dark": {
-          "matching": 55,
-          "exactRanges": 9
+          "matching": 80,
+          "exactRanges": 17
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "docker",
@@ -686,11 +687,11 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 60,
+          "matching": 72,
           "exactRanges": 4
         },
         "dark": {
-          "matching": 60,
+          "matching": 72,
           "exactRanges": 4
         }
       }
@@ -704,14 +705,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 66,
+          "matching": 75,
           "exactRanges": 4
         },
         "dark": {
-          "matching": 66,
+          "matching": 75,
           "exactRanges": 4
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "swift",
@@ -722,11 +724,11 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 67,
+          "matching": 75,
           "exactRanges": 6
         },
         "dark": {
-          "matching": 67,
+          "matching": 75,
           "exactRanges": 6
         }
       }
@@ -740,11 +742,11 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 65,
+          "matching": 67,
           "exactRanges": 9
         },
         "dark": {
-          "matching": 65,
+          "matching": 67,
           "exactRanges": 9
         }
       }
@@ -777,14 +779,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 53,
-          "exactRanges": 5
+          "matching": 56,
+          "exactRanges": 6
         },
         "dark": {
-          "matching": 53,
-          "exactRanges": 5
+          "matching": 56,
+          "exactRanges": 6
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "php",
@@ -851,14 +854,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 57,
+          "matching": 63,
           "exactRanges": 2
         },
         "dark": {
-          "matching": 57,
+          "matching": 63,
           "exactRanges": 2
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "toml-values",
@@ -888,14 +892,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 100,
-          "exactRanges": 14
+          "matching": 104,
+          "exactRanges": 17
         },
         "dark": {
-          "matching": 100,
-          "exactRanges": 14
+          "matching": 104,
+          "exactRanges": 17
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "docker-instructions",
@@ -978,14 +983,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 68,
+          "matching": 87,
           "exactRanges": 3
         },
         "dark": {
-          "matching": 68,
+          "matching": 87,
           "exactRanges": 3
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "swift-types",
@@ -996,11 +1002,11 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 47,
+          "matching": 60,
           "exactRanges": 8
         },
         "dark": {
-          "matching": 47,
+          "matching": 60,
           "exactRanges": 8
         }
       }
@@ -1051,14 +1057,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 50,
-          "exactRanges": 5
+          "matching": 57,
+          "exactRanges": 6
         },
         "dark": {
-          "matching": 50,
-          "exactRanges": 5
+          "matching": 57,
+          "exactRanges": 6
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "php-types",
@@ -1125,14 +1132,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 76,
+          "matching": 82,
           "exactRanges": 4
         },
         "dark": {
-          "matching": 76,
+          "matching": 82,
           "exactRanges": 4
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "typescript-const-context",
@@ -1148,12 +1156,12 @@
       ],
       "expectMetrics": {
         "light": {
-          "matching": 194,
-          "exactRanges": 9
+          "matching": 216,
+          "exactRanges": 11
         },
         "dark": {
-          "matching": 194,
-          "exactRanges": 9
+          "matching": 216,
+          "exactRanges": 11
         }
       }
     },
@@ -1519,11 +1527,11 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 76,
+          "matching": 81,
           "exactRanges": 18
         },
         "dark": {
-          "matching": 76,
+          "matching": 81,
           "exactRanges": 18
         }
       }
@@ -1591,14 +1599,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 71,
+          "matching": 74,
           "exactRanges": 10
         },
         "dark": {
-          "matching": 71,
+          "matching": 74,
           "exactRanges": 10
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "wgsl-vertex",
@@ -1609,14 +1618,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 110,
+          "matching": 113,
           "exactRanges": 12
         },
         "dark": {
-          "matching": 110,
+          "matching": 113,
           "exactRanges": 12
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "powershell-automatic",
@@ -1730,7 +1740,18 @@
         "$PID,",
         "$HOME,",
         "$PSVersionTable,"
-      ]
+      ],
+      "expectMetrics": {
+        "light": {
+          "matching": 235,
+          "exactRanges": 20
+        },
+        "dark": {
+          "matching": 235,
+          "exactRanges": 20
+        }
+      },
+      "expectInkParity": true
     },
     {
       "id": "csharp-storage-modifiers",
@@ -1747,7 +1768,17 @@
         "abstract",
         "protected",
         "static"
-      ]
+      ],
+      "expectMetrics": {
+        "light": {
+          "matching": 149,
+          "exactRanges": 8
+        },
+        "dark": {
+          "matching": 149,
+          "exactRanges": 8
+        }
+      }
     },
     {
       "id": "wgsl-attribute-roles",
@@ -1755,7 +1786,18 @@
       "code": "@group(0) @binding(1) var<uniform> gain: f32;\n@compute @workgroup_size(8, 8, 1)\nfn main(@builtin(global_invocation_id) id: vec3<u32>) {\n    let value = gain;\n}\n",
       "expectDistinctStyles": true,
       "expectNative": true,
-      "matchInk": []
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 137,
+          "exactRanges": 21
+        },
+        "dark": {
+          "matching": 137,
+          "exactRanges": 21
+        }
+      },
+      "expectInkParity": true
     },
     {
       "id": "json5-language-constants",
@@ -1776,6 +1818,157 @@
       "expectDistinctStyles": true,
       "expectNative": true,
       "matchInk": []
+    },
+    {
+      "id": "powershell-category-references",
+      "language": "powershell",
+      "code": "$auto = @($MyInvocation, $PSCommandPath, $LASTEXITCODE, $Args)\n$fixed = @($ExecutionContext, $Host, $ShellID)\n$prefs = @($ErrorActionPreference, $ConfirmPreference, $WarningPreference)\n$ordinary = @($customName, ${env:HOME}, $global:Args)\n",
+      "matchInk": [
+        "$ExecutionContext",
+        "$Host",
+        "$ShellID",
+        "$ErrorActionPreference",
+        "$ConfirmPreference",
+        "$WarningPreference",
+        "$customName"
+      ],
+      "expectDistinctStyles": true,
+      "expectNative": true
+    },
+    {
+      "id": "wgsl-multi-attributes",
+      "language": "wgsl",
+      "code": "@group(0) @binding(1) var<uniform> value: f32;\n@compute @workgroup_size(4, 2, 1)\nfn compute_value(@builtin(global_invocation_id) id: vec3<u32>) {\n    let result = value;\n}\n",
+      "matchInk": [
+        "fn",
+        "result"
+      ],
+      "expectDistinctStyles": true,
+      "expectNative": true
+    },
+    {
+      "id": "typescript-const-modifier-boundaries",
+      "language": "ts",
+      "code": "const normal = 3;\nconst /* note */ delayed = 4;\nexport const enum Kind { Ready }\nconst asserted = value as const;\nfunction pick<const T>(value: T): T { return value; }\nlet mutable = delayed;\n",
+      "matchInk": [
+        "normal",
+        "delayed",
+        "mutable",
+        "asserted"
+      ],
+      "expectDistinctStyles": true,
+      "expectNative": true
+    },
+    {
+      "id": "kotlin-ordinary-and-template-vars",
+      "language": "kotlin",
+      "code": "fun greet(name: String): String {\n    val label: String = name\n    var count: Int = 2\n    count += 1\n    return \"$label ${name}\"\n}\n",
+      "matchInk": [
+        "$label"
+      ],
+      "expectDistinctStyles": true,
+      "expectNative": true
+    },
+    {
+      "id": "swift-declaration-specifiers",
+      "language": "swift",
+      "code": "struct Sample {\n  let label: String = \"demo\"\n  var count: Int = 2\n  func read() -> Int { return count }\n}\n",
+      "matchInk": [
+        "struct",
+        "let",
+        "var",
+        "func"
+      ],
+      "expectDistinctStyles": true,
+      "expectNative": true
+    },
+    {
+      "id": "graphql-definition-and-reference",
+      "language": "graphql",
+      "code": "query Read($name: String!, $limit: Int) {\n  item(name: $name, count: $limit) { id }\n}\n",
+      "matchInk": [
+        "$name:",
+        "$limit:"
+      ],
+      "expectDistinctStyles": true,
+      "expectNative": true
+    },
+    {
+      "id": "xml-character-reference-boundaries",
+      "language": "xml",
+      "code": "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone='yes'?>\n<?xml-stylesheet type=\"text/xsl\" href=\"example.xsl\"?>\n<sample label=\"demo\">&amp; &lt; &#65; &#x41; &example_name; &ns:label;</sample>\n",
+      "matchInk": [
+        "&amp;",
+        "&lt;",
+        "&#65;",
+        "&#x41;",
+        "<?xml",
+        "version",
+        "encoding",
+        "standalone",
+        "xml-stylesheet",
+        "href"
+      ],
+      "expectDistinctStyles": true,
+      "expectNative": true
+    },
+    {
+      "id": "terraform-block-labels",
+      "language": "tf",
+      "code": "variable \"sample_name\" { default = \"ordinary\" }\noutput \"result-name\" { value = var.sample_name }\nmodule \"app\" { source = \"./example\" }\n",
+      "matchInk": [
+        "\"sample_name\"",
+        "\"ordinary\"",
+        "\"result-name\"",
+        "\"app\""
+      ],
+      "expectDistinctStyles": true,
+      "expectNative": true
+    },
+    {
+      "id": "go-const-variable-context",
+      "language": "go",
+      "code": "package sample\nconst count = 2\nvar mutable = count\nfunc value() int { return mutable }\n",
+      "matchInk": [
+        "count",
+        "mutable"
+      ],
+      "expectDistinctStyles": true,
+      "expectNative": true
+    },
+    {
+      "id": "vue-embedded-const-binding",
+      "language": "vue",
+      "code": "<script setup lang=\"ts\">\nconst label = \"demo\";\nlet mutable = label;\n</script>\n<template><p>{{ label }}</p></template>\n",
+      "matchInk": [
+        "label",
+        "mutable"
+      ],
+      "expectDistinctStyles": true,
+      "expectNative": true
+    },
+    {
+      "id": "java-object-type-declaration-context",
+      "language": "java",
+      "code": "class Example {\n    String label;\n    String greet(String name) { return name; }\n}\n",
+      "matchInk": [
+        "Example",
+        "String"
+      ],
+      "expectDistinctStyles": true,
+      "expectNative": true
+    },
+    {
+      "id": "cpp-access-specifier-context",
+      "language": "cpp",
+      "code": "class Sample {\nprivate:\n  int value;\npublic:\n  int read() const { return value; }\nprotected:\n  int count;\n};\n",
+      "matchInk": [
+        "private",
+        "public",
+        "protected"
+      ],
+      "expectDistinctStyles": true,
+      "expectNative": true
     }
   ]
 }

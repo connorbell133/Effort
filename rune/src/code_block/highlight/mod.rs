@@ -265,6 +265,9 @@ fn paint_colors(
                 before,
                 after,
                 toml_table: index < toml_table_end,
+                const_before_comment: name == "variable"
+                    && matches!(language.name(), "typescript" | "javascript" | "tsx" | "jsx")
+                    && boundaries::const_before_comment(source, tokens, index),
             },
             pair,
         ) && let Some(pair) = pair

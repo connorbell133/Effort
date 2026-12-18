@@ -34,6 +34,7 @@ pub(super) struct Neighbors<'a> {
     pub before: Option<Neighbor<'a>>,
     pub after: Option<Neighbor<'a>>,
     pub toml_table: bool,
+    pub const_before_comment: bool,
 }
 
 /// True when the capture received a language-specific treatment instead of its generic color.
@@ -100,23 +101,32 @@ pub(super) fn refine(
         }
         // The lexer identifies a simple variable immediately after a const declaration. It
         // does not identify subsequent declarators or destructured bindings, which stay generic.
-        ("typescript" | "javascript" | "tsx" | "jsx", "variable")
-            if neighbors.before.as_ref().is_some_and(|n| {
-                n.name == "keyword.declaration" && n.text.trim_ascii() == "const" && n.same_line()
-            }) && neighbors.after.as_ref().is_some_and(|n| {
-                n.same_line()
-                    && matches!(
-                        (n.name, n.text.trim_ascii()),
-                        ("operator", "=")
-                            | ("punctuation.special" | "punctuation.delimiter", ":")
-                            | (
-                                "keyword" | "keyword.control" | "keyword.operator",
-                                "in" | "of"
-                            )
-                    )
-            }) =>
+        ("typescript" | "javascript" | "tsx" | "jsx" | "go" | "vue", "variable")
+            if (neighbors.const_before_comment
+                || neighbors.before.as_ref().is_some_and(|n| {
+                    n.name == "keyword.declaration"
+                        && n.text.trim_ascii() == "const"
+                        && n.same_line()
+                }))
+                && neighbors.after.as_ref().is_some_and(|n| {
+                    n.same_line()
+                        && matches!(
+                            (n.name, n.text.trim_ascii()),
+                            ("operator", "=")
+                                | ("punctuation.special" | "punctuation.delimiter", ":")
+                                | (
+                                    "keyword" | "keyword.control" | "keyword.operator",
+                                    "in" | "of"
+                                )
+                        )
+                }) =>
         {
             paint.push(offset..offset + text.len(), NAME);
+        }
+        // TextMate distinguishes the const storage modifier in assertions, enum declarations
+        // and type parameters from the ordinary variable-declaration keyword.
+        ("typescript" | "tsx", "keyword.declaration") => {
+            return typescript_const_keyword(paint, text, offset, &neighbors, color);
         }
         ("powershell", "variable" | "variable.special" | "boolean" | "constant.builtin") => {
             let Some(color) = color else { return false };
@@ -158,15 +168,103 @@ pub(super) fn refine(
             let Some(color) = color else { return false };
             return csharp_declaration(paint, text, offset, color);
         }
-        // WGSL's TextMate attribute rule distinguishes the at-sign from its unstyled name.
+        // TextMate's standalone @attribute rule applies to every name, even when the native
+        // lexer coalesces several adjoining attributes into one capture.
         ("wgsl", "attribute") => {
-            let Some(name) = text.trim_ascii_end().strip_prefix('@') else {
-                return false;
-            };
-            if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphabetic() || b == b'_') {
+            if text.trim_ascii().is_empty()
+                || !text.split_ascii_whitespace().all(|word| {
+                    word.strip_prefix('@').is_some_and(|name| {
+                        !name.is_empty()
+                            && name.bytes().all(|b| b.is_ascii_alphabetic() || b == b'_')
+                    })
+                })
+            {
                 return false;
             }
-            paint.push(offset..offset + 1, PUNCTUATION);
+            for (at, _) in text.match_indices('@') {
+                paint.push(offset + at..offset + at + 1, PUNCTUATION);
+            }
+        }
+        ("wgsl", "keyword.declaration") if text.trim_ascii_end() == "fn" => {
+            paint.push(offset..offset + text.len(), KEYWORD);
+        }
+        // WGSL's reference grammar gives the type-ascription colon foreground, and normal
+        // assignment its own operator scope, independent of generic-angle and arrow punctuation.
+        ("wgsl", "punctuation.delimiter") if text.trim_ascii_end() == ":" => {}
+        ("wgsl", "operator") if text.trim_ascii_end() == "=" => {
+            paint.push(offset..offset + text.len(), (0x08c0ef, 0x08c0ef));
+        }
+        ("swift", "keyword.declaration") if matches!(text.trim_ascii_end(), "let" | "var") => {
+            paint.push(offset..offset + text.len(), KEYWORD);
+        }
+        // The typed Swift declaration grammar recognizes the declaration specifier and type,
+        // while leaving the ordinary identifier between them in the base foreground.
+        ("swift", "variable")
+            if neighbors.before.as_ref().is_some_and(|n| {
+                n.name == "keyword.declaration"
+                    && matches!(n.text.trim_ascii(), "let" | "var")
+                    && n.same_line()
+            }) && neighbors.after.as_ref().is_some_and(|n| {
+                n.name == "punctuation.delimiter" && n.text.trim_ascii() == ":" && n.same_line()
+            }) => {}
+        // Kotlin's generic code grammar leaves ordinary identifiers unstyled but explicitly
+        // assigns string-escape variable ink to the dollar-prefixed interpolation capture.
+        ("kotlin", "variable")
+            if {
+                let word = text.trim_ascii_end();
+                word.chars()
+                    .next()
+                    .is_some_and(|ch| ch.is_alphabetic() || ch == '_')
+                    && word.chars().all(|ch| ch.is_alphanumeric() || ch == '_')
+            } => {}
+        // The GraphQL variable-definition grammar gives a parameter scope to a dollar-name
+        // before its type colon; references in argument values keep ordinary variable ink.
+        ("graphql", "variable")
+            if text.trim_ascii_end().strip_prefix('$').is_some_and(|name| {
+                name.as_bytes()
+                    .first()
+                    .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+                    && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            }) && neighbors.after.as_ref().is_some_and(|n| {
+                n.name == "punctuation.delimiter" && n.text.trim_ascii() == ":" && n.same_line()
+            }) =>
+        {
+            paint.push(offset..offset + text.len(), (0x636363, 0xa3a3a3));
+        }
+        // XML's entity rule has constant punctuation, distinct from HTML's gray delimiters.
+        ("xml", "string.special") => return xml_entity(paint, text, offset),
+        ("xml", "preproc") => return xml_processing_instruction(paint, text, offset).is_some(),
+        // Java's object-type rule distinguishes capitalized type uses in declarations from
+        // class/interface names and inherited-class scopes. Retain the native declaration
+        // context and require the following declared name, rather than recoloring every type.
+        ("java", "type")
+            if text
+                .trim_ascii_end()
+                .as_bytes()
+                .first()
+                .is_some_and(|b| b.is_ascii_uppercase() || *b == b'_')
+                && text
+                    .trim_ascii_end()
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                && neighbors.after.as_ref().is_some_and(|n| {
+                    n.same_line() && matches!(n.name, "variable" | "function.definition")
+                }) =>
+        {
+            paint.push(offset..offset + text.len(), NAME);
+        }
+        // C++ access specifiers are storage-type modifiers in the reference grammar, only
+        // in the label-like declaration with a following colon.
+        ("cpp", "keyword")
+            if matches!(text.trim_ascii_end(), "public" | "protected" | "private")
+                && neighbors.after.as_ref().is_some_and(|n| {
+                    n.same_line() && n.name == "punctuation.delimiter" && n.text.trim_ascii() == ":"
+                }) =>
+        {
+            paint.push(offset..offset + text.len(), (0xa631be, 0xd568ea));
+        }
+        ("csharp", "operator") if text.trim_ascii_end() == "=>" => {
+            paint.push(offset..offset + text.len(), PUNCTUATION);
         }
         // Terraform's named-value reference scopes are ordinary read/write variables in
         // the locked grammar, even though the native lexer assigns them a special capture.
@@ -177,6 +275,34 @@ pub(super) fn refine(
             ) =>
         {
             paint.push(offset..offset + text.len(), (0xd47628, 0xffa359));
+        }
+        // A single quoted HCL block label is captured by the reference block rule as an
+        // enummember name, not a string value. Require its reserved block head and body opener.
+        ("terraform", "string")
+            if neighbors.before.as_ref().is_some_and(|n| {
+                n.name == "keyword.declaration"
+                    && matches!(
+                        n.text.trim_ascii(),
+                        "variable" | "output" | "module" | "provider" | "check"
+                    )
+                    && n.same_line()
+            }) && neighbors.after.as_ref().is_some_and(|n| {
+                n.name == "punctuation.bracket" && n.text.trim_ascii() == "{" && n.same_line()
+            }) && text
+                .trim_ascii_end()
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .is_some_and(|label| {
+                    !label.is_empty()
+                        && label
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+                }) =>
+        {
+            paint.push(
+                offset..offset + text.trim_ascii_end().len(),
+                (0xd47628, 0xffa359),
+            );
         }
         ("toml", "property") => return toml_key(paint, text, offset, &neighbors),
         ("toml", "punctuation.delimiter")
@@ -220,6 +346,175 @@ pub(super) fn refine(
     true
 }
 
+/// A direct const declaration may have complete intervening block comments. Only follow the
+/// lexer-identified comments on the same line, and stop at the first other token.
+pub(super) fn const_before_comment(
+    source: &str,
+    tokens: &[(Range<usize>, Token)],
+    index: usize,
+) -> bool {
+    let mut start = tokens[index].0.start;
+    let Some((_, previous)) = index.checked_sub(1).and_then(|i| tokens.get(i)) else {
+        return false;
+    };
+    if previous.name() != "comment" {
+        return false;
+    }
+    for (range, token) in tokens[..index].iter().rev() {
+        let gap = &source[range.end..start];
+        let text = &source[range.clone()];
+        if gap.contains(['\n', '\r']) || !gap.trim_ascii().is_empty() || text.contains(['\n', '\r'])
+        {
+            return false;
+        }
+        if token.name() == "comment"
+            && text.trim_ascii().starts_with("/*")
+            && text.trim_ascii().ends_with("*/")
+        {
+            start = range.start;
+            continue;
+        }
+        return token.name() == "keyword.declaration" && text.trim_ascii() == "const";
+    }
+    false
+}
+
+fn typescript_const_keyword(
+    paint: &mut Paint,
+    text: &str,
+    offset: usize,
+    neighbors: &Neighbors<'_>,
+    color: Option<(u32, u32)>,
+) -> bool {
+    let value = text.trim_ascii_end();
+    if value == "const" {
+        let modifier = neighbors
+            .before
+            .as_ref()
+            .is_some_and(|n| n.same_line() && n.name == "keyword" && n.text.trim_ascii() == "as")
+            || (neighbors.before.as_ref().is_some_and(|n| {
+                n.same_line() && n.name == "operator" && n.text.trim_ascii() == "<"
+            }) && neighbors
+                .after
+                .as_ref()
+                .is_some_and(|n| n.same_line() && n.name == "type"))
+            || neighbors.after.as_ref().is_some_and(|n| {
+                n.same_line() && n.name == "keyword.declaration" && n.text.trim_ascii() == "enum"
+            });
+        if modifier {
+            paint.push(offset..offset + value.len(), KEYWORD);
+            return true;
+        }
+    } else if value.split_ascii_whitespace().eq(["const", "enum"]) {
+        let Some(color) = color else { return false };
+        paint.push(offset..offset + "const".len(), KEYWORD);
+        paint.push(
+            offset + value.len() - "enum".len()..offset + value.len(),
+            color,
+        );
+        return true;
+    }
+    false
+}
+
+fn xml_entity(paint: &mut Paint, text: &str, offset: usize) -> bool {
+    let value = text.trim_ascii_end();
+    let Some(body) = value.strip_prefix('&').and_then(|s| s.strip_suffix(';')) else {
+        return false;
+    };
+    let valid = if let Some(hex) = body.strip_prefix("#x") {
+        !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit())
+    } else if let Some(decimal) = body.strip_prefix('#') {
+        !decimal.is_empty() && decimal.bytes().all(|b| b.is_ascii_digit())
+    } else {
+        body.as_bytes()
+            .first()
+            .is_some_and(|b| b.is_ascii_alphabetic() || matches!(*b, b'_' | b':'))
+            && body
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b':' | b'-' | b'.'))
+    };
+    if !valid {
+        return false;
+    }
+    let end = offset + value.len();
+    let delimiter = (0xd5a910, 0xffd452);
+    paint.push(offset..offset + 1, delimiter);
+    paint.push(offset + 1..end - 1, ENTITY);
+    paint.push(end - 1..end, delimiter);
+    true
+}
+
+/// Only complete, attribute-style XML processing instructions have enough structure in a
+/// single native preproc capture to reproduce the reference tag, attribute and quote scopes.
+/// Validate the entire capture first; unfamiliar instruction content keeps its generic ink.
+fn xml_processing_instruction(paint: &mut Paint, text: &str, offset: usize) -> Option<()> {
+    let value = text.trim_ascii_end();
+    let body = value.strip_prefix("<?")?.strip_suffix("?>")?;
+    let bytes = body.as_bytes();
+    let mut at = bytes.iter().take_while(|b| **b == b' ').count();
+    let target = at;
+    while bytes
+        .get(at)
+        .is_some_and(|b| b.is_ascii_alphanumeric() || matches!(*b, b'_' | b'-'))
+    {
+        at += 1;
+    }
+    if at == target {
+        return None;
+    }
+    let mut runs = vec![(0..2, PUNCTUATION), (target + 2..at + 2, ENTITY)];
+    while at < bytes.len() {
+        let gap = at;
+        while bytes.get(at) == Some(&b' ') {
+            at += 1;
+        }
+        if at == bytes.len() {
+            break;
+        }
+        if at == gap || runs.len() >= super::MAX_SPANS {
+            return None;
+        }
+        let name = at;
+        while bytes
+            .get(at)
+            .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'-')
+        {
+            at += 1;
+        }
+        if at == name {
+            return None;
+        }
+        runs.push((name + 2..at + 2, (0x18a46c, 0x60d199)));
+        while bytes.get(at) == Some(&b' ') {
+            at += 1;
+        }
+        if bytes.get(at) != Some(&b'=') {
+            return None;
+        }
+        runs.push((at + 2..at + 3, PUNCTUATION));
+        at += 1;
+        while bytes.get(at) == Some(&b' ') {
+            at += 1;
+        }
+        let quote = *bytes.get(at)?;
+        if !matches!(quote, b'\'' | b'"') {
+            return None;
+        }
+        let end = at + 1 + bytes[at + 1..].iter().position(|b| *b == quote)?;
+        if bytes[at + 1..end].contains(&b'&') {
+            return None;
+        }
+        runs.push((at + 2..end + 3, STRING));
+        at = end + 1;
+    }
+    runs.push((value.len() - 2..value.len(), PUNCTUATION));
+    for (range, color) in runs {
+        paint.push(offset + range.start..offset + range.end, color);
+    }
+    Some(())
+}
+
 // The locked PowerShell TextMate grammar assigns these names to support.variable.automatic
 // (ordinary foreground in both Pierre themes), distinct from its constant and language scopes.
 const POWERSHELL_AUTOMATIC: &[&str] = &[
@@ -256,6 +551,53 @@ const POWERSHELL_AUTOMATIC: &[&str] = &[
     "this",
 ];
 
+// TextMate variable.other.constant and variable.language groups have the same name ink;
+// these sets also apply when the native lexer emits the less-specific variable capture.
+const POWERSHELL_CONSTANT_OR_PREFERENCE: &[&str] = &[
+    "error",
+    "executioncontext",
+    "host",
+    "home",
+    "pid",
+    "pshome",
+    "psversiontable",
+    "shellid",
+    "confirmpreference",
+    "debugpreference",
+    "erroractionpreference",
+    "errorview",
+    "formatenumerationlimit",
+    "informationpreference",
+    "logcommandhealthevent",
+    "logcommandlifecycleevent",
+    "logenginehealthevent",
+    "logenginelifecycleevent",
+    "logproviderhealthevent",
+    "logproviderlifecycleevent",
+    "maximumaliascount",
+    "maximumdrivecount",
+    "maximumerrorcount",
+    "maximumfunctioncount",
+    "maximumhistorycount",
+    "maximumvariablecount",
+    "ofs",
+    "outputencoding",
+    "psculture",
+    "psdebugcontext",
+    "psdefaultparametervalues",
+    "psemailserver",
+    "psitem",
+    "psmoduleautoloadingpreference",
+    "pssenderinfo",
+    "pssessionapplicationname",
+    "pssessionconfigurationname",
+    "pssessionoption",
+    "progresspreference",
+    "verbosepreference",
+    "warningpreference",
+    "whatifpreference",
+];
+
 fn powershell_variable(
     paint: &mut Paint,
     capture: &str,
@@ -264,7 +606,7 @@ fn powershell_variable(
     color: (u32, u32),
 ) -> bool {
     let value = text.trim_ascii_end();
-    if capture == "variable.special"
+    if matches!(capture, "variable" | "variable.special")
         && let Some(name) = value.strip_prefix('$')
     {
         if POWERSHELL_AUTOMATIC
@@ -276,8 +618,12 @@ fn powershell_variable(
         }
         // Named constant and language variables have the separate name ink. Retain the
         // previous conservative treatment for special names outside the automatic category.
-        if name.starts_with(|ch: char| ch.is_ascii_alphabetic())
-            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        if POWERSHELL_CONSTANT_OR_PREFERENCE
+            .iter()
+            .any(|word| name.eq_ignore_ascii_case(word))
+            || (capture == "variable.special"
+                && name.starts_with(|ch: char| ch.is_ascii_alphabetic())
+                && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
         {
             paint.push(offset..offset + 1, PUNCTUATION);
             paint.push(offset + 1..offset + value.len(), NAME);
