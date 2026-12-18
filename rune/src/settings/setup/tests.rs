@@ -399,6 +399,9 @@ fn optional_reminder_fingerprint_survives_rechecks_and_restores_without_hiding_r
     rt.settle_all();
     rt.frame(0.0);
     let dismiss_rect = rect(&rt, "setup-guide-dismiss-harness-auth");
+    let issue_rect = rect(&rt, "setup-guide-issue-harness-auth");
+    assert_eq!(issue_rect[3], 41.0, "divider follows the 40pt compact row");
+    assert_eq!(dismiss_rect[1] - issue_rect[1], 6.0);
     assert_eq!(dismiss_rect[3], 28.0);
     assert!(
         (65.0..=70.0).contains(&dismiss_rect[2]),
@@ -1031,9 +1034,29 @@ fn actual_setup_controls_use_private_action_pipe_and_clear_the_secure_draft() {
     assert!(node(&nodes, "setup-terminal-preview-harness").is_some());
     assert!(node(&nodes, "setup-terminal-preview-harness-auth").is_none());
     assert!(node(&nodes, "setup-terminal-preview-skills").is_none());
-    assert_eq!(rect(&rt, "setup-linear-key")[3], 30.0);
-    assert_eq!(rect(&rt, "setup-linear-save-key")[3], 32.0);
-    assert_eq!(rect(&rt, "setup-linear-remove-key")[3], 32.0);
+    let field = rect(&rt, "setup-linear-key");
+    let save = rect(&rt, "setup-linear-save-key");
+    let remove = rect(&rt, "setup-linear-remove-key");
+    // The visible Electron Input control includes its 1pt border on both sides.
+    assert_eq!([field[1], field[3]], [save[1], 32.0]);
+    assert_eq!(save[3], 32.0);
+    assert_eq!([remove[1], remove[3]], [save[1], save[3]]);
+    let description = rt
+        .elements()
+        .into_iter()
+        .find(|element| {
+            element
+                .text
+                .as_deref()
+                .is_some_and(|text| text.starts_with("Enter a key from Linear"))
+        })
+        .unwrap()
+        .rect;
+    assert_eq!(
+        rect(&rt, "setup-linear-actions")[1],
+        description[1] + description[3],
+        "form begins immediately after the description"
+    );
     assert_eq!(
         fs::read_to_string(dir.join("calls.txt")).unwrap(),
         "hello\n"
@@ -1110,6 +1133,7 @@ fn actual_setup_controls_use_private_action_pipe_and_clear_the_secure_draft() {
     focused_return(&mut rt, "setup-linear-refresh");
     until!(node(&tree(&rt), "setup-linear-refresh").is_none());
 
+    let github_auth_before = rect(&rt, "setup-status-github-auth")[3];
     focused_return(&mut rt, "setup-terminal-preview-github-auth");
     until!(node(&tree(&rt), "setup-terminal-confirm").is_some_and(|n| !has_state(&n, "disabled")));
     assert!(has_state(
@@ -1131,17 +1155,26 @@ fn actual_setup_controls_use_private_action_pipe_and_clear_the_secure_draft() {
     focused_return(&mut rt, "setup-terminal-preview-github-auth");
     until!(node(&tree(&rt), "setup-terminal-confirm").is_some_and(|n| !has_state(&n, "disabled")));
     focused_return(&mut rt, "setup-terminal-confirm");
-    until!(
-        node(&tree(&rt), "setup-action-status").is_some_and(|n| n["label"]
-            .as_str()
-            .unwrap_or("")
-            .contains("Opened in Terminal"))
-            || fs::read_to_string(dir.join("calls.txt"))
-                .unwrap()
-                .contains("terminal.open\n")
+    until!(node(&tree(&rt), "setup-terminal-status-github-auth").is_some());
+    let notice = rect(&rt, "setup-terminal-status-github-auth");
+    let github_auth = rect(&rt, "setup-status-github-auth");
+    assert_eq!(
+        github_auth[3] - github_auth_before,
+        16.0,
+        "terminal success adds one inline XS row"
+    );
+    assert_eq!(notice[0], github_auth[0] + 24.0);
+    assert_eq!(notice[3], 16.0);
+    assert!(
+        node(&tree(&rt), "setup-action-status").is_some(),
+        "a terminal action preserves the credential status"
     );
     // Wait for the one fake opener receipt before requesting removal.
     until!(node(&tree(&rt), "setup-linear-remove-key").is_some_and(|n| !has_state(&n, "disabled")));
+    act(&mut rt, "setup-linear-remove-key", Action::Focus);
+    rt.settle_all();
+    rt.frame(0.0);
+    let removal_scroll = rt.scroll_offset_f64("settings-scroll").unwrap();
     focused_return(&mut rt, "setup-linear-remove-key");
     assert!(has_state(
         &node(&tree(&rt), "setup-linear-cancel-remove").unwrap(),
@@ -1158,6 +1191,12 @@ fn actual_setup_controls_use_private_action_pipe_and_clear_the_secure_draft() {
         &node(&tree(&rt), "setup-linear-remove-key").unwrap(),
         "focused"
     ));
+    rt.settle_all();
+    rt.frame(0.0);
+    assert!(
+        (rt.scroll_offset_f64("settings-scroll").unwrap().1 - removal_scroll.1).abs() < 1.0,
+        "cancel restores the user's scroll"
+    );
     focused_return(&mut rt, "setup-linear-remove-key");
     focused_return(&mut rt, "setup-linear-confirm-remove");
     until!(
@@ -1165,6 +1204,20 @@ fn actual_setup_controls_use_private_action_pipe_and_clear_the_secure_draft() {
             .as_str()
             .unwrap()
             .contains("Saved key removed")
+    );
+    rt.settle_all();
+    rt.frame(0.0);
+    assert!(
+        (rt.scroll_offset_f64("settings-scroll").unwrap().1 - removal_scroll.1).abs() < 1.0,
+        "confirmed removal restores the user's scroll"
+    );
+    assert!(
+        node(&tree(&rt), "setup-terminal-status-github-auth").is_some(),
+        "removal preserves the other row's Terminal notice"
+    );
+    assert!(
+        node(&tree(&rt), "setup-action-status").is_some(),
+        "the credential removal has its own status"
     );
     act(&mut rt, "settings-section-appearance", Action::Click);
     assert_eq!(
