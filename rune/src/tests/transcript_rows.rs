@@ -138,6 +138,7 @@ fn desktop_transcript_reserves_the_scrollbar_only_when_the_timeline_overflows() 
 
     rt.update(|s, tx| {
         s.open(target.clone(), tx);
+        s.dock_closed = true;
         s.fixture_transcript(target.clone(), vec![greeting.clone()]);
     });
     rt.frame(0.0);
@@ -165,6 +166,7 @@ fn recorded_note_and_received_card_match_the_desktop_heights_and_keep_scoped_con
     let mut rt = window_sized((1280.0, 820.0));
     rt.update(|s, tx| {
         s.open(target.clone(), tx);
+        s.dock_closed = true;
         s.fixture_transcript(
             target.clone(),
             vec![
@@ -186,6 +188,8 @@ fn recorded_note_and_received_card_match_the_desktop_heights_and_keep_scoped_con
         );
     });
     rt.frame(0.0);
+    rt.settle_all();
+    rt.frame(0.0);
     let note = item_key("message", &target, "action:note");
     let send = item_key("message", &target, "action:send");
     let row_height = |rt: &rune::Runtime<crate::Shell>, id: &str| rect(rt, &format!("{id}:row"))[3];
@@ -198,10 +202,16 @@ fn recorded_note_and_received_card_match_the_desktop_heights_and_keep_scoped_con
     assert_eq!(rect(&rt, &open_effort)[3], 32.0);
     act(&mut rt, &action_text, Action::Focus);
     super::press(&mut rt, rune::Key::Enter);
-    assert!((row_height(&rt, &send) - folded - 16.0).abs() <= 1.0);
+    rt.settle_all();
+    rt.frame(0.0);
     let nodes = super::tree(&rt);
     let action = super::node(&nodes, &action_text).expect("the original action text remains keyed");
     assert!(super::has_state(&action, "expanded"));
+    let expanded = row_height(&rt, &send);
+    assert!(
+        (expanded - folded - 16.0).abs() <= 1.0,
+        "folded {folded}, expanded {expanded}"
+    );
     assert!(
         action["description"]
             .as_str()
