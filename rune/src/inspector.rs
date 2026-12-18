@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 
 use rune::{Current, El, Tx, col, icon, row, text};
 use serde_json::Value;
+use sha2::{Digest as _, Sha256};
 
 use crate::dashboard::home::{Home, Pr};
 use crate::engine::{HostStatus, Read, Update};
@@ -158,6 +159,7 @@ fn link(key: String, name: &str, help: String, glyph: El, p: &Palette) -> El {
         .description(help.clone())
         .help(help)
         .focusable(true)
+        .press_on_return()
         .focus_ring(2.0, -2.0, p.ring)
         .radius(8.0)
         .hover_fill(p.accent)
@@ -176,14 +178,16 @@ fn link(key: String, name: &str, help: String, glyph: El, p: &Palette) -> El {
         )
 }
 
-fn disclosure(key: String, name: &str, count: usize, open: bool, p: &Palette) -> El {
+fn disclosure(key: String, name: &str, help: String, count: usize, open: bool, p: &Palette) -> El {
     row()
         .key(key)
         .role("button")
         .label(name.to_owned())
-        .description(format!("Shows or hides {count} items."))
+        .description(help.clone())
+        .help(help)
         .expanded(open)
         .focusable(true)
+        .press_on_return()
         .focus_ring(2.0, -2.0, p.ring)
         .hover_fill(p.accent)
         .radius(6.0)
@@ -262,21 +266,24 @@ pub fn work(s: &Shell, target: &Target, p: &Palette) -> El {
                 .any(|state| matches!(state.as_str(), "stale" | "unavailable" | "disconnected"))
         {
             let into = home_target.clone();
+            let help = format!(
+                "Refreshes Work for effort {} on host {}.",
+                into.session, into.host
+            );
             surface = surface.child(
                 text("Retry work data")
                     .key(home_target.key("work-refresh"))
                     .role("button")
                     .label("Retry work data")
-                    .description(format!(
-                        "Refreshes work data for {} on host {}.",
-                        into.session, into.host
-                    ))
+                    .description(help.clone())
+                    .help(help)
                     .font(XS)
                     .color(p.muted)
                     .px(10.0)
                     .py(4.0)
                     .radius(6.0)
                     .focusable(true)
+                    .press_on_return()
                     .focus_ring(2.0, -2.0, p.ring)
                     .hover_fill(p.accent)
                     .on_press(move |s: &mut Shell, _: &mut Tx| s.refresh_inspector_work(&into)),
@@ -342,6 +349,12 @@ pub fn work(s: &Shell, target: &Target, p: &Palette) -> El {
             disclosure(
                 home_target.key("work-other-prs"),
                 "Other PRs in these repos",
+                format!(
+                    "Shows or hides Other PRs in these repos ({}) in Work for effort {} on host {}.",
+                    other.len(),
+                    home_target.session,
+                    home_target.host
+                ),
                 other.len(),
                 s.inspector.other_prs,
                 p,
@@ -402,8 +415,11 @@ fn pr_row(target: &Target, pr: &Pr, placement: &str, home: &Home, p: &Palette) -
     let glyph = icon(mark, 16.0).color(color);
     let title = pr.title.as_deref().unwrap_or("Pull request");
     let Some((repo, number)) = pr.repo.as_ref().zip(pr.number) else {
+        // The owner always supplies a URL. Keep row identity stable without exposing it in AX.
+        let digest = Sha256::digest(pr.url.as_bytes());
+        let id = format!("{placement}/{digest:x}");
         return static_row(
-            item_key("work-pr-unidentified", target, placement),
+            item_key("work-pr-unidentified", target, &id),
             title,
             status,
             glyph,
@@ -412,8 +428,15 @@ fn pr_row(target: &Target, pr: &Pr, placement: &str, home: &Home, p: &Palette) -
     };
     let id = format!("{placement}/{repo}#{number}");
     let url = pr.url.clone();
+    let section = if placement != "unticketed" {
+        format!("Work Tickets ({placement})")
+    } else if pr.linked {
+        "Work Pull requests".into()
+    } else {
+        "Work Pull requests, Other PRs in these repos".into()
+    };
     let help = format!(
-        "Opens pull request #{number} from {} on host {} in the browser. {status}.",
+        "Opens pull request #{number} in repository {repo} in the browser. {section} for effort {} on host {}. {status}.",
         target.session, target.host
     );
     let title = if url.starts_with("https://") && !url.chars().any(char::is_control) {
@@ -437,10 +460,14 @@ fn pr_row(target: &Target, pr: &Pr, placement: &str, home: &Home, p: &Palette) -
         meta = meta.child(text(review.clone()).font(XS).color(p.muted).truncate());
     }
     meta = meta.child(row().grow(1.0));
-    if let Some(block) = &pr.block
-        && home.blocks.iter().any(|row| &row.id == block)
+    if let Some(worker) = &pr.block
+        && home.blocks.iter().any(|row| &row.id == worker)
     {
-        let block = Target::worker(&target.host, &target.session, block);
+        let block = Target::worker(&target.host, &target.session, worker);
+        let help = format!(
+            "Shows Changes for worker {worker} associated with pull request #{number} in repository {repo}. {section} for effort {} on host {}.",
+            block.session, block.host
+        );
         meta = meta.child(
             row()
                 .key(item_key("work-pr-changes", &block, &id))
@@ -454,11 +481,10 @@ fn pr_row(target: &Target, pr: &Pr, placement: &str, home: &Home, p: &Palette) -
                 .hover_fill(p.accent)
                 .child(icon(&theme::FILE_DIFF, 12.0).color(p.muted).a11y_hidden())
                 .child(text("Changes").font(theme::XS_MEDIUM).color(p.muted))
-                .description(format!(
-                    "Shows the changes for the worker associated with PR #{number} on host {}.",
-                    block.host
-                ))
+                .description(help.clone())
+                .help(help)
                 .focusable(true)
+                .press_on_return()
                 .focus_ring(2.0, -2.0, p.ring)
                 .on_press(move |s: &mut Shell, tx: &mut Tx| {
                     s.open(block.clone(), tx);
@@ -549,8 +575,8 @@ pub fn blocks(s: &Shell, target: &Target, p: &Palette) -> El {
                 to.key("inspector-block"),
                 &block.name,
                 format!(
-                    "Opens {} in {} on host {}. State: {}.",
-                    block.name, to.session, to.host, block.state
+                    "Opens {} (worker {}) from Blocks, {title}, in effort {} on host {}. State: {}.",
+                    block.name, block.id, to.session, to.host, block.state
                 ),
                 icon(mark, 16.0)
                     .color(p.muted)
@@ -1072,6 +1098,13 @@ fn subagents(s: &Shell, target: &Target, agents: &[Value], now: u64, p: &Palette
             disclosure(
                 target.key("session-finished"),
                 "Finished",
+                format!(
+                    "Shows or hides Finished subagents ({}) in Session for worker {} in effort {} on host {}.",
+                    finished.len(),
+                    target.worker.as_deref().unwrap_or_default(),
+                    target.session,
+                    target.host
+                ),
                 finished.len(),
                 s.inspector.finished,
                 p,
