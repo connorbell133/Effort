@@ -407,3 +407,181 @@ fn owner_ambiguity_invalidates_only_the_exact_cached_composer() {
         "retired scope cannot accept a late reply"
     );
 }
+
+#[test]
+fn model_favorites_use_only_local_global_preferences_and_keep_worker_drafts() {
+    const OWNER: &str = include_str!("../../../tests/fixtures/rune/composer-favorites/owner.py");
+    let dir =
+        std::env::temp_dir().join(format!("composer-favorites-fixture-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let local_log = dir.join("local.jsonl");
+    let peer_log = dir.join("studio.jsonl");
+    for path in [
+        &local_log,
+        &peer_log,
+        &local_log.with_extension("refuse"),
+        &local_log.with_extension("favorites.json"),
+    ] {
+        let _ = std::fs::remove_file(path);
+    }
+    let mut rt = window_sized((1280.0, 800.0));
+    let argv = |host: &str, path: &std::path::Path| {
+        ["python3", "-c", OWNER, host, path.to_str().unwrap()]
+            .map(String::from)
+            .to_vec()
+    };
+    rt.update(|s, _| {
+        s.connect(
+            vec![
+                ("local".into(), argv("local", &local_log)),
+                ("studio".into(), argv("studio", &peer_log)),
+            ],
+            std::sync::Arc::new(|| {}),
+        )
+    });
+    let local = Target::worker("local", "Atlas", "block:a");
+    let peer = Target::worker("studio", "Atlas", "block:a");
+    for target in [&local, &peer] {
+        pump(&mut rt, "synthetic boards", |nodes| {
+            node(nodes, &target.session_target().key("session")).is_some()
+        });
+    }
+    let star =
+        |target: &Target, key: &str| crate::model::item_key("composer-model-favorite", target, key);
+    let option =
+        |target: &Target, id: &str| crate::model::item_key("composer-model-option", target, id);
+    let open = |rt: &mut rune::Runtime<Shell>, target: &Target| {
+        rt.update(|s, tx| s.open(target.clone(), tx));
+        rt.frame(0.0);
+        pump(rt, "worker's projected model", |nodes| {
+            node(nodes, &target.key("model")).is_some_and(|n| {
+                n["name"]
+                    .as_str()
+                    .is_some_and(|name| name.contains(&format!("{} One", target.host)))
+            })
+        });
+        act(rt, &target.key("model"), Action::Click);
+    };
+    let saved = || -> Vec<String> {
+        std::fs::read_to_string(local_log.with_extension("favorites.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    };
+    rt.update(|s, _| {
+        s.drafts
+            .entry(local.clone())
+            .or_default()
+            .replace_text("Local draft café");
+        s.drafts
+            .entry(peer.clone())
+            .or_default()
+            .replace_text("Peer draft");
+    });
+    open(&mut rt, &local);
+    let two = star(&local, "codex/shared-two");
+    let one = star(&local, "codex/shared-one");
+    pump(&mut rt, "Local favorites", |nodes| {
+        node(nodes, &two).is_some()
+    });
+    assert!(
+        node(&tree(&rt), &two).unwrap()["name"]
+            .as_str()
+            .unwrap()
+            .contains("Add")
+    );
+    // The favorite controls are separate siblings: neither clicking nor Return on the star
+    // may choose a model. Queue both writes before the first readback completes.
+    act(&mut rt, &two, Action::Click);
+    act(&mut rt, &one, Action::Focus);
+    press(&mut rt, Key::Enter);
+    let expected = [
+        "claude/shared-two",
+        "opencode/other",
+        "codex/shared-two",
+        "codex/shared-one",
+    ];
+    pump(&mut rt, "serialized Local writes", |_| saved() == expected);
+    assert_eq!(
+        read(&mut rt, |s| s.drafts[&local].text.clone()),
+        "Local draft café"
+    );
+    assert_eq!(
+        read(&mut rt, |s| s.drafts[&peer].text.clone()),
+        "Peer draft"
+    );
+    assert!(node(&tree(&rt), &local.key("composer-model-all")).is_some());
+    assert!(node(&tree(&rt), &option(&local, "shared-three")).is_none());
+    act(&mut rt, &local.key("composer-model-all"), Action::Click);
+    assert!(node(&tree(&rt), &option(&local, "shared-three")).is_some());
+    act(&mut rt, &local.key("composer-model-search"), Action::Focus);
+    press(&mut rt, Key::Text("three".into()));
+    let nodes = tree(&rt);
+    assert!(node(&nodes, &option(&local, "shared-one")).is_none());
+    assert!(
+        node(&nodes, &option(&local, "shared-three")).unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .contains("Shortcut ⌘1")
+    );
+    press(&mut rt, Key::Escape);
+    open(&mut rt, &peer);
+    let peer_two = star(&peer, "claude/shared-two");
+    let peer_one = star(&peer, "claude/shared-one");
+    pump(
+        &mut rt,
+        "peer uses Mac favorites for actual Claude harness",
+        |nodes| node(nodes, &peer_two).is_some(),
+    );
+    assert!(
+        node(&tree(&rt), &peer_two).unwrap()["name"]
+            .as_str()
+            .unwrap()
+            .contains("Remove")
+    );
+    assert!(
+        node(&tree(&rt), &peer_one).unwrap()["name"]
+            .as_str()
+            .unwrap()
+            .contains("Add")
+    );
+    std::fs::write(local_log.with_extension("refuse"), "fixture refusal").unwrap();
+    act(&mut rt, &peer_two, Action::Click);
+    let local_rows = || {
+        std::fs::read_to_string(&local_log)
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .collect::<Vec<_>>()
+    };
+    pump(
+        &mut rt,
+        "owner refusal followed by authoritative refresh",
+        |nodes| {
+            local_rows()
+                .iter()
+                .filter(|row| row["op"] == "settings.set")
+                .count()
+                == 3
+                && node(nodes, &peer_two).is_some_and(|n| {
+                    n["name"]
+                        .as_str()
+                        .is_some_and(|name| name.contains("Remove"))
+                })
+        },
+    );
+    assert_eq!(saved(), expected);
+    assert_eq!(
+        read(&mut rt, |s| s.drafts[&peer].text.clone()),
+        "Peer draft"
+    );
+    assert!(!local_rows().iter().any(|r| r["op"] == "block.send"));
+    let peer_rows = std::fs::read_to_string(&peer_log).unwrap();
+    assert!(
+        !peer_rows.contains("settings.global")
+            && !peer_rows.contains("settings.set")
+            && !peer_rows.contains("block.send")
+    );
+    drop(rt);
+    let _ = std::fs::remove_dir_all(dir);
+}

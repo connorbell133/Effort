@@ -1,5 +1,5 @@
 //! Native composer command menu and the owner-projected model/effort popover.
-use super::{Pick, effort_label, filtered_models};
+use super::{Pick, effort_label, favorites};
 use crate::{
     Shell,
     model::{Target, item_key},
@@ -26,6 +26,17 @@ static OPENCODE: Icon = Icon {
     name: "composer-opencode",
     view: 30.0,
     body: r#"<g transform="translate(3 0)" fill="currentColor"><path fill-rule="evenodd" d="M0 0h24v30H0V0Zm6 6v18h12V6H6Z"/><path d="M6 15h12v9H6z" opacity="0.4"/></g>"#,
+};
+
+static STAR: Icon = Icon {
+    name: "model-favorite-star",
+    view: 24.0,
+    body: r#"<polygon fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>"#,
+};
+static STAR_FILLED: Icon = Icon {
+    name: "model-favorite-star-filled",
+    view: 24.0,
+    body: r#"<polygon fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>"#,
 };
 
 fn model_mark(harness: &str, p: &Palette) -> El {
@@ -186,9 +197,11 @@ pub fn model_control(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
         if s.nav.open_target() != Some(&show) {
             return;
         }
-        s.composer.picker = !s.composer.picker;
-        s.composer.filter.clear();
         if s.composer.picker {
+            s.composer.picker = false;
+            s.composer.favorites.closed();
+        } else {
+            s.open_model_favorites();
             tx.focus_when_shown(show.key("composer-model-search"), false);
         }
     });
@@ -224,6 +237,7 @@ fn picker(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
     )
     .modal_tx(true, move |s: &mut Shell, tx: &mut Tx| {
         s.composer.picker = false;
+        s.composer.favorites.closed();
         tx.focus(close.key("model"), false);
     })
     .w(498.0)
@@ -256,6 +270,7 @@ fn picker(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
                 .child(text("Close").font(SM).color(p.fg))
                 .on_press(move |s: &mut Shell, tx: &mut Tx| {
                     s.composer.picker = false;
+                    s.composer.favorites.closed();
                     tx.focus(close.key("model"), false);
                 }),
         );
@@ -264,14 +279,26 @@ fn picker(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
     let search = target.key("composer-model-search");
     let models_key = target.key("composer-model-options");
     let effort_key = target.key("composer-effort-options");
-    let model_focus = models_key.clone();
+    let (rows, fold) = s.composer.model_rows(models);
+    let focus_models: Vec<_> = rows
+        .iter()
+        .filter(|model| blocked.is_none() && models.line(&Pick::Model(model.id.clone())).is_some())
+        .map(|model| {
+            (
+                item_key("composer-model-option", target, &model.id),
+                favorites::key(&models.harness, &model.id)
+                    .map(|key| item_key("composer-model-favorite", target, &key)),
+            )
+        })
+        .collect();
+    let first_model = focus_models.first().map(|(key, _)| key.clone());
     let model_search_effort = effort_key.clone();
     let filter = text_input(&s.composer.filter, SM).key(search.clone()).label("Search models")
         .description(format!("Filter the models offered for {to}. Down moves to model options; Right moves to effort options."))
         .placeholder("Search models…", p.muted).single_line().on_edit(|s: &mut Shell| &mut s.composer.filter).autofocus().w_full().h(26.0).padding(4.0).color(p.fg)
         .on_key_preview(move |_: &mut Shell, ev: &KeyEvent, tx: &mut Tx| {
             if ev.mods != Mods::default() { return false; }
-            match ev.key { Key::Down => tx.focus_next_in(&model_focus, true), Key::Right => tx.focus_next_in(&model_search_effort, true), _ => return false }
+            match ev.key { Key::Down => { let Some(key)=&first_model else {return false;}; tx.focus(key.clone(),true); }, Key::Right => tx.focus_next_in(&model_search_effort, true), _ => return false }
             true
         });
     let current = models.current().map(|m| m.id.as_str());
@@ -284,9 +311,9 @@ fn picker(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
         .scroll(rune::ScrollSpec::default())
         .px(4.0)
         .pb(4.0);
-    let mut visible = 0;
-    for (index, model) in filtered_models(models, &s.composer.filter.text).enumerate() {
-        visible += 1;
+    let visible = rows.len();
+    let favorites = s.composer.favorites.visible();
+    for (index, model) in rows.into_iter().enumerate() {
         let pick = Pick::Model(model.id.clone());
         let reason = blocked.as_deref().or_else(|| {
             models
@@ -328,35 +355,105 @@ fn picker(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
                         .truncate()
                         .a11y_hidden()
                 }));
-        list = list.child(
-            option_base(
-                target,
-                "composer-model-option",
-                &model.id,
-                &model.label,
-                &help,
-                selected,
-                reason,
-                pick,
-                p,
-            )
-            .child(
-                model_mark(&models.harness, p)
-                    .self_start()
-                    .mt(3.0)
-                    .a11y_hidden(),
-            )
-            .child(content)
-            .children(shortcut.map(|key| {
-                text(key)
-                    .font(XS)
-                    .color(p.muted)
-                    .px(3.0)
-                    .radius(3.0)
-                    .fill(p.fg.alpha(0.05))
-                    .a11y_hidden()
-            })),
-        );
+        let option = option_base(
+            target,
+            "composer-model-option",
+            &model.id,
+            &model.label,
+            &help,
+            selected,
+            reason,
+            pick,
+            p,
+        )
+        .child(
+            model_mark(&models.harness, p)
+                .self_start()
+                .mt(3.0)
+                .a11y_hidden(),
+        )
+        .child(content);
+        let shortcut = shortcut.map(|key| {
+            text(key)
+                .font(XS)
+                .color(p.muted)
+                .px(3.0)
+                .radius(3.0)
+                .fill(p.fg.alpha(0.05))
+                .a11y_hidden()
+        });
+        if let Some((favorite_key, on)) = favorites.as_ref().and_then(|values| {
+            favorites::key(&models.harness, &model.id).map(|key| {
+                let on = values.contains(&key);
+                (key, on)
+            })
+        }) {
+            // A sibling button is intentional: keyboard preview on the model option must
+            // never interpret Return on a favorite control as a model-selection command.
+            let mut star = row().key(item_key("composer-model-favorite",target,&favorite_key))
+                .role("button")
+                .label(format!("{} {} · {} {} favorites", if on {"Remove"} else {"Add"}, harness_name(&models.harness),model.label,if on {"from"} else {"to"}))
+                .description(format!("{} the global favorite for {} ({}) in This Mac's settings. Does not select a model or send the draft to {to}.",if on {"Remove"} else {"Save"},model.label,model.id))
+                .checked(on).size(24.0,24.0).center().radius(4.0)
+                .child(icon(if on {&STAR_FILLED} else {&STAR},14.0).color(if on {p.warning} else {p.muted.alpha(0.45)}).a11y_hidden());
+            if s.favorite_writable() {
+                let target = target.clone();
+                let harness = models.harness.clone();
+                let model = model.id.clone();
+                let keyboard_target = target.clone();
+                let keyboard_harness = harness.clone();
+                let keyboard_model = model.clone();
+                star = star
+                    .focusable(true)
+                    .hover_fill(p.accent)
+                    .focus_fill(p.accent)
+                    .on_key_preview(move |s: &mut Shell, event: &KeyEvent, _: &mut Tx| {
+                        if event.mods == Mods::default() && event.key == Key::Enter {
+                            s.toggle_model_favorite(
+                                &keyboard_target,
+                                &keyboard_harness,
+                                &keyboard_model,
+                                !on,
+                            );
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                    .on_press(move |s: &mut Shell, _: &mut Tx| {
+                        s.toggle_model_favorite(&target, &harness, &model, !on)
+                    });
+            } else {
+                star = star.aria_disabled(true);
+            }
+            list = list.child(
+                row()
+                    .key(item_key("composer-model-row", target, &model.id))
+                    .w_full()
+                    .center_y()
+                    .gap(6.0)
+                    .pr(8.0)
+                    .child(option.grow(1.0).min_w(0.0))
+                    .child(star)
+                    .children(shortcut),
+            );
+        } else {
+            list = list.child(option.children(shortcut));
+        }
+        if let Some((main, hidden)) = fold
+            && index + 1 == main
+        {
+            let target = target.clone();
+            list=list.child(row().key(target.key("composer-model-all")).role("button")
+                .label("All models").description("Shows or hides other models offered by this worker. Favorites and the current model remain visible.")
+                .expanded(s.composer.favorites_unfolded).focusable(true).h(28.0).px(8.0).gap(6.0).radius(4.0).center_y().hover_fill(p.accent).focus_fill(p.accent)
+                .child(icon(if s.composer.favorites_unfolded {&theme::CHEVRON_DOWN}else{&theme::CHEVRON_RIGHT},14.0).color(p.muted).a11y_hidden())
+                .child(text("All models").font(XS_MEDIUM).color(p.muted).grow(1.0).a11y_hidden())
+                .child(text(hidden.to_string()).font(XS).color(p.muted).a11y_hidden())
+                .on_press(move |s: &mut Shell, _: &mut Tx| {
+                    if s.composer.picker && s.composer_target(&target) {s.composer.favorites_unfolded=!s.composer.favorites_unfolded;}
+                }));
+        }
     }
     if visible == 0 {
         list = list.child(
@@ -460,15 +557,29 @@ fn picker(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
             ));
         }
     }
-    let group = models_key.clone();
     let right = effort_key.clone();
     list = list.on_key_preview(move |_: &mut Shell, event: &KeyEvent, tx: &mut Tx| {
         if event.mods != Mods::default() {
             return false;
         }
         match event.key {
-            Key::Up => tx.focus_previous_in(&group, true),
-            Key::Down => tx.focus_next_in(&group, true),
+            Key::Up | Key::Down if !focus_models.is_empty() => {
+                // Arrow navigation only visits selectable model options. Stars and the fold
+                // are separate Tab stops and cannot intercept model navigation/activation.
+                let current = tx.focused().and_then(|focused| {
+                    focus_models.iter().position(|(model, star)| {
+                        model == focused || star.as_deref() == Some(focused)
+                    })
+                });
+                let len = focus_models.len();
+                let next = match (event.key == Key::Down, current) {
+                    (true, Some(index)) => (index + 1) % len,
+                    (false, Some(index)) => (index + len - 1) % len,
+                    (true, None) => 0,
+                    (false, None) => len - 1,
+                };
+                tx.focus(focus_models[next].0.clone(), true);
+            }
             Key::Right => tx.focus_next_in(&right, true),
             _ => return false,
         }
@@ -495,6 +606,17 @@ fn picker(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
             target,
             p,
         ));
+    }
+    if let Some(error) = s.composer.favorites.error {
+        popup = popup.child(
+            row()
+                .key(target.key("composer-favorite-status"))
+                .role("status")
+                .label(error)
+                .live_region(LiveRegion::Polite)
+                .padding(8.0)
+                .child(text(error).font(XS).color(p.muted).wrap().a11y_hidden()),
+        );
     }
     popup
 }
