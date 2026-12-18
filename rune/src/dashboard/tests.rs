@@ -1521,6 +1521,37 @@ for line in sys.stdin:
         && s.drafts[&target].text == "Keep stopped worker draft"
         && s.drafts[&other].text == "Keep current worker draft"));
     assert!(!peer_preview.exists() && !peer_log.exists());
+
+    // On a narrow window the drawer is an overlay. Opening Stop must close the drawer so the
+    // confirmation is actionable, and Cancel restores the always-visible sidebar toggle.
+    drop(rt);
+    let mut narrow = window_sized((767., 800.));
+    narrow.update(|s, _| {
+        s.connect(
+            vec![("local".into(), relay(&log, "local"))],
+            std::sync::Arc::new(|| {}),
+        );
+        s.history
+            .set_folder(Target::session("local", "Fixture").key("session"), true);
+    });
+    act(&mut narrow, "sidebar-toggle", Action::Click);
+    wait(&mut narrow, "narrow worker row", |nodes| {
+        node(nodes, &target.key("worker")).is_some()
+    });
+    act(&mut narrow, &target.key("row-menu"), Action::Click);
+    act(&mut narrow, &target.key("worker-retire"), Action::Click);
+    wait(&mut narrow, "narrow exact close preview", |nodes| {
+        node(nodes, &key("confirm")).is_some_and(|confirm| !has_state(&confirm, "disabled"))
+    });
+    assert!(!read(&mut narrow, |s| s.sidebar.drawer_open));
+    act(&mut narrow, &key("cancel"), Action::Click);
+    assert!(node(&tree(&narrow), &key("dialog")).is_none());
+    assert!(has_state(
+        &node(&tree(&narrow), "sidebar-toggle").unwrap(),
+        "focused"
+    ));
+    assert_eq!(writes().len(), 2);
+    drop(narrow);
     for path in [log, local_preview, peer_preview, peer_log, agent_preview] {
         let _ = std::fs::remove_file(path);
     }
