@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { needsInstalledRecovery } from "./installed-recovery-paths.mjs";
+import { classifyPullRequest, needsInstalledRecovery } from "./installed-recovery-paths.mjs";
 
 test("selects the tested PR merge after its base advances", async t => {
   const root = mkdtempSync(join(tmpdir(), "installed-recovery-paths-"));
@@ -23,6 +23,7 @@ test("selects the tested PR merge after its base advances", async t => {
   git("init", "-qb", "base");
   put("engine/protocol/old.json");
   put("docs/input.json");
+  put("rune/src/old.rs");
   git("add", ".");
   git("commit", "-qm", "common");
   const common = git("rev-parse", "HEAD");
@@ -37,7 +38,33 @@ test("selects the tested PR merge after its base advances", async t => {
       put("README.md");
       put("docs/reference/engine.md");
       put("engine/protocol/README.md");
-    }, false],
+    }, false, true],
+    ["standard documentation only", () => {
+      put("README.md");
+      put("docs/reference/engine.md");
+    }, false, false],
+    ["Rune only", () => {
+      put("rune/src/view.rs");
+      put("tests/fixtures/rune/fixture.json");
+    }, false, false],
+    ["Rune and documentation", () => {
+      put("rune/src/view.rs");
+      put("docs/reference/rune.md");
+    }, false, false],
+    ["Rune and shared source", () => {
+      put("rune/src/view.rs");
+      put("packages/ui/src/button.ts");
+    }, false, true],
+    ["unknown mixed input", () => {
+      put("rune/src/view.rs");
+      put("new-input.txt");
+    }, false, true],
+    ["move out of Rune", () => {
+      renameSync(join(cwd, "rune/src/old.rs"), join(cwd, "old.rs"));
+    }, false, true],
+    ["move into Rune", () => {
+      renameSync(join(cwd, "engine/protocol/old.json"), join(cwd, "rune/old.json"));
+    }, true, true],
     ["unrelated source", () => put("packages/ui/src/button.ts"), false],
     ["protocol file", () => put("engine/protocol/wire\n new.json"), true],
     ["owner startup", () => put("engine/node/src/engine/engineMain.ts"), true],
@@ -56,7 +83,7 @@ test("selects the tested PR merge after its base advances", async t => {
       renameSync(join(cwd, "docs/input.json"), join(cwd, "engine/protocol/input.json"));
     }, true],
   ];
-  for (const [name, change, expected] of cases) {
+  for (const [name, change, expected, packages = true] of cases) {
     await t.test(name, () => {
       git("checkout", "-q", "--detach", common);
       change();
@@ -68,6 +95,7 @@ test("selects the tested PR merge after its base advances", async t => {
       git("commit", "-qm", "merge");
       const revision = git("rev-parse", "HEAD");
       assert.equal(needsInstalledRecovery(topic, revision, cwd), expected);
+      assert.deepEqual(classifyPullRequest(topic, revision, cwd), { required: expected, packages });
       if (name === "docs only") {
         assert.throws(() => needsInstalledRecovery(common, revision, cwd), /second parent/);
         assert.throws(() => needsInstalledRecovery(topic, base, cwd), /checked-out PR merge/);
@@ -77,7 +105,7 @@ test("selects the tested PR merge after its base advances", async t => {
         git("clone", "--quiet", "--depth", "1", "--branch", "base", pathToFileURL(cwd).href, tooShallow);
         assert.throws(() => needsInstalledRecovery(topic, revision, tooShallow), /merge commit with both parents/);
       }
-      if (name === "docs only" || name === "protocol file") {
+      if (name === "docs only" || name === "Rune only" || name === "protocol file") {
         const shallow = join(root, name);
         git("clone", "--quiet", "--depth", "2", "--branch", "base", pathToFileURL(cwd).href, shallow);
         git("-C", shallow, "checkout", "--quiet", "--detach", revision);
@@ -88,7 +116,7 @@ test("selects the tested PR merge after its base advances", async t => {
           cwd: shallow, encoding: "utf8",
           env: { ...process.env, BASE_SHA: common, PR_HEAD_SHA: topic, MERGE_SHA: revision },
         });
-        assert.equal(result.trim(), "required=" + expected);
+        assert.equal(result.trim(), `required=${expected}\npackages=${packages}`);
       }
       git("reset", "--hard", base);
     });

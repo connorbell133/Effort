@@ -33,8 +33,18 @@ folders and PRs from the session itself, and `rex-effort burst` starts agent blo
     uv run --with lupa python -m unittest discover tests   # lupa runs rex_effort/snap.lua against a fake Rex
 
 Install each package first with `pnpm --dir <package> install --frozen-lockfile`. Run the checks for the packages you
-changed; CI runs all of them. The tests are pure logic: no Rex, no `gh`, no `~/.rex-effort`; they run in CI on every PR. A change to logic comes
-with a regression test next to the TypeScript module. Keep them machine-independent (temp dirs, mocked Rex).
+changed; CI retains the required runtime and secret checks on every PR, plus package proofs for shared inputs and all
+main/manual runs. The tests are pure logic: no Rex, no `gh`, no `~/.rex-effort`; they run in CI on every PR. A change to
+logic comes with a regression test next to the TypeScript module. Keep them machine-independent (temp dirs, mocked Rex).
+
+## CI usage
+
+- Batch related edits into locally tested checkpoints before pushing; keep an open PR's head current at meaningful review boundaries.
+- Check the latest commit's existing CI before requesting another run. Rerun failed jobs only for an identified transient infrastructure failure; fix regressions locally and push once.
+- Rune and Electron use separate native checks. The shared-input and required status checks remain authoritative; do not bypass them to reduce CI usage.
+- Use the existing workflows on standard hosted runners. Review any added workflow trigger, runner type, artifact, retry or matrix expansion for its usage impact.
+- Routine CI artifact retention is seven days. Preserve release evidence separately under the existing release process. Review the CI usage warning (200 workflow runs in 24 hours) and account-level billing controls periodically.
+
 
 ## Running it while developing
 
