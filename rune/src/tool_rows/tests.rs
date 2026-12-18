@@ -310,6 +310,8 @@ fn assistant_metadata_is_reserved_before_each_work_group() {
     // WorkLogBlock adds eight points below a folded group, with another four below an open list.
     assert_eq!(gap(&rt, &first, &prose(4)), 10.0);
     act(&mut rt, &first, Action::Click);
+    rt.settle_all();
+    rt.frame(0.0);
     assert_eq!(gap(&rt, &last_in_first, &prose(4)), 14.0);
     assert_eq!(gap(&rt, &prose(4), &second), 40.0);
 }
