@@ -365,6 +365,24 @@ fn offline_pierre_oracle_and_native_fixture_spans() {
                 }
             }
         }
+        // These boundary anchors intentionally include both styled and base-foreground ink.
+        // A complete anchor must retain every matching non-whitespace scalar of both palettes.
+        if let Some(anchors) = case["matchReference"].as_array() {
+            for anchor in anchors {
+                let anchor = anchor.as_str().unwrap();
+                let base = source.find(anchor).unwrap();
+                for (offset, ch) in anchor.char_indices().filter(|(_, ch)| !ch.is_whitespace()) {
+                    for (theme, native) in [("light", &light), ("dark", &dark)] {
+                        assert_eq!(
+                            native_color_at(native, base + offset).as_deref(),
+                            shiki_color_at(shiki, base + offset, theme),
+                            "{} {theme} {anchor:?} at {ch:?}",
+                            case["id"]
+                        );
+                    }
+                }
+            }
+        }
         let light_comparison = compare_theme(source, &light, shiki, "light");
         let dark_comparison = compare_theme(source, &dark, shiki, "dark");
         if let Some(metrics) = case.get("expectMetrics") {

@@ -2146,6 +2146,143 @@
         }
       },
       "expectInkParity": true
+    },
+    {
+      "id": "php-boundary-reference-boundaries",
+      "language": "php",
+      "code": "<?php\n$alpha = 2;\nfunction greet(string $person): string { return $person . \"!\"; }\n$owner->property = $alpha;\n$a .= \"test\";\n$float = .5;\n$name = \"hello $alpha\";\n?>\n<?= $alpha ?>\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        "<?php",
+        "$alpha",
+        " . ",
+        "$person",
+        "->",
+        " .= ",
+        ".5",
+        "?>",
+        "<?="
+      ]
+    },
+    {
+      "id": "go-operator-reference-boundaries",
+      "language": "go",
+      "code": "package sample\nfunc main() {\n  var x = 1\n  y := x\n  x = y\n  x += 2\n  if x == y && x != 2 { x /= 2 }\n  x++\n}\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        "=",
+        ":=",
+        "+=",
+        "==",
+        "&&",
+        "!=",
+        "/=",
+        "++"
+      ]
+    },
+    {
+      "id": "css-dimension-reference-boundaries",
+      "language": "css",
+      "code": ".sample { margin: 1rem 2px -0.5em; width: 25%; transition: 0.3s; rotate: 30deg; height: calc(5vh + 1px); grid-template-columns: 1fr; opacity: .5; }\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        "1rem",
+        "2px",
+        "-0.5em",
+        "25%",
+        "0.3s",
+        "30deg",
+        "5vh",
+        "1px",
+        "1fr",
+        ".5"
+      ]
+    },
+    {
+      "id": "cpp-scope-reference-boundaries",
+      "language": "cpp",
+      "code": "#include <string>\nnamespace mine { int x; }\nint read() { return std::min(mine::x, ::global); }\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        "::",
+        ", ::"
+      ]
+    },
+    {
+      "id": "docker-instruction-reference-boundaries",
+      "language": "dockerfile",
+      "code": "ARG VERSION=2\nFROM alpine:${VERSION}\nENV TOKEN=sample\nLABEL name=\"example\"\nEXPOSE 1234/tcp\nRUN echo $TOKEN && echo ${VERSION} && echo 3\nCMD [\"echo\", \"sample\"]\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        "VERSION=2",
+        "${VERSION}",
+        "TOKEN=sample",
+        "1234",
+        "echo $TOKEN",
+        "&& echo ${VERSION}",
+        "[\"echo\", \"sample\"]"
+      ]
+    },
+    {
+      "id": "svelte-boundary-reference-boundaries",
+      "language": "svelte",
+      "code": "<script>let count = 1; const fn = () => count;</script>\n<button on:click={fn} bind:value={count} class:active={count} use:action let:item>{count}</button>\n{#if count}<span>{count}</span>{:else}<i>none</i>{/if}\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        "=>"
+      ]
+    },
+    {
+      "id": "markdown-link-reference-boundaries",
+      "language": "markdown",
+      "code": "[one](https://example.test) and ![two](sample.png) and [ref][target]\n[ref]: https://example.test\nUnlinked (phrase) and `a(b)`\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        "[one](https://example.test)",
+        "[two](sample.png)",
+        "`a(b)`"
+      ]
+    },
+    {
+      "id": "ruby-symbol-reference-boundaries",
+      "language": "ruby",
+      "code": "CONFIG = { name: \"sample\", count: 2, camelCase: true }\nvalue = :sample\nother = :\"foo\"\nread(CONFIG)\nclass Sample\n  def read(value)\n    value\n  end\nend\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        "name:",
+        "count:",
+        "camelCase:",
+        ":sample",
+        ":\"foo\""
+      ]
+    },
+    {
+      "id": "zig-discard-reference-boundaries",
+      "language": "zig",
+      "code": "pub fn main() void {\n  const item = 1;\n  _ = item;\n  const _name = 2;\n  _ = _name;\n}\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        "_ = item",
+        "_name"
+      ]
     }
   ]
 }
