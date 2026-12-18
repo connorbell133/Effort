@@ -1676,7 +1676,7 @@ for line in sys.stdin:
         assert block==blocks[count], (block,count)
         assert params=={'effort':'Synthetic batch','action':'retire','block':block,'exactBlock':True,'expected':[resource(block)]}
         with open(log,'a') as out: out.write(json.dumps(params)+'\n')
-        status='unknown' if mode=='unknown' else ('stale' if mode=='stale' and count==0 else 'applied')
+        status='unknown' if mode in ['unknown','unknown-recovery'] else ('stale' if mode=='stale' and count==0 else 'applied')
         result={'lines':['close '+block],'resources':[{'id':resource(block)['id'],'label':block,'status':status}]}
     else: raise ValueError(op)
     emit({'version':1,'id':frame['id'],'result':result})
@@ -1699,6 +1699,7 @@ for line in sys.stdin:
         ("success", 2),
         ("stale", 2),
         ("unknown", 1),
+        ("unknown-recovery", 1),
         ("active", 1),
         ("new-pr", 1),
         ("epoch", 1),
@@ -1710,7 +1711,8 @@ for line in sys.stdin:
         ));
         let previews = std::path::PathBuf::from(format!("{}.preview", log.display()));
         let boards = std::path::PathBuf::from(format!("{}.boards", log.display()));
-        for path in [&log, &previews, &boards] {
+        let journal = std::path::PathBuf::from(format!("{}.journal", log.display()));
+        for path in [&log, &previews, &boards, &journal] {
             let _ = std::fs::remove_file(path);
         }
         let writes = || {
@@ -1735,6 +1737,14 @@ for line in sys.stdin:
                 )],
                 std::sync::Arc::new(|| {}),
             );
+            if mode == "unknown-recovery" {
+                s.live
+                    .as_mut()
+                    .unwrap()
+                    .client
+                    .use_journal(journal.clone())
+                    .unwrap();
+            }
             s.sidebar.scope = Some(crate::sidebar::Scope::Other);
             s.history.set_folder(scope.key("session"), true);
         });
@@ -1743,7 +1753,7 @@ for line in sys.stdin:
         wait(&mut rt, "synthetic exact owner Board", |nodes| {
             node(nodes, &scope.key("bursts-rest")).is_some_and(|row| row["name"] == "Completed (2)")
         });
-        if mode == "success" {
+        if matches!(mode, "success" | "unknown-recovery") {
             act(&mut rt, &scope.key("bursts-rest"), Action::Click);
             let nodes = tree(&rt);
             assert!(node(&nodes, &first.key("worker")).is_some());
@@ -1858,7 +1868,7 @@ for line in sys.stdin:
                         .contains("Not sent")
                 );
             }
-            if mode == "unknown" {
+            if matches!(mode, "unknown" | "unknown-recovery") {
                 assert!(read(&mut rt, |s| s
                     .live
                     .as_ref()
@@ -1875,6 +1885,116 @@ for line in sys.stdin:
             act(&mut rt, &key("cancel"), Action::Click);
             assert!(node(&tree(&rt), &key("dialog")).is_none());
         }
+        if mode == "unknown-recovery" {
+            let original = read(&mut rt, |s| {
+                s.live
+                    .as_ref()
+                    .unwrap()
+                    .client
+                    .submissions()
+                    .iter()
+                    .find(|entry| {
+                        entry.host == "local"
+                            && entry.params["effort"] == scope.session
+                            && entry.params["block"] == "block:first"
+                    })
+                    .unwrap()
+                    .clone()
+            });
+            let recovery =
+                crate::model::item_key("worker-retire-recovery-dismiss", &first, &original.id);
+            // Real owner Board now omits the worker whose reply was lost, although the
+            // second selected worker remains. Recovery must not depend on its old row.
+            rt.update(|s, _| {
+                let updates = s.live.as_mut().unwrap().client.refresh_board(&scope);
+                s.apply(updates);
+            });
+            wait(
+                &mut rt,
+                "owner now reports only the second worker",
+                |nodes| {
+                    node(nodes, &first.key("worker")).is_none()
+                        && node(nodes, &second.key("worker")).is_some()
+                },
+            );
+            assert!(read(&mut rt, |s| s.nav.worker(&first).is_none()
+                && s.nav.worker(&second).is_some()));
+            let action = node(&tree(&rt), &recovery)
+                .expect("unresolved exact receipt remains accessible after closing the batch");
+            assert!(
+                action["description"]
+                    .as_str()
+                    .unwrap()
+                    .contains("block:first in Synthetic batch on host local")
+            );
+            assert_eq!(writes().len(), 1);
+            // Drop this window and reload its actual durable journal into a new client,
+            // while the owner still reports the first worker absent.
+            drop(rt);
+            rt = window_sized((1280., 820.));
+            rt.update(|s, _| {
+                s.connect(
+                    vec![(
+                        "local".into(),
+                        ["python3", "-c", RELAY, log.to_str().unwrap(), mode]
+                            .map(String::from)
+                            .to_vec(),
+                    )],
+                    std::sync::Arc::new(|| {}),
+                );
+                s.live
+                    .as_mut()
+                    .unwrap()
+                    .client
+                    .use_journal(journal.clone())
+                    .unwrap();
+            });
+            wait(
+                &mut rt,
+                "original exact recovery receipt after restart",
+                |nodes| node(nodes, &recovery).is_some(),
+            );
+            assert!(read(&mut rt, |s| s
+                .live
+                .as_ref()
+                .unwrap()
+                .client
+                .submissions()
+                .iter()
+                .any(|entry| entry.id == original.id
+                    && entry.host == original.host
+                    && entry.op == original.op
+                    && entry.params == original.params
+                    && entry.digest == original.digest
+                    && matches!(
+                        entry.state,
+                        crate::engine::recovery::State::InspectStatus
+                    ))));
+            assert_eq!(writes().len(), 1, "restarting never resends a close");
+            act(&mut rt, &recovery, Action::Click);
+            wait(
+                &mut rt,
+                "explicit inspection dismissal persisted without replay",
+                |nodes| {
+                    node(nodes, &recovery).is_none()
+                        && std::fs::read_to_string(&journal)
+                            .ok()
+                            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                            .is_some_and(|entries| {
+                                entries.as_array().is_some_and(|entries| entries.is_empty())
+                            })
+                },
+            );
+            assert!(read(&mut rt, |s| s
+                .live
+                .as_ref()
+                .unwrap()
+                .client
+                .submissions()
+                .iter()
+                .all(|entry| entry.id != original.id)));
+            assert_eq!(writes().len(), 1);
+        }
         let sent = writes();
         assert_eq!(sent.len(), writes_expected, "{mode}: {sent:?}");
         if writes_expected == 2 {
@@ -1885,7 +2005,7 @@ for line in sys.stdin:
             );
         }
         drop(rt);
-        for path in [&log, &previews, &boards] {
+        for path in [&log, &previews, &boards, &journal] {
             let _ = std::fs::remove_file(path);
         }
     }
