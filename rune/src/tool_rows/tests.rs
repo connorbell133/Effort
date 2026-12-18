@@ -320,7 +320,7 @@ fn assistant_metadata_is_reserved_before_each_work_group() {
 #[test]
 fn repeated_tool_help_identifies_the_exact_message_and_namesake_worker() {
     use crate::Shell;
-    use crate::model::{Session, SessionKind, Worker};
+    use crate::model::{HostState, Navigator, Session, SessionKind, Worker};
     use crate::tests::{node, tree};
     use crate::theme::Palette;
     use crate::transcript_rows::Width;
@@ -346,7 +346,7 @@ fn repeated_tool_help_identifies_the_exact_message_and_namesake_worker() {
             name: fixture["effortName"].as_str().unwrap().into(),
             label: None,
             kind: SessionKind::Effort,
-            workers: vec![worker.clone()],
+            workers: vec![worker],
             inbox: vec![],
         };
         let records = fixture["rows"]
@@ -372,15 +372,32 @@ fn repeated_tool_help_identifies_the_exact_message_and_namesake_worker() {
             })
             .collect();
 
-        let view_target = target.clone();
+        let key = |purpose, id, suffix| format!("{}:{suffix}", item_key(purpose, &target, id));
+        let group_a = key("work-group", "alpha-1", "toggle");
+        let group_b = key("work-group", "beta-1", "toggle");
+        let mut shell = Shell::from_fixture();
+        shell.nav = Navigator::new(
+            vec![(target.host.clone(), HostState::Available)],
+            vec![session],
+        );
+        shell.nav.open(target.clone());
+        assert_eq!(shell.nav.open_target(), Some(&target));
+        shell.fixture_transcript(target.clone(), records);
+        // Seed open groups so the test inspects their children without pressing any control.
+        shell.tool_rows.toggle(&group_a, &[]);
+        shell.tool_rows.toggle(&group_b, &[]);
+
         let mut rt = Runtime::new(
-            Shell::from_fixture(),
-            move |s, _| {
+            shell,
+            |s, _| {
+                let target = s.nav.open_target().expect("the fixture selects its worker");
+                let session = s.nav.session(&target.host, &target.session).unwrap();
+                let worker = s.nav.worker(target).unwrap();
                 col().children(crate::transcript_view::rows(
                     s,
-                    &view_target,
-                    &session,
-                    &worker,
+                    target,
+                    session,
+                    worker,
                     Width::Desktop,
                     &Palette::new(true),
                 ))
@@ -388,15 +405,6 @@ fn repeated_tool_help_identifies_the_exact_message_and_namesake_worker() {
             (1280.0, 820.0),
             Env::new(true, 1.0),
         );
-        let key = |purpose, id, suffix| format!("{}:{suffix}", item_key(purpose, &target, id));
-        let group_a = key("work-group", "alpha-1", "toggle");
-        let group_b = key("work-group", "beta-1", "toggle");
-        rt.update(|s, _| {
-            s.fixture_transcript(target.clone(), records);
-            // Seed open groups so the test inspects their children without pressing any control.
-            s.tool_rows.toggle(&group_a, &[]);
-            s.tool_rows.toggle(&group_b, &[]);
-        });
         rt.frame(0.0);
         let nodes = tree(&rt);
         let group_a = node(&nodes, &group_a).unwrap();
