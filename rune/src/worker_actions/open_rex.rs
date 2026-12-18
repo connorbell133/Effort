@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use rune::{El, Tx, Waker};
-use serde::Deserialize;
+use serde_json::Value;
 
 use crate::model::{Navigator, Target};
 use crate::{Shell, theme::Palette};
@@ -17,12 +17,6 @@ struct Helper {
     argv: Vec<String>,
     owner: Vec<String>,
     wake: Waker,
-}
-
-#[derive(Deserialize)]
-struct Answer {
-    ok: bool,
-    message: Option<String>,
 }
 
 impl Helper {
@@ -46,10 +40,14 @@ fn run(mut command: Command) -> Result<(), String> {
     let output = command
         .output()
         .map_err(|_| "Could not start the local Open in Rex helper.")?;
-    let answer: Answer = serde_json::from_slice(&output.stdout).map_err(|_| UNKNOWN)?;
-    match (output.status.success(), answer.ok, answer.message) {
-        (true, true, None) => Ok(()),
-        (false, false, Some(why)) if !why.trim().is_empty() => Err(why),
+    let answer: Value = serde_json::from_slice(&output.stdout).map_err(|_| UNKNOWN)?;
+    match (
+        output.status.success(),
+        answer["ok"].as_bool(),
+        &answer["message"],
+    ) {
+        (true, Some(true), Value::Null) => Ok(()),
+        (false, Some(false), Value::String(why)) if !why.trim().is_empty() => Err(why.clone()),
         _ => Err(UNKNOWN.into()),
     }
 }
