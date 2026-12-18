@@ -1,5 +1,6 @@
 import { connectionOwner } from "./connectionOwner.ts";
 import { withAudience } from "./audience.ts";
+import { projectFolders } from "./projectFolders.ts";
 import { itemAction, jump, sendKickoff } from "./boardActions.ts";
 import type { BoardDetails } from "../shared/projectionProtocol.ts";
 import { blockInventory, boardCheckoutLanes, boardDetails, withoutBlockStatus, boardPrDetails, checkoutTree, portfolioPrograms, recordingHistory, sessionInventory } from "./readProjections.ts";
@@ -868,6 +869,15 @@ export class ServiceModel {
     }
     return { ok: true } as const;
   }
+  async finalHandoff(effort: string) {
+    const { handoffSnapshot } = await import("./handoffSnapshot.ts");
+    return handoffSnapshot(effort, async () => {
+      if (!this.link.up) return this.sessionRows;
+      const rows = await sessionInventory(this.link.request.bind(this.link));
+      if (rows.some(row => typeof row.label !== "string")) throw Error("Invalid Rex session inventory");
+      return rows;
+    });
+  }
   async query(q: Bag): Promise<unknown> {
     switch (q.op) {
       case "ping":
@@ -1153,6 +1163,7 @@ export async function serveCommand(args: string[]) {
               return runWorkflowInWorker(new URL("./provisioningOperations.ts", import.meta.url), request.op, request.params, {
                 pool: "provisioning", timeoutMs: PROVISIONING_TIMEOUT_MS,
               });
+            case "project.folders": return projectFolders(request.params);
             case "project.git":
               return runWorkflowInWorker(new URL("./provisioningOperations.ts", import.meta.url), request.op, request.params,
                 { pool: "configuration" });
@@ -1231,6 +1242,7 @@ export async function serveCommand(args: string[]) {
               return import("./harnessReads.ts").then(({ discoverHarness }) =>
                 discoverHarness(request, block => model.query({ op: "block", block, method: "process" })));
             case "block.diff": return blockDiff(request.params, disconnected.signal);
+            case "handoff.snapshot": return model.finalHandoff(request.params.effort);
             case "archived.screen": return archivedScreen(stateDir, request.params.block);
             case "setup.skills":
             case "effort.diagnosis":

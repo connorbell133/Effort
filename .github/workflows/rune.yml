@@ -7,8 +7,14 @@ on:
       - 'tests/fixtures/rune/**'
       - 'engine/protocol/operations-v1.json'
       - '.github/workflows/rune.yml'
-      # What the preview bundles as its terminal helper (rune/scripts/terminal/bundle.mjs).
+      # What the preview bundles as its terminal and worker action helpers.
       - 'apps/desktop/src/main/rexTerminal.ts'
+      - 'apps/desktop/src/main/openInRex.ts'
+      - 'apps/desktop/src/main/openInRex.test.ts'
+      - 'apps/desktop/src/main/cli.ts'
+      - 'apps/desktop/scripts/build-gateway.mjs'
+      - 'packages/gateway/**'
+      - 'packages/ui/src/shared/openInRexFeedback.ts'
       - 'apps/desktop/src/main/sdkRelay.ts'
       - 'apps/desktop/src/main/terminalDecoder.ts'
       - 'apps/desktop/package.json'
@@ -21,8 +27,14 @@ on:
       - 'tests/fixtures/rune/**'
       - 'engine/protocol/operations-v1.json'
       - '.github/workflows/rune.yml'
-      # What the preview bundles as its terminal helper (rune/scripts/terminal/bundle.mjs).
+      # What the preview bundles as its terminal and worker action helpers.
       - 'apps/desktop/src/main/rexTerminal.ts'
+      - 'apps/desktop/src/main/openInRex.ts'
+      - 'apps/desktop/src/main/openInRex.test.ts'
+      - 'apps/desktop/src/main/cli.ts'
+      - 'apps/desktop/scripts/build-gateway.mjs'
+      - 'packages/gateway/**'
+      - 'packages/ui/src/shared/openInRexFeedback.ts'
       - 'apps/desktop/src/main/sdkRelay.ts'
       - 'apps/desktop/src/main/terminalDecoder.ts'
       - 'apps/desktop/package.json'
@@ -54,6 +66,8 @@ jobs:
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Test
         run: cargo test --locked
+      - name: Headless smoke runner contract
+        run: python3 -B -m unittest discover -s scripts -p test_headless_smoke_runner.py
       - name: Scripted headless smoke
         run: bash scripts/headless-smoke.sh
 
@@ -75,14 +89,17 @@ jobs:
         run: |
           pnpm --dir engine/node install --frozen-lockfile
           pnpm --dir engine/node build --engine-only
-      - name: Build the terminal helper's dependencies
+      - name: Build the private desktop helpers' dependencies
         env: { ELECTRON_SKIP_BINARY_DOWNLOAD: '1' }
         run: |
           pnpm --dir apps/desktop install --frozen-lockfile
           pnpm --dir apps/desktop build:client
+          pnpm --dir apps/desktop build:gateway
       - name: Install pinned Rust toolchain
         working-directory: rune
         run: rustup install --no-self-update
+      - name: Verify the private Open in Rex helper
+        run: node --test rune/scripts/worker-actions/*.test.ts apps/desktop/src/main/openInRex.test.ts
       - name: Package the preview
         run: bash rune/scripts/preview/package.sh
       - name: Install, launch, quit and uninstall

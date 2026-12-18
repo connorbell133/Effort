@@ -4,8 +4,8 @@
 //!
 //! Every control and region is keyed by [`Target::key`], so agents and assistive technology
 //! find the same element on the same host after reordering, and namesakes never share a key.
-//! This build has no engine: mutating controls are present for inspection but unavailable, and
-//! chrome the renderer shows (search, setup guide, panel toggles) is drawn but not connected.
+//! The fixture mode draws the reference state without an engine. Installed mode uses live
+//! owners, with control availability determined by the selected owner and supported capabilities.
 
 use rune::{
     BackdropBlur, Current, Cursor, Cx, Drag, El, FocusGroupAxis, Icon, Key, KeyEvent, LiveRegion,
@@ -13,6 +13,8 @@ use rune::{
     text_input,
 };
 
+use crate::components::icon_button;
+pub(crate) use crate::components::{harness_mark, harness_name, small_button};
 use crate::engine::recovery::State;
 use crate::fixture::Presentation;
 use crate::integrations::attachments::{Attachment, format_size};
@@ -111,7 +113,7 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         if let Some(worker) = s.nav.worker(menu.0) {
             shell = shell.child(worker_menu(s, menu.0, menu.1, worker, &p));
         } else if menu.0.worker.is_none() {
-            shell = shell.child(row_menu(menu.0, menu.1, &p));
+            shell = shell.child(row_menu(s, menu.0, menu.1, &p));
         }
     }
     if let Some(menu) = s.dashboard.menu.as_ref().and_then(|t| {
@@ -119,12 +121,13 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
             .session(&t.host, &t.session)
             .map(|session| (t, session))
     }) {
-        shell = shell.child(crate::dashboard::more_menu(
-            &s.dashboard,
-            menu.0,
-            menu.1,
-            &p,
-        ));
+        shell = shell.child(crate::dashboard::more_menu(s, menu.0, menu.1, &p));
+    }
+    if let Some(toasts) = crate::dashboard::success_toasts(s, &p) {
+        shell = shell.child(toasts);
+    }
+    if let Some(dialog) = crate::dashboard::burst::view(s, &p) {
+        shell = shell.child(dialog);
     }
     if let Some(dialog) = crate::dashboard::archive_dialog(s, &p) {
         shell = shell.child(dialog);
@@ -160,6 +163,7 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
             why,
             "Could not send. The draft and its files are kept.",
             "Closes this notice. Nothing is sent.",
+            target.key("composer"),
             // Clears only the notice: the draft and its files stay, and nothing is sent.
             move |s: &mut Shell| {
                 s.operator.refused.remove(&dismiss);
@@ -179,7 +183,20 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
             &notice.why,
             "Dictation stopped. The draft is kept as it was.",
             "Closes this notice. The draft is kept.",
+            notice.target.key("composer"),
             |s: &mut Shell| s.mic.notice = None,
+            &p,
+        ));
+    } else if let Some(notice) = &s.open_rex.notice {
+        shell = shell.child(toast(
+            &notice.target,
+            "open-in-rex-error",
+            "Could not open in Rex",
+            &notice.why,
+            "Open in Rex failed for the selected local block.",
+            "Closes this notice and returns focus to the Open in Rex control or its row.",
+            notice.focus.clone(),
+            |s: &mut Shell| s.open_rex.notice = None,
             &p,
         ));
     }
@@ -279,14 +296,6 @@ fn chrome_on(el: El, key: impl Into<String>, label: &'static str, what: &str) ->
         .label(label)
         .description(format!("{what} {NOT_CONNECTED}"))
         .aria_disabled(true)
-}
-
-/// A square icon button (`size="icon*"`): `size` points with an `glyph`-point icon centred.
-fn icon_button(el: El, glyph: &'static Icon, size: f32, icon_size: f32, color: rune::Color) -> El {
-    el.size(size, size)
-        .center()
-        .radius(8.0)
-        .child(icon(glyph, icon_size).color(color))
 }
 
 fn chevron(p: &Palette) -> El {
@@ -792,9 +801,15 @@ fn session_row(
 ///
 /// The first item takes focus either way; its `bg-accent` highlight shows only when the keyboard
 /// opened the menu (focus-visible), as Base UI highlights nothing on a pointer open.
-fn row_menu(target: &Target, session: &Session, p: &Palette) -> El {
+fn row_menu(s: &Shell, target: &Target, session: &Session, p: &Palette) -> El {
     let on = format!("{} on host {}", session.name, session.host);
     let close_to = target.key("session");
+    let description = format!("Opens the {on} effort's lead block in Rex.");
+    let lead = s
+        .dashboard
+        .home(target)
+        .and_then(|home| home.orchestrator.as_ref())
+        .map(|id| Target::worker(&target.host, &target.session, id));
     let sweep = menu_item(
         target.key("sweep"),
         "Sweep finished work…",
@@ -838,11 +853,13 @@ fn row_menu(target: &Target, session: &Session, p: &Palette) -> El {
             inset: false,
         })
         // `Sidebar.tsx`'s effort actions: Open in Rex (the lead's block), Sweep, then Archive.
-        .child(
+        .child(crate::worker_actions::open_rex::control(
+            s,
+            lead,
             menu_item(
                 target.key("open-in-rex"),
                 "Open in Rex",
-                format!("Opens the {on} effort's lead block in Rex. {UNAVAILABLE}"),
+                description.clone(),
                 &theme::REX,
                 p.fg,
                 // `RexIcon` is an image, so the item's `[&>svg]:opacity-80` does not dim it.
@@ -852,10 +869,12 @@ fn row_menu(target: &Target, session: &Session, p: &Palette) -> El {
                     rune::Color::BLACK
                 },
                 p,
-            )
-            // Out of the menu's focus order, which starts at Sweep.
-            .focusable(false),
-        )
+            ),
+            description,
+            target.key("session"),
+            true,
+            p,
+        ))
         .child(sweep.autofocus())
         // `MenuSeparator`: `mx-2 my-1 h-px bg-border`.
         .child(row().h(1.0).mx(8.0).my(4.0).fill(p.border).a11y_hidden())
@@ -943,23 +962,27 @@ fn worker_menu(s: &Shell, target: &Target, session: &Session, worker: &Worker, p
     let targets = s.worker_selection.targets(target, &session.workers);
     let multiple = targets.len() > 1;
     if !multiple {
-        let reason = if target.host == "local" {
-            "The local Rex app activation helper is not available in Rune."
-        } else {
-            "Open in Rex requires a connected local Rex app; this worker belongs to a remote host."
-        };
-        menu = menu.child(
+        let description = format!(
+            "Opens {} in {} on host {} in Rex.",
+            worker.name, session.name, session.host
+        );
+        menu = menu.child(crate::worker_actions::open_rex::control(
+            s,
+            Some(target.clone()),
             menu_item(
                 target.key("worker-open-in-rex"),
                 "Open in Rex",
-                format!("Opens {scope} in Rex. {reason}"),
+                description.clone(),
                 &theme::REX,
                 p.fg,
                 p.fg,
                 p,
-            )
-            .focusable(false),
-        );
+            ),
+            description,
+            target.key("worker"),
+            true,
+            p,
+        ));
     }
     let has_report = targets.iter().any(|t| {
         session.inbox.iter().any(|i| {
@@ -1061,24 +1084,69 @@ fn worker_menu(s: &Shell, target: &Target, session: &Session, worker: &Worker, p
             },
         ));
     }
-    let close_verb = |worker: &Worker| match worker.role.as_deref() {
-        Some("agent" | "recorder") => Some("Retire"),
-        Some("service" | "shell") => Some("Stop"),
-        _ => None,
-    };
+    let closable = crate::worker_actions::close_targets(&s.nav, target, &targets);
     let label = if multiple {
-        let count = targets
-            .iter()
-            .filter_map(|t| s.nav.worker(t))
-            .filter(|w| close_verb(w).is_some())
-            .count();
+        let count = closable.len();
         Some(format!("Retire {count} selected…"))
     } else {
-        close_verb(worker).map(|verb| format!("{verb}…"))
+        closable.first().map(|worker| format!("{}…", worker.verb))
     };
     if let Some(label) = label {
-        menu = menu.child(row().h(1.0).mx(8.0).my(4.0).fill(p.border).a11y_hidden())
-            .child(menu_item(target.key("worker-retire"), &label, format!("Closes the selected worker scope in {} on host {}. Exact-block confirmation and recovery are not available in this build.", session.name, session.host), &theme::POWER, p.destructive, p.destructive, p));
+        let recipients = closable
+            .iter()
+            .map(|worker| {
+                format!(
+                    "{} ({}, {}, {})",
+                    worker.name,
+                    worker.target.worker.as_deref().unwrap_or_default(),
+                    worker.role,
+                    worker.verb
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let single = if multiple { None } else { closable.first() };
+        let unavailable =
+            single.and_then(|close| crate::dashboard::worker_close_unavailable(s, close));
+        let description = if recipients.is_empty() {
+            format!(
+                "No selected worker can be closed in {} on host {}.",
+                session.name, session.host
+            )
+        } else {
+            let reason = if multiple {
+                "Closing multiple workers is not available in this build."
+            } else {
+                unavailable
+                    .unwrap_or("Opens an exact owner preview and confirmation before closing.")
+            };
+            format!(
+                "Closes {recipients} in {} on host {}. Chats and screens stay readable under Archived. Worktrees and branches stay for sweep. {reason}",
+                session.name, session.host
+            )
+        };
+        let item = menu_item(
+            target.key("worker-retire"),
+            &label,
+            description,
+            &theme::POWER,
+            p.destructive,
+            p.destructive,
+            p,
+        );
+        let item = if let Some(close) = single.filter(|_| unavailable.is_none()).cloned() {
+            item.aria_disabled(false)
+                .opacity(1.0)
+                .press_on_return()
+                .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                    crate::dashboard::open_worker_close(s, tx, &close);
+                })
+        } else {
+            item
+        };
+        menu = menu
+            .child(row().h(1.0).mx(8.0).my(4.0).fill(p.border).a11y_hidden())
+            .child(item);
     }
     menu
 }
@@ -1487,7 +1555,7 @@ fn conversation(s: &Shell, docked: bool, inset: f32, window: f32, zoom: f32, p: 
                             .clip_corners([0.0; 4]),
                         )
                         .child(row().grow(1.0))
-                        .child(open_in_rex(target, session, worker, p))
+                        .child(open_in_rex(s, target, session, worker, p))
                         .children(crate::terminal::view::toggle(s, target, session, worker, p));
                     if let Some(shown) = shown {
                         bar = bar.child(checkout_chip(target, worker, shown, p));
@@ -1571,24 +1639,6 @@ fn header(content: Option<El>, docked: bool, inset: f32) -> El {
             )
         }
         None => bar,
-    }
-}
-
-/// `HarnessIcon`'s name for a harness kind (`harnessName`).
-pub(crate) fn harness_name(harness: &str) -> &str {
-    match harness {
-        "claude" => "Claude Code",
-        "codex" => "Codex",
-        "gemini" => "Gemini CLI",
-        other => other,
-    }
-}
-
-/// A harness's mark: Claude Code's own, or `BotIcon` for one with no mark here.
-pub(crate) fn harness_mark(harness: &str, size: f32, p: &Palette) -> El {
-    match harness {
-        "claude" => icon(&theme::CLAUDE, size).color(theme::claude_color()),
-        _ => icon(&theme::BOT, size).color(p.muted),
     }
 }
 
@@ -1690,26 +1740,33 @@ fn checkout_chip(target: &Target, worker: &Worker, shown: &Presentation, p: &Pal
 
 /// ChatHeader's Open in Rex (`size="icon-xs" variant="ghost"`, `RexIcon` at `size-4`), which
 /// Effort shows for every live worker.
-fn open_in_rex(target: &Target, session: &Session, worker: &Worker, p: &Palette) -> El {
+fn open_in_rex(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &Palette) -> El {
     let description = format!(
-        "Opens the Rex block for {} in {} on host {}. {UNAVAILABLE}",
+        "Opens the Rex block for {} in {} on host {}.",
         worker.name, session.name, session.host
     );
-    icon_button(
-        row()
-            .key(target.key("open-in-rex"))
-            .role("button")
-            .label("Open in Rex")
-            .description(description)
-            .aria_disabled(true),
-        &theme::REX,
-        24.0,
-        16.0,
-        if p.dark {
-            rune::Color::WHITE
-        } else {
-            rune::Color::BLACK
-        },
+    crate::worker_actions::open_rex::control(
+        s,
+        Some(target.clone()),
+        icon_button(
+            row()
+                .key(target.key("open-in-rex"))
+                .role("button")
+                .label("Open in Rex")
+                .aria_disabled(true),
+            &theme::REX,
+            24.0,
+            16.0,
+            if p.dark {
+                rune::Color::WHITE
+            } else {
+                rune::Color::BLACK
+            },
+        ),
+        description,
+        target.key("open-in-rex"),
+        false,
+        p,
     )
 }
 
@@ -2222,41 +2279,6 @@ fn text_owned(line: &str, key: String, p: &Palette) -> El {
         .color(p.fg)
 }
 
-/// `Button size="xs" variant="outline"` (`h-6 gap-1.5 px-[7px] text-xs`, icon `size-3.5`).
-pub(crate) fn small_button(
-    key: String,
-    label: &str,
-    description: String,
-    glyph: Option<&'static Icon>,
-    p: &Palette,
-) -> El {
-    let mut el = row()
-        .key(key)
-        .role("button")
-        .label(label.to_owned())
-        .description(description)
-        .focusable(true)
-        .focus_ring(2.0, -2.0, p.ring)
-        .h(24.0)
-        .px(7.0)
-        .gap(6.0)
-        .center_y()
-        .radius(8.0)
-        .border(1.0, p.input)
-        .border_layout()
-        // `dark:bg-input/32`: 32 % of the input colour's own alpha, not 32 % white.
-        .fill(if p.dark {
-            p.input.alpha(p.input.a * 0.32)
-        } else {
-            p.bg
-        })
-        .hover_fill(p.accent);
-    if let Some(glyph) = glyph {
-        el = el.child(icon(glyph, 14.0).color(p.muted).a11y_hidden());
-    }
-    el.child(text(label.to_owned()).font(XS_MEDIUM).color(p.fg))
-}
-
 /// `ChatComposer` in `ComposerSurface`: the Terminal peek button, then the 16 pt-round card
 /// (`p-px`, its 1 pt outline drawn inside) with the textarea and the footer row.
 fn composer(
@@ -2508,10 +2530,10 @@ fn toast(
     why: &str,
     what: &'static str,
     dismissing: &'static str,
+    close_to: String,
     dismiss: impl Fn(&mut Shell) + 'static,
     p: &Palette,
 ) -> El {
-    let close_to = target.key("composer");
     col()
         .key(target.key(name))
         .role("alert")

@@ -49,6 +49,16 @@
     "recovery": "read",
     "fixtures": "reads-handoff-v1.fixtures.json"
   },
+  "handoff.snapshot": {
+    "version": 1,
+    "advertise": "handoff.snapshot",
+    "legacy": false,
+    "needsRex": false,
+    "params": "reads-v1.schema.json#/$defs/handoffSnapshotParams",
+    "result": "reads-v1.schema.json#/$defs/handoffSnapshot",
+    "recovery": "read",
+    "fixtures": "reads-handoff-snapshot-v1.fixtures.json"
+  },
   "profiles": {
     "version": 1,
     "advertise": "profiles",
@@ -701,6 +711,17 @@
     "result": "provisioning-v1.schema.json#/$defs/inspected",
     "recovery": "read",
     "fixtures": "project-inspect-v1.fixtures.json"
+  },
+  "project.folders": {
+    "version": 1,
+    "advertise": "project.folders",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "project-folders-v1.schema.json#/$defs/params",
+    "result": "project-folders-v1.schema.json#/$defs/result",
+    "recovery": "read",
+    "fixtures": "project-folders-v1.fixtures.json"
   },
   "project.lead.open": {
     "version": 1,

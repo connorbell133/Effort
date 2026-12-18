@@ -187,6 +187,12 @@ impl Reads {
         let journal = self.journal.as_mut().ok_or(not_sent("no_journal"))?;
         let fields = params.as_object_mut().ok_or(not_sent("invalid_params"))?;
         fields.remove("requestId");
+        if op == "upkeep.apply"
+            && (fields.contains_key("block") || fields.contains_key("exactBlock"))
+            && recovery::exact_upkeep_resource(fields).is_none()
+        {
+            return Err(not_sent("invalid_params"));
+        }
         let mut inspect = recovery::inspect_fields(op, fields);
         // Electron coalesces the same command for a worker even if its CWD display changes.
         // The owner fingerprint still includes the exact requireCwd value we send.
@@ -205,7 +211,12 @@ impl Reads {
                             && e.params["effort"] == params["effort"]
                             && e.params["block"] == params["block"]
                             && e.params["fence"] == *fence
-                    }))
+                    })
+                    || (op == "upkeep.apply"
+                        && e.op == op
+                        && e.host == host
+                        && inspect["effort"].is_string()
+                        && e.params["effort"] == inspect["effort"]))
         }) {
             return Err(Rejected::Unconfirmed(open.id.clone()));
         }

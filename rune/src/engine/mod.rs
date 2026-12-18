@@ -99,9 +99,18 @@ pub enum Read {
         session: String,
         block: String,
     },
-    /// `upkeep.preview` of Archive (`close`): a dry run, read-only.
+    /// `upkeep.preview`: a dry run of this exact action, read-only.
     Preview {
         session: String,
+        block: Option<String>,
+        action: &'static str,
+    },
+    Profiles {
+        session: String,
+    },
+    BurstCheck {
+        session: String,
+        profile: String,
     },
     /// `block.diff`: the selected worker's changes, live files or the recorded jj `@`.
     Diff {
@@ -124,6 +133,8 @@ impl Read {
             | Self::Session { session, .. }
             | Self::Screen { session, .. }
             | Self::Preview { session, .. }
+            | Self::Profiles { session }
+            | Self::BurstCheck { session, .. }
             | Self::Diff { session, .. }
             | Self::Archived { session } => Some(session),
             Self::ArchiveTranscript { target, .. } => Some(&target.session),
@@ -142,7 +153,12 @@ impl Read {
             Self::Transcript { .. } | Self::ArchiveTranscript { .. } => "transcript.slice",
             Self::Session { .. } => "transcript.session",
             Self::Screen { .. } => "screen",
+            Self::Preview {
+                action: "doctor", ..
+            } => "effort.diagnosis",
             Self::Preview { .. } => "upkeep.preview",
+            Self::Profiles { .. } => "profiles",
+            Self::BurstCheck { .. } => "burst.check",
             Self::Diff { .. } => "block.diff",
             Self::Archived { .. } => "archived",
         }
@@ -287,12 +303,25 @@ pub enum Update {
         read: Read,
         code: String,
     },
-    /// Archive's dry run for a session: its lines and the `(id, fingerprint)` it would close.
+    /// A dry run bound to its original host, effort and action.
     Preview {
         host: String,
         session: String,
+        block: Option<String>,
+        action: &'static str,
         lines: Vec<String>,
-        resources: Vec<(String, String)>,
+        resources: Vec<PreviewResource>,
+    },
+    BurstProfiles {
+        host: String,
+        session: String,
+        profiles: Vec<BurstProfile>,
+    },
+    BurstChecked {
+        host: String,
+        session: String,
+        profile: String,
+        checked: BurstCheck,
     },
     /// The engine's `BlockDiff` for the selected worker, asked with `recorded`.
     Diff {
@@ -349,6 +378,24 @@ struct Link {
     writes: HashMap<u64, writes::Flight>,
     /// Unanswered settings and project setup calls.
     config: HashMap<u64, config::Pending>,
+}
+
+/// A Rex block ID accepted by the desktop and the owner.
+pub(crate) fn valid_block_id(id: &str) -> bool {
+    id.strip_prefix("block:").is_some_and(|suffix| {
+        (1..=64).contains(&suffix.len())
+            && suffix
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    })
+}
+
+/// An upkeep resource ID or fingerprint (SHA-256 hex).
+pub(crate) fn valid_fingerprint(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
 }
 
 /// The desktop keeps the last 400 lines of a screen.
@@ -562,12 +609,38 @@ impl Reads {
                 }
             }),
             Read::Board { .. } => unreachable!("Board replies are reconciled above"),
-            Read::Preview { session } => {
-                preview(result).map(|(lines, resources)| Update::Preview {
+            Read::Preview {
+                session,
+                block,
+                action,
+            } => {
+                let dry = if *action == "doctor" {
+                    diagnosis(result).map(|lines| (lines, vec![]))
+                } else {
+                    preview(result)
+                };
+                dry.map(|(lines, resources)| Update::Preview {
                     host: host.into(),
                     session: session.clone(),
+                    block: block.clone(),
+                    action,
                     lines,
                     resources,
+                })
+            }
+            Read::Profiles { session } => {
+                burst_profiles(result).map(|profiles| Update::BurstProfiles {
+                    host: host.into(),
+                    session: session.clone(),
+                    profiles,
+                })
+            }
+            Read::BurstCheck { session, profile } => {
+                burst_check(result).map(|checked| Update::BurstChecked {
+                    host: host.into(),
+                    session: session.clone(),
+                    profile: profile.clone(),
+                    checked,
                 })
             }
             Read::Transcript { .. } => {
@@ -1017,10 +1090,60 @@ impl Reads {
     }
 
     /// Reads Archive's dry run for `session` on `host`, as the dashboard's dialog asks.
-    pub fn read_preview(&mut self, host: &str, session: &str) -> Vec<Update> {
+    pub fn read_preview(&mut self, target: &Target, action: &'static str) -> Vec<Update> {
+        let host = &target.host;
         let read = Read::Preview {
-            session: session.into(),
+            session: target.session.clone(),
+            block: target.worker.clone(),
+            action,
         };
+        if target
+            .worker
+            .as_ref()
+            .is_some_and(|block| action != "retire" || !valid_block_id(block))
+        {
+            return vec![failed(host, read, "invalid_params")];
+        }
+        if action == "doctor" && host != "local" {
+            return vec![failed(host, read, "local_only")];
+        }
+        if !self
+            .links
+            .get(host)
+            .is_some_and(|link| link.status == HostStatus::Ready)
+        {
+            return vec![failed(host, read, "unavailable")];
+        }
+        self.request(host, read).into_iter().collect()
+    }
+
+    pub fn burst_profiles(&mut self, host: &str, session: &str) -> Vec<Update> {
+        self.request_burst_read(
+            host,
+            Read::Profiles {
+                session: session.into(),
+            },
+        )
+    }
+
+    pub fn burst_check(&mut self, host: &str, session: &str, profile: &str) -> Vec<Update> {
+        self.request_burst_read(
+            host,
+            Read::BurstCheck {
+                session: session.into(),
+                profile: profile.into(),
+            },
+        )
+    }
+
+    fn request_burst_read(&mut self, host: &str, read: Read) -> Vec<Update> {
+        if !self
+            .links
+            .get(host)
+            .is_some_and(|link| link.status == HostStatus::Ready)
+        {
+            return vec![failed(host, read, "unavailable")];
+        }
         self.request(host, read).into_iter().collect()
     }
 
@@ -1121,7 +1244,25 @@ impl Reads {
             Read::Session { session, block } => json!({"effort": session, "block": block}),
             // The desktop's `screenTail`: 64 KiB of the block's screen.
             Read::Screen { block, .. } => json!({"block": block, "bytes": 65536}),
-            Read::Preview { session } => json!({"effort": session, "action": "close"}),
+            Read::Preview {
+                session,
+                action: "doctor",
+                ..
+            } => json!({"effort": session}),
+            Read::Preview {
+                session,
+                block,
+                action,
+            } => {
+                let mut params = json!({"effort": session, "action": action});
+                if let Some(block) = block {
+                    params["block"] = json!(block);
+                    params["exactBlock"] = json!(true);
+                }
+                params
+            }
+            Read::Profiles { session } => json!({"effort": session}),
+            Read::BurstCheck { session, profile } => json!({"effort": session, "profile": profile}),
             Read::Diff {
                 session,
                 block,
@@ -1287,8 +1428,100 @@ fn diff(result: &Value) -> Option<Value> {
     Some(diff)
 }
 
-/// Archive's lines and the `(id, fingerprint)` of each resource it would close.
-type Dry = (Vec<String>, Vec<(String, String)>);
+/// Read-only profile fields displayed by the launch dialog.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BurstProfile {
+    pub name: String,
+    pub agent: String,
+    pub default: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BurstCheck {
+    pub checkout: Option<String>,
+    pub role: Option<String>,
+    pub problems: Vec<String>,
+}
+
+fn burst_profiles(result: &Value) -> Option<Vec<BurstProfile>> {
+    let profiles: Vec<_> = result
+        .as_array()?
+        .iter()
+        .map(|row| {
+            Some(BurstProfile {
+                name: string(&row["name"])?,
+                agent: string(&row["agent"])?,
+                default: row["default"].as_bool()?,
+            })
+        })
+        .collect::<Option<_>>()?;
+    let mut names = std::collections::HashSet::new();
+    profiles
+        .iter()
+        .all(|p| !p.name.is_empty() && names.insert(&p.name))
+        .then_some(profiles)
+}
+
+fn burst_check(result: &Value) -> Option<BurstCheck> {
+    let mut problems = Vec::new();
+    for skill in result["skills"].as_array()? {
+        if !skill["available"].as_bool()? {
+            problems.push(format!("Unavailable skill: {}", string(&skill["name"])?));
+        }
+    }
+    for item in result["unavailable"].as_array()? {
+        let name = string(item)?;
+        if !problems
+            .iter()
+            .any(|p| p == &format!("Unavailable skill: {name}"))
+        {
+            problems.push(format!("Unavailable skill: {name}"));
+        }
+    }
+    let layout = result["layout"].as_object()?;
+    if !layout.get("refused")?.is_null() && !layout["refused"].is_string() {
+        return None;
+    }
+    if layout.get("policy").and_then(Value::as_str) != Some("automatic") {
+        problems.push("The owner does not permit automatic checkout placement.".into());
+    }
+    if result["pr_without_remote"] == true {
+        problems.push(
+            "The selected profile requires a pull request but no remote is available.".into(),
+        );
+    }
+    for field in ["refused", "error"] {
+        if let Some(reason) = layout.get(field).and_then(string) {
+            problems.push(reason);
+        }
+    }
+    let checkout = layout.get("checkout").and_then(string);
+    let role = layout.get("role").and_then(string);
+    if checkout.is_none() || !matches!(role.as_deref(), Some("writer" | "helper")) {
+        problems.push("The owner did not return a complete checkout plan.".into());
+    }
+    Some(BurstCheck {
+        checkout,
+        role,
+        problems,
+    })
+}
+
+/// The resources and exact skip groups the owner returned for an upkeep dry run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreviewResource {
+    pub id: String,
+    pub fingerprint: String,
+    pub label: String,
+    pub skip_key: Option<String>,
+}
+
+type Dry = (Vec<String>, Vec<PreviewResource>);
+
+fn diagnosis(result: &Value) -> Option<Vec<String>> {
+    result["session"].as_str()?;
+    result["problems"].as_array()?.iter().map(string).collect()
+}
 
 fn preview(result: &Value) -> Option<Dry> {
     let lines = result["lines"]
@@ -1299,7 +1532,14 @@ fn preview(result: &Value) -> Option<Dry> {
     let resources = result["resources"]
         .as_array()?
         .iter()
-        .map(|r| Some((string(&r["id"])?, string(&r["fingerprint"])?)))
+        .map(|r| {
+            Some(PreviewResource {
+                id: string(&r["id"])?,
+                fingerprint: string(&r["fingerprint"])?,
+                label: string(&r["label"])?,
+                skip_key: string(&r["skipKey"]),
+            })
+        })
         .collect::<Option<_>>()?;
     Some((lines, resources))
 }
