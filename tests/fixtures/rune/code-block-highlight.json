@@ -2448,6 +2448,83 @@
         "greet(name, count)",
         "label(value)"
       ]
+    },
+    {
+      "id": "java-method-body-lexical-context",
+      "language": "java",
+      "code": "class Example {\n  private int field = 1;\n  String combine(String prefix, int quantity) {\n    int local = quantity;\n    var label = prefix;\n    local = quantity + 1;\n    return label + local + this.field + item.name;\n  }\n  int read(int quantity) {\n    if (quantity > 0) { int inner = quantity; return inner; }\n    return quantity;\n  }\n  int call(int value) { return helper(value); }\n}\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        "int field =",
+        "combine(String prefix, int quantity)",
+        "int local = quantity;",
+        "label = prefix;",
+        "local = quantity + 1;",
+        "return label + local",
+        "item.name",
+        "if (quantity > 0)",
+        "int inner = quantity;",
+        "return inner;",
+        "return quantity;",
+        "helper(value)"
+      ]
+    },
+    {
+      "id": "java-method-body-member-and-lambda-context",
+      "language": "java",
+      "code": "class Example {\n  int value = 1;\n  int read(int value) { return value + this.value; }\n  int access(Entry entry) { return entry.value; }\n  int local(int n) { int count = n; return count; }\n  Runnable work(int n) { return () -> consume(n); }\n  void noArgs() { int count = 1; count++; }\n}\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        "int value = 1;",
+        "return value +",
+        "entry.value",
+        "count = n;",
+        "return count;",
+        "consume(n)",
+        "count++"
+      ]
+    },
+    {
+      "id": "ruby-bare-read-lexical-context",
+      "language": "ruby",
+      "code": "class Example\n  def compute(first, count)\n    value = first + count\n    value += 1\n    @value = value\n    @@count = count\n    $global = value\n    puts(value)\n    items.map { |value| value + count }\n    items.each do |item|\n      item.process(count)\n    end\n    if value > count\n      result = value\n      result\n    end\n  end\nend\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        "compute(first, count)",
+        "value = first + count",
+        "value += 1",
+        "items.map",
+        "|value| value + count",
+        "do |item|",
+        "item.process(count)",
+        "if value > count",
+        "result = value"
+      ]
+    },
+    {
+      "id": "ruby-interpolation-and-parameters-context",
+      "language": "ruby",
+      "code": "def greet(name, amount)\n  \"Hello #{name}\"\n  \"Total #{amount + 1}\"\n  \"Member #{person.name}\"\n  \"Literal \\#{name}\"\n  plain = name\n  person = { name: name, amount: amount }\n  copy(name)\n  person.name\n  plain\nend\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        "greet(name, amount)",
+        "#{name}",
+        "#{amount + 1}",
+        "#{person.name}",
+        "plain = name",
+        "name: name",
+        "amount: amount",
+        "  person.name\n",
+        "\\#{name}"
+      ]
     }
   ]
 }
