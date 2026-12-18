@@ -39,7 +39,7 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     let zoom =
         crate::navigation::zoom_factor(s.zoom_level) * cx.system_text_scale() * prefs.text_scale();
     cx.zoom(zoom);
-    let window = cx.window_size().0;
+    let (window, height) = cx.window_size();
     // The workspace panel belongs to an open worker: docked beside it where the window is wide
     // enough (open until toggled closed), else a sheet over the window (closed until opened).
     let worker = s.nav.open_target().filter(|t| t.worker.is_some()).cloned();
@@ -158,7 +158,7 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     }
     if !matches!(
         s.nav.selection,
-        Selection::Project(..) | Selection::NewEffort(_)
+        Selection::Project(..) | Selection::NewEffort(_) | Selection::AddProject
     ) && let Some(status) = crate::provision::status(s, &p)
     {
         shell = shell.child(
@@ -228,6 +228,10 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         .children(toggle)
         .children(sidebar_overlay(s, grain, shown.is_some(), window, &p))
         .children(guide())
+        .children(
+            matches!(s.nav.selection, Selection::AddProject)
+                .then(|| s.add_project_dialog(height, &p)),
+        )
 }
 
 /// Whether the sidebar takes its place in the row: open (`SidebarProvider`'s `open`) in a window
@@ -1534,7 +1538,7 @@ fn conversation(s: &Shell, docked: bool, inset: f32, window: f32, zoom: f32, p: 
         Selection::Project(..) | Selection::NewEffort(_) => {
             crate::provision::page(s, pane, inset, window, p)
         }
-        Selection::None => pane.child(header(None, docked, inset)).child(
+        Selection::None | Selection::AddProject => pane.child(header(None, docked, inset)).child(
             col().grow(1.0).center().child(
                 text("Select a session or worker in the sidebar.")
                     .key("conversation-empty")

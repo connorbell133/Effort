@@ -835,6 +835,8 @@ impl Shell {
             // The host's global settings are the mic's and Voice's (`crate::settings::voice`).
             Reply::Settings(_) | Reply::Written(_) | Reply::Global(_) => {}
             Reply::Incidents { .. }
+            | Reply::DesktopFolders { .. }
+            | Reply::ProjectFolders { .. }
             | Reply::HarnessSettings { .. }
             | Reply::SetupSkills { .. }
             | Reply::Inspected { .. }
@@ -863,6 +865,8 @@ impl Shell {
                 | Call::HarnessSettings { .. }
                 | Call::SetupSkills { .. }
                 | Call::Inspect { .. }
+                | Call::DesktopFolders { .. }
+                | Call::ProjectFolders { .. }
                 | Call::SessionList { .. }
                 | Call::LaunchAgents
                 | Call::LaunchCatalog { .. }
@@ -893,6 +897,8 @@ impl Shell {
                     | Call::HarnessSettings { .. }
                     | Call::SetupSkills { .. }
                     | Call::Inspect { .. }
+                    | Call::DesktopFolders { .. }
+                    | Call::ProjectFolders { .. }
                     | Call::SessionList { .. }
                     | Call::LaunchAgents
                     | Call::LaunchCatalog { .. }

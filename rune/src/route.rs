@@ -131,7 +131,7 @@ impl Shell {
     pub fn follow(&mut self, path: &str, tx: &mut rune::Tx) {
         match selection(path, &self.nav.hosts) {
             Selection::Open(target) => self.open(target, tx),
-            page @ (Selection::Project(..) | Selection::NewEffort(_)) => {
+            page @ (Selection::Project(..) | Selection::NewEffort(_) | Selection::AddProject) => {
                 self.open_provision_page(page, tx);
             }
             page => {
@@ -166,6 +166,9 @@ fn selection(link: &str, hosts: &[(String, HostState)]) -> Selection {
                 .flatten()
         })
     };
+    if path == "/projects/add" {
+        return Selection::AddProject;
+    }
     if path == "/new" {
         let project = query("project").and_then(|key| {
             // The renderer serializes the picker key as a JSON string in the search params.
@@ -210,6 +213,11 @@ mod tests {
 
     fn refused(path: &str) -> LinkError {
         parse(path, &hosts()).expect_err(path).1
+    }
+
+    #[test]
+    fn add_project_opens_a_page_without_naming_a_host_or_checkout() {
+        assert_eq!(selection("/projects/add", &hosts()), Selection::AddProject);
     }
 
     #[test]

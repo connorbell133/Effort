@@ -154,14 +154,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 27,
-          "exactRanges": 4
+          "matching": 29,
+          "exactRanges": 7
         },
         "dark": {
-          "matching": 27,
-          "exactRanges": 4
+          "matching": 29,
+          "exactRanges": 7
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "unknown-language",
@@ -340,14 +341,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 76,
-          "exactRanges": 5
+          "matching": 96,
+          "exactRanges": 6
         },
         "dark": {
-          "matching": 76,
-          "exactRanges": 5
+          "matching": 96,
+          "exactRanges": 6
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "python",
@@ -358,14 +360,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 111,
-          "exactRanges": 9
+          "matching": 118,
+          "exactRanges": 10
         },
         "dark": {
-          "matching": 111,
-          "exactRanges": 9
+          "matching": 118,
+          "exactRanges": 10
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "javascript",
@@ -431,14 +434,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 108,
-          "exactRanges": 13
+          "matching": 111,
+          "exactRanges": 14
         },
         "dark": {
-          "matching": 108,
-          "exactRanges": 13
+          "matching": 111,
+          "exactRanges": 14
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "go",
@@ -449,11 +453,11 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 138,
+          "matching": 147,
           "exactRanges": 7
         },
         "dark": {
-          "matching": 138,
+          "matching": 147,
           "exactRanges": 7
         }
       }
@@ -485,12 +489,12 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 88,
-          "exactRanges": 6
+          "matching": 96,
+          "exactRanges": 7
         },
         "dark": {
-          "matching": 88,
-          "exactRanges": 6
+          "matching": 96,
+          "exactRanges": 7
         }
       }
     },
@@ -540,12 +544,12 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 72,
-          "exactRanges": 9
+          "matching": 76,
+          "exactRanges": 15
         },
         "dark": {
-          "matching": 72,
-          "exactRanges": 9
+          "matching": 76,
+          "exactRanges": 15
         }
       }
     },
@@ -596,14 +600,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 55,
-          "exactRanges": 9
+          "matching": 80,
+          "exactRanges": 17
         },
         "dark": {
-          "matching": 55,
-          "exactRanges": 9
+          "matching": 80,
+          "exactRanges": 17
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "docker",
@@ -614,14 +619,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 81,
+          "matching": 82,
           "exactRanges": 2
         },
         "dark": {
-          "matching": 81,
+          "matching": 82,
           "exactRanges": 2
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "make",
@@ -650,14 +656,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 77,
-          "exactRanges": 4
+          "matching": 81,
+          "exactRanges": 5
         },
         "dark": {
-          "matching": 77,
-          "exactRanges": 4
+          "matching": 81,
+          "exactRanges": 5
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "ruby",
@@ -668,14 +675,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 59,
-          "exactRanges": 7
+          "matching": 67,
+          "exactRanges": 9
         },
         "dark": {
-          "matching": 59,
-          "exactRanges": 7
+          "matching": 67,
+          "exactRanges": 9
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "java",
@@ -686,14 +694,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 60,
+          "matching": 80,
           "exactRanges": 4
         },
         "dark": {
-          "matching": 60,
+          "matching": 80,
           "exactRanges": 4
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "kotlin",
@@ -704,14 +713,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 66,
+          "matching": 75,
           "exactRanges": 4
         },
         "dark": {
-          "matching": 66,
+          "matching": 75,
           "exactRanges": 4
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "swift",
@@ -722,11 +732,11 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 67,
+          "matching": 75,
           "exactRanges": 6
         },
         "dark": {
-          "matching": 67,
+          "matching": 75,
           "exactRanges": 6
         }
       }
@@ -740,14 +750,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 58,
+          "matching": 76,
           "exactRanges": 9
         },
         "dark": {
-          "matching": 58,
+          "matching": 76,
           "exactRanges": 9
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "powershell",
@@ -777,14 +788,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 53,
-          "exactRanges": 5
+          "matching": 56,
+          "exactRanges": 6
         },
         "dark": {
-          "matching": 53,
-          "exactRanges": 5
+          "matching": 56,
+          "exactRanges": 6
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "php",
@@ -795,14 +807,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 68,
-          "exactRanges": 5
+          "matching": 76,
+          "exactRanges": 12
         },
         "dark": {
-          "matching": 68,
-          "exactRanges": 5
+          "matching": 76,
+          "exactRanges": 12
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "json5",
@@ -851,14 +864,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 57,
+          "matching": 63,
           "exactRanges": 2
         },
         "dark": {
-          "matching": 57,
+          "matching": 63,
           "exactRanges": 2
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "toml-values",
@@ -888,14 +902,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 100,
-          "exactRanges": 14
+          "matching": 104,
+          "exactRanges": 17
         },
         "dark": {
-          "matching": 100,
-          "exactRanges": 14
+          "matching": 104,
+          "exactRanges": 17
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "docker-instructions",
@@ -906,14 +921,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 60,
+          "matching": 79,
           "exactRanges": 2
         },
         "dark": {
-          "matching": 60,
+          "matching": 79,
           "exactRanges": 2
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "lua-expressions",
@@ -942,14 +958,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 49,
-          "exactRanges": 6
+          "matching": 90,
+          "exactRanges": 9
         },
         "dark": {
-          "matching": 49,
-          "exactRanges": 6
+          "matching": 90,
+          "exactRanges": 9
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "java-method",
@@ -960,14 +977,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 59,
+          "matching": 69,
           "exactRanges": 3
         },
         "dark": {
-          "matching": 59,
+          "matching": 69,
           "exactRanges": 3
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "kotlin-data",
@@ -978,14 +996,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 68,
+          "matching": 87,
           "exactRanges": 3
         },
         "dark": {
-          "matching": 68,
+          "matching": 87,
           "exactRanges": 3
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "swift-types",
@@ -996,11 +1015,11 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 47,
+          "matching": 60,
           "exactRanges": 8
         },
         "dark": {
-          "matching": 47,
+          "matching": 60,
           "exactRanges": 8
         }
       }
@@ -1014,14 +1033,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 56,
-          "exactRanges": 2
+          "matching": 82,
+          "exactRanges": 4
         },
         "dark": {
-          "matching": 56,
-          "exactRanges": 2
+          "matching": 82,
+          "exactRanges": 4
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "powershell-variables",
@@ -1032,14 +1052,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 71,
+          "matching": 74,
           "exactRanges": 7
         },
         "dark": {
-          "matching": 71,
+          "matching": 74,
           "exactRanges": 7
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "graphql-mutation",
@@ -1050,14 +1071,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 50,
-          "exactRanges": 5
+          "matching": 57,
+          "exactRanges": 6
         },
         "dark": {
-          "matching": 50,
-          "exactRanges": 5
+          "matching": 57,
+          "exactRanges": 6
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "php-types",
@@ -1068,14 +1090,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 65,
-          "exactRanges": 3
+          "matching": 71,
+          "exactRanges": 8
         },
         "dark": {
-          "matching": 65,
-          "exactRanges": 3
+          "matching": 71,
+          "exactRanges": 8
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "json5-literals",
@@ -1086,14 +1109,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 60,
+          "matching": 64,
           "exactRanges": 0
         },
         "dark": {
-          "matching": 60,
+          "matching": 64,
           "exactRanges": 0
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "jsonl-records",
@@ -1104,14 +1128,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 57,
+          "matching": 61,
           "exactRanges": 7
         },
         "dark": {
-          "matching": 57,
+          "matching": 61,
           "exactRanges": 7
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "terraform-object",
@@ -1122,14 +1147,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 71,
+          "matching": 82,
           "exactRanges": 4
         },
         "dark": {
-          "matching": 71,
+          "matching": 82,
           "exactRanges": 4
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "typescript-const-context",
@@ -1145,12 +1171,12 @@
       ],
       "expectMetrics": {
         "light": {
-          "matching": 194,
-          "exactRanges": 9
+          "matching": 231,
+          "exactRanges": 12
         },
         "dark": {
-          "matching": 194,
-          "exactRanges": 9
+          "matching": 231,
+          "exactRanges": 12
         }
       }
     },
@@ -1166,14 +1192,15 @@
       ],
       "expectMetrics": {
         "light": {
-          "matching": 64,
+          "matching": 68,
           "exactRanges": 4
         },
         "dark": {
-          "matching": 64,
+          "matching": 68,
           "exactRanges": 4
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "powershell-scoped",
@@ -1188,14 +1215,15 @@
       ],
       "expectMetrics": {
         "light": {
-          "matching": 91,
-          "exactRanges": 11
+          "matching": 104,
+          "exactRanges": 15
         },
         "dark": {
-          "matching": 91,
-          "exactRanges": 11
+          "matching": 104,
+          "exactRanges": 15
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "toml-key-context",
@@ -1273,13 +1301,16 @@
       "expectDistinctStyles": true,
       "expectNative": true,
       "matchInk": [],
+      "matchReference": [
+        "\"${NAME}\""
+      ],
       "expectMetrics": {
         "light": {
-          "matching": 72,
+          "matching": 79,
           "exactRanges": 4
         },
         "dark": {
-          "matching": 72,
+          "matching": 79,
           "exactRanges": 4
         }
       }
@@ -1331,14 +1362,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 61,
-          "exactRanges": 2
+          "matching": 63,
+          "exactRanges": 4
         },
         "dark": {
-          "matching": 61,
-          "exactRanges": 2
+          "matching": 63,
+          "exactRanges": 4
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "nix-function",
@@ -1349,14 +1381,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 76,
-          "exactRanges": 2
+          "matching": 83,
+          "exactRanges": 7
         },
         "dark": {
-          "matching": 76,
-          "exactRanges": 2
+          "matching": 83,
+          "exactRanges": 7
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "dart-class",
@@ -1515,14 +1548,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 76,
+          "matching": 86,
           "exactRanges": 18
         },
         "dark": {
-          "matching": 76,
+          "matching": 86,
           "exactRanges": 18
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "vue-binding",
@@ -1533,12 +1567,12 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 96,
-          "exactRanges": 16
+          "matching": 113,
+          "exactRanges": 18
         },
         "dark": {
-          "matching": 96,
-          "exactRanges": 16
+          "matching": 113,
+          "exactRanges": 18
         }
       }
     },
@@ -1551,14 +1585,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 61,
-          "exactRanges": 15
+          "matching": 75,
+          "exactRanges": 21
         },
         "dark": {
-          "matching": 61,
-          "exactRanges": 15
+          "matching": 75,
+          "exactRanges": 21
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "svelte-condition",
@@ -1569,12 +1604,12 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 87,
-          "exactRanges": 20
+          "matching": 92,
+          "exactRanges": 25
         },
         "dark": {
-          "matching": 87,
-          "exactRanges": 20
+          "matching": 92,
+          "exactRanges": 25
         }
       }
     },
@@ -1587,14 +1622,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 71,
+          "matching": 74,
           "exactRanges": 10
         },
         "dark": {
-          "matching": 71,
+          "matching": 74,
           "exactRanges": 10
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "wgsl-vertex",
@@ -1605,14 +1641,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 95,
-          "exactRanges": 11
+          "matching": 113,
+          "exactRanges": 12
         },
         "dark": {
-          "matching": 95,
-          "exactRanges": 11
+          "matching": 113,
+          "exactRanges": 12
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "powershell-automatic",
@@ -1628,14 +1665,15 @@
       ],
       "expectMetrics": {
         "light": {
-          "matching": 92,
-          "exactRanges": 12
+          "matching": 99,
+          "exactRanges": 14
         },
         "dark": {
-          "matching": 92,
-          "exactRanges": 12
+          "matching": 99,
+          "exactRanges": 14
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "toml-table-paths",
@@ -1670,14 +1708,15 @@
       ],
       "expectMetrics": {
         "light": {
-          "matching": 99,
+          "matching": 100,
           "exactRanges": 6
         },
         "dark": {
-          "matching": 99,
+          "matching": 100,
           "exactRanges": 6
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "powershell-special-names",
@@ -1688,14 +1727,840 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 59,
+          "matching": 71,
           "exactRanges": 10
         },
         "dark": {
-          "matching": 59,
+          "matching": 71,
           "exactRanges": 10
         }
+      },
+      "expectInkParity": true
+    },
+    {
+      "id": "powershell-scope-and-members",
+      "language": "pwsh",
+      "code": "# scope and member forms\n$Global:label = 'demo'\n${Script:display name} = 'sample'\n$local:count = $global:label.Length\n$private:item = $using:value\n$env:HOME\n${env:HOME}\n$map = @{ key = 'value' }\n$values = @($local:count, $map.key.Length)\nWrite-Output @values\nWrite-Output $map .key\nWrite-Output $map.key\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [
+        "$Global:label",
+        "$local:count",
+        "$private:item",
+        "$using:value",
+        "$env:HOME",
+        "${env:HOME}",
+        "$map.key.Length"
+      ]
+    },
+    {
+      "id": "powershell-automatic-categories",
+      "language": "powershell",
+      "code": "$ordinary = @($ARGS, $PSItem, $Input, $Matches, $MyInvocation, $PSCommandPath)\n$constants = @($Error, $PID, $HOME, $PSVersionTable, $ExecutionContext)\n$preferences = @($ErrorActionPreference, $VerbosePreference, $ConfirmPreference)\n$symbols = @($_, $?, $$, $^)\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [
+        "$Error,",
+        "$PID,",
+        "$HOME,",
+        "$PSVersionTable,"
+      ],
+      "expectMetrics": {
+        "light": {
+          "matching": 235,
+          "exactRanges": 20
+        },
+        "dark": {
+          "matching": 235,
+          "exactRanges": 20
+        }
+      },
+      "expectInkParity": true
+    },
+    {
+      "id": "csharp-storage-modifiers",
+      "language": "csharp",
+      "code": "public sealed record Item(string Name);\ninternal readonly record struct Count(int Value);\npublic abstract class Base {\n    protected static readonly int Limit = 2;\n    public virtual int Read() => Limit;\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [
+        "public",
+        "sealed",
+        "record",
+        "internal",
+        "readonly",
+        "abstract",
+        "protected",
+        "static"
+      ],
+      "expectMetrics": {
+        "light": {
+          "matching": 163,
+          "exactRanges": 8
+        },
+        "dark": {
+          "matching": 163,
+          "exactRanges": 8
+        }
       }
+    },
+    {
+      "id": "wgsl-attribute-roles",
+      "language": "wgsl",
+      "code": "@group(0) @binding(1) var<uniform> gain: f32;\n@compute @workgroup_size(8, 8, 1)\nfn main(@builtin(global_invocation_id) id: vec3<u32>) {\n    let value = gain;\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 137,
+          "exactRanges": 21
+        },
+        "dark": {
+          "matching": 137,
+          "exactRanges": 21
+        }
+      },
+      "expectInkParity": true
+    },
+    {
+      "id": "json5-language-constants",
+      "language": "json5",
+      "code": "{ absent: null, enabled: true, disabled: false, unlimited: Infinity, undefinedNumber: NaN }\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [
+        "null",
+        "true",
+        "false"
+      ]
+    },
+    {
+      "id": "terraform-named-references",
+      "language": "terraform",
+      "code": "locals {\n  value = var.label\n  directory = path.module\n  detail = local.value\n  result = module.example.output\n  workspace = terraform.workspace\n  item = data.example.result\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": []
+    },
+    {
+      "id": "powershell-category-references",
+      "language": "powershell",
+      "code": "$auto = @($MyInvocation, $PSCommandPath, $LASTEXITCODE, $Args)\n$fixed = @($ExecutionContext, $Host, $ShellID)\n$prefs = @($ErrorActionPreference, $ConfirmPreference, $WarningPreference)\n$ordinary = @($customName, ${env:HOME}, $global:Args)\n",
+      "matchInk": [
+        "$ExecutionContext",
+        "$Host",
+        "$ShellID",
+        "$ErrorActionPreference",
+        "$ConfirmPreference",
+        "$WarningPreference",
+        "$customName"
+      ],
+      "expectDistinctStyles": true,
+      "expectNative": true
+    },
+    {
+      "id": "wgsl-multi-attributes",
+      "language": "wgsl",
+      "code": "@group(0) @binding(1) var<uniform> value: f32;\n@compute @workgroup_size(4, 2, 1)\nfn compute_value(@builtin(global_invocation_id) id: vec3<u32>) {\n    let result = value;\n}\n",
+      "matchInk": [
+        "fn",
+        "result"
+      ],
+      "expectDistinctStyles": true,
+      "expectNative": true
+    },
+    {
+      "id": "typescript-const-modifier-boundaries",
+      "language": "ts",
+      "code": "const normal = 3;\nconst /* note */ delayed = 4;\nexport const enum Kind { Ready }\nconst asserted = value as const;\nfunction pick<const T>(value: T): T { return value; }\nlet mutable = delayed;\n",
+      "matchInk": [
+        "normal",
+        "delayed",
+        "mutable",
+        "asserted"
+      ],
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "expectMetrics": {
+        "light": {
+          "matching": 152,
+          "exactRanges": 6
+        },
+        "dark": {
+          "matching": 152,
+          "exactRanges": 6
+        }
+      }
+    },
+    {
+      "id": "kotlin-ordinary-and-template-vars",
+      "language": "kotlin",
+      "code": "fun greet(name: String): String {\n    val label: String = name\n    var count: Int = 2\n    count += 1\n    return \"$label ${name}\"\n}\n",
+      "matchInk": [
+        "$label"
+      ],
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "expectMetrics": {
+        "light": {
+          "matching": 93,
+          "exactRanges": 5
+        },
+        "dark": {
+          "matching": 93,
+          "exactRanges": 5
+        }
+      },
+      "expectInkParity": true
+    },
+    {
+      "id": "swift-declaration-specifiers",
+      "language": "swift",
+      "code": "struct Sample {\n  let label: String = \"demo\"\n  var count: Int = 2\n  func read() -> Int { return count }\n}\n",
+      "matchInk": [
+        "struct",
+        "let",
+        "var",
+        "func"
+      ],
+      "expectDistinctStyles": true,
+      "expectNative": true
+    },
+    {
+      "id": "graphql-definition-and-reference",
+      "language": "graphql",
+      "code": "query Read($name: String!, $limit: Int) {\n  item(name: $name, count: $limit) { id }\n}\n",
+      "matchInk": [
+        "$name:",
+        "$limit:"
+      ],
+      "expectDistinctStyles": true,
+      "expectNative": true
+    },
+    {
+      "id": "xml-character-reference-boundaries",
+      "language": "xml",
+      "code": "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone='yes'?>\n<?xml-stylesheet type=\"text/xsl\" href=\"example.xsl\"?>\n<sample label=\"demo\">&amp; &lt; &#65; &#x41; &example_name; &ns:label;</sample>\n",
+      "matchInk": [
+        "&amp;",
+        "&lt;",
+        "&#65;",
+        "&#x41;",
+        "<?xml",
+        "version",
+        "encoding",
+        "standalone",
+        "xml-stylesheet",
+        "href"
+      ],
+      "expectDistinctStyles": true,
+      "expectNative": true
+    },
+    {
+      "id": "terraform-block-labels",
+      "language": "tf",
+      "code": "variable \"sample_name\" { default = \"ordinary\" }\noutput \"result-name\" { value = var.sample_name }\nmodule \"app\" { source = \"./example\" }\n",
+      "matchInk": [
+        "\"sample_name\"",
+        "\"ordinary\"",
+        "\"result-name\"",
+        "\"app\""
+      ],
+      "expectDistinctStyles": true,
+      "expectNative": true
+    },
+    {
+      "id": "go-const-variable-context",
+      "language": "go",
+      "code": "package sample\nconst count = 2\nvar mutable = count\nfunc value() int { return mutable }\n",
+      "matchInk": [
+        "count",
+        "mutable"
+      ],
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "expectMetrics": {
+        "light": {
+          "matching": 70,
+          "exactRanges": 0
+        },
+        "dark": {
+          "matching": 70,
+          "exactRanges": 0
+        }
+      },
+      "expectInkParity": true
+    },
+    {
+      "id": "vue-embedded-const-binding",
+      "language": "vue",
+      "code": "<script setup lang=\"ts\">\nconst label = \"demo\";\nlet mutable = label;\n</script>\n<template><p>{{ label }}</p></template>\n",
+      "matchInk": [
+        "label",
+        "mutable"
+      ],
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "expectMetrics": {
+        "light": {
+          "matching": 103,
+          "exactRanges": 19
+        },
+        "dark": {
+          "matching": 103,
+          "exactRanges": 19
+        }
+      },
+      "expectInkParity": true
+    },
+    {
+      "id": "java-object-type-declaration-context",
+      "language": "java",
+      "code": "class Example {\n    String label;\n    String greet(String name) { return name; }\n}\n",
+      "matchInk": [
+        "Example",
+        "String"
+      ],
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "expectMetrics": {
+        "light": {
+          "matching": 62,
+          "exactRanges": 3
+        },
+        "dark": {
+          "matching": 62,
+          "exactRanges": 3
+        }
+      },
+      "expectInkParity": true
+    },
+    {
+      "id": "cpp-access-specifier-context",
+      "language": "cpp",
+      "code": "class Sample {\nprivate:\n  int value;\npublic:\n  int read() const { return value; }\nprotected:\n  int count;\n};\n",
+      "matchInk": [
+        "private",
+        "public",
+        "protected"
+      ],
+      "expectDistinctStyles": true,
+      "expectNative": true
+    },
+    {
+      "id": "typescript-flat-const-bindings",
+      "language": "typescript",
+      "code": "const { alpha, original: renamed } = payload;\nconst [north, south] = coordinates;\nconst initial = 9, following = 8, finalValue = 7;\nlet { mutable } = payload;\nconst result = calculate(initial, following);\nconst enum Direction { North, South = 2 }\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [
+        "alpha",
+        "renamed",
+        "north",
+        "south",
+        "following",
+        "finalValue",
+        "mutable",
+        "calculate(initial, following)",
+        "North",
+        "South"
+      ]
+    },
+    {
+      "id": "java-flat-method-parameters",
+      "language": "java",
+      "code": "class Result {\n    String combine(String prefix, int quantity) {\n        return prefix + quantity;\n    }\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [
+        "prefix",
+        "quantity"
+      ],
+      "expectMetrics": {
+        "light": {
+          "matching": 76,
+          "exactRanges": 3
+        },
+        "dark": {
+          "matching": 76,
+          "exactRanges": 3
+        }
+      },
+      "expectInkParity": true
+    },
+    {
+      "id": "ruby-flat-method-parameters",
+      "language": "ruby",
+      "code": "class Calculator\n  def combine(left, right)\n    left + right\n  end\nend\nmodule Collection\n  LIMIT = 5\n  def self.scale(factor)\n    factor * LIMIT\n  end\nend\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [
+        "left",
+        "right",
+        "Collection",
+        "LIMIT",
+        "self.scale",
+        "factor"
+      ],
+      "expectMetrics": {
+        "light": {
+          "matching": 115,
+          "exactRanges": 8
+        },
+        "dark": {
+          "matching": 115,
+          "exactRanges": 8
+        }
+      },
+      "expectInkParity": true
+    },
+    {
+      "id": "csharp-field-record-parameter-scope",
+      "language": "csharp",
+      "code": "public record Metric(string Title, int Amount);\nclass Box {\n    private int value = 3;\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [
+        "Metric",
+        "Box",
+        "3"
+      ],
+      "expectInkParity": true
+    },
+    {
+      "id": "rust-unicode-identifiers",
+      "language": "rust",
+      "code": "fn café(λ: i32) -> i32 {\n    let 値 = λ + 1;\n    let café = 値;\n    let 𝒙 = café;\n    𝒙\n}\nfn sum() -> i32 { 2 + 3 }\nfn λcalc() -> i32 { 3 }\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 86,
+          "exactRanges": 9
+        },
+        "dark": {
+          "matching": 86,
+          "exactRanges": 9
+        }
+      },
+      "expectInkParity": true
+    },
+    {
+      "id": "rust-unicode-type-and-literal",
+      "language": "rust",
+      "code": "struct Café { valeur: i32 }\nfn main() {\n    let donnée = Café { valeur: 2 };\n    let 文字 = r#\"かな 🫖\"#;\n    let ch = 'é';\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 82,
+          "exactRanges": 10
+        },
+        "dark": {
+          "matching": 82,
+          "exactRanges": 10
+        }
+      },
+      "expectInkParity": true
+    },
+    {
+      "id": "python-fstring-simple-fields",
+      "language": "python",
+      "code": "name = \"café\"\nplain = \"literal {name}\"\ntext = f\"Hello {name}!\"\nupper = F'{name}'\nraw = rf\"raw {name}\"\nother = fr'{name}'\nescaped = f\"{{braces}} {name}\"\ntail = f\"{name}f\"\nordinary = \"prefix\\nf\"\ntrailing = f\"{name}{{literal}}f\"\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 186,
+          "exactRanges": 35
+        },
+        "dark": {
+          "matching": 186,
+          "exactRanges": 35
+        }
+      }
+    },
+    {
+      "id": "python-fstring-expressions",
+      "language": "python",
+      "code": "message = f\"{value + 2} {obj.name} {render(name)} {True} {None}\"\nformatted = f\"{amount:.2f} {name!r} {count:04d}\"\nquoted = f\"{{literal}} {name!s}\"\ncalls = f\"{render(name, value)} {len(items)} {obj.method(name)}\"\ndebug = f\"{name=} {amount=!r} {value=:.2f}\"\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 227,
+          "exactRanges": 59
+        },
+        "dark": {
+          "matching": 227,
+          "exactRanges": 59
+        }
+      },
+      "expectInkParity": true
+    },
+    {
+      "id": "python-fstring-unicode-and-triple",
+      "language": "python",
+      "code": "def greet(nom: str) -> str:\n    return f\"\"\"Bonjour {nom}\n    {城市} {café} 🫖\"\"\"\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 60,
+          "exactRanges": 9
+        },
+        "dark": {
+          "matching": 60,
+          "exactRanges": 9
+        }
+      },
+      "expectInkParity": true
+    },
+    {
+      "id": "php-boundary-reference-boundaries",
+      "language": "php",
+      "code": "<?php\n$alpha = 2;\nfunction greet(string $person): string { return $person . \"!\"; }\n$owner->property = $alpha;\n$a .= \"test\";\n$float = .5;\n$name = \"hello $alpha\";\n?>\n<?= $alpha ?>\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        "<?php",
+        "$alpha",
+        " . ",
+        "$person",
+        "->",
+        " .= ",
+        ".5",
+        "?>",
+        "<?="
+      ]
+    },
+    {
+      "id": "go-operator-reference-boundaries",
+      "language": "go",
+      "code": "package sample\nfunc main() {\n  var x = 1\n  y := x\n  x = y\n  x += 2\n  if x == y && x != 2 { x /= 2 }\n  x++\n}\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        "=",
+        ":=",
+        "+=",
+        "==",
+        "&&",
+        "!=",
+        "/=",
+        "++"
+      ]
+    },
+    {
+      "id": "css-dimension-reference-boundaries",
+      "language": "css",
+      "code": ".sample { margin: 1rem 2px -0.5em; width: 25%; transition: 0.3s; rotate: 30deg; height: calc(5vh + 1px); grid-template-columns: 1fr; opacity: .5; }\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        "1rem",
+        "2px",
+        "-0.5em",
+        "25%",
+        "0.3s",
+        "30deg",
+        "5vh",
+        "1px",
+        "1fr",
+        ".5"
+      ]
+    },
+    {
+      "id": "cpp-scope-reference-boundaries",
+      "language": "cpp",
+      "code": "#include <string>\nnamespace mine { int x; }\nint read() { return std::min(mine::x, ::global); }\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        "::",
+        ", ::"
+      ]
+    },
+    {
+      "id": "docker-instruction-reference-boundaries",
+      "language": "dockerfile",
+      "code": "ARG VERSION=2\nFROM alpine:${VERSION}\nENV TOKEN=sample\nLABEL name=\"example\"\nEXPOSE 1234/tcp\nRUN echo $TOKEN && echo ${VERSION} && echo 3\nCMD [\"echo\", \"sample\"]\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        "VERSION=2",
+        "${VERSION}",
+        "TOKEN=sample",
+        "1234",
+        "echo $TOKEN",
+        "&& echo ${VERSION}",
+        "[\"echo\", \"sample\"]"
+      ]
+    },
+    {
+      "id": "svelte-boundary-reference-boundaries",
+      "language": "svelte",
+      "code": "<script>let count = 1; const fn = () => count;</script>\n<button on:click={fn} bind:value={count} class:active={count} use:action let:item>{count}</button>\n{#if count}<span>{count}</span>{:else}<i>none</i>{/if}\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        "=>"
+      ],
+      "expectMetrics": {
+        "light": {
+          "matching": 190,
+          "exactRanges": 50
+        },
+        "dark": {
+          "matching": 190,
+          "exactRanges": 50
+        }
+      }
+    },
+    {
+      "id": "markdown-link-reference-boundaries",
+      "language": "markdown",
+      "code": "[one](https://example.test) and ![two](sample.png) and [ref][target]\n[ref]: https://example.test\nUnlinked (phrase) and `a(b)`\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        "[one](https://example.test)",
+        "[two](sample.png)",
+        "`a(b)`"
+      ]
+    },
+    {
+      "id": "ruby-symbol-reference-boundaries",
+      "language": "ruby",
+      "code": "CONFIG = { name: \"sample\", count: 2, camelCase: true }\nvalue = :sample\nother = :\"foo\"\nread(CONFIG)\nclass Sample\n  def read(value)\n    value\n  end\nend\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        "name:",
+        "count:",
+        "camelCase:",
+        ":sample",
+        ":\"foo\""
+      ],
+      "expectMetrics": {
+        "light": {
+          "matching": 118,
+          "exactRanges": 14
+        },
+        "dark": {
+          "matching": 118,
+          "exactRanges": 14
+        }
+      },
+      "expectInkParity": true
+    },
+    {
+      "id": "zig-discard-reference-boundaries",
+      "language": "zig",
+      "code": "pub fn main() void {\n  const item = 1;\n  _ = item;\n  const _name = 2;\n  _ = _name;\n}\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        "_ = item",
+        "_name"
+      ]
+    },
+    {
+      "id": "svelte-directive-contexts-reference-contexts",
+      "language": "svelte",
+      "code": "<script>let data = {}; let active = true;</script>\n<div on:click|preventDefault={handler} bind:this={element} bind:value class:selected style:color={color} use:action={data} transition:fade in:fly out:slide animate:flip let:item {...data}>{data.value}</div>\n{#each items as item}<p>{item}</p>{/each}\n{#if active}<span>{active}</span>{:else if other}<i>Other</i>{:else}<i>None</i>{/if}\n{@html raw}{@const label = 1}{@debug data}\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        "on:click|preventDefault",
+        "bind:this",
+        "bind:value",
+        "class:selected",
+        "style:color",
+        "use:action",
+        "transition:fade",
+        "in:fly",
+        "out:slide",
+        "animate:flip",
+        "let:item",
+        "{#if active}",
+        "{:else if",
+        "{:else}",
+        "{/if}",
+        "{@html",
+        "{@const",
+        "{@debug"
+      ]
+    },
+    {
+      "id": "svelte-brace-contexts-reference-contexts",
+      "language": "svelte",
+      "code": "<script>const data = { name: \"demo\" }; function fn() { return data; }</script>\n<div>{fn({ value: 2 })}{count}</div>\n{#if check({ value: 2 })}<p>{value}</p>{/if}\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        "{count}",
+        "{#if check",
+        "{/if}"
+      ]
+    },
+    {
+      "id": "vue-interpolation-contexts-reference-contexts",
+      "language": "vue",
+      "code": "<script setup lang=\"ts\">const label = \"demo\"; let enabled = true;</script>\n<template><div :disabled=\"!enabled\" @click=\"choose\" v-if=\"enabled\" :title=\"label + '!'\" :count=\"1 + total\">{{ label }} {{ label + 1 }} {{ data.name }} {{ call(label) }}</div></template>\n<style scoped>.card { color: red; }</style>\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        ":disabled=\"!enabled\"",
+        "@click=\"choose\"",
+        "v-if=\"enabled\"",
+        ":title=\"label + '!'\"",
+        ":count=\"1 + total\"",
+        "{{ label }}",
+        "{{ label + 1 }}",
+        "{{ data.name }}",
+        "{{ call(label) }}"
+      ]
+    },
+    {
+      "id": "kotlin-template-contexts-reference-contexts",
+      "language": "kotlin",
+      "code": "fun greet(person: String): String {\n    val one = \"$person\"\n    val two = \"${person}\"\n    val three = \"${person.length + 1}\"\n    val four = \"literal \\${person}\"\n    return \"${greet(person)}\"\n}\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        "$person",
+        "${person}",
+        "${person.length",
+        "\\${person}"
+      ]
+    },
+    {
+      "id": "nix-string-contexts-reference-contexts",
+      "language": "nix",
+      "code": "let words = [ \"one\" \"two\" \"\" ]; label = \"café\"; expr = \"before ${name} after\"; escaped = \"a\\\"b\"; in { inherit label; result = pkgs.lib.length words; value = obj.attr; }\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        "\"one\" \"two\" \"\"",
+        "\"café\"",
+        ".lib",
+        ".attr"
+      ]
+    },
+    {
+      "id": "lua-call-contexts-reference-contexts",
+      "language": "lua",
+      "code": "local function greet(name, count)\n  return name .. count\nend\nlocal function label(value) return value end\nprint(\"sample\", greet(\"name\", 2))\nlocal n = math.max(1, 2)\nlocal t = { a = 1, b = 2 }\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        "greet(name, count)",
+        "label(value)"
+      ]
+    },
+    {
+      "id": "java-method-body-lexical-context",
+      "language": "java",
+      "code": "class Example {\n  private int field = 1;\n  String combine(String prefix, int quantity) {\n    int local = quantity;\n    var label = prefix;\n    local = quantity + 1;\n    return label + local + this.field + item.name;\n  }\n  int read(int quantity) {\n    if (quantity > 0) { int inner = quantity; return inner; }\n    return quantity;\n  }\n  int call(int value) { return helper(value); }\n}\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        "int field =",
+        "combine(String prefix, int quantity)",
+        "int local = quantity;",
+        "var label = prefix;",
+        "local = quantity + 1;",
+        "return label + local",
+        "this.field",
+        "item.name",
+        "if (quantity > 0)",
+        "int inner = quantity;",
+        "return inner;",
+        "return quantity;",
+        "helper(value)"
+      ]
+    },
+    {
+      "id": "java-method-body-member-and-lambda-context",
+      "language": "java",
+      "code": "class Example {\n  int value = 1;\n  int read(int value) { return value + this.value; }\n  int access(Entry entry) { return entry.value; }\n  int local(int n) { int count = n; return count; }\n  Runnable work(int n) { return () -> consume(n); }\n  void noArgs() { int count = 1; count++; }\n}\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        "int value = 1;",
+        "return value +",
+        "this.value",
+        "entry.value",
+        "count = n;",
+        "return count;",
+        "-> consume(n)",
+        "count++"
+      ]
+    },
+    {
+      "id": "ruby-bare-read-lexical-context",
+      "language": "ruby",
+      "code": "class Example\n  def compute(first, count)\n    value = first + count\n    value += 1\n    @value = value\n    @@count = count\n    $global = value\n    puts(value)\n    items.map { |value| value + count }\n    items.each do |item|\n      item.process(count)\n    end\n    if value > count\n      result = value\n      result\n    end\n  end\nend\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        "compute(first, count)",
+        "value = first + count",
+        "value += 1",
+        "@value = value",
+        "@@count = count",
+        "$global = value",
+        "items.map",
+        "|value| value + count",
+        "do |item|",
+        "item.process(count)",
+        "if value > count",
+        "result = value"
+      ]
+    },
+    {
+      "id": "ruby-interpolation-and-parameters-context",
+      "language": "ruby",
+      "code": "def greet(name, amount)\n  \"Hello #{name}\"\n  \"Total #{amount + 1}\"\n  \"Member #{person.name}\"\n  \"Literal \\#{name}\"\n  plain = name\n  person = { name: name, amount: amount }\n  copy(name)\n  person.name\n  plain\nend\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        "greet(name, amount)",
+        "#{name}",
+        "#{amount + 1}",
+        "#{person.name}",
+        "plain = name",
+        "name: name",
+        "amount: amount",
+        "  person.name\n",
+        "\\#{name}"
+      ]
     }
   ]
 }

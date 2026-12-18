@@ -275,6 +275,10 @@ impl Client {
     }
 
     #[allow(dead_code)]
+    pub fn can_check_receipt(&self, id: &str) -> bool {
+        self.reads.can_check_receipt(id)
+    }
+
     pub fn check_receipt(&mut self, id: &str) -> Result<(), &'static str> {
         let checked = self.reads.check_receipt(id);
         self.flush();
@@ -296,8 +300,8 @@ impl Client {
         self.reads.submissions()
     }
 
-    pub fn refresh_local_portfolio(&mut self) {
-        self.reads.refresh_local_portfolio();
+    pub fn refresh_portfolio(&mut self, host: &str) {
+        self.reads.refresh_portfolio(host);
         self.flush();
     }
 
@@ -307,6 +311,10 @@ impl Client {
 
     pub fn offers(&self, host: &str, op: &str) -> bool {
         self.reads.offers(host, op)
+    }
+
+    pub fn config_epoch(&self, host: &str, op: &str) -> Option<u64> {
+        self.reads.config_epoch(host, op)
     }
 
     /// Makes one settings or project setup call ([`super::config`]) and sends it at once.

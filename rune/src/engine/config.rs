@@ -60,6 +60,12 @@ pub enum Call {
     Inspect {
         request: u64,
     },
+    DesktopFolders {
+        request: u64,
+    },
+    ProjectFolders {
+        request: u64,
+    },
     SessionList {
         request: u64,
     },
@@ -85,6 +91,8 @@ impl Call {
             Self::HarnessSettings { .. } => "settings.global",
             Self::SetupSkills { .. } => "setup.skills",
             Self::Inspect { .. } => "project.inspect",
+            Self::DesktopFolders { .. } => DESKTOP_FOLDERS,
+            Self::ProjectFolders { .. } => PROJECT_FOLDERS,
             Self::SessionList { .. } => "call",
             Self::ClosedHandoffSnapshot { .. } => "handoff.snapshot",
             Self::LaunchAgents => "settings.global",
@@ -120,6 +128,16 @@ pub enum Reply {
     Inspected {
         request: u64,
         key: String,
+        root: Option<String>,
+        selected: Option<String>,
+    },
+    DesktopFolders {
+        request: u64,
+        listing: Value,
+    },
+    ProjectFolders {
+        request: u64,
+        listing: Value,
     },
     SessionList {
         request: u64,
@@ -177,14 +195,16 @@ pub struct IncidentGroup {
 pub const READS: [&str; 2] = ["settings", "project.config"];
 pub const SETTING_WRITES: [&str; 2] = ["settings.set", "settings.unset"];
 pub const SETUP_WRITE: &str = "project.config.update";
+/// Rune peer relay only. The local engine registry has no such operation.
+pub const DESKTOP_FOLDERS: &str = "desktop.folders";
+pub const PROJECT_FOLDERS: &str = "project.folders";
 /// Answered for the client's own host only, as the gateway's `browserLocalOnly` answers
 /// `projectConfig` and `projectConfigUpdate`: no client offers project setup on a connection (EFT-326).
-const OWN_HOST_ONLY: [&str; 5] = [
+const OWN_HOST_ONLY: [&str; 4] = [
     "project.config",
     SETUP_WRITE,
     "diagnostics.incidents.read",
     "setup.skills",
-    "project.inspect",
 ];
 
 impl Reads {
@@ -224,12 +244,63 @@ impl Reads {
         )
     }
 
-    pub fn inspect_launch_folder(&mut self, request: u64, folder: &str) -> Option<Update> {
+    pub fn desktop_folders(
+        &mut self,
+        host: &str,
+        request: u64,
+        path: Option<&str>,
+    ) -> Option<Update> {
         self.config_call(
-            "local",
+            host,
+            "",
+            Call::DesktopFolders { request },
+            json!({"path": path}),
+        )
+    }
+
+    pub fn project_folders(
+        &mut self,
+        host: &str,
+        request: u64,
+        path: Option<&str>,
+    ) -> Option<Update> {
+        let call = Call::ProjectFolders { request };
+        if path.is_some_and(|path| !path.starts_with('/') || path.contains('\0')) {
+            return Some(config_update(
+                host,
+                "",
+                0,
+                Reply::Refused {
+                    call,
+                    message: "Choose an absolute folder on this owner.".into(),
+                },
+            ));
+        }
+        self.config_call(host, "", call, json!({"path": path}))
+    }
+
+    pub fn config_epoch(&self, host: &str, op: &str) -> Option<u64> {
+        if !self.offers(host, op) {
+            return None;
+        }
+        Some(self.links[host].epoch)
+    }
+
+    pub fn inspect_launch_folder(&mut self, request: u64, folder: &str) -> Option<Update> {
+        self.inspect_owner_folder("local", request, folder)
+    }
+
+    pub fn inspect_owner_folder(
+        &mut self,
+        host: &str,
+        request: u64,
+        folder: &str,
+    ) -> Option<Update> {
+        self.config_call(
+            host,
             "",
             Call::Inspect { request },
-            json!({"host":"local","checkout":folder}),
+            json!({"host":host,"checkout":folder}),
         )
     }
 
@@ -292,7 +363,8 @@ impl Reads {
     /// Whether `host` answers `op` now: connected, negotiated, and advertising it. Settings never
     /// needs Rex, so a host whose Rex is down still answers.
     pub fn offers(&self, host: &str, op: &str) -> bool {
-        (host == "local" || !OWN_HOST_ONLY.contains(&op))
+        (host != "local" || op != DESKTOP_FOLDERS)
+            && (host == "local" || !OWN_HOST_ONLY.contains(&op))
             && self.links.get(host).is_some_and(|link| {
                 matches!(link.status, HostStatus::Ready | HostStatus::RexDown)
                     && link.version == 1
@@ -453,14 +525,27 @@ impl Reads {
                         available,
                     })
                 }
-                Call::Inspect { request } if result["host"] == "local" => result["key"]
+                Call::Inspect { request } if result["host"] == host => result["key"]
                     .as_str()
                     .filter(|key| !key.trim().is_empty())
                     .map(|key| Reply::Inspected {
                         request,
                         key: key.into(),
+                        root: result["root"].as_str().map(str::to_owned),
+                        selected: result["selected"].as_str().map(str::to_owned),
                     }),
                 Call::Inspect { .. } => None,
+                Call::DesktopFolders { request } => Some(Reply::DesktopFolders {
+                    request,
+                    listing: result.clone(),
+                }),
+                Call::ProjectFolders { request } if frame["version"] == 1 => {
+                    Some(Reply::ProjectFolders {
+                        request,
+                        listing: result.clone(),
+                    })
+                }
+                Call::ProjectFolders { .. } => None,
                 Call::SessionList { request } => result["sessions"].as_array().and_then(|rows| {
                     let sessions = rows
                         .iter()
