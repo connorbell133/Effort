@@ -390,3 +390,21 @@ See the [parameter and result schemas](harness-v1.schema.json).
 ### Recorder receipt recovery
 
 Clients can supply a `requestId` to `recorder.request` and `recorder.answer` when the owner advertises `recorder.lookup`. After a lost reply, look up the same operation, effort, request ID and caller block. Reusing a request ID with the original inputs returns its saved result or `uncertain`. The host rejects reuse with different inputs. If a Rex reply was lost, inspect the recorder’s terminal while the request is uncertain.
+
+### Final handoff snapshot
+
+A private app connection to the Effort owner can negotiate `handoff.snapshot`.
+The request has one field, `effort`, using the exact registered bare name on
+that owner. The app chooses the owner through the connection and supplies no
+host or path in the request. The operation has no legacy or browser route and
+requires no active Rex session.
+
+Success returns `{text, at, final: true}`. The owner reads at most 256 KiB from
+the existing regular `handoff.md` in that effort's canonical state directory.
+`at` is the file's modification time in UTC. The result schema permits null
+for an unknown timestamp. This owner requires a readable file and returns its
+timestamp. Missing, open, ambiguous, or concurrently changed records fail the
+read. The owner checks the recorded close, recognizes an observed live session,
+and verifies that the config, state and handoff file identities stayed stable
+across the read. It never calls the live handoff generator. A retry uses the same
+owner and exact effort and reads the then-current saved snapshot.

@@ -1,0 +1,122 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "handoff.snapshot",
+        "params": {
+          "effort": "Exact Effort"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "text": "# Saved handoff\n",
+          "at": "2026-12-17T06:59:59.000Z",
+          "final": true
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "handoff.snapshot",
+        "params": {
+          "effort": "Exact Effort",
+          "host": "local"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "handoff.snapshot",
+        "params": {
+          "effort": "../Exact Effort"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "handoff.snapshot",
+        "params": {
+          "effort": "Exact Effort@other"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "handoff.snapshot",
+        "params": {
+          "effort": "session:fixture"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "handoff.snapshot",
+        "params": {
+          "effort": "."
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "handoff.snapshot",
+        "params": {
+          "effort": "Exact Effort\n"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "handoff.snapshot",
+        "params": {
+          "effort": " Exact Effort"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {},
+    {
+      "text": "# Live",
+      "at": null,
+      "final": false
+    },
+    {
+      "text": "",
+      "at": null,
+      "final": true
+    },
+    {
+      "text": "# Saved",
+      "at": null,
+      "final": true,
+      "path": "handoff.md"
+    }
+  ]
+}
