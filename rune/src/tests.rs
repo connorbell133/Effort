@@ -2551,13 +2551,16 @@ fn the_dashboard_lays_out_its_sections_and_metric_grid_as_the_renderer() {
         // Each row names its checkout as `CheckoutChip` does; a block with none names nothing.
         assert_eq!(
             rows[0]["description"],
-            "Idle. Ship login and search. Checkout app · main · writer"
+            "Idle. Ship login and search. Checkout app · main · writer. Open Atlas lead's chat (worker lead) in atlas on host local."
         );
         assert_eq!(
             rows[1]["description"],
-            "Working. Writing the login form. Checkout login · login · writer"
+            "Working. Writing the login form. Checkout login · login · writer. Open Worker A's chat (worker a) in atlas on host local."
         );
-        assert_eq!(rows[2]["description"], "Idle. Search");
+        assert_eq!(
+            rows[2]["description"],
+            "Idle. Search. Open Worker B's chat (worker b) in atlas on host local."
+        );
         for pair in rows.windows(2) {
             let (top, next) = (bounds(&pair[0]), bounds(&pair[1]));
             assert!(top[0] == next[0] && top[1] + top[3] <= next[1]);
@@ -2687,6 +2690,36 @@ fn dashboard_needs_you_and_orchestrator_metadata_qualify_same_name_owners() {
         let link_key = model::item_key("needs-you-open", target, need_id);
         let lead = node(&nodes, &lead_key).expect("orchestrator action");
         let link = node(&nodes, &link_key).expect("Needs you Open chat action");
+        let block_key = model::item_key("dashboard-block", target, "a");
+        let parent_key = format!("{}:/r/app", target.host);
+        let folded_lane = model::item_key(
+            "checkout-lane",
+            target,
+            &format!("{}:/w/old-fix", target.host),
+        );
+        let fold_key = model::item_key("checkout-fold-toggle", target, &parent_key);
+        let block = node(&nodes, &block_key).expect("exact dashboard worker action");
+        let fold = node(&nodes, &fold_key).expect("exact checkout fold action");
+        assert_eq!(block["role"], "button");
+        assert_eq!(block["name"], "Worker A");
+        assert_eq!(
+            block["description"],
+            format!(
+                "Working. Writing the login form. Checkout login · login · writer. Open Worker A's chat (worker a) in atlas on host {}.",
+                target.host
+            )
+        );
+        assert_eq!(fold["role"], "button");
+        assert_eq!(fold["name"], "1 finished checkout");
+        assert_eq!(
+            fold["description"],
+            format!(
+                "Show the 1 finished checkout under checkout app (/r/app) on host {} in the dashboard for atlas on host {}. Its PR is merged or closed and nobody works in it.",
+                target.host, target.host
+            )
+        );
+        assert!(has_state(&fold, "collapsed"));
+        assert!(node(&nodes, &folded_lane).is_none());
         assert_eq!(lead["role"], "button");
         assert_eq!(link["role"], "link");
         assert_eq!(
@@ -2703,7 +2736,7 @@ fn dashboard_needs_you_and_orchestrator_metadata_qualify_same_name_owners() {
                 target.host
             )
         );
-        for control in [&lead, &link] {
+        for control in [&lead, &link, &block, &fold] {
             let actions = control["actions"].as_array().unwrap();
             assert!(
                 actions.contains(&Value::String("focus".into()))
@@ -2716,6 +2749,38 @@ fn dashboard_needs_you_and_orchestrator_metadata_qualify_same_name_owners() {
             model::item_key("needs-you-open", &local, need_id),
             model::item_key("needs-you-open", &studio, need_id)
         );
+        assert_ne!(
+            model::item_key("dashboard-block", &local, "a"),
+            model::item_key("dashboard-block", &studio, "a")
+        );
+        assert_ne!(
+            model::item_key("checkout-fold-toggle", &local, "local:/r/app"),
+            model::item_key("checkout-fold-toggle", &studio, "studio:/r/app")
+        );
+        activate_by_return(&mut rt, &fold_key);
+        rt.settle_all();
+        rt.frame(0.0);
+        let expanded = node(&tree(&rt), &fold_key).expect("expanded exact checkout fold");
+        assert!(has_state(&expanded, "expanded"));
+        assert_eq!(
+            expanded["description"],
+            format!(
+                "Fold the 1 finished checkout under checkout app (/r/app) on host {} in the dashboard for atlas on host {} again.",
+                target.host, target.host
+            )
+        );
+        assert!(node(&tree(&rt), &folded_lane).is_some());
+        activate_by_return(&mut rt, &fold_key);
+        rt.settle_all();
+        rt.frame(0.0);
+        assert!(node(&tree(&rt), &folded_lane).is_none());
+        activate_by_return(&mut rt, &block_key);
+        assert_eq!(
+            read(&mut rt, |s| s.nav.open_target().cloned()),
+            Some(Target::worker(&target.host, &target.session, "a"))
+        );
+        rt.update(|s, tx| s.open(target.clone(), tx));
+        rt.frame(0.0);
         act(&mut rt, &link_key, Action::Focus);
         press(&mut rt, Key::Enter);
         assert_eq!(
