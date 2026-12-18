@@ -1,6 +1,0 @@
-[
-  { "t": 0.05, "focus_key": "settings" },
-  { "t": 0.10, "type": "key", "name": " " },
-  { "t": 0.40, "focus_key": "settings-section-voice" },
-  { "t": 0.45, "type": "key", "name": " " }
-]

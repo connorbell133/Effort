@@ -369,8 +369,15 @@ pub fn options(s: &Shell, menu: Menu, p: &Palette) -> El {
         .modal_tx(true, |s: &mut Shell, tx: &mut Tx| s.close_menu_of(tx));
     for (value, title, chosen) in items {
         let pick = value.clone();
-        let option = option(&format!("{}-option:{value}", menu.key()), title, chosen, p).on_press(
-            move |s: &mut Shell, tx: &mut Tx| {
+        let effect = match menu {
+            Menu::ChatWidth => "chat width",
+            Menu::Size(Font::Sans) => "interface text size",
+            Menu::Size(Font::Code) => "text size of code blocks and tool output",
+        };
+        let help = format!("Sets the {effect} to {title}. Saved on this device.");
+        let option = option(&format!("{}-option:{value}", menu.key()), title, chosen, p)
+            .description(help)
+            .on_press(move |s: &mut Shell, tx: &mut Tx| {
                 s.update_prefs(|prefs| match menu {
                     Menu::ChatWidth => {
                         if let Some(w) = ChatWidth::ALL.into_iter().find(|w| w.id() == pick) {
@@ -390,8 +397,7 @@ pub fn options(s: &Shell, menu: Menu, p: &Palette) -> El {
                     }
                 });
                 s.close_menu_of(tx);
-            },
-        );
+            });
         list = list.child(option);
     }
     list
@@ -642,7 +648,7 @@ fn font_row(page: &Page, prefs: &Prefs, font: Font, p: &Palette) -> El {
             "The interface's text size, {size} px now; everything scales with it. Opens its options."
         ),
         Font::Code => format!(
-            "The size of code blocks and tool output, {size} px now. Rune draws neither yet, so it is saved for them and changes nothing shown here. Opens its options."
+            "The text size of code blocks and tool output, {size} px now. Opens its options."
         ),
     };
     let control = row()

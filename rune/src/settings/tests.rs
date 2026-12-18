@@ -206,6 +206,68 @@ fn name(nodes: &[Value], key: &str) -> Option<String> {
 }
 
 #[test]
+fn connections_check_reads_the_saved_host_relays_on_this_device() {
+    const RELAY: &str = include_str!("../../../tests/fixtures/rune/settings/connections-relay.py");
+    let relay = |before, after| {
+        ["python3", "-c", RELAY, before, after]
+            .map(String::from)
+            .to_vec()
+    };
+    let mut rt = window_sized((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.connect(
+            vec![
+                ("studio".into(), relay("up", "down")),
+                ("attic".into(), relay("locked", "up")),
+                ("staged".into(), relay("up", "up")),
+            ],
+            std::sync::Arc::new(|| {}),
+        );
+        s.live.as_mut().unwrap().connections = Some(
+            ["studio", "attic"]
+                .into_iter()
+                .map(|host| (host.into(), Default::default()))
+                .collect(),
+        );
+    });
+    act(&mut rt, "settings", Action::Click);
+    act(&mut rt, "settings-section-connections", Action::Click);
+    let studio = "connections-local-host-studio";
+    let attic = "connections-local-host-attic";
+    let studio_status = format!("{studio}-status");
+    let attic_status = format!("{attic}-status");
+    pump(&mut rt, "both private relay states", |n| {
+        name(n, &studio_status).as_deref() == Some("Connected")
+            && name(n, &attic_status).as_deref() == Some("Password needed")
+    });
+    let nodes = tree(&rt);
+    assert!(node(&nodes, "connections-local-host-staged").is_none());
+    let check = node(&nodes, "connections-local-check").unwrap();
+    assert_eq!(check["role"], "button");
+    assert_eq!(check["name"], "Check again");
+    assert!(
+        check["description"]
+            .as_str()
+            .unwrap()
+            .contains("on this Mac")
+    );
+    assert_eq!(rect(&rt, "connections-local-check")[3], 24.0);
+    assert_eq!(rect(&rt, studio)[3], 73.0); // Three text lines, row padding and the divider.
+    assert_eq!(rect(&rt, &studio_status)[0] - rect(&rt, studio)[0], 44.0);
+    assert!(rect(&rt, attic)[1] < rect(&rt, studio)[1]);
+    act(&mut rt, "connections-local-check", Action::Click);
+    pump(&mut rt, "the replies stay on their original host", |n| {
+        name(n, &studio_status).as_deref() == Some("Not reachable")
+            && name(n, &attic_status).as_deref() == Some("Connected")
+    });
+    assert!(
+        name(&tree(&rt), &format!("{studio}-details"))
+            .unwrap()
+            .contains("when last seen")
+    );
+}
+
+#[test]
 fn settings_follow_the_hosts_capabilities_and_never_overwrite_a_newer_save() {
     let log = std::env::temp_dir().join(format!("rune-settings-{}", std::process::id()));
     let _ = std::fs::remove_file(&log);
@@ -697,7 +759,7 @@ fn settings_is_the_renderers_modal_at_each_breakpoint() {
 /// The modal's semantics and focus, as `AppRouteModal`: the popup is a named dialog that takes
 /// focus on open and Tab stays inside it. A keyboard or assistive close (Escape, Return on Close)
 /// gives the opener focus with its ring; a pointer press on Close or the backdrop paints none.
-/// The other sections are drawn but unavailable.
+/// Every Settings section is available.
 #[test]
 fn settings_focus_stays_in_the_modal_and_returns_after_a_keyboard_close() {
     let mut rt = window_sized((1280.0, 800.0));
@@ -750,19 +812,18 @@ fn settings_focus_stays_in_the_modal_and_returns_after_a_keyboard_close() {
             .starts_with("Close (Esc)")
     );
     assert!(node(&nodes, HEADING).is_some());
-    assert!(has_state(
-        &node(&nodes, "settings-section-connections").unwrap(),
-        "disabled"
-    ));
-    assert!(!has_state(
-        &node(&nodes, "settings-section-agents").unwrap(),
-        "disabled"
-    ));
+    for section in Section::ALL {
+        let key = format!("settings-section-{}", section.id());
+        assert!(
+            !has_state(&node(&nodes, &key).unwrap(), "disabled"),
+            "{key}"
+        );
+    }
     assert!(node(&nodes, "conversation").is_none());
 
     // Tab cycles inside the modal and never reaches the sidebar behind it.
     let mut seen = Vec::new();
-    for _ in 0..8 {
+    for _ in 0..=Section::ALL.len() {
         press(&mut rt, Key::Tab);
         seen.extend(focused(&rt));
     }

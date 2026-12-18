@@ -18,6 +18,47 @@ use crate::model::{InboxItem, Target, Tool};
 
 use board::{Board, Disconnect, Patch};
 
+/// The desktop-only relay's display data. The relay deliberately leaves credentials and
+/// untrusted error strings on its side of the pipe.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ConnectionStatus {
+    pub state: ConnectionState,
+    pub url: Option<String>,
+    pub version: Option<String>,
+    pub efforts: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ConnectionState {
+    #[default]
+    Connecting,
+    Up,
+    Outdated,
+    Down,
+    Locked,
+    Invalid,
+}
+
+impl ConnectionStatus {
+    fn parse(frame: &Value) -> Option<Self> {
+        let state = match frame["state"].as_str()? {
+            "connecting" => ConnectionState::Connecting,
+            "up" => ConnectionState::Up,
+            "outdated" => ConnectionState::Outdated,
+            "down" => ConnectionState::Down,
+            "locked" => ConnectionState::Locked,
+            "invalid" => ConnectionState::Invalid,
+            _ => return None,
+        };
+        Some(Self {
+            state,
+            url: frame["url"].as_str().map(str::to_owned),
+            version: frame["version"].as_str().map(str::to_owned),
+            efforts: frame["efforts"].as_u64().and_then(|n| n.try_into().ok()),
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum HostStatus {
     #[default]
@@ -54,6 +95,10 @@ pub enum Read {
         block: String,
         recorded: bool,
     },
+    /// `archived`: the blocks an effort closed, for Settings → Archived. Read-only.
+    Archived {
+        session: String,
+    },
 }
 
 impl Read {
@@ -65,6 +110,7 @@ impl Read {
             Self::Screen { .. } => "screen",
             Self::Preview { .. } => "upkeep.preview",
             Self::Diff { .. } => "block.diff",
+            Self::Archived { .. } => "archived",
         }
     }
 }
@@ -110,6 +156,31 @@ pub struct Rows {
     pub board: Value,
 }
 
+/// One block an effort closed (`ArchivedBlock`), as Settings → Archived lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArchivedBlock {
+    /// The Rex block ID it had.
+    pub id: String,
+    pub name: String,
+    pub role: String,
+    pub profile: Option<String>,
+    pub task: String,
+    /// The report its burst wrote, as a path on its host.
+    pub report: Option<String>,
+    pub prs: Vec<ArchivedPr>,
+    /// When it closed, as the engine's ISO string.
+    pub closed_at: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArchivedPr {
+    /// `owner/name`: two repositories' PRs can share a number.
+    pub repo: String,
+    pub n: u64,
+    pub url: String,
+    pub state: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Message {
     pub id: String,
@@ -123,6 +194,10 @@ pub struct Message {
 /// What the view applies, in order. Stale replies never become one.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Update {
+    Connection {
+        host: String,
+        status: Option<ConnectionStatus>,
+    },
     Host {
         host: String,
         status: HostStatus,
@@ -162,6 +237,12 @@ pub enum Update {
         target: Target,
         recorded: bool,
         diff: Value,
+    },
+    /// `session`'s closed blocks on `host`, newest first.
+    Archived {
+        host: String,
+        session: String,
+        blocks: Vec<ArchivedBlock>,
     },
     /// A write or receipt lookup was answered or lost: [`Reads::submissions`] changed.
     Submissions,
@@ -252,6 +333,17 @@ impl Reads {
         let Some(link) = self.links.get_mut(host) else {
             return vec![];
         };
+        if host != "local"
+            && let Some(status) = frame.get("connectionStatus")
+        {
+            return ConnectionStatus::parse(status)
+                .map(|status| Update::Connection {
+                    host: host.into(),
+                    status: Some(status),
+                })
+                .into_iter()
+                .collect();
+        }
         if let Some(rex) = frame["link"].as_str() {
             return self.rex_link(host, &frame, rex == "up");
         }
@@ -327,6 +419,11 @@ impl Reads {
                     diff,
                 })
             }
+            Read::Archived { session } => archived(result).map(|blocks| Update::Archived {
+                host: host.into(),
+                session: session.clone(),
+                blocks,
+            }),
             Read::Screen { .. } => result.as_str().zip(target).map(|(text, target)| {
                 let lines: Vec<&str> = text.split('\n').collect();
                 let tail = lines[lines.len().saturating_sub(SCREEN_LINES)..].join("\n");
@@ -601,6 +698,22 @@ impl Reads {
         self.request(host, read).into_iter().collect()
     }
 
+    /// Reads the blocks `session` closed on `host`. A host that cannot answer now (gone, or
+    /// without Rex, which the read needs) fails it at once, so nothing waits on it.
+    pub fn read_archived(&mut self, host: &str, session: &str) -> Vec<Update> {
+        let read = Read::Archived {
+            session: session.into(),
+        };
+        let ready = self
+            .links
+            .get(host)
+            .is_some_and(|l| l.status == HostStatus::Ready);
+        if !ready {
+            return vec![failed(host, read, "unavailable")];
+        }
+        self.request(host, read).into_iter().collect()
+    }
+
     /// Queues a read if the host can answer it. A missing capability is reported with no frame.
     fn request(&mut self, host: &str, read: Read) -> Option<Update> {
         let link = self.links.get_mut(host)?;
@@ -633,6 +746,7 @@ impl Reads {
                 block,
                 recorded,
             } => json!({"effort": session, "block": block, "recorded": recorded}),
+            Read::Archived { session } => json!({"effort": session}),
         };
         let frame = if link.version == 0 {
             let mut frame = params;
@@ -716,8 +830,9 @@ fn sessions(result: &Value) -> Option<Vec<SessionRow>> {
         .as_array()?
         .iter()
         .map(|s| {
+            let id = string(&s["name"])?;
             Some(SessionRow {
-                id: string(&s["name"])?,
+                id,
                 label: string(&s["session"]),
                 effort: s["effort"].as_bool()?,
                 live: s["live"].as_bool()?,
@@ -769,6 +884,38 @@ fn workers_update(host: &str, session: &str, rows: Rows) -> Update {
         session: session.into(),
         rows,
     }
+}
+
+/// `reads-v1.schema.json#/$defs/archived`, as far as Settings shows it.
+fn archived(result: &Value) -> Option<Vec<ArchivedBlock>> {
+    result
+        .as_array()?
+        .iter()
+        .map(|b| {
+            let prs = b["prs"]
+                .as_array()?
+                .iter()
+                .map(|p| {
+                    Some(ArchivedPr {
+                        repo: string(&p["repo"])?,
+                        n: p["n"].as_u64()?,
+                        url: string(&p["url"])?,
+                        state: string(&p["state"])?,
+                    })
+                })
+                .collect::<Option<_>>()?;
+            Some(ArchivedBlock {
+                id: string(&b["id"])?,
+                name: string(&b["name"])?,
+                role: string(&b["role"])?,
+                profile: string(&b["profile"]),
+                task: string(&b["task"]).unwrap_or_default(),
+                report: string(&b["report"]),
+                prs,
+                closed_at: string(&b["closed_at"])?,
+            })
+        })
+        .collect()
 }
 
 fn messages(result: &Value) -> Option<Vec<Message>> {

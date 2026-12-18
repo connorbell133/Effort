@@ -49,6 +49,7 @@ async function owner(label) {
       return { messages: [{ id: "m", role: "user", text: `${label} mail@${label}` }] };
     }),
     capture: record("capture", () => "screen"),
+    archived: record("archived", effort => [{ id: "block:a", name: `${label} ${effort}`, closedAt: "2026-12-13T10:00:00.000Z", prs: [] }]),
     diff: record("diff", () => ({ source: "checkout", base: null, branch: label, files: [], note: null })),
   };
   const listeners = new Set();
@@ -82,7 +83,7 @@ function start(name, host, password = host.password) {
     waiting.splice(0).forEach(wake => wake());
   });
   relay({
-    config: { name, url: host.url }, password, HostConnection, bare, input, output,
+    config: { name, url: host.url }, password, version: "0.1.4", HostConnection, bare, input, output,
     exit: () => exited(), log: message => logs.push(message), options: { retryMs: [10] },
   });
   const until = async match => {
@@ -96,6 +97,7 @@ function start(name, host, password = host.password) {
   return {
     frames, logs, gone, until,
     greeted: () => until(f => f.link === "up"),
+    check: () => input.write('{"connectionCheck":true}\n'),
     ask(op, params) {
       const id = ++last;
       input.write(JSON.stringify({ version: 1, id, op, params }) + "\n");
@@ -122,6 +124,10 @@ test("namesakes stay on their own owner, with ids and text as the owner wrote th
   assert.deepEqual(sends(studio), [["send", "Atlas", "block:a", "go"]]);
   assert.deepEqual(sends(attic), []);
   assert.equal((await a.ask("settings.set", {})).code, "unsupported_operation");
+  // Each archive is the named host's own: the namesake block on the other host is never read in its place.
+  assert.equal((await b.ask("archived", { effort: "Atlas" })).result[0].name, "attic Atlas");
+  assert.deepEqual(attic.calls.filter(([method]) => method === "archived"), [["archived", "Atlas"]]);
+  assert.equal(studio.calls.some(([method]) => method === "archived"), false);
 
   // The owner's events come back under the names Rune asked by.
   attic.push({ patch: { effort: "Atlas", block: "block:a", fields: {} } });
@@ -192,7 +198,15 @@ test("a host is offered only what its bridge lists", { timeout: 5000 }, async t 
   t.after(a.end);
   await a.greeted();
   const { result } = await a.ask("ping");
-  assert.deepEqual(result.protocol.operations, ["portfolio", "board", "transcript.slice", "screen", "block.diff"]);
+  assert.deepEqual(result.protocol.operations, ["portfolio", "board", "transcript.slice", "screen", "block.diff", "archived"]);
+  delete studio.handlers.archived;
+  const b = start("studio", studio);
+  t.after(b.end);
+  await b.greeted();
+  assert.equal((await b.ask("ping")).result.protocol.operations.includes("archived"), false);
+  // Rune does not ask a host for what it was not offered; asked anyway, the read fails and reaches no handler.
+  assert.equal((await b.ask("archived", { effort: "Atlas" })).code, "host_failed");
+  assert.equal(studio.calls.some(([method]) => method === "archived"), false);
 });
 
 test("an effort's settings are read from its own host only, as asked, and nothing is written", { timeout: 5000 }, async t => {
@@ -256,9 +270,29 @@ test("a wrong password never greets and sends nothing", { timeout: 5000 }, async
   t.after(studio.close);
   const a = start("studio", studio, "wrong");
   t.after(a.end);
-  while (!a.logs.some(line => line.includes("locked"))) await new Promise(done => setTimeout(done, 10));
-  assert.deepEqual(a.frames, []);
+  const { connectionStatus } = await a.until(f => f.connectionStatus?.state === "locked");
+  assert.deepEqual(connectionStatus, { state: "locked", url: studio.url, version: "0.1.4", efforts: null });
+  assert.ok(a.frames.every(f => f.connectionStatus));
   assert.deepEqual(studio.calls, []);
+});
+
+test("Check again returns only the named relay's safe observation", { timeout: 5000 }, async t => {
+  const [studio, attic] = [await owner("studio"), await owner("attic")];
+  t.after(() => (studio.close(), attic.close()));
+  const a = start("studio", studio);
+  const b = start("attic", attic, "wrong");
+  t.after(() => (a.end(), b.end()));
+  await a.greeted();
+  await b.until(f => f.connectionStatus?.state === "locked");
+  const before = a.frames.length;
+  a.check();
+  assert.deepEqual(
+    (await a.until(f => a.frames.indexOf(f) >= before && f.connectionStatus)).connectionStatus,
+    { state: "up", url: studio.url, version: "0.1.4", efforts: 1 },
+  );
+  assert.equal(b.frames.filter(f => f.connectionStatus?.state === "locked").length, 1);
+  assert.equal(studio.calls.filter(([method]) => method === "portfolio").length, 1);
+  assert.ok(!JSON.stringify([a.frames, b.frames, a.logs, b.logs]).includes(studio.password));
 });
 
 // The files a packaged run uses: the preview's copy of the relay, and an Effort app's Resources holding the
@@ -293,7 +327,7 @@ test("the packaged relay reads the connection and password from the effort home"
   writeFileSync(join(home, "burst.json"), JSON.stringify({ hosts: { studio: studio.url } }));
   writeFileSync(join(home, "host-passwords.json"), JSON.stringify({ studio: studio.password }), { mode: 0o600 });
 
-  const child = spawn(node, [script, gateway, "studio"], {
+  const child = spawn(node, [script, gateway, "studio", "0.1.4"], {
     env: { ELECTRON_RUN_AS_NODE: "1", REX_EFFORT_HOME: home, HOME: root },
     stdio: ["pipe", "pipe", "pipe"],
   });
@@ -303,13 +337,20 @@ test("the packaged relay reads the connection and password from the effort home"
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   const next = async () => JSON.parse((await lines.next()).value ?? assert.fail(errors));
 
+  assert.deepEqual((await next()).connectionStatus, { state: "connecting", url: studio.url, version: null, efforts: null });
+  let frame = await next();
+  while (frame.connectionStatus && frame.connectionStatus.state !== "up") frame = await next();
+  assert.deepEqual(frame.connectionStatus, { state: "up", url: studio.url, version: "0.1.4", efforts: 1 });
   assert.equal((await next()).link, "up");
   child.stdin.write(JSON.stringify({ version: 1, id: 2, op: "board", params: { effort: "Atlas" } }) + "\n");
   assert.equal((await next()).result.by, "studio");
   child.stdin.write(JSON.stringify({ version: 1, id: 3, op: "block.send", params: { effort: "Atlas", block: "block:a", text: "go" } }) + "\n");
   assert.deepEqual((await next()).result, { status: "delivered" });
   assert.deepEqual(sends(studio), [["send", "Atlas", "block:a", "go"]]);
-  child.stdin.write(JSON.stringify({ version: 1, id: 4, op: "settings", params: { effort: "Atlas" } }) + "\n");
+  child.stdin.write(JSON.stringify({ version: 1, id: 4, op: "archived", params: { effort: "Atlas" } }) + "\n");
+  assert.equal((await next()).result[0].name, "studio Atlas");
+  assert.deepEqual(studio.calls.filter(([method]) => method === "archived"), [["archived", "Atlas"]]);
+  child.stdin.write(JSON.stringify({ version: 1, id: 5, op: "settings", params: { effort: "Atlas" } }) + "\n");
   assert.deepEqual((await next()).result, studioSettings);
   assert.deepEqual(studio.calls.filter(([method]) => method === "settings"), [["settings", "Atlas"]]);
 
