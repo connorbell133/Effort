@@ -3714,9 +3714,15 @@ fn advanced_dashboard_burst_binds_launch_to_checked_dependency_and_run_only_skil
     let after = model::item_key("burst-after", &atlas, "a");
     pump(&mut rt, "Run options", |n| node(n, &after).is_some());
     act(&mut rt, &after, Action::Click);
-    pump(&mut rt, "Checked predecessor", |n| {
-        node(n, &skill_picker).is_some()
-    });
+    pump(
+        &mut rt,
+        "Checked predecessor and settled dialog layout",
+        |n| {
+            node(n, &skill_picker).is_some()
+                && node(n, &atlas.key("burst-dialog"))
+                    .is_some_and(|dialog| dialog["bounds"][3].as_f64() == Some(712.5))
+        },
+    );
     assert_eq!(
         rect(&rt, &atlas.key("burst-dialog")),
         [384.0, 43.75, 512.0, 712.5]
