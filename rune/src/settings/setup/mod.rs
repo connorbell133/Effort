@@ -1,5 +1,5 @@
-//! Global setup for this Mac. The probe only looks for executables. Account checks and
-//! native setup actions are owned by the Electron app until Rune has its private adapter.
+//! Global setup for this Mac. Opening checks local executable metadata; explicit Check
+//! again also reads GitHub readiness through the installed desktop's private helper.
 
 pub(super) mod view;
 
@@ -8,12 +8,14 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-use rune::Tx;
+use rune::{Tx, Waker};
 
 use super::{Section, State as Settings};
 use crate::Shell;
 use crate::engine::config::{Call, IncidentSummary, Reply};
 use crate::engine::{HostStatus, Update};
+use crate::integrations::setup_read::Status;
+use crate::integrations::setup_read_process::{Adapter, Found, find};
 
 const FRESH_ON_OPEN: Duration = Duration::from_secs(10);
 const STALE_AFTER: Duration = Duration::from_secs(60);
@@ -80,9 +82,39 @@ pub struct State {
     stale: bool,
     history: Option<History>,
     history_request: u64,
+    github: Adapter,
+    github_find: Option<Box<dyn Fn() -> Found + Send + Sync>>,
+    github_wake: Option<Waker>,
+    github_outcome: Status,
+    github_checked: Option<Instant>,
+    github_stale: bool,
+    github_unavailable: Option<&'static str>,
 }
 
 impl State {
+    pub fn enable(&mut self, wake: Waker) {
+        use crate::engine::transport::{desktop_folders, is_desktop};
+        self.probe = Some(probe_tools);
+        self.github_find = Some(Box::new(|| find(&desktop_folders(), is_desktop)));
+        self.github_wake = Some(wake);
+    }
+
+    fn checking(&self) -> bool {
+        self.load.is_some() || self.github.state().status == Status::Checking
+    }
+
+    fn github_failed(&self) -> bool {
+        matches!(
+            self.github_outcome,
+            Status::Unavailable | Status::Incompatible | Status::TimedOut
+        )
+    }
+
+    pub fn close_page(&mut self) {
+        self.close_history();
+        self.github.close();
+    }
+
     pub(super) fn close_history(&mut self) {
         self.history = None;
     }
@@ -107,8 +139,35 @@ impl State {
         }
     }
 
+    fn settle_github(&mut self, now: Instant) {
+        let status = self.github.state().status;
+        if status != Status::Checking && status != Status::Idle {
+            self.github_outcome = status;
+            if status == Status::Checked {
+                self.github_checked = Some(now);
+                self.github_stale = false;
+            }
+        }
+    }
+
     fn poll(&mut self, now: Instant, tx: &mut Tx) -> bool {
         let mut changed = false;
+        if self.github.poll(now) {
+            self.settle_github(now);
+            changed = true;
+        }
+        if let Some(deadline) = self.github.state().deadline() {
+            tx.wake_after(deadline.saturating_duration_since(now));
+        }
+        if let Some(checked) = self.github_checked {
+            let remaining = STALE_AFTER.saturating_sub(now.duration_since(checked));
+            let stale = remaining.is_zero();
+            changed |= stale != self.github_stale;
+            self.github_stale = stale;
+            if !stale {
+                tx.wake_after(remaining);
+            }
+        }
         if let Some((reply, deadline)) = &self.load {
             match reply.try_recv() {
                 Ok(tools) => {
@@ -147,17 +206,45 @@ impl Shell {
     pub(super) fn open_global_setup(&mut self, tx: &mut Tx) {
         let state = &mut self.global_setup;
         state.close_history();
+        state.github.open();
         if state
             .snapshot
             .as_ref()
             .is_none_or(|v| v.checked.elapsed() >= FRESH_ON_OPEN)
             || state.failed
         {
-            self.check_global_setup(tx);
+            self.check_setup_tools(tx);
         }
     }
 
     pub(super) fn check_global_setup(&mut self, tx: &mut Tx) {
+        if self.global_setup.checking() {
+            return;
+        }
+        self.check_setup_tools(tx);
+        let state = &mut self.global_setup;
+        if let (Some(find), Some(wake)) = (&state.github_find, &state.github_wake) {
+            let found = find();
+            let unavailable = match &found {
+                Found::NoApp => {
+                    Some("Install the Effort desktop app on this Mac to verify GitHub.")
+                }
+                Found::NoHelper => Some("Update the Effort desktop app to verify GitHub here."),
+                Found::Helper { .. } => None,
+            };
+            let now = Instant::now();
+            let wake = wake.clone();
+            if state.github.refresh(found, now, move || wake()) {
+                state.github_unavailable = unavailable;
+                state.settle_github(now);
+                if let Some(deadline) = state.github.state().deadline() {
+                    tx.wake_after(deadline.saturating_duration_since(now));
+                }
+            }
+        }
+    }
+
+    fn check_setup_tools(&mut self, tx: &mut Tx) {
         let state = &mut self.global_setup;
         let Some(probe) = state.probe.filter(|_| state.load.is_none()) else {
             return;
