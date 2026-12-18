@@ -1051,24 +1051,11 @@ fn sidebar_popup(s: &Shell, width: f32, p: &Palette) -> El {
                 || "Retire finished".to_owned(),
                 |n| format!("Retire finished ({n})"),
             );
-            let closes = crate::dashboard::retire_batch::recipients(
-                s,
-                target,
-                crate::dashboard::retire_batch::Source::Finished,
-            );
-            let unavailable = closes
-                .as_deref()
-                .and_then(|closes| crate::dashboard::retire_batch::unavailable(s, target, closes));
             let retire_help = if finished == Some(0) {
                 format!("No finished agents to retire in {scope}.")
             } else {
                 format!(
-                    "Retires finished agents in {scope}. {}",
-                    unavailable.unwrap_or(if closes.is_some() {
-                        "Opens an exact confirmation for the finished workers."
-                    } else {
-                        "The finished workers cannot be verified against their owning Board."
-                    })
+                    "Retire finished is unavailable in {scope}. The owner must verify finished eligibility during retirement. Use Select to review an exact worker close."
                 )
             };
             let retire = menu_item(
@@ -1081,29 +1068,6 @@ fn sidebar_popup(s: &Shell, width: f32, p: &Palette) -> El {
                 p,
             )
             .gap(6.0);
-            let retire = if let Some(closes) =
-                closes.filter(|closes| !closes.is_empty() && unavailable.is_none())
-            {
-                let own = target.clone();
-                retire
-                    .aria_disabled(false)
-                    .opacity(1.0)
-                    .press_on_return()
-                    .on_press(move |s: &mut Shell, tx: &mut Tx| {
-                        if s.sidebar.bursts_menu.as_ref() == Some(&own) {
-                            crate::dashboard::retire_batch::open(
-                                s,
-                                tx,
-                                &own,
-                                crate::dashboard::retire_batch::Source::Finished,
-                                &closes,
-                                &own.key("bursts-menu"),
-                            );
-                        }
-                    })
-            } else {
-                retire
-            };
             let marks = target.clone();
             let mut mark_read = menu_item(
                 target.key("bursts-menu-mark-read"),
@@ -1792,7 +1756,6 @@ fn worker_menu(s: &Shell, target: &Target, session: &Session, worker: &Worker, p
                             s,
                             tx,
                             &session_target,
-                            crate::dashboard::retire_batch::Source::Selected,
                             &closable,
                             &own.key("worker"),
                         );
@@ -1958,12 +1921,7 @@ fn worker_selection_bar(
             s.clear_worker_selection();
             tx.focus(clear_target.key("bursts-menu"), false);
         });
-    let closes = crate::dashboard::retire_batch::recipients(
-        s,
-        target,
-        crate::dashboard::retire_batch::Source::Selected,
-    )
-    .unwrap_or_default();
+    let closes = crate::dashboard::retire_batch::recipients(s, target).unwrap_or_default();
     let unavailable = crate::dashboard::retire_batch::unavailable(s, target, &closes);
     let help = format!(
         "Retires the selected workers in {scope}. {}",
@@ -1996,7 +1954,6 @@ fn worker_selection_bar(
                     s,
                     tx,
                     &own,
-                    crate::dashboard::retire_batch::Source::Selected,
                     &closes,
                     &own.key("worker-selection-retire"),
                 );

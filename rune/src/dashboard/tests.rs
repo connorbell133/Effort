@@ -1633,7 +1633,7 @@ for line in sys.stdin:
 }
 
 #[test]
-fn sidebar_retire_batch_fences_exact_receipts_and_current_finished_eligibility() {
+fn sidebar_retire_selected_fences_exact_receipts_and_keeps_finished_disabled() {
     use crate::Shell;
     use crate::tests::{act, has_state, node, read, tree, window_sized};
     use rune::a11y::Action;
@@ -1659,6 +1659,7 @@ for line in sys.stdin:
         first={'id':blocks[0],'name':'First worker','role':'agent','state':'done'}
         second={'id':blocks[1],'name':'Second worker','role':'agent','state':'done'}
         if count and mode=='active': second['state']='working'
+        if count and mode=='renamed': second['name']='Changed worker'
         if count and mode=='new-pr': second['prs']=[{'state':'open'}]
         if mode=='new-pr': second['verdict']={'verdict':'accepted'}
         rows=[first, second] if count == 0 or mode in ['stale','unknown'] else [second]
@@ -1700,8 +1701,9 @@ for line in sys.stdin:
         ("stale", 2),
         ("unknown", 1),
         ("unknown-recovery", 1),
-        ("active", 1),
-        ("new-pr", 1),
+        ("active", 2),
+        ("new-pr", 2),
+        ("renamed", 1),
         ("epoch", 1),
         ("noop", 0),
     ] {
@@ -1769,32 +1771,42 @@ for line in sys.stdin:
         assert!(!rt.accessibility_action(&finished_key, Action::Click, None));
         assert!(!previews.exists() && writes().is_empty());
         crate::tests::press(&mut rt, rune::Key::Escape);
-        if matches!(mode, "success" | "unknown-recovery") {
-            act(&mut rt, &scope.key("bursts-rest"), Action::Click);
-            let nodes = tree(&rt);
-            assert!(node(&nodes, &first.key("worker")).is_some());
-            assert!(node(&nodes, &second.key("worker")).is_some());
-            rt.update(|s, _| {
-                s.worker_selection.begin_selecting(&scope);
-                s.worker_selection.choose(
-                    &first,
-                    None,
-                    &["block:first".into(), "block:second".into()],
-                    false,
-                );
-                s.worker_selection.choose(
-                    &second,
-                    None,
-                    &["block:first".into(), "block:second".into()],
-                    false,
-                );
-            });
-            rt.frame(0.);
-            act(
-                &mut rt,
-                &scope.key("worker-selection-retire"),
-                Action::Click,
+        act(&mut rt, &scope.key("bursts-rest"), Action::Click);
+        let nodes = tree(&rt);
+        assert!(node(&nodes, &first.key("worker")).is_some());
+        assert!(node(&nodes, &second.key("worker")).is_some());
+        rt.update(|s, _| {
+            s.worker_selection.begin_selecting(&scope);
+            s.worker_selection.choose(
+                &first,
+                None,
+                &["block:first".into(), "block:second".into()],
+                false,
             );
+            s.worker_selection.choose(
+                &second,
+                None,
+                &["block:first".into(), "block:second".into()],
+                false,
+            );
+        });
+        rt.frame(0.);
+        if matches!(mode, "success" | "unknown-recovery") {
+            // Context menu and footer both use the frozen explicit selection. Cancel
+            // the first review, preserving the selection for a second approval.
+            if mode == "success" {
+                act(&mut rt, &first.key("row-menu"), Action::Click);
+                let menu = node(&tree(&rt), &first.key("worker-retire")).unwrap();
+                assert_eq!(menu["name"], "Retire 2 selected");
+                assert!(!has_state(&menu, "disabled"));
+                act(&mut rt, &first.key("worker-retire"), Action::Click);
+            } else {
+                act(
+                    &mut rt,
+                    &scope.key("worker-selection-retire"),
+                    Action::Click,
+                );
+            }
             wait(&mut rt, "selected previews", |nodes| {
                 node(nodes, &key("confirm")).is_some_and(|confirm| !has_state(&confirm, "disabled"))
             });
@@ -1803,18 +1815,12 @@ for line in sys.stdin:
             assert!(node(&tree(&rt), &key("dialog")).is_none());
             assert!(read(&mut rt, |s| s.worker_selection.contains(&first)
                 && s.worker_selection.contains(&second)));
-            act(
-                &mut rt,
-                &scope.key("worker-selection-retire"),
-                Action::Click,
-            );
-        } else {
-            act(&mut rt, &scope.key("bursts-menu"), Action::Click);
-            let menu = node(&tree(&rt), &scope.key("bursts-retire-finished")).unwrap();
-            assert_eq!(menu["name"], "Retire finished (2)");
-            assert!(!has_state(&menu, "disabled"));
-            act(&mut rt, &scope.key("bursts-retire-finished"), Action::Click);
         }
+        act(
+            &mut rt,
+            &scope.key("worker-selection-retire"),
+            Action::Click,
+        );
         assert_eq!(
             node(&tree(&rt), &key("dialog")).unwrap()["name"],
             "Retire 2 blocks?"
@@ -1856,7 +1862,9 @@ for line in sys.stdin:
                     button["name"] == "Close" && !has_state(&button, "disabled")
                 })
             });
-            if mode == "success" {
+            // An explicit close can still target the exact reviewed worker after
+            // it becomes active or gets a PR. A changed identity/epoch stops it.
+            if matches!(mode, "success" | "active" | "new-pr") {
                 assert_eq!(
                     node(&tree(&rt), &key("dialog")).unwrap()["name"],
                     "Retired 2 blocks"

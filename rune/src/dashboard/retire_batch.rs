@@ -16,12 +16,6 @@ use std::collections::HashSet;
 use super::{Upkeep, archive::Preview, upkeep_inputs, view};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Source {
-    Selected,
-    Finished,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
     Review,
     Running,
@@ -37,13 +31,11 @@ struct Entry {
     params: Option<Value>,
     outcome: Option<String>,
     applied: bool,
-    had_open_pr: bool,
 }
 
 pub(super) struct Batch {
     id: u64,
     scope: Target,
-    source: Source,
     opener: String,
     inputs: String,
     epoch: Option<String>,
@@ -105,17 +97,14 @@ impl Batch {
     }
 }
 
-pub(crate) fn recipients(s: &Shell, scope: &Target, source: Source) -> Option<Vec<CloseTarget>> {
+pub(crate) fn recipients(s: &Shell, scope: &Target) -> Option<Vec<CloseTarget>> {
     let session = s.nav.session(&scope.host, &scope.session)?;
-    let targets: Vec<Target> = match source {
-        Source::Selected => session
-            .workers
-            .iter()
-            .map(|worker| Target::worker(&scope.host, &scope.session, &worker.id))
-            .filter(|target| s.worker_selection.contains(target))
-            .collect(),
-        Source::Finished => s.sidebar_finished_targets(scope)?,
-    };
+    let targets: Vec<Target> = session
+        .workers
+        .iter()
+        .map(|worker| Target::worker(&scope.host, &scope.session, &worker.id))
+        .filter(|target| s.worker_selection.contains(target))
+        .collect();
     Some(close_targets(&s.nav, scope, &targets))
 }
 
@@ -171,24 +160,16 @@ pub(crate) fn open(
     s: &mut Shell,
     tx: &mut Tx,
     scope: &Target,
-    source: Source,
     shown: &[CloseTarget],
     opener: &str,
 ) {
-    if unavailable(s, scope, shown).is_some()
-        || recipients(s, scope, source).as_deref() != Some(shown)
-    {
+    if unavailable(s, scope, shown).is_some() || recipients(s, scope).as_deref() != Some(shown) {
         return;
     }
     let Some(home) = s.dashboard.home(scope) else {
         return;
     };
     let inputs = upkeep_inputs(home);
-    let open_prs: HashSet<String> = home
-        .details
-        .iter()
-        .filter_map(|(id, detail)| detail.open_pr.then_some(id.clone()))
-        .collect();
     let opener = if s.sidebar.drawer_open {
         "sidebar-toggle".into()
     } else {
@@ -203,7 +184,6 @@ pub(crate) fn open(
     s.dashboard.retire_batch = Some(Batch {
         id,
         scope: scope.clone(),
-        source,
         opener,
         inputs,
         epoch: s
@@ -217,11 +197,6 @@ pub(crate) fn open(
             .iter()
             .cloned()
             .map(|close| Entry {
-                had_open_pr: close
-                    .target
-                    .worker
-                    .as_ref()
-                    .is_some_and(|id| open_prs.contains(id)),
                 close,
                 pending: true,
                 preview: None,
@@ -505,7 +480,7 @@ impl Shell {
             return;
         };
         if index == 0
-            && (recipients(self, &batch.scope, batch.source).as_ref() != Some(&batch.recipients())
+            && (recipients(self, &batch.scope).as_ref() != Some(&batch.recipients())
                 || self
                     .dashboard
                     .home(&batch.scope)
@@ -519,7 +494,7 @@ impl Shell {
             finish(self, batch);
             return;
         }
-        // Never substitute a newly selected/finished worker. Even after the earlier writes have
+        // Never substitute a newly selected worker. Even after the earlier writes have
         // changed the Board, each remaining exact identity and owner capability must still hold.
         let remaining: Vec<_> = batch.entries[index..]
             .iter()
@@ -538,16 +513,7 @@ impl Shell {
                         .collect::<Vec<_>>(),
                 )
             });
-        let eligible = batch.source != Source::Finished
-            || (!new_pr(self, batch, index)
-                && self
-                    .sidebar_finished_targets(&batch.scope)
-                    .is_some_and(|targets| {
-                        remaining
-                            .iter()
-                            .all(|close| targets.contains(&close.target))
-                    }));
-        if visible.as_ref() != Some(&remaining) || !eligible {
+        if visible.as_ref() != Some(&remaining) {
             batch.error = Some(
                 "The remaining workers changed since confirmation. No further closes were sent."
                     .into(),
@@ -583,22 +549,6 @@ impl Shell {
     }
 }
 
-fn new_pr(s: &Shell, batch: &Batch, first: usize) -> bool {
-    let Some(home) = s.dashboard.home(&batch.scope) else {
-        return true;
-    };
-    batch.entries[first..].iter().any(|entry| {
-        !entry.had_open_pr
-            && entry
-                .close
-                .target
-                .worker
-                .as_ref()
-                .and_then(|id| home.details.get(id))
-                .is_some_and(|detail| detail.open_pr)
-    })
-}
-
 fn uncertain(batch: &mut Batch, index: usize, reason: &str) {
     batch.phase = Phase::Uncertain;
     batch.entries[index].outcome = Some(reason.into());
@@ -625,7 +575,7 @@ fn ready(s: &Shell, batch: &Batch) -> Result<Vec<Value>, String> {
         return Err(error.clone());
     }
     let closes = batch.recipients();
-    if recipients(s, &batch.scope, batch.source).as_ref() != Some(&closes) {
+    if recipients(s, &batch.scope).as_ref() != Some(&closes) {
         return Err("The selected workers changed. Open the action again.".into());
     }
     if let Some(reason) = owner_unavailable(s, &batch.scope, &closes) {
@@ -640,10 +590,7 @@ fn ready(s: &Shell, batch: &Batch) -> Result<Vec<Value>, String> {
         .live
         .as_ref()
         .and_then(|live| live.client.board_epoch(&batch.scope));
-    if epoch != batch.epoch.as_deref()
-        || inputs != batch.inputs
-        || (batch.source == Source::Finished && new_pr(s, batch, 0))
-    {
+    if epoch != batch.epoch.as_deref() || inputs != batch.inputs {
         return Err("The owning Board changed. Open the action again.".into());
     }
     let mut params = Vec::new();
