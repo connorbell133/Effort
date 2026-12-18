@@ -154,12 +154,7 @@ fn environment(
         .chain(efforts)
         .collect::<Vec<_>>()
         .join(" · ");
-    row()
-        .key(key.clone())
-        .role("group")
-        .label(host.to_owned())
-        .px(if compact { 12.0 } else { 16.0 })
-        .py(10.0)
+    let identity = row()
         .gap(12.0)
         .center_y()
         .child(
@@ -221,10 +216,19 @@ fn environment(
                         .wrap()
                         .font(XS)
                         .color(p.muted.alpha(dim))
-                }))
-                .children(setup),
+                })),
         )
-        .children(actions)
+        .children(actions);
+    col()
+        .key(key)
+        .role("group")
+        .label(host.to_owned())
+        .px(if compact { 12.0 } else { 16.0 })
+        .py(10.0)
+        .child(identity)
+        // EnvironmentRow's detail occupies a second grid row, spanning the identity and
+        // action columns. The icon and action remain centered on the identity row.
+        .children(setup.map(|detail| col().pl(28.0).child(detail)))
 }
 
 fn empty(editable: bool, p: &Palette) -> El {
