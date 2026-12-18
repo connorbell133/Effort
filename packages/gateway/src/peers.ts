@@ -39,8 +39,26 @@ export async function checkPassword(name: string, url: string, password: string 
 }
 
 /** Connections' passwords in one file only its owner can read, beside burst.json (never in it: settings are shown). */
-export function hostPasswords(file = join(effortHome(), "host-passwords.json")): PasswordStore {
+export function hostPasswords(file = join(effortHome(), "host-passwords.json")): PasswordStore & {
+  readStrict(): Record<string, string>;
+} {
+  function readStrict() {
+    let value: unknown;
+    try {
+      value = JSON.parse(readFileSync(file, "utf8"));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+      throw new Error("Could not read saved connection passwords.");
+    }
+    if (!value || typeof value !== "object" || Array.isArray(value)
+        || Object.values(value).some(password => typeof password !== "string")) {
+      throw new Error("Could not read saved connection passwords.");
+    }
+    return value as Record<string, string>;
+  }
+
   return {
+    readStrict,
     read() {
       try {
         const all = JSON.parse(readFileSync(file, "utf8")) as unknown;
