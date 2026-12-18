@@ -3773,7 +3773,10 @@ fn live_inspector_surfaces_are_readable_and_scope_their_actions() {
     assert_eq!(finished_row["role"], "button");
     act(&mut rt, &finished, Action::Click);
     let agent = crate::model::item_key("session-subagent", &worker, "proof-sub");
-    assert!(labelled(&tree(&rt), &agent, "Fixture subagent"));
+    let session_nodes = tree(&rt);
+    assert!(labelled(&session_nodes, &agent, "Fixture subagent"));
+    let meta = crate::model::item_key("session-subagent-meta", &worker, "proof-sub");
+    assert!(labelled(&session_nodes, &meta, "completed"));
 
     act(&mut rt, "inspector-tab:work", Action::Click);
     let pr = crate::model::item_key("work-pr", &effort, "PROOF-1/proof/project#7");
@@ -3787,14 +3790,24 @@ fn live_inspector_surfaces_are_readable_and_scope_their_actions() {
             .unwrap()
             .contains("on host local")
     );
+    assert!(node(&elements, &effort.key("work-tickets")).is_some());
+    assert!(node(&elements, &effort.key("work-pull-requests")).is_none());
     let ticket = crate::model::item_key("work-ticket", &effort, "PROOF-1");
     assert_eq!(rect(&rt, &ticket)[3], 32.0);
 
     act(&mut rt, "inspector-tab:blocks", Action::Click);
     let to = shell.key("inspector-block");
     assert_eq!(node(&tree(&rt), &to).unwrap()["role"], "link");
-    assert!(node(&tree(&rt), &shell.key("inspector-block-resources")).is_some());
-    act(&mut rt, &to, Action::Click);
+    let block_nodes = tree(&rt);
+    assert!(node(&block_nodes, &shell.key("inspector-block-resources")).is_some());
+    let port = crate::model::item_key("inspector-block-port", &shell, ":4100");
+    let hold = crate::model::item_key("inspector-block-hold", &shell, "fixture-resource");
+    assert!(labelled(&block_nodes, &port, ":4100"));
+    assert!(labelled(&block_nodes, &hold, "fixture-resource"));
+    let duplicate = crate::model::item_key("inspector-block-hold", &shell, ":4100");
+    assert!(node(&block_nodes, &duplicate).is_none());
+    act(&mut rt, &to, Action::Focus);
+    press(&mut rt, Key::Enter);
     assert_eq!(read(&mut rt, |s| s.nav.open_target().cloned()), Some(shell));
     act(&mut rt, "inspector-tab:session", Action::Click);
     pump(&mut rt, "the shell's empty session", |nodes| {
@@ -3807,4 +3820,270 @@ fn live_inspector_surfaces_are_readable_and_scope_their_actions() {
     pump(&mut rt, "the peer harness session", |nodes| {
         labelled(nodes, &peer.key("session-model"), "Peer fixture model")
     });
+}
+
+#[test]
+fn inspector_tab_counts_and_blocks_sections_match_the_renderer() {
+    let board: Value = serde_json::from_str(include_str!(
+        "../../tests/fixtures/rune/inspector/board.json"
+    ))
+    .unwrap();
+    let mut home = crate::dashboard::home::Home::parse(&board).unwrap();
+    for state in ["closed", "merged"] {
+        let mut pr = home.prs[0].clone();
+        pr.state = state.into();
+        home.prs.push(pr);
+    }
+    let mut lead = home.blocks[0].clone();
+    lead.id = "block:lead".into();
+    lead.role = Some("orchestrator".into());
+    home.blocks.push(lead);
+    let worker = Target::worker("local", "Inspector proof", "block:agent");
+    let effort = Target::session("local", "Inspector proof");
+    let shell = Target::worker("local", "Inspector proof", "block:shell");
+    let key = (effort.host.clone(), effort.session.clone());
+    let mut rt = window_sized((1280.0, 800.0));
+    rt.update(|s, tx| {
+        s.nav.sessions.push(model::Session {
+            host: effort.host.clone(),
+            id: effort.session.clone(),
+            name: effort.session.clone(),
+            label: None,
+            kind: model::SessionKind::Effort,
+            workers: home.blocks.clone(),
+            inbox: vec![],
+        });
+        s.dashboard.homes.insert(key.clone(), home);
+        s.open(worker, tx);
+        s.panel = Panel::Blocks;
+    });
+    rt.frame(0.0);
+    assert!(node(&tree(&rt), "inspector-tabs").is_some());
+    for tab in ["work", "blocks"] {
+        let count = element(&rt, &format!("inspector-tab-count:{tab}"));
+        assert_eq!(count.text.as_deref(), Some("1"));
+    }
+    let nodes = tree(&rt);
+    assert!(node(&nodes, &effort.key("inspector-blocks-shell")).is_some());
+    for role in ["service", "recorder", "cockpit"] {
+        assert!(node(&nodes, &effort.key(&format!("inspector-blocks-{role}"))).is_none());
+    }
+    assert_rects(
+        &rt,
+        &[(&shell.key("inspector-block"), [909.0, 96.0, 331.0, 32.0])],
+    );
+
+    rt.update(|s, _| {
+        let home = s.dashboard.homes.get_mut(&key).unwrap();
+        let sample = home.blocks[1].clone();
+        for (role, name) in [
+            ("cockpit", "Proof board"),
+            ("recorder", "Proof recorder"),
+            ("service", "Proof service"),
+        ] {
+            let mut block = sample.clone();
+            block.id = format!("block:{role}");
+            block.name = name.into();
+            block.role = Some(role.into());
+            home.blocks.push(block);
+        }
+    });
+    rt.frame(0.0);
+    assert_eq!(
+        element(&rt, "inspector-tab-count:blocks").text.as_deref(),
+        Some("4")
+    );
+    let nodes = tree(&rt);
+    let mut previous_y = 0.0;
+    for role in ["service", "recorder", "shell", "cockpit"] {
+        let group = effort.key(&format!("inspector-blocks-{role}"));
+        let y = rect(&rt, &group)[1];
+        assert!(y > previous_y, "{role}");
+        previous_y = y;
+        let target = Target::worker("local", "Inspector proof", &format!("block:{role}"));
+        assert_eq!(
+            node(&nodes, &target.key("inspector-block")).unwrap()["role"],
+            "link"
+        );
+        let [_, _, w, h] = rect(&rt, &target.key("inspector-block-role-icon"));
+        assert_eq!([w, h], [16.0, 16.0]);
+    }
+
+    rt.update(|s, _| {
+        let home = s.dashboard.homes.get_mut(&key).unwrap();
+        home.blocks
+            .retain(|b| matches!(b.role.as_deref(), Some("agent" | "orchestrator")));
+        home.prs.retain(|pr| pr.state != "open");
+    });
+    rt.frame(0.0);
+    assert!(node(&tree(&rt), "blocks-empty").is_some());
+    assert!(rt.elements().iter().all(|el| !matches!(
+        el.key.as_deref(),
+        Some("inspector-tab-count:work" | "inspector-tab-count:blocks")
+    )));
+
+    rt.update(|s, _| {
+        let home = s.dashboard.homes.get_mut(&key).unwrap();
+        home.tickets.clear();
+        home.prs.truncate(1);
+    });
+    act(&mut rt, "inspector-tab:work", Action::Click);
+    let nodes = tree(&rt);
+    assert!(node(&nodes, &effort.key("work-tickets")).is_none());
+    let prs = effort.key("work-pull-requests");
+    assert!(node(&nodes, &prs).is_some());
+    assert_eq!(rect(&rt, &prs)[1], 52.0);
+}
+
+#[test]
+fn inspector_metadata_disambiguates_rows_and_only_focused_return_activates() {
+    let mut rt = observed((1440.0, 1050.0));
+    let worker = Target::worker("local", "atlas", "b");
+    let effort = Target::session("local", "atlas");
+    let url_a = "https://example.invalid/forge/crew/one/pull/7";
+    let url_b = "https://example.invalid/forge/crew/two/pull/7";
+    let incomplete_a = "https://example.invalid/fixture/one?identity=a";
+    let incomplete_b = "https://example.invalid/fixture/two?identity=b";
+    let board = serde_json::json!({
+        "host":"local", "name":"atlas",
+        "blocks":[{"id":"b","name":"Worker B","state":"idle","role":"agent"}],
+        "tickets":[{"id":"PROOF-1","title":"Synthetic ticket","state":"Building",
+            "prs":[incomplete_a,incomplete_b,url_a,url_b]}],
+        "prs":[
+            {"url":incomplete_a,"state":"open","repo":"crew/one","title":"Incomplete"},
+            {"url":incomplete_b,"state":"open","n":7,"title":"Incomplete"},
+            {"url":url_a,"state":"open","repo":"crew/one","n":7,"title":"Same title","block":"b"},
+            {"url":url_b,"state":"open","repo":"crew/two","n":7,"title":"Same title","block":"b"},
+            {"url":"https://example.invalid/crew/other/pull/4","state":"open",
+                "repo":"crew/other","n":4,"title":"Other synthetic PR"}
+        ]
+    });
+    let home = crate::dashboard::home::Home::parse(&board).unwrap();
+    let scope = (effort.host.clone(), effort.session.clone());
+    rt.update(|s, tx| {
+        s.dashboard.homes.insert(scope.clone(), home);
+        s.open(worker.clone(), tx);
+        s.panel = Panel::Work;
+    });
+    rt.frame(0.0);
+
+    let incomplete_rows = |rt: &Runtime<Shell>| {
+        let nodes = tree(rt);
+        let keys: Vec<_> = nodes.iter().filter_map(|row| row["key"].as_str()).collect();
+        assert_eq!(
+            keys.len(),
+            keys.iter()
+                .copied()
+                .collect::<std::collections::HashSet<_>>()
+                .len(),
+            "an exported key appears more than once"
+        );
+        let mut incomplete: Vec<_> = keys
+            .into_iter()
+            .filter(|key| key.starts_with("work-pr-unidentified:"))
+            .map(str::to_owned)
+            .collect();
+        incomplete.sort();
+        assert_eq!(incomplete.len(), 2);
+        assert!(
+            incomplete
+                .iter()
+                .all(|key| !key.contains("https") && !key.contains("identity"))
+        );
+        incomplete
+    };
+    let before = incomplete_rows(&rt);
+    rt.update(|s, _| {
+        let home = s.dashboard.homes.get_mut(&scope).unwrap();
+        home.prs.reverse();
+        home.tickets[0].prs.reverse();
+    });
+    rt.frame(0.0);
+    assert_eq!(incomplete_rows(&rt), before);
+
+    let nodes = tree(&rt);
+    let help = |nodes: &[Value], key: &str| {
+        node(nodes, key).unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let scope_words = ["Work Tickets (PROOF-1)", "effort atlas", "host local"];
+    for repo in ["crew/one", "crew/two"] {
+        let row = format!("PROOF-1/{repo}#7");
+        let link = crate::model::item_key("work-pr", &effort, &row);
+        let changes = crate::model::item_key("work-pr-changes", &worker, &row);
+        let link_help = help(&nodes, &link);
+        let changes_help = help(&nodes, &changes);
+        for part in scope_words.into_iter().chain([repo, "#7"]) {
+            assert!(link_help.contains(part), "{link_help}");
+            assert!(changes_help.contains(part), "{changes_help}");
+        }
+        assert!(changes_help.contains("worker b"));
+    }
+
+    let focused = |rt: &Runtime<Shell>, key| {
+        assert!(
+            has_state(&node(&tree(rt), key).unwrap(), "focused"),
+            "{key}"
+        );
+    };
+    let link = crate::model::item_key("work-pr", &effort, "PROOF-1/crew/one#7");
+    act(&mut rt, &link, Action::Focus);
+    press(&mut rt, Key::Enter);
+    // Headless Rune records the URL request in memory. The .invalid fixture is never opened.
+    assert_eq!(rt.take_url_requests(), [url_a]);
+    focused(&rt, &link);
+
+    let work = effort.key("work-other-prs");
+    let work_help = help(&nodes, &work);
+    assert!(
+        work_help.contains("Other PRs in these repos (1) in Work for effort atlas on host local")
+    );
+    let composer = worker.key("composer");
+    act(&mut rt, &composer, Action::Focus);
+    press(&mut rt, Key::Enter);
+    focused(&rt, &composer);
+    assert!(rt.take_url_requests().is_empty());
+    assert!(!has_state(&node(&tree(&rt), &work).unwrap(), "expanded"));
+
+    act(&mut rt, &work, Action::Focus);
+    press(&mut rt, Key::Enter);
+    assert!(has_state(&node(&tree(&rt), &work).unwrap(), "expanded"));
+    focused(&rt, &work);
+    press(&mut rt, Key::Enter);
+    assert!(!has_state(&node(&tree(&rt), &work).unwrap(), "expanded"));
+    focused(&rt, &work);
+
+    let details = serde_json::from_str(include_str!(
+        "../../tests/fixtures/rune/inspector/session.json"
+    ))
+    .unwrap();
+    rt.update(|s, _| {
+        s.inspector.follow(Some(&worker));
+        s.inspector.receive(&engine::Update::Session {
+            target: worker.clone(),
+            details,
+        });
+    });
+    act(&mut rt, "inspector-tab:session", Action::Click);
+    let finished = worker.key("session-finished");
+    let finished_help = help(&tree(&rt), &finished);
+    assert!(
+        finished_help.contains(
+            "Finished subagents (1) in Session for worker b in effort atlas on host local"
+        )
+    );
+    assert_ne!(work_help, finished_help);
+    act(&mut rt, &finished, Action::Focus);
+    press(&mut rt, Key::Enter);
+    assert!(has_state(&node(&tree(&rt), &finished).unwrap(), "expanded"));
+    focused(&rt, &finished);
+    press(&mut rt, Key::Enter);
+    assert!(!has_state(
+        &node(&tree(&rt), &finished).unwrap(),
+        "expanded"
+    ));
+    focused(&rt, &finished);
+    assert!(rt.take_url_requests().is_empty());
 }
