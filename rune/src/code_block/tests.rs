@@ -248,6 +248,7 @@ fn code<'a>(language: &'a str, code: &'a str) -> Part<'a> {
     Part::Code {
         language,
         code: Cow::Borrowed(code),
+        settled: true,
     }
 }
 
@@ -320,12 +321,125 @@ fn copied_code_matches_the_renderers_parser() {
 fn a_streaming_fence_runs_to_the_end() {
     assert_eq!(
         parts("Here:\n```rust\nfn main() {\n"),
-        [Part::Prose("Here:"), code("rust", "fn main() {")]
+        [
+            Part::Prose("Here:"),
+            Part::Code {
+                language: "rust",
+                code: Cow::Borrowed("fn main() {"),
+                settled: false,
+            },
+        ]
     );
     assert_eq!(
         parts("Here:\n```"),
-        [Part::Prose("Here:"), code("text", "")]
+        [
+            Part::Prose("Here:"),
+            Part::Code {
+                language: "text",
+                code: Cow::Borrowed(""),
+                settled: false,
+            },
+        ]
     );
+}
+
+#[test]
+fn real_fences_paint_settled_source_without_changing_state_or_copy() {
+    use crate::settings::appearance::Mode;
+    use rune::{Color, PaintCommand};
+
+    let mut rt = window_sized((1280.0, 1100.0));
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let target = Target::worker("local", "atlas", "b");
+    let rust = "fn main() { let answer = 42; }";
+    let json = r#"{"answer": 42}"#;
+    let body = format!(
+        "```rust\n{rust}\n```\n\n```jsonl\n{json}\n```\n\n```text\n{rust}\n```\n\n```rust\n{rust}"
+    );
+    let set = |rt: &mut rune::Runtime<crate::Shell>, body: &str, mode: Mode| {
+        rt.update(|s, _| {
+            s.appearance.prefs.mode = mode;
+            let worker = s
+                .nav
+                .sessions
+                .iter_mut()
+                .find(|session| session.host == "local" && session.id == "atlas")
+                .and_then(|session| session.workers.iter_mut().find(|w| w.id == "b"))
+                .unwrap();
+            worker.output = vec![live("highlight-fixture", body)];
+        });
+        rt.frame(0.0);
+    };
+    let base = format!("{}:message:highlight-fixture", target.key("code-block"));
+    let code_key = |ordinal| format!("{base}:{ordinal}:code");
+    let paint = |rt: &mut rune::Runtime<crate::Shell>, ordinal| {
+        let key = code_key(ordinal);
+        rt.frame_snapshot(0.0)
+            .snapshot
+            .commands
+            .into_iter()
+            .filter_map(|command| match command {
+                PaintCommand::Text(run) if run.key.as_deref() == Some(key.as_str()) => {
+                    Some((run.display[run.bytes].to_owned(), run.color))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+
+    set(&mut rt, &body, Mode::Light);
+    crate::tests::open_by_keyboard(&mut rt, &target);
+    for (ordinal, expected) in [(0, rust), (1, json), (2, rust), (3, rust)] {
+        let runs = paint(&mut rt, ordinal);
+        assert_eq!(
+            runs.iter()
+                .map(|(text, _)| text.as_str())
+                .collect::<String>(),
+            expected
+        );
+        let fg = crate::theme::Palette::new(false).fg;
+        assert_eq!(runs.iter().any(|(_, color)| *color != fg), ordinal < 2);
+    }
+    assert!(
+        paint(&mut rt, 0)
+            .iter()
+            .any(|(text, color)| text == "fn" && *color == Color::srgb(0xd32a61))
+    );
+    assert!(
+        node(&tree(&rt), &format!("{base}:1:copy")).unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .contains("code block 2 (jsonl)")
+    );
+
+    let open = code_key(3);
+    let wrap = format!("{base}:3:wrap");
+    let copy = format!("{base}:3:copy");
+    act(&mut rt, &wrap, Action::Click);
+    rt.frame(0.5);
+    let previous = rect(&rt, &open);
+    let closed = format!("{body}\n```");
+    set(&mut rt, &closed, Mode::Light);
+    rt.frame(0.5);
+    assert_eq!(rect(&rt, &open), previous);
+    assert!(!has_state(&node(&tree(&rt), &wrap).unwrap(), "checked"));
+    assert_eq!(paint(&mut rt, 3), paint(&mut rt, 0));
+    act(&mut rt, &copy, Action::Click);
+    assert_eq!(
+        clipboard.text().map(|t| t.to_string()).as_deref(),
+        Some(rust)
+    );
+
+    set(&mut rt, &closed, Mode::Dark);
+    rt.frame(0.5);
+    assert_eq!(rect(&rt, &open), previous);
+    assert!(
+        paint(&mut rt, 3)
+            .iter()
+            .any(|(text, color)| text == "fn" && *color == Color::srgb(0xff678d))
+    );
+    assert_eq!(node(&tree(&rt), &open).unwrap()["name"], rust);
 }
 
 #[test]

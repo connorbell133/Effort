@@ -367,7 +367,7 @@ impl Shell {
         self.apply(updates);
     }
 
-    fn apply(&mut self, updates: Vec<Update>) {
+    pub(super) fn apply(&mut self, updates: Vec<Update>) {
         if self.live.is_none() {
             return;
         }
@@ -388,6 +388,24 @@ impl Shell {
                     };
                 }
                 Update::Sessions { host, sessions } => self.dashboard.listed(host, sessions),
+                Update::Failed {
+                    host,
+                    read: Read::Board { session },
+                    code,
+                } if code == "ambiguous_session" => {
+                    self.dashboard
+                        .homes
+                        .remove(&(host.clone(), session.clone()));
+                    let target = Target::session(host, session);
+                    self.worker_selection.forget_scope(&target);
+                    if self
+                        .menu
+                        .as_ref()
+                        .is_some_and(|t| t.host == *host && t.session == *session)
+                    {
+                        self.menu = None;
+                    }
+                }
                 Update::Diff {
                     target,
                     recorded,
@@ -672,6 +690,20 @@ impl Live {
                         code: code.clone(),
                     }) {
                         eprintln!("{host}: {read:?} failed: {code}");
+                    }
+                    if code == "ambiguous_session"
+                        && let Read::Board { session } = &read
+                    {
+                        self.transcripts
+                            .retain(|t, _| t.host != host || t.session != *session);
+                        if self
+                            .screen
+                            .as_ref()
+                            .is_some_and(|s| s.target.host == host && s.target.session == *session)
+                        {
+                            self.screen = None;
+                            self.screen_at = None;
+                        }
                     }
                     // `useLiveState`: a failed read keeps the last screen, with the error beside it.
                     if let Read::Screen { session, block } = &read {
