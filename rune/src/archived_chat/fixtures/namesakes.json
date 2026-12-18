@@ -1,0 +1,43 @@
+{
+  "archives": [
+    {
+      "host": "local", "effort": "Atlas", "block": "block:helper",
+      "effortLabel": "Atlas lead", "blockName": "helper", "effortLive": true,
+      "closedAt": "2026-12-13T10:00:00.000Z", "content": "transcript",
+      "messages": [{"id": "message:1", "role": "assistant", "text": "Owned archive"}]
+    },
+    {
+      "host": "studio", "effort": "Atlas", "block": "block:helper",
+      "effortLabel": "Atlas lead", "blockName": "helper", "effortLive": false,
+      "closedAt": "2026-12-13T10:00:00.000Z", "content": "transcript",
+      "messages": [
+        {"id": "message:1", "role": "user", "text": "Recorded question"},
+        {"id": "message:2", "role": "assistant", "text": "Configured peer archive"},
+        {"id": "message:3", "role": "tool", "text": "Synthetic tool result", "tool": {"name": "Read", "input": "fixture", "output": "synthetic", "done": "2026-12-13T09:30:00.000Z"}}
+      ]
+    },
+    {
+      "host": "local", "effort": "Beacon", "block": "block:helper",
+      "effortLabel": "Beacon", "blockName": "helper", "effortLive": false,
+      "closedAt": "2026-12-13T10:00:00.000Z", "content": "transcript",
+      "messages": [{"id": "message:1", "role": "assistant", "text": "Other effort on this host"}]
+    },
+    {
+      "host": "local", "effort": "Atlas", "block": "block:shell",
+      "effortLabel": "Atlas lead", "blockName": "shell", "effortLive": true,
+      "closedAt": "2026-12-12T10:00:00.000Z", "content": "savedScreenOnly"
+    },
+    {
+      "host": "studio", "effort": "Atlas", "block": "block:missing",
+      "effortLabel": "Atlas lead", "blockName": "missing", "effortLive": false,
+      "closedAt": "2026-12-13T10:00:00.000Z", "content": "missingTranscript"
+    },
+    {
+      "host": "studio", "effort": "named@effort %2F", "block": "block:opaque",
+      "effortLabel": "Opaque effort label", "blockName": "helper",
+      "effortLive": false, "closedAt": "2026-12-13T10:00:00.000Z",
+      "content": "transcript",
+      "messages": []
+    }
+  ]
+}
