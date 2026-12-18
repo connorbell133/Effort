@@ -139,6 +139,17 @@ impl Client {
         read
     }
 
+    pub fn read_composer(
+        &mut self,
+        scope: &super::composer::Scope,
+        commands: bool,
+        models: bool,
+    ) -> Vec<Update> {
+        let updates = self.reads.read_composer(scope, commands, models);
+        self.flush();
+        updates
+    }
+
     /// See [`Reads::read_preview`].
     pub fn read_preview(&mut self, target: &Target, action: &'static str) -> Vec<Update> {
         let updates = self.reads.read_preview(target, action);

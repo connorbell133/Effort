@@ -1,0 +1,7 @@
+{
+  "savedPending": "@effort-setup-action {\"id\":2,\"ok\":{\"state\":\"saved\",\"refreshPending\":true}}\n",
+  "refreshed": "@effort-setup-action {\"id\":3,\"ok\":{\"state\":\"current\"}}\n",
+  "removed": "@effort-setup-action {\"id\":4,\"ok\":{\"state\":\"removed\",\"refreshPending\":false}}\n",
+  "rejected": "@effort-setup-action {\"id\":2,\"error\":\"identity-rejected\"}\n",
+  "opened": "@effort-setup-action {\"id\":3,\"ok\":{\"state\":\"opened\"}}\n"
+}

@@ -1,3 +1,4 @@
+import { connectionOwner } from "./connectionOwner.ts";
 import { homedir } from "node:os";
 import type { EngineParams, EngineRequest } from "../shared/engineProtocol.ts";
 import { claudeCommands, codexCommands } from "../adapters/commands.ts";
@@ -33,7 +34,7 @@ export function effortDiagnosis(effort: string): Promise<{ session: string; prob
   });
 }
 
-type LocalOperation = "setup.skills" | "effort.diagnosis" | "hosts.routes.set";
+type LocalOperation = "setup.skills" | "effort.diagnosis" | "hosts.routes.set" | "hosts.connections.edit";
 
 /** The owner runs these in a workflow worker: they read harness files, call Rex or take the settings lock. */
 export async function runWorkflowOperation(op: LocalOperation, params: EngineParams<LocalOperation>) {
@@ -41,6 +42,7 @@ export async function runWorkflowOperation(op: LocalOperation, params: EnginePar
   switch (request.op) {
     case "setup.skills": return setupSkills(request.params.kind);
     case "effort.diagnosis": return effortDiagnosis(request.params.effort);
+    case "hosts.connections.edit": return connectionOwner().edit(request.params);
     case "hosts.routes.set": {
       // The whole list replaces the saved connections, so a repeat with the same list leaves the same result.
       const hosts = Object.fromEntries(request.params.routes.map(({ name, url }) => [name, url]));
