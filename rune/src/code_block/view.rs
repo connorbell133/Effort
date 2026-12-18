@@ -347,6 +347,7 @@ pub(super) fn icon_button(
         .label(label.to_owned())
         .description(description)
         .focusable(true)
+        .tab_always(true)
         .focus_ring(2.0, -2.0, p.ring)
         .size(24.0, 24.0)
         .center()

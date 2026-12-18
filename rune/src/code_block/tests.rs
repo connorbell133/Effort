@@ -832,6 +832,7 @@ fn explicit_run_and_receipt_use_the_same_worker_in_the_real_window() {
     // The native Mac host restricts Tab to fields and lists when Keyboard navigation is off.
     rt.set_full_keyboard_access(false);
     act(&mut rt, &button, Action::Focus);
+    assert!(has_state(&node(&tree(&rt), &button).unwrap(), "focused"));
     let wrap = format!("{key}:wrap");
     let copy = format!("{key}:copy");
     for next in [&wrap, &copy] {

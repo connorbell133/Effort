@@ -330,6 +330,7 @@ fn receipt_action(
         return button.aria_disabled(true).focusable(false);
     }
     button
+        .tab_always(true)
         .press_on_return()
         .on_press(move |s: &mut Shell, tx: &mut Tx| {
             if !current(s, &target, generation) {
