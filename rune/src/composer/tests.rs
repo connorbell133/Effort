@@ -427,6 +427,7 @@ fn model_favorites_use_only_local_global_preferences_and_keep_worker_drafts() {
         &local_log,
         &peer_log,
         &local_log.with_extension("refuse"),
+        &local_log.with_extension("missing"),
         &local_log.with_extension("favorites.json"),
     ] {
         let _ = std::fs::remove_file(path);
@@ -616,6 +617,31 @@ fn model_favorites_use_only_local_global_preferences_and_keep_worker_drafts() {
         read(&mut rt, |s| s.drafts[&peer].text.clone()),
         "Peer draft"
     );
+    // An older owner which offers the settings operations but omits this key must not
+    // turn an unknown saved list into an empty one and overwrite the Local preference.
+    press(&mut rt, Key::Escape);
+    std::fs::write(
+        local_log.with_extension("missing"),
+        "fixture missing setting",
+    )
+    .unwrap();
+    open(&mut rt, &peer);
+    pump(&mut rt, "missing favorite setting", |nodes| {
+        node(nodes, &peer.key("composer-favorite-status")).is_some_and(|n| {
+            n["name"]
+                .as_str()
+                .is_some_and(|name| name.contains("readable model favorites setting"))
+        })
+    });
+    assert!(node(&tree(&rt), &peer_two).is_none());
+    assert_eq!(
+        local_rows()
+            .iter()
+            .filter(|row| row["op"] == "settings.set")
+            .count(),
+        3
+    );
+    assert_eq!(saved(), expected);
     assert!(!local_rows().iter().any(|r| r["op"] == "block.send"));
     let peer_rows = std::fs::read_to_string(&peer_log).unwrap();
     assert!(

@@ -7,6 +7,7 @@ host, log = sys.argv[1:]
 log = Path(log)
 favorites_file = log.with_suffix(".favorites.json")
 refuse_file = log.with_suffix(".refuse")
+missing_file = log.with_suffix(".missing")
 harness = "codex" if host == "local" else "claude"
 initial = ["claude/shared-two", "opencode/other"]
 if host == "local":
@@ -18,6 +19,8 @@ def answer(request, result):
 
 
 def settings():
+    if missing_file.exists():
+        return []
     return [{"key": "burst.model_favorites", "value": json.loads(favorites_file.read_text()),
              "area": "Burst", "source": "global", "problem": ""}]
 
