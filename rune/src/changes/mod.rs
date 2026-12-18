@@ -11,10 +11,11 @@ pub use view::{page_hunk, surface};
 
 use std::collections::HashSet;
 
-use rune::TextEdit;
+use rune::{TextEdit, Tx};
 use serde_json::Value;
 
-use crate::model::Target;
+use crate::Shell;
+use crate::model::{ProjectRef, Selection, Target};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
@@ -45,6 +46,8 @@ pub struct File {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Jj {
+    /// Only an explicit disabled response with a project key can offer setup.
+    setup_project: Option<String>,
     pub enabled: bool,
     pub colocated: bool,
 }
@@ -101,10 +104,40 @@ impl Diff {
             note: text(&value["note"]),
             files,
             jj: value["jj"].as_object().map(|jj| Jj {
+                setup_project: match jj.get("enabled") {
+                    Some(Value::Bool(false)) => jj.get("projectKey").and_then(text),
+                    _ => None,
+                },
                 enabled: jj.get("enabled") == Some(&Value::Bool(true)),
                 colocated: jj.get("colocated") == Some(&Value::Bool(true)),
             }),
         })
+    }
+}
+
+impl Shell {
+    /// The diff's project must match its exact worker effort on that host. A relay's raw owner
+    /// project key can match a namesake on another host; never infer that host from the key.
+    fn jj_setup_project(&self, target: &Target) -> Option<ProjectRef> {
+        if self.nav.open_target() != Some(target) || self.nav.worker(target).is_none() {
+            return None;
+        }
+        // Failed refreshes keep the last diff visible for reading.
+        let (Some(diff), None) = self.changes.of(target) else {
+            return None;
+        };
+        let key = diff.jj.as_ref()?.setup_project.as_deref()?;
+        let owner = self.dashboard.listing(target)?;
+        if !owner.live || !owner.effort || owner.project.as_deref() != Some(key) {
+            return None;
+        }
+        ProjectRef::from_key(&owner.host, key)
+    }
+
+    fn open_jj_setup(&mut self, target: &Target, shown: &ProjectRef, tx: &mut Tx) {
+        if self.jj_setup_project(target).as_ref() == Some(shown) {
+            self.open_provision_page(Selection::Project(shown.clone(), false), tx);
+        }
     }
 }
 

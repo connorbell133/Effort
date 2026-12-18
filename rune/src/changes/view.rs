@@ -2,7 +2,7 @@
 //! or word highlighting. Every ID is the host, session and worker, plus the file's path.
 
 use rune::tok::{Family, TextStyle};
-use rune::{El, Icon, TextEdit, Tx, col, icon, row, text, text_input};
+use rune::{El, Icon, Span, TextEdit, Tx, col, icon, row, text, text_input};
 
 use super::{Changes, Diff, File, Hunk, Kind, Line, Source, Status, hunks, split_rows};
 use crate::Shell;
@@ -37,7 +37,7 @@ pub fn surface(s: &Shell, target: &Target, p: &Palette) -> El {
     }
     let files = changes.files(diff);
     let mut root = root
-        .child(source_row(diff, target, &to, p))
+        .child(source_row(s, diff, target, &to, p))
         .child(toolbar(changes, diff, &files, target, &to, p));
     if changes.filter_shown() {
         root = root.child(
@@ -149,7 +149,7 @@ fn segmented(label: &str, p: &Palette) -> El {
         .fill(p.input.alpha(p.input.a * 0.4))
 }
 
-fn source_row(diff: &Diff, target: &Target, to: &str, p: &Palette) -> El {
+fn source_row(s: &Shell, diff: &Diff, target: &Target, to: &str, p: &Palette) -> El {
     let mut el = row()
         .key(target.key("changes-source"))
         .min_h(32.0)
@@ -259,16 +259,28 @@ fn source_row(diff: &Diff, target: &Target, to: &str, p: &Palette) -> El {
         );
     }
     if jj.is_some_and(|jj| !jj.enabled) {
-        el = el.child(
-            control(
-                target.key("changes-jj-setup"),
-                "Jujutsu setup",
-                "Project setup is not part of this build, so nothing opens.".into(),
-                p,
-            )
-            .aria_disabled(true)
-            .child(text("Jujutsu setup").font(XXS).color(p.muted)),
-        );
+        let project = s.jj_setup_project(target);
+        let label = "Jujutsu setup";
+        let link = text(label)
+            .key(target.key("changes-jj-setup"))
+            .role("link")
+            .label(label)
+            .font(XXS)
+            .color(p.muted)
+            .spans(vec![Span::new(0, label.len()).underline(p.muted)])
+            .focus_ring(2.0, -2.0, p.ring);
+        el = el.child(if let Some(project) = project {
+            let recipient = target.clone();
+            link.description(format!(
+                "Open the project dashboard for {to} to review Jujutsu setup."
+            ))
+                .focusable(true)
+                .press_on_return()
+                .on_press(move |s: &mut Shell, tx: &mut Tx| s.open_jj_setup(&recipient, &project, tx))
+        } else {
+            link.description(format!("Jujutsu setup is unavailable because the current project for {to} could not be verified."))
+                .aria_disabled(true)
+        });
     }
     el
 }
