@@ -1749,7 +1749,7 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
 }
 
 /// `DialogFooter`: `border-t bg-muted/72 px-6 py-4`, its buttons at the end.
-fn footer(p: &Palette, buttons: El) -> El {
+pub(super) fn footer(p: &Palette, buttons: El) -> El {
     buttons
         .px(24.0)
         .py(16.0)
@@ -1944,7 +1944,7 @@ fn overlay(popup: El, action: Upkeep, p: &Palette) -> El {
 }
 
 /// A ghost dialog button (`Button variant="ghost"`).
-fn small_dialog_button(key: String, label: &str, about: &str, p: &Palette) -> El {
+pub(super) fn small_dialog_button(key: String, label: &str, about: &str, p: &Palette) -> El {
     row()
         .key(key)
         .role("button")

@@ -1,6 +1,6 @@
 //! The checkout map's owner-scoped action menu, explicit confirmation, and journal recovery.
 
-use rune::{El, Tx, col, row, text};
+use rune::{El, Tx, col, icon, row, text};
 
 use super::{
     checkout_action::{Action, Selection},
@@ -10,7 +10,7 @@ use crate::{
     Shell,
     engine::recovery::{State, Submission},
     model::{Target, item_key},
-    theme::{Palette, SM, SM_MEDIUM},
+    theme::{self, Palette, SM, SM_MEDIUM},
     view::small_button,
 };
 
@@ -377,10 +377,21 @@ pub(crate) fn dialog(s: &Shell, p: &Palette) -> Option<El> {
             let path = &given.path;
             let title = format!("{} {}", given.action.label(), given.name);
             let opener = anchor(&given.viewer, &given.lane);
-            let mut body = header(&title, owner, path, p)
-                .child(text(given.summary()).font(SM).color(p.muted).wrap())
+            // A name-free action has only DialogHeader and DialogFooter in the renderer.
+            let mut body = col()
+                .padding(24.0)
+                .gap(8.0)
+                .child(
+                    text(title.clone())
+                        .key(item_key("checkout-action-title", owner, path))
+                        .role("heading")
+                        .font(rune::tok::TextStyle::new(20.0, 600.0).lh(27.5))
+                        .color(p.fg)
+                        .wrap(),
+                )
                 .child(
                     text(given.action.description())
+                        .key(item_key("checkout-action-description", owner, path))
                         .font(SM)
                         .color(p.muted)
                         .wrap(),
@@ -403,24 +414,41 @@ pub(crate) fn dialog(s: &Shell, p: &Palette) -> Option<El> {
                 );
             }
             let close_to = opener.clone();
-            let cancel = small_button(
+            let cancel_callback = move |s: &mut Shell, tx: &mut Tx| {
+                s.dashboard.checkout_dialog = None;
+                tx.focus(close_to.clone(), false);
+            };
+            let cancel = super::view::small_dialog_button(
                 item_key("checkout-cancel", owner, path),
                 "Cancel",
                 format!(
                     "Close the confirmation for {} on host {} without changing {}.",
                     owner.session, owner.host, path
                 ),
-                None,
                 p,
             )
-            .on_press(move |s: &mut Shell, tx: &mut Tx| {
-                s.dashboard.checkout_dialog = None;
-                tx.focus(close_to.clone(), false);
-            });
+            .on_press(cancel_callback.clone());
+            let close = row()
+                .key(item_key("checkout-action-close", owner, path))
+                .role("button")
+                .label("Close")
+                .description(format!(
+                    "Close the confirmation for {path} in {} on host {}. Sends nothing.",
+                    owner.session, owner.host
+                ))
+                .focusable(true)
+                .focus_ring(2.0, -2.0, p.ring)
+                .pin(None, Some(8.0), Some(8.0), None)
+                .size(32.0, 32.0)
+                .center()
+                .radius(8.0)
+                .hover_fill(p.accent)
+                .child(icon(&theme::X, 16.0).color(p.fg).a11y_hidden())
+                .on_press(cancel_callback);
             let selected = given.clone();
             let confirm = row().key(item_key(&format!("checkout-confirm-{}",given.action.op()),owner,path))
                 .role("button").label(given.action.label())
-                .description(format!("Confirm {} of {} in {} on host {} against the checked owner identity. No automatic retry.",given.action.label(),path,owner.session,owner.host))
+                .description(format!("Confirm {} of {} in {} on host {} against the checked owner identity. {} No automatic retry.",given.action.label(),path,owner.session,owner.host,given.summary()))
                 .focusable(true).focus_ring(2.0,-2.0,p.ring).h(32.0).px(12.0).center_y().radius(8.0)
                 .fill(if given.action == Action::Abandon {p.destructive} else {p.fg})
                 .child(text(given.action.label()).font(SM_MEDIUM).color(if given.action == Action::Abandon {rune::Color::WHITE} else {p.bg}));
@@ -431,14 +459,20 @@ pub(crate) fn dialog(s: &Shell, p: &Palette) -> Option<El> {
                     .on_press(move |s: &mut Shell, _: &mut Tx| s.confirm_checkout_action(&selected))
             };
             Some(overlay(
-                frame(owner, path, &title, opener, p).child(body).child(
-                    row()
-                        .padding(16.0)
-                        .gap(8.0)
-                        .justify_end()
-                        .child(cancel)
-                        .child(confirm),
-                ),
+                frame(owner, path, &title, opener, p)
+                    .child(body)
+                    .child(
+                        super::view::footer(
+                            p,
+                            row().gap(8.0).justify_end().child(cancel).child(confirm),
+                        )
+                        .key(item_key(
+                            "checkout-action-footer",
+                            owner,
+                            path,
+                        )),
+                    )
+                    .child(close),
                 p,
             ))
         }

@@ -3734,6 +3734,34 @@ fn checkout_lane_actions_confirm_exact_identity_before_fake_owner_dispatch() {
         act(&mut rt, &option, Action::Click);
         let confirm = model::item_key(&format!("checkout-confirm-{action}"), &atlas, path);
         assert!(node(&tree(&rt), &confirm).is_some_and(|n| !has_state(&n, "disabled")));
+        // Actual packaged renderer at 1280×800, same action text and lane title line count.
+        let (dialog, title, description, footer) = if action == "merge-back" {
+            (
+                [384.0, 314.75, 512.0, 170.5],
+                [409.0, 339.75, 462.0, 27.5],
+                [409.0, 375.25, 462.0, 20.0],
+                [385.0, 419.25, 510.0, 65.0],
+            )
+        } else {
+            (
+                [384.0, 304.75, 512.0, 190.5],
+                [409.0, 329.75, 462.0, 27.5],
+                [409.0, 365.25, 462.0, 40.0],
+                [385.0, 429.25, 510.0, 65.0],
+            )
+        };
+        for (purpose, expected) in [
+            ("checkout-action-dialog", dialog),
+            ("checkout-action-title", title),
+            ("checkout-action-description", description),
+            ("checkout-action-footer", footer),
+        ] {
+            assert_eq!(
+                rect(&rt, &model::item_key(purpose, &atlas, path)),
+                expected,
+                "{action} {purpose}"
+            );
+        }
         assert_eq!(
             std::fs::read_to_string(&log)
                 .unwrap_or_default()
