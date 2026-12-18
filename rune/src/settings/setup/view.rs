@@ -1,7 +1,7 @@
 use std::fmt::Write;
 
-use rune::tok::Family;
-use rune::{Color, El, Icon, Tx, col, el, icon, row, text};
+use rune::tok::{Family, TextStyle};
+use rune::{Align, Color, El, Icon, ScrollSpec, Side, Span, Tx, col, el, icon, row, text};
 use serde_json::json;
 
 use super::{History, State};
@@ -10,7 +10,7 @@ use crate::engine::HostStatus;
 use crate::engine::config::IncidentSummary;
 use crate::integrations::setup_read::{Authentication, Cli, Status};
 use crate::settings::view::{card, group, section};
-use crate::theme::{self, Palette, SM, SM_MEDIUM, XS};
+use crate::theme::{self, Palette, SM, SM_MEDIUM, XS, XS_MEDIUM};
 
 const CHECK: &str = "setup-check-again";
 const INCIDENTS: &str = "setup-view-incidents";
@@ -25,6 +25,265 @@ static DISCLOSURE_OPEN: Icon = Icon {
     view: 10.0,
     body: r#"<path fill="currentColor" d="M0 1H9L4.5 9Z"/>"#,
 };
+
+const GUIDE: &str = "setup-guide";
+const GUIDE_RETRY: &str = "setup-guide-check-again";
+const GUIDE_OPEN: &str = "setup-guide-open-setup";
+
+fn guide_status(state: &State) -> &'static str {
+    if state.failed || state.github_failed() {
+        "Check failed · Status unknown"
+    } else if state.snapshot.is_some() && (state.stale || state.github_stale) {
+        "Results stale · Check again"
+    } else if state.snapshot.is_none() {
+        if state.probe.is_some() {
+            "Checking…"
+        } else {
+            "Setup not checked"
+        }
+    } else {
+        ""
+    }
+}
+
+fn guide_checks(state: &State) -> Vec<Check> {
+    state.snapshot.as_ref().map_or_else(Vec::new, |snapshot| {
+        // The default harness still needs verification. Expose that as an optional unknown
+        // reminder, as Electron does for an unverified custom command. Linear remains optional
+        // without a known configured key; it does not contribute an invented issue.
+        checks(state, snapshot)
+            .into_iter()
+            .filter(|item| item.required || item.id == "harness")
+            .collect()
+    })
+}
+
+/// The sidebar's SetupChecklist trigger and its progress, based on the same readiness state as Settings.
+pub(crate) fn guide(state: &State, p: &Palette) -> El {
+    let items = guide_checks(state);
+    let complete = items.iter().filter(|item| item.evidence.is_some()).count();
+    let missing_required = items
+        .iter()
+        .filter(|item| item.required && item.evidence.is_none())
+        .count();
+    let total = items.len();
+    let status = guide_status(state);
+    let (count, label) = if total == 0 {
+        (
+            if status == "Checking…" {
+                "Checking…"
+            } else {
+                "Status unknown"
+            }
+            .to_owned(),
+            status.to_owned(),
+        )
+    } else {
+        let label = if !status.is_empty() {
+            status.into()
+        } else if missing_required != 0 {
+            format!("Setup · {missing_required} to check")
+        } else if total == complete {
+            "Setup checked".into()
+        } else {
+            format!("Setup · {} optional", total - complete)
+        };
+        (format!("{complete}/{total}"), label)
+    };
+    let detail = if status.is_empty() || total == 0 {
+        count.clone()
+    } else {
+        format!("{count} · {status}")
+    };
+    let done = total != 0 && complete == total;
+    let mut progress = row()
+        .key("setup-guide-progress")
+        .role("progressbar")
+        .label("Setup progress")
+        .description(detail)
+        .mt(8.0)
+        .h(2.0)
+        .radius(1.0)
+        .fill(p.muted_surface);
+    if total != 0 {
+        progress = progress
+            .range_value(complete as f64, 0.0, total as f64)
+            .child(
+                row()
+                    .h_full()
+                    .w_frac(complete as f32 / total as f32)
+                    .radius(1.0)
+                    .fill(if status.is_empty() {
+                        p.success_fg
+                    } else {
+                        p.muted
+                    }),
+            );
+    }
+    col()
+        .key(GUIDE)
+        .role("button")
+        .label(format!("Setup guide · {label}"))
+        .description(format!("Open the local setup checklist. {label}. Known required checks cover Rex installation and link, GitHub CLI and authentication."))
+        .expanded(state.guide_open)
+        .focusable(true)
+        .focus_ring(2.0, -2.0, p.ring)
+        .hover_fill(p.accent)
+        .on_press(|s: &mut Shell, tx: &mut Tx| s.open_setup_guide(tx))
+        .border(1.0, p.border)
+        .border_layout()
+        .radius(6.0)
+        .px(10.0)
+        .py(8.0)
+        .child(row().gap(8.0).center_y()
+            .child(icon(if done { &theme::CIRCLE_CHECK } else { &theme::CIRCLE_ALERT }, 14.0)
+                .color(if total == 0 { p.muted } else if done { p.success_fg } else if missing_required != 0 { p.destructive } else { p.warning_fg }).a11y_hidden())
+            .child(text("Setup guide").font(XS_MEDIUM).color(p.fg).grow(1.0))
+            .child(text(count).font(XS).color(p.fg.alpha(0.7))))
+        .children((total != 0 && !status.is_empty()).then(||
+            text(status).key("setup-guide-status").role("status").font(XS).color(p.muted).wrap()))
+        .child(progress)
+}
+
+pub(crate) fn guide_popup(state: &State, width: f32, p: &Palette) -> El {
+    let items = guide_checks(state);
+    let status = guide_status(state);
+    let ready = !items.is_empty()
+        && items
+            .iter()
+            .filter(|item| item.required)
+            .all(|item| item.evidence.is_some());
+    let can_check = state.probe.is_some() && !state.checking();
+    let mut actions = row().gap(8.0).center_y();
+    let retry = row().key(GUIDE_RETRY).role("button").label("Check again")
+        .description("Recheck Rex, the local Effort link, GitHub CLI version and active account on this Mac.")
+        .focusable(true).h(28.0).px(7.0).center_y().radius(6.0)
+        .border(1.0, p.border).border_layout()
+        .fill(if p.dark { p.input.alpha(p.input.a * 0.32) } else { p.bg })
+        .child(text("Check again").font(SM_MEDIUM).color(p.fg));
+    actions = actions.child(if can_check {
+        retry
+            .autofocus()
+            .hover_fill(p.accent)
+            .on_press(|s: &mut Shell, tx: &mut Tx| s.check_global_setup(tx))
+    } else {
+        retry.disabled(true).opacity(0.64)
+    });
+    let open = row().key(GUIDE_OPEN).role("link").label("Open Setup")
+        .description("Open Settings, Setup on this Mac, with the full local setup checks and incident history.")
+        .focusable(true).h(28.0).px(8.0).center_y().radius(4.0).hover_fill(p.accent)
+        .on_press(|s: &mut Shell, tx: &mut Tx| s.open_setup_from_guide(tx))
+        .child(text("Open Setup").font(XS).color(p.fg).spans(vec![Span::new(0, "Open Setup".len()).underline(p.fg)]));
+    actions = actions.child(if can_check { open } else { open.autofocus() });
+    let mut body = col().key("setup-guide-content").gap(6.0).min_h(0.0);
+    if !status.is_empty() {
+        body = body.child(
+            text(status)
+                .key("setup-guide-popup-status")
+                .role(if state.failed || state.github_failed() {
+                    "alert"
+                } else {
+                    "status"
+                })
+                .font(XS)
+                .color(p.muted)
+                .wrap(),
+        );
+    }
+    let mut issues = col()
+        .key("setup-guide-issues")
+        .role("list")
+        .label("Setup checks needing attention");
+    let issues_to_show: Vec<_> = items
+        .into_iter()
+        .filter(|item| item.evidence.is_none())
+        .collect();
+    let count = issues_to_show.len();
+    for (index, item) in issues_to_show.into_iter().enumerate() {
+        let detail = if item.required {
+            format!("Needs setup. {}", item.detail)
+        } else {
+            format!(
+                "Optional. Not checked by this native build. {}",
+                item.detail
+            )
+        };
+        let color = if item.required {
+            p.error_fg
+        } else {
+            p.warning_fg
+        };
+        let mut entry = row()
+            .key(format!("setup-guide-issue-{}", item.id))
+            .role("listitem")
+            .label(item.label)
+            .description(detail.clone())
+            .help(detail)
+            .gap(8.0)
+            .py(6.0)
+            .h(if item.required { 32.0 } else { 40.0 })
+            .center_y()
+            .child(
+                row()
+                    .size(16.0, 16.0)
+                    .center()
+                    .child(el().size(14.0, 14.0).radius(7.0).border(1.2, color))
+                    .a11y_hidden(),
+            )
+            .child(
+                text(item.label)
+                    .font(SM_MEDIUM)
+                    .color(p.fg)
+                    .min_w(0.0)
+                    .grow(1.0)
+                    .truncate(),
+            )
+            .children((!item.required).then(|| text("Not checked").font(XS).color(p.muted)));
+        if index + 1 != count {
+            entry = entry
+                .border_sides([0.0, 0.0, 1.0, 0.0], p.border)
+                .border_layout();
+        }
+        issues = issues.child(entry);
+    }
+    if count != 0 {
+        body = body.child(issues);
+    }
+    if ready {
+        body = body.child(
+            text("Required checks complete.")
+                .font(XS)
+                .color(p.fg)
+                .wrap(),
+        );
+    }
+    col()
+        .key("setup-guide-popup")
+        .role("dialog")
+        .label("Setup guide")
+        .description(
+            "Local setup checks and optional reminders. Check again or open the full Setup page.",
+        )
+        .focus_group()
+        .anchored(GUIDE, Side::Top, Align::Center, 4.0)
+        .anchored_round()
+        .w((width - 25.0).max(160.0))
+        .max_h(380.0)
+        .padding(26.0)
+        .gap(8.0)
+        .radius(8.0)
+        .fill(p.popover)
+        .border(1.0, p.popover_border)
+        .border_layout()
+        .modal_tx(true, |s: &mut Shell, tx: &mut Tx| s.close_setup_guide(tx))
+        .child(
+            text("Setup guide")
+                .font(TextStyle::new(14.0, 600.0).lh(14.0))
+                .color(p.fg),
+        )
+        .child(body.scroll(ScrollSpec::default()))
+        .child(actions)
+}
 
 pub fn page(state: &State, body: El, p: &Palette) -> El {
     body.child(readiness(state, p))
@@ -113,64 +372,23 @@ fn readiness(state: &State, p: &Palette) -> El {
         ));
     }
     if let Some(snapshot) = &state.snapshot {
-        let current = !state.failed && !state.stale;
-        let link_detail = match state.link {
-            HostStatus::Ready if snapshot.link != HostStatus::Ready => {
-                "Effort link reconnected. Check again to verify."
-            }
-            HostStatus::Ready => "Effort link connected.",
-            HostStatus::RexDown => "Effort link disconnected. Check again after reconnecting.",
-            _ => "The local Effort engine is unavailable, so its Rex link cannot be checked.",
-        };
         let mut rows = col()
             .key("setup-status-list")
             .role("list")
             .label("Local setup checks")
             .px(16.0);
-        let github = github_rows(state, snapshot.tools.github);
-        let items = [
-            tool("rex", "Rex installed", snapshot.tools.rex),
-            (
-                "rex-link",
-                "Rex server / Effort link",
-                true,
-                (state.link == HostStatus::Ready && state.link == snapshot.link)
-                    .then_some("Live Effort link verified"),
-                link_detail,
-            ),
-            (
-                "github",
-                "GitHub CLI",
-                true,
-                github.cli_evidence,
-                github.cli_detail.as_str(),
-            ),
-            (
-                "github-auth",
-                "GitHub authentication",
-                true,
-                github.auth_evidence,
-                github.auth_detail.as_str(),
-            ),
-            (
-                "harness",
-                "Default harness",
-                false,
-                None,
-                "Check the default harness and its Effort skills in the Effort desktop app.",
-            ),
-            (
-                "linear",
-                "Linear",
-                false,
-                None,
-                "Optional for local briefs and non-Linear work. Check the key in the Effort desktop app.",
-            ),
-        ];
-        for (index, (id, label, required, evidence, detail)) in items.into_iter().enumerate() {
-            let evidence = evidence.filter(|_| current || matches!(id, "github" | "github-auth"));
-            let entry = status_row(id, label, required, evidence, detail, p);
-            rows = rows.child(if index + 1 == items.len() {
+        let items = checks(state, snapshot);
+        let count = items.len();
+        for (index, item) in items.into_iter().enumerate() {
+            let entry = status_row(
+                item.id,
+                item.label,
+                item.required,
+                item.evidence.as_deref(),
+                &item.detail,
+                p,
+            );
+            rows = rows.child(if index + 1 == count {
                 entry
             } else {
                 entry
@@ -283,28 +501,99 @@ fn github_rows(state: &State, found: bool) -> GithubRows<'_> {
     }
 }
 
-fn tool(
+struct Check {
     id: &'static str,
     label: &'static str,
-    found: bool,
-) -> (
-    &'static str,
-    &'static str,
-    bool,
-    Option<&'static str>,
-    &'static str,
-) {
-    (
-        id,
-        label,
-        true,
-        found.then_some("Executable found"),
-        if found {
-            "Executable found in this app’s search paths. Version has not been checked."
-        } else {
-            "Executable could not be found in this app’s search paths."
-        },
-    )
+    required: bool,
+    evidence: Option<String>,
+    detail: String,
+}
+
+impl Check {
+    fn new(
+        id: &'static str,
+        label: &'static str,
+        required: bool,
+        evidence: Option<&str>,
+        detail: &str,
+    ) -> Self {
+        Self {
+            id,
+            label,
+            required,
+            evidence: evidence.map(str::to_owned),
+            detail: detail.into(),
+        }
+    }
+}
+
+fn checks(state: &State, snapshot: &super::Snapshot) -> Vec<Check> {
+    let link_detail = match state.link {
+        HostStatus::Ready if snapshot.link != HostStatus::Ready => {
+            "Effort link reconnected. Check again to verify."
+        }
+        HostStatus::Ready => "Effort link connected.",
+        HostStatus::RexDown => "Effort link disconnected. Check again after reconnecting.",
+        _ => "The local Effort engine is unavailable, so its Rex link cannot be checked.",
+    };
+    let github = github_rows(state, snapshot.tools.github);
+    let mut items = vec![
+        Check::new(
+            "rex",
+            "Rex installed",
+            true,
+            snapshot.tools.rex.then_some("Executable found"),
+            if snapshot.tools.rex {
+                "Executable found in this app’s search paths. Version has not been checked."
+            } else {
+                "Executable could not be found in this app’s search paths."
+            },
+        ),
+        Check::new(
+            "rex-link",
+            "Rex server / Effort link",
+            true,
+            (state.link == HostStatus::Ready && state.link == snapshot.link)
+                .then_some("Live Effort link verified"),
+            link_detail,
+        ),
+        Check::new(
+            "github",
+            "GitHub CLI",
+            true,
+            github.cli_evidence,
+            &github.cli_detail,
+        ),
+        Check::new(
+            "github-auth",
+            "GitHub authentication",
+            true,
+            github.auth_evidence,
+            &github.auth_detail,
+        ),
+        Check::new(
+            "harness",
+            "Default harness",
+            false,
+            None,
+            "Check the default harness and its Effort skills in the Effort desktop app.",
+        ),
+        Check::new(
+            "linear",
+            "Linear",
+            false,
+            None,
+            "Optional for local briefs and non-Linear work. Check the key in the Effort desktop app.",
+        ),
+    ];
+    if state.failed || state.stale {
+        for item in &mut items {
+            if !matches!(item.id, "github" | "github-auth") {
+                item.evidence = None;
+            }
+        }
+    }
+    items
 }
 
 fn status_row(

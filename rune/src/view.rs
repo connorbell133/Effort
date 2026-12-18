@@ -65,10 +65,17 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
             tx.request_poll();
         });
     let inset = titlebar_inset(side.is_some(), window);
+    let guide = || {
+        (s.global_setup.guide_open && (side.is_some() || s.sidebar.drawer_open)).then(|| {
+            let width = side.unwrap_or_else(|| theme::sidebar_drawer_width(window));
+            crate::settings::setup::guide_popup(&s.global_setup, width, &p)
+        })
+    };
     if let Some(archive) = s.archived_chat.current() {
         return shell
             .child(crate::archived_chat::page(s, archive, inset, &p).paint_order(-1))
-            .children(sidebar_overlay(s, grain, side.is_some(), window, &p));
+            .children(sidebar_overlay(s, grain, side.is_some(), window, &p))
+            .children(guide());
     }
     // Settings opens over an empty inset, in the conversation's and workspace panel's place; a
     // drawer the sidebar opened stays under the modal.
@@ -137,11 +144,7 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
                 .border(1.0, p.border),
         );
     }
-    if let (Some(n), true, Some(_)) = (
-        s.operator.filter_menu,
-        shown_panel(s) == Panel::Inbox,
-        &worker,
-    ) {
+    if let (Some(n), true, Some(_)) = (s.operator.filter_menu, s.panel == Panel::Inbox, &worker) {
         shell = shell.child(filter_menu(s, n, &p));
     }
     if let Some((target, why)) = s
@@ -183,6 +186,7 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     shell
         .children(toggle)
         .children(sidebar_overlay(s, grain, shown.is_some(), window, &p))
+        .children(guide())
 }
 
 /// Whether the sidebar takes its place in the row: open (`SidebarProvider`'s `open`) in a window
@@ -309,7 +313,7 @@ fn sidebar(s: &Shell, grain: &Pixels, width: f32, drawer: bool, window: f32, p: 
         .child(sidebar_header(s, drawer, window, p))
         .child(scope_and_search(s, p))
         .child(sidebar_list(s, p))
-        .child(sidebar_footer(s.live.is_some(), p));
+        .child(sidebar_footer(s, p));
     if !drawer {
         let el = el.child(sidebar_rail(width, window, p));
         return if s.sidebar.collapsing {
@@ -1385,43 +1389,14 @@ fn reveal_row(key: String, tx: &mut Tx) {
 }
 
 /// `SidebarChromeFooter`: the setup guide and the settings button.
-fn sidebar_footer(live: bool, p: &Palette) -> El {
-    // This build runs no setup check, so only the fixture shows a count.
-    let (count, what) = if live {
-        (
-            "not checked",
-            "Opens the setup checklist; setup is not checked by this build.",
-        )
-    } else {
-        (
-            "0/1",
-            "Opens the setup checklist; 0/1 is the reference fixture's state, not a check of this Mac.",
-        )
-    };
-    let setup = chrome_on(col(), "setup-guide", "Setup guide", what);
+fn sidebar_footer(s: &Shell, p: &Palette) -> El {
     col()
         .key("sidebar-footer")
         .px(8.0)
         .pt(4.0)
         .pb(8.0)
         .gap(8.0)
-        .child(
-            setup
-                .border(1.0, p.border)
-                .border_layout()
-                .radius(6.0)
-                .px(10.0)
-                .py(8.0)
-                .child(
-                    row()
-                        .gap(8.0)
-                        .center_y()
-                        .child(icon(&theme::CIRCLE_ALERT, 14.0).color(p.destructive))
-                        .child(text("Setup guide").font(XS_MEDIUM).color(p.fg).grow(1.0))
-                        .child(text(count).font(XS).color(p.fg.alpha(0.7))),
-                )
-                .child(row().mt(8.0).h(2.0).radius(1.0).fill(p.muted_surface)),
-        )
+        .child(crate::settings::setup::guide(&s.global_setup, p))
         .child(row().child(icon_button(
             row()
                 .key("settings")
@@ -1525,7 +1500,7 @@ fn conversation(s: &Shell, docked: bool, inset: f32, window: f32, p: &Palette) -
                     let body = if s.live.is_some() && worker.shows_screen() {
                         screen(s, target, session, worker, p)
                     } else {
-                        transcript(s, target, session, worker, p)
+                        transcript(s, target, session, worker, window, p)
                     };
                     pane.child(body)
                         .child(composer(s, target, session, worker, p))
@@ -1871,10 +1846,7 @@ fn status(s: &Shell, p: &Palette) -> El {
     }
 }
 
-/// `MessagesTimeline`: a 24 pt fade header, then each line in the `--chat-content-max-width`
-/// lane: the worker's as assistant rows, the person's as a `You` bubble, and a turn Effort or
-/// another block typed as a `SentMessageRow` card headed by its sender. Then this window's sends
-/// that the transcript does not show yet, and the working line.
+/// Recorded transcript for the read-only archived chat.
 pub(crate) fn transcript_messages(
     s: &Shell,
     target: &Target,
@@ -1942,8 +1914,30 @@ pub(crate) fn transcript_messages(
     lane
 }
 
-fn transcript(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &Palette) -> El {
-    let mut lane = transcript_messages(s, target, &session.name, &worker.name, &worker.output, p);
+/// `MessagesTimeline`: a 24 pt fade header, then each line in the `--chat-content-max-width`
+/// lane: the worker's as assistant rows, the person's as a `You` bubble, and a turn Effort or
+/// another block typed as a `SentMessageRow` card headed by its sender. Then this window's sends
+/// that the transcript does not show yet, and the working line.
+fn transcript(
+    s: &Shell,
+    target: &Target,
+    session: &Session,
+    worker: &Worker,
+    window: f32,
+    p: &Palette,
+) -> El {
+    let width = if window < 640.0 {
+        crate::transcript_rows::Width::Compact
+    } else {
+        crate::transcript_rows::Width::Desktop
+    };
+    let mut lane = col()
+        .w_full()
+        .max_w(s.appearance.prefs.chat_width.max_w())
+        .self_center()
+        .children(crate::transcript_view::rows(
+            s, target, session, worker, width, p,
+        ));
     lane = deliveries(s, target, worker, lane, p);
     lane = lane.child(status(s, p));
     let mut log = col()
@@ -2098,7 +2092,7 @@ fn you_bubble(author: String, body: El, p: &Palette) -> El {
 
 /// `SentMessageRow`: `rounded-xl border border-border/65 bg-card px-3 py-2`, its `text-2xs`
 /// heading naming who sent it and why.
-fn sent_card(author: String, label: &str, body: El, p: &Palette) -> El {
+pub(crate) fn sent_card(author: String, label: &str, body: El, p: &Palette) -> El {
     col().child(
         col()
             .radius(12.0)
@@ -2819,8 +2813,7 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
             .iter()
             .any(|i| i.kind == InboxKind::Ask && !s.operator.is_archived(x, i))
     });
-    let reads_session = s.live.is_none();
-    let shown = shown_panel(s);
+    let shown = s.panel;
     let tab = |panel: Panel, id: &str, title: &'static str, glyph: &'static Icon, count: usize| {
         let active = shown == panel;
         let mut el = row()
@@ -2882,21 +2875,14 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
         }
         el
     };
-    let (title, mut surface) = match shown {
-        Panel::Session => ("Session", session_surface(s, target, p)),
+    let (title, surface) = match shown {
+        Panel::Session => ("Session", crate::inspector::session(s, target, p)),
         Panel::Inbox => ("Inbox", inbox_surface(s, target, width, p)),
-        Panel::Work => ("Work", empty_row("work-empty", "No tickets or PRs yet.", p)),
-        Panel::Blocks => (
-            "Blocks",
-            empty_row("blocks-empty", "No services, recorders or shells.", p),
-        ),
+        Panel::Work => ("Work", crate::inspector::work(s, target, p)),
+        Panel::Blocks => ("Blocks", crate::inspector::blocks(s, target, p)),
         Panel::Bursts => ("Bursts", bursts_surface(s, target, p)),
         Panel::Changes => ("Changes", crate::changes::surface(s, target, p)),
     };
-    // The other surfaces describe the fixture, so they must not speak for a real engine.
-    if s.live.is_some() && !matches!(shown, Panel::Bursts | Panel::Inbox | Panel::Changes) {
-        surface = empty_row("panel-unread", "Not read from the engine in this build.", p);
-    }
     let panel = col()
         .key(target.key("inspector"))
         .w(width)
@@ -2916,10 +2902,13 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
                 .pr(40.0)
                 .gap(4.0)
                 .center_y()
-                .children(
-                    reads_session
-                        .then(|| tab(Panel::Session, "session", "Session", &theme::ACTIVITY, 0)),
-                )
+                .child(tab(
+                    Panel::Session,
+                    "session",
+                    "Session",
+                    &theme::ACTIVITY,
+                    0,
+                ))
                 .child(tab(Panel::Inbox, "inbox", "Inbox", &theme::INBOX, inbox))
                 .child(tab(Panel::Work, "work", "Work", &theme::LIST_TODO, 0))
                 .child(tab(Panel::Blocks, "blocks", "Blocks", &theme::BOXES, 0))
@@ -2983,7 +2972,7 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
 }
 
 /// `EmptyRow` (`px-2.5 py-1.5 text-xs text-muted-foreground`).
-fn empty_row(key: &str, line: &str, p: &Palette) -> El {
+pub(crate) fn empty_row(key: &str, line: &str, p: &Palette) -> El {
     text(line.to_owned())
         .key(key.to_owned())
         .font(XS)
@@ -2991,29 +2980,6 @@ fn empty_row(key: &str, line: &str, p: &Palette) -> El {
         .wrap()
         .px(10.0)
         .py(6.0)
-}
-
-/// `offeredTab`: Session needs a client that reads harness sessions. A live window reads none,
-/// so it opens on Inbox and shows the effort's tabs, as a browser on the gateway does.
-fn shown_panel(s: &Shell) -> Panel {
-    match s.panel {
-        Panel::Session if s.live.is_some() => Panel::Inbox,
-        panel => panel,
-    }
-}
-
-/// `SessionSurface` with no harness session: what React says when none is recorded.
-fn session_surface(s: &Shell, target: &Target, p: &Palette) -> El {
-    let name = s.nav.worker(target).map_or("", |w| w.name.as_str());
-    text(format!(
-        "No harness session recorded for {name}: a shell, or an agent whose harness keeps no transcript the app can read."
-    ))
-    .key("session-note")
-    .font(rune::tok::TextStyle::new(12.0, 400.0).lh(18.0))
-    .color(p.muted)
-    .wrap()
-    .px(10.0) // px-2.5
-    .py(6.0) // py-1.5
 }
 
 /// `InboxSurface`: its three filters (`grid-cols-3 gap-1 px-2.5 pt-2 pb-1`, each a `text-2xs`
@@ -3338,7 +3304,7 @@ fn filter_menu(s: &Shell, n: usize, p: &Palette) -> El {
 }
 
 /// A `ThreadDetailsSection` (`px-2 pt-2 pb-2.5`) under its `text-2xs` heading row.
-fn panel_section(key: String, title: &str, p: &Palette) -> El {
+pub(crate) fn panel_section(key: String, title: &str, p: &Palette) -> El {
     col().key(key).px(8.0).pt(8.0).pb(10.0).child(
         row().min_h(32.0).mb(4.0).px(10.0).center_y().child(
             text(title.to_owned())

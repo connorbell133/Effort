@@ -6,6 +6,7 @@ mod code_block;
 mod dashboard;
 mod engine;
 mod fixture;
+mod inspector;
 mod integrations;
 mod live;
 mod model;
@@ -19,6 +20,8 @@ mod terminal;
 mod theme;
 mod tool_rows;
 mod transcript_markdown;
+mod transcript_rows;
+mod transcript_view;
 mod view;
 mod worker_actions;
 
@@ -48,6 +51,7 @@ pub struct Shell {
     /// The workspace panel: its open tab, whether the docked panel was closed, whether the
     /// narrow sheet is open, and whether the open burst's Config disclosure is expanded.
     panel: Panel,
+    inspector: inspector::Inspector,
     /// The sidebar's two open states, kept apart as `SidebarProvider` keeps them, and the wide
     /// window's chosen width.
     sidebar: sidebar::Sidebar,
@@ -85,6 +89,7 @@ pub struct Shell {
     code: code_block::Blocks,
     /// Activity disclosures for the current worker.
     tool_rows: tool_rows::Disclosures,
+    transcript_controls: transcript_view::Controls,
 }
 
 /// `RightPanelTabs`'s surfaces.
@@ -109,6 +114,7 @@ impl Shell {
             menu: None,
             worker_selection: Default::default(),
             live: None,
+            inspector: Default::default(),
             changes: changes::Changes::default(),
             operator: operator::Operator::default(),
             notes: Default::default(),
@@ -123,6 +129,7 @@ impl Shell {
             terminal: Default::default(),
             code: Default::default(),
             tool_rows: Default::default(),
+            transcript_controls: Default::default(),
             grain: Pixels::from_rgba(
                 theme::GRAIN_TILE,
                 theme::GRAIN_TILE,
@@ -199,6 +206,9 @@ impl Shell {
     /// against the board again; a link the route refused stays refused and reads nothing.
     fn go(&mut self, to: Selection, tx: &mut Tx) {
         self.dismiss_archived_chat();
+        if self.global_setup.guide_open {
+            self.global_setup.close_page();
+        }
         let next = match &to {
             Selection::Open(t) | Selection::Unresolved(t, _) => Some(t),
             Selection::None | Selection::Project(..) | Selection::NewEffort(_) => None,
@@ -211,6 +221,8 @@ impl Shell {
             // blocks wrapped again.
             self.code = Default::default();
             self.tool_rows = Default::default();
+            self.inspector.reset_work();
+            self.transcript_controls.leave();
         }
         self.keep_scroll(next, tx);
         // The renderer swaps its route at once. Rune fades out what an input's commit removes,
@@ -306,6 +318,7 @@ fn shell() -> AppSpec<Shell> {
                 | s.poll_mic(now, tx)
                 | s.poll_terminal(tx)
                 | s.poll_code(now)
+                | s.transcript_controls.poll(now)
         }),
         on_key: Some(navigation::on_key),
         ..AppSpec::new(
