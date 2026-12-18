@@ -472,7 +472,9 @@ fn picker(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
                 .child(text("All models").font(XS_MEDIUM).color(p.muted).grow(1.0).a11y_hidden())
                 .child(text(hidden.to_string()).font(XS).color(p.muted).a11y_hidden())
                 .on_press(move |s: &mut Shell, _: &mut Tx| {
-                    if s.composer.picker && s.composer_target(&target) {s.composer.favorites_unfolded=!s.composer.favorites_unfolded;}
+                    if s.composer.picker && s.composer_target(&target) {
+                        s.composer.favorites_unfolded = !s.composer.favorites_unfolded;
+                    }
                 }));
         }
     }
