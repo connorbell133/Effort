@@ -1,5 +1,12 @@
-//! Pure layout and Copy intents for recorded user and assistant rows. The timeline owns scrolling,
+//! Pure layout and action intents for projected transcript rows. The timeline owns scrolling,
 //! body rendering and input dispatch. This module does not read files or write the clipboard.
+
+#[path = "transcript_rows/placement.rs"]
+pub mod placement;
+#[path = "transcript_rows/presentation.rs"]
+pub mod presentation;
+#[path = "transcript_rows/projected.rs"]
+pub mod projected;
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -10,9 +17,18 @@ use crate::model::{Author, Line, Target, item_key};
 pub enum Kind {
     User,
     Assistant,
+    Sent,
+    Tool,
+    Actions,
+    System,
+    Output,
+    Thinking,
+    Raw,
+    /// Old native fixture or screen rows with no projected role.
     Boundary,
 }
 
+#[derive(Clone, Copy)]
 pub struct Message<'a> {
     pub kind: Kind,
     pub id: Option<&'a str>,
@@ -25,7 +41,9 @@ impl<'a> From<&'a Line> for Message<'a> {
         let kind = match line.author {
             Author::You => Kind::User,
             Author::Assistant => Kind::Assistant,
-            Author::Sent(_) | Author::Worker => Kind::Boundary,
+            Author::Sent(_) => Kind::Sent,
+            Author::Worker if line.tool.is_some() => Kind::Tool,
+            Author::Worker => Kind::Boundary,
         };
         Self {
             kind,
@@ -113,13 +131,16 @@ pub struct Row<'a> {
     pub body: Cow<'a, str>,
     pub uploads: Vec<Upload<'a>>,
     pub at: Option<&'a str>,
+    pub action_work_entry: bool,
     source: &'a str,
-    copy_key: Option<String>,
+    actions: Vec<projected::Action<'a>>,
+    key: Option<String>,
+    has_copy_slot: bool,
 }
 
 impl Row<'_> {
     pub fn metadata_visible(&self, state: Reveal) -> bool {
-        (self.copy_key.is_some() || self.at.is_some())
+        ((self.has_copy_slot && self.key.is_some()) || self.at.is_some())
             && (state.row_hovered || state.metadata_focused || state.coarse_pointer)
     }
 }
@@ -132,11 +153,13 @@ pub struct CopyControl {
 }
 
 #[derive(Clone)]
-pub struct CopyTarget {
+pub struct ControlTarget {
     pub scope: Target,
     pub generation: u64,
     pub control_id: String,
 }
+
+pub type CopyTarget = ControlTarget;
 
 /// Execute only from explicit button activation. Keep focus on its existing owner.
 pub struct CopyIntent<'a> {
@@ -171,7 +194,9 @@ impl<'a> Timeline<'a> {
             .enumerate()
             .map(|(i, message)| {
                 let kind = message.kind;
-                let same = |other: &Message<'_>| kind != Kind::Boundary && other.kind == kind;
+                let same = |other: &Message<'_>| {
+                    matches!(kind, Kind::User | Kind::Assistant) && other.kind == kind
+                };
                 let grouped_previous = i > 0 && same(&messages[i - 1]);
                 let grouped_next = messages.get(i + 1).is_some_and(same);
                 let at = message
@@ -180,16 +205,15 @@ impl<'a> Timeline<'a> {
                     .filter(|_| kind == Kind::User || (kind == Kind::Assistant && !grouped_next));
                 let has_copy_slot = kind == Kind::User
                     || (kind == Kind::Assistant && !grouped_next && !trim(message.text).is_empty());
-                let copy_key = message
+                let key = message
                     .id
                     .filter(|id| {
                         worker_scope
-                            && has_copy_slot
                             && !trim(id).is_empty()
                             && !id.chars().any(char::is_control)
                             && !duplicates.contains(id)
                     })
-                    .map(|id| format!("{}:copy", item_key("message", target, id)));
+                    .map(|id| item_key("message", target, id));
                 let metadata_height = if has_copy_slot {
                     width.copy_height()
                 } else if at.is_some() {
@@ -219,7 +243,10 @@ impl<'a> Timeline<'a> {
                         if grouped_next { 0 } else { 6 },
                         2 + if grouped_next { 4 } else { 8 },
                     ),
-                    Kind::Boundary => (0, 0, 0), // The work/sent/raw owners retain their existing layout.
+                    Kind::System => (8, 0, 16), // py-2 plus the outer pb-2.
+                    Kind::Output | Kind::Thinking | Kind::Raw | Kind::Actions => (0, 0, 8),
+                    Kind::Sent => (0, 0, 16),
+                    Kind::Tool | Kind::Boundary => (0, 0, 0), // Existing work/screen layout.
                 };
                 Row {
                     kind,
@@ -229,8 +256,11 @@ impl<'a> Timeline<'a> {
                     body,
                     uploads,
                     at,
-                    copy_key,
+                    key,
+                    has_copy_slot,
                     source: message.text,
+                    actions: Vec::new(),
+                    action_work_entry: false,
                     geometry: Geometry {
                         top,
                         metadata_gap,
@@ -252,10 +282,13 @@ impl<'a> Timeline<'a> {
         let source = match row.kind {
             Kind::User => "your message to",
             Kind::Assistant => "the recorded reply from",
-            Kind::Boundary => return None,
+            _ => return None,
         };
+        if !row.has_copy_slot {
+            return None;
+        }
         Some(CopyControl {
-            id: row.copy_key.clone()?,
+            id: format!("{}:copy", row.key.as_deref()?),
             name: "Copy message",
             help: format!(
                 "Copies {source} {worker} in {effort} on host {} to the clipboard.",
@@ -268,10 +301,11 @@ impl<'a> Timeline<'a> {
         if activation.scope != *self.target || activation.generation != self.generation {
             return None;
         }
+        let key = activation.control_id.strip_suffix(":copy")?;
         let row = self
             .rows
             .iter()
-            .find(|row| row.copy_key.as_deref() == Some(&activation.control_id))?;
+            .find(|row| row.has_copy_slot && row.key.as_deref() == Some(key))?;
         Some(CopyIntent { text: row.source })
     }
 }
