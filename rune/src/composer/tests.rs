@@ -187,6 +187,13 @@ fn actual_composer_controls_scope_draft_and_intents() {
         drawer,
         [card[0] + 22.0, card[1] - 44.0, card[2] - 44.0, 44.0],
     );
+    assert_rect(
+        bounds(
+            &rt,
+            crate::model::item_key("composer-command", &a, "/status-local"),
+        ),
+        [drawer[0] + 8.0, drawer[1] + 8.0, drawer[2] - 16.0, 28.0],
+    );
     evidence(&rt, "local-commands");
     press(&mut rt, Key::Enter);
     assert_eq!(
@@ -409,4 +416,460 @@ fn owner_ambiguity_invalidates_only_the_exact_cached_composer() {
         composer.available_models(&scope.target).is_none(),
         "retired scope cannot accept a late reply"
     );
+}
+
+fn assert_favorite_ink(rt: &mut rune::Runtime<Shell>, control: &str, filled: bool) {
+    let box_ = bounds(rt, control.to_owned());
+    let icon_name = if filled {
+        "model-favorite-star-filled"
+    } else {
+        "model-favorite-star"
+    };
+    let ink = rt
+        .frame_snapshot(0.0)
+        .snapshot
+        .commands
+        .into_iter()
+        .find_map(|command| match command {
+            rune::PaintCommand::Icon {
+                name, rect, tint, ..
+            } if name == icon_name
+                && rect[0] >= box_[0]
+                && rect[1] >= box_[1]
+                && rect[0] + rect[2] <= box_[0] + box_[2]
+                && rect[1] + rect[3] <= box_[1] + box_[3] =>
+            {
+                tint
+            }
+            _ => None,
+        });
+    // Actual retained dark Electron screenshots showed #a3a3a3 ink in the middle
+    // of both the outlined and filled stars, while the shape distinguishes membership.
+    assert_eq!(ink, Some(crate::theme::Palette::new(true).muted));
+}
+
+#[test]
+fn model_favorites_use_only_local_global_preferences_and_keep_worker_drafts() {
+    const OWNER: &str = include_str!("../../../tests/fixtures/rune/composer-favorites/owner.py");
+    let dir =
+        std::env::temp_dir().join(format!("composer-favorites-fixture-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let local_log = dir.join("local.jsonl");
+    let peer_log = dir.join("studio.jsonl");
+    for path in [
+        &local_log,
+        &peer_log,
+        &local_log.with_extension("refuse"),
+        &local_log.with_extension("missing"),
+        &local_log.with_extension("intervene"),
+        &local_log.with_extension("favorites.json"),
+    ] {
+        let _ = std::fs::remove_file(path);
+    }
+    let mut rt = window_sized((1280.0, 800.0));
+    rt.update(|s, _| s.appearance.prefs.mode = crate::settings::appearance::Mode::Dark);
+    rt.frame(0.0);
+    let argv = |host: &str, path: &std::path::Path| {
+        ["python3", "-c", OWNER, host, path.to_str().unwrap()]
+            .map(String::from)
+            .to_vec()
+    };
+    rt.update(|s, _| {
+        s.connect(
+            vec![
+                ("local".into(), argv("local", &local_log)),
+                ("studio".into(), argv("studio", &peer_log)),
+            ],
+            std::sync::Arc::new(|| {}),
+        )
+    });
+    let local = Target::worker("local", "Atlas", "block:a");
+    let peer = Target::worker("studio", "Atlas", "block:a");
+    for target in [&local, &peer] {
+        pump(&mut rt, "synthetic boards", |nodes| {
+            node(nodes, &target.session_target().key("session")).is_some()
+        });
+    }
+    let star =
+        |target: &Target, key: &str| crate::model::item_key("composer-model-favorite", target, key);
+    let option =
+        |target: &Target, id: &str| crate::model::item_key("composer-model-option", target, id);
+    let open = |rt: &mut rune::Runtime<Shell>, target: &Target| {
+        rt.update(|s, tx| s.open(target.clone(), tx));
+        rt.frame(0.0);
+        pump(rt, "worker's projected model", |nodes| {
+            node(nodes, &target.key("model")).is_some_and(|n| {
+                n["name"]
+                    .as_str()
+                    .is_some_and(|name| name.contains(&format!("{} One", target.host)))
+            })
+        });
+        act(rt, &target.key("model"), Action::Click);
+    };
+    let saved = || -> Vec<String> {
+        std::fs::read_to_string(local_log.with_extension("favorites.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    };
+    rt.update(|s, _| {
+        s.drafts
+            .entry(local.clone())
+            .or_default()
+            .replace_text("Local draft café");
+        s.drafts
+            .entry(peer.clone())
+            .or_default()
+            .replace_text("Peer draft");
+    });
+    open(&mut rt, &local);
+    let two = star(&local, "codex/shared-two");
+    let one = star(&local, "codex/shared-one");
+    pump(&mut rt, "Local favorites", |nodes| {
+        node(nodes, &two).is_some()
+    });
+    let nodes = tree(&rt);
+    assert_eq!(
+        two,
+        "composer-model-favorite:local:Atlas:block%3Aa:codex%2Fshared-two"
+    );
+    assert_eq!(
+        option(&local, "shared-two"),
+        "composer-model-option:local:Atlas:block%3Aa:shared-two"
+    );
+    let local_star = node(&nodes, &two).unwrap();
+    assert_eq!(local_star["role"], "button");
+    assert_eq!(local_star["name"], "Add Codex · local Two to favorites");
+    assert_eq!(
+        local_star["description"],
+        "Save the global favorite for Codex · local Two (shared-two) in This Mac's settings. Does not select a model or send the draft to Same in Atlas on host local."
+    );
+    let local_row = node(&nodes, &option(&local, "shared-two")).unwrap();
+    assert_eq!(local_row["name"], "Codex · local Two");
+    assert_eq!(local_row["role"], "list-box-option");
+    assert!(
+        local_row["description"]
+            .as_str()
+            .unwrap()
+            .contains("Same in Atlas on host local")
+    );
+    assert!(node(&nodes, &star(&peer, "claude/shared-two")).is_none());
+    let search_node = node(&nodes, &local.key("composer-model-search")).unwrap();
+    assert_eq!(search_node["name"], "Search models");
+    assert_eq!(
+        search_node["description"],
+        "Filter the models offered for Same in Atlas on host local. Down moves to model options; Right moves to effort options."
+    );
+    let effort_node = node(
+        &nodes,
+        &crate::model::item_key("composer-effort-option", &local, "high"),
+    )
+    .unwrap();
+    assert_eq!(effort_node["name"], "High");
+    assert_eq!(
+        effort_node["description"],
+        "Set reasoning effort to High for Same in Atlas on host local. The draft remains unchanged."
+    );
+    rt.frame(0.5);
+    let picker = bounds(&rt, local.key("composer-model-picker"));
+    let favorite_row = bounds(
+        &rt,
+        crate::model::item_key("composer-model-row", &local, "shared-two"),
+    );
+    let star_bounds = bounds(&rt, two.clone());
+    assert_rect(
+        favorite_row,
+        [picker[0] + 5.0, picker[1] + 91.75, 312.0, 43.75],
+    );
+    assert_rect(
+        star_bounds,
+        [
+            star_bounds[0],
+            favorite_row[1] + (favorite_row[3] - 24.0) / 2.0,
+            24.0,
+            24.0,
+        ],
+    );
+    assert_favorite_ink(&mut rt, &two, false);
+    evidence(&rt, "favorites-local");
+    // A model ID shared by the peer's harness cannot activate a stale row from that harness.
+    rt.update(|s, _| s.choose_offered(&local, "claude", Pick::Model("shared-two".into())));
+
+    // The favorite controls are separate siblings: neither clicking nor Return on the star
+    // may choose a model. An intervening owner invalidation makes the first read stale, so the
+    // mutation must read again and preserve the external favorite. Queue both explicit writes.
+    std::fs::write(
+        local_log.with_extension("intervene"),
+        json!("opencode/concurrent").to_string(),
+    )
+    .unwrap();
+    act(&mut rt, &two, Action::Click);
+    act(&mut rt, &one, Action::Focus);
+    press(&mut rt, Key::Enter);
+    let expected = [
+        "claude/shared-two",
+        "opencode/other",
+        "opencode/concurrent",
+        "codex/shared-two",
+        "codex/shared-one",
+    ];
+    pump(&mut rt, "serialized Local writes", |_| saved() == expected);
+    assert_eq!(
+        read(&mut rt, |s| s.drafts[&local].text.clone()),
+        "Local draft café"
+    );
+    assert_eq!(
+        read(&mut rt, |s| s.drafts[&peer].text.clone()),
+        "Peer draft"
+    );
+    let disclosure = local.key("composer-model-all");
+    let disclosure_node = node(&tree(&rt), &disclosure).unwrap();
+    assert_eq!(disclosure_node["role"], "button");
+    assert_eq!(disclosure_node["name"], "All models");
+    assert_eq!(
+        disclosure_node["description"],
+        "Shows or hides other models offered for Same in Atlas on host local. Favorites and the current model remain visible."
+    );
+    assert!(node(&tree(&rt), &option(&local, "shared-three")).is_none());
+    assert!(!read(&mut rt, |s| s.composer.favorites_unfolded));
+    act(&mut rt, &disclosure, Action::Focus);
+    assert!(crate::tests::has_state(
+        &node(&tree(&rt), &disclosure).unwrap(),
+        "focused"
+    ));
+    // Exactly one focused Return unfolds this worker's list and is consumed before any default
+    // activation. In particular, it must not send the selected model or the existing draft.
+    press(&mut rt, Key::Enter);
+    rt.frame(0.5);
+    assert!(read(&mut rt, |s| s.composer.favorites_unfolded));
+    assert!(node(&tree(&rt), &option(&local, "shared-three")).is_some());
+    assert!(node(&tree(&rt), &option(&peer, "shared-three")).is_none());
+    assert_eq!(
+        read(&mut rt, |s| s.nav.open_target().cloned()),
+        Some(local.clone())
+    );
+    assert_eq!(
+        read(&mut rt, |s| s.drafts[&local].text.clone()),
+        "Local draft café"
+    );
+    assert_eq!(
+        read(&mut rt, |s| s.drafts[&peer].text.clone()),
+        "Peer draft"
+    );
+    let wire = std::fs::read_to_string(&local_log).unwrap();
+    let ops = wire
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        ops.iter().filter(|row| row["op"] == "settings.set").count(),
+        2
+    );
+    assert!(!ops.iter().any(|row| row["op"] == "block.send"));
+    let first_write = ops
+        .iter()
+        .position(|row| row["op"] == "settings.set")
+        .unwrap();
+    assert!(
+        ops[..first_write]
+            .iter()
+            .filter(|row| row["op"] == "settings.global")
+            .count()
+            >= 3
+    );
+    let initial_write: serde_json::Value =
+        serde_json::from_str(ops[first_write]["params"]["value"].as_str().unwrap()).unwrap();
+    assert!(
+        initial_write
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|value| value == "opencode/concurrent")
+    );
+    assert!(
+        !std::fs::read_to_string(&peer_log)
+            .unwrap()
+            .contains("block.send")
+    );
+    // Pointer activation uses the same scoped toggle and still collapses the list.
+    act(&mut rt, &disclosure, Action::Click);
+    assert!(!read(&mut rt, |s| s.composer.favorites_unfolded));
+    assert!(node(&tree(&rt), &option(&local, "shared-three")).is_none());
+    act(&mut rt, &local.key("composer-model-search"), Action::Focus);
+    press(&mut rt, Key::Text("three".into()));
+    let nodes = tree(&rt);
+    assert!(node(&nodes, &option(&local, "shared-one")).is_none());
+    assert!(
+        node(&nodes, &option(&local, "shared-three")).unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .contains("Shortcut ⌘1")
+    );
+    press(&mut rt, Key::Escape);
+    open(&mut rt, &peer);
+    let peer_two = star(&peer, "claude/shared-two");
+    let peer_one = star(&peer, "claude/shared-one");
+    pump(
+        &mut rt,
+        "peer uses Mac favorites for actual Claude harness",
+        |nodes| node(nodes, &peer_two).is_some(),
+    );
+    let nodes = tree(&rt);
+    assert_eq!(
+        peer_two,
+        "composer-model-favorite:studio:Atlas:block%3Aa:claude%2Fshared-two"
+    );
+    assert_eq!(
+        option(&peer, "shared-two"),
+        "composer-model-option:studio:Atlas:block%3Aa:shared-two"
+    );
+    let peer_star = node(&nodes, &peer_two).unwrap();
+    assert_eq!(peer_star["role"], "button");
+    assert_eq!(
+        peer_star["name"],
+        "Remove Claude Code · studio Two from favorites"
+    );
+    assert_eq!(
+        peer_star["description"],
+        "Remove the global favorite for Claude Code · studio Two (shared-two) in This Mac's settings. Does not select a model or send the draft to Same in Atlas on host studio."
+    );
+    assert_eq!(
+        node(&nodes, &peer_one).unwrap()["name"],
+        "Add Claude Code · studio One to favorites"
+    );
+    assert_eq!(
+        node(&nodes, &option(&peer, "shared-two")).unwrap()["name"],
+        "Claude Code · studio Two"
+    );
+    assert!(node(&nodes, &two).is_none());
+    rt.frame(0.5);
+    assert_favorite_ink(&mut rt, &peer_two, true);
+    assert_favorite_ink(&mut rt, &peer_one, false);
+    let peer_picker = bounds(&rt, peer.key("composer-model-picker"));
+    // Reference's optional speed footer adds a one-point layout border.
+    assert_eq!(peer_picker, [305.0, 344.0, 498.0, 393.0]);
+    assert_eq!(
+        bounds(&rt, peer.key("composer-model-search")),
+        [318.0, 354.0, 296.0, 26.0]
+    );
+    let fast = crate::model::item_key("composer-fast-option", &peer, "Fast");
+    let standard = crate::model::item_key("composer-fast-option", &peer, "Standard");
+    let nodes = tree(&rt);
+    let fast_node = node(&nodes, &fast).unwrap();
+    assert_eq!(fast_node["role"], "radio-button");
+    assert_eq!(fast_node["name"], "Fast");
+    assert_eq!(
+        fast_node["description"],
+        "Set Fast mode for Same in Atlas on host studio. The draft remains unchanged."
+    );
+    assert!(crate::tests::has_state(&fast_node, "checked"));
+    let fast_bounds = bounds(&rt, fast);
+    let standard_bounds = bounds(&rt, standard);
+    assert_eq!(fast_bounds[3], 24.0);
+    assert_eq!(fast_bounds[1], standard_bounds[1]);
+    assert!(fast_bounds[0] > standard_bounds[0]);
+    evidence(&rt, "favorites-studio-fast");
+    std::fs::write(local_log.with_extension("refuse"), "fixture refusal").unwrap();
+    act(&mut rt, &peer_two, Action::Click);
+    let local_rows = || {
+        std::fs::read_to_string(&local_log)
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .collect::<Vec<_>>()
+    };
+    pump(
+        &mut rt,
+        "owner refusal followed by authoritative refresh",
+        |nodes| {
+            local_rows()
+                .iter()
+                .filter(|row| row["op"] == "settings.set")
+                .count()
+                == 3
+                && node(nodes, &peer_two).is_some_and(|n| {
+                    n["name"]
+                        .as_str()
+                        .is_some_and(|name| name.contains("Remove"))
+                })
+        },
+    );
+    assert_eq!(saved(), expected);
+    assert_eq!(
+        read(&mut rt, |s| s.drafts[&peer].text.clone()),
+        "Peer draft"
+    );
+    let notice = peer.key("composer-favorite-status");
+    pump(&mut rt, "the unconfirmed change is announced", |nodes| {
+        node(nodes, &notice)
+            .is_some_and(|n| n["name"] == "The favorite change was not confirmed by This Mac.")
+    });
+    rt.frame(0.5);
+    let notice_node = node(&tree(&rt), &notice).unwrap();
+    assert_eq!(notice_node["role"], "status");
+    let notice_box = bounds(&rt, notice.clone());
+    assert_rect(notice_box, [888.0, 85.0, 360.0, notice_box[3]]);
+    assert_eq!(
+        bounds(&rt, peer.key("composer-model-picker")),
+        peer_picker,
+        "Showing a refused favorite change must not move the picker"
+    );
+    assert_eq!(
+        bounds(&rt, peer.key("composer-model-search")),
+        [318.0, 354.0, 296.0, 26.0]
+    );
+    assert_favorite_ink(&mut rt, &peer_two, true);
+    let dismiss = peer.key("composer-favorite-status-dismiss");
+    assert_eq!(node(&tree(&rt), &dismiss).unwrap()["name"], "Dismiss");
+    act(&mut rt, &dismiss, Action::Click);
+    pump(&mut rt, "refusal notice dismissed", |nodes| {
+        node(nodes, &notice).is_none()
+    });
+    assert!(node(&tree(&rt), &peer_two).is_some());
+    assert_eq!(saved(), expected);
+    assert_eq!(
+        read(&mut rt, |s| s.drafts[&peer].text.clone()),
+        "Peer draft"
+    );
+    assert_eq!(
+        local_rows()
+            .iter()
+            .filter(|row| row["op"] == "settings.set")
+            .count(),
+        3
+    );
+    // An older owner which offers the settings operations but omits this key must not
+    // turn an unknown saved list into an empty one and overwrite the Local preference.
+    press(&mut rt, Key::Escape);
+    std::fs::write(
+        local_log.with_extension("missing"),
+        "fixture missing setting",
+    )
+    .unwrap();
+    open(&mut rt, &peer);
+    pump(&mut rt, "missing favorite setting", |nodes| {
+        node(nodes, &peer.key("composer-favorite-status")).is_some_and(|n| {
+            n["name"]
+                .as_str()
+                .is_some_and(|name| name.contains("readable model favorites setting"))
+        })
+    });
+    assert!(node(&tree(&rt), &peer_two).is_none());
+    assert_eq!(
+        local_rows()
+            .iter()
+            .filter(|row| row["op"] == "settings.set")
+            .count(),
+        3
+    );
+    assert_eq!(saved(), expected);
+    assert!(!local_rows().iter().any(|r| r["op"] == "block.send"));
+    let peer_rows = std::fs::read_to_string(&peer_log).unwrap();
+    assert!(
+        !peer_rows.contains("settings.global")
+            && !peer_rows.contains("settings.set")
+            && !peer_rows.contains("block.send")
+    );
+    drop(rt);
+    let _ = std::fs::remove_dir_all(dir);
 }

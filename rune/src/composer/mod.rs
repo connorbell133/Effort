@@ -1,5 +1,6 @@
 //! The selected worker's harness discovery and composer choices. Discovery is ephemeral and
 //! scoped to the exact host, effort, block and Board harness; drafts belong to Shell's Target map.
+mod favorites;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -107,6 +108,8 @@ pub struct Composer {
     dismissed: Option<String>,
     highlighted: Option<(String, String)>,
     filter: TextEdit,
+    favorites: favorites::Favorites,
+    favorites_unfolded: bool,
     card: Option<(Target, f32)>,
     pending: HashMap<String, (Scope, Option<String>)>,
     /// A delivered /model line is not confirmation of the TUI applying it. Until the owner
@@ -145,6 +148,8 @@ impl Composer {
         self.dismissed = None;
         self.highlighted = None;
         self.filter.clear();
+        self.favorites.closed();
+        self.favorites_unfolded = false;
     }
     pub fn leave(&mut self) {
         self.reset(None);
@@ -152,6 +157,20 @@ impl Composer {
     fn is_for(&self, target: &Target) -> bool {
         self.scope.as_ref().is_some_and(|s| s.target == *target)
     }
+    pub(crate) fn favorite_refusal(&self, target: &Target) -> Option<&'static str> {
+        if self.picker && self.is_for(target) {
+            self.favorites.unconfirmed_write()
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn dismiss_favorite_refusal(&mut self, target: &Target) {
+        if self.favorite_refusal(target).is_some() {
+            self.favorites.dismiss_unconfirmed_write();
+        }
+    }
+
     fn available_models(&self, target: &Target) -> Option<&Models> {
         self.is_for(target)
             .then_some(self.models.as_ref())?
@@ -174,6 +193,33 @@ impl Composer {
         };
         search(commands, q, skill)
     }
+    // Use the same visible order for shortcuts and the rendered list. The current model
+    // remains visible beside favorites; searching shows every matching owner-projected row.
+    fn model_rows<'a>(&self, models: &'a Models) -> (Vec<&'a Model>, Option<(usize, usize)>) {
+        let mut rows: Vec<_> = filtered_models(models, &self.filter.text).collect();
+        let Some(favorites) = self.favorites.visible() else {
+            return (rows, None);
+        };
+        let favorite = |model: &Model| {
+            favorites::key(&models.harness, &model.id).is_some_and(|key| favorites.contains(&key))
+        };
+        if !self.filter.text.trim().is_empty() || !rows.iter().any(|model| favorite(model)) {
+            return (rows, None);
+        }
+        let current = models.current().map(|model| model.id.as_str());
+        let rest: Vec<_> = rows
+            .iter()
+            .copied()
+            .filter(|model| !favorite(model) && current != Some(model.id.as_str()))
+            .collect();
+        rows.retain(|model| favorite(model) || current == Some(model.id.as_str()));
+        let fold = (!rest.is_empty()).then_some((rows.len(), rest.len()));
+        if self.favorites_unfolded {
+            rows.extend(rest);
+        }
+        (rows, fold)
+    }
+
     fn active(&self, edit: &TextEdit, items: &[&Command]) -> usize {
         let q = query(edit).map(|(q, _)| q);
         self.highlighted
@@ -183,6 +229,7 @@ impl Composer {
             .unwrap_or(0)
     }
     pub fn update(&mut self, update: &Update) {
+        self.favorites.receive(update);
         match update {
             Update::Host { host, status }
                 if *status != HostStatus::Ready
@@ -245,6 +292,7 @@ impl Composer {
 
 impl Shell {
     pub fn composer_tick(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let favorites_changed = self.favorites_tick();
         let scope = self
             .nav
             .open_target()
@@ -274,10 +322,10 @@ impl Shell {
             self.composer.reset(scope.clone());
         }
         let Some(scope) = scope else {
-            return changed;
+            return changed || favorites_changed;
         };
         let Some(live) = &mut self.live else {
-            return changed;
+            return changed || favorites_changed;
         };
         let mut completed = Vec::new();
         for (id, (scope, expected_model)) in &self.composer.pending {
@@ -313,16 +361,18 @@ impl Shell {
                 self.composer.update(update);
             }
             tx.wake_after(std::time::Duration::from_secs(3));
-            return changed || news || !completed.is_empty();
+            return changed || favorites_changed || news || !completed.is_empty();
         }
         tx.wake_after(std::time::Duration::from_secs(3));
-        changed || !completed.is_empty()
+        changed || favorites_changed || !completed.is_empty()
     }
 
     fn composer_target(&self, target: &Target) -> bool {
         self.nav.open_target() == Some(target)
-            && self.nav.worker(target).is_some()
-            && self.composer.is_for(target)
+            && self.nav.worker(target).is_some_and(|worker| {
+                self.composer.scope.as_ref()
+                    == Some(&Scope::new(target.clone(), worker.harness.as_deref()))
+            })
     }
 
     pub fn composer_bare(&mut self, target: &Target) -> bool {
@@ -332,8 +382,7 @@ impl Shell {
         if self.nav.open_target() != Some(target) {
             return true;
         }
-        self.composer.picker = true;
-        self.composer.filter.clear();
+        self.open_model_favorites();
         if self.composer.available_models(target).is_some()
             && self.attachments.get(target).is_none_or(Vec::is_empty)
         {
@@ -344,6 +393,14 @@ impl Shell {
             self.operator.refused.insert(target.clone(), "Model or effort picker is unavailable or the draft contains files. The draft is kept; no command was sent.".into());
         }
         true
+    }
+
+    fn open_model_favorites(&mut self) {
+        self.composer.picker = true;
+        self.composer.filter.clear();
+        self.composer.favorites_unfolded = false;
+        self.composer.favorites.opened();
+        self.favorites_tick();
     }
 
     fn choice_blocked(&self, target: &Target) -> Option<String> {
@@ -385,13 +442,25 @@ impl Shell {
         let Some(model) = self
             .composer
             .available_models(target)
-            .and_then(|models| filtered_models(models, &self.composer.filter.text).nth(index))
+            .and_then(|models| self.composer.model_rows(models).0.get(index).copied())
         else {
             return false;
         };
         let pick = Pick::Model(model.id.clone());
         self.choose(target, pick);
         true
+    }
+
+    // A row's callback belongs to the harness whose catalog was rendered. The same bare model
+    // ID on another harness must not turn an obsolete row into a choice for the new harness.
+    fn choose_offered(&mut self, target: &Target, harness: &str, pick: Pick) {
+        if self
+            .composer
+            .available_models(target)
+            .is_some_and(|models| models.harness == harness)
+        {
+            self.choose(target, pick);
+        }
     }
 
     fn choose(&mut self, target: &Target, pick: Pick) {
