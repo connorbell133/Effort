@@ -1,8 +1,8 @@
 //! Native connection dialogs. Confirmation produces a single intent for the captured revision.
 
 use rune::{
-    El, SecretInput, SecretString, Shadow, Span, TextEdit, Tx, col, icon, row, secret_input, text,
-    text_input,
+    El, ScrollSpec, SecretInput, SecretString, Shadow, Span, TextEdit, Tx, col, icon, row,
+    secret_input, text, text_input,
 };
 
 use crate::engine::connections::{normalize_origin, valid_name};
@@ -170,6 +170,9 @@ pub(super) fn dialog<S: 'static>(
         .no_focus_ring()
         .w(width.min(576.0))
         .min_w(0.0)
+        .min_h(0.0)
+        .max_h_frac(0.8)
+        .scroll(ScrollSpec::default())
         .radius(16.0)
         .fill(p.bg)
         .border(1.0, p.popover_border)
@@ -200,10 +203,17 @@ pub(super) fn dialog<S: 'static>(
             "Based on saved revision {revision}. If this connection changes before confirmation, the change will be refused."
         )
     };
-    let revision_note = || {
-        text(revision_help.clone())
+    let revision_note = |compact| {
+        let message = if compact {
+            format!("Revision {revision}: changes before confirmation are refused.")
+        } else {
+            revision_help.clone()
+        };
+        text(message)
             .key(format!("{key}-revision"))
             .role("status")
+            .description(revision_help.clone())
+            .max_w_full()
             .wrap()
             .font(XS)
             .color(p.muted)
@@ -260,7 +270,7 @@ pub(super) fn dialog<S: 'static>(
         return popup
             .child(heading)
             .child(text(effect).wrap().font(SM).color(p.muted))
-            .child(revision_note())
+            .child(revision_note(false))
             .child(
                 row()
                     .gap(8.0)
@@ -399,7 +409,7 @@ pub(super) fn dialog<S: 'static>(
                 editor.password = SecretInput::empty();
             }
         });
-        row().gap(8.0).child(keep).child(forget)
+        (keep, forget)
     });
     let address_error = (!editor.address.text.trim().is_empty()
         && normalize_origin(&editor.address.text).is_none())
@@ -435,16 +445,55 @@ pub(super) fn dialog<S: 'static>(
             editor.review = true;
         }
     });
+    let hint = |message: &'static str| text(message).max_w_full().wrap().font(XS).color(p.muted);
+    let password_help = if let Some((keep, forget)) = credentials {
+        // The saved-password choices belong to the guidance they qualify. At
+        // the reference width they fit alongside its second line; on narrow
+        // dialogs the flex row wraps without hiding either credential control.
+        col()
+            .child(hint("On the host, rex-effort serve --password show prints it, setting one if there is none."))
+            .child(
+                row()
+                    .w_full()
+                    .min_w(0.0)
+                    .flex_wrap()
+                    .gaps(2.0, 8.0)
+                    .center_y()
+                    .child(hint("An address outside your tailnet needs one."))
+                    .child(keep)
+                    .child(forget),
+            )
+    } else {
+        hint(
+            "On the host, rex-effort serve --password show prints it, setting one if there is none. An address outside your tailnet needs one.",
+        )
+    };
     let password_group = col()
         .gap(6.0)
         .child(field("Password (if the host has one)", password, wide))
-        .child(
-            text("On the host, rex-effort serve --password show prints it, setting one if there is none. An address outside your tailnet needs one.")
-                .wrap()
-                .font(XS)
-                .color(p.muted),
+        .child(password_help);
+    let connection_help = if matches!(editor.change, Change::Add) {
+        hint(
+            "The name follows the host's efforts and blocks after @, as in main@studio. The address is what tailscale serve status prints on that host.",
         )
-        .children(credentials);
+    } else {
+        // The immutable revision is visible beside the address guidance, and
+        // the existing confirmation screen repeats the full conflict warning.
+        col()
+            .child(hint(
+                "The name follows the host's efforts and blocks after @, as in main@studio.",
+            ))
+            .child(
+                row()
+                    .w_full()
+                    .min_w(0.0)
+                    .flex_wrap()
+                    .gaps(2.0, 8.0)
+                    .center_y()
+                    .child(hint("Address: tailscale serve status."))
+                    .child(revision_note(true)),
+            )
+    };
     popup
         .child(header)
         .child(close)
@@ -460,9 +509,7 @@ pub(super) fn dialog<S: 'static>(
                 .font(XS)
                 .color(p.destructive)
         }))
-        .child(text("The name follows the host's efforts and blocks after @, as in main@studio. The address is what tailscale serve status prints on that host.")
-            .wrap().font(XS).color(p.muted))
-        .children((!matches!(editor.change, Change::Add)).then(revision_note))
+        .child(connection_help)
         .child(review)
 }
 
