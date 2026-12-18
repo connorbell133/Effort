@@ -482,6 +482,11 @@ impl Browser {
         };
         let client = &s.live.as_ref()?.client;
         let epoch = client.config_epoch("local", "project.inspect")?;
+        // The existing write journal persists before dispatch, but cannot settle
+        // an uncertain launch unless this same owner offers its receipt lookup.
+        if client.config_epoch("local", "provisioning.lookup") != Some(epoch) {
+            return None;
+        }
         if let Some(binding) = browser.binding
             && client.config_epoch("local", binding.operation) != Some(binding.epoch)
         {
