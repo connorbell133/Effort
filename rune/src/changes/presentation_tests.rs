@@ -43,7 +43,7 @@ fn open(rt: &mut Runtime<Shell>, path: &str) {
     rt.settle_all();
     rt.frame(0.0);
     assert!(has_state(
-        node(&tree(rt), &header).expect("file header"),
+        &node(&tree(rt), &header).expect("file header"),
         "expanded"
     ));
 }
@@ -231,7 +231,7 @@ fn patch_word_emphasis_and_syntax_are_paint_only_and_copy_preserves_source() {
     act(&mut rt, &format!("{base}:0:all:0"), Action::Focus);
     press(&mut rt, Key::PageDown);
     assert!(has_state(
-        node(&tree(&rt), &format!("{base}:1:all:0")).unwrap(),
+        &node(&tree(&rt), &format!("{base}:1:all:0")).unwrap(),
         "focused"
     ));
     act(
