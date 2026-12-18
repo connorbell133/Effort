@@ -2489,13 +2489,13 @@ for line in sys.stdin:
     elif op == "effort.diagnosis":
         answer({"session": params["effort"], "problems": ["Fixture warning: pending test configuration" if "upkeep-geometry" in log else "Fixture warning"]})
     elif op == "profiles":
-        answer([{"name": "backend", "agent": "codex", "default": True}])
+        answer([{"name": "backend", "agent": "codex", "default": True, "until": "report", "place": "worktree"}])
     elif op == "burst.check":
         advanced = "advanced" in log
-        skills = [{"name":"base-skill","path":"/fixture/base","source":"/fixture/base","available":False,"reason":"Fixture unavailable"}] if advanced else []
+        skills = [{"name":"base-skill","path":"/fixture/base","source":"/fixture/base","scope":"repo","delivery":None,"others":[],"available":False,"reason":"Fixture unavailable"}] if advanced else []
         if "/fixture/extra" in params.get("skills", []):
-            skills += [{"name":"extra-skill","path":"/fixture/extra","source":"/fixture/extra","available":True,"reason":""}]
-        offers = [{"name":"extra-skill","path":"/fixture/extra","source":"/fixture/extra"}] if advanced else []
+            skills += [{"name":"extra-skill","path":"/fixture/extra","source":"/fixture/extra","scope":"repo","delivery":"native","seen":"/fixture/extra","others":[],"available":True,"reason":""}]
+        offers = [{"name":"extra-skill","path":"/fixture/extra","source":"/fixture/extra","scope":"repo","delivery":"native"}] if advanced else []
         answer({"agent": "codex", "kind": "codex", "model": None, "model_source": "default", "skills": skills, "unavailable": ["base-skill"] if advanced else [], "discoverable": offers, "layout": {"policy": "ask" if advanced else "automatic", "checkout": params.get("dir", params.get("repo", "/fixture/checkout")), "role": "writer", "refused": None}})
     elif op == "burst.create":
         with open(log, "a") as out:
@@ -3616,7 +3616,45 @@ fn advanced_dashboard_burst_binds_launch_to_checked_dependency_and_run_only_skil
     act(&mut rt, &atlas.key("dashboard-burst"), Action::Click);
     let extra = model::item_key("burst-add-skill", &atlas, "/fixture/extra");
     let base = model::item_key("burst-skill", &atlas, "/fixture/base");
-    pump(&mut rt, "Initial plan", |n| node(n, &extra).is_some());
+    let skill_picker = atlas.key("burst-add-skill-picker");
+    pump(&mut rt, "Initial plan", |n| {
+        node(n, &skill_picker).is_some()
+    });
+    for (trigger, expected_count) in [
+        ("burst-profiles", 1),
+        ("burst-checkout", 8),
+        ("burst-run", 2),
+    ] {
+        let key = atlas.key(trigger);
+        assert_eq!(
+            rect(&rt, &key)[2..],
+            [462.0, 28.0],
+            "{trigger} compact trigger"
+        );
+        act(&mut rt, &key, Action::Click);
+        let popup = format!("{key}-options");
+        pump(&mut rt, "Native select listbox", |n| {
+            node(n, &popup).is_some()
+        });
+        let nodes = tree(&rt);
+        let option_nodes: Vec<_> = nodes
+            .iter()
+            .filter(|x| {
+                x["role"] == "list-box-option"
+                    && x["key"].as_str().is_some_and(|k| k.starts_with("burst-"))
+            })
+            .collect();
+        assert_eq!(option_nodes.len(), expected_count, "{trigger}");
+        assert!((rect(&rt, &popup)[2] - 462.0).abs() < 0.1);
+        for option in option_nodes {
+            assert_eq!(
+                rect(&rt, option["key"].as_str().unwrap())[2..],
+                [452.0, 28.0]
+            );
+        }
+        press(&mut rt, Key::Escape);
+        assert!(node(&tree(&rt), &popup).is_none());
+    }
     act(&mut rt, &atlas.key("burst-task"), Action::Focus);
     press(&mut rt, Key::Text("Synthetic advanced task".into()));
     act(&mut rt, &atlas.key("burst-name"), Action::Focus);
@@ -3624,12 +3662,15 @@ fn advanced_dashboard_burst_binds_launch_to_checked_dependency_and_run_only_skil
     let nodes = tree(&rt);
     assert!(node(&nodes, &atlas.key("burst-start")).is_some_and(|x| has_state(&x, "disabled")));
     assert!(node(&nodes, &atlas.key("burst-stale-plan")).is_some());
-    act(
-        &mut rt,
-        &model::item_key("burst-after", &atlas, "a"),
-        Action::Click,
-    );
+    act(&mut rt, &atlas.key("burst-run"), Action::Click);
+    let after = model::item_key("burst-after", &atlas, "a");
+    pump(&mut rt, "Run options", |n| node(n, &after).is_some());
+    act(&mut rt, &after, Action::Click);
     pump(&mut rt, "Checked predecessor", |n| {
+        node(n, &skill_picker).is_some()
+    });
+    act(&mut rt, &skill_picker, Action::Click);
+    pump(&mut rt, "Run-only skill options", |n| {
         node(n, &extra).is_some()
     });
     act(&mut rt, &extra, Action::Click);
@@ -3801,10 +3842,29 @@ fn checkout_lane_actions_confirm_exact_identity_before_fake_owner_dispatch() {
             assert!(node(&tree(&rt), &confirm).is_some_and(|n| !has_state(&n, "disabled")));
         }
         act(&mut rt, &confirm, Action::Click);
-        let result = model::item_key("checkout-action-result", &atlas, path);
-        pump(&mut rt, "Fake owner result", |n| {
-            node(n, &result).is_some_and(|x| x["name"] == "Fixture checkout result")
+        let toast = model::item_key("checkout-action-toast-item", &atlas, path);
+        pump(&mut rt, "Fake owner result notification", |n| {
+            node(n, &toast).is_some_and(|x| x["name"] == "Fixture checkout result")
         });
+        let recovery_id = read(&mut rt, |s| {
+            s.live
+                .as_ref()
+                .unwrap()
+                .client
+                .submissions()
+                .iter()
+                .find(|e| e.op == "checkout.action" && e.params["path"] == path)
+                .unwrap()
+                .id
+                .clone()
+        });
+        act(
+            &mut rt,
+            &model::item_key("checkout-recovery-open", &atlas, &recovery_id),
+            Action::Click,
+        );
+        let result = model::item_key("checkout-action-result", &atlas, path);
+        assert!(node(&tree(&rt), &result).is_some_and(|x| x["name"] == "Fixture checkout result"));
         let records: Vec<Value> = std::fs::read_to_string(&log)
             .unwrap()
             .lines()

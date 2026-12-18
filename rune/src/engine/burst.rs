@@ -64,6 +64,10 @@ pub struct Skill {
     pub source: String,
     pub available: bool,
     pub reason: String,
+    pub scope: Option<String>,
+    pub delivery: Option<String>,
+    pub seen: Option<String>,
+    pub others: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,6 +75,8 @@ pub struct SkillOffer {
     pub name: String,
     pub path: String,
     pub source: String,
+    pub scope: Option<String>,
+    pub delivery: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,6 +85,8 @@ pub struct BurstCheck {
     pub role: Option<String>,
     pub policy: Option<String>,
     pub branch: Option<String>,
+    pub base_commit: Option<String>,
+    pub others: Vec<String>,
     pub problems: Vec<String>,
     pub skills: Vec<Skill>,
     pub offers: Vec<SkillOffer>,
@@ -120,6 +128,15 @@ pub(super) fn parse(result: &Value) -> Option<BurstCheck> {
                 source: string(&s["source"])?,
                 available: s["available"].as_bool()?,
                 reason: string(&s["reason"])?,
+                scope: string(&s["scope"]),
+                delivery: string(&s["delivery"]),
+                seen: string(&s["seen"]),
+                others: s["others"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(string)
+                    .collect(),
             })
         })
         .collect::<Option<_>>()?;
@@ -139,6 +156,8 @@ pub(super) fn parse(result: &Value) -> Option<BurstCheck> {
                 name: string(&s["name"])?,
                 path: string(&s["path"])?,
                 source: string(&s["source"])?,
+                scope: string(&s["scope"]),
+                delivery: string(&s["delivery"]),
             })
         })
         .collect::<Option<_>>()?;
@@ -165,6 +184,14 @@ pub(super) fn parse(result: &Value) -> Option<BurstCheck> {
         role,
         policy,
         branch: layout.get("branch").and_then(string),
+        base_commit: layout.get("base_commit").and_then(string),
+        others: layout
+            .get("others")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(string)
+            .collect(),
         problems,
         skills,
         offers,

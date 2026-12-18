@@ -1041,6 +1041,11 @@ pub struct BurstProfile {
     pub name: String,
     pub agent: String,
     pub default: bool,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub until: Option<String>,
+    pub place: Option<String>,
+    pub model_warning: Option<String>,
 }
 
 fn burst_profiles(result: &Value) -> Option<Vec<BurstProfile>> {
@@ -1052,6 +1057,11 @@ fn burst_profiles(result: &Value) -> Option<Vec<BurstProfile>> {
                 name: string(&row["name"])?,
                 agent: string(&row["agent"])?,
                 default: row["default"].as_bool()?,
+                model: string(&row["model"]),
+                effort: string(&row["effort"]),
+                until: string(&row["until"]),
+                place: string(&row["place"]),
+                model_warning: string(&row["model_warning"]),
             })
         })
         .collect::<Option<_>>()?;

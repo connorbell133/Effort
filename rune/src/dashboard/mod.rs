@@ -50,6 +50,7 @@ pub struct Dashboard {
     pub(super) burst: Option<burst::Burst>,
     checkout_menu: Option<checkout_actions::Menu>,
     checkout_dialog: Option<checkout_actions::Dialog>,
+    checkout_notices: Vec<checkout_actions::Notice>,
     pub(super) burst_drafts: HashMap<Target, rune::TextEdit>,
     pub(super) burst_submitted: HashMap<Target, String>,
     /// Boards by host and effort name, as the engine last reported them.

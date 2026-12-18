@@ -28,7 +28,21 @@ pub(super) enum Dialog {
     Result {
         id: String,
         opener: String,
+        auto_close: bool,
     },
+}
+
+/// A newly dispatched operation may toast exactly once after its verified receipt lands.
+/// The journal itself remains independently reviewable after the toast expires.
+pub(super) struct Notice {
+    id: String,
+    owner: Target,
+    viewer: Target,
+    path: String,
+    title: String,
+    opener: String,
+    result: Option<String>,
+    since: Option<f64>,
 }
 
 fn anchor(viewer: &Target, lane: &str) -> String {
@@ -150,10 +164,25 @@ impl Shell {
             given.request(),
         ) {
             Ok(id) => {
+                let opener = anchor(&given.viewer, &given.lane);
+                self.dashboard
+                    .checkout_notices
+                    .retain(|n| n.owner != given.owner || n.path != given.path);
+                self.dashboard.checkout_notices.push(Notice {
+                    id: id.clone(),
+                    owner: given.owner.clone(),
+                    viewer: given.viewer.clone(),
+                    path: given.path.clone(),
+                    title: format!("{}: {}", given.action.label(), given.name),
+                    opener: opener.clone(),
+                    result: None,
+                    since: None,
+                });
                 self.dashboard.checkout_dialog = Some(Dialog::Result {
                     id,
-                    opener: anchor(&given.viewer, &given.lane),
-                })
+                    opener,
+                    auto_close: true,
+                });
             }
             Err(_) => {
                 self.dashboard.checkout_dialog = Some(Dialog::Confirm {
@@ -252,7 +281,7 @@ pub(crate) fn menu(s: &Shell, p: &Palette) -> Option<El> {
                 .autofocus().child(text("Review checkout action").font(SM).color(p.fg))
                 .on_press(move |s: &mut Shell, _: &mut Tx| {
                     s.dashboard.close_operator_popups();
-                    s.dashboard.checkout_dialog=Some(Dialog::Result{id:id.clone(),opener:opener.clone()});
+                    s.dashboard.checkout_dialog=Some(Dialog::Result{id:id.clone(),opener:opener.clone(),auto_close:false});
                 })));
         }
         let reason = blocked(s, &selected);
@@ -476,7 +505,7 @@ pub(crate) fn dialog(s: &Shell, p: &Palette) -> Option<El> {
                 p,
             ))
         }
-        Dialog::Result { id, opener } => {
+        Dialog::Result { id, opener, .. } => {
             let submitted = entry(s, id)?;
             let owner = Target::session(&submitted.host, submitted.params["effort"].as_str()?);
             let path = submitted.params["path"].as_str()?;
@@ -571,7 +600,80 @@ pub(super) fn recovery(s: &Shell, target: &Target, p: &Palette) -> Option<El> {
         let opener = item_key("checkout-recovery-open", target, &id);
         let open = opener.clone();
         card=card.child(small_button(opener,&format!("{} · {}",e.params["action"].as_str()?,path),format!("Review the recorded action for {path} in {} on host {}. Does not repeat the operation.",target.session,target.host),None,p)
-            .on_press(move |s: &mut Shell, _: &mut Tx| {s.dashboard.close_operator_popups();s.dashboard.checkout_dialog=Some(Dialog::Result{id:id.clone(),opener:open.clone()});}));
+            .on_press(move |s: &mut Shell, _: &mut Tx| {s.dashboard.close_operator_popups();s.dashboard.checkout_dialog=Some(Dialog::Result{id:id.clone(),opener:open.clone(),auto_close:false});}));
     }
     Some(card)
+}
+
+impl Shell {
+    pub(crate) fn poll_checkout_success(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let Some(live) = &self.live else {
+            return false;
+        };
+        let mut changed = false;
+        let mut fresh = Vec::new();
+        self.dashboard.checkout_notices.retain_mut(|notice| {
+            if notice.result.is_none() {
+                let Some(entry) = live.client.submissions().iter().find(|e| e.id == notice.id)
+                else {
+                    return false;
+                };
+                match &entry.state {
+                    State::Settled(result)
+                        if result["exitCode"].as_u64() == Some(0)
+                            && result["conflicts"].as_array().is_some_and(Vec::is_empty) =>
+                    {
+                        notice.result =
+                            Some(result["text"].as_str().unwrap_or_default().to_owned());
+                        notice.since = Some(now);
+                        fresh.push((
+                            notice.id.clone(),
+                            notice.viewer.clone(),
+                            notice.opener.clone(),
+                        ));
+                        changed = true;
+                    }
+                    State::Settled(_) | State::Refused(_) => return false,
+                    _ => return true,
+                }
+            }
+            let due = 5.0 - (now - notice.since.unwrap_or(now));
+            if due <= 0.0 {
+                changed = true;
+                false
+            } else {
+                tx.wake_after(std::time::Duration::from_secs_f64(due));
+                true
+            }
+        });
+        for (id, viewer, opener) in fresh {
+            if matches!(&self.dashboard.checkout_dialog,Some(Dialog::Result{id:shown,auto_close:true,..}) if shown==&id)
+            {
+                self.dashboard.checkout_dialog = None;
+                if self.nav.open_target() == Some(&viewer) {
+                    tx.focus(opener, false);
+                }
+            }
+        }
+        changed
+    }
+}
+
+pub(super) fn success_cards(s: &Shell, p: &Palette) -> Vec<El> {
+    use rune::Shadow;
+    s.dashboard.checkout_notices.iter().rev().filter_map(|notice| {
+        let output=notice.result.as_ref()?;
+        let owner=&notice.owner;let path=&notice.path;let id=notice.id.clone();
+        let mut card=col().key(item_key("checkout-action-toast",owner,path)).role("status").label(notice.title.clone())
+            .description(format!("{} for {path} in {} on host {}. Review the receipt on its owner dashboard.",notice.title,owner.session,owner.host))
+            .padding(14.0).gap(2.0).radius(8.0).fill(p.popover).border(1.0,p.popover_border).border_layout()
+            .box_shadow(Shadow{x:0.0,y:10.0,blur:30.0,spread:0.0,color:rune::Color::BLACK.alpha(0.25),inset:false})
+            .child(row().gap(8.0).center_y().child(icon(&theme::CIRCLE_CHECK,16.0).color(p.success_fg)).child(text(notice.title.clone()).font(SM_MEDIUM).color(p.fg)));
+        if s.nav.open_target()!=Some(owner){card=card.child(text(format!("{} on host {}",owner.session,owner.host)).font(theme::XS).color(p.muted));}
+        Some(card.child(text(output.clone()).key(item_key("checkout-action-toast-item",owner,path)).font(SM).color(p.muted).wrap())
+            .child(row().key(item_key("checkout-action-toast-dismiss",owner,path)).role("button").label("Dismiss")
+                .description(format!("Dismiss this notification for {path} in {} on host {}. The recorded owner result remains available.",owner.session,owner.host))
+                .focusable(true).focus_ring(2.0,-2.0,p.ring).pin(None,Some(-6.0),Some(-6.0),None).size(22.0,22.0).center().radius(11.0).fill(p.popover).border(1.0,p.popover_border).hover_fill(p.accent)
+                .child(icon(&theme::X,12.0).color(p.muted)).on_press(move |s:&mut Shell,_:&mut Tx|s.dashboard.checkout_notices.retain(|n|n.id!=id))))
+    }).collect()
 }

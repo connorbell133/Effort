@@ -1963,21 +1963,24 @@ pub(super) fn small_dialog_button(key: String, label: &str, about: &str, p: &Pal
 /// Success follows the owner operation as a scoped top-right toast, rather than retaining
 /// the preview indefinitely. The result item IDs stay stable across the layout change.
 pub fn success_toasts(s: &Shell, p: &Palette) -> Option<El> {
-    if !s.dashboard.successes.iter().any(|toast| toast.visible) {
+    let checkout_cards = super::checkout_actions::success_cards(s, p);
+    if checkout_cards.is_empty() && !s.dashboard.successes.iter().any(|toast| toast.visible) {
         return None;
     }
+    let reserved = checkout_cards.len().min(3);
     let mut stack = col()
         .key("upkeep-success-toasts")
         .pin(None, Some(85.0), Some(32.0), None)
         .w(360.0)
-        .gap(8.0);
+        .gap(8.0)
+        .children(checkout_cards.into_iter().take(3));
     for toast in s
         .dashboard
         .successes
         .iter()
         .rev()
         .filter(|t| t.visible)
-        .take(3)
+        .take(3 - reserved)
     {
         let target = &toast.target;
         let action = toast.action;

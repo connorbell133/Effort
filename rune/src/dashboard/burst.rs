@@ -1,13 +1,13 @@
 //! A host-scoped checked burst launch. The owner chooses and checks the checkout before
 //! the explicit launch, and its durable receipt resolves uncertain results.
 
-use rune::{El, ScrollSpec, TextEdit, Tx, col, row, text, text_input};
+use rune::{El, ScrollSpec, TextEdit, Tx, col, icon, row, text, text_input};
 
 use super::burst_choices::{self, CheckoutChoice, Choices};
 use crate::Shell;
 use crate::engine::{BurstCheck, BurstProfile, BurstSpec, Read, Update, recovery::State};
 use crate::model::{Target, item_key};
-use crate::theme::{self, Palette, SM};
+use crate::theme::{self, Palette, SM, SM_MEDIUM, XS, XS_MEDIUM};
 use crate::view::small_button;
 
 pub(crate) struct Burst {
@@ -19,6 +19,7 @@ pub(crate) struct Burst {
     requested: Option<BurstSpec>,
     inputs: Option<String>,
     error: Option<String>,
+    popup: Option<PickerPopup>,
 }
 
 impl Burst {
@@ -32,6 +33,7 @@ impl Burst {
             requested: None,
             inputs: None,
             error: None,
+            popup: None,
         }
     }
 }
@@ -304,76 +306,113 @@ pub(crate) fn view(s: &Shell, p: &Palette) -> Option<El> {
     let pending = s.burst_submission(target);
     let empty = TextEdit::default();
     let draft = s.dashboard.burst_drafts.get(target).unwrap_or(&empty);
-    let mut panel = col()
-        .gap(12.0)
-        .padding(24.0)
+    let name = s
+        .nav
+        .session(&target.host, &target.session)
+        .and_then(|session| session.label.as_deref())
+        .unwrap_or(&target.session);
+    let header = col()
+        .px(24.0)
+        .pt(24.0)
+        .pb(12.0)
+        .gap(8.0)
+        .key(target.key("burst-header"))
         .child(
             text("Start a burst")
-                .font(rune::tok::TextStyle::new(18.0, 600.0).lh(28.0))
-                .color(p.fg)
-                .role("heading"),
+                .key(target.key("burst-title"))
+                .role("heading")
+                .font(rune::tok::TextStyle::new(20.0, 600.0).lh(27.5))
+                .color(p.fg),
         )
         .child(
             text(format!(
-                "Launch a task in {} on host {} with the owner's checked checkout and skill plan.",
-                target.session, target.host
+                "A new agent block in {name}, started by the orchestrator."
             ))
+            .key(target.key("burst-description"))
             .font(SM)
             .color(p.muted)
             .wrap(),
         );
-    let mut profiles = col()
-        .gap(4.0)
-        .key(target.key("burst-profiles"))
-        .role("group")
-        .label("Burst profiles");
-    for profile in &burst.profiles {
-        let name = profile.name.clone();
-        let scope = target.clone();
-        let selected = burst.profile.as_ref() == Some(&name);
-        let button = small_button(
-            item_key("burst-profile", target, &name),
-            &name,
-            format!(
-                "Select the {} profile ({}) for {} on host {}.",
-                name, profile.agent, target.session, target.host
-            ),
-            None,
+    let mut panel = col()
+        .key(target.key("burst-panel"))
+        .gap(16.0)
+        .px(24.0)
+        .pt(4.0)
+        .pb(24.0);
+    let profile_name = burst.profile.clone().unwrap_or_default();
+    let mut profile_field = col()
+        .gap(6.0)
+        .child(field_label("Profile", p))
+        .child(picker_trigger(
+            burst,
+            Picker::Profile,
+            if profile_name.is_empty() {
+                "Reading profiles…".into()
+            } else {
+                profile_name.clone()
+            },
+            pending.is_some() || burst.profiles.is_empty(),
             p,
-        )
-        .checked(selected);
-        profiles = profiles.child(if pending.is_some() {
-            button.aria_disabled(true)
-        } else {
-            button.on_press(move |s: &mut Shell, _: &mut Tx| s.check_burst(&scope, &name))
-        });
+        ));
+    if let Some(profile) = burst.profiles.iter().find(|p| p.name == profile_name) {
+        let mut details = vec![profile.agent.clone()];
+        details.extend(profile.model.clone());
+        details.extend(profile.effort.clone());
+        if let Some(until) = &profile.until {
+            details.push(format!("until {until}"));
+        }
+        details.extend(profile.place.clone());
+        profile_field =
+            profile_field.child(text(details.join(" · ")).font(XS).color(p.muted).wrap());
     }
-    if burst.profiles.is_empty() {
-        profiles = profiles.child(text("Reading profiles…").font(SM).color(p.muted));
+    panel = panel.child(profile_field);
+    if let Some(warning) = burst
+        .profiles
+        .iter()
+        .find(|p| p.name == profile_name)
+        .and_then(|p| p.model_warning.as_ref())
+    {
+        panel = panel.child(
+            text(warning.clone())
+                .role("status")
+                .font(XS)
+                .color(p.warning_fg)
+                .wrap(),
+        );
     }
-    panel = panel.child(profiles);
     let scope = target.clone();
-    let task = text_input(draft, theme::PROMPT)
+    let task = text_input(draft, SM)
         .key(target.key("burst-task"))
         .label("Task")
         .description(format!(
             "Describe the new burst in {} on host {}.",
             target.session, target.host
         ))
-        .placeholder("What should the burst do?", p.muted)
+        .placeholder("What to do, or a ticket id", p.muted)
         .w_full()
-        .min_h(90.0)
-        .padding(8.0)
-        .border(1.0, p.input)
-        .radius(8.0)
+        .min_h(66.0)
+        .px(9.0)
+        .py(3.0)
         .color(p.fg);
-    panel = panel.child(if pending.is_some() {
+    let task = if pending.is_some() {
         task.disabled(true)
     } else {
         task.on_edit(move |s: &mut Shell| {
             s.dashboard.burst_drafts.entry(scope.clone()).or_default()
         })
-    });
+    };
+    panel = panel.child(
+        col().gap(6.0).child(field_label("Task", p)).child(
+            col()
+                .key(target.key("burst-task-control"))
+                .w_full()
+                .border(1.0, p.input)
+                .border_layout()
+                .radius(8.0)
+                .fill(input_fill(p))
+                .child(task),
+        ),
+    );
     let current = s
         .dashboard
         .home(target)
@@ -384,104 +423,44 @@ pub(crate) fn view(s: &Shell, p: &Palette) -> Option<El> {
     if let Some(home) = s.dashboard.home(target) {
         let predecessors = burst_choices::predecessors(home);
         if !predecessors.is_empty() || burst.choices.after.is_some() {
-            let mut run = col()
-                .gap(4.0)
-                .key(target.key("burst-run"))
-                .role("group")
-                .label("Run");
-            let to = target.clone();
-            run = run.child(
-                choice_button(
-                    target.key("burst-run-now"),
-                    "Now",
-                    format!("Run now in {} on host {}.", target.session, target.host),
-                    burst.choices.after.is_none(),
-                    pending.is_some(),
-                    p,
-                )
-                .on_press(move |s: &mut Shell, _: &mut Tx| s.choose_burst(&to, |c| c.after = None)),
-            );
-            for (id, name) in predecessors {
-                let to = target.clone();
-                let selected = burst.choices.after.as_ref() == Some(&id);
-                run = run.child(
-                    choice_button(
-                        item_key("burst-after", target, &id),
-                        &format!("After {name} is accepted"),
-                        format!(
-                            "Queue after {name} ({id}) in {} on host {}.",
-                            target.session, target.host
-                        ),
-                        selected,
+            let run = burst
+                .choices
+                .after
+                .as_ref()
+                .and_then(|id| predecessors.iter().find(|(candidate, _)| candidate == id))
+                .map(|(_, name)| format!("After {name} is accepted"))
+                .unwrap_or_else(|| "Now".into());
+            panel = panel.child(
+                col()
+                    .gap(6.0)
+                    .child(field_label("Run", p))
+                    .child(picker_trigger(
+                        burst,
+                        Picker::Run,
+                        run,
                         pending.is_some(),
                         p,
-                    )
-                    .on_press(move |s: &mut Shell, _: &mut Tx| {
-                        s.choose_burst(&to, |c| c.after = Some(id.clone()))
-                    }),
-                );
-            }
-            panel = panel.child(text("Run").font(SM).color(p.fg)).child(run);
+                    )),
+            );
         }
         if burst.choices.after.is_none() {
-            let mut checkout = col()
-                .gap(4.0)
-                .key(target.key("burst-checkout"))
-                .role("group")
-                .label("Checkout");
-            let mut options = vec![(
-                CheckoutChoice::Automatic,
-                "automatic".to_owned(),
-                "Automatic".to_owned(),
-            )];
-            options.extend(
-                home.checkouts
-                    .iter()
-                    .flatten()
-                    .filter(|c| !c.missing)
-                    .map(|c| {
-                        (
-                            CheckoutChoice::Known(c.path.clone()),
-                            format!("path:{}", c.path),
-                            c.path.clone(),
-                        )
-                    }),
-            );
-            options.extend([
-                (
-                    CheckoutChoice::Repo,
-                    "repo".into(),
-                    "New worktree from a repo".into(),
-                ),
-                (
-                    CheckoutChoice::Directory,
-                    "directory".into(),
-                    "Use another directory".into(),
-                ),
-            ]);
-            for (choice, id, label) in options {
-                let to = target.clone();
-                let selected = burst.choices.checkout == choice;
-                checkout = checkout.child(
-                    choice_button(
-                        item_key("burst-checkout-option", target, &id),
-                        &label,
-                        format!(
-                            "Choose {label} for {} on host {}.",
-                            target.session, target.host
-                        ),
-                        selected,
+            let shown = match &burst.choices.checkout {
+                CheckoutChoice::Automatic => "Automatic".to_owned(),
+                CheckoutChoice::Known(path) => path.clone(),
+                CheckoutChoice::Repo => "New worktree from a repo".to_owned(),
+                CheckoutChoice::Directory => "Use another directory".to_owned(),
+            };
+            let mut checkout =
+                col()
+                    .gap(6.0)
+                    .child(field_label("Checkout", p))
+                    .child(picker_trigger(
+                        burst,
+                        Picker::Checkout,
+                        shown,
                         pending.is_some(),
                         p,
-                    )
-                    .on_press(move |s: &mut Shell, _: &mut Tx| {
-                        s.choose_burst(&to, |c| c.checkout = choice.clone())
-                    }),
-                );
-            }
-            panel = panel
-                .child(text("Checkout").font(SM).color(p.fg))
-                .child(checkout);
+                    ));
             if matches!(
                 burst.choices.checkout,
                 CheckoutChoice::Repo | CheckoutChoice::Directory
@@ -500,11 +479,14 @@ pub(crate) fn view(s: &Shell, p: &Palette) -> Option<El> {
                         target.session, target.host
                     ))
                     .placeholder("/path/to/checkout", p.muted)
-                    .padding(8.0)
+                    .h(28.0)
+                    .px(9.0)
                     .border(1.0, p.input)
+                    .border_layout()
                     .radius(8.0)
+                    .fill(input_fill(p))
                     .color(p.fg);
-                panel = panel.child(if pending.is_some() {
+                checkout = checkout.child(if pending.is_some() {
                     field.disabled(true)
                 } else {
                     field.on_edit(|s: &mut Shell| {
@@ -518,26 +500,104 @@ pub(crate) fn view(s: &Shell, p: &Palette) -> Option<El> {
                     })
                 });
             }
+            panel = panel.child(checkout);
         }
     }
-    let name = text_input(&burst.choices.name, SM).key(target.key("burst-name")).single_line().label("Name")
-        .description(format!("Optional block label up to 64 characters for {} on host {}. The owner validates its branch slug.", target.session, target.host))
-        .placeholder("BURST-n, or the ticket id", p.muted).padding(8.0).border(1.0, p.input).radius(8.0).color(p.fg);
-    panel = panel
-        .child(text("Name").font(SM).color(p.fg))
-        .child(if pending.is_some() {
-            name.disabled(true)
-        } else {
-            name.on_edit(|s: &mut Shell| {
-                &mut s
-                    .dashboard
-                    .burst
-                    .as_mut()
-                    .expect("Burst dialog is open")
-                    .choices
-                    .name
-            })
-        });
+    if let Some(checked) = burst.check.as_ref().filter(|_| checked_current) {
+        if let (Some(checkout), Some(role)) = (&checked.checkout, &checked.role) {
+            let proposed = if !burst.choices.name.text.trim().is_empty() {
+                burst.choices.name.text.trim().to_owned()
+            } else {
+                checked.branch.clone().unwrap_or_else(|| "New burst".into())
+            };
+            let after = burst
+                .choices
+                .after
+                .as_ref()
+                .and_then(|id| {
+                    s.dashboard.home(target).and_then(|h| {
+                        burst_choices::predecessors(h)
+                            .into_iter()
+                            .find(|(candidate, _)| candidate == id)
+                    })
+                })
+                .map(|(_, name)| format!("after {name} · "))
+                .unwrap_or_default();
+            let base = checked
+                .base_commit
+                .as_ref()
+                .map(|b| format!(" · base {}", b.chars().take(10).collect::<String>()))
+                .unwrap_or_default();
+            let others = if checked.others.is_empty() {
+                String::new()
+            } else {
+                format!(" · with {}", checked.others.join(", "))
+            };
+            let dash = row()
+                .gap(3.0)
+                .w(24.0)
+                .pt(6.0)
+                .child(row().size(6.0, 2.0).fill(p.muted))
+                .child(row().size(6.0, 2.0).fill(p.muted))
+                .child(row().size(6.0, 2.0).fill(p.muted))
+                .a11y_hidden();
+            panel = panel.child(
+                row()
+                    .key(target.key("burst-plan"))
+                    .gap(8.0)
+                    .py(4.0)
+                    .child(dash)
+                    .child(text(proposed).font(XS_MEDIUM).color(p.fg))
+                    .child(
+                        text(format!(
+                            "Proposed · {after}{checkout} · {role}{base}{others}"
+                        ))
+                        .font(XS)
+                        .color(p.muted)
+                        .wrap()
+                        .grow(1.0)
+                        .min_w(0.0),
+                    ),
+            );
+        }
+        if checked.no_remote {
+            panel = panel.child(text("This checkout has no GitHub remote. The burst finishes on its commits and report without opening a pull request.").key(target.key("burst-no-remote")).role("status").font(XS).color(p.warning_fg).wrap());
+        }
+    }
+    let name = text_input(&burst.choices.name,SM).key(target.key("burst-name")).single_line().label("Name")
+        .description(format!("Optional block label up to 64 characters for {} on host {}. The owner validates its branch slug.",target.session,target.host))
+        .placeholder("BURST-n, or the ticket id",p.muted).h(28.0).px(9.0).border(1.0,p.input).border_layout().radius(8.0).fill(input_fill(p)).color(p.fg);
+    let name = if pending.is_some() {
+        name.disabled(true)
+    } else {
+        name.on_edit(|s: &mut Shell| {
+            &mut s
+                .dashboard
+                .burst
+                .as_mut()
+                .expect("Burst dialog is open")
+                .choices
+                .name
+        })
+    };
+    let hint = burst
+        .check
+        .as_ref()
+        .and_then(|c| c.branch.as_ref())
+        .map(|b| format!(" Branch: {b}."))
+        .unwrap_or_default();
+    panel = panel.child(
+        col()
+            .gap(6.0)
+            .child(field_label("Name", p))
+            .child(name)
+            .child(
+                text(format!("Its block label, 64 characters at most.{hint}"))
+                    .font(XS)
+                    .color(p.muted)
+                    .wrap(),
+            ),
+    );
     if let Some(Err(problem)) = current.as_ref() {
         panel = panel.child(
             text(*problem)
@@ -555,92 +615,158 @@ pub(crate) fn view(s: &Shell, p: &Palette) -> Option<El> {
                 .color(p.muted),
         );
     }
-    if let Some(checked) = burst.check.as_ref().filter(|_| checked_current) {
-        if let (Some(checkout), Some(role)) = (&checked.checkout, &checked.role) {
-            panel = panel.child(
-                text(format!(
-                    "Proposed checkout: {checkout} · {role}{}",
-                    checked
-                        .branch
-                        .as_ref()
-                        .map(|b| format!(" · {b}"))
-                        .unwrap_or_default()
-                ))
-                .key(target.key("burst-plan"))
-                .font(SM)
+    let mut skills = col().key(target.key("burst-skills")).gap(8.0);
+    let mut skill_header = row()
+        .gap(8.0)
+        .center_y()
+        .child(text("Skills").font(SM_MEDIUM).color(p.fg))
+        .child(
+            text(format!("on {}", burst_agent(burst)))
+                .font(XS)
                 .color(p.muted)
-                .wrap(),
-            );
-        }
-        if checked.no_remote {
-            panel = panel.child(text("This checkout has no GitHub remote. The burst finishes on its commits and report without opening a pull request.").key(target.key("burst-no-remote")).role("status").font(SM).color(p.warning_fg).wrap());
-        }
-        panel = panel.child(text("Skills").font(SM).color(p.fg));
+                .grow(1.0),
+        );
+    if let Some(profile) = burst.profile.clone() {
+        let to = target.clone();
+        let recheck = row()
+            .key(target.key("burst-recheck"))
+            .role("button")
+            .label("Check skills again")
+            .description(format!(
+                "Ask the owner to recheck the selected profile and plan for {} on host {}.",
+                target.session, target.host
+            ))
+            .focusable(true)
+            .focus_ring(2.0, -2.0, p.ring)
+            .size(24.0, 24.0)
+            .center()
+            .radius(6.0)
+            .hover_fill(p.accent)
+            .child(icon(&theme::REFRESH_CW, 14.0).color(p.fg).a11y_hidden());
+        skill_header = skill_header.child(if pending.is_some() {
+            recheck.aria_disabled(true)
+        } else {
+            recheck.on_press(move |s: &mut Shell, _: &mut Tx| s.check_burst(&to, &profile))
+        });
+    }
+    skills = skills.child(skill_header);
+    if let Some(checked) = burst.check.as_ref().filter(|_| checked_current) {
+        let mut rows = col().gap(6.0);
         for skill in &checked.skills {
             let to = target.clone();
             let skill_name = skill.name.clone();
             let omitted = burst.choices.omitted.contains(&skill_name);
-            let toggle = choice_button(item_key("burst-skill", target, &skill.path), &format!("Use {}", skill.name),
-                format!("Use {} from {} for this run in {} on host {}. Leaving it out changes only this run.", skill.name, skill.source, target.session, target.host), !omitted, pending.is_some(), p)
-                .on_press(move |s: &mut Shell, _: &mut Tx| {
-                    if s.burst_submission(&to).is_some() || s.nav.open_target() != Some(&to) { return; }
-                    if let Some(b) = s.dashboard.burst.as_mut().filter(|b| b.target == to) {
-                        if let Some(i) = b.choices.omitted.iter().position(|n| n == &skill_name) { b.choices.omitted.remove(i); }
-                        else { b.choices.omitted.push(skill_name.clone()); }
+            let check = row()
+                .size(16.0, 16.0)
+                .radius(4.0)
+                .border(1.0, if omitted { p.input } else { p.fg })
+                .center()
+                .fill(if omitted {
+                    rune::Color::TRANSPARENT
+                } else {
+                    p.fg
+                })
+                .children((!omitted).then(|| icon(&theme::CHECK, 12.0).color(p.bg).a11y_hidden()))
+                .a11y_hidden();
+            let mut toggle=row().key(item_key("burst-skill",target,&skill.path)).role("checkbox").label(format!("Use {} for this run",skill.name))
+                .description(format!("Use {} from {} for this run in {} on host {}. Leaving it out changes only this run.",skill.name,skill.source,target.session,target.host))
+                .checked(!omitted).focusable(true).focus_ring(2.0,-2.0,p.ring).center_y().gap(8.0)
+                .child(check).child(text(skill.name.clone()).font(SM).color(if omitted{p.muted}else{p.fg}));
+            if omitted {
+                toggle = toggle.child(text("left out this run").font(XS).color(p.muted));
+            } else if !skill.available {
+                toggle = toggle.child(text("unavailable").font(XS).color(p.warning_fg));
+            }
+            let toggle = if pending.is_some() {
+                toggle.aria_disabled(true)
+            } else {
+                toggle.on_press(move |s: &mut Shell, _: &mut Tx| {
+                    if s.burst_submission(&to).is_some() || s.nav.open_target() != Some(&to) {
+                        return;
                     }
-                });
-            panel = panel.child(toggle);
+                    if let Some(b) = s.dashboard.burst.as_mut().filter(|b| b.target == to) {
+                        if let Some(i) = b.choices.omitted.iter().position(|n| n == &skill_name) {
+                            b.choices.omitted.remove(i);
+                        } else {
+                            b.choices.omitted.push(skill_name.clone());
+                        }
+                    }
+                })
+            };
+            let mut detail = col()
+                .gap(2.0)
+                .px(10.0)
+                .py(6.0)
+                .radius(6.0)
+                .border(1.0, p.border.alpha(p.border.a * 0.7))
+                .border_layout()
+                .child(toggle)
+                .child(
+                    text(skill_line(
+                        skill.scope.as_deref(),
+                        &skill.source,
+                        skill.delivery.as_deref(),
+                        skill.seen.as_deref(),
+                        burst_agent(burst),
+                    ))
+                    .pl(24.0)
+                    .font(XS)
+                    .color(p.muted)
+                    .wrap(),
+                );
             if !skill.available && !omitted {
-                panel = panel.child(
-                    text(format!("Unavailable: {}", skill.reason))
+                detail = detail.child(
+                    text(skill.reason.clone())
                         .key(item_key("burst-skill-problem", target, &skill.path))
-                        .font(SM)
+                        .pl(24.0)
+                        .font(XS)
                         .color(p.warning_fg)
                         .wrap(),
                 );
             }
+            if !skill.others.is_empty() {
+                detail = detail.child(
+                    text(format!("Not this one: {}", skill.others.join(", ")))
+                        .pl(24.0)
+                        .font(XS)
+                        .color(p.muted)
+                        .wrap(),
+                );
+            }
+            rows = rows.child(detail);
         }
-        if checked.skills.is_empty() {
-            panel = panel.child(text("No skills.").font(SM).color(p.muted));
-        }
-        for offer in checked
+        skills = skills.child(if checked.skills.is_empty() {
+            text("No skills.").font(XS).color(p.muted)
+        } else {
+            rows
+        });
+        if checked
             .offers
             .iter()
-            .filter(|o| !burst.choices.added.contains(&o.path))
+            .any(|o| !burst.choices.added.contains(&o.path))
         {
-            let to = target.clone();
-            let path = offer.path.clone();
-            let control = choice_button(
-                item_key("burst-add-skill", target, &path),
-                &format!("Add {}", offer.name),
-                format!(
-                    "Add {} from {} for this run in {} on host {}. This does not edit the profile.",
-                    offer.name, offer.source, target.session, target.host
-                ),
-                false,
+            skills = skills.child(picker_trigger(
+                burst,
+                Picker::Skill,
+                "Add a skill for this run…".into(),
                 pending.is_some(),
                 p,
-            )
-            .on_press(move |s: &mut Shell, _: &mut Tx| {
-                s.choose_burst(&to, |c| {
-                    if !c.added.contains(&path) {
-                        c.added.push(path.clone());
-                    }
-                })
-            });
-            panel = panel.child(control);
+            ));
         }
         for (i, problem) in checked.problems.iter().enumerate() {
-            panel = panel.child(
+            skills = skills.child(
                 text(problem.clone())
                     .key(item_key("burst-plan-problem", target, &i.to_string()))
                     .role("alert")
-                    .font(SM)
+                    .font(XS)
                     .color(p.error_fg)
                     .wrap(),
             );
         }
+    } else {
+        skills = skills.child(text("Checking skills…").font(XS).color(p.muted));
     }
+    panel = panel.child(skills);
     if let Some(error) = &burst.error {
         panel = panel.child(
             text(error.clone())
@@ -681,24 +807,6 @@ pub(crate) fn view(s: &Shell, p: &Palette) -> Option<El> {
         }
     }
     let mut footer = row().gap(8.0).justify_end().center_y();
-    if let Some(profile) = burst.profile.clone() {
-        let scope = target.clone();
-        let button = small_button(
-            target.key("burst-recheck"),
-            "Check again",
-            format!(
-                "Ask the owner to check the selected profile and checkout plan again for {} on host {}.",
-                target.session, target.host
-            ),
-            None,
-            p,
-        );
-        footer = footer.child(if pending.is_some() {
-            button.aria_disabled(true)
-        } else {
-            button.on_press(move |s: &mut Shell, _: &mut Tx| s.check_burst(&scope, &profile))
-        });
-    }
     let scope = target.clone();
     let ready = s.burst_ready(target);
     let verb = if burst.choices.after.is_some() {
@@ -717,37 +825,40 @@ pub(crate) fn view(s: &Shell, p: &Palette) -> Option<El> {
         .as_ref()
         .map(|c| c.without(&burst.choices.omitted))
         .unwrap_or_default();
-    let button_label = if without.is_empty() {
+    let blocked = burst
+        .check
+        .as_ref()
+        .filter(|_| checked_current)
+        .map_or(0, |c| {
+            c.skills
+                .iter()
+                .filter(|skill| !skill.available && !burst.choices.omitted.contains(&skill.name))
+                .count()
+        });
+    let button_label = if blocked > 0 {
+        format!(
+            "{verb} ({blocked} unavailable skill{})",
+            if blocked == 1 { "" } else { "s" }
+        )
+    } else if without.is_empty() {
         verb.to_owned()
     } else {
         format!("{verb} without {}", without.join(", "))
     };
-    let start = small_button(
-        target.key("burst-start"),
-        &button_label,
-        format!(
-            "Launch the current task with the selected profile in {} on host {}, using the checked checkout and skill plan. A lost receipt is not retried automatically.{}",
-            target.session,
-            target.host,
-            if ready {
-                ""
-            } else {
-                " A current plan, task, and settled recovery are required."
-            }
-        ),
-        Some(&theme::ZAP),
-        p,
-    );
+    let start=row().key(target.key("burst-start")).role("button").label(button_label.clone())
+        .description(format!("Launch the current task with the selected profile in {} on host {}, using the checked checkout and skill plan. A lost receipt is not retried automatically.{}",target.session,target.host,if ready{""}else{" A current plan, task, and settled recovery are required."}))
+        .focusable(true).focus_ring(2.0,-2.0,p.ring).h(32.0).px(12.0).gap(8.0).center_y().radius(8.0).fill(p.fg)
+        .child(icon(&theme::ZAP,16.0).color(p.bg).a11y_hidden()).child(text(button_label).font(SM_MEDIUM).color(p.bg));
     footer = footer
         .child(
-            small_button(
+            super::view::small_dialog_button(
                 target.key("burst-cancel"),
                 "Cancel",
                 format!(
                     "Cancel the launch dialog for {} on host {} and discard its unsent task.",
                     target.session, target.host
-                ),
-                None,
+                )
+                .as_str(),
                 p,
             )
             .on_press({
@@ -782,13 +893,18 @@ pub(crate) fn view(s: &Shell, p: &Palette) -> Option<El> {
                         "Configure a burst for {} on host {}.",
                         target.session, target.host
                     ))
-                    .modal_tx(true, close)
+                    .modal_tx(true, close.clone())
                     .w(512.0)
                     .max_w_frac(0.9)
-                    .max_h_frac(0.92)
+                    .max_h_frac(0.96)
                     .radius(16.0)
+                    .clip_rounded(16.0)
                     .border(1.0, p.popover_border)
-                    .fill(p.bg)
+                    .border_layout()
+                    .backdrop_blur(rune::BackdropBlur::new(12.0).saturate(1.14))
+                    .fill(p.bg.alpha(0.8))
+                    .box_shadow(super::view::popup_shadow(p))
+                    .child(header)
                     .child(
                         col()
                             .key(target.key("burst-fields"))
@@ -797,22 +913,356 @@ pub(crate) fn view(s: &Shell, p: &Palette) -> Option<El> {
                             .scroll(ScrollSpec::default())
                             .child(panel),
                     )
-                    .child(footer.padding(16.0)),
+                    .child(super::view::footer(p,footer).key(target.key("burst-footer")))
+                    .child(row().key(target.key("burst-dialog-close")).role("button").label("Close")
+                        .description(format!("Close the Burst dialog for {} on host {} and retain its unsent draft.",target.session,target.host))
+                        .focusable(true).focus_ring(2.0,-2.0,p.ring).pin(None,Some(8.0),Some(8.0),None).size(32.0,32.0).center().radius(8.0).hover_fill(p.accent)
+                        .child(icon(&theme::X,16.0).color(p.fg).a11y_hidden()).on_press(close.clone())),
             ),
     )
 }
 
-fn choice_button(
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Picker {
+    Profile,
+    Run,
+    Checkout,
+    Skill,
+}
+
+impl Picker {
+    fn key(self, target: &Target) -> String {
+        target.key(match self {
+            Self::Profile => "burst-profiles",
+            Self::Run => "burst-run",
+            Self::Checkout => "burst-checkout",
+            Self::Skill => "burst-add-skill-picker",
+        })
+    }
+    fn label(self) -> &'static str {
+        match self {
+            Self::Profile => "Profile",
+            Self::Run => "Run",
+            Self::Checkout => "Checkout",
+            Self::Skill => "Add a skill for this run",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct PickerPopup {
+    field: Picker,
+    width: f32,
+}
+
+#[derive(Clone)]
+enum Pick {
+    Profile(String),
+    Run(Option<String>),
+    Checkout(CheckoutChoice),
+    Skill(String),
+}
+
+struct PickerOption {
     key: String,
-    label: &str,
-    description: String,
+    title: String,
+    help: String,
     selected: bool,
-    disabled: bool,
-    p: &Palette,
-) -> El {
-    small_button(key, label, description, None, p)
-        .checked(selected)
-        .disabled(disabled)
+    value: Pick,
+}
+
+fn picker_trigger(burst: &Burst, field: Picker, shown: String, disabled: bool, p: &Palette) -> El {
+    use crate::settings::appearance::view::select_trigger;
+    let target = &burst.target;
+    let key = field.key(target);
+    let open = burst.popup.is_some_and(|popup| popup.field == field);
+    let button = select_trigger(
+        &key,
+        open,
+        field.label(),
+        shown.clone(),
+        format!(
+            "Choose {} for {} on host {}. Current selection: {shown}.",
+            field.label().to_lowercase(),
+            target.session,
+            target.host
+        ),
+        p,
+    )
+    .w_full();
+    if disabled {
+        return button.aria_disabled(true).opacity(0.64);
+    }
+    let scope = target.clone();
+    button.on_press(move |s: &mut Shell, tx: &mut Tx| {
+        if s.nav.open_target() != Some(&scope) || s.burst_submission(&scope).is_some() {
+            return;
+        }
+        let Some(burst) = s.dashboard.burst.as_mut().filter(|b| b.target == scope) else {
+            return;
+        };
+        if burst.popup.is_some_and(|popup| popup.field == field) {
+            burst.popup = None;
+            return;
+        }
+        let scope = scope.clone();
+        tx.read_layout(field.key(&scope), move |s: &mut Shell, rect, tx| {
+            if let Some(burst) = s.dashboard.burst.as_mut().filter(|b| b.target == scope) {
+                if let Some([_, _, width, _]) = rect {
+                    burst.popup = Some(PickerPopup { field, width });
+                    tx.instant();
+                }
+            }
+        });
+    })
+}
+
+fn picker_options(s: &Shell, burst: &Burst, field: Picker) -> Vec<PickerOption> {
+    let t = &burst.target;
+    let on = format!(" in {} on host {}.", t.session, t.host);
+    let make = |key, title: String, help: String, selected, value| PickerOption {
+        key,
+        title,
+        help,
+        selected,
+        value,
+    };
+    match field {
+        Picker::Profile => burst
+            .profiles
+            .iter()
+            .map(|p| {
+                make(
+                    item_key("burst-profile", t, &p.name),
+                    if p.default {
+                        format!("{} (default)", p.name)
+                    } else {
+                        p.name.clone()
+                    },
+                    format!("Select {} ({}){on}", p.name, p.agent),
+                    burst.profile.as_deref() == Some(p.name.as_str()),
+                    Pick::Profile(p.name.clone()),
+                )
+            })
+            .collect(),
+        Picker::Run => {
+            let mut values = vec![make(
+                t.key("burst-run-now"),
+                "Now".into(),
+                format!("Run now{on}"),
+                burst.choices.after.is_none(),
+                Pick::Run(None),
+            )];
+            if let Some(home) = s.dashboard.home(t) {
+                values.extend(
+                    burst_choices::predecessors(home)
+                        .into_iter()
+                        .map(|(id, name)| {
+                            make(
+                                item_key("burst-after", t, &id),
+                                format!("After {name} is accepted"),
+                                format!("Queue after {name} ({id}){on}"),
+                                burst.choices.after.as_ref() == Some(&id),
+                                Pick::Run(Some(id)),
+                            )
+                        }),
+                );
+            }
+            values
+        }
+        Picker::Checkout => {
+            let mut values = vec![(
+                CheckoutChoice::Automatic,
+                "automatic".to_owned(),
+                "Automatic".to_owned(),
+            )];
+            if let Some(home) = s.dashboard.home(t) {
+                values.extend(
+                    home.checkouts
+                        .iter()
+                        .flatten()
+                        .filter(|c| !c.missing)
+                        .map(|c| {
+                            (
+                                CheckoutChoice::Known(c.path.clone()),
+                                format!("path:{}", c.path),
+                                c.path.clone(),
+                            )
+                        }),
+                );
+            }
+            values.extend([
+                (
+                    CheckoutChoice::Repo,
+                    "repo".into(),
+                    "New worktree from a repo".into(),
+                ),
+                (
+                    CheckoutChoice::Directory,
+                    "directory".into(),
+                    "Use another directory".into(),
+                ),
+            ]);
+            values
+                .into_iter()
+                .map(|(choice, id, title)| {
+                    make(
+                        item_key("burst-checkout-option", t, &id),
+                        title.clone(),
+                        format!("Choose {title}{on}"),
+                        burst.choices.checkout == choice,
+                        Pick::Checkout(choice),
+                    )
+                })
+                .collect()
+        }
+        Picker::Skill => burst
+            .check
+            .iter()
+            .flat_map(|c| &c.offers)
+            .filter(|o| !burst.choices.added.contains(&o.path))
+            .map(|o| {
+                let duplicate = burst
+                    .check
+                    .as_ref()
+                    .is_some_and(|c| c.skills.iter().any(|s| s.name == o.name));
+                let name = if duplicate {
+                    format!("{} ({})", o.name, o.path)
+                } else {
+                    o.name.clone()
+                };
+                make(
+                    item_key("burst-add-skill", t, &o.path),
+                    format!(
+                        "{name} · {}",
+                        skill_line(
+                            o.scope.as_deref(),
+                            &o.source,
+                            o.delivery.as_deref(),
+                            None,
+                            burst_agent(burst)
+                        )
+                    ),
+                    format!(
+                        "Add {} from {} for this run{on} This does not edit the profile.",
+                        o.name, o.source
+                    ),
+                    false,
+                    Pick::Skill(o.path.clone()),
+                )
+            })
+            .collect(),
+    }
+}
+
+pub(crate) fn options(s: &Shell, p: &Palette) -> Option<El> {
+    use crate::settings::appearance::view::{listbox, option};
+    let b = s.dashboard.burst.as_ref()?;
+    let popup = b.popup?;
+    let t = &b.target;
+    if s.nav.open_target() != Some(t) {
+        return None;
+    }
+    let scope = t.clone();
+    let field = popup.field;
+    let key = field.key(t);
+    let close = key.clone();
+    let mut menu = listbox(&key, field.label(), popup.width, p)
+        .anchored_fit(&key, rune::Side::Bottom, rune::Align::Start, 4.0)
+        .anchored_round()
+        .w(popup.width)
+        .focus_group()
+        .modal_tx(true, move |s: &mut Shell, tx: &mut Tx| {
+            if let Some(b) = s.dashboard.burst.as_mut().filter(|b| b.target == scope) {
+                b.popup = None;
+            }
+            tx.focus(close.clone(), false);
+        });
+    let choices = picker_options(s, b, field);
+    let has_selected = choices.iter().any(|o| o.selected);
+    for (i, o) in choices.into_iter().enumerate() {
+        let to = t.clone();
+        let focus = key.clone();
+        let value = o.value.clone();
+        let mut item = option(&o.key, o.title, o.selected, p)
+            .description(o.help)
+            .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                if s.nav.open_target() != Some(&to) || s.burst_submission(&to).is_some() {
+                    return;
+                }
+                let Some(b) = s
+                    .dashboard
+                    .burst
+                    .as_mut()
+                    .filter(|b| b.target == to && b.popup.is_some_and(|p| p.field == field))
+                else {
+                    return;
+                };
+                b.popup = None;
+                match value.clone() {
+                    Pick::Profile(name) => s.check_burst(&to, &name),
+                    Pick::Run(after) => s.choose_burst(&to, |c| c.after = after),
+                    Pick::Checkout(choice) => s.choose_burst(&to, |c| c.checkout = choice),
+                    Pick::Skill(path) => s.choose_burst(&to, |c| {
+                        if !c.added.contains(&path) {
+                            c.added.push(path);
+                        }
+                    }),
+                }
+                tx.focus(focus.clone(), false);
+            });
+        if i == 0 && !has_selected {
+            item = item.autofocus();
+        }
+        menu = menu.child(item);
+    }
+    Some(menu)
+}
+
+fn burst_agent(b: &Burst) -> &str {
+    b.profile
+        .as_ref()
+        .and_then(|name| b.profiles.iter().find(|p| &p.name == name))
+        .map(|p| p.agent.as_str())
+        .unwrap_or("agent")
+}
+
+fn skill_line(
+    scope: Option<&str>,
+    source: &str,
+    delivery: Option<&str>,
+    seen: Option<&str>,
+    agent: &str,
+) -> String {
+    let source_label = match scope {
+        Some("repo") => "this repo",
+        Some("user") => "your skills",
+        Some("rex-effort") => "rex-effort",
+        Some("config") => "skill_paths",
+        Some("system") => "system",
+        _ => "a path",
+    };
+    let via = match delivery {
+        Some("plugin") => format!("handed to {agent} by rex-effort"),
+        Some("native") => format!(
+            "{agent} finds it{}",
+            seen.map(|p| format!(" at {p}")).unwrap_or_default()
+        ),
+        _ => format!("not available to {agent}"),
+    };
+    format!("{source_label} · {source} · {via}")
+}
+
+fn field_label(label: &str, p: &Palette) -> El {
+    text(label.to_owned()).font(SM_MEDIUM.lh(16.0)).color(p.fg)
+}
+
+fn input_fill(p: &Palette) -> rune::Color {
+    if p.dark {
+        p.input.alpha(p.input.a * 0.32)
+    } else {
+        p.bg
+    }
 }
 
 fn queued(submission: &crate::engine::recovery::Submission) -> bool {

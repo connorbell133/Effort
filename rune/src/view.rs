@@ -122,6 +122,9 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     if let Some(dialog) = crate::dashboard::burst::view(s, &p) {
         shell = shell.child(dialog);
     }
+    if let Some(options) = crate::dashboard::burst::options(s, &p) {
+        shell = shell.child(options);
+    }
     if let Some(dialog) = crate::dashboard::archive_dialog(s, &p) {
         shell = shell.child(dialog);
     }
