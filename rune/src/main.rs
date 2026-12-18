@@ -185,6 +185,9 @@ impl Shell {
     /// against the board again; a link the route refused stays refused and reads nothing.
     fn go(&mut self, to: Selection, tx: &mut Tx) {
         self.dismiss_archived_chat();
+        if self.global_setup.guide_open {
+            self.global_setup.close_page();
+        }
         let next = match &to {
             Selection::Open(t) | Selection::Unresolved(t, _) => Some(t),
             Selection::None => None,

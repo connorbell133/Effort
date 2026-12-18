@@ -22,6 +22,107 @@ fn setup_probes_only_executable_metadata() {
     assert!(!tools.github);
 }
 
+#[test]
+fn sidebar_setup_guide_shares_required_status_and_opens_setup() {
+    use crate::tests::{press, read};
+    use rune::Key;
+    let mut rt = window_sized((960.0, 600.0));
+    let initial = tree(&rt);
+    let trigger = node(&initial, "setup-guide").unwrap();
+    assert!(
+        trigger["description"]
+            .as_str()
+            .unwrap()
+            .contains("not checked")
+    );
+    assert!(
+        trigger["actions"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("click"))
+    );
+    assert_eq!(
+        node(&initial, "setup-guide-progress").unwrap()["description"],
+        "Status unknown"
+    );
+    act(&mut rt, "setup-guide", Action::Click);
+    assert!(node(&tree(&rt), "setup-guide-popup").is_some());
+    assert!(has_state(
+        &node(&tree(&rt), "setup-guide-check-again").unwrap(),
+        "disabled"
+    ));
+    press(&mut rt, Key::Escape);
+    assert!(node(&tree(&rt), "setup-guide-popup").is_none());
+    assert!(has_state(
+        &node(&tree(&rt), "setup-guide").unwrap(),
+        "focused"
+    ));
+
+    rt.update(|s, _| {
+        s.global_setup.probe = Some(|| Tools {
+            rex: true,
+            github: false,
+        });
+        s.global_setup.link = HostStatus::Ready;
+        s.global_setup.settle(
+            Instant::now(),
+            Some(Tools {
+                rex: true,
+                github: false,
+            }),
+        );
+    });
+    rt.frame(0.0);
+    let nodes = tree(&rt);
+    assert_eq!(
+        node(&nodes, "setup-guide").unwrap()["name"],
+        "Setup guide · Setup · 2 to check"
+    );
+    assert_eq!(
+        node(&nodes, "setup-guide-progress").unwrap()["description"],
+        "2/4"
+    );
+    act(&mut rt, "setup-guide", Action::Click);
+    let nodes = tree(&rt);
+    assert!(node(&nodes, "setup-guide-issue-rex").is_none());
+    assert!(node(&nodes, "setup-guide-issue-rex-link").is_none());
+    assert!(node(&nodes, "setup-guide-issue-github").is_some());
+    assert!(node(&nodes, "setup-guide-issue-github-auth").is_some());
+    assert!(node(&nodes, "setup-guide-issue-linear").is_none());
+    assert!(!has_state(
+        &node(&nodes, "setup-guide-check-again").unwrap(),
+        "disabled"
+    ));
+    rt.update(|s, _| {
+        s.global_setup.probe = Some(|| Tools {
+            rex: true,
+            github: true,
+        });
+    });
+    act(&mut rt, "setup-guide-check-again", Action::Click);
+    crate::tests::pump(&mut rt, "refreshed guide metadata", |nodes| {
+        node(nodes, "setup-guide-issue-github").is_none()
+            && node(nodes, "setup-guide-issue-github-auth").is_some()
+    });
+    act(&mut rt, "setup-guide-open-setup", Action::Click);
+    assert!(node(&tree(&rt), "setup-guide-popup").is_none());
+    assert!(node(&tree(&rt), "setup-readiness").is_some());
+    assert_eq!(
+        read(&mut rt, |s| s.settings.as_ref().map(Settings::section)),
+        Some(Section::Setup)
+    );
+    rt.update(|s, tx| s.close_settings(tx));
+    rt.frame(0.0);
+    assert!(has_state(
+        &node(&tree(&rt), "setup-guide").unwrap(),
+        "focused"
+    ));
+    assert_eq!(
+        node(&tree(&rt), "setup-guide-progress").unwrap()["description"],
+        "3/4"
+    );
+}
+
 fn local_incident_reply(history: Value) -> Vec<Update> {
     let mut reads = Reads::new(["local".into(), "studio".into()]);
     assert!(reads.setup_incidents(1).is_some());
