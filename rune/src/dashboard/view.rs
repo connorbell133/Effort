@@ -299,15 +299,20 @@ pub(crate) fn open_worker_close(
     };
     s.menu = None;
     s.close_drawer(tx);
-    open_upkeep(s, tx, target, Upkeep::Retire, &opener);
+    open_upkeep_preview(s, tx, target, Upkeep::Retire, &opener);
 }
 
 fn open_upkeep(s: &mut Shell, tx: &mut Tx, target: &Target, action: Upkeep, opener: &str) {
-    if upkeep_unavailable(s, target, action).is_some()
-        || (target.worker.is_none() && s.nav.open_target() != Some(target))
+    if target.worker.is_some()
+        || upkeep_unavailable(s, target, action).is_some()
+        || s.nav.open_target() != Some(target)
     {
         return;
     }
+    open_upkeep_preview(s, tx, target, action, opener);
+}
+
+fn open_upkeep_preview(s: &mut Shell, tx: &mut Tx, target: &Target, action: Upkeep, opener: &str) {
     let read = s.dashboard.open_upkeep(target, action);
     s.dashboard.upkeep_opener = Some(opener.to_owned());
     if read {
