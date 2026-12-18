@@ -1,5 +1,5 @@
 //! Native composer command menu and the owner-projected model/effort popover.
-use super::{Pick, effort_label, favorites};
+use super::{Model, Models, Pick, effort_label, favorites};
 use crate::{
     Shell,
     model::{Target, item_key},
@@ -281,6 +281,59 @@ fn picker(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
         );
     };
     let blocked = s.choice_blocked(target);
+    popup = popup.child(picker_body(s, target, to, models, blocked.as_deref(), p));
+    if models.fast {
+        popup = popup.child(speed_footer(target, to, models, blocked.as_deref(), p));
+    }
+    if let Some(reason) = blocked {
+        popup = popup.child(status(reason, target, p));
+    } else if s.waiting_for_model(target) {
+        popup = popup.child(status(
+            "Waiting for the owner to report the chosen model.".into(),
+            target,
+            p,
+        ));
+    }
+    if let Some(message) = s.composer.favorites.status() {
+        popup = popup.child(
+            row()
+                .key(target.key("composer-favorite-status"))
+                .role("status")
+                .label(message)
+                .live_region(LiveRegion::Polite)
+                .padding(8.0)
+                .child(text(message).font(XS).color(p.muted).wrap().a11y_hidden()),
+        );
+    }
+    popup
+}
+
+// ModelPicker.tsx PickerBody: compose ModelList and the effort column at the original dimensions.
+fn picker_body(
+    s: &Shell,
+    target: &Target,
+    to: &str,
+    models: &Models,
+    blocked: Option<&str>,
+    p: &Palette,
+) -> El {
+    row()
+        .h(346.0)
+        .min_h(0.0)
+        .fill(p.muted_surface.alpha(p.muted_surface.a * 0.4))
+        .child(model_list(s, target, to, models, blocked, p))
+        .child(effort_column(s, target, to, models, blocked, p))
+}
+
+// ModelList.tsx: search, filtered/folded rows and keyboard navigation share one owner projection.
+fn model_list(
+    s: &Shell,
+    target: &Target,
+    to: &str,
+    models: &Models,
+    blocked: Option<&str>,
+    p: &Palette,
+) -> El {
     let search = target.key("composer-model-search");
     let models_key = target.key("composer-model-options");
     let effort_key = target.key("composer-effort-options");
@@ -332,7 +385,7 @@ fn picker(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
     let favorites = s.composer.favorites.visible();
     for (index, model) in rows.into_iter().enumerate() {
         let pick = Pick::Model(model.id.clone());
-        let reason = blocked.as_deref().or_else(|| {
+        let reason = blocked.or_else(|| {
             models
                 .line(&pick)
                 .is_none()
@@ -402,72 +455,15 @@ fn picker(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
                 .child(text(key).font(XS_MEDIUM).color(p.muted))
                 .a11y_hidden()
         });
-        if let Some((favorite_key, on)) = favorites.as_ref().and_then(|values| {
-            favorites::key(&models.harness, &model.id).map(|key| {
-                let on = values.contains(&key);
-                (key, on)
-            })
-        }) {
-            // A sibling button is intentional: keyboard preview on the model option must
-            // never interpret Return on a favorite control as a model-selection command.
-            let verb = if on { "Remove" } else { "Add" };
-            let label = format!(
-                "{verb} {} · {} {} favorites",
-                harness_name(&models.harness),
-                model.label,
-                if on { "from" } else { "to" }
-            );
-            let help = format!(
-                "{} the global favorite for {} · {} ({}) in This Mac's settings. Does not select a model or send the draft to {to}.",
-                if on { "Remove" } else { "Save" },
-                harness_name(&models.harness),
-                model.label,
-                model.id
-            );
-            let mut star = row()
-                .key(item_key("composer-model-favorite", target, &favorite_key))
-                .role("button")
-                .label(label)
-                .description(help)
-                .checked(on)
-                .size(24.0, 24.0)
-                .center()
-                .radius(4.0)
-                .child(
-                    icon(if on { &STAR_FILLED } else { &STAR }, 14.0)
-                        .color(if on { p.warning } else { p.muted.alpha(0.45) })
-                        .a11y_hidden(),
-                );
-            if s.favorite_writable() {
-                let target = target.clone();
-                let harness = models.harness.clone();
-                let model = model.id.clone();
-                let keyboard_target = target.clone();
-                let keyboard_harness = harness.clone();
-                let keyboard_model = model.clone();
-                star = star
-                    .focusable(true)
-                    .hover_fill(p.accent)
-                    .focus_fill(p.accent)
-                    .on_key_preview(move |s: &mut Shell, event: &KeyEvent, _: &mut Tx| {
-                        if event.mods == Mods::default() && event.key == Key::Enter {
-                            s.toggle_model_favorite(
-                                &keyboard_target,
-                                &keyboard_harness,
-                                &keyboard_model,
-                                !on,
-                            );
-                            true
-                        } else {
-                            false
-                        }
-                    })
-                    .on_press(move |s: &mut Shell, _: &mut Tx| {
-                        s.toggle_model_favorite(&target, &harness, &model, !on)
-                    });
-            } else {
-                star = star.aria_disabled(true);
-            }
+        if let Some(star) = favorite_star(
+            s,
+            target,
+            to,
+            &models.harness,
+            model,
+            favorites.as_deref(),
+            p,
+        ) {
             list = list.child(
                 row()
                     .key(item_key("composer-model-row", target, &model.id))
@@ -487,9 +483,136 @@ fn picker(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
         if let Some((main, hidden)) = fold
             && index + 1 == main
         {
-            let target = target.clone();
-            list = list.child(
-                row()
+            list = list.child(all_models_disclosure(s, target, to, hidden, p));
+        }
+    }
+    if visible == 0 {
+        list = list.child(
+            text(if models.models.is_empty() {
+                "No models offered"
+            } else {
+                "No matching models"
+            })
+            .font(XS)
+            .color(p.muted)
+            .padding(8.0)
+            .wrap(),
+        );
+    }
+    let right = effort_key.clone();
+    list = list.on_key_preview(move |_: &mut Shell, event: &KeyEvent, tx: &mut Tx| {
+        if event.mods != Mods::default() {
+            return false;
+        }
+        match event.key {
+            Key::Up | Key::Down if !focus_models.is_empty() => {
+                // Arrow navigation only visits selectable model options. Stars and the fold
+                // are separate Tab stops and cannot intercept model navigation/activation.
+                let current = tx.focused().and_then(|focused| {
+                    focus_models.iter().position(|(model, star)| {
+                        model == focused || star.as_deref() == Some(focused)
+                    })
+                });
+                let len = focus_models.len();
+                let next = match (event.key == Key::Down, current) {
+                    (true, Some(index)) => (index + 1) % len,
+                    (false, Some(index)) => (index + len - 1) % len,
+                    (true, None) => 0,
+                    (false, None) => len - 1,
+                };
+                tx.focus(focus_models[next].0.clone(), true);
+            }
+            Key::Right => tx.focus_next_in(&right, true),
+            _ => return false,
+        }
+        true
+    });
+    col()
+        .w(320.0)
+        .min_h(0.0)
+        .child(row().px(12.0).pt(9.0).child(filter))
+        .child(list)
+}
+
+// ModelList.tsx's star button is a sibling of the option, with its own action and help.
+fn favorite_star(
+    s: &Shell,
+    target: &Target,
+    to: &str,
+    harness: &str,
+    model: &Model,
+    values: Option<&[String]>,
+    p: &Palette,
+) -> Option<El> {
+    let favorite_key = favorites::key(harness, &model.id)?;
+    let on = values?.contains(&favorite_key);
+    // A sibling button is intentional: keyboard preview on the model option must
+    // never interpret Return on a favorite control as a model-selection command.
+    let verb = if on { "Remove" } else { "Add" };
+    let label = format!(
+        "{verb} {} · {} {} favorites",
+        harness_name(harness),
+        model.label,
+        if on { "from" } else { "to" }
+    );
+    let help = format!(
+        "{} the global favorite for {} · {} ({}) in This Mac's settings. Does not select a model or send the draft to {to}.",
+        if on { "Remove" } else { "Save" },
+        harness_name(harness),
+        model.label,
+        model.id
+    );
+    let mut star = row()
+        .key(item_key("composer-model-favorite", target, &favorite_key))
+        .role("button")
+        .label(label)
+        .description(help)
+        .checked(on)
+        .size(24.0, 24.0)
+        .center()
+        .radius(4.0)
+        .child(
+            icon(if on { &STAR_FILLED } else { &STAR }, 14.0)
+                .color(if on { p.warning } else { p.muted.alpha(0.45) })
+                .a11y_hidden(),
+        );
+    if s.favorite_writable() {
+        let target = target.clone();
+        let harness = harness.to_owned();
+        let model = model.id.clone();
+        let keyboard_target = target.clone();
+        let keyboard_harness = harness.clone();
+        let keyboard_model = model.clone();
+        star = star
+            .focusable(true)
+            .hover_fill(p.accent)
+            .focus_fill(p.accent)
+            .on_key_preview(move |s: &mut Shell, event: &KeyEvent, _: &mut Tx| {
+                if event.mods == Mods::default() && event.key == Key::Enter {
+                    s.toggle_model_favorite(
+                        &keyboard_target,
+                        &keyboard_harness,
+                        &keyboard_model,
+                        !on,
+                    );
+                    true
+                } else {
+                    false
+                }
+            })
+            .on_press(move |s: &mut Shell, _: &mut Tx| {
+                s.toggle_model_favorite(&target, &harness, &model, !on)
+            });
+    } else {
+        star = star.aria_disabled(true);
+    }
+    Some(star)
+}
+
+// ModelList.tsx's All models fold, using the unchanged scoped button action.
+fn all_models_disclosure(s: &Shell, target: &Target, to: &str, hidden: usize, p: &Palette) -> El {
+    let target = target.clone();
+    row()
                     .key(target.key("composer-model-all"))
                     .role("button")
                     .label("All models")
@@ -506,25 +629,21 @@ fn picker(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
                         if s.composer.picker && s.composer_target(&target) {
                             s.composer.favorites_unfolded = !s.composer.favorites_unfolded;
                         }
-                    }),
-            );
-        }
-    }
-    if visible == 0 {
-        list = list.child(
-            text(if models.models.is_empty() {
-                "No models offered"
-            } else {
-                "No matching models"
-            })
-            .font(XS)
-            .color(p.muted)
-            .padding(8.0)
-            .wrap(),
-        );
-    }
+                    })
+}
+
+// ModelPicker.tsx PickerBody: the effort column owns its own radio focus navigation.
+fn effort_column(
+    s: &Shell,
+    target: &Target,
+    to: &str,
+    models: &Models,
+    blocked: Option<&str>,
+    p: &Palette,
+) -> El {
+    let effort_key = target.key("composer-effort-options");
     let group = effort_key.clone();
-    let left = search.clone();
+    let left = target.key("composer-model-search");
     let efforts = col()
         .key(effort_key.clone())
         .role("radiogroup")
@@ -574,7 +693,7 @@ fn picker(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
     let waiting = s.effort_blocked(target);
     for level in &models.efforts {
         let pick = Pick::Effort(level.clone());
-        let reason = blocked.as_deref().or_else(|| waiting.then_some("Waiting for the owner to report the newly chosen model.")).or_else(|| models.line(&pick).is_none().then_some("This effort level cannot be set until the owner reports a supported current model and command."));
+        let reason = blocked.or_else(|| waiting.then_some("Waiting for the owner to report the newly chosen model.")).or_else(|| models.line(&pick).is_none().then_some("This effort level cannot be set until the owner reports a supported current model and command."));
         levels = levels.child(option(
             target,
             "composer-effort-option",
@@ -599,121 +718,65 @@ fn picker(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
                 .wrap(),
         );
     }
-    let right = effort_key.clone();
-    list = list.on_key_preview(move |_: &mut Shell, event: &KeyEvent, tx: &mut Tx| {
-        if event.mods != Mods::default() {
-            return false;
-        }
-        match event.key {
-            Key::Up | Key::Down if !focus_models.is_empty() => {
-                // Arrow navigation only visits selectable model options. Stars and the fold
-                // are separate Tab stops and cannot intercept model navigation/activation.
-                let current = tx.focused().and_then(|focused| {
-                    focus_models.iter().position(|(model, star)| {
-                        model == focused || star.as_deref() == Some(focused)
-                    })
-                });
-                let len = focus_models.len();
-                let next = match (event.key == Key::Down, current) {
-                    (true, Some(index)) => (index + 1) % len,
-                    (false, Some(index)) => (index + len - 1) % len,
-                    (true, None) => 0,
-                    (false, None) => len - 1,
-                };
-                tx.focus(focus_models[next].0.clone(), true);
-            }
-            Key::Right => tx.focus_next_in(&right, true),
-            _ => return false,
-        }
-        true
-    });
-    popup = popup.child(
-        row()
-            .h(346.0)
-            .min_h(0.0)
-            .fill(p.muted_surface.alpha(p.muted_surface.a * 0.4))
-            .child(
-                col()
-                    .w(320.0)
-                    .min_h(0.0)
-                    .child(row().px(12.0).pt(9.0).child(filter))
-                    .child(list),
-            )
-            .child(efforts.child(levels)),
-    );
-    if models.fast {
-        let mut speed = row()
-            .key(target.key("composer-speed-options"))
-            .role("radiogroup")
-            .label(format!("Speed for {to}"))
-            .radius(8.0)
-            .padding(2.0)
-            .fill(p.input.alpha(p.input.a * 0.4));
-        for (mode, fast) in [("Standard", false), ("Fast", true)] {
-            let selected = (models.current_fast == Some(true)) == fast;
-            let mut segment = option_base(
-                target,
-                "composer-fast-option",
-                mode,
-                mode,
-                &format!("Set {mode} mode for {to}. The draft remains unchanged."),
-                selected,
-                blocked.as_deref(),
-                Pick::Fast(fast),
-                &models.harness,
-                p,
-            )
-            .h(24.0)
-            .min_h(24.0)
-            .py(0.0)
-            .px(8.0)
-            .gap(4.0)
-            .fill(if selected {
-                p.input.alpha(p.input.a * 0.72)
-            } else {
-                rune::Color::TRANSPARENT
-            });
-            if fast {
-                segment = segment.child(icon(&theme::ZAP, 12.0).color(p.muted).a11y_hidden());
-            }
-            speed = speed.child(
-                segment.child(
-                    text(mode)
-                        .font(XS)
-                        .color(if selected { p.fg } else { p.muted })
-                        .a11y_hidden(),
-                ),
-            );
-        }
-        popup = popup.child(
-            row()
-                .px(12.0)
-                .py(8.0)
-                .border_sides([1.0, 0.0, 0.0, 0.0], p.border.alpha(0.7))
-                .child(speed),
-        );
-    }
-    if let Some(reason) = blocked {
-        popup = popup.child(status(reason, target, p));
-    } else if s.waiting_for_model(target) {
-        popup = popup.child(status(
-            "Waiting for the owner to report the chosen model.".into(),
+    efforts.child(levels)
+}
+
+// PickerBody's optional response-speed footer, independent of model and effort rows.
+fn speed_footer(
+    target: &Target,
+    to: &str,
+    models: &Models,
+    blocked: Option<&str>,
+    p: &Palette,
+) -> El {
+    let mut speed = row()
+        .key(target.key("composer-speed-options"))
+        .role("radiogroup")
+        .label(format!("Speed for {to}"))
+        .radius(8.0)
+        .padding(2.0)
+        .fill(p.input.alpha(p.input.a * 0.4));
+    for (mode, fast) in [("Standard", false), ("Fast", true)] {
+        let selected = (models.current_fast == Some(true)) == fast;
+        let mut segment = option_base(
             target,
+            "composer-fast-option",
+            mode,
+            mode,
+            &format!("Set {mode} mode for {to}. The draft remains unchanged."),
+            selected,
+            blocked,
+            Pick::Fast(fast),
+            &models.harness,
             p,
-        ));
-    }
-    if let Some(message) = s.composer.favorites.status() {
-        popup = popup.child(
-            row()
-                .key(target.key("composer-favorite-status"))
-                .role("status")
-                .label(message)
-                .live_region(LiveRegion::Polite)
-                .padding(8.0)
-                .child(text(message).font(XS).color(p.muted).wrap().a11y_hidden()),
+        )
+        .h(24.0)
+        .min_h(24.0)
+        .py(0.0)
+        .px(8.0)
+        .gap(4.0)
+        .fill(if selected {
+            p.input.alpha(p.input.a * 0.72)
+        } else {
+            rune::Color::TRANSPARENT
+        });
+        if fast {
+            segment = segment.child(icon(&theme::ZAP, 12.0).color(p.muted).a11y_hidden());
+        }
+        speed = speed.child(
+            segment.child(
+                text(mode)
+                    .font(XS)
+                    .color(if selected { p.fg } else { p.muted })
+                    .a11y_hidden(),
+            ),
         );
     }
-    popup
+    row()
+        .px(12.0)
+        .py(8.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.border.alpha(0.7))
+        .child(speed)
 }
 
 #[allow(clippy::too_many_arguments)]
