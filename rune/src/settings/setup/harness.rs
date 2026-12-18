@@ -3,9 +3,11 @@
 
 use std::time::{Duration, Instant};
 
-use rune::Tx;
+use rune::{Tx, Waker};
 
 use crate::engine::config::{SettingRow, SetupHarnessKind};
+use crate::integrations::setup_read::{HarnessReadiness, Status};
+use crate::integrations::setup_read_process::{Adapter, Found};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 const FRESH_ON_OPEN: Duration = Duration::from_secs(10);
@@ -83,6 +85,9 @@ pub struct State {
     pub choice: Option<Choice>,
     pub skills: Option<bool>,
     pub explicit: bool,
+    helper: Adapter,
+    pub readiness: Option<HarnessReadiness>,
+    pub helper_outcome: Status,
 }
 
 impl State {
@@ -91,8 +96,7 @@ impl State {
         self.pending = Some((Pending::Settings, now + TIMEOUT));
         self.checked = None;
         if invalidated {
-            self.choice = None;
-            self.skills = None;
+            self.invalidate();
         }
         self.explicit = explicit;
         self.generation
@@ -102,13 +106,25 @@ impl State {
         self.generation += 1;
         self.pending = None;
         self.checked = None;
+        self.invalidate();
+        self.explicit = false;
+    }
+
+    fn invalidate(&mut self) {
+        self.close_helper();
         self.choice = None;
         self.skills = None;
+        self.readiness = None;
+        self.helper_outcome = Status::Idle;
+    }
+
+    pub fn close_helper(&mut self) {
+        self.helper.close();
         self.explicit = false;
     }
 
     pub fn pending(&self) -> bool {
-        self.pending.is_some()
+        self.pending.is_some() || self.helper.state().status == Status::Checking
     }
 
     pub fn needs_read(&self, now: Instant) -> bool {
@@ -133,11 +149,44 @@ impl State {
         let next = rows.and_then(choice);
         if self.choice != next {
             self.skills = None;
+            self.helper.close();
+            self.readiness = None;
+            self.helper_outcome = Status::Idle;
         }
         self.choice = next;
         let kind = self.choice.as_ref()?.kind?;
         self.pending = Some((Pending::Skills(kind), now + TIMEOUT));
         Some(kind)
+    }
+
+    pub fn check_helper(
+        &mut self,
+        kind: SetupHarnessKind,
+        found: Found,
+        now: Instant,
+        wake: Waker,
+    ) {
+        if !self.explicit || self.choice.as_ref().and_then(|choice| choice.kind) != Some(kind) {
+            return;
+        }
+        self.helper.open();
+        if self
+            .helper
+            .refresh_harness(kind, found, now, move || wake())
+        {
+            self.settle_helper();
+        }
+        self.explicit = false;
+    }
+
+    fn settle_helper(&mut self) {
+        let status = self.helper.state().status;
+        if status == Status::Checked {
+            self.readiness = self.helper.state().harness_result.clone();
+        } else if status != Status::Checking {
+            self.readiness = None;
+        }
+        self.helper_outcome = status;
     }
 
     pub fn skills(
@@ -159,12 +208,19 @@ impl State {
     }
 
     pub fn poll(&mut self, now: Instant, tx: &mut Tx) -> bool {
+        let changed = self.helper.poll(now);
+        if changed {
+            self.settle_helper();
+        }
+        if let Some(deadline) = self.helper.state().deadline() {
+            tx.wake_after(deadline.saturating_duration_since(now));
+        }
         let Some((pending, deadline)) = self.pending else {
-            return false;
+            return changed;
         };
         if now < deadline {
             tx.wake_after(deadline - now);
-            return false;
+            return changed;
         }
         match pending {
             Pending::Settings => {

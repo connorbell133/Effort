@@ -5,6 +5,7 @@ pub(super) mod view;
 pub(crate) use view::{guide, guide_popup};
 mod harness;
 
+use std::collections::HashSet;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -79,6 +80,8 @@ pub struct State {
     pub probe: Option<fn() -> Tools>,
     pub guide_open: bool,
     harness: harness::State,
+    dismissed: HashSet<String>,
+    reminder_error: bool,
     link: HostStatus,
     snapshot: Option<Snapshot>,
     load: Option<(Receiver<Tools>, Instant)>,
@@ -96,6 +99,18 @@ pub struct State {
 }
 
 impl State {
+    pub fn load_reminders(&mut self, saved: &serde_json::Value) {
+        self.dismissed = saved
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(key, value)| {
+                key.starts_with(view::REMINDER_PREFIX) && value.as_str() == Some("1")
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+    }
+
     pub fn enable(&mut self, wake: Waker) {
         use crate::engine::transport::{desktop_folders, is_desktop};
         self.probe = Some(probe_tools);
@@ -120,6 +135,7 @@ impl State {
         self.guide_open = false;
         self.close_history();
         self.github.close();
+        self.harness.close_helper();
     }
 
     pub(super) fn close_history(&mut self) {
@@ -210,6 +226,35 @@ impl State {
 }
 
 impl Shell {
+    fn set_setup_reminder(&mut self, key: &str, dismissed: bool, tx: &mut Tx) {
+        if !view::valid_reminder(&self.global_setup, key, dismissed) {
+            return;
+        }
+        let result = self.appearance.store(|saved| {
+            if dismissed {
+                saved[key] = serde_json::json!("1");
+            } else if let Some(object) = saved.as_object_mut() {
+                object.remove(key);
+            }
+        });
+        self.global_setup.reminder_error = result.is_err();
+        if result.is_ok() {
+            if dismissed {
+                self.global_setup.dismissed.insert(key.to_owned());
+            } else {
+                self.global_setup.dismissed.remove(key);
+            }
+        }
+        tx.focus(
+            if dismissed {
+                "setup-guide-check-again"
+            } else {
+                "setup-check-again"
+            },
+            false,
+        );
+    }
+
     pub(crate) fn open_setup_guide(&mut self, tx: &mut Tx) {
         self.global_setup.guide_open = true;
         self.open_global_setup(tx);
@@ -395,12 +440,21 @@ impl Shell {
                         self.global_setup
                             .harness
                             .settings(*request, Some(rows), now)
-                        && let Some(live) = &mut self.live
-                        && let Some(update) = live
-                            .client
-                            .config(|reads| reads.setup_skills(*request, kind))
                     {
-                        self.global_setup_update(&update);
+                        let state = &mut self.global_setup;
+                        if state.harness.explicit
+                            && let (Some(find), Some(wake)) =
+                                (&state.github_find, &state.github_wake)
+                        {
+                            state.harness.check_helper(kind, find(), now, wake.clone());
+                        }
+                        if let Some(live) = &mut self.live
+                            && let Some(update) = live
+                                .client
+                                .config(|reads| reads.setup_skills(*request, kind))
+                        {
+                            self.global_setup_update(&update);
+                        }
                     }
                     return true;
                 }

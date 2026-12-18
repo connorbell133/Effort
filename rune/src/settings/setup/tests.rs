@@ -267,6 +267,129 @@ fn sidebar_setup_harness_rows_use_owner_profile_and_skill_evidence_without_guess
     assert!(node(&nodes, "setup-guide-issue-skills").is_none());
 }
 
+#[test]
+fn optional_reminder_fingerprint_survives_rechecks_and_restores_without_hiding_required_checks() {
+    use crate::engine::config::SetupHarnessKind;
+    use crate::integrations::setup_read::{Authentication, Cli, HarnessCommands, HarnessReadiness};
+    use harness::Choice;
+    let mut rt = window_sized((960.0, 600.0));
+    let dir = std::env::temp_dir().join(format!("rune-setup-reminders-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let file = dir.join("client-settings.json");
+    let key = "rex-effort:setup-reminder-dismissed:[\"harness-auth\",\"codex authentication\",\"codex login\"]";
+    let forged = "rex-effort:setup-reminder-dismissed:[\"github-auth\",\"GitHub authentication\",\"gh auth login\"]";
+    fs::write(
+        &file,
+        serde_json::json!({(forged):"1", "otherPreference":true}).to_string(),
+    )
+    .unwrap();
+    let prefs = file.clone();
+    rt.update(move |s, _| {
+        s.appearance.use_saved(prefs);
+        s.global_setup.load_reminders(s.appearance.saved());
+        s.global_setup.link = HostStatus::Ready;
+        s.global_setup.settle(
+            Instant::now(),
+            Some(Tools {
+                rex: true,
+                github: false,
+            }),
+        );
+        s.global_setup.harness.choice = Some(Choice {
+            profile: "fixture".into(),
+            agent: "codex".into(),
+            model: Some("one".into()),
+            kind: Some(SetupHarnessKind::Codex),
+        });
+        s.global_setup.harness.skills = Some(false);
+        s.global_setup.harness.readiness = Some(HarnessReadiness {
+            kind: SetupHarnessKind::Codex,
+            cli: Cli::Ready("v1.2.3".into()),
+            authentication: Authentication::Unknown,
+            commands: Some(HarnessCommands {
+                harness: "fixed install".into(),
+                authentication: "codex login".into(),
+                skills: "fixed skills".into(),
+            }),
+        });
+    });
+    rt.frame(0.0);
+    assert_eq!(
+        node(&tree(&rt), "setup-guide-progress").unwrap()["description"],
+        "3/7"
+    );
+    act(&mut rt, "setup-guide", Action::Click);
+    let nodes = tree(&rt);
+    assert!(node(&nodes, "setup-guide-dismiss-github-auth").is_none());
+    assert!(
+        node(&nodes, "setup-guide-dismiss-harness").is_none(),
+        "verified harness is not an issue"
+    );
+    let dismiss = node(&nodes, "setup-guide-dismiss-harness-auth").unwrap();
+    assert_eq!(dismiss["role"], "button");
+    assert_eq!(dismiss["name"], "Dismiss: codex authentication");
+    assert!(
+        dismiss["description"]
+            .as_str()
+            .unwrap()
+            .contains("Restore it in Settings")
+    );
+    act(&mut rt, "setup-guide-dismiss-harness-auth", Action::Click);
+    let nodes = tree(&rt);
+    assert!(node(&nodes, "setup-guide-issue-harness-auth").is_none());
+    assert!(node(&nodes, "setup-guide-issue-github-auth").is_some());
+    assert_eq!(
+        node(&nodes, "setup-guide-progress").unwrap()["description"],
+        "3/6 · Optional reminders dismissed"
+    );
+    let saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(saved[key], "1");
+    assert_eq!(saved["otherPreference"], true);
+    rt.update(move |s, _| {
+        s.global_setup.load_reminders(&saved);
+        s.global_setup.harness.choice.as_mut().unwrap().model = Some("two".into());
+    });
+    rt.frame(0.0);
+    assert!(
+        node(&tree(&rt), "setup-guide-issue-harness-auth").is_none(),
+        "same exact action across model change"
+    );
+    rt.update(|s, _| {
+        s.global_setup
+            .harness
+            .readiness
+            .as_mut()
+            .unwrap()
+            .commands
+            .as_mut()
+            .unwrap()
+            .authentication = "different fixed action".into()
+    });
+    rt.frame(0.0);
+    assert!(node(&tree(&rt), "setup-guide-issue-harness-auth").is_some());
+    rt.update(|s, _| {
+        s.global_setup
+            .harness
+            .readiness
+            .as_mut()
+            .unwrap()
+            .commands
+            .as_mut()
+            .unwrap()
+            .authentication = "codex login".into()
+    });
+    rt.frame(0.0);
+    act(&mut rt, "setup-guide-open-setup", Action::Click);
+    let show = node(&tree(&rt), "setup-show-reminder-harness-auth").unwrap();
+    assert_eq!(show["name"], "Show reminder: codex authentication");
+    act(&mut rt, "setup-show-reminder-harness-auth", Action::Click);
+    assert!(node(&tree(&rt), "setup-show-reminder-harness-auth").is_none());
+    let saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert!(saved.get(key).is_none());
+    assert_eq!(saved["otherPreference"], true);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 fn local_incident_reply(history: Value) -> Vec<Update> {
     let mut reads = Reads::new(["local".into(), "studio".into()]);
     assert!(reads.setup_incidents(1).is_some());

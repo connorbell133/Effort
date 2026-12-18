@@ -107,13 +107,8 @@ export function setupHarnessKind(conf: HarnessSetup) {
 
 export type DiscoverSkills = (kind: "claude" | "codex") => Promise<boolean>;
 
-export async function harnessItems(run: RunProbe, c: HarnessSetup, discover: DiscoverSkills): Promise<SetupItem[]> {
-  const p = c.profiles?.[c.default ?? ""] ?? {};
-  const name = p.agent || "claude", h = c.agents?.[name] ?? {};
-  const kind = h.kind || name;
-  // Only standard commands have known read-only status contracts. Never execute custom wrappers.
-  if ((kind !== "codex" && kind !== "claude") || !new RegExp(`^${kind}(?:\\s|$)`).test(h.cmd || ""))
-    return [{id:"harness", label:"Default harness",state:"unknown",required:false,detail:"Custom command: verify installation, authentication and Effort skills in Settings → Agents."}];
+/** The fixed local version and authentication probes, shared with the private native Setup helper. */
+export async function harnessProbeItems(run: RunProbe, kind: "claude" | "codex", name: string): Promise<[SetupItem, SetupItem]> {
   const tool = await toolItem("harness", `Default harness (${name})`, kind, run);
   tool.required = false;
   const auth: SetupItem = {id:"harness-auth",label:`${kind} authentication`,state:"unknown",required:false,detail:`Run ${kind === "claude" ? "claude auth login" : "codex login"}, then check again.`};
@@ -124,6 +119,17 @@ export async function harnessItems(run: RunProbe, c: HarnessSetup, discover: Dis
     if (auth.state === "ready") auth.evidence = "CLI sign-in verified";
     if (auth.state === "ready") auth.detail = "Harness reports an authenticated account; no agent turn was run.";
   }
+  return [tool, auth];
+}
+
+export async function harnessItems(run: RunProbe, c: HarnessSetup, discover: DiscoverSkills): Promise<SetupItem[]> {
+  const p = c.profiles?.[c.default ?? ""] ?? {};
+  const name = p.agent || "claude", h = c.agents?.[name] ?? {};
+  const kind = h.kind || name;
+  // Only standard commands have known read-only status contracts. Never execute custom wrappers.
+  if ((kind !== "codex" && kind !== "claude") || !new RegExp(`^${kind}(?:\\s|$)`).test(h.cmd || ""))
+    return [{id:"harness", label:"Default harness",state:"unknown",required:false,detail:"Custom command: verify installation, authentication and Effort skills in Settings → Agents."}];
+  const [tool, auth] = await harnessProbeItems(run, kind, name);
   const available = await discover(kind);
   return [tool,auth,{id:"skills",label:kind === "claude" ? "Effort plugin" : "Effort skill",required:false,evidence:available ? "Effort commands discovered" : undefined,state:available?"ready":"missing",detail:available?"Effort commands discovered; hook execution was not tested.":kind === "claude"?"Install and enable re@rex-effort in Claude Code (see README).":"Link the rex-effort skill into ~/.agents/skills (see README)."}];
 }

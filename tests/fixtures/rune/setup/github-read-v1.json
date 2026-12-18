@@ -1,7 +1,7 @@
 {
   "hello": {
     "request": {"id": 1, "op": "hello", "protocol": 1},
-    "reply": {"id": 1, "ok": {"protocol": 1, "ops": ["hello", "github"]}}
+    "reply": {"id": 1, "ok": {"protocol": 1, "ops": ["hello", "github", "harness"]}}
   },
   "github": {
     "request": {"id": 2, "op": "github", "protocol": 1},

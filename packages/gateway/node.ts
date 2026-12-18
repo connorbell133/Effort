@@ -7,7 +7,7 @@ export { checkPassword, HostConnection, hostPasswords, VIA_HEADER, type Connecti
 export { installGatewayLogin, removeGatewayLogin } from "./src/launchAgent.ts";
 export { readRoutingSettings } from "./src/routingSettings.ts";
 export {
-  gatewaySetup, githubAuthenticated, githubItems, harnessItems, loginPath, runProbe, setupHarnessConfig, setupHarnessKind, toolItem,
+  gatewaySetup, githubAuthenticated, githubItems, harnessItems, harnessProbeItems, loginPath, runProbe, setupHarnessConfig, setupHarnessKind, toolItem,
   toolSetupItems, type DiscoverSkills, type HarnessSetup, type Probe, type RunProbe, type SetupItem, type SetupSnapshot,
 } from "./src/setupProbes.ts";
 export {

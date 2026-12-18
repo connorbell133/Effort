@@ -1,5 +1,6 @@
 use super::setup_read::{Authentication, Cli, Status};
 use super::setup_read_process::{Adapter, Found, find};
+use crate::model::SetupHarnessKind;
 use serde_json::Value;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -161,6 +162,47 @@ fn installed_discovery_prefers_the_first_correct_desktop_and_checks_the_helper_p
             script: contents.join(SCRIPT),
         }
     );
+}
+
+#[test]
+fn only_explicit_harness_read_sends_fixed_kind_and_reaps_its_process_group() {
+    let stage = Stage::new();
+    let apps = stage.app("harness app", DESKTOP_ID, "0.1.4", Some("harness"));
+    let now = Instant::now();
+    let (send, receive) = channel();
+    let mut adapter = Adapter::default();
+    adapter.open();
+    assert!(!records(&apps).join("pids.json").exists());
+    assert!(adapter.refresh_harness(
+        SetupHarnessKind::Codex,
+        find(std::slice::from_ref(&apps), desktop),
+        now,
+        wake(&send)
+    ));
+    until(&mut adapter, &receive, now, |a| {
+        a.state().status == Status::Checked
+    });
+    assert_eq!(
+        requests(&apps),
+        vec![
+            serde_json::json!({"id":1,"op":"hello","protocol":1}),
+            serde_json::json!({"id":2,"op":"harness","kind":"codex","protocol":1})
+        ]
+    );
+    assert_eq!(
+        adapter.state().harness_result.as_ref().unwrap().cli,
+        Cli::Ready("v1.2.3".into())
+    );
+    assert_eq!(
+        adapter
+            .state()
+            .harness_result
+            .as_ref()
+            .unwrap()
+            .authentication,
+        Authentication::Unknown
+    );
+    assert_stopped(&apps, 2);
 }
 
 #[test]

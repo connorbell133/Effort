@@ -1,4 +1,7 @@
 // Compiles the standalone contract while the Setup UI is awaiting integration.
+#![allow(dead_code)]
+#[path = "../src/model.rs"]
+mod model;
 #[path = "setup_read/process.rs"]
 mod process_tests;
 #[path = "../src/integrations/setup_read.rs"]
@@ -6,6 +9,7 @@ mod setup_read;
 #[path = "../src/integrations/setup_read_process.rs"]
 mod setup_read_process;
 
+use model::SetupHarnessKind;
 use serde_json::{Value, json};
 use setup_read::{Authentication, Cli, GithubReadiness, ReadState, Status};
 use std::time::{Duration, Instant};
@@ -45,6 +49,52 @@ fn start_read(state: &mut ReadState, now: Instant) {
             .unwrap(),
     );
     assert_eq!(second["op"], "github");
+}
+
+#[test]
+fn harness_capability_is_negotiated_separately_and_only_accepts_the_exact_kind() {
+    let now = Instant::now();
+    let mut state = ReadState::default();
+    state.open();
+    let first = request(
+        state
+            .refresh_harness(SetupHarnessKind::Claude, now)
+            .unwrap(),
+    );
+    assert_eq!(first, json!({"id":1,"op":"hello","protocol":1}));
+    assert!(state.receive(now, &hello(1)).is_none());
+    assert_eq!(state.status, Status::Incompatible);
+    assert!(state.harness_result.is_none());
+    state.refresh_harness(SetupHarnessKind::Codex, now).unwrap();
+    let second = state
+        .receive(
+            now,
+            &frame(&json!({"id":2,"ok":{"protocol":1,"ops":["hello","github","harness"]}})),
+        )
+        .unwrap();
+    assert_eq!(
+        request(second),
+        json!({"id":3,"op":"harness","kind":"codex","protocol":1})
+    );
+    state.receive(now, &frame(&json!({"id":3,"ok":{"kind":"claude","cli":{"state":"ready","version":"v1.2.3"},"authentication":"ready"}})));
+    assert_eq!(state.status, Status::Unavailable);
+    assert!(state.harness_result.is_none());
+    state.refresh_harness(SetupHarnessKind::Codex, now).unwrap();
+    state
+        .receive(
+            now,
+            &frame(&json!({"id":4,"ok":{"protocol":1,"ops":["hello","harness"]}})),
+        )
+        .unwrap();
+    let answer = json!({"id":5,"ok":{"kind":"codex","cli":{"state":"ready","version":"v1.2.3"},"authentication":"unknown","commands":{"harness":"fixed install","authentication":"fixed auth","skills":"fixed skills"}}});
+    state.receive(now, &frame(&answer));
+    let readiness = state.harness_result.unwrap();
+    assert_eq!(state.status, Status::Checked);
+    assert_eq!(readiness.kind, SetupHarnessKind::Codex);
+    assert_eq!(readiness.cli, Cli::Ready("v1.2.3".into()));
+    assert_eq!(readiness.authentication, Authentication::Unknown);
+    assert_eq!(readiness.commands.unwrap().skills, "fixed skills");
+    assert!(state.result.is_none());
 }
 
 #[test]

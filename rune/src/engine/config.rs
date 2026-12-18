@@ -7,6 +7,7 @@
 use serde_json::{Value, json};
 
 use super::{HostStatus, Reads, Update};
+pub use crate::model::SetupHarnessKind;
 
 /// One row of `rex-effort settings` as the effort resolves it (`SettingRow`).
 #[derive(Clone, Debug, PartialEq)]
@@ -30,21 +31,6 @@ pub struct Project {
     /// The stored setup's revision. Engines from before EFT-290 send none, and their saves are
     /// not checked.
     pub revision: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SetupHarnessKind {
-    Claude,
-    Codex,
-}
-
-impl SetupHarnessKind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Claude => "claude",
-            Self::Codex => "codex",
-        }
-    }
 }
 
 /// What a call was for. A reply names it, so the caller can tell its own call from an older one.
