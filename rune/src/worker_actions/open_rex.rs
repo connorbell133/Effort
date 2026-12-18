@@ -389,11 +389,27 @@ mod tests {
         let mut rt = window_sized((1280., 920.));
         let effort = Target::session("local", "atlas");
         let block = Target::worker("local", "atlas", "block:proof_B");
+        let lead = Target::worker("local", "atlas", "block:proof_lead");
         rt.update(|s, tx| {
-            fake(s, &format!("{SCOPED}\nprintf '%s\\n' '{{\"ok\":false,\"message\":\"Synthetic Rex refusal.\"}}'\nexit 1"));
+            // The Board and inventory name the same real lead, distinct from Worker B.
+            fake(s, r#"
+                test "$#" = 3 && test "$1" = local && test "$2" = atlas || exit 2
+                test "$RUNE_WORKER_OWNER" = '["/fixture owner","serve","--connect"]' || exit 3
+                case "$3" in block:proof_lead|block:proof_B) printf '{"ok":false,"message":"Synthetic Rex refusal for %s."}\n' "$3"; exit 1 ;; esac
+                exit 2
+            "#);
             let home = s.dashboard.homes.get_mut(&("local".into(), "atlas".into())).unwrap();
             home.blocks.iter_mut().find(|row| row.id == "b").unwrap().id = "block:proof_B".into();
-            home.orchestrator = Some("block:proof_B".into());
+            let lead_row = home.blocks.iter_mut().find(|row| row.id == "lead").unwrap();
+            lead_row.id = "block:proof_lead".into();
+            let lead_row = lead_row.clone();
+            home.orchestrator = Some("block:proof_lead".into());
+            let lead_detail = home.details.remove("lead").unwrap();
+            home.details.insert("block:proof_lead".into(), lead_detail);
+            let block_detail = home.details.remove("b").unwrap();
+            home.details.insert("block:proof_B".into(), block_detail);
+            home.details.get_mut("a").unwrap().parent = Some("block:proof_lead".into());
+            s.nav.sessions.iter_mut().find(|session| session.host == "local" && session.id == "atlas").unwrap().workers.push(lead_row);
             s.open(effort.clone(), tx);
         });
         rt.frame(0.);
@@ -413,26 +429,28 @@ mod tests {
             menu["description"]
                 .as_str()
                 .unwrap()
-                .contains("lead block in Rex. Block ID block:proof_B")
+                .contains("lead block in Rex. Block ID block:proof_lead")
         );
         act(&mut rt, &effort.key("open-in-rex"), Action::Click);
         rt.update(|s, _| finish(&mut s.open_rex));
         rt.frame(0.);
         assert!(read(&mut rt, |s| s.open_rex.notice.as_ref().is_some_and(
-            |n| n.target == block && n.focus == effort.key("session")
+            |n| n.target == lead
+                && n.focus == effort.key("session")
+                && n.why == "Synthetic Rex refusal for block:proof_lead."
         )));
         act(
             &mut rt,
-            &block.key("open-in-rex-error-dismiss"),
+            &lead.key("open-in-rex-error-dismiss"),
             Action::Click,
         );
         act(&mut rt, &dashboard_key, Action::Click);
         rt.update(|s, _| finish(&mut s.open_rex));
         rt.frame(0.);
-        assert!(read(&mut rt, |s| s
-            .open_rex
-            .notice
-            .as_ref()
-            .is_some_and(|n| n.target == block && n.focus == dashboard_key)));
+        assert!(read(&mut rt, |s| s.open_rex.notice.as_ref().is_some_and(
+            |n| n.target == block
+                && n.focus == dashboard_key
+                && n.why == "Synthetic Rex refusal for block:proof_B."
+        )));
     }
 }
