@@ -6,6 +6,9 @@ mod links;
 mod rich_text;
 #[cfg(test)]
 mod tests;
+pub mod view;
+#[cfg(test)]
+mod view_tests;
 
 use std::iter::Peekable;
 use std::ops::Range;
