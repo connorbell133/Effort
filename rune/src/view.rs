@@ -120,12 +120,13 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
             .session(&t.host, &t.session)
             .map(|session| (t, session))
     }) {
-        shell = shell.child(crate::dashboard::more_menu(
-            &s.dashboard,
-            menu.0,
-            menu.1,
-            &p,
-        ));
+        shell = shell.child(crate::dashboard::more_menu(s, menu.0, menu.1, &p));
+    }
+    if let Some(toasts) = crate::dashboard::success_toasts(s, &p) {
+        shell = shell.child(toasts);
+    }
+    if let Some(dialog) = crate::dashboard::burst::view(s, &p) {
+        shell = shell.child(dialog);
     }
     if let Some(dialog) = crate::dashboard::archive_dialog(s, &p) {
         shell = shell.child(dialog);

@@ -426,7 +426,7 @@ impl Shell {
         if self.notes.deliver(now, &self.nav) {
             tx.wake_after(std::time::Duration::from_secs(1));
         }
-        self.poll_provision(tx) | changed
+        self.poll_provision(tx) | changed | self.poll_upkeep_success(now, tx)
     }
 
     /// What the open worker's screen shows: its text once read (`None` while the first read
@@ -457,13 +457,17 @@ impl Shell {
 
     /// Reads Archive's dry run for the dashboard dialog open on `target`.
     pub fn read_preview(&mut self, target: &Target) {
+        self.dashboard.begin_preview(target);
         let Some(live) = &mut self.live else { return };
-        self.dashboard.reading = true;
-        let updates = live.client.read_preview(&target.host, &target.session);
+        let updates = live.client.read_preview(
+            &target.host,
+            &target.session,
+            self.dashboard.upkeep_action.op(),
+        );
         self.apply(updates);
     }
 
-    pub(super) fn apply(&mut self, updates: Vec<Update>) {
+    pub(crate) fn apply(&mut self, updates: Vec<Update>) {
         if self.live.is_none() {
             return;
         }
@@ -547,20 +551,31 @@ impl Shell {
                 Update::Preview {
                     host,
                     session,
+                    action,
                     lines,
                     resources,
-                } => self
-                    .dashboard
-                    .previewed(host, session, lines.clone(), resources.clone()),
+                } => self.dashboard.previewed_upkeep(
+                    host,
+                    session,
+                    action,
+                    lines.clone(),
+                    resources.clone(),
+                ),
                 Update::Failed {
                     host,
-                    read: Read::Preview { session },
+                    read: Read::Preview { session, action },
                     code,
-                } => self.dashboard.preview_failed(host, session, code),
+                } => self
+                    .dashboard
+                    .preview_failed_upkeep(host, session, action, code),
                 _ => {}
             }
         }
         self.archive_follow_up();
+        for update in &updates {
+            self.burst_update(update);
+        }
+        self.burst_follow_up();
         // The mic reads each effort's dictation settings and Board.
         for update in &updates {
             self.mic_update(update);
@@ -859,6 +874,8 @@ impl Live {
                 | Update::Session { .. }
                 | Update::Archived { .. }
                 | Update::Preview { .. }
+                | Update::BurstProfiles { .. }
+                | Update::BurstChecked { .. }
                 | Update::Diff { .. }
                 | Update::Config { .. }
                 | Update::ConfigChanged { .. }
