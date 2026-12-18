@@ -28,7 +28,7 @@ pub(crate) struct Burst {
 }
 
 #[derive(Clone)]
-pub(super) struct SubmittedBurst {
+pub(crate) struct SubmittedBurst {
     id: String,
     /// None means an explicit inspection of an older durable journal.
     queued: Option<bool>,
