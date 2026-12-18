@@ -1,11 +1,12 @@
 //! Window-local read-only selection for a row from an effort's archive. Unlike live navigation,
 //! an archive row itself establishes that a block existed. A closed effort need not be in the live
 //! Navigator. All I/O is deferred to the caller: the only request this model can issue is a scoped
-//! transcript read. It has no composer, write, terminal or file operation.
+//! transcript read. The sibling report preview has its own selection and lifetime.
 
 #[cfg(test)]
 use serde_json::{Value, json};
 
+pub(crate) mod report;
 mod view;
 pub(crate) use view::page;
 
@@ -335,6 +336,7 @@ impl crate::Shell {
     }
 
     pub(crate) fn open_archived_chat(&mut self, target: &Target, tx: &mut rune::Tx) {
+        self.clear_archived_report();
         let rows = self.archive_rows();
         let hosts = self.archive_hosts();
         self.clear_archive_request();
@@ -400,15 +402,21 @@ impl crate::Shell {
         let target = self.archived_chat.current()?.row.target.clone();
         self.archived_chat.close();
         self.clear_archive_request();
+        self.clear_archived_report();
         Some(target)
     }
 
     pub(crate) fn back_from_archive(&mut self, tx: &mut rune::Tx) -> bool {
+        let entry = if self.archived_report.selection().is_some() {
+            "archived-report"
+        } else {
+            "archived-open"
+        };
         let Some(target) = self.dismiss_archived_chat() else {
             return false;
         };
         tx.instant();
-        tx.focus_when_shown(target.key("archived-open"), true);
+        tx.focus_when_shown(target.key(entry), true);
         true
     }
 

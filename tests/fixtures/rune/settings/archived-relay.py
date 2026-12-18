@@ -1,7 +1,7 @@
 # A stand-in engine relay for Rune's Settings → Archived test: one host's portfolio and the blocks
 # each effort closed, answered as the engine answers `archived` (engine/protocol/reads-archived-v1).
 #
-#   python3 archived-relay.py LOG HOST full|held|empty|none
+#   python3 archived-relay.py LOG HOST full|held|empty|none|report
 #
 # Both hosts list a live `Atlas`, so the two are namesakes, and their archives share a block ID.
 # `full` gives local's Atlas two closed blocks (one with a report and PRs) and a closed `Beacon` one;
@@ -42,6 +42,8 @@ def say(frame):
     print(json.dumps(frame), flush=True)
 
 reads = ["portfolio", "board"] + ([] if mode == "none" else ["archived"]) + ([] if mode == "unsupported" else ["transcript.slice"])
+if mode == "report":
+    reads.append("archived.report")
 say({"version": 1, "engine": "typescript", "link": "up"})
 for line in sys.stdin:
     request = json.loads(line)
@@ -68,9 +70,21 @@ for line in sys.stdin:
                     raise TimeoutError("archive test did not release the reply")
                 time.sleep(0.01)
         blocks = [] if mode == "empty" else ARCHIVES.get((host, params["effort"]), [])
+        if mode == "report" and params["effort"] == "Atlas":
+            blocks = [dict(HELPER, report="/work/reports/helper.md")]
         if mode == "history-empty" and params["effort"] == "Atlas":
             blocks = [*blocks, dict(SHELL, id="block:missing", name="missing", screen=None)]
         say({"version": 1, "id": request["id"], "result": blocks})
+    elif op == "archived.report" and mode == "report":
+        assert params == {"effort": "Atlas", "block": "block:helper", "path": "/work/reports/helper.md"}
+        release = Path(log).with_suffix(".report-release")
+        deadline = time.monotonic() + 20
+        while not release.exists():
+            if time.monotonic() >= deadline:
+                raise TimeoutError("report test did not release the reply")
+            time.sleep(0.01)
+        report = {"kind": "text", "path": "/work/reports/helper.md", "text": f"# {host} synthetic report\n\nFixture.", "truncated": False}
+        say({"version": 1, "id": request["id"], "result": report})
     elif op == "transcript.slice" and mode != "unsupported":
         assert params["effort"] == "Atlas" and params["block"] == "block:helper"
         assert params["query"] == {"limit": 100}

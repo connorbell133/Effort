@@ -50,6 +50,21 @@ pub(crate) fn page(s: &Shell, archive: &ArchiveView, inset: f32, p: &Palette) ->
             .grow(1.0)
             .min_w(0.0),
         )
+        .children(
+            (s.archived_report.selection().is_none() && s.archive_report_path(target).is_some())
+                .then(|| {
+                    let target = target.clone();
+                    crate::view::small_button(
+                        target.key("archived-report-show"),
+                        "Report",
+                        format!("Opens the read-only report for {context}."),
+                        Some(&theme::FILE_TEXT),
+                        p,
+                    )
+                    .press_on_return()
+                    .on_press(move |s: &mut Shell, tx: &mut Tx| s.open_archived_report(&target, tx))
+                }),
+        )
         .child(
             text("Closed")
                 .key(target.key("archived-closed"))

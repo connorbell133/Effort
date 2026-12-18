@@ -66,9 +66,20 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         });
     let inset = titlebar_inset(side.is_some(), window);
     if let Some(archive) = s.archived_chat.current() {
-        return shell
-            .child(crate::archived_chat::page(s, archive, inset, &p).paint_order(-1))
-            .children(sidebar_overlay(s, grain, side.is_some(), window, &p));
+        shell = shell.child(crate::archived_chat::page(s, archive, inset, &p).paint_order(-1));
+        if let Some(report) = crate::archived_chat::report::panel(
+            s,
+            archive,
+            dock.unwrap_or_else(|| sheet_width(window)),
+            dock.is_none(),
+            &p,
+        ) {
+            if dock.is_none() {
+                shell = shell.child(sheet_backdrop(&p));
+            }
+            shell = shell.child(report);
+        }
+        return shell.children(sidebar_overlay(s, grain, side.is_some(), window, &p));
     }
     // Settings opens over an empty inset, in the conversation's and workspace panel's place; a
     // drawer the sidebar opened stays under the modal.

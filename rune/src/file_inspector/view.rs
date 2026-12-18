@@ -41,6 +41,7 @@ pub fn region<S: 'static>(
         format!("File: {name}")
     };
     let purpose = match file.selection.origin {
+        #[cfg(test)]
         Origin::Live => format!("File preview for {context}."),
         Origin::ArchivedReport(_) => format!("Archived report preview for {context}."),
     };
@@ -156,13 +157,14 @@ pub fn region<S: 'static>(
                         .w_full()
                         .font(
                             TextStyle::new(code_font_px, 400.0)
-                                .lh(code_font_px * 1.5)
+                                .lh(code_font_px * 1.375)
                                 .family(Family::Mono),
                         )
                         .color(p.fg)
                         .wrap_anywhere()
                         .selectable(true),
                 ),
+                #[cfg(test)]
                 Content::Image(pixels) => {
                     let (width, height) = pixels.size();
                     col().w_full().padding(12.0).items_center().child(

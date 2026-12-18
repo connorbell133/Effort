@@ -4,10 +4,13 @@
 pub mod view;
 
 use crate::model::Target;
+#[cfg(test)]
 use rune::Pixels;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Origin {
+    #[cfg(test)]
+    #[allow(dead_code)] // The separate File harness also exercises live selections.
     Live,
     ArchivedReport(String),
 }
@@ -37,6 +40,12 @@ pub struct Read {
 }
 
 impl Read {
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    #[cfg(test)]
+    #[allow(dead_code)] // Bridge arguments are asserted from the separate File harness.
     pub fn args(&self) -> [&str; 3] {
         [
             &self.target.session,
@@ -50,7 +59,12 @@ impl Read {
 }
 
 pub enum Content {
-    Text { text: String, truncated: bool },
+    Text {
+        text: String,
+        truncated: bool,
+    },
+    #[cfg(test)]
+    #[allow(dead_code)] // Image coverage belongs to the separate File harness.
     Image(Pixels),
 }
 
@@ -103,6 +117,7 @@ impl Inspector {
     pub fn open(&mut self, selection: Selection, owner: Owner) -> Option<Read> {
         self.close();
         let allowed = match &selection.origin {
+            #[cfg(test)]
             Origin::Live => true,
             Origin::ArchivedReport(report) => report == &selection.path,
         };
@@ -117,6 +132,17 @@ impl Inspector {
             view: self.advance(),
         });
         self.begin_read()
+    }
+
+    pub fn selection(&self) -> Option<&Selection> {
+        Some(&self.open.as_ref()?.selection)
+    }
+
+    pub fn pending(&self) -> Option<&Read> {
+        match &self.open.as_ref()?.body {
+            Body::Loading(read) => Some(read),
+            _ => None,
+        }
     }
 
     pub fn close(&mut self) {

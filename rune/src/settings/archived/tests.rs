@@ -313,7 +313,7 @@ fn every_effort_archive_is_read_from_its_own_host_and_grouped() {
     );
     assert!(
         description(&nodes, &helper.key("archived-report"))
-            .contains("/work/reports/helper.md on host local")
+            .contains("helper in effort Atlas on host local")
     );
     assert!(node(&nodes, &twin.key("archived-report")).is_none());
 
@@ -606,5 +606,107 @@ fn archive_history_empty_unsupported_and_absent_are_distinct_read_only_states() 
         .collect();
     assert_eq!(reads.len(), 1);
     assert_eq!(reads[0].0, "local");
+    let _ = std::fs::remove_file(&log);
+}
+
+#[test]
+fn archived_report_opens_the_exact_owner_file_and_closes_independently_of_chat() {
+    let log = log("owner-report");
+    let release = log.with_extension("report-release");
+    let _ = std::fs::remove_file(&release);
+    let mut rt = connected(&log, ["full", "report"]);
+    let local = Target::worker("local", "Atlas", "block:helper");
+    let studio = Target::worker("studio", "Atlas", "block:helper");
+    let selected = read(&mut rt, |s| s.nav.selection.clone());
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    act(&mut rt, "settings", Action::Click);
+    act(&mut rt, "settings-section-archived", Action::Click);
+    pump(&mut rt, "both reports listed", |nodes| {
+        node(nodes, &studio.key("archived-report")).is_some()
+            && node(nodes, &local.key("archived-report")).is_some()
+    });
+
+    act(&mut rt, &local.key("archived-report"), Action::Click);
+    assert_eq!(
+        node(&tree(&rt), &local.key("file-status")).unwrap()["name"],
+        "File preview unavailable"
+    );
+    assert!(
+        requests(&log)
+            .iter()
+            .all(|(_, op, _)| op != "archived.report")
+    );
+    act(&mut rt, &local.key("archived-back"), Action::Click);
+    assert!(has_state(
+        &node(&tree(&rt), &local.key("archived-report")).unwrap(),
+        "focused"
+    ));
+
+    act(&mut rt, &studio.key("archived-report"), Action::Focus);
+    crate::tests::press(&mut rt, rune::Key::Enter);
+    assert_eq!(
+        node(&tree(&rt), &studio.key("file-status")).unwrap()["name"],
+        "Loading file"
+    );
+    assert!(node(&tree(&rt), &local.key("file-region")).is_none());
+    std::fs::write(&release, "").unwrap();
+    pump(&mut rt, "studio report headings render", |nodes| {
+        nodes.iter().any(|n| n["name"] == "studio synthetic report")
+    });
+    let nodes = tree(&rt);
+    let tab = node(&nodes, &studio.key("archived-report-file")).unwrap();
+    assert_eq!(
+        (tab["role"].as_str(), tab["name"].as_str()),
+        (Some("tab"), Some("File: helper.md"))
+    );
+    assert!(
+        tab["description"]
+            .as_str()
+            .unwrap()
+            .contains("helper in effort Atlas on host studio")
+    );
+    let [_, _, width, _] = rect(&rt, &studio.key("archived-report-panel"));
+    assert_eq!(width, 380.0);
+    let [_, file_y, _, _] = rect(&rt, &studio.key("file-header"));
+    assert_eq!(file_y, 52.0);
+
+    act(&mut rt, &studio.key("file-source"), Action::Click);
+    assert!(
+        !tree(&rt)
+            .iter()
+            .any(|n| n["name"] == "studio synthetic report")
+    );
+    act(&mut rt, &studio.key("file-copy-path"), Action::Click);
+    assert_eq!(
+        clipboard.text().map(|value| value.to_string()).as_deref(),
+        Some("/work/reports/helper.md")
+    );
+    act(
+        &mut rt,
+        &studio.key("archived-report-file-close"),
+        Action::Click,
+    );
+    assert!(node(&tree(&rt), &studio.key("file-region")).is_none());
+    assert!(node(&tree(&rt), &studio.key("archived-chat")).is_some());
+    assert!(has_state(
+        &node(&tree(&rt), &studio.key("archived-report-show")).unwrap(),
+        "focused"
+    ));
+    assert_eq!(read(&mut rt, |s| s.nav.selection.clone()), selected);
+    assert_eq!(
+        requests(&log)
+            .into_iter()
+            .filter(|(_, op, _)| op == "archived.report")
+            .collect::<Vec<_>>(),
+        [(
+            "studio".to_owned(),
+            "archived.report".to_owned(),
+            serde_json::json!({
+                "effort": "Atlas", "block": "block:helper", "path": "/work/reports/helper.md"
+            })
+        )]
+    );
+    let _ = std::fs::remove_file(&release);
     let _ = std::fs::remove_file(&log);
 }

@@ -31,7 +31,8 @@ fn sent(reads: &mut Reads) -> Vec<(String, Value)> {
     for (_, frame) in &sent {
         let op = frame["op"].as_str().unwrap();
         assert!(
-            op == "ping" || op == "upkeep.preview" || op == "block.diff" || ALL.contains(&op),
+            ["ping", "upkeep.preview", "block.diff", "archived.report"].contains(&op)
+                || ALL.contains(&op),
             "{op} is not a read this view may send"
         );
     }
@@ -787,4 +788,55 @@ fn an_old_peer_relay_cannot_downgrade_an_archive_to_a_block_only_read() {
         matches!(&updates[..], [Update::Failed { host, read: Read::ArchiveTranscript { target: refused, generation: 1 }, code }] if host == "studio" && *refused == target && code == "unsupported_operation")
     );
     assert!(sent(&mut reads).is_empty());
+}
+
+#[test]
+fn archived_report_uses_only_the_explicit_peer_and_discards_retired_reads() {
+    let mut reads = Reads::new(["local".into(), "studio".into(), "attic".into()]);
+    let capable = ["portfolio", "board", "archived.report"];
+    connect(&mut reads, "local", &capable);
+    connect(&mut reads, "attic", &["portfolio", "board"]);
+    connect(&mut reads, "studio", &capable);
+    let studio = Target::worker("studio", "Atlas", "block:helper");
+    let path = "/fixture/report #%.md";
+    let payload = json!({"kind":"text","path":path,"text":"# Fixture","truncated":false});
+    assert!(reads.archive_report_support("studio").unwrap().1.is_some());
+    for host in ["local", "attic"] {
+        let target = Target::worker(host, "Atlas", "block:helper");
+        assert!(matches!(
+            reads.read_archive_report(&target, path, 1).as_slice(),
+            [Update::Failed { host: failed_host, code, .. }] if failed_host == host && code == "unsupported_operation"
+        ));
+    }
+    assert!(sent(&mut reads).is_empty());
+    reads.read_archive_report(&studio, path, 2);
+    let old = sent(&mut reads);
+    let old_id = id_of(&old, "archived.report");
+    assert_eq!(old[0].0, studio.host);
+    assert_eq!(
+        old[0].1["params"],
+        json!({"effort":"Atlas","block":"block:helper","path":path})
+    );
+    assert!(reply(&mut reads, "attic", old_id, payload.clone()).is_empty());
+
+    let first_epoch = reads.archive_report_support("studio").unwrap().1.unwrap();
+    reads.closed("studio");
+    connect(&mut reads, "studio", &capable);
+    assert_ne!(
+        reads.archive_report_support("studio").unwrap().1,
+        Some(first_epoch)
+    );
+    reads.read_archive_report(&studio, path, 3);
+    let new_id = id_of(&sent(&mut reads), "archived.report");
+    assert_ne!(old_id, new_id);
+    assert!(reply(&mut reads, "studio", old_id, payload.clone()).is_empty());
+    let updates = reply(&mut reads, "studio", new_id, payload.clone());
+    assert!(
+        matches!(&updates[..], [Update::ArchiveReport { target, generation: 3, report: Some(report), .. }]
+        if target == &studio && report.path == path && report.text == "# Fixture")
+    );
+    reads.read_archive_report(&studio, path, 4);
+    let closed = id_of(&sent(&mut reads), "archived.report");
+    reads.cancel_archive_report();
+    assert!(reply(&mut reads, "studio", closed, payload).is_empty());
 }

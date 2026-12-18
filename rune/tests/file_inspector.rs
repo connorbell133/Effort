@@ -57,6 +57,8 @@ fn live_and_admitted_archive_use_the_same_exact_owner_read() {
         assert_eq!(read.target, target("studio"));
         assert_eq!(read.args(), ["Atlas", "worker:b", REPORT]);
         assert_eq!(read.owner_epoch, 7);
+        assert_eq!(inspector.pending().unwrap().generation(), read.generation());
+        assert_eq!(inspector.selection().unwrap().target, read.target);
         assert!(inspector.complete(&read, Ok(report(TEXT, false))));
     }
     for (origin, path, connection) in [

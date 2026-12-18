@@ -1,0 +1,333 @@
+//! Opens one recorded report in an admitted archive. The File state is separate from the
+//! transcript, and only the selected owner may authorize and read the report.
+
+use rune::{El, Shadow, Tx, col, icon, row, text};
+
+use super::ArchiveView;
+use crate::Shell;
+use crate::engine::{HostStatus, Read, Update};
+use crate::file_inspector::{Action, Content, Failure, File, Origin, Owner, Selection};
+use crate::model::Target;
+use crate::theme::{self, Palette, XS};
+
+impl Shell {
+    pub(crate) fn archive_report_path(&self, target: &Target) -> Option<&str> {
+        match &self.settings.as_ref()?.page {
+            crate::settings::Page::Archived(page) => page.report_path(target),
+            _ => None,
+        }
+    }
+
+    fn archive_report_owner(&self, target: &Target) -> Owner {
+        match self
+            .live
+            .as_ref()
+            .and_then(|live| live.client.archive_report_support(&target.host))
+        {
+            Some((HostStatus::Ready | HostStatus::RexDown, Some(epoch))) => Owner::ReadFile {
+                host: target.host.clone(),
+                epoch,
+            },
+            Some((HostStatus::Ready | HostStatus::RexDown | HostStatus::Unsupported, _)) => {
+                Owner::Unsupported
+            }
+            _ => Owner::Disconnected,
+        }
+    }
+
+    pub(crate) fn open_archived_report(&mut self, target: &Target, tx: &mut Tx) {
+        let Some(path) = self.archive_report_path(target).map(str::to_owned) else {
+            return;
+        };
+        if self
+            .archived_chat
+            .current()
+            .is_none_or(|archive| archive.row.target != *target)
+        {
+            self.open_archived_chat(target, tx);
+        }
+        let Some(archive) = self
+            .archived_chat
+            .current()
+            .filter(|archive| archive.row.target == *target)
+        else {
+            return;
+        };
+        let selection = Selection {
+            target: target.clone(),
+            effort: target.session.clone(),
+            worker: archive.row.block_name.clone(),
+            origin: Origin::ArchivedReport(path.clone()),
+            path,
+        };
+        let owner = self.archive_report_owner(target);
+        self.clear_archived_report();
+        let request = self.archived_report.open(selection, owner);
+        self.dispatch_archived_report(request);
+        tx.instant();
+        tx.focus_when_shown(target.key("archived-report-file-close"), true);
+    }
+
+    pub(crate) fn clear_archived_report(&mut self) {
+        if self.archived_report.selection().is_some() {
+            self.archived_report.close();
+            if let Some(live) = &mut self.live {
+                live.client.cancel_archive_report();
+            }
+        }
+    }
+
+    pub(crate) fn close_archived_report(&mut self, tx: &mut Tx) {
+        let Some(target) = self
+            .archived_report
+            .selection()
+            .map(|file| file.target.clone())
+        else {
+            return;
+        };
+        self.clear_archived_report();
+        tx.instant();
+        tx.focus_when_shown(target.key("archived-report-show"), true);
+    }
+
+    /// Reconnect waits for the refreshed archive inventory, including the exact recorded path.
+    pub(crate) fn reconcile_archived_report(&mut self) {
+        let Some(file) = self.archived_report.selection() else {
+            return;
+        };
+        if self.archive_report_path(&file.target) != Some(&file.path) {
+            self.clear_archived_report();
+            return;
+        }
+        let target = file.target.clone();
+        let owner = self.archive_report_owner(&target);
+        let request = self.archived_report.owner_changed(&target, owner);
+        self.dispatch_archived_report(request);
+    }
+
+    pub(crate) fn archived_report_update(&mut self, update: &Update) {
+        match update {
+            Update::ArchiveReport {
+                target,
+                path,
+                generation,
+                report,
+            } => {
+                let Some(request) = self.match_archive_report(target, path, *generation) else {
+                    return;
+                };
+                let result = match report {
+                    Some(report) => Ok(File {
+                        path: report.path.clone(),
+                        content: Content::Text {
+                            text: report.text.clone(),
+                            truncated: report.truncated,
+                        },
+                    }),
+                    None => Err(Failure::UnsupportedType),
+                };
+                self.archived_report.complete(&request, result);
+            }
+            Update::Failed {
+                host,
+                read:
+                    Read::ArchiveReport {
+                        target,
+                        path,
+                        generation,
+                    },
+                ..
+            } if host == &target.host => {
+                if let Some(request) = self.match_archive_report(target, path, *generation) {
+                    self.archived_report
+                        .complete(&request, Err(Failure::Unavailable));
+                }
+            }
+            Update::Host {
+                host,
+                status: status @ (HostStatus::Disconnected | HostStatus::Unsupported),
+            } => {
+                if let Some(file) = self
+                    .archived_report
+                    .selection()
+                    .filter(|file| file.target.host == *host)
+                {
+                    let target = file.target.clone();
+                    let owner = if *status == HostStatus::Unsupported {
+                        Owner::Unsupported
+                    } else {
+                        Owner::Disconnected
+                    };
+                    self.archived_report.owner_changed(&target, owner);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn match_archive_report(
+        &self,
+        target: &Target,
+        path: &str,
+        generation: u64,
+    ) -> Option<crate::file_inspector::Read> {
+        let request = self.archived_report.pending()?;
+        (request.target == *target
+            && request.path == path
+            && request.generation() == generation
+            && self.archive_report_path(target) == Some(path))
+        .then(|| request.clone())
+    }
+
+    fn dispatch_archived_report(&mut self, request: Option<crate::file_inspector::Read>) {
+        let Some(request) = request else { return };
+        let Some(live) = &mut self.live else { return };
+        for update in
+            live.client
+                .read_archive_report(&request.target, &request.path, request.generation())
+        {
+            self.archived_report_update(&update);
+        }
+    }
+
+    fn archived_report_action(&mut self, view: u64, action: Action, tx: &mut Tx) {
+        // Validate the current inventory even for a deferred press on a kept element.
+        self.reconcile_archived_report();
+        let (request, copy) = self.archived_report.act(view, action);
+        self.dispatch_archived_report(request);
+        if let Some(path) = copy {
+            tx.copy(path);
+        }
+        tx.instant();
+    }
+}
+
+pub(crate) fn panel(
+    s: &Shell,
+    archive: &ArchiveView,
+    width: f32,
+    sheet: bool,
+    p: &Palette,
+) -> Option<El> {
+    let selected = s.archived_report.selection()?;
+    let target = &archive.row.target;
+    let filename = selected.path.rsplit('/').next()?;
+    let context = format!(
+        "{} in effort {} on host {}",
+        archive.row.block_name, target.session, target.host
+    );
+    let prefs = &s.appearance.prefs;
+    let size = f32::from(prefs.size_code) / prefs.text_scale();
+    let content = crate::file_inspector::view::region(
+        &s.archived_report,
+        p,
+        size,
+        |body| report_markdown(body, target, &context, size, p),
+        Shell::archived_report_action,
+    )?;
+    let header = row()
+        .role("tablist")
+        .label("Workspace panel")
+        .h(theme::TOPBAR_H)
+        .px(8.0)
+        .center_y()
+        .child(
+            row()
+                .key(target.key("archived-report-file"))
+                .role("tab")
+                .label(format!("File: {filename}"))
+                .description(format!("Shows the read-only report for {context}."))
+                .checked(true)
+                .controls(target.key("file-region"))
+                .min_w(0.0)
+                .h(24.0)
+                .px(6.0)
+                .gap(4.0)
+                .center_y()
+                .radius(6.0)
+                .fill(p.accent)
+                .child(icon(&theme::FILE_TEXT, 12.0).color(p.fg).a11y_hidden())
+                .child(text(filename).font(XS).color(p.fg).min_w(0.0).truncate()),
+        )
+        .child(
+            row()
+                .key(target.key("archived-report-file-close"))
+                .role("button")
+                .label("Close File")
+                .description(format!(
+                    "Closes this report and leaves the archived chat for {context} open."
+                ))
+                .focusable(true)
+                .press_on_return()
+                .focus_ring(2.0, -2.0, p.ring)
+                .hover_fill(p.accent)
+                .size(24.0, 24.0)
+                .center()
+                .radius(6.0)
+                .child(icon(&theme::X, 12.0).color(p.muted).a11y_hidden())
+                .on_press(Shell::close_archived_report),
+        );
+    let panel = col()
+        .key(target.key("archived-report-panel"))
+        .label("Workspace panel: File")
+        .w(width)
+        .h_full()
+        .shrink_by(0.0)
+        .border_layout()
+        .fill(p.bg)
+        .border_sides([0.0, 0.0, 0.0, 1.0], p.border)
+        .child(header)
+        .child(content);
+    Some(if sheet {
+        panel
+            .role("dialog")
+            .pin(None, Some(0.0), Some(0.0), Some(0.0))
+            .box_shadow(Shadow {
+                x: 0.0,
+                y: 10.0,
+                blur: 15.0,
+                spread: -3.0,
+                color: rune::Color::BLACK.alpha(0.05),
+                inset: false,
+            })
+            .modal_tx(true, Shell::close_archived_report)
+    } else {
+        panel
+            .role("complementary")
+            .on_escape(Shell::close_archived_report)
+    })
+}
+
+fn report_markdown(body: &str, target: &Target, context: &str, size: f32, p: &Palette) -> El {
+    let prose = |text_body: &str| {
+        text(text_body)
+            .font(theme::MESSAGE)
+            .color(p.fg)
+            .wrap()
+            .selectable(true)
+    };
+    crate::transcript_markdown::view::render::<Shell>(
+        body,
+        target,
+        Some("archived-report"),
+        context,
+        p,
+        |_, source| {
+            let code = match crate::code_block::parts(source).into_iter().next() {
+                Some(crate::code_block::Part::Code { code, .. }) => code.into_owned(),
+                _ => source.to_owned(),
+            };
+            text(code)
+                .w_full()
+                .font(
+                    rune::tok::TextStyle::new(size, 400.0)
+                        .lh(size * 1.375)
+                        .family(rune::tok::Family::Mono),
+                )
+                .color(p.fg)
+                .wrap_anywhere()
+                .selectable(true)
+        },
+    )
+    .unwrap_or_else(|| prose(body))
+}
