@@ -83,7 +83,7 @@ for line in sys.stdin:
             if time.monotonic() >= deadline:
                 raise TimeoutError("report test did not release the reply")
             time.sleep(0.01)
-        report = {"kind": "text", "path": "/work/reports/helper.md", "text": f"# {host} synthetic report\n\nFixture.", "truncated": False}
+        report = {"kind": "text", "path": "/work/reports/helper.md", "text": f"# {host} synthetic report\n\nFixture.\n\n```sh\nprintf fixture\n```", "truncated": False}
         say({"version": 1, "id": request["id"], "result": report})
     elif op == "transcript.slice" and mode != "unsupported":
         assert params["effort"] == "Atlas" and params["block"] == "block:helper"

@@ -472,6 +472,53 @@ fn bounded_preview_scrolls_beneath_a_fixed_header_at_both_panel_widths() {
 }
 
 #[test]
+fn markdown_source_and_rendered_share_the_current_files_scroll_offset() {
+    let studio = target("studio");
+    let mut rt = runtime((1280.0, 800.0), 380.0);
+    let source = format!(
+        "{TEXT}\n{}",
+        "A long synthetic report paragraph for both views.\n\n".repeat(160)
+    );
+    let open = |rt: &mut Runtime<Harness>| {
+        update(rt, |s| {
+            let read = s
+                .inspector
+                .open(selection("studio", Origin::Live, REPORT), owner("studio", 1))
+                .unwrap();
+            assert!(s.inspector.complete(&read, Ok(report(&source, false))));
+        });
+    };
+    let scroll = |rt: &Runtime<Harness>| {
+        rt.elements()
+            .iter()
+            .find_map(|el| {
+                el.key
+                    .as_ref()
+                    .filter(|key| key.starts_with(&studio.key("file-scroll")))
+                    .cloned()
+            })
+            .unwrap()
+    };
+    let seek = |rt: &mut Runtime<Harness>, y| {
+        let key = scroll(rt);
+        assert!(rt.scroll_max_f64(&key).unwrap().1 > y);
+        rt.update(|_, tx| tx.scroll_to_instant(&key, 0.0, y));
+        rt.settle_all();
+        rt.frame(0.0);
+    };
+    let offset = |rt: &Runtime<Harness>| rt.scroll_offset_f64(&scroll(rt)).unwrap().1;
+    open(&mut rt);
+    seek(&mut rt, 400.0);
+    click(&mut rt, &studio, "file-source");
+    assert!((offset(&rt) - 400.0).abs() < 1.0, "Source reset the File scroll");
+    seek(&mut rt, 650.0);
+    click(&mut rt, &studio, "file-rendered");
+    assert!((offset(&rt) - 650.0).abs() < 1.0, "Rendered reset the File scroll");
+    open(&mut rt);
+    assert!(offset(&rt).abs() < 1.0, "A different File lifetime inherited scroll");
+}
+
+#[test]
 fn raster_source_only_and_truncated_results_have_bounded_native_surfaces() {
     let mut rt = runtime((1280.0, 800.0), 380.0);
     let studio = target("studio");

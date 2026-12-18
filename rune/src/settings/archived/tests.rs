@@ -659,7 +659,43 @@ fn archived_report_opens_the_exact_owner_file_and_closes_independently_of_chat()
     let [_, file_y, _, _] = rect(&rt, &studio.key("file-header"));
     assert_eq!(file_y, 52.0);
 
+    let nodes = tree(&rt);
+    let actions = nodes
+        .iter()
+        .find(|n| n["role"] == "toolbar" && n["name"] == "Code block actions")
+        .expect("File Markdown fences use the shared code block frame");
+    let actions_key = actions["key"].as_str().unwrap();
+    let base = actions_key.strip_suffix(":actions").unwrap();
+    let wrap = format!("{base}:wrap");
+    let copy = format!("{base}:copy");
+    assert_eq!(node(&nodes, &wrap).unwrap()["name"], "Disable line wrap");
+    assert_eq!(node(&nodes, &copy).unwrap()["name"], "Copy code");
+    assert!(!nodes.iter().any(|n| n["name"] == "Run in a new shell block"));
+    act(&mut rt, &wrap, Action::Click);
+    assert_eq!(node(&tree(&rt), &wrap).unwrap()["name"], "Wrap lines");
+    act(&mut rt, &copy, Action::Click);
+    assert_eq!(
+        clipboard.text().map(|value| value.to_string()).as_deref(),
+        Some("printf fixture")
+    );
+
     act(&mut rt, &studio.key("file-source"), Action::Click);
+    let source_key = studio.key("file-source-code");
+    let source_ink: Vec<_> = rt
+        .frame_snapshot(0.0)
+        .snapshot
+        .commands
+        .into_iter()
+        .filter_map(|command| match command {
+            rune::PaintCommand::Text(run) if run.key.as_deref() == Some(source_key.as_str()) => {
+                Some((run.display[run.bytes].to_owned(), run.color))
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(source_ink.iter().any(|(text, _)| text.contains('#')));
+    assert!(source_ink.iter().any(|(_, color)| *color != source_ink[0].1),
+        "Markdown source has no syntax color distinctions");
     assert!(
         !tree(&rt)
             .iter()
@@ -682,6 +718,11 @@ fn archived_report_opens_the_exact_owner_file_and_closes_independently_of_chat()
         &node(&tree(&rt), &studio.key("archived-report-show")).unwrap(),
         "focused"
     ));
+    let report = rect(&rt, &studio.key("archived-report-show"));
+    let header = rect(&rt, &studio.key("archived-header"));
+    let closed = node(&tree(&rt), &studio.key("archived-closed")).unwrap();
+    assert!(closed["name"].as_str().unwrap().contains("Read-only"));
+    assert!(report[1] > header[1] + 400.0, "Read-only report chip belongs below the transcript");
     assert_eq!(read(&mut rt, |s| s.nav.selection.clone()), selected);
     assert_eq!(
         requests(&log)
