@@ -4,8 +4,8 @@
 //!
 //! Every control and region is keyed by [`Target::key`], so agents and assistive technology
 //! find the same element on the same host after reordering, and namesakes never share a key.
-//! This build has no engine: mutating controls are present for inspection but unavailable, and
-//! chrome the renderer shows (search, setup guide, panel toggles) is drawn but not connected.
+//! The fixture mode draws the reference state without an engine. Installed mode uses live
+//! owners, with control availability determined by the selected owner and supported capabilities.
 
 use rune::{
     BackdropBlur, Current, Cursor, Cx, Drag, El, FocusGroupAxis, Icon, Key, KeyEvent, LiveRegion,
@@ -13,6 +13,8 @@ use rune::{
     text_input,
 };
 
+use crate::components::icon_button;
+pub(crate) use crate::components::{harness_mark, harness_name, small_button};
 use crate::engine::recovery::State;
 use crate::fixture::Presentation;
 use crate::integrations::attachments::{Attachment, format_size};
@@ -119,12 +121,13 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
             .session(&t.host, &t.session)
             .map(|session| (t, session))
     }) {
-        shell = shell.child(crate::dashboard::more_menu(
-            &s.dashboard,
-            menu.0,
-            menu.1,
-            &p,
-        ));
+        shell = shell.child(crate::dashboard::more_menu(s, menu.0, menu.1, &p));
+    }
+    if let Some(toasts) = crate::dashboard::success_toasts(s, &p) {
+        shell = shell.child(toasts);
+    }
+    if let Some(dialog) = crate::dashboard::burst::view(s, &p) {
+        shell = shell.child(dialog);
     }
     if let Some(dialog) = crate::dashboard::archive_dialog(s, &p) {
         shell = shell.child(dialog);
@@ -279,14 +282,6 @@ fn chrome_on(el: El, key: impl Into<String>, label: &'static str, what: &str) ->
         .label(label)
         .description(format!("{what} {NOT_CONNECTED}"))
         .aria_disabled(true)
-}
-
-/// A square icon button (`size="icon*"`): `size` points with an `glyph`-point icon centred.
-fn icon_button(el: El, glyph: &'static Icon, size: f32, icon_size: f32, color: rune::Color) -> El {
-    el.size(size, size)
-        .center()
-        .radius(8.0)
-        .child(icon(glyph, icon_size).color(color))
 }
 
 fn chevron(p: &Palette) -> El {
@@ -1574,24 +1569,6 @@ fn header(content: Option<El>, docked: bool, inset: f32) -> El {
     }
 }
 
-/// `HarnessIcon`'s name for a harness kind (`harnessName`).
-pub(crate) fn harness_name(harness: &str) -> &str {
-    match harness {
-        "claude" => "Claude Code",
-        "codex" => "Codex",
-        "gemini" => "Gemini CLI",
-        other => other,
-    }
-}
-
-/// A harness's mark: Claude Code's own, or `BotIcon` for one with no mark here.
-pub(crate) fn harness_mark(harness: &str, size: f32, p: &Palette) -> El {
-    match harness {
-        "claude" => icon(&theme::CLAUDE, size).color(theme::claude_color()),
-        _ => icon(&theme::BOT, size).color(p.muted),
-    }
-}
-
 /// ChatHeader's harness label after the title (`gap-1 text-xs text-muted-foreground`): `·`, the
 /// mark at `size-3`, then the name.
 fn harness_label(target: &Target, worker: &Worker, shown: &Presentation, p: &Palette) -> El {
@@ -2216,41 +2193,6 @@ fn text_owned(line: &str, key: String, p: &Palette) -> El {
         .wrap()
         .font(theme::MESSAGE)
         .color(p.fg)
-}
-
-/// `Button size="xs" variant="outline"` (`h-6 gap-1.5 px-[7px] text-xs`, icon `size-3.5`).
-pub(crate) fn small_button(
-    key: String,
-    label: &str,
-    description: String,
-    glyph: Option<&'static Icon>,
-    p: &Palette,
-) -> El {
-    let mut el = row()
-        .key(key)
-        .role("button")
-        .label(label.to_owned())
-        .description(description)
-        .focusable(true)
-        .focus_ring(2.0, -2.0, p.ring)
-        .h(24.0)
-        .px(7.0)
-        .gap(6.0)
-        .center_y()
-        .radius(8.0)
-        .border(1.0, p.input)
-        .border_layout()
-        // `dark:bg-input/32`: 32 % of the input colour's own alpha, not 32 % white.
-        .fill(if p.dark {
-            p.input.alpha(p.input.a * 0.32)
-        } else {
-            p.bg
-        })
-        .hover_fill(p.accent);
-    if let Some(glyph) = glyph {
-        el = el.child(icon(glyph, 14.0).color(p.muted).a11y_hidden());
-    }
-    el.child(text(label.to_owned()).font(XS_MEDIUM).color(p.fg))
 }
 
 /// `ChatComposer` in `ComposerSurface`: the Terminal peek button, then the 16 pt-round card

@@ -28,11 +28,11 @@ function fixture(t, { legacy = false, boardBlockStatus = false } = {}) {
   t.after(() => client.stop());
   const send = frame => receiver.line(JSON.stringify(frame));
   send({ link: "up", engine: "typescript", ...(legacy ? {} : { version: 1 }) });
-  async function discover() {
+  async function discover(operations = Object.keys(manifest)) {
     assert.equal(sent.at(-1).op, "ping");
     send({ id: sent.at(-1).id, result: legacy ? discovery[2].result : {
       ...discovery[1].result,
-      protocol: { version: 1, operations: Object.keys(manifest), ...(boardBlockStatus && { boardBlockStatus: true }) },
+      protocol: { version: 1, operations, ...(boardBlockStatus && { boardBlockStatus: true }) },
     } });
     await tick();
   }
@@ -45,6 +45,33 @@ test("the generated SDK result rules recognize the published corpus for each ope
     const fixtures = json(spec.fixtures);
     for (const { reply } of fixtures.accepted) assert.equal(matchesResult(op, reply.result), true, op);
     for (const result of fixtures.invalidResults) assert.equal(matchesResult(op, result), false, op);
+  }
+});
+
+test("project folders requires its private owner's advertised read and validates the result", async t => {
+  const op = "project.folders";
+  const f = fixture(t);
+  f.send({ engine: "typescript", link: "down" });
+  const { request, reply } = json(manifest[op].fixtures).accepted[1];
+  const pending = f.client.requestEngine(op, request.params);
+  const refused = assert.rejects(pending, error => error instanceof EngineContractError && error.operation === op);
+  await f.discover([op]);
+  assert.deepEqual(f.sent.at(-1).params, request.params);
+  f.answer({ ...reply.result, folders: [{ name: "bad", path: "relative", repo: false }] });
+  await refused;
+
+  const retry = f.client.requestEngine(op, request.params);
+  await tick();
+  f.answer(reply.result);
+  assert.deepEqual(await retry, reply.result);
+
+  for (const legacy of [false, true]) {
+    const old = fixture(t, { legacy });
+    const pending = old.client.requestEngine(op, { path: null });
+    const refused = assert.rejects(pending, { code: "unsupported_operation" });
+    await old.discover([]);
+    await refused;
+    assert.deepEqual(old.sent.map(frame => frame.op), ["ping"]);
   }
 });
 

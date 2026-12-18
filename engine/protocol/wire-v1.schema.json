@@ -86,6 +86,7 @@
             "effort.create",
             "effort.init",
             "project.inspect",
+            "project.folders",
             "project.lead.open",
             "project.provider",
             "project.git",
