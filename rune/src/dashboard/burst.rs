@@ -20,6 +20,7 @@ pub(crate) struct Burst {
     inputs: Option<String>,
     error: Option<String>,
     popup: Option<PickerPopup>,
+    recheck_due: Option<(BurstSpec, String, f64)>,
 }
 
 impl Burst {
@@ -34,6 +35,7 @@ impl Burst {
             inputs: None,
             error: None,
             popup: None,
+            recheck_due: None,
         }
     }
 }
@@ -92,6 +94,7 @@ impl Shell {
             burst.choices.omitted.clear();
         }
         burst.profile = Some(profile.into());
+        burst.recheck_due = None;
         burst.inputs = Some(inputs);
         burst.check = None;
         burst.error = None;
@@ -129,6 +132,53 @@ impl Shell {
         if let Some(profile) = burst.profile.clone() {
             self.check_burst(target, &profile);
         }
+    }
+
+    /// Text fields participate in the same checked plan as picker choices. A brief debounce
+    /// coalesces a paste or typing burst, and the launch remains disabled until its exact reply.
+    pub(crate) fn poll_burst_choices(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let Some(burst) = &self.dashboard.burst else {
+            return false;
+        };
+        let target = burst.target.clone();
+        if self.nav.open_target() != Some(&target)
+            || self.burst_submission(&target).is_some()
+            || self.burst_unavailable(&target).is_some()
+        {
+            return false;
+        }
+        let Some(profile) = burst.profile.clone() else {
+            return false;
+        };
+        let Some(home) = self.dashboard.home(&target) else {
+            return false;
+        };
+        let spec = burst.choices.spec(home, &profile).ok();
+        let inputs = burst_choices::inputs(home);
+        let burst = self.dashboard.burst.as_mut().unwrap();
+        let Some(spec) = spec else {
+            burst.recheck_due = None;
+            return false;
+        };
+        if burst.requested.as_ref() == Some(&spec) && burst.inputs.as_ref() == Some(&inputs) {
+            burst.recheck_due = None;
+            return false;
+        }
+        let due = match &burst.recheck_due {
+            Some((pending, board, due)) if pending == &spec && board == &inputs => *due,
+            _ => {
+                let due = now + 0.15;
+                burst.recheck_due = Some((spec, inputs, due));
+                due
+            }
+        };
+        if due > now {
+            tx.wake_after(std::time::Duration::from_secs_f64(due - now));
+            return false;
+        }
+        burst.recheck_due = None;
+        self.check_burst(&target, &profile);
+        true
     }
 
     pub(crate) fn burst_update(&mut self, update: &Update) {
@@ -397,8 +447,12 @@ pub(crate) fn view(s: &Shell, p: &Palette) -> Option<El> {
     let task = if pending.is_some() {
         task.disabled(true)
     } else {
-        task.on_edit(move |s: &mut Shell| {
-            s.dashboard.burst_drafts.entry(scope.clone()).or_default()
+        task.on_edit_opt(move |s: &mut Shell| {
+            s.dashboard
+                .burst
+                .as_ref()
+                .is_some_and(|b| b.target == scope)
+                .then(|| s.dashboard.burst_drafts.entry(scope.clone()).or_default())
         })
     };
     panel = panel.child(
@@ -489,14 +543,13 @@ pub(crate) fn view(s: &Shell, p: &Palette) -> Option<El> {
                 checkout = checkout.child(if pending.is_some() {
                     field.disabled(true)
                 } else {
-                    field.on_edit(|s: &mut Shell| {
-                        &mut s
-                            .dashboard
+                    let to = target.clone();
+                    field.on_edit_opt(move |s: &mut Shell| {
+                        s.dashboard
                             .burst
                             .as_mut()
-                            .expect("Burst dialog is open")
-                            .choices
-                            .path
+                            .filter(|b| b.target == to)
+                            .map(|b| &mut b.choices.path)
                     })
                 });
             }
@@ -566,18 +619,17 @@ pub(crate) fn view(s: &Shell, p: &Palette) -> Option<El> {
     }
     let name = text_input(&burst.choices.name,SM).key(target.key("burst-name")).single_line().label("Name")
         .description(format!("Optional block label up to 64 characters for {} on host {}. The owner validates its branch slug.",target.session,target.host))
-        .placeholder("BURST-n, or the ticket id",p.muted).h(28.0).px(9.0).border(1.0,p.input).border_layout().radius(8.0).fill(input_fill(p)).color(p.fg);
+        .placeholder("BURST-n, or the ticket id",p.muted).max_len(64).h(28.0).px(9.0).border(1.0,p.input).border_layout().radius(8.0).fill(input_fill(p)).color(p.fg);
     let name = if pending.is_some() {
         name.disabled(true)
     } else {
-        name.on_edit(|s: &mut Shell| {
-            &mut s
-                .dashboard
+        let to = target.clone();
+        name.on_edit_opt(move |s: &mut Shell| {
+            s.dashboard
                 .burst
                 .as_mut()
-                .expect("Burst dialog is open")
-                .choices
-                .name
+                .filter(|b| b.target == to)
+                .map(|b| &mut b.choices.name)
         })
     };
     let hint = burst

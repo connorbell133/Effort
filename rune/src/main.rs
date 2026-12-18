@@ -285,6 +285,7 @@ fn shell() -> AppSpec<Shell> {
                 | s.follow_launch_link(tx)
                 | s.open_clicked(tx)
                 | s.poll(now, tx)
+                | s.poll_burst_choices(now, tx)
                 | s.poll_global_setup(tx)
                 | s.poll_mic(now, tx)
                 | s.poll_terminal(tx)

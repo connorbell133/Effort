@@ -3661,7 +3661,17 @@ fn advanced_dashboard_burst_binds_launch_to_checked_dependency_and_run_only_skil
     press(&mut rt, Key::Text("EFT-123".into()));
     let nodes = tree(&rt);
     assert!(node(&nodes, &atlas.key("burst-start")).is_some_and(|x| has_state(&x, "disabled")));
-    assert!(node(&nodes, &atlas.key("burst-stale-plan")).is_some());
+    // Advance the same debounce clock as the native poll hook before waiting for the owner.
+    rt.update(|s, tx| {
+        s.poll_burst_choices(0.0, tx);
+    });
+    rt.update(|s, tx| {
+        s.poll_burst_choices(0.2, tx);
+    });
+    // The owner rechecks changed text automatically; an old plan cannot enable launch meanwhile.
+    pump(&mut rt, "Automatically checked name", |n| {
+        node(n, &skill_picker).is_some()
+    });
     act(&mut rt, &atlas.key("burst-run"), Action::Click);
     let after = model::item_key("burst-after", &atlas, "a");
     pump(&mut rt, "Run options", |n| node(n, &after).is_some());
