@@ -1679,11 +1679,9 @@ fn confirmed_queue(submission: &Submission) -> Option<(&'static str, String)> {
     }
     let evidence = submission.evidence.as_ref()?;
     let result = if evidence["result"].is_object() {
-        if evidence["operation"] != "burst.create"
-            || evidence["host"]
-                .as_str()
-                .is_some_and(|host| host != submission.host)
-        {
+        // Lookup replies are already associated with the exact owner transport. The journal
+        // host is the engine's OS hostname, which need not equal this client's route alias.
+        if evidence["operation"] != "burst.create" {
             return None;
         }
         &evidence["result"]
@@ -1777,11 +1775,17 @@ mod receipt_tests {
                 .contains("after Successor")
         );
         submission.evidence =
-            Some(json!({"operation":"burst.create","host":"studio","result":owner}));
-        assert!(confirmed_queue(&submission).is_none(), "other host");
+            Some(json!({"operation":"queue.start","host":"owner-machine.local","result":owner}));
+        assert!(
+            confirmed_queue(&submission).is_none(),
+            "unrelated operation"
+        );
         submission.evidence =
-            Some(json!({"operation":"burst.create","host":"local","result":owner}));
-        assert!(confirmed_queue(&submission).is_some());
+            Some(json!({"operation":"burst.create","host":"owner-machine.local","result":owner}));
+        assert!(
+            confirmed_queue(&submission).is_some(),
+            "OS hostname is not a route alias"
+        );
         submission.state = State::CheckReceipt;
         assert!(
             confirmed_queue(&submission).is_none(),
