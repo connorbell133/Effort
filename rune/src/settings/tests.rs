@@ -437,6 +437,7 @@ fn an_older_answer_never_replaces_a_newer_one() {
             value: v.into(),
             source: "effort".into(),
             problem: String::new(),
+            area: "Checkout policy".into(),
         }])
     };
     let at = |host: &str, id: u64, reply: Reply| Update::Config {
@@ -471,6 +472,7 @@ fn a_write_answer_keeps_the_rows_it_does_not_name() {
         value: v,
         source: "effort".into(),
         problem: String::new(),
+        area: "Checkout policy".into(),
     };
     let mode = "burst.checkout_policy.mode";
     rt.update(|s, _| {
@@ -749,7 +751,7 @@ fn settings_focus_stays_in_the_modal_and_returns_after_a_keyboard_close() {
     );
     assert!(node(&nodes, HEADING).is_some());
     assert!(has_state(
-        &node(&nodes, "settings-section-voice").unwrap(),
+        &node(&nodes, "settings-section-connections").unwrap(),
         "disabled"
     ));
     assert!(!has_state(

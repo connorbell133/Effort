@@ -17,6 +17,8 @@ const OPERATIONS = {
   screen: ["capture", p => [p.block]],
   "block.diff": ["diff", p => [p.effort, p.block, p.recorded === true]],
   "block.send": ["send", p => [p.effort, p.block, p.text]],
+  // Read only: the effort's own rows, never the global ones, and no settings write is mapped.
+  settings: ["settings", p => [p.effort]],
 };
 
 // A delivered send is exactly HTTP 200 with a `null` body, on every release's bridge. The connection also

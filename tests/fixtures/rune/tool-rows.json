@@ -1,0 +1,53 @@
+{
+  "messages": [
+    { "id": "before", "role": "assistant", "text": "I checked the sample notes." },
+    {
+      "id": "read:1",
+      "role": "tool",
+      "text": "Read",
+      "at": "2026-01-01T00:00:01Z",
+      "tool": {
+        "name": "Read",
+        "input": "{\n  \"file_path\": \"sample/notes.txt\"\n}",
+        "output": "Example notes.",
+        "done": "2026-01-01T00:00:02Z"
+      }
+    },
+    {
+      "id": "example:2",
+      "role": "tool",
+      "text": "RecordExample",
+      "tool": {
+        "name": "RecordExample",
+        "input": "{\n  \"record\": \"synthetic receipt\",\n  \"aside\": \"secondary field\"\n}",
+        "output": "Example recorded.",
+        "done": "2026-01-01T00:00:03Z"
+      }
+    },
+    { "id": "between", "role": "assistant", "text": "The sample text follows." },
+    {
+      "id": "pending:3",
+      "role": "tool",
+      "text": "Search",
+      "tool": { "name": "Search", "input": "{\n  \"query\": \"sample phrase\"\n}" }
+    },
+    {
+      "id": "legacy:4",
+      "role": "tool",
+      "text": "Recorded legacy input.",
+      "tool": { "name": 42, "input": [], "output": { "malformed": true }, "done": false }
+    },
+    { "id": "after", "role": "assistant", "text": "These are example receipts." }
+  ],
+  "result": {
+    "id": "pending:3",
+    "role": "tool",
+    "text": "Search",
+    "tool": {
+      "name": "Search",
+      "input": "{\n  \"query\": \"sample phrase\"\n}",
+      "output": "Found one example phrase.",
+      "done": "2026-01-01T00:00:04Z"
+    }
+  }
+}

@@ -14,7 +14,7 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
-use crate::model::{InboxItem, Target};
+use crate::model::{InboxItem, Target, Tool};
 
 use board::{Board, Disconnect, Patch};
 
@@ -73,6 +73,8 @@ impl Read {
 pub struct SessionRow {
     /// The engine's effort selector.
     pub id: String,
+    /// `session`: the Rex session's label, the effort's display name, when the host sends one.
+    pub label: Option<String>,
     pub effort: bool,
     pub live: bool,
     /// `projectKey`: efforts with the same key on a host share a project's checkouts.
@@ -115,6 +117,7 @@ pub struct Message {
     pub text: String,
     /// `ChatMessage.sender`: who typed a user turn when it was not the person. Null when absent.
     pub sender: Value,
+    pub tool: Option<Tool>,
 }
 
 /// What the view applies, in order. Stale replies never become one.
@@ -715,6 +718,7 @@ fn sessions(result: &Value) -> Option<Vec<SessionRow>> {
         .map(|s| {
             Some(SessionRow {
                 id: string(&s["name"])?,
+                label: string(&s["session"]),
                 effort: s["effort"].as_bool()?,
                 live: s["live"].as_bool()?,
                 project: string(&s["projectKey"]),
@@ -772,10 +776,13 @@ fn messages(result: &Value) -> Option<Vec<Message>> {
         .as_array()?
         .iter()
         .map(|m| {
+            let role = string(&m["role"])?;
+            let text = string(&m["text"])?;
             Some(Message {
                 id: string(&m["id"])?,
-                role: string(&m["role"])?,
-                text: string(&m["text"])?,
+                tool: Tool::from_message(&role, &text, &m["tool"], &m["at"]),
+                role,
+                text,
                 sender: m["sender"].clone(),
             })
         })

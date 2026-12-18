@@ -68,7 +68,7 @@ pub fn modal(s: &Shell, state: &State, window: f32, p: &Palette) -> El {
         .role("dialog")
         .label("Settings")
         .description(
-            "Settings: this device's appearance and notifications, and an effort's checkout policy and project setup on its own host. Escape or Close returns to the conversation.",
+            "Settings: this device's appearance, notifications and dictation model, and an effort's checkout policy, project setup and execution settings on its own host. Escape or Close returns to the conversation.",
         )
         // `initialFocus={popupRef}`: the surface, not its first control, so no ring shows.
         .focusable(true)
@@ -120,6 +120,11 @@ pub fn modal(s: &Shell, state: &State, window: f32, p: &Palette) -> El {
         .child(popup)
         .children(match &state.page {
             Page::Appearance(page) => page.menu.map(|m| super::appearance::view::options(s, m, p)),
+            Page::Voice(page) => page.menu.then(|| super::voice::view::options(s, page, p)),
+            Page::Effort(page) => match &page.source {
+                Some(key) => super::effort::view::sources(s, state, key, p),
+                None => page.menu.then(|| super::effort::view::options(s, state, p)),
+            },
             Page::Notifications | Page::Agents => None,
         })
 }
@@ -193,7 +198,7 @@ fn close(full: bool, p: &Palette) -> El {
 /// A nav row: its ID, label and icon.
 type NavItem = (&'static str, &'static str, &'static Icon);
 
-/// `SettingsSidebarNav`'s sections, by group. Appearance and Agents have a page in this build.
+/// `SettingsSidebarNav`'s sections, by group, including the unavailable entries.
 const SECTIONS: [(&str, &[NavItem]); 2] = [
     (
         "This device",
@@ -321,6 +326,10 @@ fn nav_item(
             Section::Agents => {
                 "Settings for the effort shown, on its own host: its checkout policy and project setup."
             }
+            Section::Voice => "This Mac's dictation: the model every effort transcribes speech with.",
+            Section::Effort => {
+                "The execution and lifecycle settings of the effort shown, as its own host resolves them. Read-only here."
+            }
         })
         .focusable(true)
         .focus_ring(2.0, -2.0, p.ring)
@@ -346,7 +355,9 @@ fn body(s: &Shell, state: &State, p: &Palette) -> El {
         .gap(32.0);
     match &state.page {
         Page::Appearance(page) => return super::appearance::view::page(s, page, body, p),
+        Page::Effort(page) => return super::effort::view::page(s, state, page, body, p),
         Page::Notifications => return body.child(super::notifications::view::page(s, p)),
+        Page::Voice(page) => return super::voice::view::page(s, page, body, p),
         Page::Agents => {}
     }
     match (&state.target, &s.live) {
@@ -367,6 +378,19 @@ pub(super) fn section(
     key: String,
     title: &str,
     description: &str,
+    action: Option<El>,
+    p: &Palette,
+) -> El {
+    let description = (!description.is_empty())
+        .then(|| text(description.to_owned()).wrap().font(XS).color(p.muted));
+    section_with(key, title, description, action, p)
+}
+
+/// [`section`] with a description of its own making.
+pub(super) fn section_with(
+    key: String,
+    title: &str,
+    description: Option<El>,
     action: Option<El>,
     p: &Palette,
 ) -> El {
@@ -393,10 +417,7 @@ pub(super) fn section(
                         )
                         .children(action),
                 )
-                .children(
-                    (!description.is_empty())
-                        .then(|| text(description.to_owned()).wrap().font(XS).color(p.muted)),
-                ),
+                .children(description),
         )
 }
 
@@ -955,9 +976,14 @@ pub fn discard_dialog(state: &State, p: &Palette) -> Option<El> {
     )
 }
 
-/// `SettingsSection` around a `SettingsGroup` (`rounded-xl border border-border/60 bg-card/40 shadow-xs/5`), its rows ruled
-/// apart (`border-border/50`).
+/// `SettingsSection` around a [`card`].
 pub(super) fn group(key: &str, title: &str, description: &str, rows: Vec<El>, p: &Palette) -> El {
+    section(key.to_owned(), title, description, None, p).child(card(key, rows, p))
+}
+
+/// `SettingsGroup` (`rounded-xl border border-border/60 bg-card/40 shadow-xs/5`), its rows ruled
+/// apart (`border-border/50`).
+pub(super) fn card(key: &str, rows: Vec<El>, p: &Palette) -> El {
     let mut card = col()
         .key(format!("{key}-group"))
         .radius(12.0)
@@ -975,7 +1001,7 @@ pub(super) fn group(key: &str, title: &str, description: &str, rows: Vec<El>, p:
     for (i, r) in rows.into_iter().enumerate() {
         card = card.child(rule(i > 0, r, p));
     }
-    section(key.to_owned(), title, description, None, p).child(card)
+    card
 }
 
 /// `*:not-first:border-t *:not-first:border-border/50`.
@@ -1030,6 +1056,26 @@ pub(super) fn setting_row(
     reset: Option<El>,
     p: &Palette,
 ) -> El {
+    let description = (!description.is_empty()).then(|| {
+        text(description.to_owned())
+            .wrap()
+            .max_w(672.0)
+            .font(XS.lh(18.0))
+            .color(p.muted)
+    });
+    setting_row_with(key, title, description, status, control, reset, p)
+}
+
+/// [`setting_row`] with a description of its own making.
+pub(super) fn setting_row_with(
+    key: String,
+    title: &str,
+    description: Option<El>,
+    status: Option<El>,
+    control: El,
+    reset: Option<El>,
+    p: &Palette,
+) -> El {
     let mut left = col().grow(1.0).min_w(0.0).gap(4.0).child(
         row()
             .min_h(20.0)
@@ -1039,15 +1085,7 @@ pub(super) fn setting_row(
             // `inline-flex h-5 w-5`, the reset button centred in it.
             .children(reset.map(|r| row().size(20.0, 20.0).center().child(r))),
     );
-    if !description.is_empty() {
-        left = left.child(
-            text(description.to_owned())
-                .wrap()
-                .max_w(672.0)
-                .font(XS.lh(18.0))
-                .color(p.muted),
-        );
-    }
+    left = left.children(description);
     if let Some(status) = status {
         left = left.child(row().pt(2.0).child(status));
     }

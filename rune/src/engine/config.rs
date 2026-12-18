@@ -1,7 +1,7 @@
-//! Settings and project setup on one host: the `settings` and `project.config` reads and their
-//! writes (`settings.set`, `settings.unset`, `project.config.update`). The manifest classes those
-//! writes `idempotent-write`, so they are not journaled. A lost reply is never sent again: the
-//! caller reads the saved value back instead. The engine validates every write and its
+//! Settings and project setup on one host: the `settings`, `settings.global` and `project.config`
+//! reads and their writes (`settings.set`, `settings.unset`, `project.config.update`). The
+//! manifest classes those writes `idempotent-write`, so they are not journaled. A lost reply is
+//! never sent again: the caller reads the saved value back instead. The engine validates every write and its
 //! refusal text is shown as is.
 
 use serde_json::{Value, json};
@@ -16,6 +16,8 @@ pub struct SettingRow {
     /// `effort`, `global`, `project`, `built-in` or empty.
     pub source: String,
     pub problem: String,
+    /// The group Settings → Effort shows the row in (`Effort`, `Burst`, …).
+    pub area: String,
 }
 
 /// `project.config`: the parts of a project's setup this build edits or shows.
@@ -34,9 +36,15 @@ pub struct Project {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Call {
     Settings,
+    /// `settings.global`: what every effort on the host inherits, such as the dictation model.
+    Global,
     Project,
-    Set { key: String },
-    Unset { key: String },
+    Set {
+        key: String,
+    },
+    Unset {
+        key: String,
+    },
     Setup,
 }
 
@@ -44,6 +52,7 @@ impl Call {
     fn op(&self) -> &'static str {
         match self {
             Self::Settings => "settings",
+            Self::Global => "settings.global",
             Self::Project => "project.config",
             Self::Set { .. } => "settings.set",
             Self::Unset { .. } => "settings.unset",
@@ -56,6 +65,8 @@ impl Call {
 pub enum Reply {
     /// Every row as saved now (`settings`).
     Settings(Vec<SettingRow>),
+    /// Every row as the host's global settings resolve it (`settings.global`).
+    Global(Vec<SettingRow>),
     /// The rows of the key a write changed, as saved now. The engine returns only those.
     Written(Vec<SettingRow>),
     Project(Project),
@@ -104,6 +115,19 @@ impl Reads {
     pub fn config_read(&mut self, host: &str, session: &str, call: Call) -> Option<Update> {
         debug_assert!(matches!(call, Call::Settings | Call::Project));
         self.config_call(host, session, call, json!({"effort": session}))
+    }
+
+    /// Reads `host`'s global settings. The reply names no effort (its session is empty).
+    pub fn config_global(&mut self, host: &str) -> Option<Update> {
+        self.config_call(host, "", Call::Global, json!({}))
+    }
+
+    /// Writes `value` (a JSON text) as `host`'s global value of `key`; the engine takes only the
+    /// keys a client may change for every effort (`scopedSettingEditable`). The reply names no
+    /// effort.
+    pub fn config_set_global(&mut self, host: &str, key: &str, value: String) -> Option<Update> {
+        let params = json!({"scope": {"kind": "global"}, "key": key, "value": value});
+        self.config_call(host, "", Call::Set { key: key.into() }, params)
     }
 
     /// Writes `value` (a JSON text, as `rex-effort config set` takes it) as this effort's own
@@ -206,6 +230,7 @@ impl Reads {
                 Call::Project => project(result).map(Reply::Project),
                 Call::Setup => project(result).map(Reply::Saved),
                 Call::Settings => setting_rows(result).map(Reply::Settings),
+                Call::Global => setting_rows(result).map(Reply::Global),
                 Call::Set { .. } | Call::Unset { .. } => setting_rows(result).map(Reply::Written),
             };
             parsed.unwrap_or(Reply::Refused {
@@ -248,6 +273,7 @@ fn setting_rows(result: &Value) -> Option<Vec<SettingRow>> {
                 value: row.get("value").cloned().unwrap_or(Value::Null),
                 source: row["source"].as_str().unwrap_or_default().to_owned(),
                 problem: row["problem"].as_str().unwrap_or_default().to_owned(),
+                area: row["area"].as_str().unwrap_or_default().to_owned(),
             })
         })
         .collect()

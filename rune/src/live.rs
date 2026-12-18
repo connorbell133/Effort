@@ -95,12 +95,14 @@ pub(crate) fn line(message: Message, session: Option<&Session>) -> Line {
                 .unwrap_or("another agent");
             Author::Sent(format!("Message from {name}"))
         }
+        ("assistant", _) => Author::Assistant,
         _ => Author::Worker,
     };
     Line {
         text: message.text,
         author,
         id: Some(message.id),
+        tool: message.tool,
     }
 }
 
@@ -409,6 +411,7 @@ impl Shell {
         let Some(live) = &mut self.live else { return };
         let boards = notes::boards(&updates);
         live.apply(&mut self.nav, updates);
+        self.settings_follow_efforts();
         // A board or host change for the open worker: its changes may be different now.
         if before != self.open_worker_state() {
             self.changes.stale = true;
@@ -544,6 +547,7 @@ impl Live {
                                 .unwrap_or_default(),
                             host: host.clone(),
                             name: row.id.clone(),
+                            label: row.label,
                             id: row.id,
                             kind: if row.effort {
                                 SessionKind::Effort

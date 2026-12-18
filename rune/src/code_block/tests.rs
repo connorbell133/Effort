@@ -209,6 +209,7 @@ fn live(id: &str, text: &str) -> Line {
             role: "assistant".into(),
             text: text.into(),
             sender: Value::Null,
+            tool: None,
         },
         None,
     )

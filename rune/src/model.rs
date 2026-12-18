@@ -5,6 +5,10 @@
 
 use std::fmt;
 
+#[path = "model/transcript_tool.rs"]
+pub(crate) mod transcript_tool;
+pub(crate) use transcript_tool::Tool;
+
 /// A session (`worker: None`) or a worker on one host. Names never identify anything.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Target {
@@ -131,11 +135,14 @@ pub struct Line {
     pub author: Author,
     /// The engine's `ChatMessage.id`; `None` for a fixture's lines.
     pub id: Option<String>,
+    pub tool: Option<Tool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Author {
-    /// The worker, its tools, or anything that is not a user turn.
+    /// An assistant reply, which reserves metadata space at the end of a consecutive run.
+    Assistant,
+    /// Other worker output and fixture lines.
     Worker,
     /// The person, typing or sending from an app.
     You,
@@ -149,6 +156,7 @@ impl From<&str> for Line {
             text: text.into(),
             author: Author::Worker,
             id: None,
+            tool: None,
         }
     }
 }
@@ -242,6 +250,9 @@ pub struct Session {
     pub host: String,
     pub id: String,
     pub name: String,
+    /// The portfolio's `session` label, as Settings' effort picker names it; `None` when the
+    /// host sent none.
+    pub label: Option<String>,
     pub kind: SessionKind,
     pub workers: Vec<Worker>,
     /// The effort's inbox as the engine last reported it.
@@ -469,6 +480,7 @@ mod tests {
             host: host.into(),
             id: "atlas".into(),
             name: "Atlas".into(),
+            label: None,
             kind: SessionKind::Effort,
             workers: ids.iter().map(|id| worker(id)).collect(),
             inbox: vec![],

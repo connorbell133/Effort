@@ -15,6 +15,7 @@ mod settings;
 mod sidebar;
 mod terminal;
 mod theme;
+mod tool_rows;
 mod view;
 
 use std::collections::HashMap;
@@ -74,6 +75,8 @@ pub struct Shell {
     terminal: terminal::Terminals,
     /// Transcript code blocks' wrap and Copy state.
     code: code_block::Blocks,
+    /// Activity disclosures for the current worker.
+    tool_rows: tool_rows::Disclosures,
 }
 
 /// `RightPanelTabs`'s surfaces.
@@ -107,6 +110,7 @@ impl Shell {
             appearance: Default::default(),
             terminal: Default::default(),
             code: Default::default(),
+            tool_rows: Default::default(),
             grain: Pixels::from_rgba(
                 theme::GRAIN_TILE,
                 theme::GRAIN_TILE,
@@ -182,6 +186,7 @@ impl Shell {
             // `MarkdownCodeBlock` keeps wrap and Copied in the component: a worker opens with its
             // blocks wrapped again.
             self.code = Default::default();
+            self.tool_rows = Default::default();
         }
         self.keep_scroll(next, tx);
         // The renderer swaps its route at once. Rune fades out what an input's commit removes,
