@@ -253,6 +253,7 @@ fn recent_directories_follow_live_local_boards_and_can_be_picked_without_launchi
                 host: host.clone(),
                 name: name.clone(),
                 label: name.clone(),
+                signals: Default::default(),
                 effort: true,
                 project: (name != "Other").then(|| key.clone()),
                 project_name: None,
