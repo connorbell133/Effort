@@ -260,6 +260,7 @@ pub enum Leave {
     Pick(Target),
     /// A session or worker from the sidebar.
     Open(Target),
+    Page(crate::model::Selection),
     /// Another section in the section nav.
     Section(Section),
 }
@@ -502,6 +503,7 @@ impl Shell {
                 self.pick_settings(target);
             }
             Leave::Open(target) => self.open(target, tx),
+            Leave::Page(page) => self.open_provision_page(page, tx),
             Leave::Section(section) => self.show_section(section, tx),
         }
     }
@@ -827,7 +829,11 @@ impl Shell {
             }
             // The host's global settings are the mic's and Voice's (`crate::settings::voice`).
             Reply::Settings(_) | Reply::Written(_) | Reply::Global(_) => {}
-            Reply::Incidents { .. } => {}
+            Reply::Incidents { .. }
+            | Reply::Inspected { .. }
+            | Reply::SessionList { .. }
+            | Reply::LaunchAgents(_)
+            | Reply::LaunchCatalog { .. } => {}
             Reply::Project(project) => {
                 if id >= state.project_id {
                     state.project_id = id;
@@ -845,7 +851,11 @@ impl Shell {
             Reply::Refused { call, message } => match call {
                 Call::Settings => state.rows = Some(Err(message)),
                 Call::Global => {}
-                Call::Incidents { .. } => {}
+                Call::Incidents { .. }
+                | Call::Inspect { .. }
+                | Call::SessionList { .. }
+                | Call::LaunchAgents
+                | Call::LaunchCatalog { .. } => {}
                 Call::Project => state.project_error = Some(message),
                 Call::Set { .. } | Call::Unset { .. } => {
                     state.cap_refused = Some(format!("Could not change {CAP_TITLE}: {message}"));
@@ -865,7 +875,14 @@ impl Shell {
                         state.setup.busy = false;
                         state.setup.error = Some(lost.into());
                     }
-                    Call::Settings | Call::Global | Call::Project | Call::Incidents { .. } => {}
+                    Call::Settings
+                    | Call::Global
+                    | Call::Project
+                    | Call::Incidents { .. }
+                    | Call::Inspect { .. }
+                    | Call::SessionList { .. }
+                    | Call::LaunchAgents
+                    | Call::LaunchCatalog { .. } => {}
                 }
                 // The host is gone; it is read again when it comes back.
             }

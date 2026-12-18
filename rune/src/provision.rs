@@ -1,0 +1,511 @@
+//! Native project routes and owner-validated effort provisioning.
+
+#[cfg(test)]
+mod tests;
+mod view;
+
+use rune::{TextEdit, Tx};
+use serde_json::{Value, json};
+
+use crate::Shell;
+use crate::engine::config::{Call, Reply};
+use crate::engine::recovery::{Rejected, State};
+use crate::model::{ProjectRef, Selection, SessionKind, Target};
+
+pub use view::{adopt_controls, page, project_picker, status};
+
+impl ProjectRef {
+    fn contains(&self, member: &crate::dashboard::Listing) -> bool {
+        member.host == self.host && member.project.as_deref() == Some(self.key.as_str())
+    }
+}
+
+fn tidy_folder(folder: &str) -> &str {
+    let trimmed = folder.trim_end_matches('/');
+    if trimmed.is_empty() && folder.starts_with('/') {
+        "/"
+    } else {
+        trimmed
+    }
+}
+
+#[derive(Default)]
+pub struct Form {
+    project: Option<ProjectRef>,
+    name: TextEdit,
+    folder: TextEdit,
+    agent: Option<String>,
+    model: Option<String>,
+    level: Option<String>,
+}
+
+struct Catalog {
+    models: Vec<(String, String)>,
+    efforts: Vec<String>,
+}
+
+#[derive(Default)]
+pub struct Provision {
+    form: Form,
+    project_menu: bool,
+    sequence: u64,
+    inspection: Option<(u64, Intent)>,
+    submission: Option<(String, Selection)>,
+    notice: Option<(Selection, String)>,
+    asked_agents: bool,
+    agents: Vec<(String, String)>,
+    waiting_catalogs: Vec<String>,
+    catalogs: std::collections::BTreeMap<String, Catalog>,
+}
+
+enum IntentKind {
+    Create,
+    Lead(ProjectRef),
+    Adopt(Target, String),
+}
+
+struct Intent {
+    origin: Selection,
+    kind: IntentKind,
+    params: Value,
+    reply: Option<Reply>,
+}
+
+impl Provision {
+    pub fn form_for(&mut self, project: Option<&ProjectRef>) {
+        if self.form.project.as_ref() == project {
+            return;
+        }
+        self.form = Form {
+            project: project.cloned(),
+            folder: TextEdit::new(
+                project
+                    .filter(|p| p.host == "local")
+                    .map_or("", |p| p.root.as_str()),
+            ),
+            ..Form::default()
+        };
+    }
+
+    pub fn selection_changed(&mut self) {
+        self.project_menu = false;
+        self.inspection = None;
+    }
+
+    fn busy(&self) -> bool {
+        self.inspection.is_some() || self.submission.is_some()
+    }
+
+    pub fn read_reply(&mut self, reply: &Reply) {
+        match reply {
+            Reply::LaunchAgents(rows) => {
+                self.agents = rows
+                    .iter()
+                    .filter_map(|row| {
+                        let agent = row
+                            .key
+                            .strip_prefix("burst.agents.")?
+                            .strip_suffix(".kind")?;
+                        let kind = row.value.as_str()?;
+                        if agent.is_empty()
+                            || agent.contains('.')
+                            || !matches!(kind, "claude" | "codex" | "opencode")
+                        {
+                            return None;
+                        }
+                        let prefix = format!("burst.agents.{agent}.");
+                        let has = |field: &str, check: fn(&Value) -> bool| {
+                            rows.iter().any(|r| {
+                                r.key.strip_prefix(&prefix) == Some(field) && check(&r.value)
+                            })
+                        };
+                        let cmd = has("cmd", |v| v.as_str().is_some_and(|s| !s.trim().is_empty()));
+                        let model = has("model", |v| {
+                            v.as_str().is_some_and(|s| s.contains("{model}"))
+                        });
+                        let threaded = has("resume", |v| !v.is_null() && v != false)
+                            && rows.iter().any(|r| {
+                                r.key
+                                    .strip_prefix(&prefix)
+                                    .is_some_and(|field| field.starts_with("thread."))
+                            });
+                        (cmd && (model || threaded)).then(|| (agent.into(), kind.into()))
+                    })
+                    .collect();
+                for (_, kind) in &self.agents {
+                    if !self.catalogs.contains_key(kind) && !self.waiting_catalogs.contains(kind) {
+                        self.waiting_catalogs.push(kind.clone());
+                    }
+                }
+                return;
+            }
+            Reply::LaunchCatalog {
+                kind,
+                models,
+                efforts,
+            } => {
+                self.catalogs.insert(
+                    kind.clone(),
+                    Catalog {
+                        models: models.clone(),
+                        efforts: efforts.clone(),
+                    },
+                );
+                return;
+            }
+            _ => {}
+        }
+        let request = match reply {
+            Reply::Inspected { request, .. } | Reply::SessionList { request, .. } => *request,
+            Reply::Refused {
+                call: Call::Inspect { request } | Call::SessionList { request },
+                ..
+            }
+            | Reply::Lost {
+                call: Call::Inspect { request } | Call::SessionList { request },
+            } => *request,
+            _ => return,
+        };
+        if let Some((id, intent)) = &mut self.inspection
+            && *id == request
+        {
+            intent.reply = Some(reply.clone());
+        }
+    }
+
+    fn chosen_catalog(&self) -> Option<&Catalog> {
+        let agent = self.form.agent.as_ref()?;
+        let (_, kind) = self.agents.iter().find(|(name, _)| name == agent)?;
+        self.catalogs.get(kind)
+    }
+
+    fn choice_ready(&self) -> bool {
+        let Some(agent) = &self.form.agent else {
+            return true;
+        };
+        let Some(catalog) = self.chosen_catalog() else {
+            return false;
+        };
+        !agent.is_empty()
+            && self
+                .form
+                .model
+                .as_ref()
+                .is_some_and(|model| catalog.models.iter().any(|(id, _)| id == model))
+            && self
+                .form
+                .level
+                .as_ref()
+                .is_none_or(|level| catalog.efforts.contains(level))
+    }
+}
+
+impl Shell {
+    pub fn shown_project(&self) -> Option<&ProjectRef> {
+        match &self.nav.selection {
+            Selection::Project(project, _) | Selection::NewEffort(Some(project)) => Some(project),
+            _ => None,
+        }
+    }
+
+    pub fn sidebar_session_in_scope(&self, session: &crate::model::Session) -> bool {
+        self.shown_project().is_none_or(|project| {
+            self.dashboard
+                .listing(&Target::session(&session.host, &session.id))
+                .is_some_and(|row| project.contains(row))
+        })
+    }
+
+    pub fn open_provision_page(&mut self, page: Selection, tx: &mut Tx) {
+        if self.ask_leave(crate::settings::Leave::Page(page.clone()), tx) {
+            return;
+        }
+        self.settings = None;
+        self.provision.project_menu = false;
+        if page != self.nav.selection {
+            self.remember(tx);
+        }
+        self.go(page, tx);
+        if matches!(self.nav.selection, Selection::NewEffort(_)) {
+            tx.focus_when_shown("new-effort-name", false);
+        }
+    }
+
+    fn launch_capable(&self, op: &str, read: &str) -> bool {
+        !self.provision.busy()
+            && self.live.as_ref().is_some_and(|live| {
+                live.client.writable("local", op).is_ok() && live.client.offers("local", read)
+            })
+    }
+
+    fn name_problem(&self) -> Option<&'static str> {
+        let name = &self.provision.form.name.text;
+        if name.is_empty() {
+            return None;
+        }
+        if !name.as_bytes()[0].is_ascii_alphanumeric()
+            || name.ends_with(' ')
+            || name.len() > 64
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b" _.-".contains(&b))
+        {
+            return Some(
+                "Start with a letter or digit. Use at most 64 letters, digits, spaces, _ . or -.",
+            );
+        }
+        let key = |s: &str| {
+            s.split(|c: char| !c.is_ascii_alphanumeric())
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join("-")
+                .to_ascii_lowercase()
+        };
+        let candidate = key(name);
+        let portfolio_takes_name = self.dashboard.portfolio.iter().any(|e| {
+            e.host == "local" && (key(&e.name) == candidate || key(&e.label) == candidate)
+        });
+        let session_takes_name = self.nav.sessions.iter().any(|s| {
+            s.host == "local"
+                && (key(&s.name) == candidate
+                    || s.label
+                        .as_ref()
+                        .is_some_and(|label| key(label) == candidate))
+        });
+        (portfolio_takes_name || session_takes_name)
+            .then_some("This Mac already has a session or effort with that name.")
+    }
+
+    fn folder_problem(&self) -> Option<&'static str> {
+        let folder = &self.provision.form.folder.text;
+        (!folder.is_empty() && (!folder.starts_with('/') || folder.contains('\0')))
+            .then_some("Enter an absolute working directory, starting with /.")
+    }
+
+    fn can_start(&self) -> bool {
+        self.launch_capable("effort.create", "project.inspect")
+            && !self.provision.form.name.text.is_empty()
+            && !self.provision.form.folder.text.is_empty()
+            && self.name_problem().is_none()
+            && self.folder_problem().is_none()
+            && self.provision.choice_ready()
+    }
+
+    fn start_effort(&mut self) {
+        if !matches!(self.nav.selection, Selection::NewEffort(_)) || !self.can_start() {
+            return;
+        }
+        let folder = tidy_folder(&self.provision.form.folder.text);
+        let mut params =
+            json!({"host":"local","name":self.provision.form.name.text,"checkout":folder});
+        let form = &self.provision.form;
+        if let (Some(agent), Some(model)) = (&form.agent, &form.model) {
+            params["agent"] = agent.clone().into();
+            params["model"] = model.clone().into();
+            if let Some(level) = &form.level {
+                params["level"] = level.clone().into();
+            }
+        }
+        self.inspect(IntentKind::Create, params);
+    }
+
+    fn start_project_lead(&mut self, project: ProjectRef) {
+        if project.host != "local" || !self.launch_capable("project.lead.open", "project.inspect") {
+            return;
+        }
+        let params = json!({"host":"local","checkout":project.root});
+        self.inspect(IntentKind::Lead(project), params);
+    }
+
+    pub fn can_adopt_session(&self, target: &Target) -> bool {
+        target.host == "local"
+            && target.worker.is_none()
+            && self.launch_capable("effort.init", "call")
+            && self
+                .nav
+                .session("local", &target.session)
+                .is_some_and(|s| s.kind == SessionKind::Plain)
+    }
+
+    pub fn adopt_session(&mut self, target: Target) {
+        if !self.can_adopt_session(&target) {
+            return;
+        }
+        let Some(session) = self
+            .nav
+            .session("local", &target.session)
+            .filter(|s| s.kind == SessionKind::Plain)
+        else {
+            return;
+        };
+        let label = session.label.as_ref().unwrap_or(&session.name).clone();
+        self.inspect(IntentKind::Adopt(target, label), json!({"host":"local"}));
+    }
+
+    fn inspect(&mut self, kind: IntentKind, params: Value) {
+        let Some(live) = &mut self.live else { return };
+        self.provision.sequence += 1;
+        let request = self.provision.sequence;
+        let reply = match &kind {
+            IntentKind::Create | IntentKind::Lead(_) => live.client.config(|r| {
+                r.inspect_launch_folder(
+                    request,
+                    params["checkout"].as_str().expect("launch folder"),
+                )
+            }),
+            IntentKind::Adopt(..) => live.client.config(|r| r.list_adoptable_sessions(request)),
+        };
+        self.provision.notice = None;
+        self.provision.inspection = Some((
+            request,
+            Intent {
+                origin: self.nav.selection.clone(),
+                kind,
+                params,
+                reply: None,
+            },
+        ));
+        if let Some(crate::engine::Update::Config { reply, .. }) = reply {
+            self.provision.read_reply(&reply);
+        }
+    }
+
+    pub fn poll_provision(&mut self, tx: &mut Tx) -> bool {
+        if matches!(self.nav.selection, Selection::NewEffort(_))
+            && let Some(live) = &mut self.live
+        {
+            if !self.provision.asked_agents
+                && live.client.offers("local", "settings.global")
+                && live.client.offers("local", "harness.catalog")
+            {
+                self.provision.asked_agents = true;
+                live.client.config(|reads| reads.launch_agents());
+            }
+            for kind in std::mem::take(&mut self.provision.waiting_catalogs) {
+                live.client.config(|reads| reads.launch_catalog(&kind));
+            }
+        }
+        if self
+            .provision
+            .inspection
+            .as_ref()
+            .is_some_and(|(_, intent)| intent.reply.is_some())
+        {
+            let (_, mut intent) = self.provision.inspection.take().expect("inspection exists");
+            let reply = intent.reply.take().expect("a reply arrived");
+            if intent.origin == self.nav.selection {
+                self.finish_inspection(intent, reply);
+            }
+            return true;
+        }
+        let Some((id, origin)) = self.provision.submission.as_ref() else {
+            return false;
+        };
+        let Some(state) = self
+            .live
+            .as_ref()
+            .and_then(|l| l.client.submissions().iter().find(|entry| &entry.id == id))
+            .map(|entry| &entry.state)
+        else {
+            return false;
+        };
+        let origin = origin.clone();
+        match state {
+            State::Settled(receipt) => {
+                let target = receipt["effort"]["name"]
+                    .as_str()
+                    .map(|name| Target::session("local", name));
+                let problem = receipt["message"]
+                    .as_str()
+                    .unwrap_or("The owner did not complete the operation.")
+                    .to_owned();
+                self.provision.submission = None;
+                if let Some(target) = target {
+                    if let Some(live) = &mut self.live {
+                        live.client.refresh_local_portfolio();
+                    }
+                    if origin == self.nav.selection {
+                        self.open(target, tx);
+                    }
+                } else {
+                    self.provision.notice = Some((origin, problem));
+                }
+                true
+            }
+            State::Refused(reason) => {
+                self.provision.notice = Some((
+                    origin,
+                    format!("The owner refused the operation ({reason})."),
+                ));
+                self.provision.submission = None;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn finish_inspection(&mut self, mut intent: Intent, reply: Reply) {
+        let launch = match (intent.kind, reply) {
+            (IntentKind::Create, Reply::Inspected { key, .. }) => {
+                intent.params["expectedProject"] = key.into();
+                Ok("effort.create")
+            }
+            (IntentKind::Lead(project), Reply::Inspected { key, .. })
+                if key == project.key || project.key == project.root =>
+            {
+                intent.params["expectedProject"] = key.into();
+                Ok("project.lead.open")
+            }
+            (IntentKind::Adopt(target, label), Reply::SessionList { sessions, .. })
+                if self
+                    .nav
+                    .session("local", &target.session)
+                    .is_some_and(|s| s.kind == SessionKind::Plain) =>
+            {
+                let mut matches = sessions
+                    .iter()
+                    .filter(|(id, name)| id == &target.session || name == &label);
+                match (matches.next(), matches.next()) {
+                    (Some((id, _)), None) if exact_session(id) => {
+                        intent.params["session"] = id.clone().into();
+                        Ok("effort.init")
+                    }
+                    _ => Err("The owner did not identify exactly one Rex session.".into()),
+                }
+            }
+            (_, Reply::Refused { message, .. }) => Err(message),
+            (_, Reply::Lost { .. }) => {
+                Err("The owner disconnected before confirming the target. Try again.".into())
+            }
+            _ => Err("The owner did not confirm the selected target.".into()),
+        };
+        match launch {
+            Ok(op) => {
+                let Some(live) = &mut self.live else { return };
+                match live.client.submit("local", op, intent.params) {
+                    Ok(id) => self.provision.submission = Some((id, intent.origin)),
+                    Err(Rejected::Unconfirmed(id)) => {
+                        self.provision.submission = Some((id, intent.origin))
+                    }
+                    Err(Rejected::NotSent(reason)) => {
+                        self.provision.notice = Some((
+                            intent.origin,
+                            format!("The operation was not sent ({reason})."),
+                        ))
+                    }
+                }
+            }
+            Err(reason) => self.provision.notice = Some((intent.origin, reason)),
+        }
+    }
+}
+
+fn exact_session(id: &str) -> bool {
+    id.strip_prefix("session:").is_some_and(|suffix| {
+        !suffix.is_empty()
+            && suffix.len() <= 128
+            && suffix
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    })
+}
