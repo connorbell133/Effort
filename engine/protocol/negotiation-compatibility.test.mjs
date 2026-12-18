@@ -35,7 +35,7 @@ test("the Node owner preserves the v1 link greeting and unversioned ping exchang
       implementation: "effort-node",
       protocol: {
         version: 1,
-        operations: schema.request.properties.op.enum,
+        operations: schema.request.properties.op.enum.filter(op => op !== "hosts.connections.edit" && op !== "hosts.connections.lookup"),
         traceContext: "w3c",
         boardBlockStatus: true,
         audiences: ["app"],

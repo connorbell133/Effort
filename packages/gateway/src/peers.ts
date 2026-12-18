@@ -1,7 +1,8 @@
 // HTTP and SSE connections to named Effort hosts.
 import { readFileSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { legacyConnectionsAvailable } from "./routingSettings.ts";
 import type { HostStatus, RoutedEvent, RoutedSummary } from "./wireTypes.ts";
 import type { HostConfig } from "./hostAddress.ts";
 import { argsToHost, eventFromHost, resultFromHost, summaryFromHost } from "./hostIds.ts";
@@ -42,7 +43,9 @@ export async function checkPassword(name: string, url: string, password: string 
 export function hostPasswords(file = join(effortHome(), "host-passwords.json")): PasswordStore & {
   readStrict(): Record<string, string>;
 } {
+  const available = () => legacyConnectionsAvailable(dirname(file));
   function readStrict() {
+    if (!available()) throw Error("Connections belong to the private local owner.");
     let value: unknown;
     try {
       value = JSON.parse(readFileSync(file, "utf8"));
@@ -60,6 +63,7 @@ export function hostPasswords(file = join(effortHome(), "host-passwords.json")):
   return {
     readStrict,
     read() {
+      if (!available()) return {};
       try {
         const all = JSON.parse(readFileSync(file, "utf8")) as unknown;
         return all && typeof all === "object" && !Array.isArray(all)
@@ -69,6 +73,7 @@ export function hostPasswords(file = join(effortHome(), "host-passwords.json")):
       }
     },
     async save(all) {
+      if (!available()) throw Error("Connections belong to the private local owner.");
       await mkdir(join(file, ".."), { recursive: true });
       await writeFile(`${file}.tmp`, JSON.stringify(all, null, 2) + "\n", { mode: 0o600 });
       await rename(`${file}.tmp`, file);

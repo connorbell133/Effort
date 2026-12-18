@@ -165,7 +165,10 @@
             "settings.editor.set",
             "settings.editor.patch",
             "settings.editor.unset",
-            "hosts.routes.set"
+            "hosts.routes.set",
+            "hosts.connections.read",
+            "hosts.connections.edit",
+            "hosts.connections.lookup"
           ]
         },
         "params": {

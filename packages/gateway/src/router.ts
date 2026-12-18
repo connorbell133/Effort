@@ -37,6 +37,7 @@ export interface RouterOptions {
   hosts: () => unknown;
   /** Writes burst.json `hosts`. */
   saveHosts: (hosts: Record<string, string>) => Promise<void>;
+  legacyConnectionsAvailable?: () => boolean;
   /** The hosts' bridge passwords, by connection name; none: no connection has one. */
   passwords?: { read(): Record<string, string>; save(all: Record<string, string>): Promise<void> };
   /** A project lead for a checkout on this host. */
@@ -201,6 +202,7 @@ export function routeHosts<T extends Handlers>(local: T, opts: RouterOptions) {
       ...problems.map((error): HostStatus => ({ name: "", url: "", state: "down", version: null, error, efforts: 0, at: null })),
     ],
     hostSet: async (name: unknown, url: unknown, password?: unknown): Promise<HostStatus[]> => {
+      if (opts.legacyConnectionsAvailable?.() === false) throw Error("Connections belong to the private local owner.");
       if (!validHostName(name)) throw new Error('A connection\'s name: lowercase letters, digits and -, and not "local".');
       if (password != null && (typeof password !== "string" || !password.trim())) throw new Error("A connection's password is the host's bridge password, or none.");
       const next: Record<string, string> = Object.fromEntries(parseHosts(opts.hosts()).map((h) => [h.name, h.url]));
