@@ -16,6 +16,7 @@ mod sidebar;
 mod terminal;
 mod theme;
 mod tool_rows;
+mod transcript_markdown;
 mod view;
 
 use std::collections::HashMap;

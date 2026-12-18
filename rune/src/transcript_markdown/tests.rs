@@ -186,7 +186,7 @@ fn controls_follow_message_identity_and_survive_appends() {
     let remote = Target::worker("mac:studio", "effort/a", "worker:1");
     let label = "Worker in Effort on mac:studio";
     let access = |link: &ExternalLink, target: &Target, message| {
-        link.accessibility(target, message, " docs ", label)
+        link.accessibility(target, message, " docs ", label, 1)
             .unwrap()
     };
     let initial = access(first[0], &remote, "msg:1");
@@ -213,14 +213,15 @@ fn controls_follow_message_identity_and_survive_appends() {
                 &Target::session("local", "effort/a"),
                 "msg:1",
                 "docs",
-                label
+                label,
+                1
             )
             .is_none()
     );
     assert_eq!(initial.label, "docs");
     assert_eq!(
         initial.help,
-        "Opens the link from Worker in Effort on mac:studio in the default browser."
+        "Opens link 1 to example.com from Worker in Effort on mac:studio in the default browser."
     );
 }
 

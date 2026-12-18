@@ -15,8 +15,10 @@ use std::ops::Range;
 
 use rune_markdown::{CodeBlockKind, Event, OffsetIter, Options, Parser, Tag, TagEnd};
 
-pub use links::{ExternalLink, LinkAccessibility};
-pub use rich_text::{InlineStyle, LinkSpan, RichText, TextSpan, rich_text};
+pub use links::ExternalLink;
+#[cfg(test)]
+pub use rich_text::InlineStyle;
+pub use rich_text::rich_text;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Message<'a> {

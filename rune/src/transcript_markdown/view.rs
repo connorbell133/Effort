@@ -2,6 +2,8 @@
 //! packages/ui/src/index.css. The surrounding transcript owns appearance, streaming fallback
 //! and the existing fenced-code component. All dimensions are in Rune's unzoomed rem units.
 
+use std::cell::Cell;
+
 use rune::tok::TextStyle;
 use rune::{Color, El, Link, LinkPaint, Span, Tx, col, el, rich, row, text};
 
@@ -29,12 +31,21 @@ pub fn render<S: 'static>(
     let Message::Blocks(blocks) = message(body, true) else {
         return None;
     };
+    // A straightforward single paragraph can retain its existing message key and text node.
+    // Blocks with breaks, escaping, or markup use the stable formatted message subtree.
+    if let [Block::Paragraph(inlines)] = blocks.as_slice()
+        && let [Inline::Text(text)] = inlines.as_slice()
+        && text == body
+    {
+        return None;
+    }
     let key = item_key("transcript-markdown", target, id);
     let ctx = Context {
         target,
         id,
         conversation,
         palette,
+        link_ordinal: Cell::new(0),
     };
     let mut ordinal = 0;
     let mut render_fence = |source: &str| {
@@ -54,6 +65,7 @@ struct Context<'a> {
     id: &'a str,
     conversation: &'a str,
     palette: &'a Palette,
+    link_ordinal: Cell<usize>,
 }
 
 fn margins(block: &Block<'_>, tight: bool) -> (f32, f32) {
@@ -234,17 +246,22 @@ impl Context<'_> {
         }
         let mut actions = Vec::new();
         let mut links = Vec::new();
+        let mut descriptions = Vec::new();
         for link in &content.links {
+            let ordinal = self.link_ordinal.get() + 1;
             let Some(access) = link.target.accessibility(
                 self.target,
                 self.id,
                 &content.text[link.range.clone()],
                 self.conversation,
+                ordinal,
             ) else {
                 continue;
             };
+            self.link_ordinal.set(ordinal);
             spans.push(Span::new(link.range.start, link.range.end).color(p.info));
             let destination = link.target.destination().to_owned();
+            descriptions.push(format!("{}: {}", access.label, access.help));
             links.push(
                 Link::new(link.range.clone(), access.id.clone())
                     .href(destination.clone())
@@ -272,6 +289,10 @@ impl Context<'_> {
         }
         if !actions.is_empty() {
             view = view
+                // The pinned Rune revision publishes link help as a tooltip, but not as native
+                // per-link AXDescription. The text node also exposes each distinct description
+                // to native readers, while the inline links preserve selection and their names.
+                .description(descriptions.join("\n"))
                 .link_menu(false)
                 .on_link(move |_: &mut S, id, tx: &mut Tx| {
                     if let Some((_, url)) = actions.iter().find(|(key, _)| key == id) {

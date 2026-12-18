@@ -68,6 +68,7 @@ impl ExternalLink {
         message: &str,
         visible_label: &str,
         conversation: &str,
+        ordinal: usize,
     ) -> Option<LinkAccessibility> {
         target.worker.as_ref()?;
         let key = item_key("transcript-link", target, message);
@@ -80,15 +81,16 @@ impl ExternalLink {
         } else {
             label
         };
-        let app = if self.destination.scheme() == "mailto" {
-            "mail app"
+        let help = if self.destination.scheme() == "mailto" {
+            format!("Opens link {ordinal} from {conversation} in the default mail app.")
         } else {
-            "browser"
+            let host = self.destination.host_str().unwrap_or("the website");
+            format!("Opens link {ordinal} to {host} from {conversation} in the default browser.")
         };
         Some(LinkAccessibility {
             id: format!("{key}:{}", self.source_offset),
             label,
-            help: format!("Opens the link from {conversation} in the default {app}."),
+            help,
         })
     }
 }

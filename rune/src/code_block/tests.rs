@@ -11,6 +11,212 @@ use crate::engine::Message;
 use crate::model::{Line, Target};
 use crate::tests::{act, has_state, node, rect, tree, window_sized};
 
+#[test]
+fn mixed_recorded_markdown_preserves_tool_rows_fences_links_and_live_identity() {
+    use crate::model::{Tool, item_key};
+    use rune::{Key, KeyEvent, PaintCommand};
+
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/rune/transcript-markdown-mixed.json"
+    ))
+    .unwrap();
+    let to_line = |value: &Value| {
+        let role = value["role"].as_str().unwrap();
+        let text = value["text"].as_str().unwrap();
+        crate::live::line(
+            Message {
+                id: value["id"].as_str().unwrap().into(),
+                role: role.into(),
+                text: text.into(),
+                sender: Value::Null,
+                tool: Tool::from_message(role, text, &value["tool"], &value["at"]),
+            },
+            None,
+        )
+    };
+    let original: Vec<_> = fixture["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(to_line)
+        .collect();
+    let target = Target::worker("local", "atlas", "b");
+    let mut rt = window_sized((1280.0, 1100.0));
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let set = |rt: &mut rune::Runtime<crate::Shell>, lines: Vec<Line>| {
+        rt.update(|s, _| {
+            let worker = s
+                .nav
+                .sessions
+                .iter_mut()
+                .find(|session| session.host == target.host && session.id == target.session)
+                .and_then(|session| {
+                    session
+                        .workers
+                        .iter_mut()
+                        .find(|w| Some(&w.id) == target.worker.as_ref())
+                })
+                .unwrap();
+            worker.output = lines;
+        });
+        rt.frame(0.0);
+    };
+    set(&mut rt, original.clone());
+    crate::tests::open_by_keyboard(&mut rt, &target);
+    let formatted = item_key("transcript-markdown", &target, "formatted:1");
+    let paragraph = format!("{formatted}:1");
+    let first_fence = format!("{}:message:formatted%3A1:0", target.key("code-block"));
+    let second_fence = format!("{}:message:formatted%3A1:1", target.key("code-block"));
+    let folded = format!("{}:toggle", item_key("work-group", &target, "read:1"));
+    let pending = format!("{}:toggle", item_key("work-entry", &target, "pending:3"));
+    let nodes = tree(&rt);
+    assert_eq!(
+        node(&nodes, &format!("{formatted}:0")).unwrap()["role"],
+        "heading"
+    );
+    assert_eq!(node(&nodes, &format!("{formatted}:0")).unwrap()["level"], 1);
+    assert_eq!(
+        node(&nodes, &format!("{formatted}:2")).unwrap()["role"],
+        "list"
+    );
+    assert_eq!(
+        node(&nodes, &format!("{first_fence}:code")).unwrap()["name"],
+        "first synthetic line"
+    );
+    assert_eq!(
+        node(&nodes, &format!("{second_fence}:code")).unwrap()["name"],
+        "second synthetic line"
+    );
+    assert!(!has_state(&node(&nodes, &folded).unwrap(), "expanded"));
+
+    let prose = &original[4].text;
+    let link_keys: Vec<_> = prose
+        .match_indices("[docs]")
+        .map(|(at, _)| {
+            format!(
+                "{}:{at}",
+                item_key("transcript-link", &target, "formatted:1")
+            )
+        })
+        .collect();
+    let descriptions = node(&nodes, &paragraph).unwrap()["description"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(descriptions.contains("docs: Opens link 1 to example.com"));
+    assert!(descriptions.contains("docs: Opens link 2 to example.com"));
+    for (index, link) in link_keys.iter().enumerate() {
+        assert_eq!(node(&nodes, link).unwrap()["name"], "docs");
+        act(&mut rt, link, Action::Click);
+        assert_eq!(
+            rt.take_url_requests(),
+            [["https://example.com/one", "https://example.com/two"][index]]
+        );
+    }
+    let snapshot = rt.frame_snapshot(0.0).snapshot;
+    let runs: Vec<_> = snapshot
+        .commands
+        .iter()
+        .filter_map(|command| match command {
+            PaintCommand::Text(run) if run.key.as_deref() == Some(paragraph.as_str()) => Some(run),
+            _ => None,
+        })
+        .collect();
+    assert!(runs.iter().any(|run| run.style.weight == 700.0 && run.display[run.bytes.clone()].contains("bold")));
+    assert!(
+        runs.iter()
+            .any(|run| run.style.italic && run.display[run.bytes.clone()].contains("italic"))
+    );
+    assert!(
+        runs.iter()
+            .any(|run| run.style.family == rune::tok::Family::Mono
+                && (run.style.size - 11.9).abs() < 0.1
+                && run.display[run.bytes.clone()].contains("inline"))
+    );
+
+    let gap = |rt: &rune::Runtime<crate::Shell>, from: &str, to: &str| {
+        let [_, y, _, h] = rect(rt, from);
+        rect(rt, to)[1] - y - h
+    };
+    let next = format!("{}:5", target.key("message"));
+    assert!((gap(&rt, &formatted, &next) - 8.0).abs() < 0.1);
+    assert!((gap(&rt, &next, &pending) - 40.0).abs() < 0.1);
+    act(&mut rt, &format!("{second_fence}:wrap"), Action::Click);
+    act(&mut rt, &format!("{second_fence}:copy"), Action::Click);
+    assert_eq!(
+        clipboard.text().map(|t| t.to_string()).as_deref(),
+        Some("second synthetic line")
+    );
+    act(&mut rt, &pending, Action::Click);
+    let mut updated = original;
+    updated[4].text.push_str("\n\nA new live paragraph.");
+    updated[6] = to_line(&fixture["result"]);
+    updated.insert(0, live("prepend", "An earlier recorded message."));
+    set(&mut rt, updated);
+    let nodes = tree(&rt);
+    assert!(has_state(
+        &node(&nodes, &format!("{first_fence}:wrap")).unwrap(),
+        "checked"
+    ));
+    assert!(!has_state(
+        &node(&nodes, &format!("{second_fence}:wrap")).unwrap(),
+        "checked"
+    ));
+    assert!(has_state(&node(&nodes, &pending).unwrap(), "expanded"));
+    assert_eq!(
+        node(
+            &nodes,
+            &format!("{}:detail", item_key("work-entry", &target, "pending:3"))
+        )
+        .unwrap()["name"]
+            .as_str()
+            .unwrap()
+            .split('\n')
+            .next_back(),
+        Some("Finished synthetic example.")
+    );
+    for key in &link_keys {
+        assert_eq!(node(&nodes, key).unwrap()["name"], "docs");
+    }
+    // Keyboard activation still targets the same source link after a prepend and append.
+    act(&mut rt, &link_keys[1], Action::Focus);
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Default::default(),
+    });
+    rt.frame(0.0);
+    assert_eq!(rt.take_url_requests(), ["https://example.com/two"]);
+}
+
+#[test]
+fn legacy_fence_disagreement_keeps_original_ordinals_and_copy_source() {
+    let mut rt = window_sized((960.0, 600.0));
+    let target = Target::worker("local", "atlas", "b");
+    let body = "- Item\n\n  ```sh\n  nested\n  ```\n\n```text\ntop-level\n```";
+    rt.update(|s, _| {
+        s.nav
+            .sessions
+            .iter_mut()
+            .find(|session| session.host == "local" && session.id == "atlas")
+            .and_then(|session| session.workers.iter_mut().find(|w| w.id == "b"))
+            .unwrap()
+            .output = vec![live("nested", body)];
+    });
+    rt.frame(0.0);
+    crate::tests::open_by_keyboard(&mut rt, &target);
+    let tree = tree(&rt);
+    let base = format!("{}:message:nested", target.key("code-block"));
+    assert_eq!(
+        node(&tree, &format!("{base}:0:code")).unwrap()["name"],
+        "nested"
+    );
+    assert_eq!(
+        node(&tree, &format!("{base}:1:code")).unwrap()["name"],
+        "top-level"
+    );
+}
+
 fn code<'a>(language: &'a str, code: &'a str) -> Part<'a> {
     Part::Code {
         language,

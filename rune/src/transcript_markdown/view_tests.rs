@@ -275,10 +275,27 @@ fn repeated_link_labels_have_distinct_ids_help_and_safe_activation() {
             rt.pointer_move(at(0) + at(2) / 2.0, at(1) + at(3) / 2.0);
             rt.frame(1.0 / 60.0);
             rt.frame(1.0);
-            let handler = if index == 2 { "mail app" } else { "browser" };
-            let help = format!(
-                "Opens the link from {} in the default {handler}.",
-                conversation(host)
+            let ordinal = index + 1;
+            let help = if index == 2 {
+                format!(
+                    "Opens link {ordinal} from {} in the default mail app.",
+                    conversation(host)
+                )
+            } else {
+                format!(
+                    "Opens link {ordinal} to example.com from {} in the default browser.",
+                    conversation(host)
+                )
+            };
+            let parent = all
+                .iter()
+                .find(|node| node["key"] == format!("{}:0", root(host)))
+                .unwrap();
+            assert!(
+                parent["description"]
+                    .as_str()
+                    .unwrap()
+                    .contains(&format!("docs: {help}"))
             );
             // The pinned Rune inline Link supplies help through its own focused/hover tooltip.
             let tip = rt.help_tooltip().map(|(text, _)| text.to_owned());

@@ -33,9 +33,6 @@ pub fn message(
     p: &Palette,
 ) -> El {
     let parts = parts(body);
-    if !parts.iter().any(|part| matches!(part, Part::Code { .. })) {
-        return prose(body, key, p);
-    }
     let base = match id {
         Some(id) => encode_key(
             &format!("{}:message", target.key("code-block")),
@@ -43,6 +40,45 @@ pub fn message(
         ),
         None => format!("{}:row:{index}", target.key("code-block")),
     };
+    // The original splitter owns fence identity and copy text. A CommonMark container can
+    // disagree with the old splitter (e.g. an indented fence inside a list), so only adopt
+    // the formatted view if its callbacks agree with every original fence, in order.
+    let original: Vec<_> = parts
+        .iter()
+        .filter(|part| matches!(part, Part::Code { .. }))
+        .collect();
+    let mut matched = 0;
+    let mut compatible = true;
+    let formatted = crate::transcript_markdown::view::render::<Shell>(
+        body,
+        target,
+        id,
+        to,
+        p,
+        |ordinal, source| {
+            let split = super::parts(source);
+            if let [part @ Part::Code { language, code }] = split.as_slice()
+                && original
+                    .get(ordinal)
+                    .is_some_and(|expected| *expected == part)
+            {
+                matched += 1;
+                block(s, format!("{base}:{ordinal}"), language, code, to, p)
+            } else {
+                compatible = false;
+                rune::el()
+            }
+        },
+    );
+    if compatible
+        && matched == original.len()
+        && let Some(formatted) = formatted
+    {
+        return formatted;
+    }
+    if original.is_empty() {
+        return prose(body, key, p);
+    }
     let mut out = col().gap(BLOCK_GAP);
     let mut fences = 0;
     for (n, part) in parts.into_iter().enumerate() {
@@ -72,6 +108,7 @@ fn prose(body: &str, key: String, p: &Palette) -> El {
     text(body.to_owned())
         .key(key)
         .wrap()
+        .selectable(true)
         .font(theme::MESSAGE)
         .color(p.fg)
 }
@@ -136,6 +173,7 @@ fn block(s: &Shell, key: String, language: &str, code: &str, to: &str, p: &Palet
     let code = text(code.to_owned())
         .key(format!("{key}:code"))
         .font(code_font(s))
+        .selectable(true)
         .color(p.fg);
     let code = if wrapped {
         col().px(14.4).py(12.8).child(code.wrap())
