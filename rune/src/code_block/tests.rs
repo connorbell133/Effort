@@ -796,6 +796,8 @@ fn explicit_run_and_receipt_use_the_same_worker_in_the_real_window() {
     let parent = Target::session("local", "Run fixture");
     rt.update(|s, _| {
         s.connect(vec![("local".into(), relay.to_vec())], Arc::new(|| {}));
+        // The synthetic effort is unassigned; the live sidebar starts without a scope.
+        s.sidebar.scope = Some(crate::sidebar::Scope::Other);
         s.history.set_folder(parent.key("session"), true);
     });
     pump(&mut rt, "synthetic board", |nodes| {
