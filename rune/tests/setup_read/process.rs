@@ -120,7 +120,7 @@ fn process_observation(output: &Output) -> Result<ProcessObservation, String> {
         ));
     }
     match output.status.code() {
-        Some(1) if status.is_empty() => Ok(ProcessObservation::Stopped),
+        Some(1) if output.stdout.is_empty() => Ok(ProcessObservation::Stopped),
         Some(0) if !status.is_empty() && status.lines().count() == 1 => {
             if status.starts_with('Z') {
                 Ok(ProcessObservation::Stopped)
@@ -197,6 +197,7 @@ fn ps_observation_distinguishes_missing_and_zombie_from_command_failure() {
     );
     for failure in [
         output(1 << 8, "", "ps: process id too large\n"),
+        output(1 << 8, " \n", ""),
         output(2 << 8, "", ""),
         output(9, "", ""),
         output(0, "", ""),
