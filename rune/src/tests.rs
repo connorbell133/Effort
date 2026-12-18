@@ -68,6 +68,12 @@ pub(crate) fn act(rt: &mut Runtime<Shell>, key: &str, action: Action) {
     rt.frame(0.0);
 }
 
+/// Focuses a specific control by its accessibility ID and activates it with Return.
+fn activate_by_return(rt: &mut Runtime<Shell>, key: &str) {
+    act(rt, key, Action::Focus);
+    press(rt, Key::Enter);
+}
+
 /// Focuses a sidebar row by its accessibility ID and activates it with Return.
 pub(crate) fn open_by_keyboard(rt: &mut Runtime<Shell>, target: &Target) {
     act(rt, &target.key("worker"), Action::Focus);
@@ -4184,7 +4190,7 @@ fn typed_queued_burst_toast_keeps_the_original_receipt_available() {
     pump(&mut rt, "Burst available", |n| {
         node(n, &atlas.key("dashboard-burst")).is_some_and(|x| !has_state(&x, "disabled"))
     });
-    act(&mut rt, &atlas.key("dashboard-burst"), Action::Click);
+    activate_by_return(&mut rt, &atlas.key("dashboard-burst"));
     pump(&mut rt, "Checked owner plan", |n| {
         node(n, &atlas.key("burst-plan")).is_some()
     });
@@ -4192,10 +4198,10 @@ fn typed_queued_burst_toast_keeps_the_original_receipt_available() {
     press(&mut rt, Key::Text("Fake queued task".into()));
     act(&mut rt, &atlas.key("burst-name"), Action::Focus);
     press(&mut rt, Key::Text("queued-proof".into()));
-    act(&mut rt, &atlas.key("burst-run"), Action::Click);
+    activate_by_return(&mut rt, &atlas.key("burst-run"));
     let after = model::item_key("burst-after", &atlas, "a");
     pump(&mut rt, "After option", |n| node(n, &after).is_some());
-    act(&mut rt, &after, Action::Click);
+    activate_by_return(&mut rt, &after);
     rt.update(|s, tx| {
         s.poll_burst_choices(0.0, tx);
     });
@@ -4205,7 +4211,7 @@ fn typed_queued_burst_toast_keeps_the_original_receipt_available() {
     pump(&mut rt, "Ready after checked dependency", |n| {
         node(n, &atlas.key("burst-start")).is_some_and(|x| !has_state(&x, "disabled"))
     });
-    act(&mut rt, &atlas.key("burst-start"), Action::Click);
+    activate_by_return(&mut rt, &atlas.key("burst-start"));
     pump(&mut rt, "Exactly one synthetic queue dispatch", |_| {
         std::fs::read_to_string(&log).is_ok_and(|value| value.lines().count() == 1)
     });
@@ -4264,14 +4270,14 @@ fn typed_queued_burst_toast_keeps_the_original_receipt_available() {
         .any(
             |e| e.id == record && e.state == crate::engine::recovery::State::Pending
         )));
-    act(&mut rt, &dismiss, Action::Click);
+    activate_by_return(&mut rt, &dismiss);
     assert!(node(&tree(&rt), &toast).is_none());
-    act(&mut rt, &atlas.key("dashboard-burst"), Action::Click);
+    activate_by_return(&mut rt, &atlas.key("dashboard-burst"));
     pump(&mut rt, "Original queued receipt", |n| {
         node(n, &atlas.key("burst-check-receipt")).is_some()
     });
     assert!(node(&tree(&rt), &atlas.key("burst-start")).is_some_and(|x| has_state(&x, "disabled")));
-    act(&mut rt, &atlas.key("burst-check-receipt"), Action::Click);
+    activate_by_return(&mut rt, &atlas.key("burst-check-receipt"));
     pump(&mut rt, "Read original receipt", |n| {
         node(n, &atlas.key("burst-error")).is_some_and(|x| x["name"] == "Burst started.")
     });
@@ -4540,7 +4546,7 @@ fn checkout_lane_actions_confirm_exact_identity_before_fake_owner_dispatch() {
         node(n, &menu).is_some_and(|x| !has_state(&x, "disabled"))
     });
     assert_eq!(rect(&rt, &menu)[2..], [176.0, 24.0]);
-    act(&mut rt, &menu, Action::Click);
+    activate_by_return(&mut rt, &menu);
     let popup = model::item_key("checkout-menu-popup", &atlas, lane_key);
     let bounds = rect(&rt, &popup);
     assert!(
@@ -4567,7 +4573,7 @@ fn checkout_lane_actions_confirm_exact_identity_before_fake_owner_dispatch() {
         &model::item_key("checkout-copy-toast-dismiss", &atlas, "/w/login"),
         Action::Click,
     );
-    act(&mut rt, &menu, Action::Click);
+    activate_by_return(&mut rt, &menu);
     act(&mut rt, &chat, Action::Click);
     assert_eq!(
         read(&mut rt, |s| s.nav.open_target().cloned()),
@@ -4575,7 +4581,7 @@ fn checkout_lane_actions_confirm_exact_identity_before_fake_owner_dispatch() {
     );
     rt.update(|s, tx| s.open(atlas.clone(), tx));
     rt.frame(0.0);
-    act(&mut rt, &menu, Action::Click);
+    activate_by_return(&mut rt, &menu);
     act(&mut rt, &changes, Action::Click);
     assert_eq!(
         read(&mut rt, |s| s.nav.open_target().cloned()),
@@ -4596,14 +4602,14 @@ fn checkout_lane_actions_confirm_exact_identity_before_fake_owner_dispatch() {
         pump(&mut rt, "Lane menu", |n| {
             node(n, &menu).is_some_and(|x| !has_state(&x, "disabled"))
         });
-        act(&mut rt, &menu, Action::Click);
+        activate_by_return(&mut rt, &menu);
         let option = model::item_key(&format!("checkout-action-{action}"), &atlas, path);
         assert!(node(&tree(&rt), &option).is_some_and(|n| {
             n["description"]
                 .as_str()
                 .is_some_and(|d| d.contains(path) && d.contains("atlas") && d.contains("local"))
         }));
-        act(&mut rt, &option, Action::Click);
+        activate_by_return(&mut rt, &option);
         let confirm = model::item_key(&format!("checkout-confirm-{action}"), &atlas, path);
         let confirm_control = node(&tree(&rt), &confirm).unwrap();
         assert_eq!(confirm_control["role"], "button");
@@ -4675,18 +4681,14 @@ fn checkout_lane_actions_confirm_exact_identity_before_fake_owner_dispatch() {
             rt.frame(0.0);
             assert!(node(&tree(&rt), &confirm).is_some_and(|n| has_state(&n, "disabled")));
             assert!(!log.exists());
-            act(
-                &mut rt,
-                &model::item_key("checkout-cancel", &atlas, path),
-                Action::Click,
-            );
+            activate_by_return(&mut rt, &model::item_key("checkout-cancel", &atlas, path));
             rt.update(|s, _| update_head(s, "fixture-tip"));
             rt.frame(0.0);
-            act(&mut rt, &menu, Action::Click);
-            act(&mut rt, &option, Action::Click);
+            activate_by_return(&mut rt, &menu);
+            activate_by_return(&mut rt, &option);
             assert!(node(&tree(&rt), &confirm).is_some_and(|n| !has_state(&n, "disabled")));
         }
-        act(&mut rt, &confirm, Action::Click);
+        activate_by_return(&mut rt, &confirm);
         let toast = model::item_key("checkout-action-toast-item", &atlas, path);
         pump(&mut rt, "Fake owner result notification", |n| {
             node(n, &toast).is_some_and(|x| x["name"] == "Fixture checkout result")
@@ -4703,10 +4705,9 @@ fn checkout_lane_actions_confirm_exact_identity_before_fake_owner_dispatch() {
                 .id
                 .clone()
         });
-        act(
+        activate_by_return(
             &mut rt,
             &model::item_key("checkout-recovery-open", &atlas, &recovery_id),
-            Action::Click,
         );
         let result = model::item_key("checkout-action-result", &atlas, path);
         assert!(node(&tree(&rt), &result).is_some_and(|x| x["name"] == "Fixture checkout result"));
@@ -4722,10 +4723,9 @@ fn checkout_lane_actions_confirm_exact_identity_before_fake_owner_dispatch() {
         assert_eq!(records[index]["expected"]["baseCommit"], "fixture-base");
         assert_eq!(records[index]["expected"]["head"], "fixture-tip");
         assert!(records[index].get("requestId").is_none());
-        act(
+        activate_by_return(
             &mut rt,
             &model::item_key("checkout-dismiss-recovery", &atlas, path),
-            Action::Click,
         );
     }
     let _ = std::fs::remove_file(log);
@@ -5159,15 +5159,18 @@ fn checkout_fork_and_catch_up_use_existing_owner_contract_with_checked_dialogs()
     act(&mut rt, &field, Action::Focus);
     press(&mut rt, Key::Text("bad/name".into()));
     assert!(node(&tree(&rt), &confirm).is_some_and(|n| has_state(&n, "disabled")));
+    // Return within an invalid name cannot dispatch a disabled fork.
+    press(&mut rt, Key::Enter);
+    assert!(node(&tree(&rt), &confirm).is_some_and(|n| has_state(&n, "disabled")));
     assert!(!log.exists());
-    act(&mut rt, &cancel, Action::Click);
+    activate_by_return(&mut rt, &cancel);
     act(&mut rt, &menu, Action::Click);
     act(&mut rt, &fork, Action::Click);
     act(&mut rt, &field, Action::Focus);
     press(&mut rt, Key::Text("fixture-fork".into()));
     assert!(node(&tree(&rt), &confirm).is_some_and(|n| !has_state(&n, "disabled")));
     assert!(!log.exists());
-    act(&mut rt, &confirm, Action::Click);
+    activate_by_return(&mut rt, &confirm);
     pump(&mut rt, "Exact named fork result", |n| {
         node(
             n,

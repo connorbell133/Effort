@@ -67,7 +67,8 @@ pub fn actions(s: &Shell, target: &Target, session: &Session, p: &Palette) -> El
         ),
         Some(&theme::ZAP),
         p,
-    );
+    )
+    .press_on_return();
     let scope = target.clone();
     bar = bar.child(if unavailable.is_some() {
         burst.aria_disabled(true).opacity(0.64)

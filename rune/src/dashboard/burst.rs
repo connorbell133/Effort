@@ -666,7 +666,7 @@ pub(super) fn success_cards(s: &Shell, p: &Palette) -> Vec<El> {
             .key(item_key("burst-submitted-toast-item",target,&notice.id)).font(SM).color(p.muted).wrap())
             .child(row().key(item_key("burst-submitted-toast-dismiss",target,&notice.id)).role("button").label("Dismiss")
                 .description(format!("Dismiss the Burst notification for {} on host {}. The original receipt remains available.", target.session,target.host))
-                .focusable(true).focus_ring(2.0,-2.0,p.ring).pin(None,Some(-6.0),Some(-6.0),None).size(22.0,22.0).center().radius(11.0)
+                .focusable(true).press_on_return().focus_ring(2.0,-2.0,p.ring).pin(None,Some(-6.0),Some(-6.0),None).size(22.0,22.0).center().radius(11.0)
                 .fill(p.popover).border(1.0,p.popover_border).hover_fill(p.accent)
                 .child(icon(&theme::X,12.0).color(p.muted))
                 .on_press(move |s:&mut Shell,_:&mut Tx|s.dashboard.burst_notices.retain(|n|n.id!=id)))
@@ -1091,6 +1091,7 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
                 target.session, target.host
             ))
             .focusable(true)
+            .press_on_return()
             .focus_ring(2.0, -2.0, p.ring)
             .size(24.0, 24.0)
             .center()
@@ -1260,12 +1261,14 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
             let check_id = id.clone();
             let owner = target.clone();
             panel = panel.child(small_button(target.key("burst-check-receipt"), "Check status", format!("Read the existing burst receipt for {} on host {}. Does not launch another agent.", target.session, target.host), None, p)
+                .press_on_return()
                 .on_press(move |s: &mut Shell, _: &mut Tx| s.check_burst_receipt(&owner, &check_id)));
             if matches!(
                 submission.state,
                 State::Missing | State::InspectTarget | State::InspectStatus
             ) {
                 panel = panel.child(small_button(target.key("burst-dismiss-receipt"), "Dismiss after inspection", format!("Dismiss the unresolved receipt only after inspecting {} on host {}. This sends no launch.", target.session, target.host), None, p)
+                    .press_on_return()
                     .on_press(move |s: &mut Shell, _: &mut Tx| { if let Some(live) = &mut s.live { let _ = live.client.dismiss(&id); } }));
             }
         }
@@ -1311,7 +1314,7 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
     };
     let start=row().key(target.key("burst-start")).role("button").label(button_label.clone())
         .description(format!("Launch the current task with the selected profile in {} on host {}, using the checked checkout and skill plan. A lost receipt is not retried automatically.{}",target.session,target.host,if ready{""}else{" A current plan, task, and settled recovery are required."}))
-        .focusable(true).focus_ring(2.0,-2.0,p.ring).h(32.0).px(12.0).gap(8.0).center_y().radius(8.0).fill(p.fg)
+        .focusable(true).press_on_return().focus_ring(2.0,-2.0,p.ring).h(32.0).px(12.0).gap(8.0).center_y().radius(8.0).fill(p.fg)
         .child(icon(&theme::ZAP,16.0).color(p.bg).a11y_hidden()).child(text(button_label).font(SM_MEDIUM).color(p.bg));
     footer = footer
         .child(
@@ -1325,6 +1328,7 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
                 .as_str(),
                 p,
             )
+            .press_on_return()
             .on_press({
                 let to = target.clone();
                 let cancel = close.clone();
@@ -1401,7 +1405,7 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
                     .child(super::view::footer(p,footer).key(target.key("burst-footer")))
                     .child(row().key(target.key("burst-dialog-close")).role("button").label("Close")
                         .description(format!("Close the Burst dialog for {} on host {} and retain its unsent draft.",target.session,target.host))
-                        .focusable(true).focus_ring(2.0,-2.0,p.ring).pin(None,Some(8.0),Some(8.0),None).size(32.0,32.0).center().radius(8.0).hover_fill(p.accent)
+                        .focusable(true).press_on_return().focus_ring(2.0,-2.0,p.ring).pin(None,Some(8.0),Some(8.0),None).size(32.0,32.0).center().radius(8.0).hover_fill(p.accent)
                         .child(icon(&theme::X,16.0).color(p.fg).a11y_hidden()).on_press(close.clone())),
             ),
     )
@@ -1474,6 +1478,7 @@ fn picker_trigger(burst: &Burst, field: Picker, shown: String, disabled: bool, p
         ),
         p,
     )
+    .press_on_return()
     .w_full();
     if disabled {
         return button.aria_disabled(true).opacity(0.64);
@@ -1676,6 +1681,7 @@ pub(crate) fn options(s: &Shell, p: &Palette) -> Option<El> {
         let value = o.value.clone();
         let mut item = option(&o.key, o.title, o.selected, p)
             .description(o.help)
+            .press_on_return()
             .on_press(move |s: &mut Shell, tx: &mut Tx| {
                 if s.nav.open_target() != Some(&to) || s.burst_submission(&to).is_some() {
                     return;

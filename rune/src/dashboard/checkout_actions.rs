@@ -238,6 +238,7 @@ pub(super) fn trigger(s: &Shell, viewer: &Target, lane: &Lane, name: El, p: &Pal
         .description(format!("Open checkout actions for {} on host {}. Actions are confirmed against the owning effort’s Board.", lane.checkout.path, lane.host))
         .expanded(open)
         .focusable(true)
+        .press_on_return()
         .focus_ring(2.0, -2.0, p.ring)
         .min_h(24.0)
         .w_full()
@@ -415,7 +416,7 @@ pub(crate) fn menu(s: &Shell, p: &Palette) -> Option<El> {
                 .key(item_key("checkout-menu-recovery", &owner, &selected.path))
                 .role("menuitem").label("Review checkout action")
                 .description(format!("Review the recorded checkout action for {} in {} on host {}. Sends no mutation.",selected.path,owner.session,owner.host))
-                .focusable(true).focus_fill(p.accent).hover_fill(p.accent).min_h(28.0).padding(6.0).radius(6.0)
+                .focusable(true).press_on_return().focus_fill(p.accent).hover_fill(p.accent).min_h(28.0).padding(6.0).radius(6.0)
                 .child(text("Review checkout action").font(SM).color(p.fg))
                 .on_press(move |s: &mut Shell, _: &mut Tx| {
                     s.dashboard.close_operator_popups();
@@ -491,6 +492,7 @@ fn menu_item(
         .label(label.to_owned())
         .description(help)
         .focusable(true)
+        .press_on_return()
         .no_focus_ring()
         .focus_fill(p.accent)
         .hover_fill(p.accent)
@@ -643,6 +645,7 @@ pub(crate) fn dialog(s: &Shell, p: &Palette) -> Option<El> {
                 ),
                 p,
             )
+            .press_on_return()
             .on_press(cancel_callback.clone());
             let close = row()
                 .key(item_key("checkout-action-close", owner, path))
@@ -653,6 +656,7 @@ pub(crate) fn dialog(s: &Shell, p: &Palette) -> Option<El> {
                     owner.session, owner.host
                 ))
                 .focusable(true)
+                .press_on_return()
                 .focus_ring(2.0, -2.0, p.ring)
                 .pin(None, Some(8.0), Some(8.0), None)
                 .size(32.0, 32.0)
@@ -665,7 +669,7 @@ pub(crate) fn dialog(s: &Shell, p: &Palette) -> Option<El> {
             let confirm = row().key(item_key(&format!("checkout-confirm-{}",given.action.op()),owner,path))
                 .role("button").label(given.action.submit_label())
                 .description(format!("Confirm {} of {} in {} on host {} against the checked owner identity. {} {} No automatic retry.",given.action.submit_label(),path,owner.session,owner.host,given.summary(),if !valid_name{"Enter a valid fork name first."}else{""}))
-                .focusable(true).focus_ring(2.0,-2.0,p.ring).h(32.0).px(12.0).center_y().radius(8.0)
+                .focusable(true).press_on_return().focus_ring(2.0,-2.0,p.ring).h(32.0).px(12.0).center_y().radius(8.0)
                 .fill(if given.action == Action::Abandon {p.destructive} else {p.fg})
                 .child(text(given.action.submit_label()).font(SM_MEDIUM).color(if given.action == Action::Abandon {rune::Color::WHITE} else {p.bg}));
             let confirm = if refusal.is_some() || !valid_name {
@@ -714,6 +718,7 @@ pub(crate) fn dialog(s: &Shell, p: &Palette) -> Option<El> {
             }
             let inspect_owner = owner.clone();
             let inspect = small_button(item_key("checkout-inspect-owner",&owner,path),"Inspect owner Board",format!("Open and refresh the {} Board on host {} to inspect {}. Sends no checkout action.",owner.session,owner.host,path),None,p)
+                .press_on_return()
                 .on_press(move |s: &mut Shell, tx: &mut Tx| {s.dashboard.checkout_dialog=None;s.open(inspect_owner.clone(),tx);});
             let mut footer = row().padding(16.0).gap(8.0).justify_end().child(inspect);
             let finished = submitted.state.finished();
@@ -733,7 +738,8 @@ pub(crate) fn dialog(s: &Shell, p: &Palette) -> Option<El> {
                 ),
                 None,
                 p,
-            );
+            )
+            .press_on_return();
             footer = footer.child(if dismissible {
                 dismiss.on_press(move |s: &mut Shell, tx: &mut Tx| {
                     if !matches!(&s.dashboard.checkout_dialog, Some(Dialog::Result { id, .. }) if id == &dismiss_id)
@@ -788,6 +794,7 @@ pub(super) fn recovery(s: &Shell, target: &Target, p: &Palette) -> Option<El> {
         let opener = item_key("checkout-recovery-open", target, &id);
         let open = opener.clone();
         card=card.child(small_button(opener,&format!("{} · {}",e.params["action"].as_str()?,path),format!("Review the recorded action for {path} in {} on host {}. Does not repeat the operation.",target.session,target.host),None,p)
+            .press_on_return()
             .on_press(move |s: &mut Shell, _: &mut Tx| {s.dashboard.close_operator_popups();s.dashboard.checkout_dialog=Some(Dialog::Result{id:id.clone(),opener:open.clone(),auto_close:false});}));
     }
     Some(card)
@@ -861,7 +868,7 @@ pub(super) fn success_cards(s: &Shell, p: &Palette) -> Vec<El> {
         let dismiss_help=if notice.copied{format!("Dismiss the copied-path notification for {path}. It does not change the clipboard.")}else{format!("Dismiss this notification for {path} in {} on host {}. The recorded owner result remains available.",owner.session,owner.host)};
         Some(card.children((!output.is_empty()).then(||text(output.clone()).key(item_key(&format!("{prefix}-item"),owner,path)).font(SM).color(p.muted).wrap()))
             .child(row().key(item_key(&format!("{prefix}-dismiss"),owner,path)).role("button").label("Dismiss").description(dismiss_help)
-                .focusable(true).focus_ring(2.0,-2.0,p.ring).pin(None,Some(-6.0),Some(-6.0),None).size(22.0,22.0).center().radius(11.0).fill(p.popover).border(1.0,p.popover_border).hover_fill(p.accent)
+                .focusable(true).press_on_return().focus_ring(2.0,-2.0,p.ring).pin(None,Some(-6.0),Some(-6.0),None).size(22.0,22.0).center().radius(11.0).fill(p.popover).border(1.0,p.popover_border).hover_fill(p.accent)
                 .child(icon(&theme::X,12.0).color(p.muted)).on_press(move |s:&mut Shell,_:&mut Tx|s.dashboard.checkout_notices.retain(|n|n.id!=id))))
     }).collect()
 }
