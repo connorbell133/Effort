@@ -16,6 +16,7 @@ use std::collections::{HashMap, HashSet};
 use serde_json::Value;
 
 pub use view::{actions, archive_dialog, more_menu, page, success_toasts, view_toggle};
+pub(crate) use view::{open_worker_close, worker_close_unavailable};
 
 use crate::model::{SessionKind, Status, Target};
 use archive::{Preview, Resource};
@@ -239,6 +240,23 @@ impl Dashboard {
             role: row.role.clone()?,
             verb: crate::worker_actions::close_verb(row)?,
         })
+    }
+
+    /// Discards only a single-worker dialog's transient preview, preserving any dispatched
+    /// receipt in `applies` and the journal.
+    pub(crate) fn dismiss_worker_close(&mut self) {
+        if self
+            .archive
+            .as_ref()
+            .is_some_and(|(target, _)| target.worker.is_some())
+        {
+            self.archive = None;
+            self.exact_close = None;
+            self.upkeep_opener = None;
+            self.preview_inputs = None;
+            self.archive_error = None;
+            self.reading = false;
+        }
     }
 
     /// Opens an upkeep dry run for the precise effort and action.

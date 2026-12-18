@@ -1083,28 +1083,48 @@ fn worker_menu(s: &Shell, target: &Target, session: &Session, worker: &Worker, p
             })
             .collect::<Vec<_>>()
             .join(", ");
+        let single = if multiple { None } else { closable.first() };
+        let unavailable =
+            single.and_then(|close| crate::dashboard::worker_close_unavailable(s, close));
         let description = if recipients.is_empty() {
             format!(
                 "No selected worker can be closed in {} on host {}.",
                 session.name, session.host
             )
         } else {
+            let reason = if multiple {
+                "Closing multiple workers is not available in this build."
+            } else {
+                unavailable
+                    .unwrap_or("Opens an exact owner preview and confirmation before closing.")
+            };
             format!(
-                "Closes {recipients} in {} on host {}. Chats and screens stay readable under Archived. Worktrees and branches stay for sweep. Exact-block confirmation and recovery are not available in this build.",
+                "Closes {recipients} in {} on host {}. Chats and screens stay readable under Archived. Worktrees and branches stay for sweep. {reason}",
                 session.name, session.host
             )
         };
+        let item = menu_item(
+            target.key("worker-retire"),
+            &label,
+            description,
+            &theme::POWER,
+            p.destructive,
+            p.destructive,
+            p,
+        );
+        let item = if let Some(close) = single.filter(|_| unavailable.is_none()).cloned() {
+            item.aria_disabled(false)
+                .opacity(1.0)
+                .press_on_return()
+                .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                    crate::dashboard::open_worker_close(s, tx, &close);
+                })
+        } else {
+            item
+        };
         menu = menu
             .child(row().h(1.0).mx(8.0).my(4.0).fill(p.border).a11y_hidden())
-            .child(menu_item(
-                target.key("worker-retire"),
-                &label,
-                description,
-                &theme::POWER,
-                p.destructive,
-                p.destructive,
-                p,
-            ));
+            .child(item);
     }
     menu
 }

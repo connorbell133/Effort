@@ -1189,6 +1189,7 @@ fn exact_stop_dialog_refuses_noop_and_stale_then_applies_only_explicit_private_c
     const RELAY: &str = r#"
 import json, os, sys, time
 log = sys.argv[1]
+can_apply = sys.argv[2] == 'local'
 expected = [{'id': 'a'*64, 'fingerprint': 'f'*64}]
 exact = {'effort': 'Fixture', 'action': 'retire', 'block': 'block:stop', 'exactBlock': True}
 def emit(frame): print(json.dumps(frame), flush=True)
@@ -1197,13 +1198,18 @@ for line in sys.stdin:
     frame = json.loads(line)
     op, params = frame['op'], frame.get('params', {})
     if op == 'ping':
-        emit({'id':frame['id'], 'result':{'runtime':'typescript', 'protocol':{'version':1, 'operations':['portfolio','board','transcript.slice','upkeep.preview','upkeep.apply']}}})
+        emit({'id':frame['id'], 'result':{'runtime':'typescript', 'protocol':{'version':1, 'operations':['portfolio','board','transcript.slice','upkeep.preview']+(['upkeep.apply'] if can_apply else [])}}})
         continue
     if op == 'portfolio': result = [{'name':'Fixture', 'effort':True, 'live':True}]
-    elif op == 'board': result = {'host':'local', 'name':'Fixture', 'blocks':[{'id':'block:stop','name':'Worker B','role':'shell','state':'idle'}, {'id':'block:other','name':'Worker A','role':'agent','state':'working'}]}
+    elif op == 'board': result = {'host':'local', 'name':'Fixture', 'blocks':[{'id':'block:stop','name':'Worker B','role':'shell' if can_apply else 'agent','state':'idle'}, {'id':'block:other','name':'Worker A','role':'agent','state':'working'}]}
     elif op == 'transcript.slice': result = {'messages':[]}
     elif op == 'upkeep.preview':
+        if params == dict(exact, block='block:other') and can_apply:
+            with open(log+'.agent-preview', 'a') as out: out.write(json.dumps(params)+'\n')
+            emit({'version':1, 'id':frame['id'], 'result':{'lines':['would retire Worker A'], 'resources':[{'id':'b'*64,'fingerprint':'e'*64,'label':'Worker A'}]}})
+            continue
         assert params == exact, params
+        with open(log+'.preview', 'a') as out: out.write(json.dumps(params)+'\n')
         if os.path.exists(log+'.keep'):
             result = {'lines':['kept Worker B: an active queue launch uses it'], 'resources':[]}
         elif os.path.exists(log+'.stale'):
@@ -1211,6 +1217,7 @@ for line in sys.stdin:
         else:
             result = {'lines':['would retire Worker B'], 'resources':[dict(expected[0], label='Worker B')]}
     elif op == 'upkeep.apply':
+        assert can_apply, 'unsupported owner must never receive a close write'
         assert params == dict(exact, expected=expected), params
         with open(log, 'a') as out: out.write(json.dumps(params)+'\n')
         while os.path.exists(log+'.hold'): time.sleep(0.01)
@@ -1240,7 +1247,20 @@ for line in sys.stdin:
     let hold = std::path::PathBuf::from(format!("{}.hold", log.display()));
     let keep = std::path::PathBuf::from(format!("{}.keep", log.display()));
     let stale = std::path::PathBuf::from(format!("{}.stale", log.display()));
-    for path in [&log, &hold, &keep, &stale] {
+    let peer_log = std::path::PathBuf::from(format!("{}.studio", log.display()));
+    let local_preview = std::path::PathBuf::from(format!("{}.preview", log.display()));
+    let peer_preview = std::path::PathBuf::from(format!("{}.preview", peer_log.display()));
+    let agent_preview = std::path::PathBuf::from(format!("{}.agent-preview", log.display()));
+    for path in [
+        &log,
+        &hold,
+        &keep,
+        &stale,
+        &peer_log,
+        &local_preview,
+        &peer_preview,
+        &agent_preview,
+    ] {
         let _ = std::fs::remove_file(path);
     }
     let writes = || -> Vec<Value> {
@@ -1251,20 +1271,32 @@ for line in sys.stdin:
             .collect()
     };
     let mut rt = window_sized((1280., 820.));
-    let relay = ["python3", "-c", RELAY, log.to_str().unwrap()].map(String::from);
+    let relay = |path: &std::path::Path, host: &str| {
+        ["python3", "-c", RELAY, path.to_str().unwrap(), host]
+            .map(String::from)
+            .to_vec()
+    };
     rt.update(|s, _| {
         s.connect(
-            vec![("local".into(), relay.to_vec())],
+            vec![
+                ("local".into(), relay(&log, "local")),
+                ("studio".into(), relay(&peer_log, "studio")),
+            ],
             std::sync::Arc::new(|| {}),
         );
-        s.history
-            .set_folder(Target::session("local", "Fixture").key("session"), true);
+        for host in ["local", "studio"] {
+            s.history
+                .set_folder(Target::session(host, "Fixture").key("session"), true);
+        }
     });
     let target = Target::worker("local", "Fixture", "block:stop");
     let other = Target::worker("local", "Fixture", "block:other");
+    let namesake = Target::worker("studio", "Fixture", "block:stop");
     let key = |purpose: &str| target.key(&format!("retire-{purpose}"));
     wait(&mut rt, "private owner Board", |nodes| {
-        node(nodes, &target.key("worker")).is_some() && node(nodes, &other.key("worker")).is_some()
+        node(nodes, &target.key("worker")).is_some()
+            && node(nodes, &other.key("worker")).is_some()
+            && node(nodes, &namesake.key("worker")).is_some()
     });
     rt.update(|s, tx| {
         s.open(other.clone(), tx);
@@ -1280,14 +1312,117 @@ for line in sys.stdin:
             .choose(&target, None, &["block:stop".into()], false);
     });
     rt.frame(0.0);
-    // The sidebar activation itself stays unregistered on this branch. Open the source
-    // confirmation with the same exact owner read the future contextual action will use.
+    // A namesake on another owner advertises read but not apply: no close or preview is routed
+    // there, even though its role and exact block are otherwise eligible.
+    act(&mut rt, &namesake.key("row-menu"), Action::Click);
+    let remote_close = node(&tree(&rt), &namesake.key("worker-retire")).unwrap();
+    assert_eq!(remote_close["name"], "Retire…");
+    assert!(has_state(&remote_close, "disabled"));
+    assert!(
+        remote_close["description"]
+            .as_str()
+            .unwrap()
+            .contains("host studio")
+    );
+    assert!(
+        remote_close["description"]
+            .as_str()
+            .unwrap()
+            .contains("does not offer")
+    );
+    assert!(!peer_preview.exists() && !peer_log.exists());
+    rt.update(|s, _| s.menu = None);
+    rt.frame(0.);
+
+    // A visible multi-selection remains a separate disabled action. It cannot accidentally
+    // become a single close because only one recipient is eligible.
+    rt.update(|s, _| {
+        s.worker_selection.choose(
+            &other,
+            None,
+            &["block:stop".into(), "block:other".into()],
+            false,
+        )
+    });
+    rt.frame(0.);
+    act(&mut rt, &target.key("row-menu"), Action::Click);
+    let multi_close = node(&tree(&rt), &target.key("worker-retire")).unwrap();
+    assert_eq!(multi_close["name"], "Retire 2 selected…");
+    assert!(has_state(&multi_close, "disabled"));
+    assert!(!local_preview.exists() && writes().is_empty());
+    rt.update(|s, _| {
+        s.menu = None;
+        s.clear_worker_selection();
+        s.worker_selection
+            .choose(&target, None, &["block:stop".into()], false);
+    });
+    rt.frame(0.);
+
+    // A stale rendered recipient cannot open a preview after the visible Board identity changes.
+    rt.update(|s, tx| {
+        let snapshot =
+            crate::worker_actions::close_targets(&s.nav, &target, std::slice::from_ref(&target))
+                .into_iter()
+                .next()
+                .unwrap();
+        s.menu = Some(target.clone());
+        let worker = s
+            .nav
+            .sessions
+            .iter_mut()
+            .find(|session| session.host == "local" && session.id == "Fixture")
+            .unwrap()
+            .workers
+            .iter_mut()
+            .find(|worker| worker.id == "block:stop")
+            .unwrap();
+        worker.role = Some("agent".into());
+        crate::dashboard::open_worker_close(s, tx, &snapshot);
+        assert!(s.dashboard.archive.is_none());
+        s.nav
+            .sessions
+            .iter_mut()
+            .find(|session| session.host == "local" && session.id == "Fixture")
+            .unwrap()
+            .workers
+            .iter_mut()
+            .find(|worker| worker.id == "block:stop")
+            .unwrap()
+            .role = Some("shell".into());
+        s.menu = None;
+    });
+    rt.frame(0.);
+    assert!(!local_preview.exists() && writes().is_empty());
+
+    // The agent role uses Retire and its own owner resource; cancel does not send or disturb
+    // the separate selected shell's draft.
+    act(&mut rt, &other.key("row-menu"), Action::Click);
+    let agent_close = node(&tree(&rt), &other.key("worker-retire")).unwrap();
+    assert_eq!(agent_close["name"], "Retire…");
+    assert!(!has_state(&agent_close, "disabled"));
+    act(&mut rt, &other.key("worker-retire"), Action::Click);
+    let agent_key = |purpose: &str| other.key(&format!("retire-{purpose}"));
+    wait(&mut rt, "exact agent preview", |nodes| {
+        node(nodes, &agent_key("confirm")).is_some_and(|confirm| !has_state(&confirm, "disabled"))
+    });
+    assert_eq!(
+        node(&tree(&rt), &agent_key("dialog")).unwrap()["name"],
+        "Retire Worker A?"
+    );
+    assert!(agent_preview.exists() && !local_preview.exists() && writes().is_empty());
+    act(&mut rt, &agent_key("cancel"), Action::Click);
+    assert!(read(&mut rt, |s| s.worker_selection.contains(&target)
+        && s.drafts[&other].text == "Keep current worker draft"));
+
+    // Exercise the actual registered sidebar action for the whole preview/confirm workflow.
     let open_confirmation = |rt: &mut rune::Runtime<Shell>| {
-        rt.update(|s, _| {
-            assert!(s.dashboard.open_upkeep(&target, Upkeep::Retire));
-            s.dashboard.upkeep_opener = Some(target.key("worker"));
-            s.read_preview(&target);
-        });
+        act(rt, &target.key("row-menu"), Action::Click);
+        let row = node(&tree(rt), &target.key("worker-retire")).unwrap();
+        assert_eq!(row["name"], "Stop…");
+        assert!(!has_state(&row, "disabled"));
+        assert!(row["description"].as_str().unwrap().contains("block:stop"));
+        act(rt, &target.key("worker-retire"), Action::Click);
+        assert!(node(&tree(rt), &key("dialog")).is_some());
     };
     let open = |rt: &mut rune::Runtime<Shell>| {
         open_confirmation(rt);
@@ -1320,6 +1455,21 @@ for line in sys.stdin:
     assert!(writes().is_empty());
     assert!(read(&mut rt, |s| s.worker_selection.contains(&target)
         && s.nav.open_target() == Some(&other)));
+
+    // A route change (for example a link or history transition) discards the old preview, not
+    // the drafts or recipient selection. It cannot leave a hidden confirmation actionable.
+    open(&mut rt);
+    rt.update(|s, tx| s.go(crate::model::Selection::Open(namesake.clone()), tx));
+    rt.frame(0.0);
+    assert!(node(&tree(&rt), &key("dialog")).is_none());
+    assert!(read(&mut rt, |s| s.dashboard.archive.is_none()
+        && s.dashboard.exact_close.is_none()
+        && s.drafts[&target].text == "Keep stopped worker draft"
+        && s.drafts[&other].text == "Keep current worker draft"));
+    assert!(writes().is_empty() && !peer_log.exists());
+    rt.update(|s, tx| s.go(crate::model::Selection::Open(other.clone()), tx));
+    rt.frame(0.0);
+    assert!(read(&mut rt, |s| s.worker_selection.contains(&target)));
     // The exact resource becomes stale after the operator read it. No success is reported,
     // even if the owner omitted its optional reason. The new preview explains why it is kept.
     open(&mut rt);
@@ -1370,5 +1520,8 @@ for line in sys.stdin:
         && !s.worker_selection.contains(&target)
         && s.drafts[&target].text == "Keep stopped worker draft"
         && s.drafts[&other].text == "Keep current worker draft"));
-    let _ = std::fs::remove_file(log);
+    assert!(!peer_preview.exists() && !peer_log.exists());
+    for path in [log, local_preview, peer_preview, peer_log, agent_preview] {
+        let _ = std::fs::remove_file(path);
+    }
 }

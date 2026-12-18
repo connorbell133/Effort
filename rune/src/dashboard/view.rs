@@ -253,6 +253,45 @@ fn upkeep_unavailable(s: &Shell, target: &Target, action: Upkeep) -> Option<&'st
     }
 }
 
+/// Only the owner Board that still describes this exact visible worker may supply its close
+/// preview. The same negotiated read/apply and journal requirements apply as for upkeep.
+pub(crate) fn worker_close_unavailable(
+    s: &Shell,
+    close: &crate::worker_actions::CloseTarget,
+) -> Option<&'static str> {
+    if s.dashboard.exact_close_target(&close.target).as_ref() != Some(close) {
+        return Some(
+            "The owning Board does not confirm this exact worker. Refresh the effort and try again.",
+        );
+    }
+    upkeep_unavailable(s, &close.target, Upkeep::Retire)
+}
+
+/// A sidebar activation opens a preview, not a write. Re-resolve the visible recipient and
+/// explicit selection before closing the menu, in case either changed after rendering it.
+pub(crate) fn open_worker_close(
+    s: &mut Shell,
+    tx: &mut Tx,
+    close: &crate::worker_actions::CloseTarget,
+) {
+    let target = &close.target;
+    if s.menu.as_ref() != Some(target) || worker_close_unavailable(s, close).is_some() {
+        return;
+    }
+    let Some(session) = s.nav.session(&target.host, &target.session) else {
+        return;
+    };
+    let targets = s.worker_selection.targets(target, &session.workers);
+    if targets.len() != 1
+        || crate::worker_actions::close_targets(&s.nav, target, &targets).as_slice()
+            != std::slice::from_ref(close)
+    {
+        return;
+    }
+    s.menu = None;
+    open_upkeep(s, tx, target, Upkeep::Retire, &target.key("worker"));
+}
+
 fn open_upkeep(s: &mut Shell, tx: &mut Tx, target: &Target, action: Upkeep, opener: &str) {
     if upkeep_unavailable(s, target, action).is_some() {
         return;
@@ -1825,8 +1864,7 @@ fn exact_worker_close_dialog(
                 .applied(&own)
                 .is_some_and(|entry| entry.id.is_some() && entry.failure.is_none())
         {
-            s.dashboard.archive = None;
-            s.dashboard.exact_close = None;
+            s.dashboard.dismiss_worker_close();
             tx.focus(opener.clone(), false);
         }
     };

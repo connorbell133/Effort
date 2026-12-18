@@ -309,9 +309,14 @@ impl Shell {
                 self.worker_selection.forget_target(target);
             }
             if self.showing(target, action) {
-                self.dashboard.archive = None;
-                self.dashboard.reading = false;
-                if let Some(opener) = self.dashboard.upkeep_opener.take() {
+                let opener = self.dashboard.upkeep_opener.take();
+                if target.worker.is_some() {
+                    self.dashboard.dismiss_worker_close();
+                } else {
+                    self.dashboard.archive = None;
+                    self.dashboard.reading = false;
+                }
+                if let Some(opener) = opener {
                     self.dashboard.success_focus = Some((target.clone(), opener, focus_origin));
                 }
             }
