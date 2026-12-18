@@ -2008,7 +2008,12 @@ fn transcript(
             s, target, session, worker, width, p,
         ));
     lane = deliveries(s, target, worker, lane, p);
-    lane = lane.child(status(s, p));
+    // An unreported worker state has no status line in the renderer. Even an empty
+    // padded row would move all bottom-aligned transcript content above the composer.
+    if !worker.state.is_empty() {
+        lane = lane.child(status(s, p));
+    }
+    let lane = crate::transcript_view::watch_scrollbar(lane, target);
     let mut log = col()
         .key(target.key("transcript"))
         .role("log")
@@ -2018,19 +2023,23 @@ fn transcript(
         ))
         .grow(1.0)
         .min_h(0.0)
-        .px(theme::CHAT_LANE_INSET)
+        .pl(theme::CHAT_LANE_INSET)
+        .pr(theme::CHAT_LANE_INSET + crate::transcript_view::scrollbar_gutter(s))
         .scroll(ScrollSpec {
             stick_bottom: !s.scroll.contains_key(target),
         })
         .child(row().h(24.0)) // --workspace-titlebar-scroll-fade-height
         .child(lane)
-        .child(row().h(16.0));
+        // ChatView's composer overlay adds pt-1.5 sm:pt-2 (6/8 pt), and
+        // MessagesTimeline's footer adds h-3 sm:h-4 (12/16 pt). The native
+        // composer already occupies its own height outside this scroller.
+        .child(row().h(if window < 640.0 { 18.0 } else { 24.0 }));
     if let Some(&y) = s.scroll.get(target) {
         let key = target.key("transcript");
         log = log
             .on_mount(move |_: &mut Shell, tx: &mut Tx| tx.scroll_to_instant(key.clone(), 0.0, y));
     }
-    log
+    crate::transcript_view::watch_scrollbar(log, target)
 }
 
 /// `BlockScreen`, which `ChatView` shows for a worker with no conversation: its state, role and
@@ -2043,14 +2052,6 @@ fn screen(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &Pa
         "idle"
     } else {
         worker.state.as_str()
-    };
-    // `StateDot`.
-    let dot = match state {
-        "working" => p.info,
-        "blocked" | "asking" => p.warning,
-        "done" => p.success,
-        "exited" => p.destructive,
-        _ => p.muted.alpha(p.muted.a * 0.4),
     };
     let said = match &worker.role {
         Some(role) => format!("{state} · {role}"),
@@ -2070,7 +2071,7 @@ fn screen(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &Pa
                 .live_region(LiveRegion::Polite)
                 .gap(6.0)
                 .center_y()
-                .child(row().size(6.0, 6.0).radius(3.0).fill(dot).a11y_hidden())
+                .child(state_dot(state, p))
                 .child(text(said).font(XS).color(p.muted)),
         );
     if let Some(cwd) = &worker.cwd {
@@ -3396,6 +3397,19 @@ pub(crate) fn panel_section(key: String, title: &str, p: &Palette) -> El {
                 .truncate(),
         ),
     )
+}
+
+/// `StateDot` for the Rex block's raw state (as used by the conversation's
+/// terminal header and action-card endpoint).
+pub(crate) fn state_dot(state: &str, p: &Palette) -> El {
+    let tone = match state {
+        "working" => p.info,
+        "blocked" | "asking" => p.warning,
+        "done" => p.success,
+        "exited" => p.destructive,
+        _ => p.muted.alpha(p.muted.a * 0.4),
+    };
+    row().size(6.0, 6.0).radius(3.0).fill(tone).a11y_hidden()
 }
 
 /// `StatusDot` (`size-1.5 rounded-full`, `STATUS_TONE`) for a worker's shared status.

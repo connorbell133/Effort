@@ -23,6 +23,7 @@ pub enum Row<'a> {
 
 #[derive(Debug)]
 pub struct Group<'a> {
+    first_message: usize,
     entries: Vec<(&'a str, &'a Tool)>,
     collapsible: bool,
 }
@@ -41,6 +42,7 @@ pub fn timeline<'a>(
                 }
                 latest = Some(rows.len());
                 rows.push(Row::Work(Group {
+                    first_message: index,
                     entries: vec![entry],
                     collapsible: false,
                 }));

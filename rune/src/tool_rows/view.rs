@@ -12,25 +12,56 @@ const SUMMARY_FONT: TextStyle = theme::XS.family(Family::Mono);
 const ROW_HEIGHT: f32 = 24.0;
 const DETAIL_LIMIT: f32 = 256.0;
 
+/// Transcript help uses the owner identity, since display names can collide.
+pub(crate) fn transcript_scope(target: &Target, worker: &str) -> String {
+    let scope = format!(
+        "{} in {} on host {}",
+        worker.escape_debug(),
+        target.session.escape_debug(),
+        target.host.escape_debug(),
+    );
+    if let Some(id) = target.worker.as_deref() {
+        return format!("{scope} (worker ID {})", id.escape_debug());
+    }
+    scope
+}
+
 /// A real tool call attached to recorded action cards, outside the adjacent work group.
 pub fn attached(
     s: &Shell,
     target: &Target,
     message: &str,
+    index: usize,
     tool: &Tool,
     to: &str,
     p: &Palette,
 ) -> El {
-    entry(s, item_key("work-entry", target, message), tool, to, p)
+    entry(
+        s,
+        item_key("work-entry", target, message),
+        tool,
+        index,
+        to,
+        p,
+    )
 }
 
 pub fn group(s: &Shell, target: &Target, worker: &str, group: &Group<'_>, p: &Palette) -> El {
     let key = group.key(target);
-    let to = format!("{worker} in {} on host {}", target.session, target.host);
+    let to = transcript_scope(target, worker);
+    let first = group.first_message + 1;
+    let span = if group.entries.len() == 1 {
+        format!("message {first}")
+    } else {
+        let last = group.first_message + group.entries.len();
+        format!("messages {first} through {last}")
+    };
+    let location = format!("{to}, {span} in the displayed transcript");
     let mut section = col()
         .key(key.clone())
         .role("group")
         .label("Activity")
+        .description(format!("Recorded tool calls from {location}."))
         .pb(8.0);
     if group.collapsible {
         let expanded = s.tool_rows.expanded(&format!("{key}:toggle"));
@@ -55,7 +86,7 @@ pub fn group(s: &Shell, target: &Target, worker: &str, group: &Group<'_>, p: &Pa
             heading.py(2.0),
             format!("{key}:toggle"),
             label,
-            format!("Shows the recorded tool calls from {to}."),
+            format!("Shows the recorded tool calls from {location}."),
             expanded,
             children,
             p,
@@ -66,13 +97,21 @@ pub fn group(s: &Shell, target: &Target, worker: &str, group: &Group<'_>, p: &Pa
     }
 
     let mut list = col().pb(if group.collapsible { 4.0 } else { 0.0 });
-    for (id, tool) in &group.entries {
-        list = list.child(entry(s, item_key("work-entry", target, id), tool, &to, p));
+    for (offset, (id, tool)) in group.entries.iter().enumerate() {
+        list = list.child(entry(
+            s,
+            item_key("work-entry", target, id),
+            tool,
+            group.first_message + offset,
+            &to,
+            p,
+        ));
     }
     section.child(list)
 }
 
-fn entry(s: &Shell, key: String, tool: &Tool, to: &str, p: &Palette) -> El {
+fn entry(s: &Shell, key: String, tool: &Tool, index: usize, to: &str, p: &Palette) -> El {
+    let location = format!("{to}, message {} in the displayed transcript", index + 1);
     let summary = input_summary(&tool.input);
     let label = if summary.is_empty() {
         tool.name.clone()
@@ -106,7 +145,7 @@ fn entry(s: &Shell, key: String, tool: &Tool, to: &str, p: &Palette) -> El {
             heading,
             toggle,
             label,
-            format!("Shows the recorded input and output from {to}.{status}"),
+            format!("Shows the recorded tool input and output from {location}.{status}"),
             expanded,
             Vec::new(),
             p,
@@ -115,7 +154,7 @@ fn entry(s: &Shell, key: String, tool: &Tool, to: &str, p: &Palette) -> El {
         heading
             .key(format!("{key}:label"))
             .label(label)
-            .description(format!("Recorded tool call from {to}.{status}"))
+            .description(format!("Recorded tool call from {location}.{status}"))
     };
     let mut entry = col().key(key.clone()).role("group").child(heading);
     if expanded && tool.can_expand() {
@@ -128,6 +167,7 @@ fn entry(s: &Shell, key: String, tool: &Tool, to: &str, p: &Palette) -> El {
                     .key(format!("{key}:detail-scroll"))
                     .role("region")
                     .label("Tool input and output")
+                    .description(format!("Recorded tool call from {location}.{status}"))
                     .min_h(0.0)
                     .max_h(DETAIL_LIMIT)
                     .scroll(ScrollSpec {
