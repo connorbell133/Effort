@@ -2311,6 +2311,106 @@
         "_ = item",
         "_name"
       ]
+    },
+    {
+      "id": "svelte-directive-contexts-reference-contexts",
+      "language": "svelte",
+      "code": "<script>let data = {}; let active = true;</script>\n<div on:click|preventDefault={handler} bind:this={element} bind:value class:selected style:color={color} use:action={data} transition:fade in:fly out:slide animate:flip let:item {...data}>{data.value}</div>\n{#each items as item}<p>{item}</p>{/each}\n{#if active}<span>{active}</span>{:else if other}<i>Other</i>{:else}<i>None</i>{/if}\n{@html raw}{@const label = 1}{@debug data}\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        "on:click|preventDefault",
+        "bind:this",
+        "bind:value",
+        "class:selected",
+        "style:color",
+        "use:action",
+        "transition:fade",
+        "in:fly",
+        "out:slide",
+        "animate:flip",
+        "let:item",
+        "{#if active}",
+        "{:else if",
+        "{:else}",
+        "{/if}",
+        "{@html",
+        "{@const",
+        "{@debug"
+      ]
+    },
+    {
+      "id": "svelte-brace-contexts-reference-contexts",
+      "language": "svelte",
+      "code": "<script>const data = { name: \"demo\" }; function fn() { return data; }</script>\n<div>{fn({ value: 2 })}{count}</div>\n{#if check({ value: 2 })}<p>{value}</p>{/if}\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        "{count}",
+        "{#if check",
+        "{/if}"
+      ]
+    },
+    {
+      "id": "vue-interpolation-contexts-reference-contexts",
+      "language": "vue",
+      "code": "<script setup lang=\"ts\">const label = \"demo\"; let enabled = true;</script>\n<template><div :disabled=\"!enabled\" @click=\"choose\" v-if=\"enabled\" :title=\"label + '!'\" :count=\"1 + total\">{{ label }} {{ label + 1 }} {{ data.name }} {{ call(label) }}</div></template>\n<style scoped>.card { color: red; }</style>\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        ":disabled=\"!enabled\"",
+        "@click=\"choose\"",
+        "v-if=\"enabled\"",
+        ":title=\"label + '!'\"",
+        ":count=\"1 + total\"",
+        "{{ label }}",
+        "{{ label + 1 }}",
+        "{{ data.name }}",
+        "{{ call(label) }}"
+      ]
+    },
+    {
+      "id": "kotlin-template-contexts-reference-contexts",
+      "language": "kotlin",
+      "code": "fun greet(person: String): String {\n    val one = \"$person\"\n    val two = \"${person}\"\n    val three = \"${person.length + 1}\"\n    val four = \"literal \\${person}\"\n    return \"${greet(person)}\"\n}\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        "$person",
+        "${person}",
+        "${person.length",
+        "\\${person}"
+      ]
+    },
+    {
+      "id": "nix-string-contexts-reference-contexts",
+      "language": "nix",
+      "code": "let words = [ \"one\" \"two\" \"\" ]; label = \"café\"; expr = \"before ${name} after\"; escaped = \"a\\\"b\"; in { inherit label; result = pkgs.lib.length words; value = obj.attr; }\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        "\"one\" \"two\" \"\"",
+        "\"café\"",
+        ".lib",
+        ".attr"
+      ]
+    },
+    {
+      "id": "lua-call-contexts-reference-contexts",
+      "language": "lua",
+      "code": "local function greet(name, count)\n  return name .. count\nend\nlocal function label(value) return value end\nprint(\"sample\", greet(\"name\", 2))\nlocal n = math.max(1, 2)\nlocal t = { a = 1, b = 2 }\n",
+      "expectNative": true,
+      "expectDistinctStyles": true,
+      "matchInk": [],
+      "matchReference": [
+        "greet(name, count)",
+        "label(value)"
+      ]
     }
   ]
 }
