@@ -312,14 +312,56 @@ impl Shell {
         (rows, rest)
     }
 
-    pub fn sidebar_first_result(&self) -> Option<Target> {
+    /// The rendered host shelves, shared by the view and exact result keyboard ordering.
+    pub fn sidebar_hosts<'a>(&'a self, sessions: &[&Session]) -> Vec<&'a str> {
+        self.nav
+            .hosts
+            .iter()
+            .map(|(id, _)| id.as_str())
+            .filter(|host| sessions.iter().any(|session| session.host == *host))
+            .collect()
+    }
+
+    /// React's data-sidebar-result order: session and worker rows only, respecting visible host,
+    /// effort and Bursts folds. Section headers and their auxiliary controls remain Tab stops,
+    /// outside this result-only Arrow/Home/End traversal.
+    pub fn sidebar_result_targets(&self) -> Vec<Target> {
         let sessions = self.sidebar_sessions();
-        self.nav.hosts.iter().find_map(|(host, _)| {
-            sessions
-                .iter()
-                .find(|session| &session.host == host)
-                .map(|session| Target::session(&session.host, &session.id))
-        })
+        let hosts = self.sidebar_hosts(&sessions);
+        let searching = !self.sidebar.query().is_empty();
+        let show = self.sidebar_show();
+        let mut results = Vec::new();
+        for host in &hosts {
+            if (hosts.len() > 1 || *host != "local")
+                && !searching
+                && self.sidebar.folded_hosts.contains(*host)
+            {
+                continue;
+            }
+            for session in sessions.iter().filter(|session| session.host == *host) {
+                let scope = Target::session(&session.host, &session.id);
+                let folder = searching
+                    || self
+                        .history
+                        .folder_open(&scope.key("session"), self.live.is_some());
+                results.push(scope);
+                if !folder || !self.sidebar.bursts_open(session) {
+                    continue;
+                }
+                let (rows, rest) = self.sidebar_worker_rows(session);
+                let rest_open = self.sidebar.rest_open(session, show);
+                results.extend(
+                    rows.into_iter()
+                        .chain(rest.into_iter().filter(|_| rest_open))
+                        .map(|worker| Target::worker(&session.host, &session.id, &worker.id)),
+                );
+            }
+        }
+        results
+    }
+
+    pub fn sidebar_first_result(&self) -> Option<Target> {
+        self.sidebar_result_targets().into_iter().next()
     }
 
     pub fn sidebar_mark_read(&mut self, target: &Target) {

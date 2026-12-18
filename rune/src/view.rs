@@ -544,6 +544,8 @@ fn scope_and_search(s: &Shell, p: &Palette) -> El {
         ))
         .expanded(s.sidebar.scope_menu)
         .focusable(true)
+        .press_on_return()
+        .focus_ring(2.0, -2.0, p.ring)
         .on_press(|s: &mut Shell, _: &mut Tx| {
             if s.global_setup.guide_open {
                 s.global_setup.close_page();
@@ -608,6 +610,7 @@ fn scope_and_search(s: &Shell, p: &Palette) -> El {
                 .label("Clear search")
                 .description_static("Clears the sidebar search and returns focus to its field.")
                 .focusable(true)
+                .press_on_return()
                 .focus_ring(2.0, -2.0, p.ring)
                 .hover_fill(p.accent)
                 .on_press(|s: &mut Shell, tx: &mut Tx| {
@@ -751,6 +754,7 @@ fn sidebar_popup(s: &Shell, width: f32, p: &Palette) -> El {
             .description(description)
             .checked(selected)
             .focusable(true)
+            .press_on_return()
             .no_focus_ring()
             .focus_fill(p.accent)
             .hover_fill(p.accent)
@@ -1025,13 +1029,28 @@ fn sidebar_list(s: &Shell, p: &Palette) -> El {
         .label("Sessions and workers")
         .description_static("Up and Down move between sessions and workers on every host; Return opens the focused one.")
         .chain_on_key_preview(|s: &mut Shell, event: &KeyEvent, tx: &mut Tx| {
-            if event.key == Key::Up && s.sidebar_first_result().is_some_and(|target| tx.focused() == Some(target.key("session").as_str())) {
-                tx.focus("sidebar-search", false);
-                return true;
+            if event.mods != Default::default() || !matches!(event.key, Key::Up | Key::Down | Key::Home | Key::End) {
+                return false;
             }
-            false
+            let results = s.sidebar_result_targets();
+            let key = |t: &Target| t.key(if t.worker.is_some() { "worker" } else { "session" });
+            let Some(index) = results.iter().position(|t| tx.focused() == Some(key(t).as_str())) else {
+                return false;
+            };
+            let next = match event.key {
+                Key::Up if index == 0 => {
+                    tx.focus("sidebar-search", true);
+                    return true;
+                }
+                Key::Up => index - 1,
+                Key::Down => (index + 1).min(results.len() - 1),
+                Key::Home => 0,
+                Key::End => results.len() - 1,
+                _ => unreachable!(),
+            };
+            tx.focus(key(&results[next]), true);
+            true
         })
-        .focus_group()
         .gap(1.0) // gap-px
         .px(8.0)
         .pb(8.0)
@@ -1041,13 +1060,7 @@ fn sidebar_list(s: &Shell, p: &Palette) -> El {
         .scroll_edge_fade(12.0); // --fade-size
     let filtered = s.sidebar_sessions();
     let searching = !s.sidebar.query().is_empty();
-    let hosts: Vec<&str> = s
-        .nav
-        .hosts
-        .iter()
-        .map(|(id, _)| id.as_str())
-        .filter(|h| filtered.iter().any(|x| x.host == *h))
-        .collect();
+    let hosts = s.sidebar_hosts(&filtered);
     for host in &hosts {
         let sessions: Vec<&Session> = filtered
             .iter()
@@ -1100,6 +1113,9 @@ fn shelf(host: &str, count: usize, expanded: bool, p: &Palette) -> El {
         .label(host_label(host).to_owned())
         .description(format!("Shows or hides the sessions on host {host}."))
         .expanded(expanded)
+        .focusable(true)
+        .press_on_return()
+        .focus_ring(2.0, -2.0, p.ring)
         .on_press(move |s: &mut Shell, _: &mut Tx| {
             if !s.sidebar.folded_hosts.remove(&name) {
                 s.sidebar.folded_hosts.insert(name.clone());
@@ -1620,6 +1636,9 @@ fn session_children(
                         session.name, session.host
                     ))
                     .expanded(rest_open)
+                    .focusable(true)
+                    .press_on_return()
+                    .focus_ring(2.0, -2.0, p.ring)
                     .on_press(move |s: &mut Shell, _: &mut Tx| {
                         if !s.sidebar.expanded_rest.remove(&fold) {
                             s.sidebar.expanded_rest.insert(fold.clone());
@@ -1678,6 +1697,7 @@ fn worker_selection_bar(target: &Target, session: &Session, count: usize, p: &Pa
         ))
         .aria_disabled(count == 0)
         .focusable(count != 0)
+        .press_on_return()
         .focus_ring(2.0, -2.0, p.ring)
         .on_press(move |s: &mut Shell, _: &mut Tx| s.mark_selected_workers_read(&mark_target));
     let clear_target = target.clone();
@@ -1689,6 +1709,7 @@ fn worker_selection_bar(target: &Target, session: &Session, count: usize, p: &Pa
             "Clears the selected workers and finishes Select mode in {scope}."
         ))
         .focusable(true)
+        .press_on_return()
         .focus_ring(2.0, -2.0, p.ring)
         .hover_fill(p.accent)
         .on_press(move |s: &mut Shell, tx: &mut Tx| {
@@ -1724,6 +1745,10 @@ fn bursts_header(s: &Shell, target: &Target, session: &Session, count: usize, p:
         )
     };
     let expanded = s.sidebar.bursts_open(session);
+    let unread = session
+        .workers
+        .iter()
+        .any(|worker| s.operator.unread_report(session, &worker.id));
     let fold = target.clone();
     let marks = target.clone();
     let menu = target.clone();
@@ -1742,6 +1767,9 @@ fn bursts_header(s: &Shell, target: &Target, session: &Session, count: usize, p:
                     "Shows or hides the {count} bursts matching this display preset in {on}."
                 ))
                 .expanded(expanded)
+                .focusable(true)
+                .press_on_return()
+                .focus_ring(2.0, -2.0, p.ring)
                 .on_press(move |s: &mut Shell, _: &mut Tx| {
                     if !s.sidebar.folded_bursts.remove(&fold) {
                         s.sidebar.folded_bursts.insert(fold.clone());
@@ -1770,12 +1798,10 @@ fn bursts_header(s: &Shell, target: &Target, session: &Session, count: usize, p:
                 &theme::CHECK_CHECK,
             )
             .on_press(move |s: &mut Shell, _: &mut Tx| s.sidebar_mark_read(&marks))
-            .aria_disabled(
-                !session
-                    .workers
-                    .iter()
-                    .any(|w| s.operator.unread_report(session, &w.id)),
-            )
+            .aria_disabled(!unread)
+            .focusable(unread)
+            .press_on_return()
+            .focus_ring(2.0, -2.0, p.ring)
             .ml(8.0),
         )
         .child(
@@ -1786,6 +1812,9 @@ fn bursts_header(s: &Shell, target: &Target, session: &Session, count: usize, p:
                 &theme::LIST_FILTER,
             )
             .expanded(s.sidebar.bursts_menu.as_ref() == Some(target))
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(2.0, -2.0, p.ring)
             .on_press(move |s: &mut Shell, _: &mut Tx| {
                 if s.global_setup.guide_open {
                     s.global_setup.close_page();

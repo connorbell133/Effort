@@ -4258,3 +4258,155 @@ fn live_inspector_surfaces_are_readable_and_scope_their_actions() {
         labelled(nodes, &peer.key("session-model"), "Peer fixture model")
     });
 }
+
+#[test]
+fn sidebar_section_controls_accept_return_without_entering_result_arrow_order() {
+    let mut rt = window();
+    let scope = Target::session("local", "atlas");
+    let shelf = crate::model::host_key("shelf", "local");
+    let focus = |rt: &mut Runtime<Shell>, key: &str| {
+        act(rt, key, Action::Focus);
+        assert!(has_state(&node(&tree(rt), key).unwrap(), "focused"));
+    };
+    focus(&mut rt, &shelf);
+    press(&mut rt, Key::Enter);
+    assert!(node(&tree(&rt), &scope.key("session")).is_none());
+    press(&mut rt, Key::Enter);
+    assert!(node(&tree(&rt), &scope.key("session")).is_some());
+
+    focus(&mut rt, &scope.key("bursts"));
+    press(&mut rt, Key::Enter);
+    assert!(node(&tree(&rt), "worker:local:atlas:a").is_none());
+    press(&mut rt, Key::Enter);
+    assert!(node(&tree(&rt), "worker:local:atlas:a").is_some());
+
+    let menu = scope.key("bursts-menu");
+    focus(&mut rt, &menu);
+    press(&mut rt, Key::Enter);
+    assert!(read(&mut rt, |s| s.sidebar.bursts_menu == Some(scope.clone())));
+    focus(&mut rt, &scope.key("bursts-sort-Name"));
+    press(&mut rt, Key::Enter);
+    assert!(read(&mut rt, |s| s.sidebar.sort
+        == Some(crate::sidebar::Sort::Name)
+        && s.sidebar.bursts_menu.is_none()));
+    assert!(has_state(&node(&tree(&rt), &menu).unwrap(), "focused"));
+
+    focus(&mut rt, &scope.key("session"));
+    press(&mut rt, Key::Down);
+    assert!(has_state(
+        &node(&tree(&rt), "worker:local:atlas:a").unwrap(),
+        "focused"
+    ));
+    press(&mut rt, Key::Down);
+    assert!(has_state(
+        &node(&tree(&rt), "worker:local:atlas:b").unwrap(),
+        "focused"
+    ));
+    press(&mut rt, Key::End);
+    assert!(has_state(
+        &node(&tree(&rt), "worker:studio:atlas:b").unwrap(),
+        "focused"
+    ));
+    press(&mut rt, Key::Home);
+    assert!(has_state(
+        &node(&tree(&rt), &scope.key("session")).unwrap(),
+        "focused"
+    ));
+    press(&mut rt, Key::Up);
+    assert!(has_state(
+        &node(&tree(&rt), "sidebar-search").unwrap(),
+        "focused"
+    ));
+    assert_eq!(read(&mut rt, |s| s.nav.selection.clone()), Selection::None);
+
+    focus(&mut rt, "project-scope");
+    press(&mut rt, Key::Enter);
+    assert!(read(&mut rt, |s| s.sidebar.scope_menu));
+    focus(&mut rt, "sidebar-scope-other");
+    press(&mut rt, Key::Enter);
+    assert!(read(&mut rt, |s| s.sidebar.scope
+        == Some(crate::sidebar::Scope::Other)
+        && !s.sidebar.scope_menu));
+    assert!(has_state(
+        &node(&tree(&rt), "project-scope").unwrap(),
+        "focused"
+    ));
+}
+
+#[test]
+fn sidebar_quick_mark_and_selection_actions_are_keyboard_operable_without_peer_marks() {
+    let mut rt = window();
+    let local = Target::session("local", "atlas");
+    let a = Target::worker("local", "atlas", "a");
+    rt.update(|s, _| {
+        for session in s
+            .nav
+            .sessions
+            .iter_mut()
+            .filter(|session| session.id == "atlas")
+        {
+            session.inbox.push(InboxItem {
+                id: "keyboard-mark-fixture".into(),
+                kind: InboxKind::Done,
+                block: Some("b".into()),
+                title: "Done".into(),
+                text: "Private keyboard fixture".into(),
+                generation: Some("1".into()),
+                actionable: false,
+            });
+        }
+    });
+    rt.frame(0.);
+    let unread = |s: &Shell, host: &str| {
+        s.operator
+            .unread_report(s.nav.session(host, "atlas").unwrap(), "b")
+    };
+    assert!(read(&mut rt, |s| unread(s, "local") && unread(s, "studio")));
+    let mark = local.key("mark-read");
+    act(&mut rt, &mark, Action::Focus);
+    press(&mut rt, Key::Enter);
+    assert!(read(&mut rt, |s| !unread(s, "local") && unread(s, "studio")));
+    assert!(has_state(&node(&tree(&rt), &mark).unwrap(), "disabled"));
+
+    // A completed filtered row is excluded from Arrow results until its fold is opened.
+    rt.update(|s, _| {
+        s.sidebar.show = Some(crate::sidebar::Show::Active);
+        s.nav
+            .sessions
+            .iter_mut()
+            .find(|session| session.host == "local" && session.id == "atlas")
+            .unwrap()
+            .workers
+            .iter_mut()
+            .find(|worker| worker.id == "b")
+            .unwrap()
+            .accepted = true;
+    });
+    rt.frame(0.);
+    let rest = local.key("bursts-rest");
+    assert!(node(&tree(&rt), "worker:local:atlas:b").is_none());
+    act(&mut rt, &rest, Action::Focus);
+    press(&mut rt, Key::Enter);
+    assert!(node(&tree(&rt), "worker:local:atlas:b").is_some());
+
+    let menu = local.key("bursts-menu");
+    act(&mut rt, &menu, Action::Focus);
+    press(&mut rt, Key::Enter);
+    act(&mut rt, &local.key("bursts-menu-select"), Action::Focus);
+    press(&mut rt, Key::Enter);
+    act(&mut rt, &a.key("worker"), Action::Focus);
+    press(&mut rt, Key::Enter);
+    assert!(read(&mut rt, |s| s.worker_selection.contains(&a)));
+    act(
+        &mut rt,
+        &local.key("worker-selection-mark-read"),
+        Action::Focus,
+    );
+    press(&mut rt, Key::Enter);
+    assert!(read(&mut rt, |s| s.worker_selection.contains(&a)
+        && unread(s, "studio")));
+    act(&mut rt, &local.key("worker-selection-clear"), Action::Focus);
+    press(&mut rt, Key::Enter);
+    assert!(read(&mut rt, |s| !s.worker_selection.active()));
+    assert!(has_state(&node(&tree(&rt), &menu).unwrap(), "focused"));
+}
