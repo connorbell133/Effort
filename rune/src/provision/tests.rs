@@ -287,12 +287,18 @@ fn recent_directories_follow_live_local_boards_and_can_be_picked_without_launchi
     let [x, y, width, height] = rect(&rt, option);
     let model = rect(&rt, "new-effort-model-panel");
     assert!(y >= model[1] && y + height <= model[1] + model[3]);
-    assert_eq!(
-        rt.elements_at(x + width - 8.0, y + height / 2.0)
-            .iter()
-            .find_map(|hit| hit.key()),
-        Some(option)
-    );
+    let x = x + width - 8.0;
+    let y = y + height / 2.0;
+    rt.pointer_down(x, y);
+    rt.frame(0.0);
+    rt.pointer_up(x, y);
+    rt.frame(0.0);
+    let clicked = node(&tree(&rt), "new-effort-dir").unwrap();
+    assert_eq!(clicked["value"], "/fixture/atlas/tools");
+    assert!(node(&tree(&rt), "new-effort-recent-options").is_none());
+
+    act(&mut rt, "new-effort-dir", Action::Focus);
+    crate::tests::press(&mut rt, rune::Key::Down);
     crate::tests::press(&mut rt, rune::Key::Down);
     crate::tests::press(&mut rt, rune::Key::Enter);
     let picked = node(&tree(&rt), "new-effort-dir").unwrap();

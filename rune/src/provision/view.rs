@@ -315,7 +315,7 @@ fn working_directory(s: &Shell, p: &Palette) -> El {
                 .scroll(ScrollSpec::default())
                 .padding(4.0)
                 .radius(8.0)
-                .fill(p.popover.alpha(1.0))
+                .fill(p.popover.with_alpha(1.0))
                 .border(1.0, p.popover_border)
                 .border_layout()
                 .children(options.into_iter().map(|path| {
