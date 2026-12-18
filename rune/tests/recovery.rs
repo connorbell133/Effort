@@ -648,3 +648,226 @@ fn a_write_waits_for_its_record_without_the_caller_waiting_on_disk() {
     // The refusals rewrite the journal too: let those saves through.
     drop(release);
 }
+
+#[test]
+fn an_owner_selector_that_becomes_ambiguous_revokes_reads_and_writes_until_valid_again() {
+    use engine::{Read, Update};
+    use model::Target;
+    let journal = Journal::new("ambiguous-inventory");
+    let mut reads = Reads::new(["local".into(), "studio".into()]);
+    reads.use_journal(journal.0.clone()).unwrap();
+    let ops: Vec<_> = OPS
+        .into_iter()
+        .chain(["board", "transcript.slice", "transcript.session"])
+        .collect();
+    let valid = json!([{"name":"Same", "effort":false,"live":true}]);
+    let board = json!({"name":"Same","host":"local","blocks":[{"id":"block:a","name":"Worker A","state":"idle"}]});
+    for host in ["local", "studio"] {
+        reads.line(host, UP);
+        let ping = one(&mut reads).1;
+        reply(
+            &mut reads,
+            host,
+            &ping,
+            json!({"runtime":"typescript","protocol":{"version":1,"operations":ops}}),
+        );
+        let portfolio = one(&mut reads).1;
+        reply(&mut reads, host, &portfolio, valid.clone());
+        let asked = one(&mut reads).1;
+        assert_eq!(asked["op"], "board");
+        reply(&mut reads, host, &asked, board.clone());
+    }
+    let target = Target::worker("local", "Same", "block:a");
+    reads.select(target.clone());
+    let initial = sent(&mut reads);
+    for (host, frame) in &initial {
+        let data = if frame["op"] == "board" {
+            board.clone()
+        } else {
+            json!({"messages":[]})
+        };
+        reply(&mut reads, host, frame, data);
+    }
+    reads.line("local", DOWN);
+    reads.line("local", UP);
+    let pending = sent(&mut reads);
+    let frame = |op: &str| {
+        pending
+            .iter()
+            .find(|(host, frame)| host == "local" && frame["op"] == op)
+            .unwrap()
+            .1
+            .clone()
+    };
+    let old_board = frame("board");
+    let old_transcript = frame("transcript.slice");
+    assert!(reads.inspect_session(Some(&target), false).is_empty());
+    let (host, old_session) = one(&mut reads);
+    assert_eq!(host, "local");
+    assert_eq!(old_session["op"], "transcript.session");
+    let mut ambiguous = valid.clone();
+    ambiguous.as_array_mut().unwrap().push(valid[0].clone());
+    let inventory = frame("portfolio");
+    let updates = reads.line(
+        "local",
+        &json!({"version":1,"id":inventory["id"],"result":ambiguous}).to_string(),
+    );
+    assert!(matches!(&updates[0], Update::Sessions { sessions, .. } if sessions.is_empty()));
+    assert!(updates.iter().any(|u| matches!(u, Update::Failed { read: Read::Board { session }, code, .. } if session == "Same" && code == "ambiguous_session")));
+    assert!(!updates.iter().any(|u| matches!(u, Update::Workers { .. })));
+    for (frame, value) in [
+        (old_board.clone(), board.clone()),
+        (old_transcript.clone(), json!({"messages":[]})),
+        (old_session, Value::Null),
+    ] {
+        assert!(
+            reads
+                .line(
+                    "local",
+                    &json!({"version":1,"id":frame["id"],"result":value}).to_string()
+                )
+                .is_empty()
+        );
+    }
+    let blocked = reads.select(target.clone());
+    assert_eq!(blocked.len(), 3);
+    assert!(
+        blocked
+            .iter()
+            .all(|u| matches!(u, Update::Failed { code, .. } if code == "ambiguous_session"))
+    );
+    assert!(matches!(
+        reads.inspect_session(Some(&target), true).as_slice(),
+        [Update::Failed { host, read: Read::Session { session, block }, code }]
+            if host == "local" && session == "Same" && block == "block:a" && code == "ambiguous_session"
+    ));
+    assert!(reads.inspect_session(None, false).is_empty());
+    let send = json!({"effort":"Same","block":"block:a","text":"Private synthetic draft"});
+    assert_eq!(
+        reads.submit("local", "block.send", send.clone()),
+        Err(Rejected::NotSent("ambiguous_session"))
+    );
+    assert!(reads.submissions().is_empty());
+    assert!(matches!(
+        reads.config_set("local", "Same", "fixture", Some("unsubmitted".into())),
+        Some(Update::Config {
+            reply: engine::config::Reply::Refused { .. },
+            ..
+        })
+    ));
+    assert!(sent(&mut reads).is_empty());
+    // The independently named studio link keeps its own selector and can send to it.
+    let studio = reads.submit("studio", "block.send", send.clone()).unwrap();
+    let (host, frame) = one(&mut reads);
+    assert_eq!(host, "studio");
+    reply(&mut reads, "studio", &frame, json!({"status":"delivered"}));
+    assert!(matches!(state(&reads, &studio), State::Settled(_)));
+    reads.line("local", DOWN);
+    reads.line("local", UP);
+    let (host, inventory) = one(&mut reads);
+    assert_eq!(host, "local");
+    assert_eq!(inventory["op"], "portfolio");
+    // A missing selector is still not proven usable.
+    reply(&mut reads, "local", &inventory, json!([]));
+    assert_eq!(
+        reads.submit("local", "block.send", send.clone()),
+        Err(Rejected::NotSent("ambiguous_session"))
+    );
+    assert!(sent(&mut reads).is_empty());
+    reads.line("local", DOWN);
+    reads.line("local", UP);
+    let inventory = one(&mut reads).1;
+    let updates = reads.line(
+        "local",
+        &json!({"version":1,"id":inventory["id"],"result":valid}).to_string(),
+    );
+    assert!(matches!(&updates[0],Update::Sessions { sessions,.. } if sessions.len()==1));
+    assert!(
+        !updates.iter().any(|u| matches!(u, Update::Workers { .. })),
+        "the stale Board must not mount from cache"
+    );
+    let fresh = sent(&mut reads);
+    assert_eq!(
+        fresh.len(),
+        2,
+        "a fresh Board and transcript for the recovered selection"
+    );
+    let asked = fresh
+        .iter()
+        .find(|(_, f)| f["op"] == "board")
+        .unwrap()
+        .1
+        .clone();
+    let updates = reads.line(
+        "local",
+        &json!({"version":1,"id":asked["id"],"result":board}).to_string(),
+    );
+    assert!(
+        matches!(&updates[..],[Update::Workers { host,session,.. }] if host=="local"&&session=="Same")
+    );
+    reads.submit("local", "block.send", send.clone()).unwrap();
+    let (host, frame) = one(&mut reads);
+    assert_eq!(host, "local");
+    assert_eq!(frame["params"], send);
+}
+
+#[test]
+fn ambiguity_refuses_a_write_still_waiting_for_its_durable_journal() {
+    use engine::recovery::{Store, write_atomic};
+    use std::sync::mpsc::channel;
+    let journal = Journal::new("ambiguous-held");
+    let (report, saved) = channel();
+    let store = Store::background(
+        journal.0.clone(),
+        Box::new(write_atomic),
+        move |generation, written| {
+            let _ = report.send((generation, written));
+        },
+    );
+    let mut reads = Reads::new(["local".to_owned()]);
+    reads.use_store(journal.0.clone(), store).unwrap();
+    let valid = json!([{"name":"Same", "effort":false,"live":true}]);
+    reads.line("local", UP);
+    let ping = one(&mut reads).1;
+    reply(
+        &mut reads,
+        "local",
+        &ping,
+        json!({"runtime":"typescript","protocol":{"version":1,"operations":OPS}}),
+    );
+    let inventory = one(&mut reads).1;
+    reply(&mut reads, "local", &inventory, valid.clone());
+    assert!(sent(&mut reads).is_empty());
+    let id = reads
+        .submit(
+            "local",
+            "block.send",
+            json!({"effort":"Same", "block":"block:a", "text":"A pending synthetic draft"}),
+        )
+        .unwrap();
+    assert!(sent(&mut reads).is_empty());
+    let (generation, written) = saved.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(written);
+    // The transport has not processed its journal receipt yet, so this write has not run.
+    reads.line("local", DOWN);
+    reads.line("local", UP);
+    let inventory = one(&mut reads).1;
+    reply(&mut reads, "local", &inventory, json!([valid[0], valid[0]]));
+    assert_eq!(
+        state(&reads, &id),
+        State::Refused("ambiguous_session".into())
+    );
+    reads.line("local", DOWN);
+    reads.line("local", UP);
+    let inventory = one(&mut reads).1;
+    reply(&mut reads, "local", &inventory, valid);
+    reads.saved(generation, written);
+    assert!(
+        sent(&mut reads).is_empty(),
+        "a cancelled write cannot revive on recovery"
+    );
+    assert_eq!(
+        state(&reads, &id),
+        State::Refused("ambiguous_session".into())
+    );
+}

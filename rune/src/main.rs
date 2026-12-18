@@ -19,7 +19,10 @@ mod terminal;
 mod theme;
 mod tool_rows;
 mod transcript_markdown;
+mod transcript_rows;
+mod transcript_view;
 mod view;
+mod worker_actions;
 
 use std::collections::HashMap;
 
@@ -35,8 +38,9 @@ pub struct Shell {
     drafts: HashMap<Target, TextEdit>,
     /// Where each transcript was left above its end, restored when it mounts again.
     scroll: HashMap<Target, f32>,
-    /// The effort row whose actions menu is open.
+    /// The effort or worker row whose actions menu is open.
     menu: Option<Target>,
+    worker_selection: worker_actions::WorkerSelection,
     /// The sidebar's `surface-grain` texture, decoded once, at 1x and as captured at 2x.
     grain: Pixels,
     grain_2x: Pixels,
@@ -83,6 +87,7 @@ pub struct Shell {
     code: code_block::Blocks,
     /// Activity disclosures for the current worker.
     tool_rows: tool_rows::Disclosures,
+    transcript_controls: transcript_view::Controls,
 }
 
 /// `RightPanelTabs`'s surfaces.
@@ -105,6 +110,7 @@ impl Shell {
             drafts: HashMap::new(),
             scroll: HashMap::new(),
             menu: None,
+            worker_selection: Default::default(),
             live: None,
             inspector: Default::default(),
             changes: changes::Changes::default(),
@@ -120,6 +126,7 @@ impl Shell {
             terminal: Default::default(),
             code: Default::default(),
             tool_rows: Default::default(),
+            transcript_controls: Default::default(),
             grain: Pixels::from_rgba(
                 theme::GRAIN_TILE,
                 theme::GRAIN_TILE,
@@ -141,12 +148,19 @@ impl Shell {
         }
     }
 
-    /// Opens or closes an effort row's actions menu; closing returns focus to the row.
+    /// Opens or closes a sidebar row's actions menu; closing returns focus to the row.
     fn toggle_menu(&mut self, session: Target, tx: &mut Tx) {
         if self.menu.take().as_ref() != Some(&session) {
             self.menu = Some(session);
         } else {
-            tx.focus(session.key("session"), false);
+            tx.focus(
+                session.key(if session.worker.is_some() {
+                    "worker"
+                } else {
+                    "session"
+                }),
+                false,
+            );
         }
     }
 
@@ -178,6 +192,7 @@ impl Shell {
         self.global_setup.close_page();
         self.dismiss_archived_chat();
         self.settings = None;
+        self.clear_worker_selection();
         if self.nav.open_target() != Some(&target) {
             self.remember(tx);
         }
@@ -188,6 +203,9 @@ impl Shell {
     /// against the board again; a link the route refused stays refused and reads nothing.
     fn go(&mut self, to: Selection, tx: &mut Tx) {
         self.dismiss_archived_chat();
+        if self.global_setup.guide_open {
+            self.global_setup.close_page();
+        }
         let next = match &to {
             Selection::Open(t) | Selection::Unresolved(t, _) => Some(t),
             Selection::None => None,
@@ -200,6 +218,7 @@ impl Shell {
             self.code = Default::default();
             self.tool_rows = Default::default();
             self.inspector.reset_work();
+            self.transcript_controls.leave();
         }
         self.keep_scroll(next, tx);
         // The renderer swaps its route at once. Rune fades out what an input's commit removes,
@@ -292,6 +311,7 @@ fn shell() -> AppSpec<Shell> {
                 | s.poll_mic(now, tx)
                 | s.poll_terminal(tx)
                 | s.poll_code(now)
+                | s.transcript_controls.poll(now)
         }),
         on_key: Some(navigation::on_key),
         ..AppSpec::new(
