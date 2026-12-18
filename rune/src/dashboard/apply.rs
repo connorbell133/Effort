@@ -27,6 +27,16 @@ impl Shell {
         let Some(Ok(params)) = self.dashboard.archive_request(shown) else {
             return;
         };
+        if let Some(reason) = super::checkout_actions::unsettled(self, shown) {
+            self.dashboard.applies.insert(
+                key,
+                Apply {
+                    failure: Some(reason.into()),
+                    ..Apply::default()
+                },
+            );
+            return;
+        }
         let Some(live) = &mut self.live else { return };
         if let Some(open) = live.client.submissions().iter().find(|e| {
             e.op == "upkeep.apply"

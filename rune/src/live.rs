@@ -399,7 +399,7 @@ impl Shell {
             if self.notes.deliver(now, &self.nav) {
                 tx.wake_after(std::time::Duration::from_secs(1));
             }
-            return false;
+            return self.poll_checkout_success(now, tx) | self.poll_burst_success(now, tx);
         };
         let mut updates = live.client.poll();
         if self.inspector.elapsed(now) {
@@ -431,7 +431,12 @@ impl Shell {
         if self.notes.deliver(now, &self.nav) {
             tx.wake_after(std::time::Duration::from_secs(1));
         }
-        self.poll_provision(tx) | changed | self.poll_upkeep_success(now, tx)
+        self.poll_provision(tx)
+            | changed
+            | self.poll_burst_profiles()
+            | self.poll_upkeep_success(now, tx)
+            | self.poll_checkout_success(now, tx)
+            | self.poll_burst_success(now, tx)
     }
 
     /// What the open worker's screen shows: its text once read (`None` while the first read

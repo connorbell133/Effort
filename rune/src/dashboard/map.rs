@@ -203,7 +203,19 @@ pub fn lanes(homes: &[&Home]) -> Vec<Lane> {
                 macro_rules! fill {
                     ($($f:ident),*) => { $(if k.$f.is_none() { k.$f = c.$f.clone(); })* };
                 }
-                fill!(branch, head, base, parent, made_by, writer, changes, pr);
+                fill!(
+                    branch,
+                    head,
+                    base,
+                    base_commit,
+                    parent,
+                    fork,
+                    made_by,
+                    writer,
+                    changes,
+                    pr
+                );
+                k.own |= c.own;
                 for h in &c.helpers {
                     if !k.helpers.contains(h) {
                         k.helpers.push(h.clone());
