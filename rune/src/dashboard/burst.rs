@@ -404,6 +404,7 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
         .pb(24.0);
     let profile_name = burst.profile.clone().unwrap_or_default();
     let mut profile_field = col()
+        .key(target.key("burst-profile-field"))
         .gap(6.0)
         .child(field_label("Profile", p))
         .child(picker_trigger(
@@ -425,8 +426,13 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
             details.push(format!("until {until}"));
         }
         details.extend(profile.place.clone());
-        profile_field =
-            profile_field.child(text(details.join(" · ")).font(XS).color(p.muted).wrap());
+        profile_field = profile_field.child(
+            text(details.join(" · "))
+                .key(target.key("burst-profile-detail"))
+                .font(XS)
+                .color(p.muted)
+                .wrap(),
+        );
     }
     panel = panel.child(profile_field);
     if let Some(warning) = burst
@@ -437,6 +443,7 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
     {
         panel = panel.child(
             text(warning.clone())
+                .key(target.key("burst-profile-warning"))
                 .role("status")
                 .font(XS)
                 .color(p.warning_fg)
@@ -469,16 +476,20 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
         })
     };
     panel = panel.child(
-        col().gap(6.0).child(field_label("Task", p)).child(
-            col()
-                .key(target.key("burst-task-control"))
-                .w_full()
-                .border(1.0, p.input)
-                .border_layout()
-                .radius(8.0)
-                .fill(input_fill(p))
-                .child(task),
-        ),
+        col()
+            .key(target.key("burst-task-field"))
+            .gap(6.0)
+            .child(field_label("Task", p))
+            .child(
+                col()
+                    .key(target.key("burst-task-control"))
+                    .w_full()
+                    .border(1.0, p.input)
+                    .border_layout()
+                    .radius(8.0)
+                    .fill(input_fill(p))
+                    .child(task),
+            ),
     );
     let current = s
         .dashboard
@@ -499,6 +510,7 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
                 .unwrap_or_else(|| "Now".into());
             panel = panel.child(
                 col()
+                    .key(target.key("burst-run-field"))
                     .gap(6.0)
                     .child(field_label("Run", p))
                     .child(picker_trigger(
@@ -517,17 +529,17 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
                 CheckoutChoice::Repo => "New worktree from a repo".to_owned(),
                 CheckoutChoice::Directory => "Use another directory".to_owned(),
             };
-            let mut checkout =
-                col()
-                    .gap(6.0)
-                    .child(field_label("Checkout", p))
-                    .child(picker_trigger(
-                        burst,
-                        Picker::Checkout,
-                        shown,
-                        pending.is_some(),
-                        p,
-                    ));
+            let mut checkout = col()
+                .key(target.key("burst-checkout-field"))
+                .gap(6.0)
+                .child(field_label("Checkout", p))
+                .child(picker_trigger(
+                    burst,
+                    Picker::Checkout,
+                    shown,
+                    pending.is_some(),
+                    p,
+                ));
             if matches!(
                 burst.choices.checkout,
                 CheckoutChoice::Repo | CheckoutChoice::Directory
@@ -653,6 +665,7 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
         .unwrap_or_default();
     panel = panel.child(
         col()
+            .key(target.key("burst-name-field"))
             .gap(6.0)
             .child(field_label("Name", p))
             .child(name)
@@ -682,6 +695,7 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
     }
     let mut skills = col().key(target.key("burst-skills")).gap(8.0);
     let mut skill_header = row()
+        .key(target.key("burst-skill-header"))
         .gap(8.0)
         .center_y()
         .child(text("Skills").font(SM_MEDIUM).color(p.fg))
@@ -716,7 +730,7 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
     }
     skills = skills.child(skill_header);
     if let Some(checked) = burst.check.as_ref().filter(|_| checked_current) {
-        let mut rows = col().gap(6.0);
+        let mut rows = col().key(target.key("burst-skill-list")).gap(6.0);
         for skill in &checked.skills {
             let to = target.clone();
             let skill_name = skill.name.clone();
@@ -759,6 +773,7 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
                 })
             };
             let mut detail = col()
+                .key(item_key("burst-skill-row", target, &skill.path))
                 .gap(2.0)
                 .px(10.0)
                 .py(6.0)
@@ -801,7 +816,10 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
             rows = rows.child(detail);
         }
         skills = skills.child(if checked.skills.is_empty() {
-            text("No skills.").font(XS).color(p.muted)
+            text("No skills.")
+                .key(target.key("burst-no-skills"))
+                .font(XS)
+                .color(p.muted)
         } else {
             rows
         });
@@ -829,7 +847,12 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
             );
         }
     } else {
-        skills = skills.child(text("Checking skills…").font(XS).color(p.muted));
+        skills = skills.child(
+            text("Checking skills…")
+                .key(target.key("burst-skills-checking"))
+                .font(XS)
+                .color(p.muted),
+        );
     }
     panel = panel.child(skills);
     if let Some(error) = &burst.error {
