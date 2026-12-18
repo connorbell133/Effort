@@ -75,6 +75,22 @@ impl WorkerSelection {
         }
     }
 
+    /// A successful exact close removes only its own selection. Cancel and uncertain outcomes
+    /// leave the other inspected rows alone.
+    pub(crate) fn forget_target(&mut self, target: &Target) {
+        if !self.contains(target) {
+            return;
+        }
+        let id = target.worker.as_ref().expect("selected worker");
+        self.ids.remove(id);
+        if self.anchor.as_ref() == Some(id) {
+            self.anchor = None;
+        }
+        if self.ids.is_empty() {
+            *self = Self::default();
+        }
+    }
+
     pub(crate) fn contains(&self, target: &Target) -> bool {
         self.in_scope(target)
             && target
@@ -258,6 +274,14 @@ mod tests {
             .unwrap();
         local.workers.push(worker("block:b", "Duplicate", "shell"));
         assert_eq!(close_targets(&shell.nav, &a, &[a.clone(), b]).len(), 1);
+        let b = Target::worker("local", "atlas", "block:b");
+        let order = ["block:a".into(), "block:b".into()];
+        let mut selection = WorkerSelection::default();
+        selection.choose(&b, Some(&a), &order, false);
+        selection.forget_target(&Target::worker("studio", "atlas", "block:b"));
+        assert!(selection.contains(&a) && selection.contains(&b));
+        selection.forget_target(&b);
+        assert!(selection.contains(&a) && !selection.contains(&b));
     }
 
     #[test]

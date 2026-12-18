@@ -1043,3 +1043,281 @@ fn exact_retire_confirm_is_bound_to_one_worker_and_owner_preview() {
         ))
     );
 }
+
+#[test]
+fn exact_stop_confirmation_has_scoped_controls_and_safe_cancel_and_loss_states() {
+    use crate::tests::{act, has_state, node, press, read, tree, window_sized};
+    use rune::a11y::Action;
+    let mut rt = window_sized((1280., 820.));
+    let target = Target::worker("local", "atlas", "block:proof_B");
+    let key = |purpose: &str| target.key(&format!("retire-{purpose}"));
+    rt.update(|s, tx| {
+        let home = s
+            .dashboard
+            .homes
+            .get_mut(&("local".into(), "atlas".into()))
+            .unwrap();
+        let row = home.blocks.iter_mut().find(|row| row.id == "b").unwrap();
+        row.id = "block:proof_B".into();
+        row.role = Some("shell".into());
+        let session = s
+            .nav
+            .sessions
+            .iter_mut()
+            .find(|row| row.host == "local" && row.id == "atlas")
+            .unwrap();
+        let row = session
+            .workers
+            .iter_mut()
+            .find(|row| row.id == "b")
+            .unwrap();
+        row.id = "block:proof_B".into();
+        row.role = Some("shell".into());
+        s.open(target.clone(), tx);
+        s.drafts
+            .insert(target.clone(), rune::TextEdit::new("Keep this draft"));
+        s.worker_selection
+            .choose(&target, Some(&target), &["block:proof_B".into()], false);
+        s.dashboard.live = true;
+        assert!(s.dashboard.open_upkeep(&target, Upkeep::Retire));
+        s.dashboard.upkeep_opener = Some(target.key("worker"));
+    });
+    rt.frame(0.);
+    let nodes = tree(&rt);
+    let dialog = node(&nodes, &key("dialog")).unwrap();
+    assert_eq!(dialog["name"], "Stop Worker B?");
+    assert!(
+        dialog["description"]
+            .as_str()
+            .unwrap()
+            .contains("shell, block:proof_B) in atlas on host local")
+    );
+    let confirm = node(&nodes, &key("confirm")).unwrap();
+    assert_eq!(confirm["name"], "Stop");
+    assert!(has_state(&confirm, "disabled"));
+    assert!(
+        confirm["description"]
+            .as_str()
+            .unwrap()
+            .contains("block:proof_B")
+    );
+
+    // An exact resource can be validated without a live engine. The fixture still cannot press it.
+    rt.update(|s, _| {
+        s.dashboard.previewed_upkeep(
+            "local",
+            "atlas",
+            Some("block:proof_B"),
+            "retire",
+            vec![],
+            vec![Resource {
+                id: "a".repeat(64),
+                fingerprint: "b".repeat(64),
+                label: "Worker B".into(),
+                skip_key: None,
+            }],
+        );
+        assert!(matches!(s.dashboard.archive_request(&target), Some(Ok(_))));
+        s.dashboard.applies.insert(
+            (target.clone(), Upkeep::Retire),
+            Apply {
+                id: Some("private-pending".into()),
+                ..Apply::default()
+            },
+        );
+    });
+    rt.frame(0.);
+    let nodes = tree(&rt);
+    assert_eq!(node(&nodes, &key("confirm")).unwrap()["name"], "Closing…");
+    assert!(has_state(
+        &node(&nodes, &key("cancel")).unwrap(),
+        "disabled"
+    ));
+    assert!(has_state(
+        &node(&nodes, &key("dialog-close")).unwrap(),
+        "disabled"
+    ));
+    press(&mut rt, rune::Key::Escape);
+    assert!(
+        node(&tree(&rt), &key("dialog")).is_some(),
+        "busy confirmation closed on Escape"
+    );
+
+    // Lost reply: no repeat. The recovery action explains inspection and the original recipient.
+    rt.update(|s, _| {
+        s.dashboard
+            .applies
+            .get_mut(&(target.clone(), Upkeep::Retire))
+            .unwrap()
+            .failure = Some("The exact worker reply was lost.".into())
+    });
+    rt.frame(0.);
+    let nodes = tree(&rt);
+    assert!(has_state(
+        &node(&nodes, &key("confirm")).unwrap(),
+        "disabled"
+    ));
+    assert!(
+        node(&nodes, &key("dismiss")).unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .contains("Sends no close request")
+    );
+    act(&mut rt, &key("cancel"), Action::Click);
+    let nodes = tree(&rt);
+    assert!(node(&nodes, &key("dialog")).is_none());
+    assert!(has_state(
+        &node(&nodes, &target.key("worker")).unwrap(),
+        "focused"
+    ));
+    assert!(read(&mut rt, |s| s.drafts[&target].text
+        == "Keep this draft"
+        && s.worker_selection.contains(&target)
+        && s.dashboard
+            .applies
+            .get(&(target.clone(), Upkeep::Retire))
+            .is_some_and(
+                |entry| entry.id.as_deref() == Some("private-pending")
+            )));
+}
+
+#[test]
+fn exact_stop_dialog_initiates_only_one_confirmed_private_owner_resource() {
+    use crate::Shell;
+    use crate::tests::{act, has_state, node, read, tree, window_sized};
+    use rune::a11y::Action;
+    const RELAY: &str = r#"
+import json, os, sys, time
+log = sys.argv[1]
+expected = [{'id': 'a'*64, 'fingerprint': 'f'*64}]
+exact = {'effort': 'Fixture', 'action': 'retire', 'block': 'block:stop', 'exactBlock': True}
+def emit(frame): print(json.dumps(frame), flush=True)
+emit({'version':1, 'engine':'typescript', 'link':'up'})
+for line in sys.stdin:
+    frame = json.loads(line)
+    op, params = frame['op'], frame.get('params', {})
+    if op == 'ping':
+        emit({'id':frame['id'], 'result':{'runtime':'typescript', 'protocol':{'version':1, 'operations':['portfolio','board','transcript.slice','upkeep.preview','upkeep.apply']}}})
+        continue
+    if op == 'portfolio': result = [{'name':'Fixture', 'effort':True, 'live':True}]
+    elif op == 'board': result = {'host':'local', 'name':'Fixture', 'blocks':[{'id':'block:stop','name':'Worker B','role':'shell','state':'idle'}, {'id':'block:other','name':'Worker A','role':'agent','state':'working'}]}
+    elif op == 'transcript.slice': result = {'messages':[]}
+    elif op == 'upkeep.preview':
+        assert params == exact, params
+        result = {'lines':['would retire Worker B'], 'resources':[dict(expected[0], label='Worker B')]}
+    elif op == 'upkeep.apply':
+        assert params == dict(exact, expected=expected), params
+        with open(log, 'a') as out: out.write(json.dumps(params)+'\n')
+        while os.path.exists(log+'.hold'): time.sleep(0.01)
+        result = {'lines':['retired Worker B'], 'resources':[{'id':expected[0]['id'], 'label':'Worker B', 'status':'applied'}]}
+    else: raise ValueError(op)
+    emit({'version':1, 'id':frame['id'], 'result':result})
+"#;
+    fn wait(rt: &mut rune::Runtime<Shell>, what: &str, done: impl Fn(&[Value]) -> bool) {
+        let start = std::time::Instant::now();
+        loop {
+            rt.update(|s, tx| {
+                s.poll(start.elapsed().as_secs_f64(), tx);
+                s.poll_upkeep_success(start.elapsed().as_secs_f64(), tx);
+            });
+            rt.frame(0.0);
+            if done(&tree(rt)) {
+                return;
+            }
+            assert!(start.elapsed().as_secs() < 20, "never saw {what}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+    let log = std::env::temp_dir().join(format!("rune-exact-stop-proof-{}", std::process::id()));
+    let hold = std::path::PathBuf::from(format!("{}.hold", log.display()));
+    for path in [&log, &hold] {
+        let _ = std::fs::remove_file(path);
+    }
+    let writes = || -> Vec<Value> {
+        std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    };
+    let mut rt = window_sized((1280., 820.));
+    let relay = ["python3", "-c", RELAY, log.to_str().unwrap()].map(String::from);
+    rt.update(|s, _| {
+        s.connect(
+            vec![("local".into(), relay.to_vec())],
+            std::sync::Arc::new(|| {}),
+        );
+        s.history
+            .set_folder(Target::session("local", "Fixture").key("session"), true);
+    });
+    let target = Target::worker("local", "Fixture", "block:stop");
+    let other = Target::worker("local", "Fixture", "block:other");
+    let key = |purpose: &str| target.key(&format!("retire-{purpose}"));
+    wait(&mut rt, "private owner Board", |nodes| {
+        node(nodes, &target.key("worker")).is_some() && node(nodes, &other.key("worker")).is_some()
+    });
+    rt.update(|s, tx| {
+        s.open(other.clone(), tx);
+        s.drafts.insert(
+            target.clone(),
+            rune::TextEdit::new("Keep stopped worker draft"),
+        );
+        s.drafts.insert(
+            other.clone(),
+            rune::TextEdit::new("Keep current worker draft"),
+        );
+        s.worker_selection
+            .choose(&target, None, &["block:stop".into()], false);
+    });
+    rt.frame(0.0);
+    // The sidebar activation itself stays unregistered on this branch. Open the source
+    // confirmation with the same exact owner read the future contextual action will use.
+    let open = |rt: &mut rune::Runtime<Shell>| {
+        rt.update(|s, _| {
+            assert!(s.dashboard.open_upkeep(&target, Upkeep::Retire));
+            s.dashboard.upkeep_opener = Some(target.key("worker"));
+            s.read_preview(&target);
+        });
+        wait(rt, "exact preview", |nodes| {
+            node(nodes, &key("confirm")).is_some_and(|confirm| !has_state(&confirm, "disabled"))
+        });
+    };
+    open(&mut rt);
+    assert!(writes().is_empty());
+    act(&mut rt, &key("cancel"), Action::Click);
+    assert!(writes().is_empty());
+    assert!(read(&mut rt, |s| s.worker_selection.contains(&target)
+        && s.nav.open_target() == Some(&other)));
+    open(&mut rt);
+    std::fs::write(&hold, "").unwrap();
+    act(&mut rt, &key("confirm"), Action::Click);
+    wait(&mut rt, "one pending private apply", |nodes| {
+        !writes().is_empty()
+            && node(nodes, &key("confirm")).is_some_and(|confirm| confirm["name"] == "Closing…")
+    });
+    rt.update(|s, _| s.confirm_upkeep(&target, Upkeep::Retire));
+    assert_eq!(writes().len(), 1);
+    std::fs::remove_file(&hold).unwrap();
+    wait(&mut rt, "scoped confirmed success", |nodes| {
+        node(nodes, &key("done")).is_some()
+    });
+    assert_eq!(
+        writes(),
+        [
+            json!({"effort":"Fixture", "action":"retire", "block":"block:stop", "exactBlock":true, "expected":[{"id":"a".repeat(64),"fingerprint":"f".repeat(64)}]})
+        ]
+    );
+    let done = node(&tree(&rt), &key("done")).unwrap();
+    assert_eq!(done["name"], "Stopped Worker B");
+    assert!(
+        done["description"]
+            .as_str()
+            .unwrap()
+            .contains("shell, block:stop) in Fixture on host local")
+    );
+    assert!(read(&mut rt, |s| s.nav.open_target() == Some(&other)
+        && !s.worker_selection.contains(&target)
+        && s.drafts[&target].text == "Keep stopped worker draft"
+        && s.drafts[&other].text == "Keep current worker draft"));
+    let _ = std::fs::remove_file(log);
+}

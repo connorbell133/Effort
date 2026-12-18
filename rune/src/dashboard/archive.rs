@@ -49,7 +49,7 @@ impl Refusal {
                 "This preview is for another action. Read the correct preview first."
             }
             Self::OtherBlock => {
-                "This Rex block was replaced or belongs to another action. Refresh the Board."
+                "This Rex block’s identity or role changed. Open the exact worker action again."
             }
             Self::InvalidResource => {
                 "The exact block preview did not return one valid resource. Read it again."

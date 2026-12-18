@@ -1349,6 +1349,14 @@ fn lane_row(
 /// the preview confirms nothing now; what came of it is this dialog's effort's alone.
 pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
     let (target, preview) = s.dashboard.archive.as_ref()?;
+    if target.worker.is_some() {
+        return s
+            .dashboard
+            .exact_close
+            .as_ref()
+            .filter(|close| &close.target == target)
+            .map(|close| exact_worker_close_dialog(s, close, p));
+    }
     let action = s.dashboard.upkeep_action;
     let action_title = action.label();
     let opener = s
@@ -1738,6 +1746,203 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
     ))
 }
 
+/// `CloseBlocksDialog` for a single exact worker. The owner preview supplies the one resource
+/// for Confirm, while the displayed recipient and verb stay bound to the opening Board.
+fn exact_worker_close_dialog(
+    s: &Shell,
+    close: &crate::worker_actions::CloseTarget,
+    p: &Palette,
+) -> El {
+    let target = &close.target;
+    let action = Upkeep::Retire;
+    let title = format!("{} {}?", close.verb, close.name);
+    let scope = format!(
+        "{} ({}, {}) in {} on host {}",
+        close.name,
+        close.role,
+        target.worker.as_deref().unwrap_or_default(),
+        target.session,
+        target.host
+    );
+    let description = "Closes the Rex block, ending what runs there. Its chat or screen stays readable under Archived; worktrees and branches stay for sweep.";
+    let none = super::Apply::default();
+    let apply = s.dashboard.applied(target).unwrap_or(&none);
+    let unsettled = apply.id.is_some();
+    let closing = unsettled && apply.failure.is_none();
+    let request = s.dashboard.archive_request(target);
+    let unavailable = upkeep_unavailable(s, target, action);
+    let ready =
+        s.dashboard.live && !unsettled && unavailable.is_none() && matches!(request, Some(Ok(_)));
+    let reason = if closing {
+        "Waiting for the owner’s exact-block result. Nothing else is sent."
+    } else if unsettled {
+        "Inspect and dismiss the earlier uncertain reply before confirming again."
+    } else if let Some(why) = unavailable {
+        why
+    } else {
+        match &request {
+            Some(Ok(_)) => "Sends the confirmed exact owner resource once.",
+            Some(Err(why)) => why.text(),
+            None => "Reading the exact owner preview.",
+        }
+    };
+    let own = target.clone();
+    let opener = s
+        .dashboard
+        .upkeep_opener
+        .clone()
+        .unwrap_or_else(|| target.key("worker"));
+    let cancel = move |s: &mut Shell, tx: &mut Tx| {
+        if s.dashboard
+            .archive
+            .as_ref()
+            .is_some_and(|(target, _)| target == &own)
+            && !s
+                .dashboard
+                .applied(&own)
+                .is_some_and(|entry| entry.id.is_some() && entry.failure.is_none())
+        {
+            s.dashboard.archive = None;
+            s.dashboard.exact_close = None;
+            tx.focus(opener.clone(), false);
+        }
+    };
+    let header = col()
+        .padding(24.0)
+        .gap(8.0)
+        .child(
+            text(title.clone())
+                .key(dialog_key(target, action, "title"))
+                .role("heading")
+                .font(rune::tok::TextStyle::new(20.0, 600.0).lh(27.5))
+                .color(p.fg)
+                .wrap(),
+        )
+        .child(
+            text(description)
+                .key(dialog_key(target, action, "description"))
+                .font(SM)
+                .color(p.muted)
+                .wrap(),
+        );
+    let mut frame = col()
+        .key(dialog_key(target, action, "dialog"))
+        .role("dialog")
+        .label(title)
+        .description(format!("Confirm {} for {scope}. {description}", close.verb))
+        .modal_tx(true, cancel.clone())
+        .w(512.0)
+        .max_w_frac(0.9)
+        .radius(16.0)
+        .clip_rounded(16.0)
+        .backdrop_blur(rune::BackdropBlur::new(12.0).saturate(1.14))
+        .fill(p.bg.alpha(0.8))
+        .border(1.0, p.popover_border)
+        .border_layout()
+        .box_shadow(popup_shadow(p))
+        .child(header);
+    let error = apply
+        .failure
+        .clone()
+        .or_else(|| {
+            s.dashboard
+                .archive_error
+                .as_ref()
+                .map(|code| format!("The exact preview could not be read ({code})."))
+        })
+        .or_else(|| match request {
+            Some(Err(why)) if why != super::archive::Refusal::Reading => {
+                Some(why.text().to_owned())
+            }
+            _ => None,
+        });
+    if let Some(error) = error {
+        frame = frame.child(
+            text(error)
+                .key(dialog_key(target, action, "failure"))
+                .role("alert")
+                .font(SM)
+                .color(p.error_fg)
+                .wrap()
+                .px(24.0)
+                .pb(12.0),
+        );
+    }
+    for (index, outcome) in apply.outcomes.iter().enumerate() {
+        frame = frame.child(
+            text(outcome.clone())
+                .key(dialog_item(target, action, "outcome", &index.to_string()))
+                .font(SM)
+                .color(p.warning_fg)
+                .wrap()
+                .px(24.0)
+                .pb(8.0),
+        );
+    }
+    let cancel_button = small_dialog_button(
+        dialog_key(target, action, "cancel"),
+        "Cancel",
+        "Closes this confirmation. Nothing is sent.",
+        p,
+    );
+    let cancel_button = if closing {
+        cancel_button
+            .aria_disabled(true)
+            .focusable(false)
+            .opacity(0.64)
+    } else {
+        cancel_button.on_press(cancel.clone()).autofocus()
+    };
+    let confirm_label = if closing { "Closing…" } else { close.verb };
+    let confirm = row()
+        .key(dialog_key(target, action, "confirm"))
+        .role("button")
+        .label(confirm_label)
+        .description(format!("{} {scope}. {reason}", close.verb))
+        .focusable(true)
+        .focus_ring(2.0, -2.0, p.ring)
+        .h(32.0)
+        .px(12.0)
+        .center_y()
+        .radius(8.0)
+        .fill(p.destructive)
+        .child(
+            text(confirm_label)
+                .font(SM_MEDIUM)
+                .color(rune::Color::WHITE),
+        );
+    let confirm = if ready {
+        let own = target.clone();
+        confirm.on_press(move |s: &mut Shell, _: &mut Tx| s.confirm_upkeep(&own, action))
+    } else {
+        confirm.aria_disabled(true).focusable(false).opacity(0.64)
+    };
+    let buttons = row().justify_end().gap(8.0).child(cancel_button)
+        .children((unsettled && apply.failure.is_some()).then(|| {
+            let own = target.clone();
+            small_dialog_button(dialog_key(target, action, "dismiss"), "Dismiss", "After inspecting the original Board and Archived, forget this uncertain reply. Sends no close request.", p)
+                .on_press(move |s: &mut Shell, _: &mut Tx| s.dismiss_upkeep(&own, action))
+        })).child(confirm);
+    let x = close_x(
+        target,
+        action,
+        "Closes this confirmation when no close is in progress.",
+        p,
+    );
+    let x = if closing {
+        x.aria_disabled(true).focusable(false).opacity(0.64)
+    } else {
+        x.on_press(cancel)
+    };
+    overlay(
+        frame
+            .child(footer(p, buttons).key(dialog_key(target, action, "footer")))
+            .child(x),
+        action,
+        p,
+    )
+}
+
 /// `DialogFooter`: `border-t bg-muted/72 px-6 py-4`, its buttons at the end.
 fn footer(p: &Palette, buttons: El) -> El {
     buttons
@@ -1972,15 +2177,37 @@ pub fn success_toasts(s: &Shell, p: &Palette) -> Option<El> {
         let target = &toast.target;
         let action = toast.action;
         let scope = target.clone();
-        let title = format!("{} done", action.label());
+        let title = toast.close.as_ref().map_or_else(
+            || format!("{} done", action.label()),
+            |close| {
+                format!(
+                    "{} {}",
+                    if close.verb == "Stop" {
+                        "Stopped"
+                    } else {
+                        "Retired"
+                    },
+                    close.name
+                )
+            },
+        );
+        let description = toast.close.as_ref().map_or_else(
+            || format!("{} for {} on host {}.", title, target.session, target.host),
+            |close| {
+                format!(
+                    "{title} ({}, {}) in {} on host {}. Its chat stays readable under Archived.",
+                    close.role,
+                    target.worker.as_deref().unwrap_or_default(),
+                    target.session,
+                    target.host
+                )
+            },
+        );
         let mut card = col()
             .key(dialog_key(target, action, "done"))
             .role("status")
             .label(title.clone())
-            .description(format!(
-                "{} for {} on host {}.",
-                title, target.session, target.host
-            ))
+            .description(description)
             .padding(14.0)
             .gap(2.0)
             .radius(8.0)

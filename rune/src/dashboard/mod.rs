@@ -79,7 +79,7 @@ pub struct Dashboard {
     /// whichever dialog is open when it lands.
     pub applies: HashMap<(Target, Upkeep), Apply>,
     successes: Vec<Success>,
-    success_focus: Option<(Target, String)>,
+    success_focus: Option<(Target, String, Option<Target>)>,
 }
 
 /// One effort's Archive: its write until settled, then what came of it.
@@ -91,6 +91,8 @@ pub struct Apply {
     pub failure: Option<String>,
     /// `Cleanup results`: each resource applied, stale or failed, when any was not applied.
     pub outcomes: Vec<String>,
+    close: Option<crate::worker_actions::CloseTarget>,
+    focus_origin: Option<Target>,
 }
 
 /// Completed owner operations appear as a scoped success toast for five seconds, as the
@@ -99,6 +101,7 @@ pub struct Apply {
 struct Success {
     target: Target,
     action: Upkeep,
+    close: Option<crate::worker_actions::CloseTarget>,
     lines: Vec<String>,
     since: Option<f64>,
     visible: bool,

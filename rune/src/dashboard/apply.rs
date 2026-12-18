@@ -6,7 +6,14 @@
 use super::{Apply, Upkeep};
 use crate::Shell;
 use crate::engine::recovery::{Rejected, State, Submission};
-use crate::model::Target;
+use crate::model::{Selection, Target};
+
+fn selected_identity(s: &Shell) -> Option<&Target> {
+    match &s.nav.selection {
+        Selection::Open(target) | Selection::Unresolved(target, _) => Some(target),
+        Selection::None => None,
+    }
+}
 
 fn same_upkeep(entry: &Submission, target: &Target, action: Upkeep) -> bool {
     entry.op == "upkeep.apply"
@@ -38,6 +45,14 @@ impl Shell {
         let Some(Ok(params)) = self.dashboard.archive_request(shown) else {
             return;
         };
+        let close = self
+            .dashboard
+            .exact_close
+            .clone()
+            .filter(|close| close.target == *shown);
+        let focus_origin = close
+            .as_ref()
+            .and_then(|_| selected_identity(self).cloned());
         let Some(live) = &mut self.live else { return };
         if let Some(open) = live.client.submissions().iter().find(|e| {
             e.op == "upkeep.apply"
@@ -48,6 +63,8 @@ impl Shell {
             let same_action = same_upkeep(open, shown, action);
             self.dashboard.applies.insert(key, Apply {
                 id: same_action.then(|| open.id.clone()),
+                close: close.clone(),
+                focus_origin,
                 failure: Some(format!("An earlier upkeep ({}) of this effort is unconfirmed. Inspect the resources before applying anything else.", open.params["action"].as_str().unwrap_or_default())),
                 ..Apply::default()
             });
@@ -58,9 +75,13 @@ impl Shell {
         let entry = match live.client.submit(&shown.host, "upkeep.apply", params) {
             Ok(id) => Apply {
                 id: Some(id),
+                close,
+                focus_origin,
                 ..Apply::default()
             },
             Err(Rejected::Unconfirmed(_)) => Apply {
+                close,
+                focus_origin,
                 failure: Some(format!(
                     "An earlier {} of this effort is not confirmed. Check the effort’s blocks and worktrees before confirming again.",
                     action.label()
@@ -68,6 +89,8 @@ impl Shell {
                 ..Apply::default()
             },
             Err(Rejected::NotSent(code)) => Apply {
+                close,
+                focus_origin,
                 failure: Some(format!("{} failed: not sent ({code}).", action.label())),
                 ..Apply::default()
             },
@@ -117,8 +140,15 @@ impl Shell {
     /// Toast expiry and initial dialog focus restoration happen on the UI transaction.
     pub(crate) fn poll_upkeep_success(&mut self, now: f64, tx: &mut rune::Tx) -> bool {
         let mut changed = false;
-        if let Some((target, opener)) = self.dashboard.success_focus.take() {
-            if self.nav.open_target() == Some(&target) {
+        if let Some((target, opener, origin)) = self.dashboard.success_focus.take() {
+            if target.worker.is_some() && selected_identity(self) == origin.as_ref() {
+                let focus = if self.nav.worker(&target).is_some() {
+                    opener
+                } else {
+                    Target::session(&target.host, &target.session).key("session")
+                };
+                tx.focus(focus, false);
+            } else if target.worker.is_none() && self.nav.open_target() == Some(&target) {
                 tx.focus(opener, false);
             }
             changed = true;
@@ -245,18 +275,37 @@ impl Shell {
             }
             // Lost while it ran: it may have archived. Nothing is resent.
             Some(_) => {
-                entry.failure = Some(format!(
-                    "{}’s reply was lost while it ran, so it may have changed resources. Check the effort’s blocks and worktrees, then dismiss this.",
-                    action.label()
-                ));
+                entry.failure = Some(if let Some(close) = &entry.close {
+                    format!(
+                        "The reply for {} ({}) on host {} was lost. Check the original Board and Archived before dismissing. Nothing is sent again.",
+                        close.name,
+                        target.worker.as_deref().unwrap_or_default(),
+                        target.host
+                    )
+                } else {
+                    format!(
+                        "{}’s reply was lost while it ran, so it may have changed resources. Check the effort’s blocks and worktrees, then dismiss this.",
+                        action.label()
+                    )
+                });
             }
         }
         if let Some(lines) = completed {
+            let close = entry.close.clone();
+            let focus_origin = entry.focus_origin.clone();
+            let lines = if close.is_some() {
+                vec!["Its chat stays readable under Archived.".into()]
+            } else {
+                lines
+            };
+            if close.is_some() {
+                self.worker_selection.forget_target(target);
+            }
             if self.showing(target, action) {
                 self.dashboard.archive = None;
                 self.dashboard.reading = false;
                 if let Some(opener) = self.dashboard.upkeep_opener.take() {
-                    self.dashboard.success_focus = Some((target.clone(), opener));
+                    self.dashboard.success_focus = Some((target.clone(), opener, focus_origin));
                 }
             }
             self.dashboard
@@ -265,6 +314,7 @@ impl Shell {
             self.dashboard.successes.push(super::Success {
                 target: target.clone(),
                 action,
+                close,
                 lines,
                 since: None,
                 visible: true,
