@@ -61,6 +61,16 @@ impl Shell {
         else {
             return;
         };
+        // The read-only report chip remains available while its File is shown.
+        // Selecting it again focuses the existing File instead of replacing its scroll.
+        if self
+            .archived_report
+            .selection()
+            .is_some_and(|file| file.target == *target && file.path == path)
+        {
+            tx.focus_when_shown(target.key("archived-report-file-close"), true);
+            return;
+        }
         let selection = Selection {
             target: target.clone(),
             effort: target.session.clone(),
@@ -235,13 +245,32 @@ pub(crate) fn panel(
         "{} in effort {} on host {}",
         archive.row.block_name, target.session, target.host
     );
-    let prefs = &s.appearance.prefs;
-    let size = f32::from(prefs.size_code) / prefs.text_scale();
     let content = crate::file_inspector::view::region(
         &s.archived_report,
         p,
-        size,
-        |body| report_markdown(body, target, &context, size, p),
+        |body, view| report_markdown(s, body, target, &context, view, p),
+        |path, body| {
+            let name = path.rsplit('/').next().unwrap_or("").to_ascii_lowercase();
+            let language = match name.as_str() {
+                "dockerfile" | "makefile" => name.as_str(),
+                _ => name
+                    .rsplit_once('.')
+                    .filter(|(stem, _)| !stem.is_empty())
+                    .map_or("text", |(_, ext)| ext),
+            };
+            let language = match language {
+                "mdx" | "mdown" | "mkd" => "markdown",
+                other => other,
+            };
+            crate::code_block::view::source_text(
+                s,
+                target.key("file-source-code"),
+                language,
+                body,
+                true,
+                p,
+            )
+        },
         Shell::archived_report_action,
     )?;
     let header = row()
@@ -321,7 +350,15 @@ pub(crate) fn panel(
     })
 }
 
-fn report_markdown(body: &str, target: &Target, context: &str, size: f32, p: &Palette) -> El {
+fn report_markdown(
+    s: &Shell,
+    body: &str,
+    target: &Target,
+    context: &str,
+    view: u64,
+    p: &Palette,
+) -> El {
+    let identity = format!("archived-report:{view}");
     let prose = |text_body: &str| {
         text(text_body)
             .font(theme::MESSAGE)
@@ -332,24 +369,28 @@ fn report_markdown(body: &str, target: &Target, context: &str, size: f32, p: &Pa
     crate::transcript_markdown::view::render::<Shell>(
         body,
         target,
-        Some("archived-report"),
+        Some(&identity),
         context,
         p,
-        |_, source| {
-            let code = match crate::code_block::parts(source).into_iter().next() {
-                Some(crate::code_block::Part::Code { code, .. }) => code.into_owned(),
-                _ => source.to_owned(),
-            };
-            text(code)
-                .w_full()
-                .font(
-                    rune::tok::TextStyle::new(size, 400.0)
-                        .lh(size * 1.375)
-                        .family(rune::tok::Family::Mono),
-                )
-                .color(p.fg)
-                .wrap_anywhere()
-                .selectable(true)
+        |ordinal, source| match crate::code_block::parts(source).as_slice() {
+            [
+                crate::code_block::Part::Code {
+                    language,
+                    code,
+                    settled,
+                },
+            ] => crate::code_block::view::block(
+                s,
+                format!("{}:{view}:{ordinal}", target.key("file-code-block")),
+                ordinal,
+                language,
+                code,
+                *settled,
+                context,
+                "File pane",
+                p,
+            ),
+            _ => prose(source),
         },
     )
     .unwrap_or_else(|| prose(body))

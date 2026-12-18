@@ -24,8 +24,8 @@ pub type Dispatch<S> = fn(&mut S, u64, Action, &mut Tx);
 pub fn region<S: 'static>(
     inspector: &Inspector,
     p: &Palette,
-    code_font_px: f32,
-    markdown: impl FnOnce(&str) -> El,
+    markdown: impl FnOnce(&str, u64) -> El,
+    source_view: impl FnOnce(&str, &str) -> El,
     dispatch: Dispatch<S>,
 ) -> Option<El> {
     let file = inspector.open.as_ref()?;
@@ -149,20 +149,15 @@ pub fn region<S: 'static>(
         Body::Ready(file_data) => {
             let rendered = file.markdown() && !file.source;
             let inner = match &file_data.content {
-                Content::Text { text: source, .. } if rendered => {
-                    col().w_full().px(16.0).py(12.0).child(markdown(source))
-                }
+                Content::Text { text: source, .. } if rendered => col()
+                    .w_full()
+                    .px(16.0)
+                    .py(12.0)
+                    .child(markdown(source, file.view)),
                 Content::Text { text: source, .. } => col().w_full().px(12.0).py(4.0).child(
-                    text(source)
+                    source_view(file.display_path(), source)
                         .w_full()
-                        .font(
-                            TextStyle::new(code_font_px, 400.0)
-                                .lh(code_font_px * 1.375)
-                                .family(Family::Mono),
-                        )
-                        .color(p.fg)
-                        .wrap_anywhere()
-                        .selectable(true),
+                        .wrap_anywhere(),
                 ),
                 #[cfg(test)]
                 Content::Image(pixels) => {
@@ -179,7 +174,6 @@ pub fn region<S: 'static>(
                     )
                 }
             };
-            let mode = if rendered { "rendered" } else { "source" };
             col()
                 .key(target.key("file-content"))
                 .role("group")
@@ -189,11 +183,10 @@ pub fn region<S: 'static>(
                 .w_full()
                 .child(
                     col()
-                        .key(format!(
-                            "{}:{}:{mode}",
-                            target.key("file-scroll"),
-                            file.view
-                        ))
+                        // Both views occupy React's same ScrollArea. A new file
+                        // selection has a fresh identity, while its view toggle
+                        // retains the current vertical offset.
+                        .key(format!("{}:{}", target.key("file-scroll"), file.view))
                         .grow(1.0)
                         .min_h(0.0)
                         .w_full()
@@ -246,7 +239,14 @@ fn header<S: 'static>(
                 .min_w(0.0)
                 .gap(8.0)
                 .items_baseline()
-                .child(text(name).font(XS_MEDIUM).color(p.fg).truncate().min_w(0.0))
+                .child(
+                    text(name)
+                        .font(XS_MEDIUM)
+                        .color(p.fg)
+                        .truncate()
+                        .shrink_by(0.0)
+                        .max_w_frac(0.65),
+                )
                 .child(
                     text(dir)
                         .font(DIRECTORY)
@@ -271,7 +271,11 @@ fn header<S: 'static>(
             .size(32.0, 24.0)
             .checked(active)
             .fill(if active {
-                if p.dark { p.input.alpha(0.72) } else { p.bg }
+                if p.dark {
+                    p.input.alpha(p.input.a * 0.72)
+                } else {
+                    p.bg
+                }
             } else {
                 p.input.alpha(0.0)
             })
@@ -290,7 +294,7 @@ fn header<S: 'static>(
                 .padding(2.0)
                 .gap(2.0)
                 .radius(8.0)
-                .fill(p.input.alpha(0.4))
+                .fill(p.input.alpha(p.input.a * 0.4))
                 .child(toggle(
                     "file-rendered",
                     "Rendered",

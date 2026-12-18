@@ -670,7 +670,11 @@ fn archived_report_opens_the_exact_owner_file_and_closes_independently_of_chat()
     let copy = format!("{base}:copy");
     assert_eq!(node(&nodes, &wrap).unwrap()["name"], "Disable line wrap");
     assert_eq!(node(&nodes, &copy).unwrap()["name"], "Copy code");
-    assert!(!nodes.iter().any(|n| n["name"] == "Run in a new shell block"));
+    assert!(
+        !nodes
+            .iter()
+            .any(|n| n["name"] == "Run in a new shell block")
+    );
     act(&mut rt, &wrap, Action::Click);
     assert_eq!(node(&tree(&rt), &wrap).unwrap()["name"], "Wrap lines");
     act(&mut rt, &copy, Action::Click);
@@ -694,8 +698,12 @@ fn archived_report_opens_the_exact_owner_file_and_closes_independently_of_chat()
         })
         .collect();
     assert!(source_ink.iter().any(|(text, _)| text.contains('#')));
-    assert!(source_ink.iter().any(|(_, color)| *color != source_ink[0].1),
-        "Markdown source has no syntax color distinctions");
+    assert!(
+        source_ink
+            .iter()
+            .any(|(_, color)| *color != source_ink[0].1),
+        "Markdown source has no syntax color distinctions"
+    );
     assert!(
         !tree(&rt)
             .iter()
@@ -722,7 +730,10 @@ fn archived_report_opens_the_exact_owner_file_and_closes_independently_of_chat()
     let header = rect(&rt, &studio.key("archived-header"));
     let closed = node(&tree(&rt), &studio.key("archived-closed")).unwrap();
     assert!(closed["name"].as_str().unwrap().contains("Read-only"));
-    assert!(report[1] > header[1] + 400.0, "Read-only report chip belongs below the transcript");
+    assert!(
+        report[1] > header[1] + 400.0,
+        "Read-only report chip belongs below the transcript"
+    );
     assert_eq!(read(&mut rt, |s| s.nav.selection.clone()), selected);
     assert_eq!(
         requests(&log)

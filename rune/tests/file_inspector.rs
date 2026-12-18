@@ -137,12 +137,21 @@ fn render(s: &Harness, _: &mut Cx<Harness>) -> El {
             .children(file_inspector::view::region(
                 &s.inspector,
                 &theme::Palette::new(false),
-                13.0,
-                |markdown| {
+                |markdown, _| {
                     let (heading, rest) = markdown.split_once('\n').unwrap_or((markdown, ""));
                     col()
                         .child(text(heading.trim_start_matches("# ")).font(theme::SM_MEDIUM))
                         .child(text(rest).font(theme::MESSAGE).wrap())
+                },
+                |_, source| {
+                    text(source)
+                        .font(
+                            rune::tok::TextStyle::new(13.0, 400.0)
+                                .lh(13.0 * 1.375)
+                                .family(rune::tok::Family::Mono),
+                        )
+                        .color(theme::Palette::new(false).fg)
+                        .selectable(true)
                 },
                 |s: &mut Harness, view, action, tx: &mut Tx| {
                     tx.instant();
@@ -483,7 +492,10 @@ fn markdown_source_and_rendered_share_the_current_files_scroll_offset() {
         update(rt, |s| {
             let read = s
                 .inspector
-                .open(selection("studio", Origin::Live, REPORT), owner("studio", 1))
+                .open(
+                    selection("studio", Origin::Live, REPORT),
+                    owner("studio", 1),
+                )
                 .unwrap();
             assert!(s.inspector.complete(&read, Ok(report(&source, false))));
         });
@@ -510,12 +522,21 @@ fn markdown_source_and_rendered_share_the_current_files_scroll_offset() {
     open(&mut rt);
     seek(&mut rt, 400.0);
     click(&mut rt, &studio, "file-source");
-    assert!((offset(&rt) - 400.0).abs() < 1.0, "Source reset the File scroll");
+    assert!(
+        (offset(&rt) - 400.0).abs() < 1.0,
+        "Source reset the File scroll"
+    );
     seek(&mut rt, 650.0);
     click(&mut rt, &studio, "file-rendered");
-    assert!((offset(&rt) - 650.0).abs() < 1.0, "Rendered reset the File scroll");
+    assert!(
+        (offset(&rt) - 650.0).abs() < 1.0,
+        "Rendered reset the File scroll"
+    );
     open(&mut rt);
-    assert!(offset(&rt).abs() < 1.0, "A different File lifetime inherited scroll");
+    assert!(
+        offset(&rt).abs() < 1.0,
+        "A different File lifetime inherited scroll"
+    );
 }
 
 #[test]

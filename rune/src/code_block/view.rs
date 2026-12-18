@@ -77,6 +77,7 @@ pub fn message(
                     code,
                     *settled,
                     to,
+                    "transcript",
                     p,
                 )
             } else {
@@ -113,6 +114,7 @@ pub fn message(
                     &code,
                     settled,
                     to,
+                    "transcript",
                     p,
                 )
             }
@@ -146,7 +148,7 @@ fn prose(body: &str, key: String, p: &Palette) -> El {
 /// `--contrast-foreground` at 72 %), then the code with `pre`'s `0.8rem 0.9rem` padding,
 /// wrapped (`pre-wrap`, `overflow-wrap: anywhere`) or scrolling sideways.
 #[allow(clippy::too_many_arguments)]
-fn block(
+pub(crate) fn block(
     s: &Shell,
     key: String,
     ordinal: usize,
@@ -154,6 +156,7 @@ fn block(
     code: &str,
     settled: bool,
     to: &str,
+    surface: &str,
     p: &Palette,
 ) -> El {
     let wrapped = s.code.wrapped(&key);
@@ -218,7 +221,7 @@ fn block(
         format!("{key}:wrap"),
         if wrapped { "Disable line wrap" } else { "Wrap lines" },
         format!(
-            "Wraps the long lines of {name} from {to} to the transcript's width; off, the block scrolls sideways. Changes only this window's view."
+            "Wraps the long lines of {name} from {to} to the {surface}'s width; off, the block scrolls sideways. Changes only this window's view."
         ),
         &theme::TEXT_WRAP,
         wrapped,
@@ -264,22 +267,7 @@ fn block(
                 .child(wrap)
                 .child(copy),
         );
-    let ink = text(code.to_owned())
-        .key(format!("{key}:code"))
-        .font(code_font(s))
-        .selectable(true)
-        .color(p.fg);
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    let ink = ink.color_spans_shared(s.code.painter.borrow_mut().spans(
-        language,
-        code,
-        settled,
-        if p.dark {
-            super::highlight::Theme::Dark
-        } else {
-            super::highlight::Theme::Light
-        },
-    ));
+    let ink = source_text(s, format!("{key}:code"), language, code, settled, p);
     let code = if wrapped {
         col().px(14.4).py(12.8).child(ink.wrap())
     } else {
@@ -304,6 +292,37 @@ fn block(
         frame.fill(p.secondary).border(1.0, p.border.alpha(0.7))
     }
     .border_layout()
+}
+
+/// The selectable, syntax-colored source is shared by fences and the read-only File source
+/// surface. Large or unsupported sources retain the exact text and fall back to plain ink.
+pub(crate) fn source_text(
+    s: &Shell,
+    key: String,
+    language: &str,
+    source: &str,
+    settled: bool,
+    p: &Palette,
+) -> El {
+    let ink = text(source.to_owned())
+        .key(key)
+        .font(code_font(s))
+        .selectable(true)
+        .color(p.fg);
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    let ink = ink.color_spans_shared(s.code.painter.borrow_mut().spans(
+        language,
+        source,
+        settled,
+        if p.dark {
+            super::highlight::Theme::Dark
+        } else {
+            super::highlight::Theme::Light
+        },
+    ));
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    let _ = (language, settled);
+    ink
 }
 
 /// `Button size="icon-xs"` (24 at `sm`, its icon `size-3`): `secondary` while `pressed`, else
