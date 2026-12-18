@@ -3,6 +3,7 @@
 
 use rune::{El, SecretInput, SecretString, TextEdit, Tx, col, row, secret_input, text, text_input};
 
+use crate::engine::connections::{normalize_origin, valid_name};
 use crate::settings::view::{button, input};
 use crate::theme::{Palette, SM, XS, XS_MEDIUM};
 
@@ -86,15 +87,24 @@ impl Editor {
     }
 
     fn ready_to_review(&self) -> bool {
-        !self.name().is_empty() && !self.address.text.trim().is_empty()
+        matches!(self.change, Change::Remove(_))
+            || (valid_name(&self.confirmed_name())
+                && normalize_origin(&self.address.text).is_some())
     }
 
     fn confirm(self) -> Option<Intent> {
-        if !self.review || !self.ready_to_review() {
+        if !self.review {
             return None;
         }
         let name = self.confirmed_name();
-        let address = self.address.text.trim().to_owned();
+        let address = if matches!(self.change, Change::Remove(_)) {
+            self.address.text.clone()
+        } else {
+            if !valid_name(&name) {
+                return None;
+            }
+            normalize_origin(&self.address.text)?
+        };
         let mut password = self.password;
         let password = if self.forget {
             Password::Forget
@@ -175,8 +185,9 @@ pub(super) fn dialog<S: 'static>(
             } else {
                 "Any saved bridge password will be kept."
             };
+            let origin = normalize_origin(&editor.address.text).unwrap_or_default();
             format!(
-                "Save the connection for {} on this Mac. {password}",
+                "Save the connection for {} at {origin} on this Mac. {password}",
                 editor.confirmed_name()
             )
         };
@@ -294,6 +305,24 @@ pub(super) fn dialog<S: 'static>(
             }
         })
     });
+    let address_error = (!editor.address.text.trim().is_empty()
+        && normalize_origin(&editor.address.text).is_none())
+        .then(|| {
+            text("Enter an HTTP or HTTPS address with no path, query, or credentials. Use HTTPS outside this Mac or your tailnet.")
+                .key(format!("{key}-address-error"))
+                .role("status")
+                .wrap()
+                .font(XS)
+                .color(p.destructive)
+        });
+    let name_error = (!editor.name().is_empty() && !valid_name(&editor.confirmed_name())).then(|| {
+        text("Use 1–32 letters, digits, or hyphens. Start with a letter or digit and choose a name other than local.")
+            .key(format!("{key}-name-error"))
+            .role("status")
+            .wrap()
+            .font(XS)
+            .color(p.destructive)
+    });
     let review = button(
         format!("{key}-review"),
         "Review change",
@@ -308,6 +337,8 @@ pub(super) fn dialog<S: 'static>(
     });
     popup
         .child(layout)
+        .children(name_error)
+        .children(address_error)
         .child(field("Password (if the host has one)", password, wide))
         .child(
             text("On the host, rex-effort serve --password show prints its bridge password.")
@@ -383,7 +414,7 @@ mod tests {
         let marker = "synthetic-password-for-headless-test";
         let mut editor = Editor::new(Change::Add);
         editor.name = TextEdit::new("Studio");
-        editor.address = TextEdit::new("http://127.0.0.1:4100");
+        editor.address = TextEdit::new("HTTP://127.0.0.1:4100/");
         editor.password = SecretInput::new(marker);
         let mut window = window(editor);
         window.frame(0.0);

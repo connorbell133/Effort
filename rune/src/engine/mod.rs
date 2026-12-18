@@ -5,6 +5,7 @@
 
 mod board;
 pub mod config;
+pub mod connections;
 mod installed;
 pub mod recovery;
 pub mod transport;
@@ -206,6 +207,12 @@ pub enum Update {
         host: String,
         status: Option<ConnectionStatus>,
     },
+    ConnectionInventory(connections::Inventory),
+    /// The local owner added, removed, or changed a peer's exact committed generation.
+    PeerTopology {
+        host: String,
+        status: Option<ConnectionStatus>,
+    },
     Host {
         host: String,
         status: HostStatus,
@@ -295,6 +302,8 @@ struct Link {
     writes: HashMap<u64, writes::Flight>,
     /// Unanswered settings and project setup calls.
     config: HashMap<u64, config::Pending>,
+    /// New refreshes supersede earlier local inventory reads.
+    connection_inventory: Option<u64>,
 }
 
 /// The desktop keeps the last 400 lines of a screen.
@@ -332,6 +341,20 @@ impl Reads {
         self.load_selection()
     }
 
+    fn read_connections(&mut self) {
+        if !self.offers("local", connections::READ) {
+            return;
+        }
+        let link = self
+            .links
+            .get_mut("local")
+            .expect("offers found the local owner");
+        link.last_id += 1;
+        link.connection_inventory = Some(link.last_id);
+        let frame = link.frame(link.last_id, connections::READ, &json!({}));
+        self.outgoing.push(("local".into(), frame.to_string()));
+    }
+
     pub fn line(&mut self, host: &str, line: &str) -> Vec<Update> {
         let Ok(mut frame) = serde_json::from_str::<Value>(line) else {
             return vec![];
@@ -347,6 +370,16 @@ impl Reads {
         let Some(link) = self.links.get_mut(host) else {
             return vec![];
         };
+        if host == "local"
+            && link.connection_inventory.is_some()
+            && frame["id"].as_u64() == link.connection_inventory
+        {
+            link.connection_inventory = None;
+            return connections::Inventory::parse(&frame["result"])
+                .map(Update::ConnectionInventory)
+                .into_iter()
+                .collect();
+        }
         if host != "local"
             && let Some(status) = frame.get("connectionStatus")
         {
@@ -485,6 +518,7 @@ impl Reads {
             return vec![];
         };
         link.ping = None;
+        link.connection_inventory = None;
         link.operations.clear();
         link.archive_transcript_scope = false;
         for board in link.boards.values_mut() {
@@ -497,6 +531,17 @@ impl Reads {
             updates.push(Update::Submissions);
         }
         updates.extend(self.lose_config(host));
+        updates
+    }
+
+    /// Retire the entire host link, including calls that are still waiting for the journal.
+    fn retire_peer(&mut self, host: &str) -> Vec<Update> {
+        let mut updates = self.closed(host);
+        self.links.remove(host);
+        self.outgoing.retain(|(owner, _)| owner != host);
+        if self.refuse_undispatched(host) {
+            updates.push(Update::Submissions);
+        }
         updates
     }
 

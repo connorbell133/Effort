@@ -1,7 +1,7 @@
 //! One installed relay process per host, all feeding one queue that [`Client`] drains, so view
 //! updates are applied one at a time on the owner's thread.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::Child;
@@ -13,36 +13,54 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use super::connections::{Inventory, Selector};
 use super::recovery::{self, Rejected, Store, Submission};
-use super::{Reads, Update};
+use super::{ConnectionStatus, HostStatus, Reads, Update};
 use crate::model::Target;
 
 const RECONNECT: Duration = Duration::from_millis(500);
 
 enum Incoming {
+    Relay {
+        host: String,
+        connection: Arc<Connection>,
+        event: RelayEvent,
+    },
+    /// The journal writer made this generation durable, or failed to.
+    Saved(u64, bool),
+}
+
+enum RelayEvent {
     /// The queue of lines for this relay's writer thread.
     Opened(Sender<String>),
     Line(String),
     Closed,
-    /// The journal writer made this generation durable, or failed to.
-    Saved(u64, bool),
 }
 
 // The protocol tests build this module without the app.
 #[allow(unused_imports)]
 pub use super::installed::{
-    RELAY_FLAG, bundled, desktop_folders, host_relays, installed_relay, is_desktop, run_relay,
-    staged_hosts, terminal_helper,
+    HostRelay, RELAY_FLAG, bundled, desktop_folders, host_relay, installed_relay, is_desktop,
+    legacy_host_names, run_relay, staged_hosts, terminal_helper,
 };
 
 pub struct Client {
     reads: Reads,
     writers: HashMap<String, Sender<String>>,
-    incoming: Receiver<(String, Incoming)>,
-    connections: Vec<Arc<Connection>>,
+    incoming: Receiver<Incoming>,
+    connections: HashMap<String, Arc<Connection>>,
+    peers: Option<Peers>,
     /// For the journal writer's reports: the same queue and wake the relays use.
-    report: Sender<(String, Incoming)>,
+    report: Sender<Incoming>,
     wake: Arc<dyn Fn() + Send + Sync>,
+}
+
+struct Peers {
+    launcher: HostRelay,
+    /// Legacy peers are present with no committed selector until the first ready snapshot.
+    active: BTreeMap<String, Option<Selector>>,
+    staged: HashSet<String>,
+    committed: bool,
 }
 
 /// The relay process one host currently runs. Shutting it down is final.
@@ -56,6 +74,12 @@ struct Process {
 }
 
 impl Connection {
+    fn shutdown(&self) {
+        let mut process = self.lock();
+        process.shut_down = true;
+        Self::stop(&mut process);
+    }
+
     fn lock(&self) -> MutexGuard<'_, Process> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -71,10 +95,8 @@ impl Connection {
 
 impl Drop for Client {
     fn drop(&mut self) {
-        for connection in &self.connections {
-            let mut process = connection.lock();
-            process.shut_down = true;
-            Connection::stop(&mut process);
+        for connection in self.connections.values() {
+            connection.shutdown();
         }
     }
 }
@@ -88,23 +110,135 @@ impl Client {
         let (send, incoming) = channel();
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
         let reads = Reads::new(hosts.iter().map(|(host, _)| host.clone()));
-        let connections = hosts
-            .into_iter()
-            .map(|(host, argv)| {
-                let connection = Arc::new(Connection::default());
-                let (owned, send, wake) = (connection.clone(), send.clone(), wake.clone());
-                thread::spawn(move || relay(host, argv, &owned, send, &*wake));
-                connection
-            })
-            .collect();
-        Self {
+        let mut client = Self {
             reads,
             writers: HashMap::new(),
             incoming,
-            connections,
+            connections: HashMap::new(),
+            peers: None,
             report: send,
             wake,
+        };
+        for (host, argv) in hosts {
+            client.start_relay(host, argv);
         }
+        client
+    }
+
+    pub fn manage_peers(
+        &mut self,
+        launcher: HostRelay,
+        legacy: impl IntoIterator<Item = String>,
+        staged: impl IntoIterator<Item = String>,
+    ) {
+        self.peers = Some(Peers {
+            launcher,
+            active: legacy.into_iter().map(|name| (name, None)).collect(),
+            staged: staged.into_iter().collect(),
+            committed: false,
+        });
+    }
+
+    /// Refresh after a confirmation's known receipt or a local config event.
+    pub fn refresh_connections(&mut self) {
+        if self.peers.is_some() {
+            self.reads.read_connections();
+            self.flush();
+        }
+    }
+
+    fn start_relay(&mut self, host: String, argv: Vec<String>) {
+        let connection = Arc::new(Connection::default());
+        if let Some(old) = self.connections.insert(host.clone(), connection.clone()) {
+            old.shutdown();
+        }
+        let (send, wake) = (self.report.clone(), self.wake.clone());
+        thread::spawn(move || relay(host, argv, &connection, send, &*wake));
+    }
+
+    fn retire_peer(&mut self, host: &str) -> Vec<Update> {
+        if let Some(connection) = self.connections.remove(host) {
+            connection.shutdown();
+        }
+        self.writers.remove(host);
+        self.reads.retire_peer(host)
+    }
+
+    fn reconcile_peers(&mut self, inventory: &Inventory) -> Vec<Update> {
+        let Some(peers) = &mut self.peers else {
+            return vec![];
+        };
+        let desired: BTreeMap<_, _> = match inventory {
+            Inventory::Ready(snapshot) => {
+                peers.committed = true;
+                snapshot
+                    .rows
+                    .iter()
+                    .filter_map(|(name, row)| {
+                        let url = row.url.as_ref()?;
+                        if peers.staged.contains(name) {
+                            return None;
+                        }
+                        Some((
+                            name.clone(),
+                            (
+                                Selector {
+                                    owner_id: snapshot.owner_id.clone(),
+                                    revision: row.revision,
+                                },
+                                url,
+                            ),
+                        ))
+                    })
+                    .collect()
+            }
+            Inventory::Disabled if peers.committed => BTreeMap::new(),
+            Inventory::Disabled => return vec![],
+        };
+
+        let mut retired = Vec::new();
+        peers.active.retain(|name, old| {
+            let same = desired
+                .get(name)
+                .is_some_and(|(selector, _)| old.as_ref() == Some(selector));
+            if !same {
+                retired.push(name.clone());
+            }
+            same
+        });
+        let additions: Vec<_> = desired
+            .into_iter()
+            .filter(|(name, _)| !peers.active.contains_key(name))
+            .map(|(name, (selector, url))| {
+                let argv = peers.launcher.argv(&name, Some(&selector));
+                (name, selector, url, argv)
+            })
+            .collect();
+        peers.active.extend(
+            additions
+                .iter()
+                .map(|(name, selector, _, _)| (name.clone(), Some(selector.clone()))),
+        );
+
+        let mut updates = Vec::new();
+        for host in retired {
+            updates.extend(self.retire_peer(&host));
+            if !additions.iter().any(|(name, _, _, _)| *name == host) {
+                updates.push(Update::PeerTopology { host, status: None });
+            }
+        }
+        for (host, _, url, argv) in additions {
+            self.reads.links.insert(host.clone(), Default::default());
+            self.start_relay(host.clone(), argv);
+            updates.push(Update::PeerTopology {
+                host,
+                status: Some(ConnectionStatus {
+                    url: Some(url.clone()),
+                    ..Default::default()
+                }),
+            });
+        }
+        updates
     }
 
     pub fn select(&mut self, target: Target) -> Vec<Update> {
@@ -169,10 +303,7 @@ impl Client {
     ) -> Result<(), String> {
         let (report, wake) = (self.report.clone(), self.wake.clone());
         let store = Store::background(path.clone(), write, move |generation, written| {
-            if report
-                .send((String::new(), Incoming::Saved(generation, written)))
-                .is_ok()
-            {
+            if report.send(Incoming::Saved(generation, written)).is_ok() {
                 wake();
             }
         });
@@ -229,8 +360,8 @@ impl Client {
     /// Applies everything that has arrived, without blocking.
     pub fn poll(&mut self) -> Vec<Update> {
         let mut updates = vec![];
-        while let Ok((host, incoming)) = self.incoming.try_recv() {
-            updates.extend(self.apply(host, incoming));
+        while let Ok(incoming) = self.incoming.try_recv() {
+            updates.extend(self.apply(incoming));
         }
         updates
     }
@@ -245,27 +376,57 @@ impl Client {
     /// Blocks for the next arrival, for headless checks. `None` when nothing came in time.
     #[allow(dead_code)]
     pub fn wait(&mut self, timeout: Duration) -> Option<Vec<Update>> {
-        let (host, incoming) = self.incoming.recv_timeout(timeout).ok()?;
-        Some(self.apply(host, incoming))
+        let incoming = self.incoming.recv_timeout(timeout).ok()?;
+        Some(self.apply(incoming))
     }
 
-    fn apply(&mut self, host: String, incoming: Incoming) -> Vec<Update> {
-        let updates = match incoming {
-            Incoming::Opened(writer) => {
-                self.writers.insert(host, writer);
-                vec![]
-            }
-            Incoming::Line(line) => self.reads.line(&host, &line),
-            Incoming::Closed => {
-                self.writers.remove(&host);
-                let mut updates = self.reads.closed(&host);
-                if host != "local" {
-                    updates.push(Update::Connection { host, status: None });
+    fn apply(&mut self, incoming: Incoming) -> Vec<Update> {
+        let mut updates = match incoming {
+            Incoming::Relay {
+                host,
+                connection,
+                event,
+            } => {
+                if !self
+                    .connections
+                    .get(&host)
+                    .is_some_and(|current| Arc::ptr_eq(current, &connection))
+                {
+                    return vec![];
                 }
-                updates
+                match event {
+                    RelayEvent::Opened(writer) => {
+                        self.writers.insert(host, writer);
+                        vec![]
+                    }
+                    RelayEvent::Line(line) => self.reads.line(&host, &line),
+                    RelayEvent::Closed => {
+                        self.writers.remove(&host);
+                        let mut updates = self.reads.closed(&host);
+                        if host != "local" {
+                            updates.push(Update::Connection { host, status: None });
+                        }
+                        updates
+                    }
+                }
             }
             Incoming::Saved(generation, written) => self.reads.saved(generation, written),
         };
+        if updates.iter().any(|update| match update {
+            Update::Host {
+                host,
+                status: HostStatus::Ready | HostStatus::RexDown,
+            }
+            | Update::ConfigChanged { host } => host == "local",
+            _ => false,
+        }) {
+            self.refresh_connections();
+        }
+        let peers = updates.iter().find_map(|update| match update {
+            Update::ConnectionInventory(inventory) => Some(self.reconcile_peers(inventory)),
+            _ => None,
+        });
+        updates.extend(peers.into_iter().flatten());
         self.flush();
         updates
     }
@@ -298,12 +459,18 @@ fn write_lines(mut stdin: ChildStdin) -> Sender<String> {
 fn relay(
     host: String,
     argv: Vec<String>,
-    connection: &Connection,
-    send: Sender<(String, Incoming)>,
+    connection: &Arc<Connection>,
+    send: Sender<Incoming>,
     wake: &dyn Fn(),
 ) {
-    let deliver = |incoming| {
-        let delivered = send.send((host.clone(), incoming)).is_ok();
+    let deliver = |event| {
+        let delivered = send
+            .send(Incoming::Relay {
+                host: host.clone(),
+                connection: connection.clone(),
+                event,
+            })
+            .is_ok();
         wake();
         delivered
     };
@@ -328,10 +495,10 @@ fn relay(
         };
         match pipes {
             Ok((stdin, stdout)) => {
-                if deliver(Incoming::Opened(write_lines(stdin))) {
+                if deliver(RelayEvent::Opened(write_lines(stdin))) {
                     for line in BufReader::new(stdout).lines() {
                         let Ok(line) = line else { break };
-                        if !deliver(Incoming::Line(line)) {
+                        if !deliver(RelayEvent::Line(line)) {
                             break;
                         }
                     }
@@ -340,9 +507,179 @@ fn relay(
             }
             Err(error) => eprintln!("{host}: could not start {}: {error}", argv[0]),
         }
-        if !deliver(Incoming::Closed) {
+        if !deliver(RelayEvent::Closed) {
             return;
         }
         thread::sleep(RECONNECT);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const OWNER: &str = "11111111-1111-4111-8111-111111111111";
+    const OTHER: &str = "22222222-2222-4222-8222-222222222222";
+
+    fn snapshot(owner: &str, studio: u64, removed: bool) -> Inventory {
+        Inventory::parse(&json!({
+            "status": "ready", "ownerId": owner, "rows": [
+                { "name": "studio", "url": if removed { None } else { Some("http://127.0.0.1:4110") },
+                  "revision": studio, "passwordPresent": false },
+                { "name": "loft", "url": "http://127.0.0.1:4111",
+                  "revision": 1, "passwordPresent": false },
+                { "name": "staged", "url": "http://127.0.0.1:4112",
+                  "revision": 1, "passwordPresent": true },
+            ],
+        })).unwrap()
+    }
+
+    fn running(client: &mut Client, host: &str) -> u32 {
+        let stop = std::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            if let Some(pid) = client.connections[host]
+                .lock()
+                .child
+                .as_ref()
+                .map(Child::id)
+            {
+                return pid;
+            }
+            assert!(std::time::Instant::now() < stop, "did not start {host}");
+            let _ = client.wait(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn changes_only_the_selected_peer_and_ignores_events_from_retired_children() {
+        let launcher = HostRelay::fixture();
+        let fixture = |name: &str| (name.to_owned(), launcher.argv(name, None));
+        let mut client = Client::connect(
+            vec![fixture("studio"), fixture("staged"), fixture("local")],
+            || {},
+        );
+        let old = client.connections["studio"].clone();
+        let old_pid = running(&mut client, "studio");
+        let staged_pid = running(&mut client, "staged");
+        let local_pid = running(&mut client, "local");
+        client.manage_peers(launcher, ["studio".to_owned()], ["staged".to_owned()]);
+        assert!(client.reconcile_peers(&Inventory::Disabled).is_empty());
+        let first = snapshot(OWNER, 1, false);
+        client.reconcile_peers(&first);
+        assert!(old.lock().child.is_none());
+        assert!(old.lock().shut_down);
+        assert_ne!(running(&mut client, "studio"), old_pid);
+        let studio = client.connections["studio"].clone();
+        let studio_pid = running(&mut client, "studio");
+        let loft_pid = running(&mut client, "loft");
+
+        assert!(client.reconcile_peers(&first).is_empty());
+        assert_eq!(running(&mut client, "studio"), studio_pid);
+        let changed = client.reconcile_peers(&snapshot(OWNER, 2, false));
+        assert!(
+            matches!(&changed[..], [Update::PeerTopology { host, status: Some(_) }] if host == "studio")
+        );
+        assert_ne!(running(&mut client, "studio"), studio_pid);
+        assert_eq!(running(&mut client, "loft"), loft_pid);
+        assert_eq!(running(&mut client, "local"), local_pid);
+        assert_eq!(running(&mut client, "staged"), staged_pid);
+
+        for event in [
+            RelayEvent::Line(r#"{"connectionStatus":{"state":"up"}}"#.into()),
+            RelayEvent::Opened(channel().0),
+            RelayEvent::Closed,
+        ] {
+            assert!(
+                client
+                    .apply(Incoming::Relay {
+                        host: "studio".into(),
+                        connection: studio.clone(),
+                        event,
+                    })
+                    .is_empty()
+            );
+        }
+
+        let changed = client.reconcile_peers(&snapshot(OWNER, 3, true));
+        assert!(
+            matches!(&changed[..], [Update::PeerTopology { host, status: None }] if host == "studio")
+        );
+        assert_eq!(running(&mut client, "loft"), loft_pid);
+        assert!(!client.connections.contains_key("studio"));
+        client.reconcile_peers(&snapshot(OTHER, 3, true));
+        assert_ne!(running(&mut client, "loft"), loft_pid);
+        client.reconcile_peers(&Inventory::Disabled);
+        assert!(!client.connections.contains_key("loft"));
+        assert_eq!(running(&mut client, "staged"), staged_pid);
+    }
+
+    #[test]
+    fn local_config_events_refresh_the_inventory_and_supersede_earlier_reads() {
+        let local = Arc::new(Connection::default());
+        let remote = Arc::new(Connection::default());
+        let mut client = Client::connect(vec![], || {});
+        client.reads = Reads::new(["local".to_owned(), "remote".to_owned()]);
+        client.connections.insert("local".into(), local.clone());
+        client.connections.insert("remote".into(), remote.clone());
+        let (writer, sent) = channel();
+        client.apply(Incoming::Relay {
+            host: "local".into(),
+            connection: local.clone(),
+            event: RelayEvent::Opened(writer),
+        });
+        client.manage_peers(HostRelay::fixture(), [], []);
+        let line = |host: &str, connection: &Arc<Connection>, frame: Value| Incoming::Relay {
+            host: host.into(),
+            connection: connection.clone(),
+            event: RelayEvent::Line(frame.to_string()),
+        };
+        let next = || -> Value { serde_json::from_str(&sent.try_recv().unwrap()).unwrap() };
+        client.apply(line(
+            "local",
+            &local,
+            json!({ "version": 1, "link": "down", "engine": "typescript" }),
+        ));
+        let ping = next();
+        client.apply(line(
+            "local",
+            &local,
+            json!({
+                "id": ping["id"], "result": { "runtime": "typescript", "protocol": {
+                    "version": 1, "operations": ["hosts.connections.read"],
+                }},
+            }),
+        ));
+        let first = next();
+        assert_eq!(first["op"], "hosts.connections.read");
+        assert_eq!(first["params"], json!({}));
+        let config = json!({ "event": { "event": "effort.config_changed" } });
+        client.apply(line("remote", &remote, config.clone()));
+        assert!(sent.try_recv().is_err());
+        client.apply(line("local", &local, config));
+        let newest = next();
+        assert_eq!(newest["op"], first["op"]);
+        assert_ne!(newest["id"], first["id"]);
+        let ready = json!({ "status": "ready", "ownerId": OWNER, "rows": [
+            { "name": "loft", "url": "http://127.0.0.1:4110", "revision": 1, "passwordPresent": false },
+        ] });
+        assert!(
+            client
+                .apply(line(
+                    "local",
+                    &local,
+                    json!({
+                        "id": first["id"], "result": ready,
+                    })
+                ))
+                .is_empty()
+        );
+        assert!(!client.connections.contains_key("loft"));
+        client.apply(line(
+            "local",
+            &local,
+            json!({ "id": newest["id"], "result": ready }),
+        ));
+        assert!(client.connections.contains_key("loft"));
     }
 }

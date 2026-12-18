@@ -387,6 +387,11 @@ impl Shell {
                     };
                 }
                 Update::Sessions { host, sessions } => self.dashboard.listed(host, sessions),
+                Update::PeerTopology { host, .. } => {
+                    self.dashboard.listed(host, &[]);
+                    self.dashboard.homes.retain(|(owner, _), _| owner != host);
+                    self.dashboard.host_left(host);
+                }
                 Update::Diff {
                     target,
                     recorded,
@@ -553,6 +558,32 @@ impl Live {
                         *row = peer_status(row, status.as_ref());
                     }
                 }
+                Update::PeerTopology { host, status } => {
+                    nav.sessions.retain(|session| session.host != host);
+                    self.transcripts.retain(|target, _| target.host != host);
+                    if self
+                        .screen
+                        .as_ref()
+                        .is_some_and(|screen| screen.target.host == host)
+                    {
+                        self.screen = None;
+                        self.screen_at = None;
+                    }
+                    let peers = self.connections.get_or_insert_with(BTreeMap::new);
+                    if let Some(status) = status {
+                        if let Some((_, state)) =
+                            nav.hosts.iter_mut().find(|(name, _)| name == &host)
+                        {
+                            *state = HostState::Unavailable;
+                        } else {
+                            nav.hosts.push((host.clone(), HostState::Unavailable));
+                        }
+                        peers.insert(host, status);
+                    } else {
+                        nav.hosts.retain(|(name, _)| name != &host);
+                        peers.remove(&host);
+                    }
+                }
                 Update::Host { host, status } => {
                     let state = match status {
                         HostStatus::Ready | HostStatus::RexDown => HostState::Available,
@@ -653,6 +684,7 @@ impl Live {
                 }
                 // Settings applies the config ones ([`Shell::apply`]); the dashboard reads previews.
                 Update::Submissions
+                | Update::ConnectionInventory(_)
                 | Update::ArchiveTranscript { .. }
                 | Update::Archived { .. }
                 | Update::Preview { .. }

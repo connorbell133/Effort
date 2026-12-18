@@ -1,25 +1,12 @@
 //! Exercise the private owner contract without connecting to an owner or registering actions.
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
 
 use super::editor::{Change, Intent, Password, SavedHost};
 
-const READ: &str = "hosts.connections.read";
+use crate::engine::connections::{Inventory, READ, Snapshot, revision};
 const EDIT: &str = "hosts.connections.edit";
 const LOOKUP: &str = "hosts.connections.lookup";
-
-struct Row {
-    url: Option<String>,
-    revision: u64,
-    password_present: bool,
-}
-
-struct Snapshot {
-    owner_id: String,
-    rows: BTreeMap<String, Row>,
-}
 
 #[derive(Debug, PartialEq, Eq)]
 enum Outcome {
@@ -46,44 +33,12 @@ struct Pending {
 
 type Call<'a> = dyn FnMut(&str, Value) -> Option<Value> + 'a;
 
-fn revision(value: &Value) -> Option<u64> {
-    value.as_u64().filter(|n| *n <= 9_007_199_254_740_991)
-}
-
 impl Snapshot {
     fn read(call: &mut Call<'_>) -> Option<Self> {
-        let response = call(READ, json!({}))?;
-        if response["status"] != "ready" || response.as_object()?.len() != 3 {
-            return None;
+        match Inventory::parse(&call(READ, json!({}))?)? {
+            Inventory::Ready(snapshot) => Some(snapshot),
+            Inventory::Disabled => None,
         }
-        let owner_id = response["ownerId"].as_str()?.to_owned();
-        let mut rows = BTreeMap::new();
-        for row in response["rows"].as_array()? {
-            if row.as_object()?.len() != 4 {
-                return None;
-            }
-            let url = match &row["url"] {
-                Value::Null if row.get("url").is_some() => None,
-                url => Some(url.as_str()?.to_owned()),
-            };
-            let row_revision = revision(&row["revision"])?;
-            let password_present = row["passwordPresent"].as_bool()?;
-            if (url.is_none() && password_present)
-                || rows
-                    .insert(
-                        row["name"].as_str()?.to_owned(),
-                        Row {
-                            url,
-                            revision: row_revision,
-                            password_present,
-                        },
-                    )
-                    .is_some()
-            {
-                return None;
-            }
-        }
-        Some(Self { owner_id, rows })
     }
 
     fn saved_host(&self, name: &str) -> Option<SavedHost> {
@@ -95,15 +50,9 @@ impl Snapshot {
         })
     }
 
-    /// Use the snapshot from when the editor opened. The caller supplies the canonical origin
-    /// and a freshly minted request ID when the user confirms.
-    fn submit(
-        &self,
-        intent: Intent,
-        request_id: String,
-        canonical_origin: Option<&str>,
-        call: &mut Call<'_>,
-    ) -> EditResult {
+    /// Use the snapshot from when the editor opened and a freshly minted request ID when the
+    /// user confirms. The editor supplies a canonical origin.
+    fn submit(&self, intent: Intent, request_id: String, call: &mut Call<'_>) -> EditResult {
         let existing = self.saved_host(&intent.name);
         let matches_saved_host = |host: &SavedHost| {
             existing.as_ref().is_some_and(|row| {
@@ -127,9 +76,6 @@ impl Snapshot {
         let action = if kind == "remove" {
             json!({ "kind": kind })
         } else {
-            let Some(url) = canonical_origin else {
-                return EditResult::Resolved(Outcome::Unconfirmed);
-            };
             let credential = match intent.password {
                 Password::Keep => json!({ "kind": "keep" }),
                 Password::Forget => json!({ "kind": "forget" }),
@@ -137,7 +83,7 @@ impl Snapshot {
                     secret.expose_secret(|value| json!({ "kind": "change", "value": value.trim() }))
                 }
             };
-            json!({ "kind": kind, "url": url, "credential": credential })
+            json!({ "kind": kind, "url": intent.address, "credential": credential })
         };
         let reply = call(
             EDIT,
@@ -146,7 +92,7 @@ impl Snapshot {
                 "name": pending.name, "expectedRevision": pending.expected_revision, "action": action,
             }),
         );
-        match reply.as_ref().and_then(|reply| pending.outcome(reply)) {
+        match pending.resolve(reply.as_ref(), call) {
             Some(outcome) => EditResult::Resolved(outcome),
             None => EditResult::Lookup(pending),
         }
@@ -184,14 +130,23 @@ impl Pending {
         }
     }
 
+    fn resolve(&self, reply: Option<&Value>, call: &mut Call<'_>) -> Option<Outcome> {
+        let reply = reply?;
+        let outcome = self.outcome(reply)?;
+        if reply["status"] == "known" {
+            // Read the latest inventory. Even a committed receipt cannot select a relay because
+            // another edit may have advanced the row again.
+            call(READ, json!({}));
+        }
+        Some(outcome)
+    }
+
     fn lookup(&self, call: &mut Call<'_>) -> Outcome {
         let reply = call(
             LOOKUP,
             json!({ "ownerId": self.owner_id, "requestId": self.request_id }),
         );
-        reply
-            .as_ref()
-            .and_then(|reply| self.outcome(reply))
+        self.resolve(reply.as_ref(), call)
             .unwrap_or(Outcome::Unconfirmed)
     }
 }
@@ -244,22 +199,23 @@ mod tests {
             Some(read["accepted"][0]["reply"]["result"].clone())
         })
         .unwrap();
-        let result = snapshot.submit(
-            add(Password::Keep),
-            REQUEST.into(),
-            Some(ORIGIN),
-            &mut |op, params| {
-                let request = &edit["accepted"][0]["request"];
-                assert_eq!(request["op"], op);
-                assert_eq!(request["params"], params);
-                None
-            },
-        );
+        let result = snapshot.submit(add(Password::Keep), REQUEST.into(), &mut |op, params| {
+            let request = &edit["accepted"][0]["request"];
+            assert_eq!(request["op"], op);
+            assert_eq!(request["params"], params);
+            None
+        });
         let EditResult::Lookup(pending) = result else {
             panic!("expected a lookup");
         };
+        let mut reads = 0;
         assert_eq!(
             pending.lookup(&mut |op, params| {
+                if op == READ {
+                    reads += 1;
+                    assert_eq!(params, json!({}));
+                    return Some(read["accepted"][0]["reply"]["result"].clone());
+                }
                 let request = &lookup["accepted"][0]["request"];
                 assert_eq!(request["op"], op);
                 assert_eq!(request["params"], params);
@@ -267,6 +223,7 @@ mod tests {
             }),
             Outcome::Committed
         );
+        assert_eq!(reads, 1);
         assert_eq!(
             pending.lookup(&mut |_, _| Some(lookup["invalidResults"][0].clone())),
             Outcome::Unconfirmed
@@ -283,7 +240,6 @@ mod tests {
         let result = snapshot.submit(
             add(Password::Replace(secret)),
             REQUEST.into(),
-            Some(ORIGIN),
             &mut |op, params| {
                 assert_eq!(op, EDIT);
                 assert_eq!(params["expectedRevision"], 9);
@@ -323,7 +279,13 @@ mod tests {
             address: ORIGIN.into(),
             password: Password::Forget,
         };
-        let result = snapshot.submit(edit, REQUEST.into(), Some(ORIGIN), &mut |op, params| {
+        let mut reads = 0;
+        let result = snapshot.submit(edit, REQUEST.into(), &mut |op, params| {
+            if op == READ {
+                reads += 1;
+                assert_eq!(params, json!({}));
+                return None;
+            }
             assert_eq!(op, EDIT);
             assert_eq!(params["expectedRevision"], 4);
             assert_eq!(
@@ -336,13 +298,14 @@ mod tests {
             }}))
         });
         assert!(matches!(result, EditResult::Resolved(Outcome::Conflict)));
+        assert_eq!(reads, 1);
         let remove = Intent {
             change: Change::Remove(snapshot.saved_host("studio").unwrap()),
             name: "studio".into(),
             address: ORIGIN.into(),
             password: Password::Keep,
         };
-        let result = snapshot.submit(remove, REQUEST.into(), None, &mut |op, params| {
+        let result = snapshot.submit(remove, REQUEST.into(), &mut |op, params| {
             assert_eq!(op, EDIT);
             assert_eq!(params["expectedRevision"], 4);
             assert_eq!(params["action"], json!({ "kind": "remove" }));

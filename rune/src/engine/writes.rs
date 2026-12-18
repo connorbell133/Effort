@@ -332,6 +332,21 @@ impl Reads {
         true
     }
 
+    /// A saved connection was removed or replaced before these writes could leave the client.
+    pub(super) fn refuse_undispatched(&mut self, host: &str) -> bool {
+        let (retired, held): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held)
+            .into_iter()
+            .partition(|write| write.host == host);
+        self.held = held;
+        let refused = !retired.is_empty();
+        for write in retired {
+            self.update(&write.flight.submission, |entry| {
+                entry.state = State::Refused("unavailable".into());
+            });
+        }
+        refused
+    }
+
     /// The host can no longer answer what it was sent. True when something was lost.
     pub(super) fn lose_writes(&mut self, host: &str, only_rex: bool) -> bool {
         let Some(link) = self.links.get_mut(host) else {
