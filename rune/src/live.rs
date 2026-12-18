@@ -485,6 +485,7 @@ impl Shell {
         for update in &updates {
             self.composer.update(update);
             self.archived_chat_update(update);
+            self.archived_report_update(update);
             self.inspector.receive(update);
             match update {
                 Update::Workers {
@@ -834,6 +835,11 @@ impl Live {
                 // Settings applies the config ones ([`Shell::apply`]); the dashboard reads previews.
                 Update::Submissions
                 | Update::ArchiveTranscript { .. }
+                | Update::ArchiveReport { .. }
+                | Update::Failed {
+                    read: Read::ArchiveReport { .. },
+                    ..
+                }
                 | Update::Session { .. }
                 | Update::Archived { .. }
                 | Update::Preview { .. }

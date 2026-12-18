@@ -83,6 +83,19 @@ impl Page {
         rows
     }
 
+    pub(crate) fn report_path(&self, target: &crate::model::Target) -> Option<&str> {
+        let block_id = target.worker.as_deref()?;
+        let rows = self
+            .read
+            .get(&(target.host.clone(), target.session.clone()))?;
+        let mut matches = rows.iter().filter(|block| block.id == block_id);
+        let row = matches.next()?;
+        if matches.next().is_some() {
+            return None;
+        }
+        row.report.as_deref().filter(|path| !path.is_empty())
+    }
+
     /// `host` came back: its archives are read again, as the renderer reloads on focus.
     fn forget(&mut self, host: &str) {
         self.asked.retain(|(h, _)| h != host);
@@ -154,18 +167,26 @@ impl Shell {
         let Some(page) = self.archived_page() else {
             return;
         };
-        match update {
+        let (host, session, blocks) = match update {
             Update::Archived {
                 host,
                 session,
                 blocks,
-            } => page.answered(&host, &session, blocks),
+            } => (host, session, blocks),
             Update::Failed {
                 host,
                 read: Read::Archived { session },
                 ..
-            } => page.answered(&host, &session, vec![]),
-            _ => {}
+            } => (host, session, vec![]),
+            _ => return,
+        };
+        page.answered(&host, &session, blocks);
+        if self
+            .archived_report
+            .selection()
+            .is_some_and(|report| report.target.host == host && report.target.session == session)
+        {
+            self.reconcile_archived_report();
         }
     }
 }

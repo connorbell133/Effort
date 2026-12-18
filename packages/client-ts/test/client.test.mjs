@@ -65,12 +65,14 @@ test("inventory, capability flags and examples agree with the portable contracts
     assert.equal(contract.legacy, legacyOperations.includes(op));
     const { accepted, rejected } = json(contract.fixtures);
     for (const { request, reply } of accepted) {
-      const { client, sent, ping, receive } = fixture(t);
+      const { client, sent, ping, receive } = fixture(t, { audience: request.audience });
       const pending = client.requestEngine(op, request.params);
       assert.deepEqual(sent, [wire.discovery[0]]);
       // The discovery example is deliberately a subset. Exercise every manifest
       // example against a peer that advertises the full v1 operation inventory.
-      await ping({ ...current, protocol: { ...current.protocol, operations } });
+      const protocol = { ...current.protocol, operations };
+      if (request.audience) protocol.audiences = [request.audience];
+      await ping({ ...current, protocol });
       const id = sent[1].id;
       assert.deepEqual(sent[1], { ...request, id });
       receive({ ...reply, id });
