@@ -22,7 +22,7 @@ const JOURNALED: [(&str, &[&str]); 6] = [
     ("notes.append", &["effort"]),
     ("queue.start", &["effort", "name", "expectedQueueId"]),
     ("upkeep.apply", &["effort", "action"]),
-    ("checkout.action", &["effort", "action", "path"]),
+    ("checkout.action", &["effort", "action", "path", "name"]),
 ];
 
 pub(super) fn kept(op: &str) -> Option<&'static [&'static str]> {
@@ -38,6 +38,12 @@ pub(super) fn inspect_fields(op: &str, params: &Map<String, Value>) -> Value {
         fields
             .iter()
             .filter_map(|&f| {
+                if op == "checkout.action"
+                    && f == "name"
+                    && params.get("action").and_then(Value::as_str) != Some("fork")
+                {
+                    return None;
+                }
                 let value = params.get(f).filter(|v| v.is_string())?;
                 Some((f.to_owned(), value.clone()))
             })
@@ -182,8 +188,29 @@ pub(super) fn answered(submission: &Submission, result: &Value) -> State {
         // Its per-resource statuses are the outcome, applied or not.
         "upkeep.apply" => result["lines"].is_array() && result["resources"].is_array(),
         "checkout.action" => {
+            let checked_path = if submission.params["action"] == "fork" {
+                // Fork returns the new checkout, not the selected source. The owner receipt
+                // carries the original parent plus its recorded exact name and new path.
+                let source = submission.params["path"].as_str();
+                let name = submission.params["name"].as_str();
+                let destination = result["path"]
+                    .as_str()
+                    .filter(|path| path.starts_with('/') && !path.contains('\0'));
+                source.is_some()
+                    && name.is_some()
+                    && destination.is_some()
+                    && destination != source
+                    && result["parent"] == submission.params["path"]
+                    && result["output"]["parent"] == submission.params["path"]
+                    && result["output"]["name"] == submission.params["name"]
+                    && result["output"]["path"] == result["path"]
+                    && result["exitCode"].as_u64() == Some(0)
+                    && result["conflicts"].as_array().is_some_and(Vec::is_empty)
+            } else {
+                result["path"] == submission.params["path"]
+            };
             let exact = result["command"] == submission.params["action"]
-                && result["path"] == submission.params["path"]
+                && checked_path
                 && matches!(result["exitCode"].as_u64(), Some(0 | 1))
                 && result["text"].is_string()
                 && result["conflicts"]
