@@ -363,6 +363,34 @@ mod tests {
             (Vec::new(), Vec::new())
         );
         assert_eq!(exhausted, 1);
+
+        let mut budget = WORD_CELLS_PER_FILE;
+        assert_eq!(
+            word_ranges(&"🌙".repeat(501), "x", &mut budget),
+            (Vec::new(), Vec::new())
+        );
+        assert_eq!(
+            word_ranges(&"!".repeat(128), &"?".repeat(128), &mut budget),
+            (Vec::new(), Vec::new())
+        );
+        assert_eq!(budget, WORD_CELLS_PER_FILE);
+
+        // The largest square within the existing token-cell budget still paints.
+        assert_eq!(
+            word_ranges(&"!".repeat(127), &"?".repeat(127), &mut budget),
+            (vec![0..127], vec![0..127])
+        );
+        assert_eq!(budget, WORD_CELLS_PER_FILE - WORD_CELLS_PER_PAIR);
+        let mut budget = 16;
+        assert_eq!(
+            word_ranges("a b", "a c", &mut budget),
+            (vec![2..3], vec![2..3])
+        );
+        assert_eq!(budget, 0);
+        assert_eq!(
+            word_ranges("a b", "a c", &mut budget),
+            (Vec::new(), Vec::new())
+        );
     }
 }
 
@@ -425,7 +453,44 @@ mod pierre_comparison {
             json!({"matches":matches,"differences":differences})
         );
         assert_eq!(matches + differences, 13);
-        assert!(matches >= 7, "required source word cases match Pierre");
+        assert_eq!(differences, 0, "every recorded word case matches Pierre");
+    }
+
+    #[test]
+    fn pierre_repeated_word_alignment_and_unchanged_ranges() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/rune/changes-word-alignment-pierre.json"
+        ))
+        .unwrap();
+        let cases = fixture.as_array().unwrap();
+        assert_eq!(cases.len(), 749);
+        for case in cases {
+            let old = case[0].as_str().unwrap();
+            let new = case[1].as_str().unwrap();
+            let expected = (ranges(&case[2]), ranges(&case[3]));
+            let mut budget = WORD_CELLS_PER_FILE;
+            let actual = word_ranges(old, new, &mut budget);
+            assert_eq!(actual, expected, "{old:?} -> {new:?}");
+            for (source, side) in [(old, &actual.0), (new, &actual.1)] {
+                assert!(side.windows(2).all(|pair| pair[0].end <= pair[1].start));
+                assert!(side.iter().all(|range| !range.is_empty()
+                    && source.is_char_boundary(range.start)
+                    && source.is_char_boundary(range.end)));
+            }
+            // The unchanged byte segments must be identical, including punctuation,
+            // whitespace and multibyte source. Exact ranges also reject false marks.
+            let unchanged = |source: &str, changed: &[Range<usize>]| {
+                let mut result = String::new();
+                let mut start = 0;
+                for range in changed {
+                    result.push_str(&source[start..range.start]);
+                    start = range.end;
+                }
+                result.push_str(&source[start..]);
+                result
+            };
+            assert_eq!(unchanged(old, &actual.0), unchanged(new, &actual.1));
+        }
     }
 
     fn rgb(color: rune::Color) -> String {
