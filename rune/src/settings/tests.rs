@@ -759,7 +759,7 @@ fn settings_is_the_renderers_modal_at_each_breakpoint() {
 /// The modal's semantics and focus, as `AppRouteModal`: the popup is a named dialog that takes
 /// focus on open and Tab stays inside it. A keyboard or assistive close (Escape, Return on Close)
 /// gives the opener focus with its ring; a pointer press on Close or the backdrop paints none.
-/// The other sections are drawn but unavailable.
+/// Every Settings section is available.
 #[test]
 fn settings_focus_stays_in_the_modal_and_returns_after_a_keyboard_close() {
     let mut rt = window_sized((1280.0, 800.0));
@@ -812,19 +812,18 @@ fn settings_focus_stays_in_the_modal_and_returns_after_a_keyboard_close() {
             .starts_with("Close (Esc)")
     );
     assert!(node(&nodes, HEADING).is_some());
-    assert!(!has_state(
-        &node(&nodes, "settings-section-connections").unwrap(),
-        "disabled"
-    ));
-    assert!(!has_state(
-        &node(&nodes, "settings-section-agents").unwrap(),
-        "disabled"
-    ));
+    for section in Section::ALL {
+        let key = format!("settings-section-{}", section.id());
+        assert!(
+            !has_state(&node(&nodes, &key).unwrap(), "disabled"),
+            "{key}"
+        );
+    }
     assert!(node(&nodes, "conversation").is_none());
 
     // Tab cycles inside the modal and never reaches the sidebar behind it.
     let mut seen = Vec::new();
-    for _ in 0..8 {
+    for _ in 0..=Section::ALL.len() {
         press(&mut rt, Key::Tab);
         seen.extend(focused(&rt));
     }

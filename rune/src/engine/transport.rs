@@ -134,6 +134,13 @@ impl Client {
         updates
     }
 
+    /// See [`Reads::read_archived`].
+    pub fn read_archived(&mut self, host: &str, session: &str) -> Vec<Update> {
+        let updates = self.reads.read_archived(host, session);
+        self.flush();
+        updates
+    }
+
     /// See [`Reads::use_journal`] and its neighbours. The journal is written on its own thread,
     /// so no UI callback waits on the disk; a write is dispatched once its record is durable.
     pub fn use_journal(&mut self, path: PathBuf) -> Result<(), String> {
