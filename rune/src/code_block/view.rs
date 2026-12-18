@@ -1,11 +1,11 @@
 //! `MarkdownCodeBlock` and its frame, measured from the renderer (`chat/MarkdownCodeBlock.tsx`
 //! and `.chat-markdown-codeblock` in `index.css`). Settled fences use native syntax ink.
-//! Run and HTML preview are not drawn.
+//! Run is bound to the live projected source.
 
 use rune::tok::{Family, TextStyle};
 use rune::{El, Tx, col, icon, row, text};
 
-use super::{Part, parts};
+use super::{Part, parts, run::Fence, run_view};
 use crate::Shell;
 use crate::model::{Target, encode_key};
 use crate::theme::{self, Palette};
@@ -30,6 +30,7 @@ pub fn message(
     key: String,
     body: &str,
     to: &str,
+    can_offer_run: bool,
     p: &Palette,
 ) -> El {
     let parts = parts(body);
@@ -39,6 +40,13 @@ pub fn message(
             [&id.to_owned()],
         ),
         None => format!("{}:row:{index}", target.key("code-block")),
+    };
+    let fence = |ordinal| {
+        id.filter(|_| can_offer_run).map(|id| Fence {
+            source: target.clone(),
+            message: id.to_owned(),
+            ordinal,
+        })
     };
     // The original splitter owns fence identity and copy text. A CommonMark container can
     // disagree with the old splitter (e.g. an indented fence inside a list), so only adopt
@@ -76,6 +84,7 @@ pub fn message(
                     language,
                     code,
                     *settled,
+                    fence(ordinal),
                     to,
                     p,
                 )
@@ -112,6 +121,7 @@ pub fn message(
                     language,
                     &code,
                     settled,
+                    fence(fences - 1),
                     to,
                     p,
                 )
@@ -153,6 +163,7 @@ fn block(
     language: &str,
     code: &str,
     settled: bool,
+    fence: Option<Fence>,
     to: &str,
     p: &Palette,
 ) -> El {
@@ -241,6 +252,17 @@ fn block(
         let (key, code) = (key.clone(), code.to_owned());
         move |s: &mut Shell, tx: &mut Tx| s.copy_code(key.clone(), code.clone(), tx)
     });
+    let run = fence.and_then(|fence| run_view::draw(s, fence, language, code, settled, p));
+    let mut actions = row()
+        .key(format!("{key}:actions"))
+        .role("toolbar")
+        .label("Code block actions")
+        .gap(2.0);
+    let mut status = None;
+    if let Some(run) = run {
+        actions = actions.child(run.button);
+        status = run.status;
+    }
     let header = row()
         .pt(6.0)
         .pr(6.0)
@@ -255,15 +277,7 @@ fn block(
                 .min_w(0.0)
                 .truncate(),
         )
-        .child(
-            row()
-                .key(format!("{key}:actions"))
-                .role("toolbar")
-                .label("Code block actions")
-                .gap(2.0)
-                .child(wrap)
-                .child(copy),
-        );
+        .child(actions.child(wrap).child(copy));
     let ink = text(code.to_owned())
         .key(format!("{key}:code"))
         .font(code_font(s))
@@ -288,13 +302,16 @@ fn block(
             .scroll_x()
             .child(col().px(14.4).py(12.8).child(ink.nowrap()))
     };
-    let frame = col()
+    let mut frame = col()
         .key(key)
         .role("group")
         .label("Code block")
         .radius(8.0)
         .child(header)
         .child(code);
+    if let Some(status) = status {
+        frame = frame.child(status);
+    }
     // `dark:border-transparent` keeps the 1 pt border's room: the header sits inside it either way.
     if p.dark {
         frame
@@ -308,7 +325,7 @@ fn block(
 
 /// `Button size="icon-xs"` (24 at `sm`, its icon `size-3`): `secondary` while `pressed`, else
 /// `ghost-muted` (`bg-accent` on hover).
-fn icon_button(
+pub(super) fn icon_button(
     key: String,
     label: &str,
     description: String,

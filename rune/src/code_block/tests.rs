@@ -681,3 +681,122 @@ fn the_saved_code_size_sets_code_only() {
         "{zoomed:?}"
     );
 }
+
+#[test]
+fn run_controls_reuse_the_exact_electron_fence_oracle() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/rune/code-block-run.json"
+    ))
+    .unwrap();
+    let fence = super::run::Fence {
+        source: Target::worker("local", "fixture", "block:sample-a"),
+        message: "fixture:message/1".into(),
+        ordinal: 0,
+    };
+    for case in fixture["run"].as_array().unwrap() {
+        let code = case["code"].as_str().unwrap();
+        let lang = case["language"].as_str().unwrap();
+        let ready = case["provider"].as_bool().unwrap();
+        let eligible = case["eligible"].as_bool().unwrap();
+        assert_eq!(super::run::eligible(code, lang), eligible, "{}", case["id"]);
+        let control = fence.control("Fixture worker", ready, code, lang);
+        assert_eq!(control.is_some(), ready && eligible);
+        if let Some(control) = control {
+            assert_eq!(control.id, fixture["actions"]["runControl"]["id"]);
+            assert_eq!(control.name, fixture["actions"]["runControl"]["name"]);
+            assert!(
+                control
+                    .help
+                    .contains("Fixture worker in fixture on host local")
+            );
+            assert!(!control.help.contains("printf"));
+        }
+        if let Some(payload) = case["payload"].as_str() {
+            assert_eq!(super::run::normalize(code), payload);
+        }
+    }
+}
+
+#[test]
+fn explicit_run_and_receipt_use_the_same_worker_in_the_real_window() {
+    use crate::tests::{labelled, open_by_keyboard, press, pump, read};
+    use rune::Key;
+    use std::sync::Arc;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("eft393-run-proof-{nonce}"));
+    std::fs::create_dir(&dir).unwrap();
+    let saved = dir.join("synthetic-run.json");
+    let relay = [
+        "node".into(),
+        "--input-type=module".into(),
+        "-e".into(),
+        include_str!("../../../tests/fixtures/rune/code-block-run-relay.mjs").into(),
+        dir.to_str().unwrap().into(),
+    ];
+    let mut rt = window_sized((1216.0, 800.0));
+    let target = Target::worker("local", "Run fixture", "block:source");
+    let opened = Target::worker("local", "Run fixture", "block:opened");
+    let parent = Target::session("local", "Run fixture");
+    rt.update(|s, _| {
+        s.connect(vec![("local".into(), relay.to_vec())], Arc::new(|| {}));
+        s.history.set_folder(parent.key("session"), true);
+    });
+    pump(&mut rt, "synthetic board", |nodes| {
+        node(nodes, &target.key("worker")).is_some()
+    });
+    open_by_keyboard(&mut rt, &target);
+    let key = format!(
+        "{}:message:fixture%3Amessage%2F1:0",
+        target.key("code-block")
+    );
+    let button = format!("{key}:run");
+    pump(&mut rt, "Run button", |nodes| {
+        node(nodes, &button).is_some()
+    });
+    let action = node(&tree(&rt), &button).unwrap();
+    assert_eq!(action["role"], "button");
+    assert_eq!(action["name"], "Run in a new shell block");
+    let help = action["description"].as_str().unwrap();
+    assert!(help.contains("Synthetic worker in Run fixture on host local"));
+    assert!(!help.contains("fixture only"));
+    assert!(!has_state(&action, "disabled"));
+    act(&mut rt, &button, Action::Focus);
+    assert!(!saved.exists(), "render and focus cannot dispatch Run");
+    press(&mut rt, Key::Enter);
+
+    let status = format!("{key}:run-status");
+    let check = format!("{key}:run-receipt");
+    pump(&mut rt, "explicit receipt after reconnect", |nodes| {
+        labelled(
+            nodes,
+            &status,
+            "Run is unconfirmed. Check the original owner for its receipt.",
+        ) && node(nodes, &check).is_some_and(|node| !has_state(&node, "disabled"))
+    });
+    assert!(saved.exists());
+    let rejected = node(&tree(&rt), &button).unwrap();
+    assert!(has_state(&rejected, "disabled"));
+    let before = std::fs::read(&saved).unwrap();
+    act(&mut rt, &check, Action::Click);
+    let open = format!("{key}:run-open");
+    pump(&mut rt, "correlated synthetic Run receipt", |nodes| {
+        labelled(nodes, &open, "Open")
+    });
+    assert_eq!(
+        read(&mut rt, |s| s.nav.open_target().cloned()),
+        Some(target)
+    );
+    assert_eq!(std::fs::read(&saved).unwrap(), before);
+    act(&mut rt, &open, Action::Click);
+    assert_eq!(
+        read(&mut rt, |s| s.nav.open_target().cloned()),
+        Some(opened)
+    );
+    drop(rt);
+    std::fs::remove_dir_all(dir).unwrap();
+}

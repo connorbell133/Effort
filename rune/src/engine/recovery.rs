@@ -11,17 +11,23 @@ use std::sync::LazyLock;
 use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
 
+use super::run_window;
+
 const BUDGET: usize = 1024 * 1024;
 
 /// The only writes Rune may make this way, each with the fields kept to inspect it. Every other
 /// input is private: the journal holds its digest alone. Anything not listed is refused, which
 /// keeps terminal input on its attachment and settings payloads off disk.
-const JOURNALED: [(&str, &[&str]); 5] = [
+const JOURNALED: [(&str, &[&str]); 6] = [
     ("block.send", &["effort", "block"]),
     ("burst.create", &["effort", "name"]),
     ("notes.append", &["effort"]),
     ("queue.start", &["effort", "name", "expectedQueueId"]),
     ("upkeep.apply", &["effort", "action"]),
+    (
+        run_window::RUN,
+        &["effort", "block", "fence", "owner", "fingerprint"],
+    ),
 ];
 
 pub(super) fn kept(op: &str) -> Option<&'static [&'static str]> {
@@ -153,6 +159,20 @@ pub enum Rejected {
 /// The lookup that reads an operation's receipt, where the engine keeps one.
 pub(super) fn receipt_query(submission: &Submission) -> Option<(&'static str, Value)> {
     let effort = &submission.params["effort"];
+    if submission.op == run_window::RUN {
+        let fingerprint = &submission.params["fingerprint"];
+        return (submission.host == "local"
+            && effort.is_string()
+            && run_window::valid_fingerprint(fingerprint))
+        .then(|| {
+            (
+                run_window::LOOKUP,
+                json!({
+                    "effort": effort, "requestId": submission.id, "fingerprint": fingerprint,
+                }),
+            )
+        });
+    }
     (submission.op == "burst.create" && effort.is_string()).then(|| {
         (
             "operation.lookup",
@@ -175,6 +195,13 @@ pub(super) fn lost(submission: &Submission) -> State {
 pub(super) fn answered(submission: &Submission, result: &Value) -> State {
     let done = match submission.op.as_str() {
         "burst.create" => return receipt_phase(submission, result, result),
+        run_window::RUN => {
+            return if run_window::output_block(result).is_some() {
+                State::Settled(result.clone())
+            } else {
+                lost(submission)
+            };
+        }
         "block.send" => result["status"] == "delivered",
         "notes.append" => result.is_array(),
         "queue.start" => result.is_string(),
@@ -195,6 +222,26 @@ pub(super) fn looked_up(submission: &Submission, receipt: &Value) -> State {
         return State::Missing;
     }
     let result = &receipt["result"];
+    if submission.op == run_window::RUN {
+        if receipt.as_object().is_none_or(|fields| fields.len() != 6)
+            || receipt["operation"] != run_window::RUN
+            || receipt["host"] != submission.params["owner"]
+            || receipt["effort"] != submission.params["effort"]
+            || receipt["requestId"] != submission.id
+            || receipt["fingerprint"] != submission.params["fingerprint"]
+        {
+            return State::CheckReceipt;
+        }
+        return if result["status"] == "pending"
+            && result.as_object().is_some_and(|fields| fields.len() == 1)
+        {
+            State::Pending
+        } else if run_window::output_block(result).is_some() {
+            State::Settled(result.clone())
+        } else {
+            State::CheckReceipt
+        };
+    }
     if receipt["operation"] != "burst.create" || result["requestId"] != submission.id.as_str() {
         return State::InspectTarget;
     }

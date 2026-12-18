@@ -189,6 +189,22 @@ impl Client {
         submitted
     }
 
+    pub fn run_writable(&self, target: &Target) -> Result<(), &'static str> {
+        self.reads.run_writable(target)
+    }
+
+    pub fn submit_run(
+        &mut self,
+        target: &Target,
+        fence: &str,
+        command: &str,
+        require_cwd: bool,
+    ) -> Result<String, Rejected> {
+        let submitted = self.reads.submit_run(target, fence, command, require_cwd);
+        self.flush();
+        submitted
+    }
+
     #[allow(dead_code)]
     pub fn check_receipt(&mut self, id: &str) -> Result<(), &'static str> {
         let checked = self.reads.check_receipt(id);
