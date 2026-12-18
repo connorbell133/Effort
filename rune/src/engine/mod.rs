@@ -234,7 +234,6 @@ pub enum Update {
         status: Option<ConnectionStatus>,
     },
     ConnectionInventory(connections::Inventory),
-    #[cfg(test)]
     ConnectionReply {
         id: u64,
         outcome: connections::editing::Outcome,
@@ -343,7 +342,6 @@ struct Link {
     config: HashMap<u64, config::Pending>,
     /// New refreshes supersede earlier local inventory reads.
     connection_inventory: Option<u64>,
-    #[cfg(test)]
     connection_edit: Option<(u64, connections::editing::Scope)>,
 }
 
@@ -466,7 +464,6 @@ impl Reads {
         let Some(link) = self.links.get_mut(host) else {
             return vec![];
         };
-        #[cfg(test)]
         if host == "local"
             && link
                 .connection_edit
@@ -484,10 +481,10 @@ impl Reads {
             && frame["id"].as_u64() == link.connection_inventory
         {
             link.connection_inventory = None;
-            return connections::Inventory::parse(&frame["result"])
-                .map(Update::ConnectionInventory)
-                .into_iter()
-                .collect();
+            return vec![Update::ConnectionInventory(
+                connections::Inventory::parse(&frame["result"])
+                    .unwrap_or(connections::Inventory::Unavailable),
+            )];
         }
         if host != "local"
             && let Some(status) = frame.get("connectionStatus")
@@ -728,7 +725,6 @@ impl Reads {
             board.disconnected(Disconnect::Relay);
         }
         let mut updates = link.fail(host, "disconnected", self.generation, |_| true);
-        #[cfg(test)]
         if let Some((id, _)) = link.connection_edit.take() {
             updates.push(Update::ConnectionReply {
                 id,

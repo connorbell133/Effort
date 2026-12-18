@@ -168,6 +168,10 @@ impl HostRelay {
         }
     }
 
+    pub(super) fn supports_committed(&self) -> bool {
+        self.committed_helper
+    }
+
     pub fn legacy_argv(&self, name: &str) -> Vec<String> {
         let mut argv = self.prefix.clone();
         argv.extend([name.to_owned(), self.version.clone()]);

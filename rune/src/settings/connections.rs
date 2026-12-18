@@ -24,10 +24,7 @@ pub(super) fn page(shell: &Shell, compact: bool, p: &Palette) -> El {
                 .padding(16.0).font(SM).wrap().color(p.fg),
         ], p);
     };
-    #[cfg(test)]
     let add = editing::add(shell, p);
-    #[cfg(not(test))]
-    let add: Option<El> = None;
     let editing = add.is_some();
     let about = if editing {
         ABOUT.into()
@@ -69,10 +66,7 @@ pub(super) fn page(shell: &Shell, compact: bool, p: &Palette) -> El {
         peers
             .iter()
             .map(|(host, status)| {
-                #[cfg(test)]
                 let actions = editing::row_actions(shell, host, p);
-                #[cfg(not(test))]
-                let actions = None;
                 environment(host, status, actions, compact, p)
             })
             .collect()
@@ -83,9 +77,9 @@ pub(super) fn page(shell: &Shell, compact: bool, p: &Palette) -> El {
         check
     };
     let content = section(PAGE.into(), "Connections", &about, Some(controls), p);
-    #[cfg(test)]
-    let content = content.children(editing::notice(shell, p));
-    content.child(card(PAGE, rows, p))
+    content
+        .children(editing::notice(shell, p))
+        .child(card(PAGE, rows, p))
 }
 
 /// The renderer's EnvironmentRow, as used by HostRow in its read-only mode.
@@ -243,10 +237,7 @@ fn empty(editable: bool, p: &Palette) -> El {
                 .wrap().align(Align::Center).font(SM).color(p.muted)))
 }
 
-#[cfg(test)]
 mod contract;
-#[cfg(test)]
 mod editor;
 
-#[cfg(test)]
 pub(crate) mod editing;

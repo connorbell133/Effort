@@ -1,4 +1,4 @@
-//! The registration is compiled only for the isolated native fixture.
+//! Connections page state, confirmation, and private receipt recovery.
 
 use std::time::{Duration, Instant};
 
@@ -19,7 +19,7 @@ const WAIT: Duration = Duration::from_secs(12);
 const ADD: &str = "connections-local-add";
 
 #[derive(Default)]
-pub(crate) struct EditorFixture {
+pub(crate) struct EditorState {
     snapshot: Option<Snapshot>,
     draft: Option<Editor>,
     /// The inventory the form opened on. Refresh can never rewrite the expected revision.
@@ -50,11 +50,11 @@ enum Status {
     },
 }
 
-impl EditorFixture {
+impl EditorState {
     pub(crate) fn inventory(&mut self, inventory: Inventory) {
         self.snapshot = match inventory {
             Inventory::Ready(snapshot) => Some(snapshot),
-            Inventory::Disabled => None,
+            Inventory::Disabled | Inventory::Unavailable => None,
         };
         if self.refreshing
             && let Status::Recovery { inspected, .. } = &mut self.state
@@ -131,7 +131,7 @@ impl EditorFixture {
     fn available(&self, client: &Client) -> bool {
         self.snapshot.is_some()
             && !self.refreshing
-            && client.fixture_editor_available()
+            && client.connection_editing_available()
             && matches!(self.state, Status::Idle | Status::Notice { .. })
     }
 
@@ -254,20 +254,26 @@ impl EditorFixture {
 
 pub(super) fn add(s: &Shell, p: &Palette) -> Option<El> {
     let live = s.live.as_ref()?;
-    let fixture = live.connection_editor.as_ref()?;
+    let state = live.connection_editor.as_ref()?;
+    if state.snapshot.is_none() || !live.client.connection_editing_available() {
+        return None;
+    }
     Some(button(ADD.into(), "Add connection", "Save a new connection on this Mac after reviewing its name, address and bridge password.".into(), p)
-        .disabled(!fixture.available(&live.client))
+        .disabled(!state.available(&live.client))
         .on_press(|s: &mut Shell, tx: &mut Tx| {
-            if let Some(live) = &mut s.live && let Some(fixture) = &mut live.connection_editor {
-                fixture.open(Change::Add, &live.client, tx);
+            if let Some(live) = &mut s.live && let Some(state) = &mut live.connection_editor {
+                state.open(Change::Add, &live.client, tx);
             }
         }))
 }
 
 pub(super) fn row_actions(s: &Shell, name: &str, p: &Palette) -> Option<El> {
     let live = s.live.as_ref()?;
-    let fixture = live.connection_editor.as_ref()?;
-    let host = fixture.snapshot.as_ref()?.saved_host(name)?;
+    let state = live.connection_editor.as_ref()?;
+    if !live.client.connection_editing_available() {
+        return None;
+    }
+    let host = state.snapshot.as_ref()?.saved_host(name)?;
     let key = format!("connections-local-host-{name}");
     let revision = host.revision;
     let action = |remove: bool| {
@@ -285,16 +291,16 @@ pub(super) fn row_actions(s: &Shell, name: &str, p: &Palette) -> Option<El> {
         };
         button(format!("{key}-{action_name}"), label, help, p)
             .label(format!("{label} {host}"))
-            .disabled(!fixture.available(&live.client))
+            .disabled(!state.available(&live.client))
             .on_press(move |s: &mut Shell, tx: &mut Tx| {
                 if let Some(live) = &mut s.live
-                    && let Some(fixture) = &mut live.connection_editor
-                    && let Some(host) = fixture
+                    && let Some(state) = &mut live.connection_editor
+                    && let Some(host) = state
                         .snapshot
                         .as_ref()
                         .and_then(|snap| snap.saved_host(&host))
                 {
-                    fixture.open(
+                    state.open(
                         if remove {
                             Change::Remove(host)
                         } else {
@@ -327,8 +333,8 @@ pub(super) fn row_actions(s: &Shell, name: &str, p: &Palette) -> Option<El> {
 
 pub(super) fn notice(s: &Shell, p: &Palette) -> Option<El> {
     let live = s.live.as_ref()?;
-    let fixture = live.connection_editor.as_ref()?;
-    let (name, stage, message) = match &fixture.state {
+    let state = live.connection_editor.as_ref()?;
+    let (name, stage, message) = match &state.state {
         Status::Idle => return None,
         Status::Waiting { scope, lookup, .. } => (
             &scope.name,
@@ -408,7 +414,7 @@ pub(super) fn notice(s: &Shell, p: &Palette) -> Option<El> {
         );
     if let Status::Recovery {
         scope, inspected, ..
-    } = &fixture.state
+    } = &state.state
     {
         let check = button(
             format!("{key}-lookup"),
@@ -417,18 +423,18 @@ pub(super) fn notice(s: &Shell, p: &Palette) -> Option<El> {
             p,
         )
         .disabled(
-            !live.client.fixture_editor_available()
-                || fixture
+            !live.client.connection_editing_available()
+                || state
                     .snapshot
                     .as_ref()
                     .is_none_or(|snap| snap.owner_id != scope.owner_id),
         )
         .on_press(|s: &mut Shell, tx: &mut Tx| {
             if let Some(live) = &mut s.live
-                && let Some(fixture) = &mut live.connection_editor
-                && let Status::Recovery { scope, .. } = &fixture.state
+                && let Some(state) = &mut live.connection_editor
+                && let Status::Recovery { scope, .. } = &state.state
             {
-                fixture.lookup(&mut live.client, scope.clone());
+                state.lookup(&mut live.client, scope.clone());
                 tx.wake_after(WAIT);
             }
         });
@@ -437,24 +443,21 @@ pub(super) fn notice(s: &Shell, p: &Palette) -> Option<El> {
             content = content.child(button(format!("{key}-dismiss"), "Continue with saved list",
                 format!("Close the unconfirmed result for {name}. Any new edit starts from the refreshed list."), p)
                 .on_press(|s: &mut Shell, tx: &mut Tx| {
-                    if let Some(fixture) = s.live.as_mut().and_then(|live| live.connection_editor.as_mut())
-                        && matches!(fixture.state, Status::Recovery { inspected: true, .. })
+                    if let Some(state) = s.live.as_mut().and_then(|live| live.connection_editor.as_mut())
+                        && matches!(state.state, Status::Recovery { inspected: true, .. })
                     {
-                        fixture.state = Status::Idle;
+                        state.state = Status::Idle;
                         tx.focus(super::CHECK, false);
                     }
                 }));
         }
     }
-    if matches!(
-        fixture.state,
-        Status::Recovery { .. } | Status::Notice { .. }
-    ) {
+    if matches!(state.state, Status::Recovery { .. } | Status::Notice { .. }) {
         content = content.child(button(format!("{key}-refresh"), "Refresh saved list",
             format!("Read current saved connections and revisions on this Mac after the change to {name}."), p)
             .on_press(|s: &mut Shell| {
-                if let Some(live) = &mut s.live && let Some(fixture) = &mut live.connection_editor {
-                    fixture.refresh(&mut live.client);
+                if let Some(live) = &mut s.live && let Some(state) = &mut live.connection_editor {
+                    state.refresh(&mut live.client);
                 }
             }));
     }
@@ -468,9 +471,9 @@ pub(crate) fn overlay(s: &Shell, width: f32, p: &Palette) -> Option<El> {
     {
         return None;
     }
-    let fixture = s.live.as_ref()?.connection_editor.as_ref()?;
-    let draft = fixture.draft.as_ref()?;
-    let expected = fixture
+    let state = s.live.as_ref()?.connection_editor.as_ref()?;
+    let draft = state.draft.as_ref()?;
+    let expected = state
         .source
         .as_ref()
         .and_then(|snap| snap.rows.get(&draft.confirmed_name()))
@@ -485,19 +488,19 @@ pub(crate) fn overlay(s: &Shell, width: f32, p: &Palette) -> Option<El> {
                 draft,
                 |s| s.live.as_mut()?.connection_editor.as_mut()?.draft.as_mut(),
                 |s, tx| {
-                    if let Some(fixture) = s
+                    if let Some(state) = s
                         .live
                         .as_mut()
                         .and_then(|live| live.connection_editor.as_mut())
                     {
-                        fixture.cancel(tx);
+                        state.cancel(tx);
                     }
                 },
                 |s, tx| {
                     if let Some(live) = &mut s.live
-                        && let Some(fixture) = &mut live.connection_editor
+                        && let Some(state) = &mut live.connection_editor
                     {
-                        fixture.submit(&mut live.client, tx);
+                        state.submit(&mut live.client, tx);
                     }
                 },
                 (width - 32.0).max(0.0),

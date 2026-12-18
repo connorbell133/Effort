@@ -30,6 +30,12 @@ impl WorkerSelection {
         }
     }
 
+    pub(crate) fn forget_host(&mut self, host: &str) {
+        if self.scope.as_ref().is_some_and(|scope| scope.host == host) {
+            *self = Self::default();
+        }
+    }
+
     pub(crate) fn contains(&self, target: &Target) -> bool {
         self.in_scope(target)
             && target

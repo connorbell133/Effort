@@ -13,7 +13,6 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-#[cfg(test)]
 use super::connections::{
     self,
     editing::{self, Scope},
@@ -55,8 +54,6 @@ pub struct Client {
     incoming: Receiver<Incoming>,
     connections: HashMap<String, Arc<Connection>>,
     peers: Option<Peers>,
-    #[cfg(test)]
-    fixture_editor: bool,
     /// For the journal writer's reports: the same queue and wake the relays use.
     report: Sender<Incoming>,
     wake: Arc<dyn Fn() + Send + Sync>,
@@ -68,6 +65,7 @@ struct Peers {
     active: BTreeMap<String, Option<Selector>>,
     staged: HashSet<String>,
     committed: bool,
+    owner_id: Option<String>,
 }
 
 /// The relay process one host currently runs. Shutting it down is final.
@@ -123,8 +121,6 @@ impl Client {
             incoming,
             connections: HashMap::new(),
             peers: None,
-            #[cfg(test)]
-            fixture_editor: false,
             report: send,
             wake,
         };
@@ -145,6 +141,7 @@ impl Client {
             active: legacy.into_iter().map(|name| (name, None)).collect(),
             staged: staged.into_iter().collect(),
             committed: false,
+            owner_id: None,
         });
     }
 
@@ -163,7 +160,6 @@ impl Client {
     #[cfg(test)]
     pub fn enable_fixture_editor(&mut self) {
         self.manage_peers(HostRelay::fixture(true), [], []);
-        self.fixture_editor = true;
         self.refresh_connections();
     }
 
@@ -177,28 +173,26 @@ impl Client {
             .map(Child::id)
     }
 
-    #[cfg(test)]
-    pub fn fixture_editor_available(&self) -> bool {
-        self.fixture_editor
+    pub fn connection_editing_available(&self) -> bool {
+        self.peers
+            .as_ref()
+            .is_some_and(|peers| peers.owner_id.is_some() && peers.launcher.supports_committed())
             && self.writers.contains_key("local")
             && [connections::READ, editing::EDIT, editing::LOOKUP]
                 .iter()
                 .all(|op| self.reads.offers("local", op))
     }
 
-    #[cfg(test)]
     pub fn connection_edit(&mut self, scope: Scope, action: Value) -> Option<u64> {
         let params = scope.edit(action);
         self.send_connection_request(editing::EDIT, scope, params)
     }
 
-    #[cfg(test)]
     pub fn connection_lookup(&mut self, scope: Scope) -> Option<u64> {
         let params = scope.lookup();
         self.send_connection_request(editing::LOOKUP, scope, params)
     }
 
-    #[cfg(test)]
     pub fn end_connection_wait(&mut self, id: u64) {
         if let Some(link) = self.reads.links.get_mut("local")
             && link
@@ -210,14 +204,19 @@ impl Client {
         }
     }
 
-    #[cfg(test)]
     fn send_connection_request(
         &mut self,
         op: &'static str,
         scope: Scope,
         params: Value,
     ) -> Option<u64> {
-        if !self.fixture_editor_available() {
+        if !self.connection_editing_available()
+            || self
+                .peers
+                .as_ref()
+                .and_then(|peers| peers.owner_id.as_deref())
+                != Some(scope.owner_id.as_str())
+        {
             return None;
         }
         let link = self.reads.links.get_mut("local")?;
@@ -257,6 +256,7 @@ impl Client {
         let desired: BTreeMap<_, _> = match inventory {
             Inventory::Ready(snapshot) => {
                 peers.committed = true;
+                peers.owner_id = Some(snapshot.owner_id.clone());
                 snapshot
                     .rows
                     .iter()
@@ -278,8 +278,14 @@ impl Client {
                     })
                     .collect()
             }
-            Inventory::Disabled if peers.committed => BTreeMap::new(),
-            Inventory::Disabled => return vec![],
+            Inventory::Disabled if peers.committed => {
+                peers.owner_id = None;
+                BTreeMap::new()
+            }
+            Inventory::Disabled | Inventory::Unavailable => {
+                peers.owner_id = None;
+                return vec![];
+            }
         };
 
         let mut retired = Vec::new();
@@ -506,6 +512,11 @@ impl Client {
                     RelayEvent::Line(line) => self.reads.line(&host, &line),
                     RelayEvent::Closed => {
                         self.writers.remove(&host);
+                        if host == "local"
+                            && let Some(peers) = &mut self.peers
+                        {
+                            peers.owner_id = None;
+                        }
                         let mut updates = self.reads.closed(&host);
                         if host != "local" {
                             updates.push(Update::Connection { host, status: None });
@@ -526,7 +537,6 @@ impl Client {
         }) {
             self.refresh_connections();
         }
-        #[cfg(test)]
         if updates.iter().any(
             |update| matches!(update, Update::ConnectionReply { outcome, .. } if outcome.known()),
         ) {
@@ -824,5 +834,18 @@ mod tests {
             json!({ "id": newest["id"], "result": ready }),
         ));
         assert!(client.connections.contains_key("loft"));
+        client.refresh_connections();
+        let refresh = next();
+        let updates = client.apply(line(
+            "local",
+            &local,
+            json!({ "id": refresh["id"], "version": 1, "code": "operation_failed" }),
+        ));
+        assert_eq!(
+            updates,
+            [Update::ConnectionInventory(Inventory::Unavailable)]
+        );
+        assert!(client.connections.contains_key("loft"));
+        assert!(client.peers.as_ref().unwrap().owner_id.is_none());
     }
 }

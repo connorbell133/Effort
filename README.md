@@ -352,6 +352,8 @@ An effort or block on another host carries the connection’s name after its id,
 
 In a browser (`rex-effort serve --http`), Settings → Connections lists that bridge's connections and their state read-only. Connections and their passwords are added and changed in the desktop app on the machine serving the page, and a connection's Setup checks are shown there too.
 
+Rune’s Settings → Connections supports Add, Edit, and Remove when this Mac already has an owner and gateway that support committed connections. Review the change before confirming. If Rune loses the reply, **Check receipt** checks the original change on this Mac. Legacy connection settings stay available through the desktop app without automatic conversion.
+
 What stays on this machine: the native terminal view, **Open in Rex**, setup commands in Terminal, and Linear key management. A remote block’s terminal shows its screen with navigation keys, as in a browser. Dictation transcribes on the machine you speak into.
 
 ## Harness and model support

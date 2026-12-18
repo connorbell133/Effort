@@ -84,7 +84,7 @@ mod tests {
         fn read(call: &mut Call<'_>) -> Option<Self> {
             match Inventory::parse(&call(READ, json!({}))?)? {
                 Inventory::Ready(snapshot) => Some(snapshot),
-                Inventory::Disabled => None,
+                Inventory::Disabled | Inventory::Unavailable => None,
             }
         }
 
@@ -147,7 +147,7 @@ mod tests {
         let edit = fixture(include_str!(
             "../../../../engine/protocol/local-host-connections-edit-v1.fixtures.json"
         ));
-        let lookup = fixture(include_str!(
+        let lookup_fixture = fixture(include_str!(
             "../../../../engine/protocol/local-host-connections-lookup-v1.fixtures.json"
         ));
         assert!(Snapshot::read(&mut |_, _| Some(read["invalidResults"][0].clone())).is_none());
@@ -174,17 +174,17 @@ mod tests {
                     assert_eq!(params, json!({}));
                     return Some(read["accepted"][0]["reply"]["result"].clone());
                 }
-                let request = &lookup["accepted"][0]["request"];
+                let request = &lookup_fixture["accepted"][0]["request"];
                 assert_eq!(request["op"], op);
                 assert_eq!(request["params"], params);
-                Some(lookup["accepted"][0]["reply"]["result"].clone())
+                Some(lookup_fixture["accepted"][0]["reply"]["result"].clone())
             }),
             Outcome::Committed(1)
         );
         assert_eq!(reads, 1);
         assert_eq!(
             lookup(&pending, &mut |_, _| Some(
-                lookup["invalidResults"][0].clone()
+                lookup_fixture["invalidResults"][0].clone()
             )),
             Outcome::Unconfirmed
         );

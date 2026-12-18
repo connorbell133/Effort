@@ -413,7 +413,6 @@ pub(super) fn new_id() -> std::io::Result<String> {
     Ok(format!("rune-{:032x}", request_random()?))
 }
 
-#[cfg(test)]
 pub fn connection_request_id() -> std::io::Result<String> {
     let value = request_random()?;
     Ok(format!(

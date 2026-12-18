@@ -300,6 +300,7 @@ fn shell() -> AppSpec<Shell> {
                 s.connect(hosts, wake);
                 if let Some(live) = &mut s.live {
                     if let Some(launcher) = launcher {
+                        live.connection_editor = Some(Default::default());
                         live.client.manage_peers(
                             launcher,
                             connection_status.keys().cloned(),

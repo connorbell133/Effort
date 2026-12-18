@@ -7,8 +7,7 @@
 pub mod appearance;
 pub mod archived;
 mod connections;
-#[cfg(test)]
-pub(crate) use connections::editing as connection_fixture;
+pub(crate) use connections::editing as connection_editor;
 pub mod effort;
 pub mod notifications;
 pub mod setup;

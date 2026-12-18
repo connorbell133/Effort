@@ -1,4 +1,4 @@
-//! Correlation for the fixture-registered private editor. Only public data survives dispatch.
+//! Correlation for private connection edits. Only public data survives dispatch.
 
 use serde_json::{Value, json};
 

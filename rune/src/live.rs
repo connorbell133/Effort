@@ -18,8 +18,7 @@ use crate::{Panel, Shell};
 
 pub struct Live {
     pub client: Client,
-    #[cfg(test)]
-    pub(crate) connection_editor: Option<crate::settings::connection_fixture::EditorFixture>,
+    pub(crate) connection_editor: Option<crate::settings::connection_editor::EditorState>,
     /// Only this device's configured peer relays. Staged overrides have no saved route here.
     pub connections: Option<BTreeMap<String, ConnectionStatus>>,
     /// The last conversation read per worker, which may arrive before its board row.
@@ -151,7 +150,6 @@ impl Shell {
         let live = self.live.get_or_insert_with(|| Live {
             client: Client::connect(Vec::new(), || {}),
             connections: None,
-            #[cfg(test)]
             connection_editor: None,
             transcripts: HashMap::new(),
             transcript_pages: HashMap::new(),
@@ -217,7 +215,6 @@ impl Shell {
         self.live = Some(Live {
             client,
             connections: None,
-            #[cfg(test)]
             connection_editor: None,
             transcripts: HashMap::new(),
             transcript_pages: HashMap::new(),
@@ -406,7 +403,6 @@ impl Shell {
         // The same screen again, or the same failure, changes nothing to draw.
         let changed = updates.iter().any(|u| live.news(u));
         self.apply(updates);
-        #[cfg(test)]
         let changed = if let Some(live) = &mut self.live
             && let Some(editor) = &mut live.connection_editor
         {
@@ -486,6 +482,14 @@ impl Shell {
                     self.dashboard.listed(host, &[]);
                     self.dashboard.homes.retain(|(owner, _), _| owner != host);
                     self.dashboard.host_left(host);
+                    self.worker_selection.forget_host(host);
+                    if self
+                        .menu
+                        .as_ref()
+                        .is_some_and(|target| target.host == *host)
+                    {
+                        self.menu = None;
+                    }
                 }
                 Update::Failed {
                     host,
@@ -674,6 +678,9 @@ impl Live {
                 Update::PeerTopology { host, status } => {
                     nav.sessions.retain(|session| session.host != host);
                     self.transcripts.retain(|target, _| target.host != host);
+                    self.transcript_pages
+                        .retain(|target, _| target.host != host);
+                    self.action_boards.retain(|target, _| target.host != host);
                     if self
                         .screen
                         .as_ref()
@@ -698,21 +705,16 @@ impl Live {
                     }
                 }
                 Update::ConnectionInventory(inventory) => {
-                    #[cfg(test)]
                     if let Some(editor) = &mut self.connection_editor {
                         editor.inventory(inventory);
                     }
-                    #[cfg(not(test))]
-                    let _ = inventory;
                 }
-                #[cfg(test)]
                 Update::ConnectionReply { id, outcome } => {
                     if let Some(editor) = &mut self.connection_editor {
                         editor.reply(&mut self.client, id, outcome);
                     }
                 }
                 Update::Host { host, status } => {
-                    #[cfg(test)]
                     if host == "local"
                         && matches!(status, HostStatus::Disconnected | HostStatus::Unsupported)
                         && let Some(editor) = &mut self.connection_editor

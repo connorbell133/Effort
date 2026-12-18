@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-#[cfg(test)]
 pub mod editing;
 
 pub const READ: &str = "hosts.connections.read";
@@ -13,6 +12,8 @@ pub const READ: &str = "hosts.connections.read";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Inventory {
     Disabled,
+    /// The owner refused the read, or its public shape did not match the contract.
+    Unavailable,
     Ready(Snapshot),
 }
 
