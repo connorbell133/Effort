@@ -243,9 +243,109 @@ fn tokens(text: &str) -> Vec<Range<usize>> {
     tokens
 }
 
-/// Bounded LCS of exact word/space/punctuation tokens. Unmatched contiguous ranges
-/// are the emphasis, including insertions/deletions of whitespace when it changed.
-/// Large or overly complex pairs stay readable with the ordinary line background.
+#[derive(Clone, Copy)]
+struct WordPath {
+    old: usize,
+    new: usize,
+    tail: Option<usize>,
+}
+
+impl WordPath {
+    fn common(&mut self, old: &[&str], new: &[&str], work: &mut usize) -> Option<usize> {
+        let start = self.old;
+        while self.old < old.len() && self.new < new.len() {
+            *work = work.checked_sub(1)?;
+            if old[self.old] != new[self.new] {
+                break;
+            }
+            self.old += 1;
+            self.new += 1;
+        }
+        Some(self.old - start)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct WordEdit {
+    removed: bool,
+    common: usize,
+}
+
+/// Follow the same shortest-edit frontier as Pierre's jsdiff 9 word diff.
+/// Search increasing diagonals (old position minus new position), preferring
+/// deletion on equal predecessor positions, then extend each common run greedily.
+/// Prune diagonals at the graph edges, as jsdiff does. Local LCS ties can choose
+/// different repeated tokens even when the edit count is identical.
+fn word_alignment(old: &[&str], new: &[&str], mut work: usize) -> Option<(usize, Vec<WordEdit>)> {
+    let max_edits = (old.len() + new.len()) as isize;
+    let offset = max_edits + 1;
+    let mut frontier = vec![None; (2 * max_edits + 3) as usize];
+    let slot = |diagonal: isize| (diagonal + offset) as usize;
+    let mut trace: Vec<(Option<usize>, WordEdit)> = Vec::new();
+    let mut initial = WordPath {
+        old: 0,
+        new: 0,
+        tail: None,
+    };
+    let prefix = initial.common(old, new, &mut work)?;
+    if initial.old == old.len() && initial.new == new.len() {
+        return Some((prefix, Vec::new()));
+    }
+    frontier[slot(0)] = Some(initial);
+    let (mut min_diagonal, mut max_diagonal) = (-max_edits, max_edits);
+    for distance in 1..=max_edits {
+        let mut next = min_diagonal.max(-distance);
+        while next <= max_diagonal.min(distance) {
+            work = work.checked_sub(1)?;
+            let diagonal = next;
+            next += 2;
+            let remove = frontier[slot(diagonal - 1)]
+                .take()
+                .filter(|path| path.old < old.len());
+            let add = frontier[slot(diagonal + 1)].filter(|path| path.new < new.len());
+            let (mut path, removed) = match (remove, add) {
+                (Some(remove), Some(add)) if remove.old < add.old => (add, false),
+                (Some(remove), _) => (remove, true),
+                (None, Some(add)) => (add, false),
+                (None, None) => {
+                    frontier[slot(diagonal)] = None;
+                    continue;
+                }
+            };
+            if removed {
+                path.old += 1;
+            } else {
+                path.new += 1;
+            }
+            let common = path.common(old, new, &mut work)?;
+            trace.push((path.tail, WordEdit { removed, common }));
+            path.tail = Some(trace.len() - 1);
+            if path.old == old.len() && path.new == new.len() {
+                let mut edits = Vec::new();
+                let mut tail = path.tail;
+                while let Some(index) = tail {
+                    let (parent, edit) = trace[index];
+                    edits.push(edit);
+                    tail = parent;
+                }
+                edits.reverse();
+                return Some((prefix, edits));
+            }
+            frontier[slot(diagonal)] = Some(path);
+            if path.old == old.len() {
+                max_diagonal = max_diagonal.min(diagonal - 1);
+            }
+            if path.new == new.len() {
+                min_diagonal = min_diagonal.max(diagonal + 1);
+            }
+        }
+    }
+    None
+}
+
+/// Mark the reference edit runs in the authored byte ranges. Large or overly
+/// complex pairs retain the ordinary line background. The existing token-cell
+/// budget also bounds the frontier steps and equality probes, including its trace.
 fn word_ranges(old: &str, new: &str, budget: &mut usize) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
     if old == new
         || old.encode_utf16().count() > MAX_WORD_LINE
@@ -255,55 +355,38 @@ fn word_ranges(old: &str, new: &str, budget: &mut usize) -> (Vec<Range<usize>>, 
     }
     let a = tokens(old);
     let b = tokens(new);
-    let width = b.len() + 1;
-    let cells = (a.len() + 1) * width;
+    let cells = (a.len() + 1) * (b.len() + 1);
     if cells > WORD_CELLS_PER_PAIR || cells > *budget {
         return (Vec::new(), Vec::new());
     }
     *budget -= cells;
-    let equal = |i: usize, j: usize| old[a[i].clone()] == new[b[j].clone()];
-    let mut lcs = vec![0u16; cells];
-    for i in (0..a.len()).rev() {
-        for j in (0..b.len()).rev() {
-            lcs[i * width + j] = if equal(i, j) {
-                1 + lcs[(i + 1) * width + j + 1]
-            } else {
-                lcs[(i + 1) * width + j].max(lcs[i * width + j + 1])
-            };
-        }
-    }
-    let mut kept_a = vec![false; a.len()];
-    let mut kept_b = vec![false; b.len()];
-    let (mut i, mut j) = (0, 0);
-    while i < a.len() && j < b.len() {
-        if equal(i, j) {
-            kept_a[i] = true;
-            kept_b[j] = true;
-            i += 1;
-            j += 1;
-        } else if lcs[(i + 1) * width + j] >= lcs[i * width + j + 1] {
-            i += 1;
-        } else {
-            j += 1;
-        }
-    }
-    let changed = |tokens: Vec<Range<usize>>, kept: Vec<bool>| {
-        let mut ranges: Vec<Range<usize>> = Vec::new();
-        for (token, keep) in tokens.into_iter().zip(kept) {
-            if keep {
-                continue;
-            }
-            if let Some(last) = ranges.last_mut()
-                && last.end == token.start
-            {
-                last.end = token.end;
-            } else {
-                ranges.push(token);
-            }
-        }
-        ranges
+    let old_tokens: Vec<&str> = a.iter().map(|range| &old[range.clone()]).collect();
+    let new_tokens: Vec<&str> = b.iter().map(|range| &new[range.clone()]).collect();
+    let Some((prefix, edits)) = word_alignment(&old_tokens, &new_tokens, 2 * cells) else {
+        return (Vec::new(), Vec::new());
     };
-    (changed(a, kept_a), changed(b, kept_b))
+    let (mut i, mut j) = (prefix, prefix);
+    let (mut deletion, mut addition): (Vec<Range<usize>>, Vec<Range<usize>>) =
+        (Vec::new(), Vec::new());
+    let mut last_removed = None;
+    for edit in edits {
+        let (tokens, cursor, ranges) = if edit.removed {
+            (&a, &mut i, &mut deletion)
+        } else {
+            (&b, &mut j, &mut addition)
+        };
+        let range = tokens[*cursor].clone();
+        if last_removed == Some(edit.removed) {
+            ranges.last_mut().expect("previous edit range").end = range.end;
+        } else {
+            ranges.push(range);
+        }
+        *cursor += 1;
+        i += edit.common;
+        j += edit.common;
+        last_removed = (edit.common == 0).then_some(edit.removed);
+    }
+    (deletion, addition)
 }
 
 #[cfg(test)]
@@ -378,13 +461,19 @@ mod tests {
         // The largest square within the existing token-cell budget still paints.
         assert_eq!(
             word_ranges(&"!".repeat(127), &"?".repeat(127), &mut budget),
-            (vec![0..127], vec![0..127])
+            (
+                vec![Range { start: 0, end: 127 }],
+                vec![Range { start: 0, end: 127 }]
+            )
         );
         assert_eq!(budget, WORD_CELLS_PER_FILE - WORD_CELLS_PER_PAIR);
         let mut budget = 16;
         assert_eq!(
             word_ranges("a b", "a c", &mut budget),
-            (vec![2..3], vec![2..3])
+            (
+                vec![Range { start: 2, end: 3 }],
+                vec![Range { start: 2, end: 3 }]
+            )
         );
         assert_eq!(budget, 0);
         assert_eq!(
