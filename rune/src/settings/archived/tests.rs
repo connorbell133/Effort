@@ -6,7 +6,7 @@ use rune::Runtime;
 use rune::a11y::Action;
 use serde_json::Value;
 
-use super::view::{format_local, icon_color, when};
+use super::view::{effort_icon_color, format_local, icon_color, when};
 use super::*;
 use crate::model::{Selection, Target};
 use crate::settings::HEADING;
@@ -40,39 +40,60 @@ fn block(id: &str) -> ArchivedBlock {
 }
 
 /// The renderer loads every effort's archive before it shows one, leaves plain sessions out,
-/// drops empty archives and keeps the portfolio's order; namesakes on two hosts stay apart.
+/// drops empty archives and keeps each host's portfolio order, local first then the configured
+/// inventory, regardless of the order in which hosts replied.
 #[test]
 fn the_page_shows_archives_once_every_effort_has_answered() {
     let efforts = [
         listing("studio", "Atlas", true),
+        listing("zeta", "Atlas", true),
         listing("local", "scratch", false),
         listing("local", "Atlas", true),
+        listing("local", "Other", true),
         listing("local", "Beacon", true),
     ];
+    let hosts = [
+        ("local".into(), HostState::Available),
+        ("zeta".into(), HostState::Available),
+        ("studio".into(), HostState::Available),
+    ];
     let mut page = Page::default();
-    assert!(page.groups(&efforts).is_none(), "nothing answered yet");
-    page.answered("local", "Atlas", vec![block("b")]);
-    page.answered("local", "Beacon", vec![]);
     assert!(
-        page.groups(&efforts).is_none(),
+        page.groups(&efforts, &hosts).is_none(),
+        "nothing answered yet"
+    );
+    page.answered("local", "Atlas", vec![block("b")]);
+    page.answered("local", "Other", vec![block("b")]);
+    page.answered("local", "Beacon", vec![]);
+    page.answered("zeta", "Atlas", vec![block("b")]);
+    assert!(
+        page.groups(&efforts, &hosts).is_none(),
         "studio's Atlas has not answered"
     );
     page.answered("studio", "Atlas", vec![block("b")]);
-    let groups = page.groups(&efforts).unwrap();
+    let groups = page.groups(&efforts, &hosts).unwrap();
     let shown: Vec<_> = groups
         .iter()
         .map(|(e, b)| (e.host.as_str(), e.name.as_str(), b.len()))
         .collect();
-    assert_eq!(shown, [("studio", "Atlas", 1), ("local", "Atlas", 1)]);
     assert_eq!(
-        Page::default().groups(&[]).unwrap().len(),
+        shown,
+        [
+            ("local", "Atlas", 1),
+            ("local", "Other", 1),
+            ("zeta", "Atlas", 1),
+            ("studio", "Atlas", 1)
+        ]
+    );
+    assert_eq!(
+        Page::default().groups(&[], &hosts).unwrap().len(),
         0,
         "no effort: empty"
     );
 
     // A host that comes back is read again, and loads until it answers.
     page.forget("studio");
-    assert!(page.groups(&efforts).is_none());
+    assert!(page.groups(&efforts, &hosts).is_none());
 }
 
 /// `toLocaleString([], { dateStyle: "medium", timeStyle: "short" })` in en-US.
@@ -117,6 +138,26 @@ fn an_effort_takes_the_renderers_monogram_colour() {
     );
     // A character outside the BMP hashes by its lead surrogate, as `charCodeAt(0)` does.
     assert_eq!(icon_color("😀x", false), yellow);
+    let local = listing("local", "Atlas", true);
+    let studio = listing("studio", "Atlas", true);
+    let sky = (
+        rune::oklch(0.588, 0.158, 241.966),
+        rune::oklch(0.746, 0.16, 232.661),
+    );
+    assert_eq!(
+        (
+            effort_icon_color(&local, false),
+            effort_icon_color(&local, true)
+        ),
+        green
+    );
+    assert_eq!(
+        (
+            effort_icon_color(&studio, false),
+            effort_icon_color(&studio, true)
+        ),
+        sky
+    );
 }
 
 // ---- The window --------------------------------------------------------------------------
@@ -273,9 +314,9 @@ fn every_effort_archive_is_read_from_its_own_host_and_grouped() {
 
     // The PRs are keyed by repository and number: #12 in two repositories is two links, each
     // named and described as its own, and the same PR listed twice is one.
-    let pr = |repo: &str, n: u64| {
+    let pr_on = |target: &Target, repo: &str, n: u64| {
         super::view::pr_key(
-            &helper,
+            target,
             &crate::engine::ArchivedPr {
                 repo: repo.into(),
                 n,
@@ -284,6 +325,7 @@ fn every_effort_archive_is_read_from_its_own_host_and_grouped() {
             },
         )
     };
+    let pr = |repo: &str, n: u64| pr_on(&helper, repo, n);
     let (atlas12, beacon12) = (pr("o/atlas", 12), pr("o/beacon", 12));
     assert_eq!(
         atlas12,
@@ -294,12 +336,12 @@ fn every_effort_archive_is_read_from_its_own_host_and_grouped() {
         (
             &atlas12,
             "PR #12 MERGED",
-            "Opens pull request #12 of helper in o/atlas, MERGED, in the browser.",
+            "Opens pull request #12 of helper in o/atlas, MERGED, for effort Atlas on host local, in the browser.",
         ),
         (
             &beacon12,
             "PR #12 OPEN",
-            "Opens pull request #12 of helper in o/beacon, OPEN, in the browser.",
+            "Opens pull request #12 of helper in o/beacon, OPEN, for effort Atlas on host local, in the browser.",
         ),
     ] {
         let link = node(&nodes, key).expect(key);
@@ -319,11 +361,16 @@ fn every_effort_archive_is_read_from_its_own_host_and_grouped() {
         })
         .count();
     assert_eq!(links, 3, "four listed, one a duplicate");
-    assert!(
-        !nodes.iter().any(|n| n["key"]
-            .as_str()
-            .is_some_and(|k| k.starts_with("archived-pr:studio:"))),
-        "the namesake on studio has no PRs"
+    let studio12 = pr_on(&twin, "o/atlas", 12);
+    assert_ne!(atlas12, studio12);
+    assert_eq!(node(&nodes, &studio12).unwrap()["name"], "PR #12 MERGED");
+    assert_eq!(
+        description(&nodes, &studio12),
+        "Opens pull request #12 of helper in o/atlas, MERGED, for effort Atlas on host studio, in the browser."
+    );
+    assert_ne!(
+        description(&nodes, &studio12),
+        description(&nodes, &atlas12)
     );
 
     for (b, name) in [(&helper, "helper"), (&twin, "helper")] {
@@ -351,6 +398,13 @@ fn every_effort_archive_is_read_from_its_own_host_and_grouped() {
     // Agents page: the card spans the column, `SettingsRow` is `py-3 px-4` inside its border,
     // the `size="sm"` Open is 28 points high and ends at the row's `px-4`.
     let [x, _, w, _] = rect(&rt, &format!("{}-group", atlas.key("archived-effort")));
+    let [_, atlas_y, _, _] = rect(&rt, &atlas.key("archived-effort"));
+    let [_, beacon_y, _, _] = rect(&rt, &beacon.key("archived-effort"));
+    let [_, studio_y, _, _] = rect(&rt, &studio.key("archived-effort"));
+    assert!(
+        atlas_y < beacon_y && beacon_y < studio_y,
+        "local portfolio precedes studio"
+    );
     assert_eq!((x, w), (281.0 + (958.0 - 896.0) / 2.0 + 24.0, 896.0 - 48.0));
     let [rx, _, rw, _] = rect(&rt, &helper.key("archived-block"));
     assert_eq!((rx, rw), (x + 1.0, w - 2.0));

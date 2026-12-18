@@ -22,7 +22,7 @@ pub fn page(s: &Shell, page: &Page, p: &Palette) -> Vec<El> {
             p,
         )];
     }
-    match page.groups(&s.dashboard.portfolio) {
+    match page.groups(&s.dashboard.portfolio, &s.nav.hosts) {
         Some(groups) if !groups.is_empty() => groups
             .into_iter()
             .map(|(effort, blocks)| effort_archive(effort, blocks, p))
@@ -85,7 +85,7 @@ fn effort_archive(effort: &Listing, blocks: &[ArchivedBlock], p: &Palette) -> El
             .min_h(28.0)
             .gap(8.0)
             .center_y()
-            .child(monogram(&effort.label, &effort.name, p).a11y_hidden())
+            .child(monogram(effort, p).a11y_hidden())
             .child(
                 text(title.clone())
                     .role("heading")
@@ -177,8 +177,8 @@ fn pr_link(block: &Target, name: &str, pr: &ArchivedPr, p: &Palette) -> El {
         .role("link")
         .label(format!("PR {label}"))
         .description(format!(
-            "Opens pull request #{} of {name} in {}, {}, in the browser.",
-            pr.n, pr.repo, pr.state
+            "Opens pull request #{} of {name} in {}, {}, for effort {} on host {}, in the browser.",
+            pr.n, pr.repo, pr.state, block.session, block.host
         ))
         .font(XS.family(rune::tok::Family::Mono))
         .color(p.muted)
@@ -247,9 +247,14 @@ fn archived_row(key: String, title: El, description: Vec<El>, control: Option<El
 
 /// `ProjectMonogram` (`size-4`, a `rounded-[25%]` tile of its colour at 14 %, a bold mono letter)
 /// in `effortIconColor(name)`.
-fn monogram(label: &str, name: &str, p: &Palette) -> El {
-    let color = icon_color(name, p.dark);
-    let letter: String = label.chars().take(1).flat_map(char::to_uppercase).collect();
+fn monogram(effort: &Listing, p: &Palette) -> El {
+    let color = effort_icon_color(effort, p.dark);
+    let letter: String = effort
+        .label
+        .chars()
+        .take(1)
+        .flat_map(char::to_uppercase)
+        .collect();
     row()
         .size(16.0, 16.0)
         .radius(4.0)
@@ -260,6 +265,15 @@ fn monogram(label: &str, name: &str, p: &Palette) -> El {
                 .font(rune::tok::TextStyle::new(8.25, 700.0).mono())
                 .color(color),
         )
+}
+
+/// `summaryFromHost` qualifies remote names for the renderer's `effortIconColor` input.
+pub(super) fn effort_icon_color(effort: &Listing, dark: bool) -> Color {
+    if effort.host == "local" {
+        icon_color(&effort.name, dark)
+    } else {
+        icon_color(&format!("{}@{}", effort.name, effort.host), dark)
+    }
 }
 
 /// `effortIconColor`: the name hashed over its UTF-16 lead units onto `PROJECT_ICON_COLORS`

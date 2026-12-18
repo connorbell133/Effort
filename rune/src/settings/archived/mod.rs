@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 use crate::Shell;
 use crate::dashboard::Listing;
 use crate::engine::{ArchivedBlock, Read, Update};
+use crate::model::HostState;
 
 use super::Page as SettingsPage;
 
@@ -27,11 +28,13 @@ pub struct Page {
 }
 
 impl Page {
-    /// The efforts with blocks in their archive, in `efforts`' order, or `None` while any of
-    /// them has not answered (the renderer loads every archive before it shows one).
+    /// The renderer's local portfolio precedes its connected hosts, in inventory order. Keep
+    /// each host's own effort order even when its portfolio arrives after another host's.
+    /// Return `None` while any archive is unread.
     pub fn groups<'a>(
         &'a self,
         efforts: &'a [Listing],
+        hosts: &[(String, HostState)],
     ) -> Option<Vec<(&'a Listing, &'a [ArchivedBlock])>> {
         let mut groups = vec![];
         for e in efforts.iter().filter(|e| e.effort) {
@@ -40,6 +43,16 @@ impl Page {
                 groups.push((e, blocks.as_slice()));
             }
         }
+        groups.sort_by_key(|(effort, _)| {
+            if effort.host == "local" {
+                0
+            } else {
+                hosts
+                    .iter()
+                    .position(|(host, _)| host == &effort.host)
+                    .map_or(usize::MAX, |index| index + 1)
+            }
+        });
         Some(groups)
     }
 

@@ -33,7 +33,7 @@ SHELL = {
 ARCHIVES = {
     ("local", "Atlas"): [HELPER, SHELL],
     ("local", "Beacon"): [dict(SHELL, id="block:old", name="old", closed_at="2026-12-01T08:30:00Z")],
-    ("studio", "Atlas"): [dict(HELPER, profile=None, task="", report=None, prs=[])],
+    ("studio", "Atlas"): [dict(HELPER, profile=None, task="", report=None, prs=[HELPER["prs"][0]])],
 }
 
 def say(frame):
