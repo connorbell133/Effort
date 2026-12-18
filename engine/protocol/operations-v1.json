@@ -712,6 +712,17 @@
     "recovery": "read",
     "fixtures": "project-inspect-v1.fixtures.json"
   },
+  "project.folders": {
+    "version": 1,
+    "advertise": "project.folders",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "project-folders-v1.schema.json#/$defs/params",
+    "result": "project-folders-v1.schema.json#/$defs/result",
+    "recovery": "read",
+    "fixtures": "project-folders-v1.fixtures.json"
+  },
   "project.lead.open": {
     "version": 1,
     "advertise": "project.lead.open",

@@ -837,7 +837,8 @@ impl Shell {
             | Reply::Inspected { .. }
             | Reply::SessionList { .. }
             | Reply::LaunchAgents(_)
-            | Reply::LaunchCatalog { .. } => {}
+            | Reply::LaunchCatalog { .. }
+            | Reply::ClosedHandoffSnapshot { .. } => {}
             Reply::Project(project) => {
                 if id >= state.project_id {
                     state.project_id = id;
@@ -859,7 +860,8 @@ impl Shell {
                 | Call::Inspect { .. }
                 | Call::SessionList { .. }
                 | Call::LaunchAgents
-                | Call::LaunchCatalog { .. } => {}
+                | Call::LaunchCatalog { .. }
+                | Call::ClosedHandoffSnapshot { .. } => {}
                 Call::Project => state.project_error = Some(message),
                 Call::Set { .. } | Call::Unset { .. } => {
                     state.cap_refused = Some(format!("Could not change {CAP_TITLE}: {message}"));
@@ -886,7 +888,8 @@ impl Shell {
                     | Call::Inspect { .. }
                     | Call::SessionList { .. }
                     | Call::LaunchAgents
-                    | Call::LaunchCatalog { .. } => {}
+                    | Call::LaunchCatalog { .. }
+                    | Call::ClosedHandoffSnapshot { .. } => {}
                 }
                 // The host is gone; it is read again when it comes back.
             }

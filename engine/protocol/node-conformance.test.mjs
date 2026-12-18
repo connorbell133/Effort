@@ -53,6 +53,7 @@ for (const [op, contract] of Object.entries(json("./operations-v1.json"))) {
 test("the Node read observer accepts only its portable readonly requests", async () => {
   const { parseObserverRequest } = await import("../node/src/shared/observerProtocol.ts");
   const { accepted, rejected } = json("observer-v1.fixtures.json");
+  assert.throws(() => parseObserverRequest({ id: 42, op: "project.folders", params: { path: null } }), /unsupported read operation/);
   for (const { request } of accepted) assert.deepEqual(parseObserverRequest(request), request);
   for (const { request, reply } of rejected) {
     assert.throws(() => parseObserverRequest(request), { message: reply.error });
