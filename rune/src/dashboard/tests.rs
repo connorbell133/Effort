@@ -1102,6 +1102,17 @@ fn exact_stop_confirmation_has_scoped_controls_and_safe_cancel_and_loss_states()
             .contains("block:proof_B")
     );
 
+    for purpose in ["cancel", "dialog-close"] {
+        let help = node(&nodes, &key(purpose)).unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(
+            help.contains("Stop")
+                && help.contains("Worker B (shell, block:proof_B) in atlas on host local")
+        );
+    }
+
     // An exact resource can be validated without a live engine. The fixture still cannot press it.
     rt.update(|s, _| {
         s.dashboard.previewed_upkeep(
@@ -1157,11 +1168,12 @@ fn exact_stop_confirmation_has_scoped_controls_and_safe_cancel_and_loss_states()
         &node(&nodes, &key("confirm")).unwrap(),
         "disabled"
     ));
+    let dismiss = node(&nodes, &key("dismiss")).unwrap();
+    let help = dismiss["description"].as_str().unwrap();
     assert!(
-        node(&nodes, &key("dismiss")).unwrap()["description"]
-            .as_str()
-            .unwrap()
-            .contains("Sends no close request")
+        help.contains("Sends no close request")
+            && help.contains("Stop")
+            && help.contains("Worker B (shell, block:proof_B) in atlas on host local")
     );
     act(&mut rt, &key("cancel"), Action::Click);
     let nodes = tree(&rt);
@@ -1179,6 +1191,41 @@ fn exact_stop_confirmation_has_scoped_controls_and_safe_cancel_and_loss_states()
             .is_some_and(
                 |entry| entry.id.as_deref() == Some("private-pending")
             )));
+
+    // The host-qualified namesake has the same name and ID but a different role and intent.
+    let peer = Target::worker("studio", "atlas", "block:proof_B");
+    rt.update(|s, _| {
+        let home = s
+            .dashboard
+            .homes
+            .get_mut(&("studio".into(), "atlas".into()))
+            .unwrap();
+        home.blocks.iter_mut().find(|row| row.id == "b").unwrap().id = "block:proof_B".into();
+        let session = s
+            .nav
+            .sessions
+            .iter_mut()
+            .find(|row| row.host == "studio" && row.id == "atlas")
+            .unwrap();
+        session
+            .workers
+            .iter_mut()
+            .find(|row| row.id == "b")
+            .unwrap()
+            .id = "block:proof_B".into();
+        assert!(s.dashboard.open_upkeep(&peer, Upkeep::Retire));
+    });
+    rt.frame(0.);
+    let nodes = tree(&rt);
+    for purpose in ["confirm", "cancel", "dialog-close"] {
+        let control = node(&nodes, &peer.key(&format!("retire-{purpose}"))).unwrap();
+        let help = control["description"].as_str().unwrap();
+        assert!(
+            help.contains("Retire")
+                && help.contains("Worker B (agent, block:proof_B) in atlas on host studio")
+        );
+        assert!(!help.contains("host local"));
+    }
 }
 
 #[test]
@@ -1510,6 +1557,13 @@ for line in sys.stdin:
     assert_eq!(writes(), [expected.clone(), expected]);
     let done = node(&tree(&rt), &key("done")).unwrap();
     assert_eq!(done["name"], "Stopped Worker B");
+    let dismiss = node(&tree(&rt), &key("close")).unwrap();
+    let help = dismiss["description"].as_str().unwrap();
+    assert!(
+        help.contains("Stop")
+            && help.contains("Worker B (shell, block:stop) in Fixture on host local")
+    );
+    assert!(!help.contains("Retire"));
     assert!(
         done["description"]
             .as_str()

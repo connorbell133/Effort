@@ -1966,7 +1966,10 @@ fn exact_worker_close_dialog(
     let cancel_button = small_dialog_button(
         dialog_key(target, action, "cancel"),
         "Cancel",
-        "Closes this confirmation. Nothing is sent.",
+        &format!(
+            "Cancels the {} confirmation for {scope}. Nothing is sent.",
+            close.verb
+        ),
         p,
     );
     let cancel_button = if closing {
@@ -2009,13 +2012,16 @@ fn exact_worker_close_dialog(
     let buttons = row().justify_end().gap(8.0).child(cancel_button)
         .children((unsettled && apply.failure.is_some()).then(|| {
             let own = target.clone();
-            small_dialog_button(dialog_key(target, action, "dismiss"), "Dismiss", "After inspecting the original Board and Archived, forget this uncertain reply. Sends no close request.", p)
+            small_dialog_button(dialog_key(target, action, "dismiss"), "Dismiss", &format!("After inspecting the original Board and Archived, forget the uncertain {} reply for {scope}. Sends no close request.", close.verb), p)
                 .on_press(move |s: &mut Shell, _: &mut Tx| s.dismiss_upkeep(&own, action))
         })).child(confirm);
     let x = close_x(
         target,
         action,
-        "Closes this confirmation when no close is in progress.",
+        &format!(
+            "Closes the {} confirmation for {scope} when no close is in progress.",
+            close.verb
+        ),
         p,
     );
     let x = if closing {
@@ -2292,6 +2298,27 @@ pub fn success_toasts(s: &Shell, p: &Palette) -> Option<El> {
                 )
             },
         );
+        let dismiss_description = toast.close.as_ref().map_or_else(
+            || {
+                format!(
+                    "Dismiss the {} result for {} on host {}. Sends nothing.",
+                    action.label(),
+                    target.session,
+                    target.host
+                )
+            },
+            |close| {
+                format!(
+                    "Dismiss the {} result for {} ({}, {}) in {} on host {}. Sends nothing.",
+                    close.verb,
+                    close.name,
+                    close.role,
+                    target.worker.as_deref().unwrap_or_default(),
+                    target.session,
+                    target.host
+                )
+            },
+        );
         let mut card = col()
             .key(dialog_key(target, action, "done"))
             .role("status")
@@ -2343,12 +2370,7 @@ pub fn success_toasts(s: &Shell, p: &Palette) -> Option<El> {
                 .key(dialog_key(target, action, "close"))
                 .role("button")
                 .label("Dismiss")
-                .description(format!(
-                    "Dismiss the {} result for {} on host {}. Sends nothing.",
-                    action.label(),
-                    target.session,
-                    target.host
-                ))
+                .description(dismiss_description)
                 .focusable(true)
                 .focus_ring(2.0, -2.0, p.ring)
                 .pin(None, Some(-6.0), Some(-6.0), None)
