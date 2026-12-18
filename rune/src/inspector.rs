@@ -92,13 +92,25 @@ impl Inspector {
             }
             Update::Failed {
                 host,
+                read: Read::Board { session },
+                code,
+            } if current.host == *host
+                && current.session == *session
+                && code == "ambiguous_session" =>
+            {
+                self.details = Some(Err(code.clone()));
+            }
+            Update::Failed {
+                host,
                 read: Read::Session { session, block },
                 code,
             } if current.host == *host
                 && current.session == *session
                 && current.worker.as_ref() == Some(block) =>
             {
-                if !matches!(self.details, Some(Ok(_))) || code == "unsupported_operation" {
+                if !matches!(self.details, Some(Ok(_)))
+                    || matches!(code.as_str(), "unsupported_operation" | "ambiguous_session")
+                {
                     self.details = Some(Err(code.clone()));
                 }
             }
@@ -997,4 +1009,33 @@ fn subagents(s: &Shell, target: &Target, agents: &[Value], now: u64, p: &Palette
         }
     }
     section
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ambiguous_owner_revokes_only_its_cached_session() {
+        let local = Target::worker("local", "Atlas", "block:a");
+        let studio = Target::worker("studio", "Atlas", "block:a");
+        let mut inspector = Inspector::default();
+        inspector.follow(Some(&studio));
+        let details = serde_json::json!({"harness": "codex"});
+        inspector.receive(&Update::Session {
+            target: studio.clone(),
+            details: details.clone(),
+        });
+        let failure = |target: &Target| Update::Failed {
+            host: target.host.clone(),
+            read: Read::Board {
+                session: target.session.clone(),
+            },
+            code: "ambiguous_session".into(),
+        };
+        inspector.receive(&failure(&local));
+        assert_eq!(inspector.details, Some(Ok(details)));
+        inspector.receive(&failure(&studio));
+        assert_eq!(inspector.details, Some(Err("ambiguous_session".into())));
+    }
 }
