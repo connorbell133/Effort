@@ -3,6 +3,7 @@
 mod archived_chat;
 mod changes;
 mod code_block;
+mod composer;
 mod dashboard;
 mod engine;
 mod file_inspector;
@@ -14,6 +15,7 @@ mod live_file;
 mod model;
 mod navigation;
 mod operator;
+mod provision;
 mod route;
 mod settings;
 mod sidebar;
@@ -38,6 +40,7 @@ use model::{Navigator, Selection, Target};
 pub struct Shell {
     nav: Navigator,
     drafts: HashMap<Target, TextEdit>,
+    composer: composer::Composer,
     /// Where each transcript was left above its end, restored when it mounts again.
     scroll: HashMap<Target, f32>,
     /// The effort or worker row whose actions menu is open.
@@ -82,6 +85,7 @@ pub struct Shell {
     settings: Option<settings::State>,
     archived_chat: archived_chat::ArchivedChat,
     global_setup: settings::setup::State,
+    provision: provision::Provision,
     /// This device's appearance (Settings → Appearance), applied to the whole window.
     appearance: settings::appearance::Appearance,
     /// The open worker's live terminal, and which workers show theirs.
@@ -124,6 +128,7 @@ impl Shell {
         Self {
             nav: fixture::navigator(&trace),
             drafts: HashMap::new(),
+            composer: Default::default(),
             scroll: HashMap::new(),
             menu: None,
             worker_selection: Default::default(),
@@ -139,6 +144,7 @@ impl Shell {
             settings: None,
             archived_chat: Default::default(),
             global_setup: Default::default(),
+            provision: Default::default(),
             appearance: Default::default(),
             terminal: Default::default(),
             code: Default::default(),
@@ -225,11 +231,12 @@ impl Shell {
         }
         let next = match &to {
             Selection::Open(t) | Selection::Unresolved(t, _) => Some(t),
-            Selection::None => None,
+            Selection::None | Selection::Project(..) | Selection::NewEffort(_) => None,
         };
         // `SidebarControl` closes the drawer on any navigation.
-        if next != self.nav.open_target() {
+        if to != self.nav.selection {
             self.close_drawer(tx);
+            self.provision.selection_changed();
             // `MarkdownCodeBlock` keeps wrap and Copied in the component: a worker opens with its
             // blocks wrapped again.
             self.code = Default::default();
@@ -250,6 +257,9 @@ impl Shell {
         // which would paint the previous conversation (or the empty state) under this one, and
         // keep it there in a window that stops drawing frames.
         tx.instant();
+        if let Selection::NewEffort(project) = &to {
+            self.provision.form_for(project.as_ref());
+        }
         let target = match to {
             Selection::Open(target) => target,
             Selection::Unresolved(target, error) if !error.is_final() => target,

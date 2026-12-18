@@ -310,3 +310,32 @@ fn disconnect_close_and_same_target_retry_drop_obsolete_replies_and_failures() {
     );
     assert!(chat.current().is_none());
 }
+
+#[test]
+fn owner_ambiguity_retires_pending_and_cached_archive_on_exact_scope() {
+    let f = fixture();
+    let mut chat = ArchivedChat::default();
+    let local = open(&mut chat, &f, 0);
+    let target = local.target().clone();
+    chat.owner_ambiguous("studio", &target.session);
+    chat.owner_ambiguous(&target.host, "Other");
+    assert!(matches!(chat.current().unwrap().state, LoadState::Loading));
+    chat.owner_ambiguous(&target.host, &target.session);
+    assert_eq!(
+        chat.current().unwrap().state,
+        LoadState::Failed(ReadFailure::AmbiguousOwner)
+    );
+    assert!(!chat.finish(&local, &target.host, Ok(f.messages[0].clone())));
+    let retry = open(&mut chat, &f, 0);
+    assert!(chat.finish(&retry, &target.host, Ok(f.messages[0].clone())));
+    ready(&chat, &f, 0);
+    chat.owner_ambiguous(&target.host, &target.session);
+    assert_eq!(
+        chat.current().unwrap().state,
+        LoadState::Failed(ReadFailure::AmbiguousOwner)
+    );
+    let studio = open(&mut chat, &f, 1);
+    assert!(chat.finish(&studio, &studio.target().host, Ok(f.messages[1].clone())));
+    chat.owner_ambiguous(&target.host, &target.session);
+    ready(&chat, &f, 1);
+}
