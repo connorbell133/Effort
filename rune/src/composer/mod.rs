@@ -10,7 +10,7 @@ use rune::{Key, KeyEvent, Mods, TextEdit, Tx};
 use serde_json::json;
 
 use crate::Shell;
-use crate::engine::composer::{Command, Models, Pick, Scope};
+use crate::engine::composer::{Command, Model, Models, Pick, Scope};
 use crate::engine::{
     HostStatus, Read, Update,
     recovery::{Rejected, State as Delivery},
@@ -73,6 +73,16 @@ fn search<'a>(commands: &'a [Command], query: &str, skill: bool) -> Vec<&'a Comm
     ranked.into_iter().map(|(_, c)| c).collect()
 }
 
+fn filtered_models<'a>(models: &'a Models, filter: &str) -> impl Iterator<Item = &'a Model> {
+    let query = filter.trim().to_lowercase();
+    models.models.iter().filter(move |model| {
+        query.is_empty()
+            || format!("{} {} {}", model.label, model.id, model.description)
+                .to_lowercase()
+                .contains(&query)
+    })
+}
+
 fn complete(edit: &mut TextEdit, command: &Command) {
     let Some(tail) = edit.text.get(edit.focus..) else {
         return;
@@ -97,6 +107,7 @@ pub struct Composer {
     dismissed: Option<String>,
     highlighted: Option<(String, String)>,
     filter: TextEdit,
+    card: Option<(Target, f32)>,
     pending: HashMap<String, (Scope, Option<String>)>,
     /// A delivered /model line is not confirmation of the TUI applying it. Until the owner
     /// reports that choice, a model-qualified effort line could restore the previous model.
@@ -104,6 +115,27 @@ pub struct Composer {
 }
 
 impl Composer {
+    pub fn measure_card(&mut self, target: &Target, width: f32) -> bool {
+        if !width.is_finite()
+            || width <= 0.0
+            || self
+                .card
+                .as_ref()
+                .is_some_and(|(old, w)| old == target && (w - width).abs() < 0.25)
+        {
+            return false;
+        }
+        self.card = Some((target.clone(), width));
+        true
+    }
+
+    fn card_width(&self, target: &Target) -> Option<f32> {
+        self.card
+            .as_ref()
+            .filter(|(owner, _)| owner == target)
+            .map(|(_, width)| *width)
+    }
+
     fn reset(&mut self, scope: Option<Scope>) {
         self.scope = scope;
         self.commands = None;
@@ -322,6 +354,31 @@ impl Shell {
                 .is_some_and(|models| {
                     models.effort_line.as_deref() == Some("/model {model} --reasoning={effort}")
                 })
+    }
+
+    fn model_shortcut(&mut self, target: &Target, event: &KeyEvent) -> bool {
+        if !self.composer.picker
+            || !self.composer_target(target)
+            || event.mods.shift
+            || event.mods.alt
+            || event.mods.ctrl
+        {
+            return false;
+        }
+        let Key::Command(digit @ '1'..='9') = event.key else {
+            return false;
+        };
+        let index = digit as usize - '1' as usize;
+        let Some(model) = self
+            .composer
+            .available_models(target)
+            .and_then(|models| filtered_models(models, &self.composer.filter.text).nth(index))
+        else {
+            return false;
+        };
+        let pick = Pick::Model(model.id.clone());
+        self.choose(target, pick);
+        true
     }
 
     fn choose(&mut self, target: &Target, pick: Pick) {

@@ -78,6 +78,24 @@ for line in sys.stdin:
  elif op=='block.send': answer(r,{'status':'unknown' if host=='studio' else 'delivered','message':'Fixture only'})
 "#;
 
+fn bounds(rt: &rune::Runtime<Shell>, key: String) -> [f32; 4] {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key.as_str()))
+        .unwrap_or_else(|| panic!("Missing {key}"))
+        .rect
+}
+
+fn assert_rect(actual: [f32; 4], expected: [f32; 4]) {
+    assert!(
+        actual
+            .into_iter()
+            .zip(expected)
+            .all(|(a, b)| (a - b).abs() <= 1.0),
+        "{actual:?} expected {expected:?}"
+    );
+}
+
 fn evidence(rt: &rune::Runtime<Shell>, name: &str) {
     if let Some(dir) = std::env::var_os("EFFORT_COMPOSER_PROOF") {
         let path = std::path::PathBuf::from(dir).join(format!("{name}.json"));
@@ -159,6 +177,13 @@ fn actual_composer_controls_scope_draft_and_intents() {
     )
     .unwrap();
     assert_eq!(command["role"], "list-box-option");
+    rt.frame(0.5);
+    let card = bounds(&rt, a.key("composer-row"));
+    let drawer = bounds(&rt, a.key("composer-command-list"));
+    assert_rect(
+        drawer,
+        [card[0] + 22.0, card[1] - 44.0, card[2] - 44.0, 44.0],
+    );
     evidence(&rt, "local-commands");
     press(&mut rt, Key::Enter);
     assert_eq!(
@@ -193,26 +218,58 @@ fn actual_composer_controls_scope_draft_and_intents() {
             .contains("host local")
     );
     assert_eq!(node(&tree(&rt), &two).unwrap()["role"], "list-box-option");
-    let bounds = |key: String| {
-        rt.elements()
-            .into_iter()
-            .find(|e| e.key.as_deref() == Some(key.as_str()))
-            .unwrap()
-            .rect
-    };
-    let picker = bounds(a.key("composer-model-picker"));
-    let trigger = bounds(a.key("model"));
+    rt.frame(0.5);
+    let picker = bounds(&rt, a.key("composer-model-picker"));
+    let trigger = bounds(&rt, a.key("model"));
+    let send = bounds(&rt, a.key("send"));
+    assert_rect(
+        picker,
+        [
+            trigger[0] + trigger[2] - 498.0,
+            trigger[1] - 352.0,
+            498.0,
+            348.0,
+        ],
+    );
     assert!(
-        (picker[2] - 496.0).abs() <= 2.0
-            && picker[3] >= 346.0
-            && picker[1] + picker[3] <= trigger[1] + 1.0,
-        "{picker:?} vs {trigger:?}"
+        (send[0] - trigger[0] - trigger[2] - 8.0).abs() <= 1.0,
+        "{trigger:?} vs {send:?}"
+    );
+    assert_rect(
+        bounds(&rt, a.key("composer-model-search")),
+        [picker[0] + 13.0, picker[1] + 10.0, 296.0, 26.0],
+    );
+    assert_rect(
+        bounds(&rt, two.clone()),
+        [picker[0] + 5.0, picker[1] + 91.75, 312.0, 43.75],
+    );
+    assert_rect(
+        bounds(
+            &rt,
+            crate::model::item_key("composer-effort-option", &a, "low"),
+        ),
+        [picker[0] + 330.0, picker[1] + 54.0, 159.0, 32.0],
+    );
+    assert!(
+        node(&tree(&rt), &two).unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .contains("Shortcut ⌘2")
     );
     evidence(&rt, "local-picker");
     // Preserve a pre-existing draft through a separate exact model choice.
     rt.update(|s, _| s.drafts.get_mut(&a).unwrap().replace_text("draft A café"));
     rt.frame(0.0);
-    act(&mut rt, &two, Action::Click);
+    // The printed shortcut picks the exact same filtered owner row as its AX action.
+    rt.key(rune::KeyEvent {
+        key: Key::Command('2'),
+        mods: rune::Mods {
+            cmd: true,
+            logo: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.0);
     pump(&mut rt, "journaled model choice", |_| {
         std::fs::read_to_string(&paths[0])
             .unwrap_or_default()

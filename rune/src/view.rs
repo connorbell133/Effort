@@ -34,9 +34,9 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     // Electron's page zoom times the system's text size and the interface font size, as
     // rem-sized layout scales with all three: the window lays out in fewer points, so the panel
     // turns into a sheet as a narrow one does.
-    cx.zoom(
-        crate::navigation::zoom_factor(s.zoom_level) * cx.system_text_scale() * prefs.text_scale(),
-    );
+    let zoom =
+        crate::navigation::zoom_factor(s.zoom_level) * cx.system_text_scale() * prefs.text_scale();
+    cx.zoom(zoom);
     let window = cx.window_size().0;
     // The workspace panel belongs to an open worker: docked beside it where the window is wide
     // enough (open until toggled closed), else a sheet over the window (closed until opened).
@@ -80,7 +80,7 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
             .children(crate::settings::view::discard_dialog(state, &p));
     }
     // Under the sidebar, so the rail's half over the conversation takes the pointer (`z-20`).
-    shell = shell.child(conversation(s, docked.is_some(), inset, window, &p).paint_order(-1));
+    shell = shell.child(conversation(s, docked.is_some(), inset, window, zoom, &p).paint_order(-1));
     if let (Some(width), Some(target)) = (docked, &worker) {
         shell = shell.child(inspector_panel(s, target, width, false, &p));
     }
@@ -1194,7 +1194,7 @@ fn sidebar_footer(live: bool, p: &Palette) -> El {
 
 // ---- Conversation --------------------------------------------------------------------------
 
-fn conversation(s: &Shell, docked: bool, inset: f32, window: f32, p: &Palette) -> El {
+fn conversation(s: &Shell, docked: bool, inset: f32, window: f32, zoom: f32, p: &Palette) -> El {
     let pane = col()
         .key("conversation")
         .role("main")
@@ -1276,7 +1276,7 @@ fn conversation(s: &Shell, docked: bool, inset: f32, window: f32, p: &Palette) -
                         transcript(s, target, session, worker, p)
                     };
                     pane.child(body)
-                        .child(composer(s, target, session, worker, p))
+                        .child(composer(s, target, session, worker, zoom, p))
                 }
                 None => {
                     // `EffortDashboard`'s breadcrumb: the session's label, then Dashboard, or
@@ -2009,7 +2009,14 @@ pub(crate) fn small_button(
 
 /// `ChatComposer` in `ComposerSurface`: the Terminal peek button, then the 16 pt-round card
 /// (`p-px`, its 1 pt outline drawn inside) with the textarea and the footer row.
-fn composer(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &Palette) -> El {
+fn composer(
+    s: &Shell,
+    target: &Target,
+    session: &Session,
+    worker: &Worker,
+    zoom: f32,
+    p: &Palette,
+) -> El {
     let empty = TextEdit::default();
     let draft = s.drafts.get(target).unwrap_or(&empty);
     let attached = s.attachments.get(target).map_or(&[][..], Vec::as_slice);
@@ -2103,6 +2110,14 @@ fn composer(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &
     };
     let mut card = col()
         .key(target.key("composer-row"))
+        .on_layout_tx({
+            let target = target.clone();
+            move |s: &mut Shell, [_, _, width, _], tx| {
+                if !s.composer.measure_card(&target, width / zoom) {
+                    tx.live_only();
+                }
+            }
+        })
         .w_full()
         .radius(16.0)
         .fill(p.composer)
