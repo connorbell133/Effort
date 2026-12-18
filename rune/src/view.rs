@@ -1962,9 +1962,10 @@ fn transcript(
         })
         .child(row().h(24.0)) // --workspace-titlebar-scroll-fade-height
         .child(lane)
-        // ChatView's floating composer overlay: pt-1.5 sm:pt-2. Rune's
+        // ChatView's composer overlay adds pt-1.5 sm:pt-2 (6/8 pt), and
+        // MessagesTimeline's footer adds h-3 sm:h-4 (12/16 pt). The native
         // composer already occupies its own height outside this scroller.
-        .child(row().h(if window < 640.0 { 6.0 } else { 8.0 }));
+        .child(row().h(if window < 640.0 { 18.0 } else { 24.0 }));
     if let Some(&y) = s.scroll.get(target) {
         let key = target.key("transcript");
         log = log
