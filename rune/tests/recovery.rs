@@ -719,7 +719,7 @@ fn an_owner_selector_that_becomes_ambiguous_revokes_reads_and_writes_until_valid
     reads.use_journal(journal.0.clone()).unwrap();
     let ops: Vec<_> = OPS
         .into_iter()
-        .chain(["board", "transcript.slice"])
+        .chain(["board", "transcript.slice", "transcript.session"])
         .collect();
     let valid = json!([{"name":"Same", "effort":false,"live":true}]);
     let board = json!({"name":"Same","host":"local","blocks":[{"id":"block:a","name":"Worker A","state":"idle"}]});
@@ -762,6 +762,10 @@ fn an_owner_selector_that_becomes_ambiguous_revokes_reads_and_writes_until_valid
     };
     let old_board = frame("board");
     let old_transcript = frame("transcript.slice");
+    assert!(reads.inspect_session(Some(&target), false).is_empty());
+    let (host, old_session) = one(&mut reads);
+    assert_eq!(host, "local");
+    assert_eq!(old_session["op"], "transcript.session");
     let mut ambiguous = valid.clone();
     ambiguous.as_array_mut().unwrap().push(valid[0].clone());
     let inventory = frame("portfolio");
@@ -775,6 +779,7 @@ fn an_owner_selector_that_becomes_ambiguous_revokes_reads_and_writes_until_valid
     for (frame, value) in [
         (old_board.clone(), board.clone()),
         (old_transcript.clone(), json!({"messages":[]})),
+        (old_session, Value::Null),
     ] {
         assert!(
             reads
@@ -786,12 +791,18 @@ fn an_owner_selector_that_becomes_ambiguous_revokes_reads_and_writes_until_valid
         );
     }
     let blocked = reads.select(target.clone());
-    assert_eq!(blocked.len(), 2);
+    assert_eq!(blocked.len(), 3);
     assert!(
         blocked
             .iter()
             .all(|u| matches!(u, Update::Failed { code, .. } if code == "ambiguous_session"))
     );
+    assert!(matches!(
+        reads.inspect_session(Some(&target), true).as_slice(),
+        [Update::Failed { host, read: Read::Session { session, block }, code }]
+            if host == "local" && session == "Same" && block == "block:a" && code == "ambiguous_session"
+    ));
+    assert!(reads.inspect_session(None, false).is_empty());
     let send = json!({"effort":"Same","block":"block:a","text":"Private synthetic draft"});
     assert_eq!(
         reads.submit("local", "block.send", send.clone()),
