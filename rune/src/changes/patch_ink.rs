@@ -218,7 +218,14 @@ fn tokens(text: &str) -> Vec<Range<usize>> {
     let mut tokens: Vec<Range<usize>> = Vec::new();
     let mut previous = None;
     for (start, character) in text.char_indices() {
-        let class = if character.is_alphanumeric() || character == '_' {
+        // Pierre 1.7.3's jsdiff `diffWordsWithSpace` uses these Latin word ranges.
+        // Other characters, including CJK, are individually comparable tokens.
+        let word = character.is_ascii_alphanumeric()
+            || matches!(character,
+            '_' | '\u{00ad}' | '\u{00c0}'..='\u{00d6}' | '\u{00d8}'..='\u{00f6}'
+                | '\u{00f8}'..='\u{02c6}' | '\u{02c8}'..='\u{02d7}'
+                | '\u{02de}'..='\u{02ff}' | '\u{1e00}'..='\u{1eff}');
+        let class = if word {
             TokenClass::Word
         } else if character.is_whitespace() {
             TokenClass::Space
@@ -356,5 +363,179 @@ mod tests {
             (Vec::new(), Vec::new())
         );
         assert_eq!(exhausted, 1);
+    }
+}
+
+#[cfg(test)]
+mod pierre_comparison {
+    use super::*;
+    use crate::{
+        changes::{Status, hunks},
+        theme::Palette,
+    };
+    use serde_json::{Value, json};
+
+    const PIERRE: &str = include_str!("../../../tests/fixtures/rune/changes-patch-ink-pierre.json");
+
+    fn ranges(value: &Value) -> Vec<Range<usize>> {
+        value
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|pair| pair[0].as_u64().unwrap() as usize..pair[1].as_u64().unwrap() as usize)
+            .collect()
+    }
+
+    #[test]
+    fn pierre_word_matrix_records_exact_matches_and_differences() {
+        let fixture: Value = serde_json::from_str(PIERRE).unwrap();
+        let mut matches = 0;
+        let mut differences = 0;
+        for case in fixture["words"].as_array().unwrap() {
+            let old = case["old"].as_str().unwrap();
+            let new = case["next"].as_str().unwrap();
+            let reference = (ranges(&case["deletion"]), ranges(&case["addition"]));
+            let mut budget = WORD_CELLS_PER_FILE;
+            let actual = word_ranges(old, new, &mut budget);
+            for (source, side) in [(old, &actual.0), (new, &actual.1)] {
+                assert!(side.windows(2).all(|pair| pair[0].end <= pair[1].start));
+                assert!(side.iter().all(|range| !range.is_empty()
+                    && range.end <= source.len()
+                    && source.is_char_boundary(range.start)
+                    && source.is_char_boundary(range.end)));
+            }
+            let matched = actual == reference;
+            if matched {
+                matches += 1;
+            } else {
+                differences += 1;
+            }
+            println!(
+                "PIERRE_WORD {}",
+                json!({"id":case["id"],"equal":matched,
+                "reference":{"old":reference.0.iter().map(|r| [r.start,r.end]).collect::<Vec<_>>(),"new":reference.1.iter().map(|r| [r.start,r.end]).collect::<Vec<_>>()},
+                "native":{"old":actual.0.iter().map(|r| [r.start,r.end]).collect::<Vec<_>>(),"new":actual.1.iter().map(|r| [r.start,r.end]).collect::<Vec<_>>()}})
+            );
+            if case["mustMatch"] == true {
+                assert_eq!(actual, reference, "{}", case["id"]);
+            }
+        }
+        println!(
+            "PIERRE_WORD_SUMMARY {}",
+            json!({"matches":matches,"differences":differences})
+        );
+        assert_eq!(matches + differences, 13);
+        assert!(matches >= 7, "required source word cases match Pierre");
+    }
+
+    fn rgb(color: rune::Color) -> String {
+        color.hex()[..7].to_ascii_lowercase()
+    }
+
+    /// Compare actual native source spans against the real renderer's syntax tokens.
+    /// The shared native fence palette is intentionally not presumed to equal Pierre's
+    /// theme: emit measured coverage and color differences in both appearances.
+    #[test]
+    fn pierre_syntax_matrix_records_native_coverage_and_palette_differences() {
+        let fixture: Value = serde_json::from_str(PIERRE).unwrap();
+        let shell = Shell::from_fixture();
+        let cache = Cache::default();
+        let (mut total_probes, mut total_colored, mut total_equal) = (0, 0, 0);
+        for case in fixture["syntax"].as_array().unwrap() {
+            let file = File {
+                path: case["path"].as_str().unwrap().into(),
+                old_path: None,
+                status: Status::Modified,
+                additions: 0,
+                deletions: 0,
+                binary: false,
+                truncated: false,
+                patch: case["patch"].as_str().unwrap().into(),
+            };
+            let hunks = hunks(&file.patch);
+            for dark in [false, true] {
+                let ink = cache.paint(&shell, &file, &hunks, dark);
+                let palette = Palette::new(dark);
+                let (mut probes, mut colored, mut equal) = (0, 0, 0);
+                let mut samples = Vec::new();
+                for row in case["rows"].as_array().unwrap() {
+                    let old = row["side"] == "old";
+                    let number = row["number"].as_u64().unwrap();
+                    let source = row["source"].as_str().unwrap();
+                    let (hunk, line) = hunks
+                        .iter()
+                        .enumerate()
+                        .find_map(|(hunk, lines)| {
+                            lines
+                                .lines
+                                .iter()
+                                .find(|line| {
+                                    (if old { line.old } else { line.new }) == Some(number)
+                                })
+                                .map(|line| (hunk, line))
+                        })
+                        .expect("same recorded source row");
+                    assert_eq!(line.text, source);
+                    let native = ink[hunk]
+                        .line(line, old)
+                        .map(|row| row.syntax.as_ref())
+                        .unwrap_or(&[]);
+                    assert!(
+                        native
+                            .iter()
+                            .all(|span| (span.start as usize) < (span.end as usize)
+                                && (span.end as usize) <= source.len()
+                                && source.is_char_boundary(span.start as usize)
+                                && source.is_char_boundary(span.end as usize))
+                    );
+                    if case["id"] == "unsupported" {
+                        assert!(native.is_empty());
+                    }
+                    for reference in row["spans"].as_array().unwrap() {
+                        let start = reference["start"].as_u64().unwrap() as usize;
+                        let end = reference["end"].as_u64().unwrap() as usize;
+                        let expected = reference[if dark { "dark" } else { "light" }]
+                            .as_str()
+                            .unwrap();
+                        for (relative, character) in source[start..end]
+                            .char_indices()
+                            .filter(|(_, character)| !character.is_whitespace())
+                        {
+                            let byte = start + relative;
+                            let actual = native.iter().find(|span| {
+                                (span.start as usize) <= byte && byte < span.end as usize
+                            });
+                            let actual_color = rgb(actual.map_or(palette.fg, |span| span.color));
+                            probes += 1;
+                            colored += usize::from(actual.is_some());
+                            if actual_color == expected {
+                                equal += 1;
+                            } else if samples.len() < 8 {
+                                samples.push(json!({"side":row["side"],"line":number,"byte":byte,"character":character.to_string(),"pierre":expected,"native":actual_color,"syntax":actual.is_some()}));
+                            }
+                        }
+                    }
+                }
+                if case["id"] != "unsupported" {
+                    assert!(
+                        probes > 0 && colored > 0,
+                        "{} should use native syntax",
+                        case["id"]
+                    );
+                }
+                println!(
+                    "PIERRE_SYNTAX {}",
+                    json!({"id":case["id"],"dark":dark,"probes":probes,"native_colored":colored,"exact_color_matches":equal,"different_color":probes-equal,"samples":samples})
+                );
+                total_probes += probes;
+                total_colored += colored;
+                total_equal += equal;
+            }
+        }
+        println!(
+            "PIERRE_SYNTAX_SUMMARY {}",
+            json!({"probes":total_probes,"native_colored":total_colored,"exact_color_matches":total_equal,"different_color":total_probes-total_equal})
+        );
+        assert!(total_probes > 0 && total_colored > 0);
     }
 }
