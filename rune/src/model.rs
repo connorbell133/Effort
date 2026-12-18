@@ -212,7 +212,7 @@ pub enum InboxKind {
 }
 
 /// `InboxItem`: an effort's question, merge decision or completion report.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InboxItem {
     pub id: String,
     pub kind: InboxKind,

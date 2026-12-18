@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
@@ -100,21 +100,138 @@ fn has_child(apps: &Path) -> bool {
         .is_some_and(|pids| pids.len() == 2)
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum ProcessObservation {
+    Stopped,
+    Running(String),
+}
+
+/// macOS `ps -p` exits 1 with no output when the PID is absent. Other non-zero statuses,
+/// diagnostics (including an invalid PID with exit 1), and malformed success output do not
+/// establish that an owned fixture stopped.
+fn process_observation(output: &Output) -> Result<ProcessObservation, String> {
+    let status = std::str::from_utf8(&output.stdout)
+        .map_err(|_| "ps returned invalid UTF-8".to_owned())?
+        .trim();
+    if !output.stderr.is_empty() {
+        return Err(format!(
+            "ps failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    match output.status.code() {
+        Some(1) if output.stdout.is_empty() => Ok(ProcessObservation::Stopped),
+        Some(0) if !status.is_empty() && status.lines().count() == 1 => {
+            if status.starts_with('Z') {
+                Ok(ProcessObservation::Stopped)
+            } else {
+                Ok(ProcessObservation::Running(status.to_owned()))
+            }
+        }
+        _ => Err(format!(
+            "unexpected ps exit {} and status {status:?}",
+            output.status
+        )),
+    }
+}
+
+fn observe_process(pid: u32) -> Result<ProcessObservation, String> {
+    let output = Command::new("/bin/ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+        .map_err(|error| format!("could not observe PID {pid}: {error}"))?;
+    process_observation(&output)
+}
+
+/// The leader is waited for, but the OS may deliver its owned descendant's SIGKILL on a
+/// later scheduling turn. Observe the same PID until gone/zombie, with a fixed deadline.
+/// Never send another signal here: a persistent leak must still fail the test.
+fn wait_for_stopped(
+    budget: Duration,
+    mut observe: impl FnMut() -> Result<ProcessObservation, String>,
+) -> Result<(), String> {
+    let deadline = Instant::now() + budget;
+    loop {
+        match observe()? {
+            ProcessObservation::Stopped => return Ok(()),
+            ProcessObservation::Running(status) => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(format!("still running ({status}) after {budget:?}"));
+                }
+                std::thread::sleep(remaining.min(Duration::from_millis(20)));
+            }
+        }
+    }
+}
+
 fn assert_stopped(apps: &Path, expected: usize) {
     let pids = pids(apps);
     assert_eq!(pids.len(), expected);
     for pid in pids {
-        // A just-killed descendant may briefly be a zombie awaiting its reaper.
-        let status = Command::new("/bin/ps")
-            .args(["-o", "stat=", "-p", &pid.to_string()])
-            .output()
-            .unwrap();
-        let status = String::from_utf8_lossy(&status.stdout);
-        assert!(
-            status.trim().is_empty() || status.trim().starts_with('Z'),
-            "owned fixture {pid} still running"
-        );
+        // A just-killed descendant may briefly still be scheduled or a zombie awaiting its reaper.
+        wait_for_stopped(Duration::from_secs(1), || observe_process(pid))
+            .unwrap_or_else(|error| panic!("owned fixture {pid}: {error}"));
     }
+}
+
+#[test]
+fn ps_observation_distinguishes_missing_and_zombie_from_command_failure() {
+    use std::os::unix::process::ExitStatusExt;
+    let output = |raw, stdout: &str, stderr: &str| Output {
+        status: std::process::ExitStatus::from_raw(raw),
+        stdout: stdout.as_bytes().to_vec(),
+        stderr: stderr.as_bytes().to_vec(),
+    };
+    assert_eq!(
+        process_observation(&output(1 << 8, "", "")),
+        Ok(ProcessObservation::Stopped)
+    );
+    assert_eq!(
+        process_observation(&output(0, " Z+\n", "")),
+        Ok(ProcessObservation::Stopped)
+    );
+    assert_eq!(
+        process_observation(&output(0, " S+\n", "")),
+        Ok(ProcessObservation::Running("S+".into()))
+    );
+    for failure in [
+        output(1 << 8, "", "ps: process id too large\n"),
+        output(1 << 8, " \n", ""),
+        output(2 << 8, "", ""),
+        output(9, "", ""),
+        output(0, "", ""),
+        output(0, "S\nR\n", ""),
+    ] {
+        assert!(process_observation(&failure).is_err());
+    }
+}
+
+#[test]
+fn descendant_observation_retries_a_transient_running_state_but_has_a_deadline() {
+    let mut scripted = [
+        ProcessObservation::Running("S+".into()),
+        ProcessObservation::Running("R".into()),
+        ProcessObservation::Stopped,
+    ]
+    .into_iter();
+    assert_eq!(
+        wait_for_stopped(Duration::from_secs(1), || Ok(scripted.next().unwrap())),
+        Ok(())
+    );
+    assert!(
+        scripted.next().is_none(),
+        "the first running state must not end the observation"
+    );
+    let error = wait_for_stopped(Duration::ZERO, || {
+        Ok(ProcessObservation::Running("S".into()))
+    })
+    .unwrap_err();
+    assert!(error.contains("still running (S)"));
+    assert_eq!(
+        wait_for_stopped(Duration::from_secs(1), || Err("ps failed".into())),
+        Err("ps failed".into())
+    );
 }
 
 fn wake(send: &Sender<()>) -> impl Fn() + Send + 'static {
@@ -312,5 +429,42 @@ fn dropping_an_adapter_with_an_active_helper_also_reaps_its_group() {
         a.state().deadline() == Some(now + Duration::from_secs(30)) && has_child(&apps)
     });
     drop(adapter);
+    assert_stopped(&apps, 2);
+}
+
+#[test]
+fn dropping_an_adapter_allows_delayed_observation_of_its_killed_descendant() {
+    let stage = Stage::new();
+    let apps = stage.app(
+        "delayed-observation",
+        DESKTOP_ID,
+        "0.1.4",
+        Some("hang-read"),
+    );
+    let now = Instant::now();
+    let (send, receive) = channel();
+    let mut adapter = Adapter::default();
+    adapter.open();
+    adapter.refresh(find(std::slice::from_ref(&apps), desktop), now, wake(&send));
+    until(&mut adapter, &receive, now, |a| {
+        a.state().deadline() == Some(now + Duration::from_secs(30)) && has_child(&apps)
+    });
+    let owned = pids(&apps);
+    assert_eq!(owned.len(), 2);
+    let descendant = owned[1];
+    drop(adapter);
+    let mut first = true;
+    // Deterministically recreate the intermittent observation: ps can still report a running
+    // descendant immediately after the group kill completed. Subsequent reads are real ps calls
+    // for that exact synthetic fixture PID, and must succeed within the same bounded deadline.
+    wait_for_stopped(Duration::from_secs(1), || {
+        if std::mem::take(&mut first) {
+            Ok(ProcessObservation::Running("S".into()))
+        } else {
+            observe_process(descendant)
+        }
+    })
+    .unwrap();
+    assert!(!first);
     assert_stopped(&apps, 2);
 }

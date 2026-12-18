@@ -342,3 +342,177 @@ fn recent_directories_follow_live_local_boards_and_can_be_picked_without_launchi
         .all(|path| !path.starts_with("/fixture/other"))));
     assert!(read(&mut rt, |s| s.provision.submission.is_none()));
 }
+
+#[test]
+fn project_attention_reads_only_current_owner_portfolio_and_keeps_reports_separate() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/rune/project-attention.json"
+    ))
+    .unwrap();
+    let relay = include_str!("../../../tests/fixtures/rune/project-attention-relay.py");
+    let root = fixture["root"].as_str().unwrap();
+    let mut rt = window_sized((1280.0, 900.0));
+    rt.update(|s, _| {
+        let owners = ["local", "studio"].map(|host| {
+            (
+                host.to_owned(),
+                ["python3", "-c", relay, host]
+                    .map(str::to_owned)
+                    .into_iter()
+                    .chain([fixture.to_string()])
+                    .collect(),
+            )
+        });
+        s.connect(owners.to_vec(), Arc::new(|| {}));
+    });
+    pump(&mut rt, "owner portfolios", |nodes| {
+        node(nodes, "session:local:atlas").is_some()
+            && node(nodes, "session:studio:atlas").is_some()
+    });
+    rt.update(|s, _| {
+        let report = s
+            .dashboard
+            .portfolio
+            .iter()
+            .find(|member| member.host == "local" && member.name == "atlas")
+            .and_then(|member| member.signals.inbox.as_ref())
+            .and_then(|items| items.iter().find(|item| item.id == "read-report"))
+            .unwrap();
+        let session = s.nav.session("local", "atlas").unwrap();
+        s.operator.set_read(session, report, true);
+    });
+    let owner_key = r#"["local","%2Ffixture%2Fatlas"]"#;
+    let verify_totals = |nodes: &[Value], host: &str, other_host: &str, expected: &Value| {
+        let scope = format!("{host}:{owner_key}");
+        let description = format!("Project Atlas on host {host}.");
+        let totals = node(nodes, &format!("project-attention-totals:{scope}")).unwrap();
+        assert_eq!(totals["role"], "group");
+        assert_eq!(totals["name"], "Project attention totals");
+        assert_eq!(totals["description"], description);
+        assert!(
+            node(
+                nodes,
+                &format!("project-attention-totals:{other_host}:{owner_key}")
+            )
+            .is_none()
+        );
+        for (control, label, fixture_key) in [
+            ("needs-you", "Needs you", "actionable"),
+            ("problems", "Problems", "problems"),
+            ("unread", "Unread reports", "unread"),
+            ("ready", "Ready to merge", "ready"),
+            ("active", "Active efforts", "active"),
+        ] {
+            let total = node(nodes, &format!("project-total:{scope}:{control}")).unwrap();
+            assert_eq!(total["name"], format!("{label}: {}", expected[fixture_key]));
+            assert_eq!(total["description"], description);
+            assert!(total["children"].as_array().is_none_or(Vec::is_empty));
+        }
+    };
+    let verify_link = |nodes: &[Value], key: &str, help: &str| {
+        let link = node(nodes, key).unwrap();
+        assert_eq!(link["role"], "link");
+        assert_eq!(link["description"], help);
+        let actions = link["actions"].as_array().unwrap();
+        assert!(actions.iter().any(|action| action == "focus"));
+        assert!(actions.iter().any(|action| action == "click"));
+    };
+
+    dashboard(&mut rt, root);
+    let nodes = tree(&rt);
+    verify_totals(&nodes, "local", "studio", &fixture["expected"]["overview"]);
+    let exists = |key: &str| node(&nodes, key).is_some();
+    let review = "project-review:local:atlas";
+    verify_link(&nodes, review, "Review for effort atlas on host local.");
+    assert!(exists("project-review:local:atlas-lead"));
+    assert!(exists("project-review:local:gone"));
+    assert!(!exists("project-review:local:archived"));
+    let report = "project-read-report:local:atlas:block%3Adone";
+    verify_link(
+        &nodes,
+        report,
+        "Read the completion report from block:done for effort atlas on host local.",
+    );
+    assert!(!exists("project-review:studio:atlas"));
+    assert!(!exists("project-read-report:studio:atlas:block%3Adone"));
+    let first_total = rect(&rt, &format!("project-total:local:{owner_key}:needs-you"));
+    let last_total = rect(&rt, &format!("project-total:local:{owner_key}:active"));
+    assert_eq!(first_total[1], last_total[1]);
+    assert!(last_total[0] > first_total[0]);
+    assert_eq!(rect(&rt, "project-needs-you"), [302.0, 230.0, 948.0, 260.0]);
+    assert_eq!(
+        rect(&rt, "project-unread-reports"),
+        [302.0, 522.0, 948.0, 126.0]
+    );
+    assert_eq!(rect(&rt, report)[3], 24.0);
+
+    act(&mut rt, review, Action::Focus);
+    crate::tests::press(&mut rt, rune::Key::Enter);
+    assert_eq!(
+        read(&mut rt, |s| s.nav.open_target().cloned()),
+        Some(Target::session("local", "atlas"))
+    );
+    rt.update(|s, tx| {
+        assert!(s.back(tx));
+    });
+    rt.frame(0.0);
+    act(&mut rt, report, Action::Focus);
+    crate::tests::press(&mut rt, rune::Key::Enter);
+    pump(&mut rt, "owner's report worker", |nodes| {
+        node(nodes, "worker:local:atlas:block%3Adone").is_some()
+    });
+    assert_eq!(
+        read(&mut rt, |s| s.nav.open_target().cloned()),
+        Some(Target::worker("local", "atlas", "block:done"))
+    );
+
+    // The shorter route spelling resolves to the same owner-advertised project key.
+    let route = format!("/projects/{}", encode(&json!(["studio", root]).to_string()));
+    rt.update(|s, tx| s.follow(&route, tx));
+    rt.frame(0.0);
+    let nodes = tree(&rt);
+    verify_totals(
+        &nodes,
+        "studio",
+        "local",
+        &fixture["expected"]["remote_overview"],
+    );
+    assert!(node(&nodes, review).is_none());
+    assert!(node(&nodes, report).is_none());
+    let remote_review = "project-review:studio:atlas";
+    let remote_report = "project-read-report:studio:atlas:block%3Adone";
+    verify_link(
+        &nodes,
+        remote_review,
+        "Review for effort atlas on host studio.",
+    );
+    verify_link(
+        &nodes,
+        remote_report,
+        "Read the completion report from block:done for effort atlas on host studio.",
+    );
+    for (control, target) in [
+        (remote_review, Target::session("studio", "atlas")),
+        (
+            remote_report,
+            Target::worker("studio", "atlas", "block:done"),
+        ),
+    ] {
+        act(&mut rt, control, Action::Focus);
+        crate::tests::press(&mut rt, rune::Key::Enter);
+        if target.worker.is_some() {
+            pump(&mut rt, "Studio report worker", |nodes| {
+                node(nodes, "worker:studio:atlas:block%3Adone").is_some()
+            });
+        }
+        assert_eq!(
+            read(&mut rt, |s| s.nav.open_target().cloned()),
+            Some(target)
+        );
+        rt.update(|s, tx| {
+            assert!(s.back(tx));
+        });
+        rt.frame(0.0);
+    }
+    assert!(read(&mut rt, |s| s.provision.submission.is_none()));
+}

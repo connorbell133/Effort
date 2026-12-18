@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createConnection } from "node:net";
+import { createConnection, type Socket } from "node:net";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -154,16 +154,16 @@ test("the private socket advertises and answers Run receipt lookup with Rex down
     HOME: dir, PATH: [dir, dirname(process.execPath), "/usr/bin", "/bin"].join(":"),
     REX_EFFORT_HOME: dir, REX_EFFORT_STATE: state, TMPDIR: dir,
   };
-  const stop = await startOwner();
-  const first = await connect();
+  const firstOwner = await startOwner();
+  const first = await socketClient(firstOwner.socket);
   const fake = createRunWindowOperations(() => ({ session, open: () => opened }), state);
   await fake.runWorkflowOperation("window.run", input); // Simulate a saved outcome whose Run reply was lost.
   first.close();
-  await stop();
+  await firstOwner.stop();
 
-  const stopRestarted = await startOwner();
+  const restarted = await startOwner();
   try {
-    const next = await connect();
+    const next = await socketClient(restarted.socket);
     try {
       assert.equal(next.greeting.link, "down");
       const ping = await next.request("ping");
@@ -176,7 +176,7 @@ test("the private socket advertises and answers Run receipt lookup with Rex down
       const invalid = await next.request("window.run.lookup", { ...lookup(), command: input.command });
       assert.equal(invalid.code, "invalid_request");
     } finally { next.close(); }
-  } finally { await stopRestarted(); }
+  } finally { await restarted.stop(); }
 
   async function startOwner() {
     const owner = spawn(process.execPath, [entry, "serve", "--daemon"], { env, cwd: dir, stdio: ["ignore", "ignore", "pipe"] });
@@ -188,14 +188,27 @@ test("the private socket advertises and answers Run receipt lookup with Rex down
       await stopped;
     };
     cleanups.push(stopOwner);
-    for (let i = 0; i < 240 && !existsSync(address) && owner.exitCode === null; i++) await delay(20);
-    assert.ok(existsSync(address), stderr);
-    return stopOwner;
+    // A Unix socket path can exist before listen() accepts connections.
+    const deadline = performance.now() + 5_000;
+    let lastError: unknown;
+    while (performance.now() < deadline && owner.exitCode === null && owner.signalCode === null) {
+      const socket = createConnection(address);
+      try {
+        await once(socket, "connect", { signal: AbortSignal.timeout(Math.max(1, Math.ceil(deadline - performance.now()))) });
+        cleanups.push(() => { socket.destroy(); });
+        return { socket, stop: stopOwner };
+      } catch (error) {
+        socket.destroy();
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== "ENOENT" && code !== "ECONNREFUSED") throw error;
+        lastError = error;
+      }
+      await delay(20);
+    }
+    throw new Error("Fixture owner did not accept a connection: " + stderr, { cause: lastError });
   }
 
-  async function connect() {
-    const socket = createConnection(address);
-    cleanups.push(() => { socket.destroy(); });
+  async function socketClient(socket: Socket) {
     socket.setTimeout(5_000, () => socket.destroy(Error("fixture receipt socket timed out")));
     const lines = createInterface({ input: socket })[Symbol.asyncIterator]();
     const readFrame = async () => {
