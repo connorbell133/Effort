@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the opt-in Apple Silicon preview: dist/Effort Rune Preview.app and its DMG.
-# The live terminal's helper is bundled from the checkout: install apps/desktop and run its build:client first.
+# The private desktop helpers are bundled from the checkout: install apps/desktop and run its build:client and build:gateway first.
 # Signs ad hoc unless CODESIGN_IDENTITY is set. It also notarizes when APPLE_API_KEY (a .p8 path),
 # APPLE_API_KEY_ID and APPLE_API_ISSUER are set, the names the Electron release signs with.
 set -euo pipefail

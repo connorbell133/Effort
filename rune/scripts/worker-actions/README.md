@@ -12,7 +12,7 @@ Use the active host's existing `upkeep.preview` with `{ effort, action: "retire"
 
 ## Tests
 
-Run from the checkout root after installing the existing desktop dependencies and building the client SDK:
+Run from the checkout root after installing the existing desktop dependencies and building the client SDK and gateway (`pnpm --dir apps/desktop build:client` and `pnpm --dir apps/desktop build:gateway`):
 
 ```sh
 node --test rune/scripts/worker-actions/*.test.ts apps/desktop/src/main/openInRex.test.ts
