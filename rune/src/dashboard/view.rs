@@ -303,7 +303,9 @@ pub(crate) fn open_worker_close(
 }
 
 fn open_upkeep(s: &mut Shell, tx: &mut Tx, target: &Target, action: Upkeep, opener: &str) {
-    if upkeep_unavailable(s, target, action).is_some() || s.nav.open_target() != Some(target) {
+    if upkeep_unavailable(s, target, action).is_some()
+        || (target.worker.is_none() && s.nav.open_target() != Some(target))
+    {
         return;
     }
     let read = s.dashboard.open_upkeep(target, action);
