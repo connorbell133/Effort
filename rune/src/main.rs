@@ -6,6 +6,7 @@ mod code_block;
 mod dashboard;
 mod engine;
 mod fixture;
+mod inspector;
 mod integrations;
 mod live;
 mod model;
@@ -50,6 +51,7 @@ pub struct Shell {
     /// The workspace panel: its open tab, whether the docked panel was closed, whether the
     /// narrow sheet is open, and whether the open burst's Config disclosure is expanded.
     panel: Panel,
+    inspector: inspector::Inspector,
     /// The sidebar's two open states, kept apart as `SidebarProvider` keeps them, and the wide
     /// window's chosen width.
     sidebar: sidebar::Sidebar,
@@ -112,6 +114,7 @@ impl Shell {
             menu: None,
             worker_selection: Default::default(),
             live: None,
+            inspector: Default::default(),
             changes: changes::Changes::default(),
             operator: operator::Operator::default(),
             notes: Default::default(),
@@ -227,6 +230,7 @@ impl Shell {
             // blocks wrapped again.
             self.code = Default::default();
             self.tool_rows = Default::default();
+            self.inspector.reset_work();
             self.transcript_controls.leave();
         }
         self.keep_scroll(next, tx);

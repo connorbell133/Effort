@@ -932,11 +932,13 @@ fn a_late_read_never_reaches_the_window_and_a_restarted_engine_is_read_again() {
     rt.click("right-panel-toggle");
     rt.settle_all();
     rt.frame(0.0);
-    // `offeredTab`: no Session read, so no Session tab, and the panel opens on Inbox.
-    assert!(!drawn(&rt, "inspector-tab:session") && drawn(&rt, "inspector-inbox"));
+    assert!(drawn(&rt, "inspector-tab:session") && drawn(&rt, "inspector-session"));
+    pump(&mut rt, "the unsupported Session capability", |nodes| {
+        node(nodes, &a.key("session-unavailable")).is_some()
+    });
     rt.click("inspector-tab:work");
     rt.frame(0.0);
-    assert!(drawn(&rt, "panel-unread"));
+    assert!(drawn(&rt, "work-empty"));
     assert!(!drawn(&rt, "session-note"));
     rt.click("inspector-tab:bursts");
     rt.frame(0.0);
@@ -3830,4 +3832,77 @@ fn sidebar_select_mode_taps_exact_workers_marks_their_completion_and_preserves_n
     assert!(read(&mut rt, |s| s
         .operator
         .unread_report(s.nav.session("studio", "atlas").unwrap(), "b")));
+}
+
+#[test]
+fn live_inspector_surfaces_are_readable_and_scope_their_actions() {
+    let mut rt = window_sized((1280.0, 800.0));
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/fixtures/rune/inspector/relay.py"
+    );
+    rt.update(|s, _| {
+        s.connect(
+            vec![
+                ("local".into(), vec!["python3".into(), script.into()]),
+                (
+                    "studio".into(),
+                    vec!["python3".into(), script.into(), "Peer fixture model".into()],
+                ),
+            ],
+            std::sync::Arc::new(|| {}),
+        )
+    });
+    let effort = Target::session("local", "Inspector proof");
+    let worker = Target::worker("local", "Inspector proof", "block:agent");
+    let shell = Target::worker("local", "Inspector proof", "block:shell");
+    let peer = Target::worker("studio", "Inspector proof", "block:agent");
+    rt.update(|s, tx| s.open(worker.clone(), tx));
+    pump(&mut rt, "the local harness session", |nodes| {
+        labelled(nodes, &worker.key("session-model"), "Fixture model")
+    });
+    let nodes = tree(&rt);
+    let ctx = node(&nodes, &worker.key("session-context-usage")).unwrap();
+    assert_eq!(ctx["role"], "group");
+    assert_eq!(ctx["description"], "45k / 100k. 45%.");
+    assert_eq!(rect(&rt, &worker.key("session-context-usage"))[3], 24.0);
+    let finished = worker.key("session-finished");
+    let finished_row = node(&nodes, &finished).unwrap();
+    assert_eq!(finished_row["role"], "button");
+    act(&mut rt, &finished, Action::Click);
+    let agent = crate::model::item_key("session-subagent", &worker, "proof-sub");
+    assert!(labelled(&tree(&rt), &agent, "Fixture subagent"));
+
+    act(&mut rt, "inspector-tab:work", Action::Click);
+    let pr = crate::model::item_key("work-pr", &effort, "PROOF-1/proof/project#7");
+    let elements = tree(&rt);
+    let row = node(&elements, &pr).unwrap();
+    assert_eq!(row["role"], "link");
+    assert_eq!(row["name"], "#7 Fixture pull request · Ready to merge");
+    assert!(
+        row["description"]
+            .as_str()
+            .unwrap()
+            .contains("on host local")
+    );
+    let ticket = crate::model::item_key("work-ticket", &effort, "PROOF-1");
+    assert_eq!(rect(&rt, &ticket)[3], 32.0);
+
+    act(&mut rt, "inspector-tab:blocks", Action::Click);
+    let to = shell.key("inspector-block");
+    assert_eq!(node(&tree(&rt), &to).unwrap()["role"], "link");
+    assert!(node(&tree(&rt), &shell.key("inspector-block-resources")).is_some());
+    act(&mut rt, &to, Action::Click);
+    assert_eq!(read(&mut rt, |s| s.nav.open_target().cloned()), Some(shell));
+    act(&mut rt, "inspector-tab:session", Action::Click);
+    pump(&mut rt, "the shell's empty session", |nodes| {
+        node(nodes, "session-note").is_some()
+    });
+
+    rt.update(|s, tx| s.open(peer.clone(), tx));
+    rt.frame(0.0);
+    assert!(node(&tree(&rt), &worker.key("session-model")).is_none());
+    pump(&mut rt, "the peer harness session", |nodes| {
+        labelled(nodes, &peer.key("session-model"), "Peer fixture model")
+    });
 }

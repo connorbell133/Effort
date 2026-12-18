@@ -19,6 +19,8 @@ pub struct Home {
     pub engine: Option<Option<String>>,
     pub blocks: Vec<Worker>,
     pub prs: Vec<Pr>,
+    pub tickets: Vec<Ticket>,
+    pub work_sources: [Option<String>; 2],
     /// `None` for a Board without checkouts (an older owner): the map is not shown.
     pub checkouts: Option<Vec<Checkout>>,
     /// Blocks with an actionable ask or merge decision, and blocks that reported done.
@@ -67,6 +69,8 @@ pub struct Detail {
     pub checkout_role: Option<String>,
     /// A block with an open PR is not a settled DONE burst.
     pub open_pr: bool,
+    pub ports: Vec<u64>,
+    pub holds: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -75,6 +79,22 @@ pub struct Pr {
     pub state: String,
     pub ci: Option<String>,
     pub merge_ready: bool,
+    pub repo: Option<String>,
+    pub number: Option<u64>,
+    pub title: Option<String>,
+    pub review: Option<String>,
+    pub block: Option<String>,
+    pub draft: bool,
+    pub linked: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ticket {
+    pub id: String,
+    pub title: String,
+    pub state: String,
+    pub parent: Option<String>,
+    pub prs: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,6 +135,15 @@ pub struct CheckoutPr {
     pub n: u64,
     pub state: String,
     pub url: String,
+}
+
+fn strings(value: &Value) -> Vec<String> {
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(string)
+        .collect()
 }
 
 fn string(v: &Value) -> Option<String> {
@@ -160,6 +189,13 @@ impl Home {
                         open_pr: b["prs"]
                             .as_array()
                             .is_some_and(|prs| prs.iter().any(|pr| pr["state"] == "open")),
+                        ports: b["ports"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(Value::as_u64)
+                            .collect(),
+                        holds: strings(&b["holds"]),
                     },
                 ))
             })
@@ -210,9 +246,31 @@ impl Home {
                         state: string(&p["state"])?,
                         ci: string(&p["ci"]),
                         merge_ready: p["merge_ready"] == true,
+                        repo: string(&p["repo"]),
+                        number: p["n"].as_u64(),
+                        title: string(&p["title"]),
+                        review: string(&p["review"]),
+                        block: string(&p["block"]),
+                        draft: p["draft"] == true,
+                        linked: p["via"].as_str().is_some_and(|via| !via.is_empty()),
                     })
                 })
                 .collect(),
+            tickets: board["tickets"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|ticket| {
+                    Some(Ticket {
+                        id: string(&ticket["id"])?,
+                        title: string(&ticket["title"])?,
+                        state: string(&ticket["state"])?,
+                        parent: string(&ticket["parent"]),
+                        prs: strings(&ticket["prs"]),
+                    })
+                })
+                .collect(),
+            work_sources: ["github", "linear"].map(|source| string(&board["workSources"][source])),
             checkouts: board["checkouts"]
                 .as_array()
                 .map(|all| all.iter().filter_map(checkout).collect()),
@@ -297,13 +355,6 @@ impl Home {
 }
 
 fn checkout(c: &Value) -> Option<Checkout> {
-    let strings = |v: &Value| -> Vec<String> {
-        v.as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(string)
-            .collect()
-    };
     Some(Checkout {
         path: string(&c["path"])?,
         main: string(&c["main"])?,
