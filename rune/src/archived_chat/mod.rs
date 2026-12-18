@@ -3,7 +3,11 @@
 //! Navigator. All I/O is deferred to the caller: the only request this model can issue is a scoped
 //! transcript read. It has no composer, write, terminal or file operation.
 
+#[cfg(test)]
 use serde_json::{Value, json};
+
+mod view;
+pub(crate) use view::page;
 
 use crate::model::{Line, Target};
 
@@ -103,11 +107,13 @@ impl TranscriptRequest {
         self.generation
     }
 
+    #[cfg(test)]
     pub fn op(&self) -> &'static str {
         "transcript.slice"
     }
 
     /// One owner, one configured effort, one Rex block. Use the same page limit as live chat.
+    #[cfg(test)]
     pub fn params(&self) -> Value {
         let block = self
             .target
@@ -119,6 +125,7 @@ impl TranscriptRequest {
 
     /// The existing transcriptSlice({effort, block}, query) bridge overload, for a relay
     /// separately bound to target.host. The owner's IDs travel intact; no @host rewriting here.
+    #[cfg(test)]
     pub fn bridge_args(&self) -> [Value; 2] {
         let block = self
             .target
@@ -291,3 +298,161 @@ fn initial_state(row: &ArchiveRow, hosts: &[HostAccess]) -> LoadState {
 
 #[cfg(test)]
 mod tests;
+
+impl crate::Shell {
+    fn archive_rows(&self) -> Vec<ArchiveRow> {
+        match self.settings.as_ref().map(|s| &s.page) {
+            Some(crate::settings::Page::Archived(page)) => page.rows(&self.dashboard.portfolio),
+            _ => vec![],
+        }
+    }
+
+    fn archive_hosts(&self) -> Vec<HostAccess> {
+        use crate::engine::HostStatus;
+        self.nav
+            .hosts
+            .iter()
+            .map(|(host, _)| {
+                let transcript = match self
+                    .live
+                    .as_ref()
+                    .and_then(|live| live.client.archive_transcript_support(host))
+                {
+                    Some((HostStatus::Ready, true)) => TranscriptAccess::Ready,
+                    Some((HostStatus::RexDown, true)) => TranscriptAccess::RexDown,
+                    Some((
+                        HostStatus::Ready | HostStatus::RexDown | HostStatus::Unsupported,
+                        _,
+                    )) => TranscriptAccess::Unsupported,
+                    _ => TranscriptAccess::Unavailable,
+                };
+                HostAccess {
+                    host: host.clone(),
+                    transcript,
+                }
+            })
+            .collect()
+    }
+
+    pub(crate) fn open_archived_chat(&mut self, target: &Target, tx: &mut rune::Tx) {
+        let rows = self.archive_rows();
+        let hosts = self.archive_hosts();
+        self.clear_archive_request();
+        let Ok(request) = self.archived_chat.open(target, &rows, &hosts) else {
+            return;
+        };
+        // Keep live code/tool disclosures and draft state independent of the archive's keys.
+        self.archive_dispatch(request);
+        tx.instant();
+        tx.focus_when_shown(target.key("archived-back"), true);
+    }
+
+    pub(crate) fn can_retry_archived_chat(&self) -> bool {
+        let Some(view) = self.archived_chat.current() else {
+            return false;
+        };
+        view.row.content == ArchivedContent::Transcript
+            && self
+                .archive_rows()
+                .iter()
+                .filter(|row| row.target == view.row.target)
+                .count()
+                == 1
+            && self.archive_hosts().iter().any(|host| {
+                host.host == view.row.target.host
+                    && matches!(
+                        host.transcript,
+                        TranscriptAccess::Ready | TranscriptAccess::RexDown
+                    )
+            })
+    }
+
+    pub(crate) fn retry_archived_chat(&mut self) {
+        if !self.can_retry_archived_chat() {
+            return;
+        }
+        let rows = self.archive_rows();
+        let hosts = self.archive_hosts();
+        self.clear_archive_request();
+        if let Ok(request) = self.archived_chat.retry(&rows, &hosts) {
+            self.archive_dispatch(request);
+        }
+    }
+
+    fn archive_dispatch(&mut self, request: Option<TranscriptRequest>) {
+        let Some(request) = request else { return };
+        let Some(live) = &mut self.live else { return };
+        for update in live
+            .client
+            .read_archive_transcript(request.target(), request.generation())
+        {
+            self.archived_chat_update(&update);
+        }
+    }
+
+    fn clear_archive_request(&mut self) {
+        if let Some(live) = &mut self.live {
+            live.client.cancel_archive_transcript();
+        }
+    }
+
+    pub(crate) fn dismiss_archived_chat(&mut self) -> Option<Target> {
+        let target = self.archived_chat.current()?.row.target.clone();
+        self.archived_chat.close();
+        self.clear_archive_request();
+        Some(target)
+    }
+
+    pub(crate) fn back_from_archive(&mut self, tx: &mut rune::Tx) -> bool {
+        let Some(target) = self.dismiss_archived_chat() else {
+            return false;
+        };
+        tx.instant();
+        tx.focus_when_shown(target.key("archived-open"), true);
+        true
+    }
+
+    pub(crate) fn archived_chat_update(&mut self, update: &crate::engine::Update) {
+        use crate::engine::{HostStatus, Read, Update};
+        match update {
+            Update::ArchiveTranscript {
+                target,
+                generation,
+                messages,
+            } => {
+                let request = TranscriptRequest {
+                    target: target.clone(),
+                    generation: *generation,
+                };
+                let lines = messages
+                    .iter()
+                    .cloned()
+                    .map(|m| crate::live::line(m, None))
+                    .collect();
+                self.archived_chat.finish(&request, &target.host, Ok(lines));
+            }
+            Update::Failed {
+                host,
+                read: Read::ArchiveTranscript { target, generation },
+                code,
+            } => {
+                let reason = match code.as_str() {
+                    "disconnected" | "unavailable" => ReadFailure::Unavailable,
+                    "unsupported_operation" => ReadFailure::Unsupported,
+                    "invalid_result" => ReadFailure::InvalidResponse,
+                    _ => ReadFailure::ReadFailed,
+                };
+                let request = TranscriptRequest {
+                    target: target.clone(),
+                    generation: *generation,
+                };
+                self.archived_chat.finish(&request, host, Err(reason));
+            }
+            Update::Host {
+                host,
+                status: HostStatus::Disconnected | HostStatus::Unsupported,
+            } => self.archived_chat.host_lost(host),
+            _ => {}
+        }
+    }
+}

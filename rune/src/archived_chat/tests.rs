@@ -4,7 +4,7 @@ use crate::model::{Author, Tool};
 
 use super::*;
 
-const FIXTURE: &str = include_str!("fixtures/namesakes.json");
+const FIXTURE: &str = include_str!("../../../tests/fixtures/rune/archived-chat/namesakes.json");
 
 struct Fixture {
     archive: Vec<ArchiveRow>,

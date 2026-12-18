@@ -7,7 +7,7 @@ import test from "node:test";
 // Use the workspace's built SDK, or the identical SDK build supplied by the caller.
 const sdk = process.env.ARCHIVED_CHAT_CLIENT_DIST
   ? pathToFileURL(process.env.ARCHIVED_CHAT_CLIENT_DIST).href
-  : new URL("../../../../packages/client-ts/dist/index.js", import.meta.url).href;
+  : new URL("../../packages/client-ts/dist/index.js", import.meta.url).href;
 registerHooks({
   resolve(specifier, context, next) {
     return specifier === "@effort/client-ts"
@@ -15,9 +15,9 @@ registerHooks({
       : next(specifier, context);
   },
 });
-const { browserCall } = await import("../../../../packages/gateway/src/browserRoutes.ts");
-const { browserSdkHandlers } = await import("../../../../packages/gateway/src/browserOperations.ts");
-const { archives } = JSON.parse(await readFile(new URL("namesakes.json", import.meta.url), "utf8"));
+const { browserCall } = await import("../../packages/gateway/src/browserRoutes.ts");
+const { browserSdkHandlers } = await import("../../packages/gateway/src/browserOperations.ts");
+const { archives } = JSON.parse(await readFile(new URL("../../tests/fixtures/rune/archived-chat/namesakes.json", import.meta.url), "utf8"));
 const hosts = ["studio"];
 const query = { limit: 100 };
 const qualify = (id, host) => host === "local" ? id : `${id}@${host}`;
