@@ -3,7 +3,7 @@
 //! renderer: stale or failed resources are listed and the preview is read again; a lost reply is
 //! never resent, only dismissed once the operator has looked.
 
-use super::{Apply, Upkeep};
+use super::{Apply, SuccessFocus, Upkeep};
 use crate::Shell;
 use crate::engine::recovery::{Rejected, State, Submission};
 use crate::model::{Selection, Target};
@@ -31,10 +31,20 @@ impl Shell {
     /// Confirm on the dialog shown for `shown`. Sends nothing unless [`super::Dashboard::archive_request`]
     /// binds the request to this preview now, and no Archive of this effort is unsettled.
     pub fn confirm_upkeep(&mut self, shown: &Target, action: Upkeep) {
-        if self.dashboard.upkeep_action != action
-            || (shown.worker.is_none() && self.nav.open_target() != Some(shown))
-        {
+        if self.dashboard.upkeep_action != action {
             return;
+        }
+        if shown.worker.is_none() {
+            let valid = match &self.dashboard.upkeep_sidebar_origin {
+                Some(origin) => {
+                    origin == &self.nav.selection
+                        && super::sidebar_effort_upkeep_unavailable(self, shown, action).is_none()
+                }
+                None => self.nav.open_target() == Some(shown),
+            };
+            if !valid {
+                return;
+            }
         }
         let key = (shown.clone(), action);
         if self
@@ -155,8 +165,27 @@ impl Shell {
     /// Toast expiry and initial dialog focus restoration happen on the UI transaction.
     pub(crate) fn poll_upkeep_success(&mut self, now: f64, tx: &mut rune::Tx) -> bool {
         let mut changed = false;
-        if let Some((target, opener, origin)) = self.dashboard.success_focus.take() {
-            if target.worker.is_some() && selected_identity(self) == origin.as_ref() {
+        if let Some(SuccessFocus {
+            target,
+            opener,
+            worker_origin,
+            sidebar_origin,
+        }) = self.dashboard.success_focus.take()
+        {
+            if let Some(origin) = sidebar_origin {
+                if self.nav.selection == origin {
+                    let row_visible = self
+                        .sidebar_sessions()
+                        .iter()
+                        .any(|row| row.host == target.host && row.id == target.session);
+                    let focus = if opener == "sidebar-toggle" || row_visible {
+                        opener
+                    } else {
+                        "project-scope".to_owned()
+                    };
+                    tx.focus(focus, false);
+                }
+            } else if target.worker.is_some() && selected_identity(self) == worker_origin.as_ref() {
                 let focus = if opener == "sidebar-toggle" || self.nav.worker(&target).is_some() {
                     opener
                 } else {
@@ -325,6 +354,7 @@ impl Shell {
             }
             if self.showing(target, action) {
                 let opener = self.dashboard.upkeep_opener.take();
+                let sidebar_origin = self.dashboard.upkeep_sidebar_origin.take();
                 if target.worker.is_some() {
                     self.dashboard.dismiss_worker_close();
                 } else {
@@ -332,7 +362,12 @@ impl Shell {
                     self.dashboard.reading = false;
                 }
                 if let Some(opener) = opener {
-                    self.dashboard.success_focus = Some((target.clone(), opener, focus_origin));
+                    self.dashboard.success_focus = Some(SuccessFocus {
+                        target: target.clone(),
+                        opener,
+                        worker_origin: focus_origin,
+                        sidebar_origin,
+                    });
                 }
             }
             self.dashboard

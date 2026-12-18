@@ -3000,6 +3000,231 @@ for line in sys.stdin:
         threading.Thread(target=later, daemon=True).start()
 "#;
 
+#[test]
+fn sidebar_effort_upkeep_previews_the_row_owner_without_switching_workers_or_sending_early() {
+    let log = std::env::temp_dir().join(format!("rune-sidebar-upkeep-{}", std::process::id()));
+    let phase_path = std::path::PathBuf::from(format!("{}.phase", log.display()));
+    let reads_path = std::path::PathBuf::from(format!("{}.reads", log.display()));
+    for path in [&log, &phase_path, &reads_path] {
+        let _ = std::fs::remove_file(path);
+    }
+    let relay = [
+        "python3",
+        "-c",
+        ARCHIVE_RELAY,
+        log.to_str().unwrap(),
+        crate::dashboard::FIXTURE,
+    ]
+    .map(String::from);
+    let writes = || -> Vec<Value> {
+        std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    };
+    let mut rt = window_sized((1280.0, 800.0));
+    let atlas = Target::session("local", "atlas");
+    let beacon = Target::worker("local", "beacon", "api");
+    rt.update(|s, _| {
+        s.connect(
+            vec![("local".into(), relay.to_vec())],
+            std::sync::Arc::new(|| {}),
+        );
+        s.sidebar.scope = Some(crate::sidebar::Scope::Project {
+            host: "local".into(),
+            key: "app".into(),
+        });
+        s.history
+            .set_folder(beacon.session_target().key("session"), true);
+    });
+    pump(&mut rt, "both sidebar efforts and Beacon worker", |nodes| {
+        node(nodes, &atlas.key("row-menu")).is_some()
+            && node(nodes, &beacon.key("worker")).is_some()
+    });
+    open_by_keyboard(&mut rt, &beacon);
+    rt.update(|s, _| {
+        s.drafts.insert(
+            beacon.clone(),
+            TextEdit::new("Preserve the selected worker draft"),
+        );
+    });
+    rt.frame(0.0);
+    let check_selection = |rt: &mut Runtime<Shell>| {
+        assert_eq!(
+            read(rt, |s| s.nav.open_target().cloned()),
+            Some(beacon.clone())
+        );
+        assert_eq!(
+            read(rt, |s| s.drafts[&beacon].text.clone()),
+            "Preserve the selected worker draft"
+        );
+    };
+    let open = |rt: &mut Runtime<Shell>, menu: &str, action: &str| {
+        act(rt, &atlas.key("row-menu"), Action::Click);
+        let key = atlas.key(menu);
+        pump(rt, "row owner's supported upkeep menu", |nodes| {
+            node(nodes, &key).is_some_and(|item| !has_state(&item, "disabled"))
+        });
+        let item = node(&tree(rt), &key).unwrap();
+        assert_eq!(item["role"], "menu-item");
+        assert!(item["description"].as_str().unwrap().contains("host local"));
+        assert!(
+            item["actions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|a| a == "click")
+        );
+        activate_by_return(rt, &key);
+        let dialog = atlas.key(&format!("{action}-dialog"));
+        let confirm = atlas.key(&format!("{action}-confirm"));
+        pump(rt, "exact sidebar upkeep preview", |nodes| {
+            node(nodes, &confirm).is_some_and(|item| !has_state(&item, "disabled"))
+        });
+        assert_eq!(node(&tree(rt), &dialog).unwrap()["role"], "dialog");
+        assert!(
+            node(
+                &tree(rt),
+                &beacon.session_target().key(&format!("{action}-dialog"))
+            )
+            .is_none()
+        );
+        assert!(
+            node(&tree(rt), &confirm).unwrap()["description"]
+                .as_str()
+                .unwrap()
+                .contains("atlas on host local")
+        );
+        assert!(has_state(
+            &node(&tree(rt), &atlas.key(&format!("{action}-cancel"))).unwrap(),
+            "focused"
+        ));
+        check_selection(rt);
+    };
+
+    open(&mut rt, "sweep", "sweep");
+    assert!(
+        writes().is_empty(),
+        "opening and focusing Sweep must not dispatch"
+    );
+    press(&mut rt, Key::Escape);
+    assert!(node(&tree(&rt), &atlas.key("sweep-dialog")).is_none());
+    assert!(has_state(
+        &node(&tree(&rt), &atlas.key("session")).unwrap(),
+        "focused"
+    ));
+    check_selection(&mut rt);
+    open(&mut rt, "sweep", "sweep");
+    assert!(writes().is_empty());
+    activate_by_return(&mut rt, &atlas.key("sweep-confirm"));
+    pump(&mut rt, "the one owner Sweep apply", |_| {
+        writes().len() == 1
+    });
+    assert_eq!(
+        writes(),
+        [
+            serde_json::json!({"action":"sweep","effort":"atlas","skip":[],"expected":[
+                {"id":"d".repeat(64),"fingerprint":"9".repeat(64)},
+                {"id":"e".repeat(64),"fingerprint":"8".repeat(64)}
+            ]})
+        ]
+    );
+    pump(&mut rt, "the owner stale Sweep response settles", |nodes| {
+        node(nodes, &atlas.key("sweep-outcomes")).is_some()
+    });
+    act(&mut rt, &atlas.key("sweep-cancel"), Action::Click);
+    check_selection(&mut rt);
+
+    open(&mut rt, "archive-effort", "archive");
+    assert_eq!(writes().len(), 1, "opening Archive must not send");
+    // Neither the current worker's effort nor a same-named peer owns this preview.
+    rt.update(|s, _| {
+        s.confirm_upkeep(&beacon.session_target(), crate::dashboard::Upkeep::Archive);
+        s.confirm_upkeep(
+            &Target::session("studio", "atlas"),
+            crate::dashboard::Upkeep::Archive,
+        );
+        let home = s
+            .dashboard
+            .homes
+            .get_mut(&("local".into(), "atlas".into()))
+            .unwrap();
+        home.checkouts.as_mut().unwrap().pop();
+        s.confirm_upkeep(&atlas, crate::dashboard::Upkeep::Archive);
+        assert!(
+            s.dashboard.applied(&atlas).is_none(),
+            "a stale Board must refuse confirmation"
+        );
+    });
+    rt.frame(0.0);
+    assert!(has_state(
+        &node(&tree(&rt), &atlas.key("archive-confirm")).unwrap(),
+        "disabled"
+    ));
+    assert_eq!(
+        writes().len(),
+        1,
+        "stale and wrong-owner confirmation dispatched nothing"
+    );
+
+    std::fs::write(&phase_path, "changed").unwrap();
+    pump(&mut rt, "the updated Atlas Board and preview", |nodes| {
+        node(nodes, &atlas.key("archive-confirm")).is_some_and(|item| !has_state(&item, "disabled"))
+            && keyed(nodes, "archive-step:")
+                .iter()
+                .any(|step| step["name"] == "Close Worker C (agent)")
+    });
+    assert_eq!(writes().len(), 1);
+    activate_by_return(&mut rt, &atlas.key("archive-confirm"));
+    pump(
+        &mut rt,
+        "Atlas archive result in the original worker view",
+        |nodes| node(nodes, &atlas.key("archive-done")).is_some(),
+    );
+    assert_eq!(
+        writes()[1],
+        serde_json::json!({"action":"close","effort":"atlas","expected":[
+            {"id":"a".repeat(64),"fingerprint":"2".repeat(64)}
+        ]})
+    );
+    assert_eq!(
+        writes().len(),
+        2,
+        "one write per visible exact confirmation"
+    );
+    check_selection(&mut rt);
+    assert!(has_state(
+        &node(&tree(&rt), &atlas.key("session")).unwrap(),
+        "focused"
+    ));
+
+    // React requires a live session for Sweep, while Archive can close an effort whose run ended.
+    rt.update(|s, _| {
+        s.dashboard
+            .portfolio
+            .iter_mut()
+            .find(|row| row.host == "local" && row.name == "atlas")
+            .unwrap()
+            .live = false;
+    });
+    rt.frame(0.0);
+    act(&mut rt, &atlas.key("row-menu"), Action::Click);
+    let nodes = tree(&rt);
+    assert!(has_state(
+        &node(&nodes, &atlas.key("sweep")).unwrap(),
+        "disabled"
+    ));
+    assert!(!has_state(
+        &node(&nodes, &atlas.key("archive-effort")).unwrap(),
+        "disabled"
+    ));
+    assert_eq!(writes().len(), 2);
+    for path in [&log, &phase_path, &reads_path] {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 /// Archive's answer belongs to the dialog that confirmed it. Atlas confirms, and while its
 /// `upkeep.apply` is out the operator opens Beacon's preview: Atlas's stale answer neither shows
 /// in Beacon's dialog nor reads Atlas's preview again over it. Reopened while its write is out,

@@ -1372,8 +1372,8 @@ fn session_row(
         .child(trailing)
 }
 
-/// `SidebarRowMenu`'s popup for an effort row: Sweep, a separator, then the destructive Archive,
-/// each unavailable here. Escape or a press outside closes it and returns focus to the row.
+/// `SidebarRowMenu`'s popup for an effort row: Sweep, a separator, then the destructive Archive.
+/// Escape or a press outside closes it and returns focus to the row.
 ///
 /// The first item takes focus either way; its `bg-accent` highlight shows only when the keyboard
 /// opened the menu (focus-visible), as Base UI highlights nothing on a pointer open.
@@ -1386,16 +1386,45 @@ fn row_menu(s: &Shell, target: &Target, session: &Session, p: &Palette) -> El {
         .home(target)
         .and_then(|home| home.orchestrator.as_ref())
         .map(|id| Target::worker(&target.host, &target.session, id));
-    let sweep = menu_item(
-        target.key("sweep"),
+    let upkeep = |action: crate::dashboard::Upkeep,
+                  purpose: &str,
+                  label: &str,
+                  description: String,
+                  glyph: &'static Icon,
+                  tone: rune::Color| {
+        let unavailable = crate::dashboard::sidebar_effort_upkeep_unavailable(s, target, action);
+        let description = match unavailable {
+            Some(reason) => format!("{description} {reason}"),
+            None => description,
+        };
+        let item = menu_item(
+            target.key(purpose),
+            label,
+            description,
+            glyph,
+            tone,
+            tone.alpha(0.8),
+            p,
+        );
+        if unavailable.is_none() {
+            let own = target.clone();
+            item.aria_disabled(false)
+                .opacity(1.0)
+                .press_on_return()
+                .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                    crate::dashboard::open_sidebar_effort_upkeep(s, tx, &own, action)
+                })
+        } else {
+            item
+        }
+    };
+    let sweep = upkeep(
+        crate::dashboard::Upkeep::Sweep,
+        "sweep",
         "Sweep finished work…",
-        format!(
-            "Preview cleaning up merged work in the {on} effort before anything changes. {UNAVAILABLE}"
-        ),
+        format!("Preview cleaning up merged work in the {on} effort before anything changes."),
         &theme::BRUSH_CLEANING,
         p.fg,
-        p.fg.alpha(0.8),
-        p,
     );
     col()
         .key(target.key("row-menu-popup"))
@@ -1454,14 +1483,13 @@ fn row_menu(s: &Shell, target: &Target, session: &Session, p: &Palette) -> El {
         .child(sweep.autofocus())
         // `MenuSeparator`: `mx-2 my-1 h-px bg-border`.
         .child(row().h(1.0).mx(8.0).my(4.0).fill(p.border).a11y_hidden())
-        .child(menu_item(
-            target.key("archive-effort"),
+        .child(upkeep(
+            crate::dashboard::Upkeep::Archive,
+            "archive-effort",
             "Archive effort…",
-            format!("Preview archiving the {on} effort and what it leaves on disk. {UNAVAILABLE}"),
+            format!("Preview archiving the {on} effort and what it leaves on disk."),
             &theme::ARCHIVE,
             p.destructive,
-            p.destructive.alpha(0.8),
-            p,
         ))
 }
 
