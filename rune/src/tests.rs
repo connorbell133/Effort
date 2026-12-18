@@ -9,6 +9,9 @@ use super::*;
 use fixture::{array, str};
 use model::{InboxItem, InboxKind, Selection};
 
+#[path = "tests/transcript_rows.rs"]
+mod transcript_rows;
+
 fn window() -> Runtime<Shell> {
     window_sized(shell().size)
 }
@@ -31,14 +34,19 @@ fn observed(size: (f32, f32)) -> Runtime<Shell> {
     rt
 }
 
-/// The transcript's lines, read from its `message:` rows.
+/// Plain body text uses a positional suffix; stable row and action keys use message IDs.
 fn transcript_lines(nodes: &[Value], target: &Target) -> Option<Vec<Value>> {
     let mut log = Vec::new();
     flatten(&node(nodes, &target.key("transcript"))?, &mut log);
     let prefix = format!("{}:", target.key("message"));
     Some(
         log.iter()
-            .filter(|n| n["key"].as_str().is_some_and(|k| k.starts_with(&prefix)))
+            .filter(|n| {
+                n["key"]
+                    .as_str()
+                    .and_then(|key| key.strip_prefix(&prefix))
+                    .is_some_and(|suffix| suffix.parse::<usize>().is_ok())
+            })
             .map(|n| n["name"].clone())
             .collect(),
     )
@@ -3324,6 +3332,18 @@ for line in sys.stdin:
     let draft = "Private synthetic draft";
     rt.update(|s, _| s.drafts.entry(bw.clone()).or_default().text = draft.into());
     assert_eq!(read(&mut rt, |s| s.send_blocked(&bw)), None);
+    // Both namesake hosts hold projected transcript records and action snapshots before the
+    // owner reports ambiguity. Only the now-unaddressable studio selector may be revoked.
+    rt.update(|s, _| {
+        let live = s.live.as_mut().unwrap();
+        for (worker, effort) in [(&aw, &a), (&bw, &b)] {
+            live.transcript_pages.insert(worker.clone(), engine::TranscriptPage {
+                records: vec![serde_json::json!({"id":"fixture","role":"assistant","text":"Private fixture"})],
+                whole: true,
+            });
+            live.action_boards.insert(effort.clone(),serde_json::json!({"actions":[]}));
+        }
+    });
     // Apply exactly the invalidation emitted by the owner protocol test: the old selection and
     // draft cannot activate actions after this selector was removed on the studio connection.
     rt.update(|s, _| {
@@ -3363,6 +3383,13 @@ for line in sys.stdin:
         .submissions()
         .is_empty()));
     assert!(read(&mut rt, |s| s.dashboard.home(&b).is_none()));
+    assert!(read(&mut rt, |s| {
+        let live = s.live.as_ref().unwrap();
+        !live.transcript_pages.contains_key(&bw)
+            && !live.action_boards.contains_key(&b)
+            && live.transcript_pages.contains_key(&aw)
+            && live.action_boards.contains_key(&a)
+    }));
     // A later canonical portfolio plus a fresh owner-local Board restores the exact target;
     // the original draft remains available for the human to send explicitly.
     rt.update(|s, _| s.apply(vec![

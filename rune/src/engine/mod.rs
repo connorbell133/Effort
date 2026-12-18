@@ -222,6 +222,12 @@ pub struct Message {
     pub tool: Option<Tool>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct TranscriptPage {
+    pub records: Vec<Value>,
+    pub whole: bool,
+}
+
 /// What the view applies, in order. Stale replies never become one.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Update {
@@ -253,6 +259,7 @@ pub enum Update {
     Transcript {
         target: Target,
         messages: Vec<Message>,
+        page: TranscriptPage,
     },
     ArchiveTranscript {
         target: Target,
@@ -483,11 +490,17 @@ impl Reads {
                     resources,
                 })
             }
-            Read::Transcript { .. } => messages(result)
-                .zip(target)
-                .map(|(messages, target)| Update::Transcript { target, messages }),
+            Read::Transcript { .. } => {
+                messages(result)
+                    .zip(target)
+                    .map(|((messages, page), target)| Update::Transcript {
+                        target,
+                        messages,
+                        page,
+                    })
+            }
             Read::ArchiveTranscript { target, generation } => {
-                messages(result).map(|messages| Update::ArchiveTranscript {
+                messages(result).map(|(messages, _page)| Update::ArchiveTranscript {
                     target: target.clone(),
                     generation: *generation,
                     messages,
@@ -1219,20 +1232,29 @@ fn archived(result: &Value) -> Option<Vec<ArchivedBlock>> {
         .collect()
 }
 
-fn messages(result: &Value) -> Option<Vec<Message>> {
-    result["messages"]
+pub(crate) fn transcript_message(m: &Value) -> Option<Message> {
+    let role = string(&m["role"]).unwrap_or_else(|| "raw".to_owned());
+    let text = string(&m["text"])?;
+    Some(Message {
+        id: string(&m["id"]).unwrap_or_default(),
+        tool: Tool::from_message(&role, &text, &m["tool"], &m["at"]),
+        role,
+        text,
+        sender: m["sender"].clone(),
+    })
+}
+
+fn messages(result: &Value) -> Option<(Vec<Message>, TranscriptPage)> {
+    let (messages, records) = result["messages"]
         .as_array()?
         .iter()
-        .map(|m| {
-            let role = string(&m["role"])?;
-            let text = string(&m["text"])?;
-            Some(Message {
-                id: string(&m["id"])?,
-                tool: Tool::from_message(&role, &text, &m["tool"], &m["at"]),
-                role,
-                text,
-                sender: m["sender"].clone(),
-            })
-        })
-        .collect()
+        .filter_map(|record| Some((transcript_message(record)?, record.clone())))
+        .unzip();
+    Some((
+        messages,
+        TranscriptPage {
+            records,
+            whole: result["start"].as_u64() == Some(0),
+        },
+    ))
 }
