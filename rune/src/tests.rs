@@ -268,7 +268,7 @@ fn replays_the_navigation_fixture_through_the_window() {
                     );
                 }
                 assert_eq!(
-                    controls.contains(&t.key("dashboard-make-effort")),
+                    node(&nodes, &t.key("dashboard-make-effort")).is_some(),
                     !effort,
                     "step {i}: make-effort"
                 );
@@ -294,7 +294,7 @@ fn replays_the_navigation_fixture_through_the_window() {
             // Only local presentation acts: an effort row's menu trigger, the workspace panel's
             // toggle and its Config disclosure, and burst rows, the dashboard's tabs and Blocks
             // rows (which open a worker), Back and Forward, and
-            // Settings, which reads and writes nothing without an engine.
+            // Settings, Project and New effort, which send nothing without an engine.
             if n["key"].as_str().is_some_and(|k| {
                 [
                     "row-menu:",
@@ -315,6 +315,8 @@ fn replays_the_navigation_fixture_through_the_window() {
                         "history-back",
                         "history-forward",
                         "settings",
+                        "project-scope",
+                        "new-effort",
                     ]
                     .contains(&k)
             }) {
@@ -437,6 +439,8 @@ fn arrow_keys_move_through_the_sidebar_and_return_opens() {
             .map(|n| n["key"].as_str().unwrap_or("").to_owned())
             .collect()
     };
+    assert_eq!(focused(&rt), ["new-effort"]);
+    press(&mut rt, Key::Tab);
     assert_eq!(focused(&rt), ["session:local:atlas"]);
     press(&mut rt, Key::Down);
     press(&mut rt, Key::Down);

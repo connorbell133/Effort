@@ -98,6 +98,34 @@ fn back_returns_to_the_row_a_keyboard_opened_and_the_sidebars_scroll() {
 }
 
 #[test]
+fn new_effort_back_restores_worker_focus_and_draft() {
+    let mut rt = observed((960.0, 640.0));
+    let worker = Target::worker("local", "atlas", "a");
+    open_by_keyboard(&mut rt, &worker);
+    rt.update(|s, _| {
+        s.drafts
+            .entry(worker.clone())
+            .or_default()
+            .replace_text("Keep my draft");
+    });
+    act(&mut rt, "new-effort", Action::Focus);
+    press(&mut rt, Key::Enter);
+    assert!(node(&tree(&rt), "new-effort-page").is_some());
+    command(&mut rt, '[');
+    assert_eq!(
+        read(&mut rt, |s| s.nav.open_target().cloned()),
+        Some(worker.clone())
+    );
+    assert_eq!(focused(&rt).as_deref(), Some("new-effort"));
+    assert_eq!(
+        read(&mut rt, |s| s.drafts[&worker].text.clone()),
+        "Keep my draft"
+    );
+    command(&mut rt, ']');
+    assert!(node(&tree(&rt), "new-effort-page").is_some());
+}
+
+#[test]
 fn links_open_only_what_they_name_on_the_host_they_name() {
     let mut rt = observed((1280.0, 800.0));
     let studio = Target::worker("studio", "atlas", "b");
