@@ -190,17 +190,16 @@ fn parse(line: &str) -> Vec<(Kind, Item)> {
     if let Some((prefix, names)) = step
         .strip_prefix("forget ")
         .and_then(|s| s.split_once(": "))
-    {
-        if prefix.split_once(" finished ").is_some_and(|(n, tail)| {
+        && prefix.split_once(" finished ").is_some_and(|(n, tail)| {
             !n.is_empty()
                 && n.bytes().all(|b| b.is_ascii_digit())
                 && matches!(tail, "burst" | "bursts")
-        }) {
-            return names
-                .split(", ")
-                .map(|name| (Kind::Forget, item(name, None, None, Some(name))))
-                .collect();
-        }
+        })
+    {
+        return names
+            .split(", ")
+            .map(|name| (Kind::Forget, item(name, None, None, Some(name))))
+            .collect();
     }
     if let Some((path, detail)) = line
         .split_once(": ")
