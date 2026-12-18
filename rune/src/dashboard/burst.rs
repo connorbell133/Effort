@@ -322,15 +322,14 @@ impl Shell {
                 }
                 *state = ProfileState::Failed;
             }
-            Update::ConfigChanged { host } | Update::Host { host, .. } => {
+            Update::ConfigChanged { host } | Update::Host { host, .. }
                 if self
                     .dashboard
                     .opener_profiles
                     .as_ref()
-                    .is_some_and(|(target, _)| &target.host == host)
-                {
-                    self.dashboard.opener_profiles = None;
-                }
+                    .is_some_and(|(target, _)| &target.host == host) =>
+            {
+                self.dashboard.opener_profiles = None;
             }
             _ => {}
         }
