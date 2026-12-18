@@ -58,7 +58,8 @@ function sdkLink(sdk: SdkRelay) {
   client.subscribe?.({
     onConnectionState(state) {
       for (const listener of stateListeners) listener(state);
-      if (state === "disconnected" || stuckOwner === null) return;
+      if (state === "disconnected") return;
+      if (state !== "rex-down" && stuckOwner === null) return;
       stuckOwner = null;
       emit({ host: "local", setup: true });
     },
