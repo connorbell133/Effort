@@ -1221,6 +1221,22 @@ mod tests {
 
         let stage = Stage::new();
         let mut rt = stage.window(&[]);
+        // The owner fixture seeds only Studio. Create the second committed row through the
+        // existing scoped synthetic editor before simulating its negotiated capability.
+        click(&mut rt, ADD);
+        type_value(&mut rt, "connections-local-add-name", "Spare");
+        type_value(
+            &mut rt,
+            "connections-local-add-address",
+            "http://127.0.0.1:4102",
+        );
+        click(&mut rt, "connections-local-add-review");
+        click(&mut rt, "connections-local-add-confirm");
+        revision(&mut rt, SPARE, 1, false);
+        pump(&mut rt, "spare’s relay", |nodes| {
+            labelled(nodes, &format!("{SPARE}-status"), "Connected")
+        });
+
         let trigger = format!("{STUDIO}-more");
         let setup = format!("{STUDIO}-setup");
         let edit = format!("{STUDIO}-edit");
