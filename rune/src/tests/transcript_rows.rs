@@ -118,3 +118,121 @@ fn ambiguity_clears_projected_transcript_state_only_for_its_host_and_effort() {
         assert!(live.action_boards.contains_key(&peer_effort));
     });
 }
+
+#[test]
+fn desktop_transcript_reserves_the_scrollbar_only_when_the_timeline_overflows() {
+    let target = Target::worker("local", "atlas", "b");
+    let mut rt = window_sized((1280.0, 820.0));
+    let greeting = json!({"id":"greeting","role":"user","text":"A short synthetic user row."});
+    let row_key = format!("{}:row", item_key("message", &target, "greeting"));
+    let copy_key = format!("{}:copy", item_key("message", &target, "greeting"));
+    let transcript = target.key("transcript");
+    let assert_center = |rt: &rune::Runtime<crate::Shell>, shift: f32| {
+        let [left, _, width, _] = rect(rt, &transcript);
+        let [x, _, row_width, _] = rect(rt, &row_key);
+        let [_, _, copy_w, copy_h] = rect(rt, &copy_key);
+        assert_eq!(row_width, 736.0);
+        assert_eq!((copy_w, copy_h), (24.0, 24.0));
+        assert!((x - (left + (width - row_width) / 2.0 - shift)).abs() < 0.1);
+    };
+
+    rt.update(|s, tx| {
+        s.open(target.clone(), tx);
+        s.fixture_transcript(target.clone(), vec![greeting.clone()]);
+    });
+    rt.frame(0.0);
+    rt.frame(0.0);
+    assert_center(&rt, 0.0);
+
+    let mut overflow = vec![greeting.clone()];
+    overflow.extend((0..44).map(|index| {
+        json!({"id":format!("line-{index}"),"role":"assistant","text":"Synthetic overflow."})
+    }));
+    rt.update(|s, _| s.fixture_transcript(target.clone(), overflow));
+    rt.frame(0.0);
+    rt.frame(0.0);
+    assert_center(&rt, 3.0);
+
+    rt.update(|s, _| s.fixture_transcript(target.clone(), vec![greeting]));
+    rt.frame(0.0);
+    rt.frame(0.0);
+    assert_center(&rt, 0.0);
+}
+
+#[test]
+fn recorded_note_and_received_card_match_the_desktop_heights_and_keep_scoped_controls() {
+    let target = Target::worker("local", "atlas", "b");
+    let mut rt = window_sized((1280.0, 820.0));
+    rt.update(|s, tx| {
+        s.open(target.clone(), tx);
+        s.fixture_transcript(
+            target.clone(),
+            vec![
+                json!({
+                    "id":"action:note", "role":"tool", "text":"note",
+                    "tool":{"name":"rex-effort","input":"","actions":[
+                        {"action":"note","at":"2026-12-17T18:00:06Z","effort":"atlas","by":"b",
+                         "text":"Synthetic recorded action card."}
+                    ]},
+                }),
+                json!({
+                    "id":"action:send", "role":"tool", "text":"send",
+                    "tool":{"name":"rex-effort","input":"","actions":[
+                        {"action":"send","at":"2026-12-17T18:00:07Z","effort":"atlas","block":"b",
+                         "by":"app","name":"Worker B","text":"First.\nSecond.\nThird.\nFourth."}
+                    ]},
+                }),
+            ],
+        );
+    });
+    rt.frame(0.0);
+    let note = item_key("message", &target, "action:note");
+    let send = item_key("message", &target, "action:send");
+    let row_height = |rt: &rune::Runtime<crate::Shell>, id: &str| rect(rt, &format!("{id}:row"))[3];
+    // The measured card borders enclose 66 pt and approximately 125.5 pt, plus pb-2 per row.
+    assert!((row_height(&rt, &note) - 74.0).abs() <= 1.0);
+    let folded = row_height(&rt, &send);
+    assert!((folded - 133.5).abs() <= 1.0);
+    let open_effort = format!("{note}:action:note:atlas:2026-12-17T18%3A00%3A06Z::b:open");
+    let action_text = format!("{send}:action:send:atlas:2026-12-17T18%3A00%3A07Z:b:app:text");
+    assert_eq!(rect(&rt, &open_effort)[3], 32.0);
+    act(&mut rt, &action_text, Action::Focus);
+    super::press(&mut rt, rune::Key::Enter);
+    assert!((row_height(&rt, &send) - folded - 16.0).abs() <= 1.0);
+    let nodes = super::tree(&rt);
+    let action = super::node(&nodes, &action_text).expect("the original action text remains keyed");
+    assert!(super::has_state(&action, "expanded"));
+    assert!(
+        action["description"]
+            .as_str()
+            .unwrap()
+            .contains("on host local")
+    );
+    let note = super::node(&nodes, &open_effort).expect("the original destination remains keyed");
+    assert_eq!(note["role"], "link");
+    assert_eq!(note["name"], "Open effort");
+    assert_eq!(
+        note["description"],
+        "Opens the recorded destination in atlas on host local."
+    );
+}
+
+#[test]
+fn command_output_composites_the_shared_surface_and_keyboard_outline() {
+    use crate::theme::Palette;
+    use crate::transcript_rows::presentation::{control_ring, output_background, summary_ring};
+
+    let dark = Palette::new(true);
+    let light = Palette::new(false);
+    assert_eq!(output_background(&dark), rune::Color::srgb(0x1a1a1a));
+    assert_eq!(output_background(&light), rune::Color::srgb(0xfdfdfd));
+    assert_eq!(control_ring(&dark), rune::Color::srgb(0x4269e8));
+    assert_eq!(control_ring(&light), light.ring);
+    let measured = rune::Color::srgb(0x2b3f7e).premul_srgb(1.0);
+    let ring = summary_ring(&dark).premul_srgb(1.0);
+    assert!(
+        ring.iter()
+            .zip(measured)
+            .all(|(got, expected)| (got - expected).abs() <= 3.0 / 255.0)
+    );
+}
