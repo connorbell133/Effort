@@ -396,6 +396,14 @@ fn optional_reminder_fingerprint_survives_rechecks_and_restores_without_hiding_r
             .unwrap()
             .contains("Restore it in Settings")
     );
+    rt.settle_all();
+    rt.frame(0.0);
+    let dismiss_rect = rect(&rt, "setup-guide-dismiss-harness-auth");
+    assert_eq!(dismiss_rect[3], 28.0);
+    assert!(
+        (65.0..=70.0).contains(&dismiss_rect[2]),
+        "compact reminder uses the same readable button typography as Check again: {dismiss_rect:?}"
+    );
     focused_return(&mut rt, "setup-guide-dismiss-harness-auth");
     let nodes = tree(&rt);
     assert!(node(&nodes, "setup-guide-issue-harness-auth").is_none());
@@ -413,6 +421,13 @@ fn optional_reminder_fingerprint_survives_rechecks_and_restores_without_hiding_r
     assert_eq!(
         node(&tree(&rt), "setup-guide-progress").unwrap()["description"],
         "3/6 · Optional reminders dismissed"
+    );
+    rt.settle_all();
+    rt.frame(0.0);
+    assert_eq!(
+        rect(&rt, "setup-guide")[3],
+        64.0,
+        "the additional 16pt status line has a 4pt gap above it"
     );
     focused_return(&mut rt, "setup-guide");
     let saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
@@ -457,6 +472,14 @@ fn optional_reminder_fingerprint_survives_rechecks_and_restores_without_hiding_r
     act(&mut rt, "setup-guide-open-setup", Action::Click);
     let show = node(&tree(&rt), "setup-show-reminder-harness-auth").unwrap();
     assert_eq!(show["name"], "Show reminder: codex authentication");
+    rt.settle_all();
+    rt.frame(0.0);
+    let show_rect = rect(&rt, "setup-show-reminder-harness-auth");
+    assert_eq!(show_rect[3], 28.0);
+    assert!(
+        (111.0..=119.0).contains(&show_rect[2]),
+        "full Setup restore uses the same compact button type: {show_rect:?}"
+    );
     focused_return(&mut rt, "setup-show-reminder-harness-auth");
     assert!(node(&tree(&rt), "setup-show-reminder-harness-auth").is_none());
     assert!(has_state(
