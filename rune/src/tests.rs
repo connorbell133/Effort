@@ -3343,10 +3343,8 @@ for line in sys.stdin:
             });
             live.action_boards.insert(effort.clone(),serde_json::json!({"actions":[]}));
         }
-    });
-    // Apply exactly the invalidation emitted by the owner protocol test: the old selection and
-    // draft cannot activate actions after this selector was removed on the studio connection.
-    rt.update(|s, _| {
+        // Apply exactly the invalidation emitted by the owner protocol test: the old selection
+        // and draft cannot activate actions after this selector was removed on the studio connection.
         s.apply(vec![
             engine::Update::Sessions {
                 host: "studio".into(),
@@ -3359,7 +3357,12 @@ for line in sys.stdin:
                 },
                 code: "ambiguous_session".into(),
             },
-        ])
+        ]);
+        let live = s.live.as_ref().unwrap();
+        assert!(!live.transcript_pages.contains_key(&bw));
+        assert!(!live.action_boards.contains_key(&b));
+        assert!(live.transcript_pages.contains_key(&aw));
+        assert!(live.action_boards.contains_key(&a));
     });
     rt.frame(0.0);
     assert!(node(&tree(&rt), &bw.key("worker")).is_none());
@@ -3383,13 +3386,6 @@ for line in sys.stdin:
         .submissions()
         .is_empty()));
     assert!(read(&mut rt, |s| s.dashboard.home(&b).is_none()));
-    assert!(read(&mut rt, |s| {
-        let live = s.live.as_ref().unwrap();
-        !live.transcript_pages.contains_key(&bw)
-            && !live.action_boards.contains_key(&b)
-            && live.transcript_pages.contains_key(&aw)
-            && live.action_boards.contains_key(&a)
-    }));
     // A later canonical portfolio plus a fresh owner-local Board restores the exact target;
     // the original draft remains available for the human to send explicitly.
     rt.update(|s, _| s.apply(vec![
