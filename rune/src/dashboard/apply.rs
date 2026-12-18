@@ -142,7 +142,7 @@ impl Shell {
         let mut changed = false;
         if let Some((target, opener, origin)) = self.dashboard.success_focus.take() {
             if target.worker.is_some() && selected_identity(self) == origin.as_ref() {
-                let focus = if self.nav.worker(&target).is_some() {
+                let focus = if opener == "sidebar-toggle" || self.nav.worker(&target).is_some() {
                     opener
                 } else {
                     Target::session(&target.host, &target.session).key("session")

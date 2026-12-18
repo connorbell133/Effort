@@ -288,8 +288,14 @@ pub(crate) fn open_worker_close(
     {
         return;
     }
+    let opener = if s.sidebar.drawer_open {
+        "sidebar-toggle".to_owned()
+    } else {
+        target.key("worker")
+    };
     s.menu = None;
-    open_upkeep(s, tx, target, Upkeep::Retire, &target.key("worker"));
+    s.close_drawer(tx);
+    open_upkeep(s, tx, target, Upkeep::Retire, &opener);
 }
 
 fn open_upkeep(s: &mut Shell, tx: &mut Tx, target: &Target, action: Upkeep, opener: &str) {
