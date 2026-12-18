@@ -31,7 +31,14 @@ fn sent(reads: &mut Reads) -> Vec<(String, Value)> {
     for (_, frame) in &sent {
         let op = frame["op"].as_str().unwrap();
         assert!(
-            ["ping", "upkeep.preview", "block.diff", "archived.report"].contains(&op)
+            [
+                "ping",
+                "upkeep.preview",
+                "block.diff",
+                "archived.report",
+                "transcript.session",
+            ]
+            .contains(&op)
                 || ALL.contains(&op),
             "{op} is not a read this view may send"
         );
@@ -989,6 +996,71 @@ fn local_archive_report_requires_a_negotiated_app_link() {
 }
 
 #[test]
+fn harness_session_reads_retire_by_inspector_and_selection() {
+    let mut reads = Reads::new(["local".into(), "studio".into(), "old".into()]);
+    let operations: Vec<_> = ALL.into_iter().chain(["transcript.session"]).collect();
+    for host in ["local", "studio"] {
+        connect(&mut reads, host, &operations);
+    }
+    connect(&mut reads, "old", &ALL);
+    let read = |reads: &mut Reads, target: &Target| {
+        reads.select(target.clone());
+        assert!(
+            sent(reads)
+                .iter()
+                .all(|(_, frame)| frame["op"] != "transcript.session")
+        );
+        assert!(reads.inspect_session(Some(target), false).is_empty());
+        let frames = sent(reads);
+        assert_eq!(frames[0].0, target.host);
+        assert_eq!(
+            frames[0].1["params"],
+            json!({"effort": target.session, "block": target.worker})
+        );
+        id_of(&frames, "transcript.session")
+    };
+    let a = Target::worker("local", "Atlas", "block:a");
+    let b = Target::worker("local", "Atlas", "block:b");
+    let namesake = Target::worker("studio", "Atlas", "block:a");
+    let a1 = read(&mut reads, &a);
+    let b1 = read(&mut reads, &b);
+    let a2 = read(&mut reads, &a);
+    assert!(reply(&mut reads, "local", a1, Value::Null).is_empty());
+    assert!(reply(&mut reads, "local", b1, Value::Null).is_empty());
+    assert!(reply(&mut reads, "studio", a2, Value::Null).is_empty());
+    assert_eq!(
+        reply(&mut reads, "local", a2, Value::Null),
+        vec![Update::Session {
+            target: a.clone(),
+            details: Value::Null
+        }]
+    );
+
+    reads.inspect_session(Some(&a), true);
+    let closed = id_of(&sent(&mut reads), "transcript.session");
+    reads.inspect_session(None, false);
+    assert!(reply(&mut reads, "local", closed, Value::Null).is_empty());
+    let peer = read(&mut reads, &namesake);
+    let details = json!({"harness":"codex","model":"Peer fixture","tokens":[],"compactions":[],"subagents":[]});
+    assert_eq!(
+        reply(&mut reads, "studio", peer, details.clone()),
+        vec![Update::Session {
+            target: namesake,
+            details
+        }]
+    );
+    let old = Target::worker("old", "Atlas", "block:a");
+    reads.select(old.clone());
+    sent(&mut reads);
+    assert!(
+        matches!(reads.inspect_session(Some(&old), false).as_slice(),
+        [Update::Failed { host, code, read: Read::Session { .. }}]
+        if host == "old" && code == "unsupported_operation")
+    );
+    assert!(sent(&mut reads).is_empty());
+}
+
+#[test]
 fn an_ambiguous_owner_inventory_retires_the_local_report_and_blocks_new_reads() {
     let mut reads = Reads::new(["local".into(), "studio".into()]);
     let operations = ["portfolio", "board", "archived.report"];
@@ -1020,4 +1092,74 @@ fn an_ambiguous_owner_inventory_retires_the_local_report_and_blocks_new_reads() 
     assert!(sent(&mut reads).is_empty());
     assert!(reads.read_archive_report(&studio, path, 3).is_empty());
     assert_eq!(sent(&mut reads)[0].0, "studio");
+}
+
+#[test]
+fn archive_and_inspector_reads_retire_independently() {
+    let mut reads = Reads::new(["local".into(), "studio".into()]);
+    connect(
+        &mut reads,
+        "local",
+        &[
+            "portfolio",
+            "board",
+            "transcript.slice",
+            "transcript.session",
+        ],
+    );
+    let studio_ops: Vec<_> = ALL.into_iter().chain(["archived.report"]).collect();
+    connect(&mut reads, "studio", &studio_ops);
+    let live_a = Target::worker("local", "Atlas", "block:a");
+    let live_b = Target::worker("local", "Atlas", "block:b");
+    let archive = Target::worker("studio", "Atlas", "block:a");
+    let path = "/fixture/report.md";
+    let report = json!({"kind":"text","path":path,"text":"# Fixture","truncated":false});
+
+    reads.select(live_a.clone());
+    sent(&mut reads);
+    reads.inspect_session(Some(&live_a), false);
+    let old_session = id_of(&sent(&mut reads), "transcript.session");
+    reads.read_archive_transcript(&archive, 1);
+    let archive_id = id_of(&sent(&mut reads), "transcript.slice");
+    assert!(reads.read_archive_report(&archive, path, 1).is_empty());
+    let report_id = id_of(&sent(&mut reads), "archived.report");
+
+    reads.select(live_b.clone());
+    sent(&mut reads);
+    reads.inspect_session(Some(&live_b), false);
+    let new_session = id_of(&sent(&mut reads), "transcript.session");
+    assert!(reply(&mut reads, "local", old_session, Value::Null).is_empty());
+    assert!(matches!(
+        &reply(&mut reads, "studio", archive_id, slice("Archive survives live navigation"))[..],
+        [Update::ArchiveTranscript { target, generation: 1, .. }] if *target == archive
+    ));
+
+    assert!(matches!(
+        &reply(&mut reads, "studio", report_id, report.clone())[..],
+        [Update::ArchiveReport { target, generation: 1, .. }] if *target == archive
+    ));
+
+    reads.read_archive_transcript(&archive, 2);
+    let retired_archive = id_of(&sent(&mut reads), "transcript.slice");
+    reads.cancel_archive_transcript();
+    assert!(
+        reply(
+            &mut reads,
+            "studio",
+            retired_archive,
+            slice("Retired archive")
+        )
+        .is_empty()
+    );
+    assert!(reads.read_archive_report(&archive, path, 2).is_empty());
+    let retired_report = id_of(&sent(&mut reads), "archived.report");
+    reads.cancel_archive_report();
+    assert!(reply(&mut reads, "studio", retired_report, report).is_empty());
+    assert_eq!(
+        reply(&mut reads, "local", new_session, Value::Null),
+        [Update::Session {
+            target: live_b,
+            details: Value::Null
+        }]
+    );
 }

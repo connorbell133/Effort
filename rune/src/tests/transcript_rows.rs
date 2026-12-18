@@ -82,3 +82,39 @@ fn projected_output_and_copy_act_on_the_current_worker_and_exact_source() {
     rt.frame(0.0);
     assert!(rt.take_copy_request().is_none());
 }
+
+#[test]
+fn ambiguity_clears_projected_transcript_state_only_for_its_host_and_effort() {
+    let local = Target::worker("local", "atlas", "b");
+    let peer = Target::worker("studio", "atlas", "b");
+    let local_effort = Target::session("local", "atlas");
+    let peer_effort = Target::session("studio", "atlas");
+    let mut rt = window_sized((1280.0, 800.0));
+    rt.update(|s, _| {
+        for (worker, effort) in [(&local, &local_effort), (&peer, &peer_effort)] {
+            s.fixture_transcript(
+                worker.clone(),
+                vec![json!({"id":"fixture","role":"assistant","text":"Synthetic reply"})],
+            );
+            s.live
+                .as_mut()
+                .unwrap()
+                .action_boards
+                .insert(effort.clone(), json!({"name":"atlas","actions":[]}));
+        }
+        s.apply(vec![crate::engine::Update::Failed {
+            host: local.host.clone(),
+            read: crate::engine::Read::Board {
+                session: local.session.clone(),
+            },
+            code: "ambiguous_session".into(),
+        }]);
+    });
+    super::read(&mut rt, |s| {
+        let live = s.live.as_ref().unwrap();
+        assert!(!live.transcript_pages.contains_key(&local));
+        assert!(!live.action_boards.contains_key(&local_effort));
+        assert!(live.transcript_pages.contains_key(&peer));
+        assert!(live.action_boards.contains_key(&peer_effort));
+    });
+}
