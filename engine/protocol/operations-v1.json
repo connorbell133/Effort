@@ -641,6 +641,17 @@
     "recovery": "receipted-write",
     "fixtures": "run-window-v1.fixtures.json"
   },
+  "window.run.lookup": {
+    "version": 1,
+    "advertise": "window.run.lookup",
+    "legacy": false,
+    "needsRex": false,
+    "localOnly": true,
+    "params": "run-window-v1.schema.json#/$defs/lookupParams",
+    "result": "run-window-v1.schema.json#/$defs/lookupResult",
+    "recovery": "read",
+    "fixtures": "run-window-lookup-v1.fixtures.json"
+  },
   "service.start": {
     "version": 1,
     "advertise": "service.start",
