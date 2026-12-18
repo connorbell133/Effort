@@ -1,0 +1,43 @@
+{
+  "operation": "hosts.connections.read",
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "hosts.connections.read",
+        "params": {}
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "status": "ready",
+          "ownerId": "11111111-1111-4111-8111-111111111111",
+          "rows": []
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "hosts.connections.read",
+        "params": {
+          "extra": true
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "status": "ready",
+      "ownerId": "11111111-1111-4111-8111-111111111111",
+      "rows": [],
+      "credential": "redacted-field-must-not-exist"
+    }
+  ]
+}
