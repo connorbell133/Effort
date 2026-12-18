@@ -421,4 +421,71 @@ mod tests {
             }
         )));
     }
+
+    #[test]
+    fn refreshing_setup_harness_keeps_launch_and_global_settings_replies_distinct() {
+        let mut reads = Reads::new(["local".into()]);
+        reads.line(
+            "local",
+            r#"{"version":1,"engine":"typescript","link":"up"}"#,
+        );
+        let (_, ping) = reads.take_outgoing().pop().unwrap();
+        let ping: serde_json::Value = serde_json::from_str(&ping).unwrap();
+        reads.line(
+            "local",
+            &json!({"id":ping["id"],"result":{"runtime":"typescript","protocol":{
+                "version":1,"audiences":["app"],"operations":["settings.global","setup.skills"]}}})
+            .to_string(),
+        );
+        assert!(reads.config_global("local").is_none());
+        assert!(reads.launch_agents().is_none());
+        assert!(reads.setup_harness_settings(31).is_none());
+        assert!(reads.setup_harness_settings(32).is_none());
+        let requests: Vec<serde_json::Value> = reads
+            .take_outgoing()
+            .into_iter()
+            .map(|(host, frame)| {
+                assert_eq!(host, "local");
+                let frame: serde_json::Value = serde_json::from_str(&frame).unwrap();
+                assert_eq!(frame["op"], "settings.global");
+                frame
+            })
+            .collect();
+        assert_eq!(requests.len(), 4);
+        let mut answer = |index: usize| {
+            reads.line(
+                "local",
+                &json!({"id":requests[index]["id"],"result":[{"key":"burst.default","value":"fixture"}]})
+                    .to_string(),
+            )
+        };
+        assert!(!answer(2).iter().any(|update| matches!(
+            update,
+            Update::Config {
+                reply: Reply::HarnessSettings { .. },
+                ..
+            }
+        )));
+        assert!(answer(1).iter().any(|update| matches!(
+            update,
+            Update::Config {
+                reply: Reply::LaunchAgents(_),
+                ..
+            }
+        )));
+        assert!(answer(3).iter().any(|update| matches!(
+            update,
+            Update::Config {
+                reply: Reply::HarnessSettings { request: 32, .. },
+                ..
+            }
+        )));
+        assert!(answer(0).iter().any(|update| matches!(
+            update,
+            Update::Config {
+                reply: Reply::Global(_),
+                ..
+            }
+        )));
+    }
 }
