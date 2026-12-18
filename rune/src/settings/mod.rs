@@ -7,6 +7,7 @@
 pub mod appearance;
 pub mod notifications;
 pub mod view;
+pub mod voice;
 
 use rune::{TextEdit, Tx};
 use serde_json::{Value, json};
@@ -267,16 +268,24 @@ pub enum Section {
     Notifications,
     /// Its Checkout policy, with Project setup.
     Agents,
+    /// This Mac's dictation model.
+    Voice,
 }
 
 impl Section {
-    pub const ALL: [Section; 3] = [Section::Appearance, Section::Notifications, Section::Agents];
+    pub const ALL: [Section; 4] = [
+        Section::Appearance,
+        Section::Notifications,
+        Section::Voice,
+        Section::Agents,
+    ];
 
     pub fn id(self) -> &'static str {
         match self {
             Section::Appearance => "appearance",
             Section::Notifications => "notifications",
             Section::Agents => "agents",
+            Section::Voice => "voice",
         }
     }
 
@@ -285,6 +294,7 @@ impl Section {
             Section::Appearance => "Appearance",
             Section::Notifications => "Notifications",
             Section::Agents => "Agents",
+            Section::Voice => "Voice",
         }
     }
 }
@@ -295,6 +305,7 @@ pub enum Page {
     Appearance(Box<appearance::Page>),
     Notifications,
     Agents,
+    Voice(voice::Page),
 }
 
 /// The discard dialog's two buttons, `Keep editing` first as the renderer focuses it.
@@ -343,6 +354,7 @@ impl State {
             Page::Appearance(_) => Section::Appearance,
             Page::Notifications => Section::Notifications,
             Page::Agents => Section::Agents,
+            Page::Voice(_) => Section::Voice,
         }
     }
 
@@ -481,6 +493,7 @@ impl Shell {
                 Page::Notifications
             }
             Section::Agents => Page::Agents,
+            Section::Voice => Page::Voice(voice::Page::new()),
         };
         let Some(state) = &mut self.settings else {
             return;
@@ -497,6 +510,12 @@ impl Shell {
         let (menu, appearance) = match self.settings.as_ref().map(|s| &s.page) {
             None => return,
             Some(Page::Agents | Page::Notifications) => (false, false),
+            Some(Page::Voice(_)) => {
+                if self.close_voice_menu() {
+                    return tx.focus(voice::view::SELECT, false);
+                }
+                return self.close_settings(tx);
+            }
             Some(Page::Appearance(page)) => (page.menu.is_some(), true),
         };
         if !appearance {
@@ -734,7 +753,8 @@ impl Shell {
                 let saved = state.cap_saved();
                 commit = state.cap.saved(&saved);
             }
-            Reply::Settings(_) | Reply::Written(_) => {}
+            // The host's global settings are the mic's and Voice's (`crate::settings::voice`).
+            Reply::Settings(_) | Reply::Written(_) | Reply::Global(_) => {}
             Reply::Project(project) => {
                 if id >= state.project_id {
                     state.project_id = id;
@@ -751,6 +771,7 @@ impl Shell {
             }
             Reply::Refused { call, message } => match call {
                 Call::Settings => state.rows = Some(Err(message)),
+                Call::Global => {}
                 Call::Project => state.project_error = Some(message),
                 Call::Set { .. } | Call::Unset { .. } => {
                     state.cap_refused = Some(format!("Could not change {CAP_TITLE}: {message}"));
@@ -770,7 +791,7 @@ impl Shell {
                         state.setup.busy = false;
                         state.setup.error = Some(lost.into());
                     }
-                    Call::Settings | Call::Project => {}
+                    Call::Settings | Call::Global | Call::Project => {}
                 }
                 // The host is gone; it is read again when it comes back.
             }

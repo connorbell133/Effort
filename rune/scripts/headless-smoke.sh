@@ -17,6 +17,7 @@ run --script scripts/navigate-workers.json --at 2.4 --tree "$output/sheet-inbox.
 run --script scripts/navigate-workers.json --at 2.8 --tree "$output/sheet-bursts.json"
 run --script scripts/dashboard.json --at 0.4 --size 1280x800 --tree "$output/dashboard.json"
 run --script scripts/dashboard.json --at 1.0 --size 1280x800 --tree "$output/archive.json"
+run --script scripts/settings-voice.json --at 0.8 --size 1280x800 --tree "$output/voice.json"
 
 python3 -I - "$output" <<'PY'
 import json
@@ -70,6 +71,9 @@ def audit_control(snapshot, node, modal_anchor):
     # Rune maps the disabled, non-editable search chrome to a group. Static
     # descendants can inherit "disabled", so the state alone is insufficient.
     search_placeholder = key == "sidebar-search"
+    # A modal popup that takes focus itself when it opens (Settings) is a region, not a control.
+    if role == "dialog" and actions <= {"focus"}:
+        return False
     if role not in CONTROL_ROLES and not actions and not search_placeholder:
         return False
 
@@ -207,6 +211,13 @@ confirm = expect(archive, "archive-confirm:local:atlas", "button", "disabled")
 assert confirm["description"].startswith("Would send upkeep.apply for atlas on host local with the 1 resource"), confirm
 kept = [n["name"] for k, n in archive.items() if k.startswith("archive-kept-item:local:atlas:")]
 assert "Worktree old-fix (/w/old-fix)" in kept and not any("/w/handover" in k for k in kept), kept
+
+# The fixture has no installed app's helper: Voice says so, and its controls are unavailable.
+voice = read("voice.json")
+expect(voice, "settings-section-voice", "button", "focused")
+expect(voice, "voice-refresh", "button", "disabled")
+expect(voice, "voice-model", "button", "disabled")
+assert voice["voice-model-status"]["name"].startswith("Voice isn’t available in this client."), voice["voice-model-status"]
 
 print("Headless smoke passed: host-qualified navigation, draft restoration and control metadata.")
 PY
