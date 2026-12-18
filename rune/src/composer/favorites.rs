@@ -145,6 +145,16 @@ impl Favorites {
         Some(list)
     }
 
+    pub(super) fn unconfirmed_write(&self) -> Option<&'static str> {
+        self.error.filter(|error| *error == WRITE_UNCONFIRMED)
+    }
+
+    pub(super) fn dismiss_unconfirmed_write(&mut self) {
+        if self.unconfirmed_write().is_some() {
+            self.error = None;
+        }
+    }
+
     /// The picker may display a cached list during a refresh. Expose that state rather than
     /// presenting it as confirmed; a queued toggle still requires its own fresh owner read.
     pub(super) fn status(&self) -> Option<&'static str> {

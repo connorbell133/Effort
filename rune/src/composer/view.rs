@@ -294,7 +294,11 @@ fn picker(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
             p,
         ));
     }
-    if let Some(message) = s.composer.favorites.status() {
+    // A refused write is a window notice, as ModelList's error toast is on desktop.
+    // Other read/save states remain visible and announced within the picker.
+    if let Some(message) = s.composer.favorites.status()
+        && s.composer.favorites.unconfirmed_write().is_none()
+    {
         popup = popup.child(
             row()
                 .key(target.key("composer-favorite-status"))
@@ -562,6 +566,8 @@ fn favorite_star(
         model.label,
         model.id
     );
+    // The actual packaged picker paints both star shapes in muted foreground.
+    // Preserve membership through the filled/outlined glyph and the checked state.
     let mut star = row()
         .key(item_key("composer-model-favorite", target, &favorite_key))
         .role("button")
@@ -573,7 +579,7 @@ fn favorite_star(
         .radius(4.0)
         .child(
             icon(if on { &STAR_FILLED } else { &STAR }, 14.0)
-                .color(if on { p.warning } else { p.muted.alpha(0.45) })
+                .color(p.muted)
                 .a11y_hidden(),
         );
     if s.favorite_writable() {
@@ -585,7 +591,7 @@ fn favorite_star(
         let keyboard_model = model.clone();
         star = star
             .focusable(true)
-            .hover_fill(p.accent)
+            .hover_fill(p.fg.alpha(p.fg.a * 0.09))
             .focus_fill(p.accent)
             .on_key_preview(move |s: &mut Shell, event: &KeyEvent, _: &mut Tx| {
                 if event.mods == Mods::default() && event.key == Key::Enter {
@@ -776,6 +782,7 @@ fn speed_footer(
         .px(12.0)
         .py(8.0)
         .border_sides([1.0, 0.0, 0.0, 0.0], p.border.alpha(0.7))
+        .border_layout()
         .child(speed)
 }
 

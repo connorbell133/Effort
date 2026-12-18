@@ -157,6 +157,20 @@ impl Composer {
     fn is_for(&self, target: &Target) -> bool {
         self.scope.as_ref().is_some_and(|s| s.target == *target)
     }
+    pub(crate) fn favorite_refusal(&self, target: &Target) -> Option<&'static str> {
+        if self.picker && self.is_for(target) {
+            self.favorites.unconfirmed_write()
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn dismiss_favorite_refusal(&mut self, target: &Target) {
+        if self.favorite_refusal(target).is_some() {
+            self.favorites.dismiss_unconfirmed_write();
+        }
+    }
+
     fn available_models(&self, target: &Target) -> Option<&Models> {
         self.is_for(target)
             .then_some(self.models.as_ref())?
