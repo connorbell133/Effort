@@ -415,6 +415,36 @@ fn owner_ambiguity_invalidates_only_the_exact_cached_composer() {
     );
 }
 
+fn assert_favorite_ink(rt: &mut rune::Runtime<Shell>, control: &str, filled: bool) {
+    let box_ = bounds(rt, control.to_owned());
+    let icon_name = if filled {
+        "model-favorite-star-filled"
+    } else {
+        "model-favorite-star"
+    };
+    let ink = rt
+        .frame_snapshot(0.0)
+        .snapshot
+        .commands
+        .into_iter()
+        .find_map(|command| match command {
+            rune::PaintCommand::Icon {
+                name, rect, tint, ..
+            } if name == icon_name
+                && rect[0] >= box_[0]
+                && rect[1] >= box_[1]
+                && rect[0] + rect[2] <= box_[0] + box_[2]
+                && rect[1] + rect[3] <= box_[1] + box_[3] =>
+            {
+                tint
+            }
+            _ => None,
+        });
+    // Actual retained dark Electron screenshots showed #a3a3a3 ink in the middle
+    // of both the outlined and filled stars, while the shape distinguishes membership.
+    assert_eq!(ink, Some(crate::theme::Palette::new(true).muted));
+}
+
 #[test]
 fn model_favorites_use_only_local_global_preferences_and_keep_worker_drafts() {
     const OWNER: &str = include_str!("../../../tests/fixtures/rune/composer-favorites/owner.py");
@@ -434,6 +464,8 @@ fn model_favorites_use_only_local_global_preferences_and_keep_worker_drafts() {
         let _ = std::fs::remove_file(path);
     }
     let mut rt = window_sized((1280.0, 800.0));
+    rt.update(|s, _| s.appearance.prefs.mode = crate::settings::appearance::Mode::Dark);
+    rt.frame(0.0);
     let argv = |host: &str, path: &std::path::Path| {
         ["python3", "-c", OWNER, host, path.to_str().unwrap()]
             .map(String::from)
@@ -555,6 +587,7 @@ fn model_favorites_use_only_local_global_preferences_and_keep_worker_drafts() {
             24.0,
         ],
     );
+    assert_favorite_ink(&mut rt, &two, false);
     evidence(&rt, "favorites-local");
     // A model ID shared by the peer's harness cannot activate a stale row from that harness.
     rt.update(|s, _| s.choose_offered(&local, "claude", Pick::Model("shared-two".into())));
@@ -707,6 +740,15 @@ fn model_favorites_use_only_local_global_preferences_and_keep_worker_drafts() {
     );
     assert!(node(&nodes, &two).is_none());
     rt.frame(0.5);
+    assert_favorite_ink(&mut rt, &peer_two, true);
+    assert_favorite_ink(&mut rt, &peer_one, false);
+    let peer_picker = bounds(&rt, peer.key("composer-model-picker"));
+    // Reference's optional speed footer adds a one-point layout border.
+    assert_eq!(peer_picker, [305.0, 344.0, 498.0, 393.0]);
+    assert_eq!(
+        bounds(&rt, peer.key("composer-model-search")),
+        [318.0, 354.0, 296.0, 26.0]
+    );
     let fast = crate::model::item_key("composer-fast-option", &peer, "Fast");
     let standard = crate::model::item_key("composer-fast-option", &peer, "Standard");
     let nodes = tree(&rt);
@@ -753,6 +795,45 @@ fn model_favorites_use_only_local_global_preferences_and_keep_worker_drafts() {
     assert_eq!(
         read(&mut rt, |s| s.drafts[&peer].text.clone()),
         "Peer draft"
+    );
+    let notice = peer.key("composer-favorite-status");
+    pump(&mut rt, "the unconfirmed change is announced", |nodes| {
+        node(nodes, &notice)
+            .is_some_and(|n| n["name"] == "The favorite change was not confirmed by This Mac.")
+    });
+    rt.frame(0.5);
+    let notice_node = node(&tree(&rt), &notice).unwrap();
+    assert_eq!(notice_node["role"], "status");
+    let notice_box = bounds(&rt, notice.clone());
+    assert_rect(notice_box, [888.0, 85.0, 360.0, notice_box[3]]);
+    assert_eq!(
+        bounds(&rt, peer.key("composer-model-picker")),
+        peer_picker,
+        "Showing a refused favorite change must not move the picker"
+    );
+    assert_eq!(
+        bounds(&rt, peer.key("composer-model-search")),
+        [318.0, 354.0, 296.0, 26.0]
+    );
+    assert_favorite_ink(&mut rt, &peer_two, true);
+    let dismiss = peer.key("composer-favorite-status-dismiss");
+    assert_eq!(node(&tree(&rt), &dismiss).unwrap()["name"], "Dismiss");
+    act(&mut rt, &dismiss, Action::Click);
+    pump(&mut rt, "refusal notice dismissed", |nodes| {
+        node(nodes, &notice).is_none()
+    });
+    assert!(node(&tree(&rt), &peer_two).is_some());
+    assert_eq!(saved(), expected);
+    assert_eq!(
+        read(&mut rt, |s| s.drafts[&peer].text.clone()),
+        "Peer draft"
+    );
+    assert_eq!(
+        local_rows()
+            .iter()
+            .filter(|row| row["op"] == "settings.set")
+            .count(),
+        3
     );
     // An older owner which offers the settings operations but omits this key must not
     // turn an unknown saved list into an empty one and overwrite the Local preference.
