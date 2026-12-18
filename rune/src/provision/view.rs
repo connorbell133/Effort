@@ -31,7 +31,7 @@ fn action_surface(
         .center_y()
 }
 
-fn action(
+pub(super) fn action(
     key: impl Into<String>,
     label: &str,
     help: impl Into<String>,
