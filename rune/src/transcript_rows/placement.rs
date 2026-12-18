@@ -73,10 +73,10 @@ pub fn place(
     let mut ranges = Vec::new();
     let mut last_user = i64::MAX;
     for (i, &m) in messages.iter().enumerate().rev() {
-        if m["role"] == "user" {
-            if let Some(at) = at(&m["at"]) {
-                last_user = at;
-            }
+        if m["role"] == "user"
+            && let Some(at) = at(&m["at"])
+        {
+            last_user = at;
         }
         if !m["tool"].is_object() || m["id"].as_str().is_some_and(|id| id.starts_with("action:")) {
             continue;
@@ -160,7 +160,10 @@ fn action_row(action: &Value) -> Value {
 /// ISO timestamps from the existing transcript and action projections. Parse offsets and
 /// fractional seconds, comparing at JavaScript Date's millisecond resolution.
 fn at(value: &Value) -> Option<i64> {
-    let s = value.as_str()?;
+    epoch_ms(value.as_str()?)
+}
+
+pub fn epoch_ms(s: &str) -> Option<i64> {
     let b = s.as_bytes();
     if b.get(4) != Some(&b'-')
         || b.get(7) != Some(&b'-')
@@ -204,12 +207,13 @@ fn at(value: &Value) -> Option<i64> {
         }
         _ => return None,
     };
-    // Gregorian days from a March-based year. An absolute epoch is unnecessary for ordering.
+    // Gregorian days from a March-based year, shifted to the Unix epoch.
     let y = year - i64::from(month <= 2);
     let m = if month > 2 { month - 3 } else { month + 9 };
     let days =
         y * 365 + y.div_euclid(4) - y.div_euclid(100) + y.div_euclid(400) + (153 * m + 2) / 5 + day
-            - 1;
+            - 1
+            - 719_468;
     Some((((days * 24 + hour) * 60 + minute - offset) * 60 + second) * 1000 + ms)
 }
 

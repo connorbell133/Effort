@@ -9,7 +9,7 @@ use rune::{Cursor, El, ScrollSpec, Tx, col, icon, row, text, tok::Family, tok::T
 use crate::theme::{self, Palette};
 
 use super::projected::{ActionKind, Card, Disclosure};
-use super::{Bubble, CopyControl, Kind, Row, Upload};
+use super::{Bubble, CopyControl, Kind, Reveal, Row, Upload};
 
 pub type Press<S> = Rc<dyn Fn(&mut S, &str, &mut Tx)>;
 
@@ -28,6 +28,7 @@ pub struct Prose<'a> {
 
 pub fn prose<S: 'static>(line: &Row<'_>, prose: Prose<'_>, press: &Press<S>, p: &Palette) -> El {
     let right = line.kind == Kind::User;
+    let max_width = f32::from(Bubble::MAX_WIDTH_PERCENT) / 100.0;
     let mut group = col()
         .hover_group()
         .pt(f32::from(line.geometry.top))
@@ -39,7 +40,7 @@ pub fn prose<S: 'static>(line: &Row<'_>, prose: Prose<'_>, press: &Press<S>, p: 
         group = group.items_end().gap(4.0);
         if !line.uploads.is_empty() {
             let mut files = row()
-                .max_w_frac(0.8)
+                .max_w_frac(max_width)
                 .flex_wrap()
                 .justify_end()
                 .gap(f32::from(Upload::GAP));
@@ -53,7 +54,7 @@ pub fn prose<S: 'static>(line: &Row<'_>, prose: Prose<'_>, press: &Press<S>, p: 
                 col()
                     .role("group")
                     .label("You")
-                    .max_w_frac(0.8)
+                    .max_w_frac(max_width)
                     .fill(p.message)
                     .padding(f32::from(Bubble::PADDING))
                     .corners([
@@ -74,17 +75,21 @@ pub fn prose<S: 'static>(line: &Row<'_>, prose: Prose<'_>, press: &Press<S>, p: 
     if !right && line.grouped_next {
         return group;
     }
+    let always_visible = line.metadata_visible(Reveal {
+        coarse_pointer: prose.coarse_pointer,
+        ..Reveal::default()
+    });
     let mut meta = row()
         .h(f32::from(line.geometry.metadata_height))
         .gap(8.0)
         .center_y()
-        .group_opacity(if prose.coarse_pointer { 1.0 } else { 0.0 }, 1.0);
+        .group_opacity(if always_visible { 1.0 } else { 0.0 }, 1.0);
     if let Some(key) = &line.key {
         let meta_key = format!("{key}:metadata");
         meta = meta.key(meta_key.clone()).group_focus_within(meta_key);
     }
     if right {
-        meta = meta.w_full().max_w_frac(0.8).pr(4.0).justify_end();
+        meta = meta.w_full().max_w_frac(max_width).pr(4.0).justify_end();
         meta = append_time(meta, prose.time, p);
     }
     if let Some(copy) = prose.copy {
@@ -157,9 +162,18 @@ fn file_card(file: &Upload<'_>, p: &Palette) -> El {
                         .truncate(),
                 )
                 .child(
-                    text(file.file_type.as_deref().unwrap_or("File").to_owned())
-                        .font(theme::XS)
-                        .color(p.muted),
+                    text(
+                        file.file_type
+                            .as_deref()
+                            .unwrap_or(if file.image_candidate {
+                                "Image"
+                            } else {
+                                "File"
+                            })
+                            .to_owned(),
+                    )
+                    .font(theme::XS)
+                    .color(p.muted),
                 ),
         )
 }

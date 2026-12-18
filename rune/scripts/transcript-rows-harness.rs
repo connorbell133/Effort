@@ -14,7 +14,7 @@ use std::collections::HashSet;
 use model::{Author, Line, Target};
 use serde_json::{Value, json};
 use transcript_rows::projected::{ActionKind, CardEffect, Projected};
-use transcript_rows::{Bubble, CopyTarget, Kind, Message, Reveal, Timeline, Upload, Width};
+use transcript_rows::{Bubble, ControlTarget, Kind, Message, Reveal, Timeline, Upload, Width};
 
 fn kind_fixture() -> Value {
     serde_json::from_str(include_str!(
@@ -117,7 +117,7 @@ fn output_toggle_uses_original_bytes_and_scoped_stable_control() {
     assert!(control.help.contains("Fixture Worker on local"));
     assert!(!control.help.contains("Synthetic output"));
     assert!(!control.expanded);
-    let event = CopyTarget {
+    let event = ControlTarget {
         scope: target.clone(),
         generation: 5,
         control_id: control.id.clone(),
@@ -173,7 +173,7 @@ fn typed_cards_have_explicit_read_only_effects_and_verified_destinations() {
     let link = cards[0].link().unwrap();
     assert!(link.help.contains("fixture on host studio"));
     assert!(!link.help.contains("received synthetic"));
-    let event = CopyTarget {
+    let event = ControlTarget {
         scope: target.clone(),
         generation: 5,
         control_id: link.id.clone(),
@@ -186,7 +186,7 @@ fn typed_cards_have_explicit_read_only_effects_and_verified_destinations() {
         timeline.activate_card(&event, &available, &mut open),
         Some(CardEffect::Open(remote))
     );
-    let text_event = CopyTarget {
+    let text_event = ControlTarget {
         control_id: clipped.id,
         ..event.clone()
     };
@@ -284,7 +284,7 @@ fn native_elements_expose_a_keyboard_disclosure_and_memory_only_copy() {
                 let kinds = kind_fixture();
                 let fixture = fixture();
                 let scope = Target::worker("local", "fixture", "block:synthetic");
-                let event = CopyTarget {
+                let event = ControlTarget {
                     scope: scope.clone(),
                     generation: 1,
                     control_id: id.to_owned(),
@@ -543,7 +543,7 @@ fn inert_cards_use_electron_projection_and_preserve_original_copy() {
         assert_eq!(json!(cards), expected["uploads"]);
         let copy = timeline.control(i, "Fixture Worker", "Fixture").unwrap();
         let intent = timeline
-            .copy(&CopyTarget {
+            .copy(&ControlTarget {
                 scope: target.clone(),
                 generation: 1,
                 control_id: copy.id,
@@ -554,8 +554,6 @@ fn inert_cards_use_electron_projection_and_preserve_original_copy() {
             fixture["messages"][i]["text"].as_str().unwrap().as_bytes()
         );
     }
-    assert_eq!(Width::Desktop.thumbnail_size(), 160);
-    assert_eq!(Width::Compact.thumbnail_size(), 128);
     assert_eq!((Upload::GAP, Upload::FILE_WIDTH), (8, 256));
 }
 
@@ -590,7 +588,7 @@ fn copy_keeps_the_original_bytes_and_the_existing_focus_owner() {
         clipboard: "existing synthetic contents".into(),
         focus: button.id.clone(),
     };
-    let event = CopyTarget {
+    let event = ControlTarget {
         scope: target.clone(),
         generation: 1,
         control_id: button.id.clone(),
@@ -599,7 +597,7 @@ fn copy_keeps_the_original_bytes_and_the_existing_focus_owner() {
     ui.clipboard = timeline.copy(&event).unwrap().text.to_owned();
     assert_eq!(ui.clipboard, fixture["messages"][0]["text"]);
     assert_eq!(ui.focus, button.id);
-    let assistant_event = CopyTarget {
+    let assistant_event = ControlTarget {
         control_id: assistant.id,
         ..event.clone()
     };
@@ -638,7 +636,7 @@ fn copy_rejects_duplicate_missing_or_stale_identity_and_legacy_layout_still_work
     let local_copy = local.control(0, "Fixture Worker", "Fixture").unwrap();
     let foreign = studio.control(0, "Fixture Worker", "Fixture").unwrap();
     assert_ne!(local_copy.id, foreign.id);
-    let event = CopyTarget {
+    let event = ControlTarget {
         scope: target.clone(),
         generation: 1,
         control_id: local_copy.id,
@@ -646,7 +644,7 @@ fn copy_rejects_duplicate_missing_or_stale_identity_and_legacy_layout_still_work
     assert!(studio.copy(&event).is_none());
     assert!(
         local
-            .copy(&CopyTarget {
+            .copy(&ControlTarget {
                 control_id: foreign.id,
                 ..event.clone()
             })

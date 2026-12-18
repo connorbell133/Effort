@@ -9,6 +9,9 @@ use super::*;
 use fixture::{array, str};
 use model::{InboxItem, InboxKind, Selection};
 
+#[path = "tests/transcript_rows.rs"]
+mod transcript_rows;
+
 fn window() -> Runtime<Shell> {
     window_sized(shell().size)
 }

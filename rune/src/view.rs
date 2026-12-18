@@ -18,8 +18,8 @@ use crate::fixture::Presentation;
 use crate::integrations::attachments::{Attachment, format_size};
 use crate::integrations::dictation::Model;
 use crate::model::{
-    Author, InboxItem, InboxKind, Selection, Session, SessionKind, Status, Target, Worker,
-    host_key, item_key,
+    InboxItem, InboxKind, Selection, Session, SessionKind, Status, Target, Worker, host_key,
+    item_key,
 };
 use crate::operator::{FILTERS, Operator};
 use crate::theme::{self, Palette, SM, SM_MEDIUM, XS, XS_MEDIUM};
@@ -1264,7 +1264,7 @@ fn conversation(s: &Shell, docked: bool, inset: f32, window: f32, p: &Palette) -
                     let body = if s.live.is_some() && worker.shows_screen() {
                         screen(s, target, session, worker, p)
                     } else {
-                        transcript(s, target, session, worker, p)
+                        transcript(s, target, session, worker, window, p)
                     };
                     pane.child(body)
                         .child(composer(s, target, session, worker, p))
@@ -1614,67 +1614,26 @@ fn status(s: &Shell, p: &Palette) -> El {
 /// lane: the worker's as assistant rows, the person's as a `You` bubble, and a turn Effort or
 /// another block typed as a `SentMessageRow` card headed by its sender. Then this window's sends
 /// that the transcript does not show yet, and the working line.
-fn transcript(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &Palette) -> El {
-    let messages = target.key("message");
+fn transcript(
+    s: &Shell,
+    target: &Target,
+    session: &Session,
+    worker: &Worker,
+    window: f32,
+    p: &Palette,
+) -> El {
+    let width = if window < 640.0 {
+        crate::transcript_rows::Width::Compact
+    } else {
+        crate::transcript_rows::Width::Desktop
+    };
     let mut lane = col()
         .w_full()
         .max_w(s.appearance.prefs.chat_width.max_w())
-        .self_center();
-    let rows = crate::tool_rows::timeline(
-        worker
-            .output
-            .iter()
-            .map(|line| line.id.as_deref().zip(line.tool.as_ref())),
-    );
-    for row in rows {
-        let i = match row {
-            crate::tool_rows::Row::Work(group) => {
-                lane = lane.child(crate::tool_rows::view::group(
-                    s,
-                    target,
-                    &worker.name,
-                    &group,
-                    p,
-                ));
-                continue;
-            }
-            crate::tool_rows::Row::Message(i) => i,
-        };
-        let line = &worker.output[i];
-        let next = worker.output.get(i + 1);
-        // TimelineAssistantRows reserves the hover metadata even when it is invisible.
-        // A work group breaks the run of consecutive assistant replies.
-        let ends_run = match line.author {
-            Author::Assistant => !next.is_some_and(|line| line.author == Author::Assistant),
-            _ => next.is_none(),
-        };
-        let bottom = if ends_run {
-            2.0 + 6.0 + 24.0 + 8.0 // py-0.5, mt-1.5, Copy message button, pb-2
-        } else {
-            2.0 + 4.0 // py-0.5, pb-1
-        };
-        let to = format!(
-            "{} in {} on host {}",
-            worker.name, session.name, session.host
-        );
-        let body = crate::code_block::view::message(
-            s,
-            target,
-            line.id.as_deref(),
-            i,
-            format!("{messages}:{i}"),
-            &line.text,
-            &to,
-            p,
-        );
-        let author = format!("{}:{i}", target.key("message-author"));
-        let row = match &line.author {
-            Author::Assistant | Author::Worker => col().child(body),
-            Author::You => you_bubble(author, body, p),
-            Author::Sent(label) => sent_card(author, label, body, p),
-        };
-        lane = lane.child(row.px(4.0).pt(2.0).pb(bottom));
-    }
+        .self_center()
+        .children(crate::transcript_view::rows(
+            s, target, session, worker, width, p,
+        ));
     lane = deliveries(s, target, worker, lane, p);
     lane = lane.child(status(s, p));
     let mut log = col()
@@ -1829,7 +1788,7 @@ fn you_bubble(author: String, body: El, p: &Palette) -> El {
 
 /// `SentMessageRow`: `rounded-xl border border-border/65 bg-card px-3 py-2`, its `text-2xs`
 /// heading naming who sent it and why.
-fn sent_card(author: String, label: &str, body: El, p: &Palette) -> El {
+pub(crate) fn sent_card(author: String, label: &str, body: El, p: &Palette) -> El {
     col().child(
         col()
             .radius(12.0)

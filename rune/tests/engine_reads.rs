@@ -697,6 +697,7 @@ fn transcript_tool_results_reuse_the_pending_call_id() {
         Update::Transcript {
             target: observed,
             messages,
+            ..
         },
     ] = first.as_slice()
     else {
@@ -723,6 +724,7 @@ fn transcript_tool_results_reuse_the_pending_call_id() {
         Update::Transcript {
             target: observed,
             messages,
+            ..
         },
     ] = result.as_slice()
     else {

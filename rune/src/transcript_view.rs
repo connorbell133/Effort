@@ -1,0 +1,310 @@
+//! Hooks the projected transcript presentation to the existing Markdown, work rows, and shell.
+
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::time::Duration;
+
+use rune::{El, LocalTime, Tx, col};
+use serde_json::Value;
+
+use crate::Shell;
+use crate::model::{Author, HostState, Line, Session, Target, Worker};
+use crate::theme::Palette;
+use crate::transcript_rows::{
+    ControlTarget, Kind, Message, Timeline, Width, placement,
+    presentation::{self, Press, Prose},
+    projected::{CardEffect, Projected},
+};
+
+#[derive(Default)]
+pub struct Controls {
+    generation: u64,
+    open: HashSet<String>,
+    copied_until: HashMap<String, f64>,
+}
+
+impl Controls {
+    pub fn leave(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.open.clear();
+        self.copied_until.clear();
+    }
+
+    pub fn poll(&mut self, now: f64) -> bool {
+        let before = self.copied_until.len();
+        self.copied_until.retain(|_, until| *until > now);
+        self.copied_until.len() != before
+    }
+}
+
+fn records<'a>(s: &'a Shell, target: &Target) -> Option<Cow<'a, [Value]>> {
+    let live = s.live.as_ref()?;
+    let page = live.transcript_pages.get(target)?;
+    let board_target = Target::session(&target.host, &target.session);
+    if let Some(board) = live.action_boards.get(&board_target) {
+        return Some(
+            placement::place(target, &board_target, board, &page.records, page.whole)
+                .map_or_else(|| Cow::Borrowed(page.records.as_slice()), Cow::Owned),
+        );
+    }
+    Some(Cow::Borrowed(&page.records))
+}
+
+fn layout<'a>(
+    target: &'a Target,
+    generation: u64,
+    records: Option<&'a [Value]>,
+    lines: &'a [Line],
+    width: Width,
+) -> Timeline<'a> {
+    if let Some(records) = records {
+        let projected: Vec<_> = records
+            .iter()
+            .filter_map(|row| Projected::read(row, true))
+            .collect();
+        Timeline::from_projected(target, generation, &projected, width)
+    } else {
+        let projected: Vec<_> = lines.iter().map(Message::from).collect();
+        Timeline::new(target, generation, &projected, width)
+    }
+}
+
+fn available_targets(s: &Shell) -> HashSet<Target> {
+    let mut available = HashSet::new();
+    for session in &s.nav.sessions {
+        if !s
+            .nav
+            .hosts
+            .iter()
+            .any(|(host, state)| host == &session.host && *state == HostState::Available)
+        {
+            continue;
+        }
+        available.insert(Target::session(&session.host, &session.id));
+        available.extend(
+            session
+                .workers
+                .iter()
+                .map(|w| Target::worker(&session.host, &session.id, &w.id)),
+        );
+    }
+    available
+}
+
+fn activate(s: &mut Shell, event: ControlTarget, tx: &mut Tx) {
+    if s.nav.open_target() != Some(&event.scope)
+        || event.generation != s.transcript_controls.generation
+        || s.terminal_shown(&event.scope)
+        || s.settings.is_some()
+    {
+        return;
+    }
+    let Some(worker) = s.nav.worker(&event.scope) else {
+        return;
+    };
+    let records = records(s, &event.scope);
+    let layout = layout(
+        &event.scope,
+        event.generation,
+        records.as_deref(),
+        &worker.output,
+        Width::Desktop,
+    );
+    if !s
+        .transcript_controls
+        .copied_until
+        .contains_key(&event.control_id)
+        && let Some(copy) = layout.copy(&event)
+    {
+        tx.copy_then(copy.text.to_owned(), move |s: &mut Shell, result, tx| {
+            if result.is_ok()
+                && s.nav.open_target() == Some(&event.scope)
+                && s.transcript_controls.generation == event.generation
+            {
+                s.transcript_controls
+                    .copied_until
+                    .insert(event.control_id.clone(), tx.clock() + 1.0);
+                tx.wake_after(Duration::from_secs(1));
+            }
+        });
+        return;
+    }
+    // Reconstruct only the small disclosure state after the snapshot has borrowed the shell.
+    let mut open = s.transcript_controls.open.clone();
+    if layout.activate_output(&event, &mut open) {
+        s.transcript_controls.open = open;
+        return;
+    }
+    match layout.activate_card(&event, &available_targets(s), &mut open) {
+        Some(CardEffect::TextChanged) => s.transcript_controls.open = open,
+        Some(CardEffect::Open(target)) => s.open(target, tx),
+        None => {}
+    }
+}
+
+fn label(at: &str) -> Option<(String, String)> {
+    let time = LocalTime::at(placement::epoch_ms(at)?);
+    let months = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let hour = (time.hour + 11) % 12 + 1;
+    let period = if time.hour < 12 { "AM" } else { "PM" };
+    let short = format!("{hour}:{:02} {period}", time.minute);
+    let full = format!(
+        "{}, {} at {hour}:{:02}:{:02} {period}",
+        format_args!("{} {}", months[(time.month - 1) as usize], time.day),
+        time.year,
+        time.minute,
+        time.second
+    );
+    Some((short, full))
+}
+
+fn body_source<'a>(display: &'a str, source: &'a str) -> &'a str {
+    if display != source {
+        let original = crate::code_block::parts(source);
+        let formatted = crate::code_block::parts(display);
+        let is_fence =
+            |p: &&crate::code_block::Part<'_>| matches!(p, crate::code_block::Part::Code { .. });
+        if !original
+            .iter()
+            .filter(is_fence)
+            .eq(formatted.iter().filter(is_fence))
+        {
+            return source;
+        }
+    }
+    display
+}
+
+pub fn rows(
+    s: &Shell,
+    target: &Target,
+    session: &Session,
+    worker: &Worker,
+    width: Width,
+    p: &Palette,
+) -> Vec<El> {
+    let records = records(s, target);
+    let lines = records.as_deref().map(|values| {
+        values
+            .iter()
+            .filter_map(crate::engine::transcript_message)
+            .map(|m| crate::live::line(m, Some(session)))
+            .collect::<Vec<_>>()
+    });
+    let lines = lines.as_deref().unwrap_or(&worker.output);
+    let generation = s.transcript_controls.generation;
+    let layout = layout(target, generation, records.as_deref(), lines, width);
+    let message_keys = target.key("message");
+    let context = format!(
+        "{} in {} on host {}",
+        worker.name, session.name, session.host
+    );
+    let available = available_targets(s);
+    let open = &s.transcript_controls.open;
+    let press: Press<Shell> = Rc::new({
+        let target = target.clone();
+        move |s, id, tx| {
+            activate(
+                s,
+                ControlTarget {
+                    scope: target.clone(),
+                    generation,
+                    control_id: id.to_owned(),
+                },
+                tx,
+            )
+        }
+    });
+    let work = crate::tool_rows::timeline(lines.iter().zip(&layout.rows).map(|(line, row)| {
+        (row.kind == Kind::Tool && row.stable_identity())
+            .then(|| line.id.as_deref().zip(line.tool.as_ref()))
+            .flatten()
+    }));
+    work.into_iter()
+        .map(|row| {
+            let index = match row {
+                crate::tool_rows::Row::Work(group) => {
+                    return crate::tool_rows::view::group(s, target, &worker.name, &group, p);
+                }
+                crate::tool_rows::Row::Message(index) => index,
+            };
+            let model = &layout.rows[index];
+            let line = &lines[index];
+            let id = line.id.as_deref().filter(|_| model.stable_identity());
+            let markdown = |body: &str, palette: &Palette| {
+                crate::code_block::view::message(
+                    s,
+                    target,
+                    id,
+                    index,
+                    format!("{message_keys}:{index}"),
+                    body,
+                    &context,
+                    palette,
+                )
+            };
+            match model.kind {
+                Kind::Actions => {
+                    let cards = layout.cards(index, &available);
+                    let attached = id
+                        .zip(line.tool.as_ref())
+                        .filter(|_| model.action_work_entry)
+                        .map(|(id, tool)| {
+                            crate::tool_rows::view::attached(s, target, id, tool, &context, p)
+                        });
+                    presentation::cards(&cards, attached, &context, open, &press, p)
+                }
+                Kind::User | Kind::Assistant => {
+                    let copy = layout.control(index, &worker.name, &session.name);
+                    let time = model.at.and_then(label);
+                    let copied = copy
+                        .as_ref()
+                        .is_some_and(|c| s.transcript_controls.copied_until.contains_key(&c.id));
+                    presentation::prose(
+                        model,
+                        Prose {
+                            body: markdown(body_source(&model.body, &line.text), p),
+                            copy: copy.as_ref(),
+                            copied,
+                            time: time.as_ref().map(|(s, f)| (s.as_str(), f.as_str())),
+                            coarse_pointer: false,
+                        },
+                        &press,
+                        p,
+                    )
+                }
+                Kind::System | Kind::Output | Kind::Thinking | Kind::Raw => {
+                    let muted = (model.kind == Kind::Thinking).then(|| {
+                        let mut muted = p.clone();
+                        muted.fg = p.muted;
+                        markdown(&model.body, &muted)
+                    });
+                    let disclosure = layout.output_disclosure(index, &context, open);
+                    presentation::special(model, muted, disclosure.as_ref(), &press, p)
+                        .expect("the transcript row has a special renderer")
+                }
+                Kind::Sent => {
+                    let author = match &line.author {
+                        Author::Sent(label) => label.as_str(),
+                        _ => "Message from Effort",
+                    };
+                    crate::view::sent_card(
+                        format!("{}:{index}", target.key("message-author")),
+                        author,
+                        markdown(&line.text, p),
+                        p,
+                    )
+                    .pb(16.0)
+                }
+                Kind::Tool | Kind::Boundary => col()
+                    .px(4.0)
+                    .pt(2.0)
+                    .pb(if index + 1 == lines.len() { 40.0 } else { 6.0 })
+                    .child(markdown(&line.text, p)),
+            }
+        })
+        .collect()
+}

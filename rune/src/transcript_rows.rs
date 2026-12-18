@@ -67,13 +67,6 @@ impl Width {
             Self::Desktop => 24,
         }
     }
-
-    pub fn thumbnail_size(self) -> u16 {
-        match self {
-            Self::Compact => 128,
-            Self::Desktop => 160,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,6 +90,7 @@ pub struct Geometry {
 }
 
 impl Geometry {
+    #[cfg(test)]
     pub fn outside_body(self) -> u16 {
         self.top + self.metadata_gap + self.metadata_height + self.bottom
     }
@@ -111,7 +105,6 @@ pub struct Reveal {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Upload<'a> {
-    pub path: &'a str,
     pub name: &'a str,
     pub file_type: Option<String>,
     pub image_candidate: bool,
@@ -124,6 +117,7 @@ impl Upload<'_> {
 
 pub struct Row<'a> {
     pub kind: Kind,
+    #[cfg(test)]
     pub grouped_previous: bool,
     pub grouped_next: bool,
     pub geometry: Geometry,
@@ -139,6 +133,10 @@ pub struct Row<'a> {
 }
 
 impl Row<'_> {
+    pub fn stable_identity(&self) -> bool {
+        self.key.is_some()
+    }
+
     pub fn metadata_visible(&self, state: Reveal) -> bool {
         ((self.has_copy_slot && self.key.is_some()) || self.at.is_some())
             && (state.row_hovered || state.metadata_focused || state.coarse_pointer)
@@ -158,8 +156,6 @@ pub struct ControlTarget {
     pub generation: u64,
     pub control_id: String,
 }
-
-pub type CopyTarget = ControlTarget;
 
 /// Execute only from explicit button activation. Keep focus on its existing owner.
 pub struct CopyIntent<'a> {
@@ -250,6 +246,7 @@ impl<'a> Timeline<'a> {
                 };
                 Row {
                     kind,
+                    #[cfg(test)]
                     grouped_previous,
                     grouped_next,
                     bubble,
@@ -297,7 +294,7 @@ impl<'a> Timeline<'a> {
         })
     }
 
-    pub fn copy(&self, activation: &CopyTarget) -> Option<CopyIntent<'a>> {
+    pub fn copy(&self, activation: &ControlTarget) -> Option<CopyIntent<'a>> {
         if activation.scope != *self.target || activation.generation != self.generation {
             return None;
         }
@@ -360,7 +357,6 @@ fn upload(path: &str) -> Option<Upload<'_>> {
             .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case(image))
     });
     Some(Upload {
-        path,
         name,
         file_type,
         image_candidate,
