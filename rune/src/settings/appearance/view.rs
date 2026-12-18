@@ -283,6 +283,7 @@ fn reset(key: &str, label: &str, effect: &str, p: &Palette) -> El {
 /// A [`select_trigger`] as wide as the row's `min-w-40` gives it.
 fn trigger(menu: Menu, open: bool, label: &str, shown: String, help: String, p: &Palette) -> El {
     select_trigger(menu.key(), open, label, shown, help, p)
+        .press_on_return()
         .on_press(move |s: &mut Shell, _: &mut Tx| s.toggle_menu_of(menu))
         .w(160.0)
 }
@@ -520,6 +521,7 @@ fn advanced(open: bool, p: &Palette) -> El {
         .description("Shows or hides the advanced typography settings: font smoothing.")
         .expanded(open)
         .focusable(true)
+        .press_on_return()
         .focus_ring(2.0, -2.0, p.ring)
         .on_press(|s: &mut Shell, _: &mut Tx| {
             if let Some(crate::settings::State {

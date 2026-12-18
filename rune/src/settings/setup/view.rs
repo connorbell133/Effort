@@ -214,6 +214,16 @@ pub(crate) fn guide(state: &State, p: &Palette) -> El {
         .child(progress)
 }
 
+fn check_problem(state: &State) -> Option<&'static str> {
+    if state.probe.is_none() {
+        Some("Local setup checks are unavailable in this window.")
+    } else if state.checking() {
+        Some("A local setup check is already in progress.")
+    } else {
+        None
+    }
+}
+
 pub(crate) fn guide_popup(state: &State, width: f32, p: &Palette) -> El {
     let items = guide_checks(state);
     let status = guide_status(state);
@@ -222,13 +232,28 @@ pub(crate) fn guide_popup(state: &State, width: f32, p: &Palette) -> El {
             .iter()
             .filter(|item| item.required)
             .all(|item| item.evidence.is_some());
-    let can_check = state.probe.is_some() && !state.checking();
+    let problem = check_problem(state);
+    let can_check = problem.is_none();
+    let help =
+        "Recheck Rex, the local Effort link, GitHub CLI and active account, and the default harness on this Mac.";
     let mut actions = row().gap(8.0).center_y();
-    let retry = row().key(GUIDE_RETRY).role("button").label("Check again")
-        .description("Recheck Rex, the local Effort link, GitHub CLI and active account, and the default harness on this Mac.")
-        .focusable(true).h(28.0).px(7.0).center_y().radius(6.0)
-        .border(1.0, p.border).border_layout()
-        .fill(if p.dark { p.input.alpha(p.input.a * 0.32) } else { p.bg })
+    let retry = row()
+        .key(GUIDE_RETRY)
+        .role("button")
+        .label("Check again")
+        .description(problem.map_or_else(|| help.to_owned(), |reason| format!("{help} {reason}")))
+        .focusable(true)
+        .h(28.0)
+        .px(7.0)
+        .center_y()
+        .radius(6.0)
+        .border(1.0, p.border)
+        .border_layout()
+        .fill(if p.dark {
+            p.input.alpha(p.input.a * 0.32)
+        } else {
+            p.bg
+        })
         .child(text("Check again").font(SM_MEDIUM).color(p.fg));
     actions = actions.child(if can_check {
         retry
@@ -597,14 +622,14 @@ fn terminal_confirmation(state: &State, id: &str, p: &Palette) -> El {
 }
 
 fn readiness(state: &State, p: &Palette) -> El {
-    let can_check = state.probe.is_some() && !state.checking();
+    let problem = check_problem(state);
+    let can_check = problem.is_none();
+    let help = "Check Rex, the local Effort link, GitHub CLI and active account, and the default harness on this Mac. Checks never install or sign in.";
     let mut action = row()
         .key(CHECK)
         .role("button")
         .label("Check again")
-        .description(
-            "Check Rex, the local Effort link, GitHub CLI and active account, and the default harness on this Mac. Checks never install or sign in.",
-        )
+        .description(problem.map_or_else(|| help.to_owned(), |reason| format!("{help} {reason}")))
         .focusable(true)
         .focus_ring(2.0, -2.0, p.ring)
         .h(32.0)
