@@ -1385,18 +1385,16 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
         .border(1.0, p.popover_border)
         .border_layout()
         .box_shadow(popup_shadow(p));
-    // Keep the renderer's 24pt top/side inset and measured panel-to-footer spacing.
-    let mut panel = col()
-        .padding(24.0)
-        .pb(16.5)
-        .gap(16.0)
-        .child(text(action_title).role("heading").font(rune::tok::TextStyle::new(18.0, 600.0).lh(28.0)).color(p.fg))
+    // DialogHeader's gap-2, text-xl/leading-snug, then its 12pt bottom padding plus
+    // DialogPanel's 4pt top padding. The footer contributes its real 1pt top border.
+    let header = col().gap(8.0)
+        .child(text(action_title).key(dialog_key(target,action,"title")).role("heading")
+            .font(rune::tok::TextStyle::new(20.0, 600.0).lh(27.5)).color(p.fg))
         .child(
             text(match action { Upkeep::Archive => "Write the final handoff, keep every block's chat in the archive and kill the Rex session (if it is still there). This ends every block in it and is not undone. The effort moves to Archived in the sidebar, its chats still readable. Its worktrees, branches and config file stay on disk, listed below.", Upkeep::Sweep => "Clear finished work: retire done blocks, remove merged worktrees and branches, update checkouts.", Upkeep::Retire => "Close blocks that are done.", Upkeep::Doctor => "What is broken in this effort." })
-                .font(SM)
-                .color(p.muted)
-                .wrap(),
+                .key(dialog_key(target,action,"description")).font(SM).color(p.muted).wrap(),
         );
+    let mut panel = col().padding(24.0).gap(16.0).child(header);
     let request = s
         .nav
         .open_target()
@@ -1496,7 +1494,8 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
                         )
                         .on_press(close.clone()),
                     ),
-                );
+                )
+                .key(dialog_key(target, action, "footer"));
                 let x = close_x(target, action, "Close the diagnosis.", p).on_press(close);
                 return Some(overlay(
                     frame.child(panel.child(problems)).child(buttons).child(x),
@@ -1665,7 +1664,7 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
                     .focus_ring(2.0, -2.0, p.ring)
                     .on_press(cancel.clone())
                     .h(32.0)
-                    .px(11.0)
+                    .px(12.0)
                     .center_y()
                     .radius(8.0)
                     .hover_fill(p.accent)
@@ -1701,7 +1700,7 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
                     .focusable(true)
                     .focus_ring(2.0, -2.0, p.ring)
                     .h(32.0)
-                    .px(11.0)
+                    .px(12.0)
                     .center_y()
                     .radius(8.0)
                     .fill(if action == Upkeep::Archive {
@@ -1723,7 +1722,8 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
                     button.aria_disabled(true).opacity(0.64)
                 }
             })),
-    );
+    )
+    .key(dialog_key(target, action, "footer"));
     let close = close_x(
         target,
         action,
@@ -1745,6 +1745,7 @@ fn footer(p: &Palette, buttons: El) -> El {
         .py(16.0)
         .fill(p.muted_surface.alpha(p.muted_surface.a * 0.72))
         .border_sides([1.0, 0.0, 0.0, 0.0], p.border)
+        .border_layout()
 }
 
 /// `DialogPopup`'s close button: a ghost `size="icon"` (32 points) `XIcon` at `end-2 top-2`,
@@ -1803,6 +1804,12 @@ fn upkeep_plan_view(
             .border_layout()
             .clip_rounded(8.0);
         let title = row()
+            .key(dialog_item(
+                target,
+                action,
+                "plan-heading",
+                section.kind.key(),
+            ))
             .gap(6.0)
             .center_y()
             .child(text(section.kind.label()).font(XS_MEDIUM).color(p.muted))
@@ -1936,7 +1943,7 @@ fn small_dialog_button(key: String, label: &str, about: &str, p: &Palette) -> El
         .focusable(true)
         .focus_ring(2.0, -2.0, p.ring)
         .h(32.0)
-        .px(11.0)
+        .px(12.0)
         .center_y()
         .radius(8.0)
         .hover_fill(p.accent)

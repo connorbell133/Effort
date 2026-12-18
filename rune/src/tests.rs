@@ -3536,6 +3536,28 @@ fn grouped_upkeep_dialog_geometry_matches_the_recorded_reference_fixture() {
             (geometry[3] - reference).abs() <= 1.0,
             "{action} geometry {geometry:?} versus {reference}"
         );
+        // Offline actual renderer DOM rects, corresponding to the earlier real Mac recording.
+        let (title_y, desc_y, desc_height, body_y, footer_y, cancel_width) = match action {
+            "doctor" => (315.75, 351.25, 20.0, 387.25, 443.25, 61.195),
+            "sweep" => (241.25, 276.75, 40.0, 332.75, 517.75, 69.352),
+            "retire" => (287.25, 322.75, 20.0, 358.75, 471.75, 69.352),
+            _ => (215.75, 251.25, 100.0, 367.25, 543.25, 69.352),
+        };
+        let title = rect(&rt, &atlas.key(&format!("{action}-title")));
+        let description = rect(&rt, &atlas.key(&format!("{action}-description")));
+        let footer = rect(&rt, &atlas.key(&format!("{action}-footer")));
+        let cancel = rect(&rt, &atlas.key(&format!("{action}-cancel")));
+        let body_key = match action {
+            "doctor" => atlas.key("doctor-problems"),
+            "archive" => atlas.key("archive-steps"),
+            _ => model::item_key(&format!("{action}-plan-heading"), &atlas, "retire"),
+        };
+        let body = rect(&rt, &body_key);
+        assert_eq!(title, [409.0, title_y, 462.0, 27.5]);
+        assert_eq!(description, [409.0, desc_y, 462.0, desc_height]);
+        assert_eq!(footer, [385.0, footer_y, 510.0, 65.0]);
+        assert_eq!(body[1], body_y);
+        assert!((cancel[2] - cancel_width).abs() < 0.1);
         act(
             &mut rt,
             &atlas.key(&format!("{action}-cancel")),
