@@ -363,11 +363,9 @@ impl Shell {
     pub fn read_preview(&mut self, target: &Target) {
         self.dashboard.begin_preview(target);
         let Some(live) = &mut self.live else { return };
-        let updates = live.client.read_preview(
-            &target.host,
-            &target.session,
-            self.dashboard.upkeep_action.op(),
-        );
+        let updates = live
+            .client
+            .read_preview(target, self.dashboard.upkeep_action.op());
         self.apply(updates);
     }
 
@@ -413,23 +411,34 @@ impl Shell {
                 Update::Preview {
                     host,
                     session,
+                    block,
                     action,
                     lines,
                     resources,
                 } => self.dashboard.previewed_upkeep(
                     host,
                     session,
+                    block.as_deref(),
                     action,
                     lines.clone(),
                     resources.clone(),
                 ),
                 Update::Failed {
                     host,
-                    read: Read::Preview { session, action },
+                    read:
+                        Read::Preview {
+                            session,
+                            block,
+                            action,
+                        },
                     code,
-                } => self
-                    .dashboard
-                    .preview_failed_upkeep(host, session, action, code),
+                } => self.dashboard.preview_failed_upkeep(
+                    host,
+                    session,
+                    block.as_deref(),
+                    action,
+                    code,
+                ),
                 _ => {}
             }
         }

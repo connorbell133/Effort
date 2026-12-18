@@ -16,6 +16,7 @@ pub struct Preview {
     pub(super) action: Upkeep,
     pub(super) host: String,
     pub(super) effort: String,
+    pub(super) block: Option<String>,
     /// The Board's [`super::upkeep_inputs`] when this preview was read.
     pub(super) inputs: String,
     pub(super) lines: Vec<String>,
@@ -27,6 +28,8 @@ pub enum Refusal {
     /// The page shows another effort or host than the preview was read for.
     OtherEffort,
     OtherAction,
+    OtherBlock,
+    InvalidResource,
     Busy,
     /// The effort's blocks, queue or checkouts changed since: read the preview again.
     Changed,
@@ -44,6 +47,12 @@ impl Refusal {
             Self::OtherEffort => "This preview is of another effort. Open the action again.",
             Self::OtherAction => {
                 "This preview is for another action. Read the correct preview first."
+            }
+            Self::OtherBlock => {
+                "This Rex block was replaced or belongs to another action. Refresh the Board."
+            }
+            Self::InvalidResource => {
+                "The exact block preview did not return one valid resource. Read it again."
             }
             Self::Busy => "An upkeep of this effort is still unsettled. Inspect its result first.",
             Self::Changed => {
@@ -63,6 +72,7 @@ impl Preview {
         &self,
         host: &str,
         effort: &str,
+        block: Option<&str>,
         action: Upkeep,
         inputs: &str,
         skip: &HashSet<String>,
@@ -72,6 +82,12 @@ impl Preview {
         }
         if self.action != action || action == Upkeep::Doctor {
             return Err(Refusal::OtherAction);
+        }
+        if self.block.as_deref() != block
+            || block
+                .is_some_and(|id| action != Upkeep::Retire || !crate::engine::valid_block_id(id))
+        {
+            return Err(Refusal::OtherBlock);
         }
         if self.inputs != inputs {
             return Err(Refusal::Changed);
@@ -96,6 +112,17 @@ impl Preview {
         }
         let mut params =
             json!({ "effort": self.effort, "action": action.op(), "expected": expected });
+        if let Some(block) = block {
+            let resource = &self.resources[0];
+            if self.resources.len() != 1
+                || !crate::engine::valid_fingerprint(&resource.id)
+                || !crate::engine::valid_fingerprint(&resource.fingerprint)
+            {
+                return Err(Refusal::InvalidResource);
+            }
+            params["block"] = json!(block);
+            params["exactBlock"] = json!(true);
+        }
         if action == Upkeep::Sweep {
             params["skip"] = json!(skipped);
         }

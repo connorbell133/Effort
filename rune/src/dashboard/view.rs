@@ -1850,9 +1850,7 @@ fn done_dialog(
     }
     let close_to = opener.to_owned();
     let close = move |s: &mut Shell, tx: &mut Tx| {
-        s.dashboard
-            .applies
-            .remove(&(done_of.host.clone(), done_of.session.clone(), action));
+        s.dashboard.applies.remove(&(done_of.clone(), action));
         s.dashboard.archive = None;
         tx.focus(close_to.clone(), false);
     };

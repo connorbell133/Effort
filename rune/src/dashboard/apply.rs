@@ -5,17 +5,28 @@
 
 use super::{Apply, Upkeep};
 use crate::Shell;
-use crate::engine::recovery::{Rejected, State};
+use crate::engine::recovery::{Rejected, State, Submission};
 use crate::model::Target;
+
+fn same_upkeep(entry: &Submission, target: &Target, action: Upkeep) -> bool {
+    entry.op == "upkeep.apply"
+        && entry.host == target.host
+        && entry.params["effort"] == target.session
+        && entry.params["action"] == action.op()
+        && entry.params["block"].as_str() == target.worker.as_deref()
+        && (target.worker.is_none() || entry.params["exactBlock"] == true)
+}
 
 impl Shell {
     /// Confirm on the dialog shown for `shown`. Sends nothing unless [`super::Dashboard::archive_request`]
     /// binds the request to this preview now, and no Archive of this effort is unsettled.
     pub fn confirm_upkeep(&mut self, shown: &Target, action: Upkeep) {
-        if self.dashboard.upkeep_action != action || self.nav.open_target() != Some(shown) {
+        if self.dashboard.upkeep_action != action
+            || (shown.worker.is_none() && self.nav.open_target() != Some(shown))
+        {
             return;
         }
-        let key = (shown.host.clone(), shown.session.clone(), action);
+        let key = (shown.clone(), action);
         if self
             .dashboard
             .applies
@@ -34,7 +45,7 @@ impl Shell {
                 && e.params["effort"] == shown.session
                 && !e.state.finished()
         }) {
-            let same_action = open.params["action"] == action.op();
+            let same_action = same_upkeep(open, shown, action);
             self.dashboard.applies.insert(key, Apply {
                 id: same_action.then(|| open.id.clone()),
                 failure: Some(format!("An earlier upkeep ({}) of this effort is unconfirmed. Inspect the resources before applying anything else.", open.params["action"].as_str().unwrap_or_default())),
@@ -71,14 +82,20 @@ impl Shell {
 
     /// The operator has looked after `shown`'s lost reply: forget it and read its preview again.
     pub fn dismiss_upkeep(&mut self, shown: &Target, action: Upkeep) {
-        let key = (shown.host.clone(), shown.session.clone(), action);
+        let key = (shown.clone(), action);
         let (Some(id), Some(live)) = (
             self.dashboard.applies.get(&key).and_then(|a| a.id.clone()),
             &mut self.live,
         ) else {
             return;
         };
-        if live.client.dismiss(&id).is_ok() {
+        if live
+            .client
+            .submissions()
+            .iter()
+            .any(|entry| entry.id == id && same_upkeep(entry, shown, action))
+            && live.client.dismiss(&id).is_ok()
+        {
             self.dashboard.applies.remove(&key);
             if self.showing(shown, action) {
                 self.read_preview(shown);
@@ -89,8 +106,8 @@ impl Shell {
     /// After each batch of updates: settle Confirm's writes, then read a stale preview again.
     pub fn archive_follow_up(&mut self) {
         let keys: Vec<_> = self.dashboard.applies.keys().cloned().collect();
-        for (host, session, action) in keys {
-            self.settle_upkeep(&Target::session(&host, &session), action);
+        for (target, action) in keys {
+            self.settle_upkeep(&target, action);
         }
         if let Some(target) = self.dashboard.stale_preview() {
             self.read_preview(&target);
@@ -104,27 +121,35 @@ impl Shell {
                 .dashboard
                 .archive
                 .as_ref()
-                .is_some_and(|(t, _)| t.host == target.host && t.session == target.session)
+                .is_some_and(|(t, _)| t == target)
     }
 
     fn settle_upkeep(&mut self, target: &Target, action: Upkeep) {
-        let key = (target.host.clone(), target.session.clone(), action);
+        let key = (target.clone(), action);
         let (Some(id), Some(live)) = (
             self.dashboard.applies.get(&key).and_then(|a| a.id.clone()),
             &mut self.live,
         ) else {
             return;
         };
-        let state = live
+        let submission = live
             .client
             .submissions()
             .iter()
-            .find(|e| e.id == id)
-            .map(|e| e.state.clone());
+            .find(|entry| entry.id == id);
+        let wrong_target = submission.is_some_and(|entry| !same_upkeep(entry, target, action));
+        let state = submission
+            .filter(|entry| same_upkeep(entry, target, action))
+            .map(|entry| entry.state.clone());
         let mut reread = false;
         let Some(entry) = self.dashboard.applies.get_mut(&key) else {
             return;
         };
+        if wrong_target {
+            entry.id = None;
+            entry.failure = Some("The recovery entry is for a different target. Inspect that action's original scope.".into());
+            return;
+        }
         match state {
             // Dismissed elsewhere: nothing is left to settle.
             None => entry.id = None,
@@ -132,7 +157,11 @@ impl Shell {
             Some(State::Settled(result)) => {
                 let resources = result["resources"].as_array().cloned().unwrap_or_default();
                 let issue = |r: &serde_json::Value| {
-                    matches!(r["status"].as_str(), Some("stale" | "failed"))
+                    if target.worker.is_some() {
+                        r["status"] != "applied"
+                    } else {
+                        matches!(r["status"].as_str(), Some("stale" | "failed"))
+                    }
                 };
                 if resources.iter().any(issue) {
                     let line = |r: &serde_json::Value| {
