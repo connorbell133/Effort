@@ -1940,7 +1940,11 @@ fn transcript(
             s, target, session, worker, width, p,
         ));
     lane = deliveries(s, target, worker, lane, p);
-    lane = lane.child(status(s, p));
+    // An unreported worker state has no status line in the renderer. Even an empty
+    // padded row would move all bottom-aligned transcript content above the composer.
+    if !worker.state.is_empty() {
+        lane = lane.child(status(s, p));
+    }
     let lane = crate::transcript_view::watch_scrollbar(lane, target);
     let mut log = col()
         .key(target.key("transcript"))
@@ -1958,7 +1962,9 @@ fn transcript(
         })
         .child(row().h(24.0)) // --workspace-titlebar-scroll-fade-height
         .child(lane)
-        .child(row().h(16.0));
+        // ChatView's floating composer overlay: pt-1.5 sm:pt-2. Rune's
+        // composer already occupies its own height outside this scroller.
+        .child(row().h(if window < 640.0 { 6.0 } else { 8.0 }));
     if let Some(&y) = s.scroll.get(target) {
         let key = target.key("transcript");
         log = log
