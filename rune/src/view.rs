@@ -1044,9 +1044,10 @@ fn worker_menu(s: &Shell, target: &Target, session: &Session, worker: &Worker, p
             .iter()
             .map(|worker| {
                 format!(
-                    "{} ({}, {})",
+                    "{} ({}, {}, {})",
                     worker.name,
                     worker.target.worker.as_deref().unwrap_or_default(),
+                    worker.role,
                     worker.verb
                 )
             })

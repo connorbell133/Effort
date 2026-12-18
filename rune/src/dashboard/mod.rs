@@ -60,6 +60,8 @@ pub struct Dashboard {
     pub menu: Option<Target>,
     /// The Archive effort dialog and the preview it shows, `None` while the preview is read.
     pub archive: Option<(Target, Option<Preview>)>,
+    /// The exact worker and its displayed Stop/Retire label when its confirmation opened.
+    exact_close: Option<crate::worker_actions::CloseTarget>,
     pub upkeep_action: Upkeep,
     pub upkeep_opener: Option<String>,
     /// Board inputs at dispatch, never reassigned when a response arrives.
@@ -209,23 +211,30 @@ impl Dashboard {
     /// Exact block retirement can be read only for the currently named block on its owning Board.
     /// A plain Rex session may close its own block too; the engine owns that capability.
     pub fn exact_block_available(&self, target: &Target) -> bool {
-        let Some(block) = target.worker.as_deref() else {
-            return false;
-        };
+        self.exact_close_target(target).is_some()
+    }
+
+    fn exact_close_target(&self, target: &Target) -> Option<crate::worker_actions::CloseTarget> {
+        let block = target.worker.as_deref()?;
         if !crate::engine::valid_block_id(block) {
-            return false;
+            return None;
         }
-        self.home(target).is_some_and(|home| {
-            // Native relays identify themselves as `local` in the raw owner Board.
-            // `home(target)` already binds the authenticated outer host and effort.
-            if home.name != target.session {
-                return false;
-            }
-            let mut matches = home.blocks.iter().filter(|row| row.id == block);
-            matches
-                .next()
-                .is_some_and(|row| crate::worker_actions::close_verb(row).is_some())
-                && matches.next().is_none()
+        let home = self.home(target)?;
+        // Native relays identify themselves as `local` in the raw owner Board.
+        // `home(target)` already binds the authenticated outer host and effort.
+        if home.name != target.session {
+            return None;
+        }
+        let mut matches = home.blocks.iter().filter(|row| row.id == block);
+        let row = matches.next()?;
+        if matches.next().is_some() {
+            return None;
+        }
+        Some(crate::worker_actions::CloseTarget {
+            target: target.clone(),
+            name: row.name.clone(),
+            role: row.role.clone()?,
+            verb: crate::worker_actions::close_verb(row)?,
         })
     }
 
@@ -251,6 +260,7 @@ impl Dashboard {
         self.upkeep_action = action;
         self.upkeep_opener = None;
         self.upkeep_skip.clear();
+        self.exact_close = self.exact_close_target(target);
         self.archive = Some((target.clone(), preview));
         self.archive_error = None;
         let apply_key = (target.clone(), action);
@@ -403,7 +413,9 @@ impl Dashboard {
             return Some(Err(archive::Refusal::OtherEffort));
         }
         if opened.worker != target.worker
-            || (target.worker.is_some() && !self.exact_block_available(target))
+            || (target.worker.is_some()
+                && (self.exact_close.is_none()
+                    || self.exact_close != self.exact_close_target(target)))
         {
             return Some(Err(archive::Refusal::OtherBlock));
         }

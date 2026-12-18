@@ -929,6 +929,47 @@ fn exact_retire_confirm_is_bound_to_one_worker_and_owner_preview() {
         },
     );
     assert!(d.archive_request(&a).unwrap().is_ok());
+    // An updated display name or role still describes a different confirmation, even if an
+    // owner re-read returned a valid resource for the same ID. Require a fresh explicit dialog.
+    let original = d.home(&a).unwrap().blocks[0].clone();
+    d.homes
+        .get_mut(&("local".into(), "fixture".into()))
+        .unwrap()
+        .blocks[0]
+        .name = "Renamed worker".into();
+    d.begin_preview(&a);
+    d.previewed_upkeep(
+        "local",
+        "fixture",
+        Some("block:a"),
+        "retire",
+        vec![],
+        vec![resource.clone()],
+    );
+    assert_eq!(d.archive_request(&a), Some(Err(Refusal::OtherBlock)));
+    d.homes
+        .get_mut(&("local".into(), "fixture".into()))
+        .unwrap()
+        .blocks[0] = original.clone();
+    d.homes
+        .get_mut(&("local".into(), "fixture".into()))
+        .unwrap()
+        .blocks[0]
+        .role = Some("recorder".into());
+    d.begin_preview(&a);
+    d.previewed_upkeep(
+        "local",
+        "fixture",
+        Some("block:a"),
+        "retire",
+        vec![],
+        vec![resource.clone()],
+    );
+    assert_eq!(d.archive_request(&a), Some(Err(Refusal::OtherBlock)));
+    d.homes
+        .get_mut(&("local".into(), "fixture".into()))
+        .unwrap()
+        .blocks[0] = original;
     for resources in [
         vec![],
         vec![resource.clone(), resource.clone()],

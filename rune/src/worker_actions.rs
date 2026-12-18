@@ -18,6 +18,7 @@ pub(crate) fn close_verb(worker: &Worker) -> Option<&'static str> {
 pub(crate) struct CloseTarget {
     pub target: Target,
     pub name: String,
+    pub role: String,
     pub verb: &'static str,
 }
 
@@ -42,6 +43,7 @@ pub(crate) fn close_targets(
             Some(CloseTarget {
                 target: target.clone(),
                 name: worker.name.clone(),
+                role: worker.role.clone()?,
                 verb: close_verb(worker)?,
             })
         })
@@ -228,11 +230,13 @@ mod tests {
                 CloseTarget {
                     target: a.clone(),
                     name: "Agent A".into(),
+                    role: "agent".into(),
                     verb: "Retire"
                 },
                 CloseTarget {
                     target: b.clone(),
                     name: "Shell B".into(),
+                    role: "shell".into(),
                     verb: "Stop"
                 },
             ]
@@ -242,6 +246,7 @@ mod tests {
             vec![CloseTarget {
                 target: namesake,
                 name: "Worker B".into(),
+                role: "recorder".into(),
                 verb: "Retire"
             }]
         );
