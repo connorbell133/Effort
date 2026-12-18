@@ -66,19 +66,63 @@ pub enum KeyError {
 #[derive(Debug, Eq, PartialEq)]
 pub struct RefreshSetup(());
 
-/// The future local adapter owns identity and storage. A successful store response
-/// must mean that readback verified the requested change. Only fixtures implement it here.
-pub trait KeyHelper {
-    fn verify_identity(&mut self, key: &SecretString) -> bool;
-    fn write_verified(&mut self, key: &SecretString) -> bool;
-    fn remove_verified(&mut self) -> bool;
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RequestId(u64);
+
+pub struct VerifyKey {
+    id: RequestId,
+    key: SecretString,
+}
+
+impl VerifyKey {
+    pub fn id(&self) -> RequestId {
+        self.id
+    }
+
+    pub fn key(&self) -> &SecretString {
+        &self.key
+    }
+
+    pub fn reply(self, verified: bool) -> IdentityReply {
+        IdentityReply(self, verified)
+    }
+}
+
+pub struct IdentityReply(VerifyKey, bool);
+
+pub struct WriteKey {
+    id: RequestId,
+    key: Option<SecretString>,
+}
+
+impl WriteKey {
+    /// A missing candidate requests removal of the saved item.
+    pub fn key(&self) -> Option<&SecretString> {
+        self.key.as_ref()
+    }
+
+    /// Only acknowledge success once the local store verifies the change by readback.
+    pub fn reply(self, verified: bool) -> WriteReply {
+        WriteReply(self.id, verified)
+    }
+}
+
+pub struct WriteReply(RequestId, bool);
+
+#[derive(Clone, Copy)]
+enum Phase {
+    Idle,
+    ConfirmRemoval,
+    Checking(RequestId),
+    Writing(RequestId, SavedKey),
 }
 
 pub struct KeyEditor {
     draft: SecretInput,
     available: bool,
     saved: SavedKey,
-    removing: bool,
+    phase: Phase,
+    sequence: u64,
 }
 
 impl KeyEditor {
@@ -87,7 +131,8 @@ impl KeyEditor {
             draft: SecretInput::empty(),
             available,
             saved,
-            removing: false,
+            phase: Phase::Idle,
+            sequence: 0,
         }
     }
 
@@ -97,7 +142,7 @@ impl KeyEditor {
             .label(KEY.label)
             .description(KEY.help)
             .max_len(4096)
-            .disabled(!self.available || self.removing)
+            .disabled(!self.available || !matches!(self.phase, Phase::Idle))
     }
 
     pub fn draft(&mut self) -> &mut SecretInput {
@@ -109,23 +154,43 @@ impl KeyEditor {
     }
 
     pub fn can_save(&self) -> bool {
-        self.available && !self.removing && !self.draft.is_empty()
+        self.available && matches!(self.phase, Phase::Idle) && !self.draft.is_empty()
     }
 
     pub fn can_remove(&self) -> bool {
-        self.available && !self.removing && self.saved != SavedKey::None
+        self.available && matches!(self.phase, Phase::Idle) && self.saved != SavedKey::None
     }
 
     pub fn is_removing(&self) -> bool {
-        self.removing
+        matches!(self.phase, Phase::ConfirmRemoval)
     }
 
-    pub fn cancel(&mut self) {
+    /// Keep this editor across page visits so replies can be matched or discarded.
+    /// A write handed to the adapter must settle before another edit can start.
+    pub fn cancel(&mut self) -> Option<RequestId> {
         self.draft.clear();
-        self.removing = false;
+        match self.phase {
+            Phase::Checking(id) => {
+                self.phase = Phase::Idle;
+                Some(id)
+            }
+            Phase::ConfirmRemoval => {
+                self.phase = Phase::Idle;
+                None
+            }
+            Phase::Idle | Phase::Writing(..) => None,
+        }
     }
 
-    pub fn save(&mut self, helper: &mut impl KeyHelper) -> Result<RefreshSetup, KeyError> {
+    fn next_request(&mut self) -> RequestId {
+        self.sequence = self
+            .sequence
+            .checked_add(1)
+            .expect("Setup request IDs exhausted");
+        RequestId(self.sequence)
+    }
+
+    pub fn begin_save(&mut self) -> Result<VerifyKey, KeyError> {
         if !self.can_save() {
             return Err(KeyError::Unavailable);
         }
@@ -137,36 +202,60 @@ impl KeyEditor {
         if !valid {
             return Err(KeyError::InvalidInput);
         }
-        if !helper.verify_identity(&candidate) {
-            return Err(KeyError::IdentityRejected);
-        }
-        if !helper.write_verified(&candidate) {
-            return Err(KeyError::ChangeUnverified);
-        }
-        self.saved = SavedKey::Saved;
-        Ok(RefreshSetup(()))
+        let id = self.next_request();
+        self.phase = Phase::Checking(id);
+        Ok(VerifyKey { id, key: candidate })
     }
 
     pub fn request_remove(&mut self) -> bool {
         if self.can_remove() {
             self.draft.clear();
-            self.removing = true;
+            self.phase = Phase::ConfirmRemoval;
         }
-        self.removing
+        self.is_removing()
     }
 
-    pub fn confirm_remove(
-        &mut self,
-        helper: &mut impl KeyHelper,
-    ) -> Result<RefreshSetup, KeyError> {
-        if !std::mem::take(&mut self.removing) {
+    pub fn confirm_remove(&mut self) -> Result<WriteKey, KeyError> {
+        if !self.is_removing() {
             return Err(KeyError::Unavailable);
         }
-        if !helper.remove_verified() {
-            return Err(KeyError::ChangeUnverified);
+        let id = self.next_request();
+        self.phase = Phase::Writing(id, SavedKey::None);
+        Ok(WriteKey { id, key: None })
+    }
+
+    /// A reply for a cancelled or older validation is discarded with its secret.
+    pub fn identity_reply(&mut self, reply: IdentityReply) -> Option<Result<WriteKey, KeyError>> {
+        let IdentityReply(VerifyKey { id, key }, verified) = reply;
+        if !matches!(self.phase, Phase::Checking(pending) if pending == id) {
+            return None;
         }
-        self.saved = SavedKey::None;
-        Ok(RefreshSetup(()))
+        if !verified {
+            self.phase = Phase::Idle;
+            return Some(Err(KeyError::IdentityRejected));
+        }
+        self.phase = Phase::Writing(id, SavedKey::Saved);
+        Some(Ok(WriteKey { id, key: Some(key) }))
+    }
+
+    pub fn write_reply(
+        &mut self,
+        WriteReply(id, verified): WriteReply,
+    ) -> Option<Result<RefreshSetup, KeyError>> {
+        let Phase::Writing(pending, saved) = self.phase else {
+            return None;
+        };
+        if pending != id {
+            return None;
+        }
+        self.phase = Phase::Idle;
+        if !verified {
+            // A failed readback leaves the actual store uncertain. Keep the last
+            // verified status so this response cannot claim the change succeeded.
+            return Some(Err(KeyError::ChangeUnverified));
+        }
+        self.saved = saved;
+        Some(Ok(RefreshSetup(())))
     }
 }
 

@@ -28,27 +28,37 @@ impl Default for FakeKeyHelper {
     }
 }
 
-impl KeyHelper for FakeKeyHelper {
-    fn verify_identity(&mut self, key: &SecretString) -> bool {
+impl FakeKeyHelper {
+    fn verify(&mut self, request: VerifyKey) -> IdentityReply {
         self.calls.push("identity");
-        self.identity && key.ct_eq_str(KEY_FIXTURE)
+        let valid = self.identity && request.key().ct_eq_str(KEY_FIXTURE);
+        request.reply(valid)
     }
 
-    fn write_verified(&mut self, key: &SecretString) -> bool {
-        self.calls.push("write");
+    fn write(&mut self, request: WriteKey) -> WriteReply {
+        self.calls.push(if request.key().is_some() {
+            "write"
+        } else {
+            "remove"
+        });
         if self.verify_write {
-            self.stored = Some(key.expose_secret(|value| SecretString::new(value)));
+            self.stored = request
+                .key()
+                .map(|key| key.expose_secret(|value| SecretString::new(value)));
         }
-        self.verify_write
+        request.reply(self.verify_write)
     }
+}
 
-    fn remove_verified(&mut self) -> bool {
-        self.calls.push("remove");
-        if self.verify_write {
-            self.stored = None;
-        }
-        self.verify_write
-    }
+fn save(editor: &mut KeyEditor, helper: &mut FakeKeyHelper) -> Result<RefreshSetup, KeyError> {
+    let verify = editor.begin_save()?;
+    let write = editor.identity_reply(helper.verify(verify)).unwrap()?;
+    editor.write_reply(helper.write(write)).unwrap()
+}
+
+fn remove(editor: &mut KeyEditor, helper: &mut FakeKeyHelper) -> Result<RefreshSetup, KeyError> {
+    let write = editor.confirm_remove()?;
+    editor.write_reply(helper.write(write)).unwrap()
 }
 
 #[test]
@@ -56,25 +66,19 @@ fn unsupported_or_cancelled_edits_issue_no_helper_actions() {
     let mut helper = FakeKeyHelper::default();
     let mut editor = KeyEditor::new(false, SavedKey::Saved);
     assert!(!editor.request_remove());
-    assert_eq!(editor.save(&mut helper), Err(KeyError::Unavailable));
-    assert_eq!(
-        editor.confirm_remove(&mut helper),
-        Err(KeyError::Unavailable)
-    );
+    assert_eq!(save(&mut editor, &mut helper), Err(KeyError::Unavailable));
+    assert_eq!(remove(&mut editor, &mut helper), Err(KeyError::Unavailable));
 
     let mut editor = KeyEditor::new(true, SavedKey::Saved);
     editor.draft().replace_str(KEY_FIXTURE);
-    editor.cancel();
+    assert!(editor.cancel().is_none());
     assert!(editor.draft().is_empty());
-    assert_eq!(editor.save(&mut helper), Err(KeyError::Unavailable));
+    assert_eq!(save(&mut editor, &mut helper), Err(KeyError::Unavailable));
     assert!(editor.request_remove());
     assert!(editor.is_removing());
-    editor.cancel();
+    assert!(editor.cancel().is_none());
     assert!(!editor.is_removing());
-    assert_eq!(
-        editor.confirm_remove(&mut helper),
-        Err(KeyError::Unavailable)
-    );
+    assert_eq!(remove(&mut editor, &mut helper), Err(KeyError::Unavailable));
     assert!(helper.calls.is_empty());
     assert!(helper.stored.unwrap().ct_eq_str(PRIOR_FIXTURE));
 }
@@ -94,12 +98,15 @@ fn validation_and_identity_failures_clear_draft_and_leave_prior_key() {
         &"x".repeat(4097),
     ] {
         editor.draft().replace_str(invalid);
-        assert_eq!(editor.save(&mut helper), Err(KeyError::InvalidInput));
+        assert_eq!(save(&mut editor, &mut helper), Err(KeyError::InvalidInput));
         assert!(editor.draft().is_empty());
     }
     assert!(helper.calls.is_empty());
     editor.draft().replace_str(KEY_FIXTURE);
-    assert_eq!(editor.save(&mut helper), Err(KeyError::IdentityRejected));
+    assert_eq!(
+        save(&mut editor, &mut helper),
+        Err(KeyError::IdentityRejected)
+    );
     assert_eq!(helper.calls, ["identity"]);
     assert!(editor.draft().is_empty());
     assert_eq!(editor.saved(), SavedKey::Saved);
@@ -114,24 +121,27 @@ fn only_verified_changes_return_refresh() {
         ..FakeKeyHelper::default()
     };
     editor.draft().replace_str(KEY_FIXTURE);
-    assert_eq!(editor.save(&mut helper), Err(KeyError::ChangeUnverified));
+    assert_eq!(
+        save(&mut editor, &mut helper),
+        Err(KeyError::ChangeUnverified)
+    );
     assert!(editor.draft().is_empty());
     assert_eq!(editor.saved(), SavedKey::Unavailable);
     assert!(helper.stored.as_ref().unwrap().ct_eq_str(PRIOR_FIXTURE));
 
     assert!(editor.request_remove());
     assert_eq!(
-        editor.confirm_remove(&mut helper),
+        remove(&mut editor, &mut helper),
         Err(KeyError::ChangeUnverified)
     );
     assert_eq!(editor.saved(), SavedKey::Unavailable);
     helper.verify_write = true;
     editor.draft().replace_str(KEY_FIXTURE);
-    assert!(editor.save(&mut helper).is_ok());
+    assert!(save(&mut editor, &mut helper).is_ok());
     assert_eq!(editor.saved(), SavedKey::Saved);
     assert!(helper.stored.as_ref().unwrap().ct_eq_str(KEY_FIXTURE));
     assert!(editor.request_remove());
-    assert!(editor.confirm_remove(&mut helper).is_ok());
+    assert!(remove(&mut editor, &mut helper).is_ok());
     assert_eq!(editor.saved(), SavedKey::None);
     assert!(helper.stored.is_none());
     assert!(!editor.request_remove());
@@ -139,6 +149,49 @@ fn only_verified_changes_return_refresh() {
         helper.calls,
         ["identity", "write", "remove", "identity", "write", "remove"]
     );
+}
+
+#[test]
+fn cancelled_check_cannot_write_or_displace_the_next_check() {
+    let mut editor = KeyEditor::new(true, SavedKey::Saved);
+    let mut helper = FakeKeyHelper::default();
+    editor.draft().replace_str(KEY_FIXTURE);
+    let first = editor.begin_save().unwrap();
+    assert!(editor.draft().is_empty());
+    assert!(!editor.can_save() && !editor.can_remove());
+    let cancelled = editor.cancel().unwrap();
+    assert_eq!(cancelled, first.id());
+
+    editor.draft().replace_str(KEY_FIXTURE);
+    let second = editor.begin_save().unwrap();
+    assert_ne!(cancelled, second.id());
+    assert!(editor.identity_reply(helper.verify(first)).is_none());
+    assert_eq!(helper.calls, ["identity"]);
+    assert!(helper.stored.as_ref().unwrap().ct_eq_str(PRIOR_FIXTURE));
+    let write = editor
+        .identity_reply(helper.verify(second))
+        .unwrap()
+        .unwrap();
+    assert!(editor.write_reply(helper.write(write)).unwrap().is_ok());
+    assert_eq!(helper.calls, ["identity", "identity", "write"]);
+}
+
+#[test]
+fn in_flight_write_must_settle_after_editor_closes() {
+    let mut editor = KeyEditor::new(true, SavedKey::Saved);
+    let mut helper = FakeKeyHelper::default();
+    assert!(editor.request_remove());
+    let write = editor.confirm_remove().unwrap();
+    assert!(editor.cancel().is_none());
+    assert!(!editor.can_save() && !editor.can_remove());
+    assert_eq!(editor.confirm_remove().err(), Some(KeyError::Unavailable));
+    assert!(helper.calls.is_empty());
+    assert_eq!(editor.saved(), SavedKey::Saved);
+    assert!(editor.write_reply(helper.write(write)).unwrap().is_ok());
+    assert_eq!(editor.saved(), SavedKey::None);
+    assert!(helper.stored.is_none());
+    editor.draft().replace_str(KEY_FIXTURE);
+    assert!(editor.can_save());
 }
 
 #[test]
@@ -192,6 +245,7 @@ fn terminal_preview_carries_only_fixed_ids_and_consumes_explicit_confirmation() 
 struct Fixture {
     editor: KeyEditor,
     helper: FakeKeyHelper,
+    checking: Option<VerifyKey>,
     preview: TerminalPreview,
     open: Option<OpenTerminal>,
     refreshes: u32,
@@ -225,9 +279,7 @@ fn view(fixture: &Fixture, _: &mut Cx<Fixture>) -> El {
             SAVE,
             fixture.editor.can_save(),
             |s: &mut Fixture| {
-                if s.editor.save(&mut s.helper).is_ok() {
-                    s.refreshes += 1;
-                }
+                s.checking = s.editor.begin_save().ok();
             },
         ))
         .child(button(
@@ -252,12 +304,12 @@ fn view(fixture: &Fixture, _: &mut Cx<Fixture>) -> El {
     if fixture.editor.is_removing() {
         panel = panel
             .child(button(CONFIRM_REMOVE, true, |s: &mut Fixture| {
-                if s.editor.confirm_remove(&mut s.helper).is_ok() {
+                if remove(&mut s.editor, &mut s.helper).is_ok() {
                     s.refreshes += 1;
                 }
             }))
             .child(button(CANCEL_REMOVE, true, |s: &mut Fixture| {
-                s.editor.cancel()
+                let _ = s.editor.cancel();
             }));
     }
     if fixture.preview.pending().is_some() {
@@ -293,6 +345,7 @@ fn native_secure_input_hides_fixture_from_descriptors_and_does_not_copy_or_undo(
         Fixture {
             editor: KeyEditor::new(true, SavedKey::Saved),
             helper: FakeKeyHelper::default(),
+            checking: None,
             preview: TerminalPreview::default(),
             open: None,
             refreshes: 0,
@@ -340,11 +393,34 @@ fn native_secure_input_hides_fixture_from_descriptors_and_does_not_copy_or_undo(
         assert!(!s.editor.draft().as_secure_edit().has_history());
     });
     click(&mut rt, SAVE);
+    let tree = rt.accessibility_json();
+    for control in [KEY, SAVE, REMOVE] {
+        let states = find(&tree, control.id).unwrap()["states"]
+            .as_array()
+            .unwrap();
+        assert!(
+            states.iter().any(|state| state == "disabled"),
+            "{}",
+            control.id
+        );
+    }
     rt.update(|s, _| {
         assert!(s.editor.draft().is_empty());
+        assert_eq!(s.refreshes, 0);
+        assert!(s.helper.calls.is_empty());
+        let verify = s.checking.take().unwrap();
+        let write = s
+            .editor
+            .identity_reply(s.helper.verify(verify))
+            .unwrap()
+            .unwrap();
+        if s.editor.write_reply(s.helper.write(write)).unwrap().is_ok() {
+            s.refreshes += 1;
+        }
         assert_eq!(s.refreshes, 1);
         assert_eq!(s.helper.calls, ["identity", "write"]);
     });
+    rt.frame(0.0);
     click(&mut rt, REMOVE);
     let tree = rt.accessibility_json();
     for control in [CONFIRM_REMOVE, CANCEL_REMOVE] {
