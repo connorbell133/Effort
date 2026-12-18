@@ -190,6 +190,9 @@ fn guide_shows_only_known_configured_linear_as_an_optional_issue() {
     rt.update(|s, _| s.global_setup.actions.linear = Some((Source::None, Identity::Optional)));
     rt.frame(0.0);
     assert!(node(&tree(&rt), "setup-guide-issue-linear").is_none());
+    // The open modal intentionally removes its background trigger from AX.
+    crate::tests::press(&mut rt, rune::Key::Escape);
+    assert!(node(&tree(&rt), "setup-guide-popup").is_none());
     assert_eq!(
         node(&tree(&rt), "setup-guide-progress").unwrap()["description"],
         "3/5"
