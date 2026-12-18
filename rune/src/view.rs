@@ -3086,8 +3086,8 @@ fn bursts_surface(s: &Shell, target: &Target, p: &Palette) -> El {
             .role("button")
             .label("Config")
             .description(format!(
-                "Shows what {} was started with: here only its folder.",
-                open.name
+                "Shows the startup folder for {} (worker {}) in {} (session {}) on host {}.",
+                open.name, open.id, session.name, session.id, session.host
             ))
             .expanded(config_open)
             .focusable(true)

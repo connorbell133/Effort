@@ -8,5 +8,15 @@
   { "t": 1.10, "focus_key": "appearance-advanced" },
   { "t": 1.15, "type": "key", "name": " " },
   { "t": 1.50, "focus_key": "settings-section-notifications" },
-  { "t": 1.55, "type": "key", "name": " " }
+  { "t": 1.55, "type": "key", "name": " " },
+  { "t": 1.95, "focus_key": "settings-section-appearance" },
+  { "t": 2.00, "type": "key", "name": " " },
+  { "t": 2.15, "focus_key": "appearance-chat-width" },
+  { "t": 2.20, "type": "key", "name": " " },
+  { "t": 2.50, "type": "key", "name": "Escape" },
+  { "t": 2.60, "focus_key": "appearance-interface-font-size" },
+  { "t": 2.65, "type": "key", "name": " " },
+  { "t": 2.95, "type": "key", "name": "Escape" },
+  { "t": 3.05, "focus_key": "appearance-code-font-size" },
+  { "t": 3.10, "type": "key", "name": " " }
 ]

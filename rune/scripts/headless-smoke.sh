@@ -15,11 +15,15 @@ run --script scripts/navigate-workers.json --at 1.5 --tree "$output/menu.json"
 run --script scripts/navigate-workers.json --at 2.0 --size 1280x800 --tree "$output/dock.json"
 run --script scripts/navigate-workers.json --at 2.4 --tree "$output/sheet-inbox.json"
 run --script scripts/navigate-workers.json --at 2.8 --tree "$output/sheet-bursts.json"
+run --script scripts/navigate-workers.json --at 3.8 --tree "$output/sheet-local-bursts.json"
 run --script scripts/dashboard.json --at 0.4 --size 1280x800 --tree "$output/dashboard.json"
 run --script scripts/dashboard.json --at 1.0 --size 1280x800 --tree "$output/archive.json"
 run --script scripts/settings-controls.json --at 0.8 --size 1280x800 --tree "$output/voice.json"
 run --script scripts/settings-controls.json --at 1.4 --size 1280x800 --tree "$output/appearance.json"
 run --script scripts/settings-controls.json --at 1.8 --size 1280x800 --tree "$output/notifications.json"
+run --script scripts/settings-controls.json --at 2.4 --size 1280x800 --tree "$output/chat-width-options.json"
+run --script scripts/settings-controls.json --at 2.8 --size 1280x800 --tree "$output/interface-font-size-options.json"
+run --script scripts/settings-controls.json --at 3.3 --size 1280x800 --tree "$output/code-font-size-options.json"
 
 python3 -I - "$output" <<'PY'
 import json
@@ -197,7 +201,14 @@ for snapshot, role, selected_tab in (
     if selected_tab == "bursts":
         config = expect(panel, "burst-config:studio:atlas:b", "button", "expanded", "focused")
         assert {"focus", "click", "collapse"} <= set(config["actions"]), config
+        assert "Worker B (worker b) in Atlas (session atlas) on host studio" in config["description"], config
         assert expect(panel, "burst:studio:atlas:b", "button")["current"] == "page"
+
+local_bursts = read("sheet-local-bursts.json")
+expect(local_bursts, "inspector:local:atlas:b", "dialog")
+local_config = expect(local_bursts, "burst-config:local:atlas:b", "button")
+assert "Worker B (worker b) in Atlas (session atlas) on host local" in local_config["description"], local_config
+assert expect(local_bursts, "burst:local:atlas:b", "button")["current"] == "page"
 
 # A session opens its dashboard: Atlas and Beacon share /r/app, each lane names its owners.
 dash = read("dashboard.json")
@@ -234,6 +245,22 @@ expect(notifications, "settings-section-notifications", "button", "focused")
 for setting in ("enabled", "notifyAsk", "notifyDone", "notifyMerge"):
     expect(notifications, f"notifications-{setting}", "switch")
 expect(notifications, "notifications-test", "button")
+
+for picker, values, effect in (
+    ("chat-width", ("comfortable", "wide", "full"), "chat width"),
+    ("interface-font-size", map(str, range(12, 21)), "interface text size"),
+    ("code-font-size", map(str, range(10, 19)), "text size of code blocks and tool output"),
+):
+    anchor = f"appearance-{picker}"
+    options = read(f"{picker}-options.json", modal_anchor=anchor)
+    expect(options, anchor, "button", "expanded")
+    listbox = expect(options, f"{anchor}-options", "list-box")
+    picked = {n["key"]: n for n in nodes(listbox) if n["role"] == "list-box-option"}
+    assert set(picked) == {f"{anchor}-option:{value}" for value in values}, picked
+    for option in picked.values():
+        help_text = option["description"]
+        assert effect in help_text and option["name"] in help_text, option
+        assert "Saved on this device." in help_text, option
 
 print("Headless smoke passed: host-qualified navigation, draft restoration and control metadata.")
 PY
