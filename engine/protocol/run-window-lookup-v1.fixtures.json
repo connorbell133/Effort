@@ -1,0 +1,194 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "window.run.lookup",
+        "params": {
+          "effort": "Example Board",
+          "requestId": "run-check",
+          "fingerprint": "e696cb1f5345f1d777757f0e951a52734159e95048574b33b7f5f49dd2a9dc95"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "operation": "window.run",
+          "host": "fixture-owner",
+          "effort": "Example Board",
+          "requestId": "run-check",
+          "fingerprint": "e696cb1f5345f1d777757f0e951a52734159e95048574b33b7f5f49dd2a9dc95",
+          "result": {
+            "status": "done",
+            "value": {
+              "session": "session:example",
+              "block": "block:created",
+              "window": "window:created"
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 2,
+        "op": "window.run.lookup",
+        "params": {
+          "effort": "Example Board",
+          "requestId": "run-check",
+          "fingerprint": "e696cb1f5345f1d777757f0e951a52734159e95048574b33b7f5f49dd2a9dc95"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 2,
+        "result": {
+          "operation": "window.run",
+          "host": "fixture-owner",
+          "effort": "Example Board",
+          "requestId": "run-check",
+          "fingerprint": "e696cb1f5345f1d777757f0e951a52734159e95048574b33b7f5f49dd2a9dc95",
+          "result": {
+            "status": "pending"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 3,
+        "op": "window.run.lookup",
+        "params": {
+          "effort": "Example Board",
+          "requestId": "run-check",
+          "fingerprint": "e696cb1f5345f1d777757f0e951a52734159e95048574b33b7f5f49dd2a9dc95"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 3,
+        "result": null
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 4,
+        "op": "window.run.lookup",
+        "params": {
+          "effort": "Example Board",
+          "requestId": "../different",
+          "fingerprint": "e696cb1f5345f1d777757f0e951a52734159e95048574b33b7f5f49dd2a9dc95"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 5,
+        "op": "window.run.lookup",
+        "params": {
+          "effort": "/tmp/effort.json",
+          "requestId": "run-check",
+          "fingerprint": "e696cb1f5345f1d777757f0e951a52734159e95048574b33b7f5f49dd2a9dc95"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 6,
+        "op": "window.run.lookup",
+        "params": {
+          "effort": "Example Board",
+          "requestId": "run-check",
+          "fingerprint": "not-a-hash"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 7,
+        "op": "window.run.lookup",
+        "params": {
+          "effort": "Example Board",
+          "requestId": "run-check",
+          "fingerprint": "e696cb1f5345f1d777757f0e951a52734159e95048574b33b7f5f49dd2a9dc95",
+          "command": "unexpected command material"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 8,
+        "op": "window.run.lookup",
+        "params": {
+          "effort": "Example Board",
+          "requestId": "run-check",
+          "fingerprint": "e696cb1f5345f1d777757f0e951a52734159e95048574b33b7f5f49dd2a9dc95",
+          "host": "other-owner"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "operation": "window.run",
+      "host": "fixture-owner",
+      "effort": "Example Board",
+      "requestId": "run-check",
+      "fingerprint": "e696cb1f5345f1d777757f0e951a52734159e95048574b33b7f5f49dd2a9dc95",
+      "result": {
+        "status": "done",
+        "value": {
+          "session": "session:example",
+          "block": "not-a-resource"
+        }
+      }
+    },
+    {
+      "operation": "window.run",
+      "host": "fixture-owner",
+      "effort": "Example Board",
+      "requestId": "run-check",
+      "fingerprint": "e696cb1f5345f1d777757f0e951a52734159e95048574b33b7f5f49dd2a9dc95",
+      "result": {
+        "status": "pending",
+        "value": {
+          "session": "session:example",
+          "block": "block:created",
+          "window": "window:created"
+        }
+      }
+    },
+    {
+      "operation": "window.run",
+      "host": "fixture-owner",
+      "effort": "Example Board",
+      "requestId": "run-check",
+      "fingerprint": "e696cb1f5345f1d777757f0e951a52734159e95048574b33b7f5f49dd2a9dc95",
+      "result": {
+        "status": "done",
+        "value": {
+          "session": "session:example",
+          "block": "block:created",
+          "window": "window:created"
+        }
+      },
+      "command": "unexpected command material"
+    }
+  ]
+}

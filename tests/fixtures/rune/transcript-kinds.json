@@ -1,0 +1,49 @@
+{
+  "messages": [
+    {"id":"a:first", "role":"assistant", "text":"First reply", "at":null},
+    {"id":"a:last", "role":"assistant", "text":"Second reply\n", "at":null},
+    {"id":"system:1", "role":"system", "text":"Interrupted", "at":null},
+    {"id":"thought:1", "role":"thinking", "text":"  Looking at **fixture**.\r\n", "at":null},
+    {"id":"output:1", "role":"output", "text":"  Synthetic output\t🔍\r\n  second line \n", "at":null},
+    {"id":"raw:1", "role":"raw", "text":"opaque\n raw", "at":null},
+    {"id":"future:1", "role":"some.future.kind", "text":"~new projection~\n", "at":null},
+    {"id":"t:untyped", "role":"tool", "text":"inert legacy", "tool":{"name":"read","input":"{\"action\":\"send\"}"}},
+    {"id":"action:loose", "role":"tool", "text":"send", "at":"2026-12-17T18:01:00Z",
+      "tool":{"name":"rex-effort","input":"","actions":[
+        {"action":"send","at":"2026-12-17T18:01:00Z","effort":"fixture","by":"app","block":"block:synthetic","name":"Fixture Worker","text":"  received synthetic\r\n",
+          "source":{"host":"studio","effort":"fixture","block":"block:synthetic"}},
+        {"action":"done","at":"2026-12-17T18:01:01Z","effort":"fixture","by":"block:synthetic","block":"block:synthetic","name":"Fixture Worker","text":"/synthetic/report.md"}
+      ]}},
+    {"id":"t:action", "role":"tool","text":"Tool fixture with a recorded action\n","tool":{"name":"shell","input":"inert synthetic","actions":[
+      {"action":"ask","at":"2026-12-17T18:01:02Z","effort":"fixture","by":"block:other","block":"block:other","name":"Fixture Other","text":"  What next?\n"},
+      {"action":"key","at":"2026-12-17T18:01:03Z","effort":"fixture","by":"block:other","block":"block:synthetic","name":"Fixture Worker","keys":["enter"]},
+      {"action":"newer","at":"2026-12-17T18:01:04Z","effort":"fixture"}
+    ]}},
+    {"id":"last:answer","role":"assistant","text":"After actions."}
+  ],
+  "rowKinds": ["assistant", "assistant", "system", "thinking", "output", "raw", "raw", "tool", "actions", "actions", "assistant"],
+  "placement": {
+    "messages": [
+      {"id":"first", "role":"user", "text":"Start synthetic fixture", "at":"2026-12-17T18:00:02Z"},
+      {"id":"cmd", "role":"tool", "text":"Synthetic command", "at":"2026-12-17T18:00:03Z", "tool":{"name":"Bash","input":"inert"}},
+      {"id":"read", "role":"tool", "text":"Synthetic read", "at":"2026-12-17T18:00:04Z", "tool":{"name":"Read","input":"inert"}},
+      {"id":"stop", "role":"user", "text":"Interrupt synthetic fixture", "at":"2026-12-17T18:00:09Z"},
+      {"id":"notice", "role":"user", "text":"  Needs Other: fixture question  ", "at":"2026-12-17T18:00:10Z"},
+      {"id":"answer", "role":"assistant", "text":"Exact reply\r\n", "at":"2026-12-17T18:00:14Z"}
+    ],
+    "board": {
+      "name":"fixture",
+      "orchestrator":"block:synthetic",
+      "notices":{"ask":"Needs {name}: {what}","done":"Done {name}: {what}"},
+      "actions":[
+        {"action":"note","effort":"fixture","by":"app","at":"2026-12-17T18:00:01Z","text":"Before this page"},
+        {"action":"note","effort":"fixture","by":"block:synthetic","at":"2026-12-17T11:00:05.000-07:00","text":"Inside overlapping calls"},
+        {"action":"send","effort":"fixture","by":"block:other","at":"2026-12-17T18:00:08Z","block":"block:synthetic","name":"Fixture Worker","text":"Incoming"},
+        {"action":"ask","effort":"fixture","by":"block:other","at":"2026-12-17T18:00:10Z","block":"block:other","name":"Other","text":"fixture question"},
+        {"action":"note","effort":"fixture","by":"block:synthetic","at":"2026-12-17T18:00:12Z","text":"After interrupt"},
+        {"action":"note","effort":"fixture","by":"block:unrelated","at":"2026-12-17T18:00:13Z","text":"Someone else's command"}
+      ]
+    },
+    "partialIds": ["first","cmd","read","action:2026-12-17T18:00:08Z:send:block:synthetic","stop","action:2026-12-17T18:00:10Z:ask:block:other","action:2026-12-17T18:00:12Z:note:","answer"]
+  }
+}

@@ -69,6 +69,7 @@ const recoveryClasses = {
   "port.lease": "receipted-write",
   "service.start": "receipted-write",
   "window.run": "receipted-write",
+  "window.run.lookup": "read",
   "archived.screen": "read",
   "effort.create": "receipted-write",
   "effort.init": "receipted-write",
@@ -101,6 +102,7 @@ const recoveryClasses = {
   "board.details": "read",
   "portfolio.programs": "read",
   "archived.inventory": "read",
+  "handoff.snapshot": "read",
   "board.prDetails": "read",
   "board.recordingHistory": "read",
   "burst.cli.resolve": "read",
@@ -119,6 +121,9 @@ const recoveryClasses = {
   "settings.editor.patch": "idempotent-write",
   "settings.editor.unset": "idempotent-write",
   "hosts.routes.set": "idempotent-write",
+  "hosts.connections.read": "read",
+  "hosts.connections.edit": "external-effect-uncertain",
+  "hosts.connections.lookup": "read",
   "transcript.slice": "read",
   "transcript.image": "read",
   "transcript.session": "read",
@@ -304,5 +309,6 @@ export function recoverableError<K extends EngineOperation>(
   error: unknown, op: K, payload: WireObject, request: RecoveryRequest, progress?: LaunchProgress,
 ) {
   return error instanceof EngineError && (error.code === "disconnected_after_dispatch" || error.code === "timeout_after_dispatch")
-    ? new EngineRecoveryError<EngineResult<K>>(error, op, payload, request, progress) : error;
+    ? new EngineRecoveryError<EngineResult<K>>(error, op, op === "hosts.connections.edit"
+      ? { ownerId: payload.ownerId, requestId: payload.requestId } : payload, request, progress) : error;
 }

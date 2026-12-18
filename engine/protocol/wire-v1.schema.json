@@ -64,6 +64,7 @@
             "port.lease",
             "service.start",
             "window.run",
+            "window.run.lookup",
             "portfolio",
             "board",
             "board.details",
@@ -76,6 +77,7 @@
             "archived.inventory",
             "archived",
             "handoff",
+            "handoff.snapshot",
             "profiles",
             "settings",
             "settings.global",
@@ -165,7 +167,10 @@
             "settings.editor.set",
             "settings.editor.patch",
             "settings.editor.unset",
-            "hosts.routes.set"
+            "hosts.routes.set",
+            "hosts.connections.read",
+            "hosts.connections.edit",
+            "hosts.connections.lookup"
           ]
         },
         "params": {

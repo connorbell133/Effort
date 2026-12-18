@@ -1,9 +1,13 @@
+import { connectionValidators, type ConnectionOperations } from "./connectionProtocol.ts";
 import type { DiagnosticsRequests } from "../engine/desktopDiagnostics.ts";
 import { parseIncident } from "./incidents.ts";
 import { burstConfirmationMetric } from "./burstConfirmationMetrics.ts";
 import type { TranscriptRequests, TranscriptTarget } from "../engine/desktopTranscript.ts";
 import { terminalValidators, type TerminalOperations } from "./terminalProtocol.ts";
-import { runWindowValidators, type RunWindowParams, type RunWindowResult } from "./runWindowProtocol.ts";
+import {
+  runWindowLookupValidators, runWindowValidators, type RunWindowLookupParams, type RunWindowParams,
+  type RunWindowReceipt, type RunWindowResult,
+} from "./runWindowProtocol.ts";
 import type { ArchivedBlock, BlockModels, HarnessKind, HarnessModel, SlashCommand, BurstCreateReceipt, BurstRequest, Checkout, EffortHome, EffortSummary, Handoff, Note, OperationReceipt, PromptFile, Patch, Profile, ProjectConfig, SettingRow, SkillCheck } from "./effort.ts";
 import type { FinishOperations } from "./finishOperations.ts";
 import { signalValidators, type SignalOperations } from "./signalProtocol.ts";
@@ -22,17 +26,18 @@ export const BURST_WORKER_TIMEOUT_MS = 120_000;
 
 export function engineOperationNeedsRex(operation: string): boolean {
   return ![
-    "harness.profileModels", "harness.catalog", "operation.lookup", "archived.screen", "caller.resolve", "terminal.capture", "terminal.history", "terminal.live", "terminal.approve", "upkeep.preview", "upkeep.apply", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched", "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.answer", "recorder.lookup",
+    "harness.profileModels", "harness.catalog", "operation.lookup", "window.run.lookup", "handoff.snapshot", "archived.screen", "caller.resolve", "terminal.capture", "terminal.history", "terminal.live", "terminal.approve", "upkeep.preview", "upkeep.apply", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched", "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.answer", "recorder.lookup",
     "kickoff.read", "verdict.select", "verdict.accept", "queue.list", "queue.cancel", "queue.move", "project.inspect", "project.provider", "project.git", "provisioning.lookup", "provisioning.resume",
     "settings.set", "settings.patch", "settings.unset", "project.config.update", "prompt.read", "prompt.write", "notes.append", "block.diff",
     "transcript.slice", "transcript.image", "transcript.session", "diagnostics.incidents.read", "diagnostics.incidents.record", "diagnostics.burst.confirmation", "diagnostics.trace.begin", "diagnostics.trace.end", "transcript.resolve",
-    "setup.skills", "effort.diagnosis", "settings.editor.set", "settings.editor.patch", "settings.editor.unset", "hosts.routes.set",
+    "setup.skills", "effort.diagnosis", "settings.editor.set", "settings.editor.patch", "settings.editor.unset", "hosts.routes.set", "hosts.connections.read", "hosts.connections.edit", "hosts.connections.lookup",
   ].includes(operation);
 }
 
 export const ENGINE_PROTOCOL_VERSION = 1;
 type Empty = Record<string, never>;
 type Effort = { effort: string };
+export type HandoffSnapshot = { text: string; at: string | null; final: true };
 export type TerminalAttachParams = { host: "local"; effort: string; block: string; session?: string };
 export type TerminalAttachment = {
   host: "local"; effort: string; block: string; session: string; rexHost: string; socketPath: string; apiRevision: number;
@@ -67,9 +72,10 @@ export type CheckoutTouchResult = { status: "done"; output: string; warnings: st
 type SettingTarget = { scope: SettingsScope; key: string };
 type PromptTarget = { effort: string; name: string };
 export type SettingsScope = { kind: "global" } | { kind: "effort"; effort: string };
-type Operations = DiagnosticsRequests & TranscriptRequests & FinishOperations & SignalOperations & TerminalOperations & ProvisioningOperations & {
+type Operations = ConnectionOperations & DiagnosticsRequests & TranscriptRequests & FinishOperations & SignalOperations & TerminalOperations & ProvisioningOperations & {
   "terminal.attach": [TerminalAttachParams, TerminalAttachment];
   "window.run": [RunWindowParams, RunWindowResult];
+  "window.run.lookup": [RunWindowLookupParams, RunWindowReceipt | null];
   portfolio: [Empty, EffortSummary[]];
   board: [Effort, EffortHome];
   "board.details": [Effort & { expanded?: string[]; includeBlockStatus?: boolean }, BoardDetails];
@@ -82,6 +88,7 @@ type Operations = DiagnosticsRequests & TranscriptRequests & FinishOperations & 
   "archived.inventory": [Effort, ArchivedInventory];
   archived: [Effort, ArchivedBlock[]];
   handoff: [Effort, Handoff];
+  "handoff.snapshot": [Effort, HandoffSnapshot];
   profiles: [Effort, Profile[]];
   settings: [Effort, SettingRow[]];
   "settings.global": [Empty, SettingRow[]];
@@ -145,7 +152,7 @@ export type EngineOperation = keyof Operations;
 export type EngineRead = Exclude<EngineOperation, "poll" | "linear-credential-changed" | "burst.create"
   | "burst.cli.create" | "burst.caller.create" | "effort.create" | "effort.init" | "project.lead.open" | "project.git" | "provisioning.resume"
   | "settings.set" | "settings.patch" | "settings.unset" | "project.config.update" | "prompt.write" | "notes.append"
-  | "settings.editor.set" | "settings.editor.patch" | "settings.editor.unset" | "hosts.routes.set"
+  | "settings.editor.set" | "settings.editor.patch" | "settings.editor.unset" | "hosts.routes.set" | "hosts.connections.edit"
   | "checkout.hold" | "checkout.tryHold" | "checkout.release" | "checkout.writer" | "checkout.touched"
   | "block.send" | "block.sendLocal" | "signal.ask" | "signal.done" | Exclude<keyof FinishOperations, "pr.checks" | "pr.status" | "proof.scope"> | ReviewOperation | "kickoff.ack" | "checkout.action" | "checkout.run" | "switch.harness" | "upkeep.apply"
   | "board.focus" | "board.itemAction" | "board.kickoff" | "terminal.key" | "terminal.answer" | "terminal.approve" | "terminal.place" | "terminal.detach" | "terminal.reopen" | "port.lease" | "service.start" | "window.run">;
@@ -201,6 +208,8 @@ export function rexEvent(value: unknown): value is RexEvent {
 }
 
 const validEffort = (value: unknown) => typeof value === "string" && /^[^/\\\-\0][^/\\\0]*$/.test(value);
+export const validHandoffEffort = (value: unknown): value is string =>
+  typeof value === "string" && value.length > 0 && value !== "." && value !== ".." && !/[/\\\0]/.test(value);
 const optionalText = (value: unknown) => value === undefined || (typeof value === "string" && !value.includes("\0"));
 const flagValue = (value: unknown) => optionalText(value) && (typeof value !== "string" || !/^--?[^0-9\s]\S*$/.test(value));
 export const validSkillList = (value: unknown): value is string[] | undefined => value === undefined ||
@@ -367,6 +376,7 @@ const validators: Validators = {
   "terminal.attach": { host: value => value === "local", effort: validEffort, block: validBlock, session: optionalRexSession },
   ...terminalValidators,
   "window.run": runWindowValidators,
+  "window.run.lookup": runWindowLookupValidators,
   portfolio: {},
   board: { effort: validEffort },
   "board.details": { effort: validEffort, expanded: optional(checkoutTexts(checkoutText)),
@@ -381,6 +391,7 @@ const validators: Validators = {
   "archived.inventory": { effort: validEffort },
   archived: { effort: validEffort },
   handoff: { effort: validEffort },
+  "handoff.snapshot": { effort: validHandoffEffort },
   profiles: { effort: validEffort },
   settings: { effort: validEffort },
   "settings.global": {},
@@ -523,6 +534,7 @@ const validators: Validators = {
   "settings.editor.patch": { ...settingTarget, fields: value => editFields(value, false) },
   "settings.editor.unset": settingTarget,
   "hosts.routes.set": { routes: hostRoutes },
+  ...connectionValidators,
 };
 
 export const engineCapabilities = {

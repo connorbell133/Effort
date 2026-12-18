@@ -22,6 +22,8 @@ pub struct Live {
     pub connections: Option<BTreeMap<String, ConnectionStatus>>,
     /// The last conversation read per worker, which may arrive before its board row.
     transcripts: HashMap<Target, Vec<Line>>,
+    pub(crate) transcript_pages: HashMap<Target, crate::engine::TranscriptPage>,
+    pub(crate) action_boards: HashMap<Target, serde_json::Value>,
     /// Why the write journal could not be opened: then nothing can be sent.
     journal: Result<(), String>,
     /// The open worker's screen, kept for the target it was read for.
@@ -132,12 +134,41 @@ pub(crate) fn line(message: Message, session: Option<&Session>) -> Line {
     Line {
         text: message.text,
         author,
-        id: Some(message.id),
+        id: (!message.id.trim().is_empty()).then_some(message.id),
         tool: message.tool,
     }
 }
 
 impl Shell {
+    #[cfg(test)]
+    pub(crate) fn fixture_transcript(&mut self, target: Target, records: Vec<serde_json::Value>) {
+        let messages = records
+            .iter()
+            .filter_map(crate::engine::transcript_message)
+            .collect();
+        let live = self.live.get_or_insert_with(|| Live {
+            client: Client::connect(Vec::new(), || {}),
+            connections: None,
+            transcripts: HashMap::new(),
+            transcript_pages: HashMap::new(),
+            action_boards: HashMap::new(),
+            journal: Ok(()),
+            screen: None,
+            screen_at: None,
+        });
+        live.apply(
+            &mut self.nav,
+            vec![Update::Transcript {
+                target,
+                messages,
+                page: crate::engine::TranscriptPage {
+                    records,
+                    whole: true,
+                },
+            }],
+        );
+    }
+
     /// Replaces the fixture with what each `(host, relay argv)` reports, and opens the write
     /// journal and Inbox marks. Without the journal every write is refused.
     pub fn connect(&mut self, hosts: Vec<(String, Vec<String>)>, wake: Waker) {
@@ -147,6 +178,7 @@ impl Shell {
             .collect();
         self.nav = Navigator::new(inventory, vec![]);
         self.presentation.clear();
+        self.composer.leave();
         self.dashboard = crate::dashboard::Dashboard::default();
         self.dashboard.live = true;
         let dir = state_dir();
@@ -164,6 +196,8 @@ impl Shell {
             client,
             connections: None,
             transcripts: HashMap::new(),
+            transcript_pages: HashMap::new(),
+            action_boards: HashMap::new(),
             journal,
             screen: None,
             screen_at: None,
@@ -208,6 +242,9 @@ impl Shell {
     /// Sends the trimmed draft to exactly this worker on its own host, through the journal. The
     /// draft clears once the send is journaled and dispatched; a refusal before dispatch keeps it.
     pub fn send(&mut self, target: &Target) {
+        if self.composer_bare(target) {
+            return;
+        }
         if self.send_blocked(target).is_some() {
             return;
         }
@@ -291,6 +328,7 @@ impl Shell {
 
     /// Tells the engine what is now selected, so it reads that and retires earlier reads.
     pub fn read_selection(&mut self, target: Target) {
+        self.composer.leave();
         if let Some(live) = &mut self.live {
             // The next poll reads the new selection's screen at once, from nothing.
             live.screen_at = None;
@@ -323,6 +361,12 @@ impl Shell {
             return false;
         };
         let mut updates = live.client.poll();
+        if self.inspector.elapsed(now) {
+            updates.extend(live.client.inspect_session(self.inspector.target(), true));
+        }
+        if self.inspector.target().is_some() {
+            tx.wake_after(std::time::Duration::from_secs(30));
+        }
         self.notes.visible = tx.window_visible();
         // A host that cannot read screens says so once; asking again would only repeat it.
         if screen && !live.screen_unsupported() {
@@ -342,10 +386,11 @@ impl Shell {
         // The same screen again, or the same failure, changes nothing to draw.
         let changed = updates.iter().any(|u| live.news(u));
         self.apply(updates);
+        let changed = self.composer_tick(now, tx) || changed;
         if self.notes.deliver(now, &self.nav) {
             tx.wake_after(std::time::Duration::from_secs(1));
         }
-        self.poll_provision(tx) | changed
+        self.poll_provision(tx) | changed | self.poll_upkeep_success(now, tx)
     }
 
     /// What the open worker's screen shows: its text once read (`None` while the first read
@@ -359,21 +404,42 @@ impl Shell {
         }
     }
 
-    /// Reads Archive's dry run for the dashboard dialog open on `target`.
-    pub fn read_preview(&mut self, target: &Target) {
+    pub fn inspect_session(&mut self, target: Option<&Target>) {
         let Some(live) = &mut self.live else { return };
-        self.dashboard.reading = true;
-        let updates = live.client.read_preview(&target.host, &target.session);
+        if self.inspector.follow(target) {
+            let updates = live.client.inspect_session(target, false);
+            self.apply(updates);
+        }
+    }
+
+    pub fn refresh_inspector_work(&mut self, target: &Target) {
+        let Some(live) = &mut self.live else { return };
+        self.inspector.refreshing_work(target.clone());
+        let updates = live.client.refresh_board(target);
         self.apply(updates);
     }
 
-    pub(super) fn apply(&mut self, updates: Vec<Update>) {
+    /// Reads Archive's dry run for the dashboard dialog open on `target`.
+    pub fn read_preview(&mut self, target: &Target) {
+        self.dashboard.begin_preview(target);
+        let Some(live) = &mut self.live else { return };
+        let updates = live.client.read_preview(
+            &target.host,
+            &target.session,
+            self.dashboard.upkeep_action.op(),
+        );
+        self.apply(updates);
+    }
+
+    pub(crate) fn apply(&mut self, updates: Vec<Update>) {
         if self.live.is_none() {
             return;
         }
         // Each effort's dashboard reads its own Board on its own host, as the rows do.
         for update in &updates {
+            self.composer.update(update);
             self.archived_chat_update(update);
+            self.inspector.receive(update);
             match update {
                 Update::Workers {
                     host,
@@ -397,6 +463,11 @@ impl Shell {
                         .remove(&(host.clone(), session.clone()));
                     let target = Target::session(host, session);
                     self.worker_selection.forget_scope(&target);
+                    if self.nav.open_target().is_some_and(|selection| {
+                        selection.host == *host && selection.session == *session
+                    }) {
+                        self.transcript_controls.leave();
+                    }
                     if self
                         .menu
                         .as_ref()
@@ -431,20 +502,31 @@ impl Shell {
                 Update::Preview {
                     host,
                     session,
+                    action,
                     lines,
                     resources,
-                } => self
-                    .dashboard
-                    .previewed(host, session, lines.clone(), resources.clone()),
+                } => self.dashboard.previewed_upkeep(
+                    host,
+                    session,
+                    action,
+                    lines.clone(),
+                    resources.clone(),
+                ),
                 Update::Failed {
                     host,
-                    read: Read::Preview { session },
+                    read: Read::Preview { session, action },
                     code,
-                } => self.dashboard.preview_failed(host, session, code),
+                } => self
+                    .dashboard
+                    .preview_failed_upkeep(host, session, action, code),
                 _ => {}
             }
         }
         self.archive_follow_up();
+        for update in &updates {
+            self.burst_update(update);
+        }
+        self.burst_follow_up();
         // The mic reads each effort's dictation settings and Board.
         for update in &updates {
             self.mic_update(update);
@@ -632,6 +714,20 @@ impl Live {
                     session,
                     rows,
                 } => {
+                    let effort = Target::session(&host, &session);
+                    if rows.board["actions"].is_array() {
+                        self.action_boards.insert(
+                            effort,
+                            serde_json::json!({
+                                "name": rows.board["name"],
+                                "orchestrator": rows.board["orchestrator"],
+                                "notices": rows.board["notices"],
+                                "actions": rows.board["actions"],
+                            }),
+                        );
+                    } else {
+                        self.action_boards.remove(&effort);
+                    }
                     let workers = rows
                         .workers
                         .into_iter()
@@ -646,6 +742,7 @@ impl Live {
                                 unfinished: row.unfinished,
                                 since: row.since,
                                 role: row.role,
+                                harness: row.harness,
                                 transcript: row.transcript,
                                 cwd: row.cwd,
                             }
@@ -660,9 +757,14 @@ impl Live {
                         s.inbox = rows.inbox;
                     }
                 }
-                Update::Transcript { target, messages } => {
+                Update::Transcript {
+                    target,
+                    messages,
+                    page,
+                } => {
                     let session = nav.session(&target.host, &target.session);
                     let lines = messages.into_iter().map(|m| line(m, session)).collect();
+                    self.transcript_pages.insert(target.clone(), page);
                     self.show(nav, target, lines);
                 }
                 Update::Screen { target, text } => {
@@ -675,11 +777,16 @@ impl Live {
                 // Settings applies the config ones ([`Shell::apply`]); the dashboard reads previews.
                 Update::Submissions
                 | Update::ArchiveTranscript { .. }
+                | Update::Session { .. }
                 | Update::Archived { .. }
                 | Update::Preview { .. }
+                | Update::BurstProfiles { .. }
+                | Update::BurstChecked { .. }
                 | Update::Diff { .. }
                 | Update::Config { .. }
-                | Update::ConfigChanged { .. } => {}
+                | Update::ConfigChanged { .. }
+                | Update::ComposerCommands { .. }
+                | Update::ComposerModels { .. } => {}
                 Update::Failed { host, read, code } => {
                     if self.news(&Update::Failed {
                         host: host.clone(),
@@ -692,6 +799,12 @@ impl Live {
                         && let Read::Board { session } = &read
                     {
                         self.transcripts
+                            .retain(|t, _| t.host != host || t.session != *session);
+                        // The projected transcript and action snapshots added by the row renderer
+                        // must not outlive the same canonical selector's legacy transcript cache.
+                        self.transcript_pages
+                            .retain(|t, _| t.host != host || t.session != *session);
+                        self.action_boards
                             .retain(|t, _| t.host != host || t.session != *session);
                         if self
                             .screen

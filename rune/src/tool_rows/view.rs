@@ -12,6 +12,18 @@ const SUMMARY_FONT: TextStyle = theme::XS.family(Family::Mono);
 const ROW_HEIGHT: f32 = 24.0;
 const DETAIL_LIMIT: f32 = 256.0;
 
+/// A real tool call attached to recorded action cards, outside the adjacent work group.
+pub fn attached(
+    s: &Shell,
+    target: &Target,
+    message: &str,
+    tool: &Tool,
+    to: &str,
+    p: &Palette,
+) -> El {
+    entry(s, item_key("work-entry", target, message), tool, to, p)
+}
+
 pub fn group(s: &Shell, target: &Target, worker: &str, group: &Group<'_>, p: &Palette) -> El {
     let key = group.key(target);
     let to = format!("{worker} in {} on host {}", target.session, target.host);

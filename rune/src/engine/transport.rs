@@ -113,6 +113,18 @@ impl Client {
         updates
     }
 
+    pub fn inspect_session(&mut self, target: Option<&Target>, refresh: bool) -> Vec<Update> {
+        let updates = self.reads.inspect_session(target, refresh);
+        self.flush();
+        updates
+    }
+
+    pub fn refresh_board(&mut self, target: &Target) -> Vec<Update> {
+        let updates = self.reads.refresh_board(target);
+        self.flush();
+        updates
+    }
+
     /// See [`Reads::read_screen`].
     pub fn read_screen(&mut self) -> Vec<Update> {
         let updates = self.reads.read_screen();
@@ -127,9 +139,32 @@ impl Client {
         read
     }
 
+    pub fn read_composer(
+        &mut self,
+        scope: &super::composer::Scope,
+        commands: bool,
+        models: bool,
+    ) -> Vec<Update> {
+        let updates = self.reads.read_composer(scope, commands, models);
+        self.flush();
+        updates
+    }
+
     /// See [`Reads::read_preview`].
-    pub fn read_preview(&mut self, host: &str, session: &str) -> Vec<Update> {
-        let updates = self.reads.read_preview(host, session);
+    pub fn read_preview(&mut self, host: &str, session: &str, action: &'static str) -> Vec<Update> {
+        let updates = self.reads.read_preview(host, session, action);
+        self.flush();
+        updates
+    }
+
+    pub fn burst_profiles(&mut self, host: &str, session: &str) -> Vec<Update> {
+        let updates = self.reads.burst_profiles(host, session);
+        self.flush();
+        updates
+    }
+
+    pub fn burst_check(&mut self, host: &str, session: &str, profile: &str) -> Vec<Update> {
+        let updates = self.reads.burst_check(host, session, profile);
         self.flush();
         updates
     }

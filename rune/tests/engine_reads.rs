@@ -31,7 +31,18 @@ fn sent(reads: &mut Reads) -> Vec<(String, Value)> {
     for (_, frame) in &sent {
         let op = frame["op"].as_str().unwrap();
         assert!(
-            op == "ping" || op == "upkeep.preview" || op == "block.diff" || ALL.contains(&op),
+            matches!(
+                op,
+                "ping"
+                    | "upkeep.preview"
+                    | "block.diff"
+                    | "transcript.session"
+                    | "harness.commands"
+                    | "harness.models"
+                    | "effort.diagnosis"
+                    | "profiles"
+                    | "burst.check"
+            ) || ALL.contains(&op),
             "{op} is not a read this view may send"
         );
     }
@@ -559,7 +570,7 @@ fn archive_preview_is_read_on_its_own_host_with_close_params() {
     connect(&mut reads, "local", &ops);
     connect(&mut reads, "studio", &["portfolio", "board"]);
     sent(&mut reads);
-    assert!(reads.read_preview("local", "Atlas").is_empty());
+    assert!(reads.read_preview("local", "Atlas", "close").is_empty());
     let asked = sent(&mut reads);
     assert_eq!(asked.len(), 1);
     assert_eq!(asked[0].0, "local");
@@ -576,14 +587,14 @@ fn archive_preview_is_read_on_its_own_host_with_close_params() {
         json!({"lines": ["would close Worker A (agent)"], "resources": [{"id": a, "fingerprint": f, "label": "Atlas"}]}),
     );
     assert!(matches!(&updates[..],
-        [Update::Preview { host, session, lines, resources }]
-            if host == "local" && session == "Atlas" && lines.len() == 1 && resources == &[(a.clone(), f.clone())]));
-    let updates = reads.read_preview("studio", "Atlas");
+        [Update::Preview { host, session, action, lines, resources }]
+            if host == "local" && session == "Atlas" && *action == "close" && lines.len() == 1 && resources.len() == 1 && resources[0].id == a && resources[0].fingerprint == f && resources[0].label == "Atlas"));
+    let updates = reads.read_preview("studio", "Atlas", "close");
     assert!(matches!(&updates[..],
         [Update::Failed { read: Read::Preview { .. }, code, .. }] if code == "unsupported_operation"));
     assert!(sent(&mut reads).is_empty(), "studio or local was asked");
     // A reply missing a fingerprint is not a preview.
-    reads.read_preview("local", "Atlas");
+    reads.read_preview("local", "Atlas", "close");
     let id = id_of(&sent(&mut reads), "upkeep.preview");
     let updates = reply(
         &mut reads,
@@ -697,6 +708,7 @@ fn transcript_tool_results_reuse_the_pending_call_id() {
         Update::Transcript {
             target: observed,
             messages,
+            ..
         },
     ] = first.as_slice()
     else {
@@ -723,6 +735,7 @@ fn transcript_tool_results_reuse_the_pending_call_id() {
         Update::Transcript {
             target: observed,
             messages,
+            ..
         },
     ] = result.as_slice()
     else {
@@ -733,6 +746,65 @@ fn transcript_tool_results_reuse_the_pending_call_id() {
     let tool = messages[4].tool.as_ref().unwrap();
     assert_eq!(tool.result, ResultState::Finished);
     assert!(tool.detail().ends_with("Found one example phrase."));
+}
+
+#[test]
+fn harness_discovery_is_exact_and_stale_a_b_a_is_discarded() {
+    use engine::composer::Scope;
+    let mut reads = Reads::new(["local".into(), "studio".into()]);
+    let ops = [
+        "portfolio",
+        "board",
+        "transcript.slice",
+        "harness.commands",
+        "harness.models",
+    ];
+    connect(&mut reads, "local", &ops);
+    connect(&mut reads, "studio", &ops);
+    let a = Scope::new(Target::worker("local", "Atlas", "block:a"), Some("codex"));
+    let b = Scope::new(Target::worker("studio", "Atlas", "block:a"), None);
+    let mut held = vec![];
+    for scope in [&a, &b, &a] {
+        reads.select(scope.target.clone());
+        sent(&mut reads);
+        assert!(reads.read_composer(scope, true, true).is_empty());
+        let requested = sent(&mut reads);
+        assert_eq!(requested.len(), 2);
+        for (host, frame) in &requested {
+            assert_eq!(host, &scope.target.host);
+            assert_eq!(
+                frame["params"],
+                json!({"block":"block:a","harness":scope.harness})
+            );
+        }
+        held.push((
+            scope.clone(),
+            id_of(&requested, "harness.models"),
+            id_of(&requested, "harness.commands"),
+        ));
+        assert!(reads.read_composer(scope, true, true).is_empty());
+        assert!(sent(&mut reads).is_empty());
+    }
+    let (scope, models, commands) = held.pop().unwrap();
+    let result = json!({"harness":"codex","models":[],"efforts":[],"fast":false,"current":{"model":null,"effort":null,"fast":null}});
+    assert!(
+        matches!(&reply(&mut reads, &scope.target.host, models, result.clone())[..], [Update::ComposerModels { scope: got, models: Some(_) }] if got == &a)
+    );
+    assert!(
+        matches!(&reply(&mut reads, &scope.target.host, commands, json!([]))[..], [Update::ComposerCommands { scope: got, commands }] if got == &a && commands.is_empty())
+    );
+    for (scope, models, commands) in held {
+        assert!(reply(&mut reads, &scope.target.host, models, result.clone()).is_empty());
+        assert!(reply(&mut reads, &scope.target.host, commands, json!([])).is_empty());
+    }
+    // An old owner does not receive unsupported discovery operations.
+    reads.line("studio", DOWN);
+    let mut old = Reads::new(["studio".into()]);
+    connect(&mut old, "studio", &ALL);
+    old.select(b.target.clone());
+    sent(&mut old);
+    assert_eq!(old.read_composer(&b, true, true).len(), 2);
+    assert!(sent(&mut old).is_empty());
 }
 
 #[test]
@@ -837,9 +909,42 @@ fn archived_transcript_is_scoped_and_independent_of_live_selection() {
     assert_eq!(texts(&updates), ["live transcript"]);
     reads.read_archive_transcript(&studio, 2);
     let second = id_of(&sent(&mut reads), "transcript.slice");
-    let updates = reply(&mut reads, "studio", second, slice("studio archive"));
+    let markdown = "Studio archive\n\n```text\nsynthetic example\n```";
+    let updates = reply(
+        &mut reads,
+        "studio",
+        second,
+        json!({
+            "start": 0,
+            "messages": [
+                {"id": "archived-prose", "role": "assistant", "text": markdown},
+                {"id": "archived-tool", "role": "tool", "text": "Read",
+                 "tool": {"name": "Read", "input": {"path": "example.txt"},
+                          "done": true, "output": "Synthetic archived result"}},
+            ],
+        }),
+    );
+    let [
+        Update::ArchiveTranscript {
+            target,
+            generation: 2,
+            messages,
+        },
+    ] = updates.as_slice()
+    else {
+        panic!("expected the current archive reply, got {updates:?}");
+    };
+    assert_eq!(*target, studio);
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[0].text, markdown);
+    assert_eq!(messages[1].id, "archived-tool");
     assert!(
-        matches!(&updates[..], [Update::ArchiveTranscript { target, generation: 2, messages }] if *target == studio && messages[0].text == "studio archive")
+        messages[1]
+            .tool
+            .as_ref()
+            .unwrap()
+            .detail()
+            .ends_with("Synthetic archived result")
     );
     assert!(sent(&mut reads).is_empty());
 }
@@ -862,4 +967,484 @@ fn an_old_peer_relay_cannot_downgrade_an_archive_to_a_block_only_read() {
         matches!(&updates[..], [Update::Failed { host, read: Read::ArchiveTranscript { target: refused, generation: 1 }, code }] if host == "studio" && *refused == target && code == "unsupported_operation")
     );
     assert!(sent(&mut reads).is_empty());
+}
+
+#[test]
+fn different_upkeep_dry_runs_carry_the_original_action_and_skip_groups() {
+    let mut reads = Reads::new(["local".into()]);
+    connect(
+        &mut reads,
+        "local",
+        &["portfolio", "board", "upkeep.preview"],
+    );
+    sent(&mut reads);
+    reads.read_preview("local", "Atlas", "sweep");
+    let sweep = sent(&mut reads);
+    let sweep_id = id_of(&sweep, "upkeep.preview");
+    reads.read_preview("local", "Atlas", "retire");
+    let retire = sent(&mut reads);
+    let retire_id = id_of(&retire, "upkeep.preview");
+    assert_eq!(
+        sweep[0].1["params"],
+        json!({"effort":"Atlas", "action":"sweep"})
+    );
+    assert_eq!(
+        retire[0].1["params"],
+        json!({"effort":"Atlas", "action":"retire"})
+    );
+    let result = json!({"lines": ["would retire Worker A"], "resources": [{"id": "a".repeat(64), "fingerprint": "f".repeat(64), "label": "Worker A", "skipKey": "Worker A"}]});
+    let updates = reply(&mut reads, "local", retire_id, result.clone());
+    assert!(
+        matches!(&updates[..], [Update::Preview { action, resources, .. }] if *action == "retire" && resources[0].skip_key.as_deref() == Some("Worker A"))
+    );
+    let updates = reply(&mut reads, "local", sweep_id, result);
+    assert!(matches!(&updates[..], [Update::Preview { action, .. }] if *action == "sweep"));
+}
+
+#[test]
+fn doctor_is_read_only_and_sent_to_the_local_owner_only() {
+    let mut reads = Reads::new(["local".into(), "studio".into()]);
+    let offers = ["portfolio", "board", "effort.diagnosis"];
+    connect(&mut reads, "local", &offers);
+    connect(&mut reads, "studio", &offers);
+    sent(&mut reads);
+    let refused = reads.read_preview("studio", "Atlas", "doctor");
+    assert!(
+        matches!(&refused[..], [Update::Failed { host, read: Read::Preview { action, .. }, code }] if host == "studio" && *action == "doctor" && code == "local_only")
+    );
+    assert!(sent(&mut reads).is_empty());
+    reads.read_preview("local", "Atlas", "doctor");
+    let asked = sent(&mut reads);
+    assert_eq!(asked[0].1["params"], json!({"effort":"Atlas"}));
+    let id = id_of(&asked, "effort.diagnosis");
+    let updates = reply(
+        &mut reads,
+        "local",
+        id,
+        json!({"session":"Atlas", "problems":["Fixture warning"]}),
+    );
+    assert!(
+        matches!(&updates[..], [Update::Preview { host, action, lines, resources, .. }] if host == "local" && *action == "doctor" && lines == &["Fixture warning"] && resources.is_empty())
+    );
+}
+
+#[test]
+fn burst_reads_are_owner_scoped_and_refused_plans_cannot_be_ready() {
+    let mut reads = Reads::new(["local".into(), "studio".into()]);
+    let operations = ["portfolio", "board", "profiles", "burst.check"];
+    connect(&mut reads, "local", &operations);
+    connect(&mut reads, "studio", &operations);
+    sent(&mut reads);
+    reads.burst_profiles("studio", "Atlas");
+    let asked = sent(&mut reads);
+    assert_eq!(asked[0].0, "studio");
+    assert_eq!(asked[0].1["params"], json!({"effort":"Atlas"}));
+    let id = id_of(&asked, "profiles");
+    let updates = reply(
+        &mut reads,
+        "studio",
+        id,
+        json!([{"name":"backend","agent":"codex","default":true}]),
+    );
+    assert!(
+        matches!(&updates[..], [Update::BurstProfiles {host, session, profiles}] if host == "studio" && session == "Atlas" && profiles[0].name == "backend")
+    );
+    reads.burst_check("studio", "Atlas", "backend");
+    let asked = sent(&mut reads);
+    assert_eq!(asked[0].0, "studio");
+    assert_eq!(
+        asked[0].1["params"],
+        json!({"effort":"Atlas","profile":"backend"})
+    );
+    let id = id_of(&asked, "burst.check");
+    let updates = reply(
+        &mut reads,
+        "studio",
+        id,
+        json!({
+            "skills": [{"name":"test-skill","available":false}],
+            "unavailable": ["test-skill"],
+            "layout":{"policy":"automatic","checkout":"/fixture","role":"writer","refused":"Owner refusal"}
+        }),
+    );
+    assert!(
+        matches!(&updates[..], [Update::BurstChecked {host, session, profile, checked}] if host == "studio" && session == "Atlas" && profile == "backend" && checked.problems.contains(&"Owner refusal".to_owned()) && checked.problems.contains(&"Unavailable skill: test-skill".to_owned()))
+    );
+}
+
+#[test]
+fn ambiguous_owner_rejects_dashboard_reads_and_drops_their_late_answers() {
+    let mut reads = Reads::new(["local".into(), "studio".into()]);
+    let ops = [
+        "portfolio",
+        "board",
+        "upkeep.preview",
+        "effort.diagnosis",
+        "profiles",
+        "burst.check",
+    ];
+    let local = connect(&mut reads, "local", &ops);
+    let studio = connect(&mut reads, "studio", &ops);
+    assert!(reads.read_preview("local", "Same", "sweep").is_empty());
+    assert!(reads.read_preview("local", "Same", "doctor").is_empty());
+    assert!(reads.burst_profiles("local", "Same").is_empty());
+    assert!(reads.burst_check("local", "Same", "backend").is_empty());
+    let pending = sent(&mut reads);
+    assert_eq!(pending.len(), 4);
+    let ambiguous = json!([{"name":"Same","effort":true,"live":true},{"name":"Same","effort":true,"live":true}]);
+    let updates = reply(&mut reads, "local", id_of(&local, "portfolio"), ambiguous);
+    assert!(updates.iter().any(|u|matches!(u,Update::Failed{read:Read::Board{session},code,..} if session=="Same"&&code=="ambiguous_session")));
+    for (host, frame) in pending {
+        assert_eq!(host, "local");
+        assert!(reply(&mut reads, &host, frame["id"].as_u64().unwrap(), json!({})).is_empty());
+    }
+    for updates in [
+        reads.read_preview("local", "Same", "sweep"),
+        reads.read_preview("local", "Same", "doctor"),
+        reads.burst_profiles("local", "Same"),
+        reads.burst_check("local", "Same", "backend"),
+    ] {
+        assert!(
+            matches!(updates.as_slice(),[Update::Failed{host,code,..}] if host=="local"&&code=="ambiguous_session")
+        );
+    }
+    assert!(sent(&mut reads).is_empty());
+    reply(
+        &mut reads,
+        "studio",
+        id_of(&studio, "portfolio"),
+        json!([{"name":"Same","effort":true,"live":true}]),
+    );
+    sent(&mut reads);
+    assert!(reads.burst_profiles("studio", "Same").is_empty());
+    assert!(reads.burst_check("studio", "Same", "backend").is_empty());
+    let independent = sent(&mut reads);
+    assert_eq!(independent.len(), 2);
+    assert!(independent.iter().all(|(h, _)| h == "studio"));
+}
+
+#[test]
+fn archived_and_live_composer_reads_survive_only_their_own_generations() {
+    use engine::composer::Scope;
+    let mut reads = Reads::new(["local".into(), "studio".into()]);
+    let ops = [
+        "portfolio",
+        "board",
+        "transcript.slice",
+        "harness.commands",
+        "harness.models",
+    ];
+    connect(&mut reads, "local", &ops);
+    connect(&mut reads, "studio", &ops);
+    let a = Scope::new(Target::worker("local", "Atlas", "block:a"), Some("codex"));
+    let b = Scope::new(Target::worker("studio", "Atlas", "block:a"), Some("codex"));
+    // Archive and live chat may contain the same bare block ID on a namesake host. Their
+    // read keys must remain distinct even when opening the archive while composer reads wait.
+    reads.select(a.target.clone());
+    let live_a = id_of(&sent(&mut reads), "transcript.slice");
+    assert!(reads.read_composer(&a, true, true).is_empty());
+    let first_a = sent(&mut reads);
+    assert!(reads.read_archive_transcript(&b.target, 1).is_empty());
+    let archive_b = sent(&mut reads);
+    assert_eq!(archive_b.len(), 1);
+    assert_eq!(archive_b[0].0, "studio");
+    assert_eq!(archive_b[0].1["archiveTranscript"], true);
+    assert_eq!(
+        archive_b[0].1["params"],
+        json!({"effort":"Atlas","block":"block:a","query":{"limit":100}})
+    );
+    let archive_b_id = id_of(&archive_b, "transcript.slice");
+    reads.select(b.target.clone());
+    let live_b = id_of(&sent(&mut reads), "transcript.slice");
+    reads.read_composer(&b, true, true);
+    let held_b = sent(&mut reads);
+    assert_ne!(archive_b_id, live_b);
+    // Moving live selection must not retire an independently admitted archive read.
+    assert!(
+        matches!(&reply(&mut reads,"studio",archive_b_id,slice("archived studio"))[..], [Update::ArchiveTranscript { target,generation:1,messages }] if *target==b.target && messages[0].text=="archived studio")
+    );
+    // Cancel and replace the archive while a live model/commands reply is still pending.
+    reads.read_archive_transcript(&b.target, 2);
+    let retired_archive = id_of(&sent(&mut reads), "transcript.slice");
+    reads.cancel_archive_transcript();
+    reads.read_archive_transcript(&a.target, 3);
+    let archive_a = sent(&mut reads);
+    assert_eq!(archive_a[0].0, "local");
+    assert_eq!(archive_a[0].1["params"]["block"], "block:a");
+    let archive_a_id = id_of(&archive_a, "transcript.slice");
+    reads.select(a.target.clone());
+    let final_live_a = id_of(&sent(&mut reads), "transcript.slice");
+    reads.read_composer(&a, true, true);
+    let final_a = sent(&mut reads);
+    let catalog = |model: &str| json!({"harness":"codex","models":[{"id":model,"label":model,"description":"fixture"}],"efforts":[],"fast":false,"current":{"model":model,"effort":null,"fast":null}});
+    assert!(
+        matches!(&reply(&mut reads,"local",id_of(&final_a,"harness.models"),catalog("final-a"))[..], [Update::ComposerModels{scope,models:Some(m)}] if *scope==a && m.current_model.as_deref()==Some("final-a"))
+    );
+    assert!(
+        matches!(&reply(&mut reads,"local",id_of(&final_a,"harness.commands"),json!([]))[..], [Update::ComposerCommands{scope,commands}] if *scope==a && commands.is_empty())
+    );
+    assert!(
+        reply(
+            &mut reads,
+            "studio",
+            retired_archive,
+            slice("retired archive")
+        )
+        .is_empty()
+    );
+    assert!(reply(&mut reads, "local", live_a, slice("retired live A")).is_empty());
+    assert!(reply(&mut reads, "studio", live_b, slice("retired live B")).is_empty());
+    for (scope, requests) in [(&a, first_a), (&b, held_b)] {
+        assert!(
+            reply(
+                &mut reads,
+                &scope.target.host,
+                id_of(&requests, "harness.models"),
+                catalog("retired")
+            )
+            .is_empty()
+        );
+        assert!(
+            reply(
+                &mut reads,
+                &scope.target.host,
+                id_of(&requests, "harness.commands"),
+                json!([])
+            )
+            .is_empty()
+        );
+    }
+    assert!(
+        matches!(&reply(&mut reads,"local",archive_a_id,slice("archived local"))[..], [Update::ArchiveTranscript{target,generation:3,messages}] if *target==a.target && messages[0].text=="archived local")
+    );
+    let live = reply(&mut reads, "local", final_live_a, slice("final live A"));
+    assert_eq!(texts(&live), ["final live A"]);
+    assert!(sent(&mut reads).is_empty());
+}
+
+#[test]
+fn ambiguous_owner_revokes_composer_and_archive_reads_without_affecting_namesake_host() {
+    use engine::composer::Scope;
+    let mut reads = Reads::new(["local".into(), "studio".into()]);
+    let ops = [
+        "portfolio",
+        "board",
+        "transcript.slice",
+        "harness.commands",
+        "harness.models",
+        "transcript.session",
+    ];
+    let local_inventory = id_of(&connect(&mut reads, "local", &ops), "portfolio");
+    connect(&mut reads, "studio", &ops);
+    let a = Scope::new(Target::worker("local", "Atlas", "block:a"), Some("codex"));
+    let b = Scope::new(Target::worker("studio", "Atlas", "block:a"), Some("codex"));
+    reads.select(a.target.clone());
+    let live = id_of(&sent(&mut reads), "transcript.slice");
+    reads.read_composer(&a, true, true);
+    let composer = sent(&mut reads);
+    reads.inspect_session(Some(&a.target), false);
+    let inspector = id_of(&sent(&mut reads), "transcript.session");
+    reads.read_archive_transcript(&a.target, 1);
+    let archive = id_of(&sent(&mut reads), "transcript.slice");
+    reads.read_archive_transcript(&b.target, 2);
+    let peer_archive = id_of(&sent(&mut reads), "transcript.slice");
+    // Also abandon a read queued for this owner but not yet handed to its transport.
+    reads.read_archive_transcript(&a.target, 3);
+    let valid = json!([{"name":"Atlas","effort":true,"live":true}]);
+    let ambiguous = json!([valid[0].clone(), valid[0].clone()]);
+    let updates = reply(&mut reads, "local", local_inventory, ambiguous);
+    assert!(matches!(&updates[0], Update::Sessions { sessions, .. } if sessions.is_empty()));
+    assert!(updates.iter().any(|update| matches!(update, Update::Failed { read: Read::Board { session }, code, .. } if session=="Atlas" && code=="ambiguous_session")));
+    assert!(
+        sent(&mut reads).is_empty(),
+        "ambiguous queued archive must not leave the client"
+    );
+    let catalog = json!({"harness":"codex","models":[],"efforts":[],"fast":false,"current":{"model":null,"effort":null,"fast":null}});
+    assert!(
+        reply(
+            &mut reads,
+            "local",
+            id_of(&composer, "harness.models"),
+            catalog.clone()
+        )
+        .is_empty()
+    );
+    assert!(
+        reply(
+            &mut reads,
+            "local",
+            id_of(&composer, "harness.commands"),
+            json!([])
+        )
+        .is_empty()
+    );
+    assert!(reply(&mut reads, "local", live, slice("ambiguous live")).is_empty());
+    assert!(reply(&mut reads, "local", archive, slice("ambiguous archive")).is_empty());
+    assert!(reply(&mut reads, "local", inspector, Value::Null).is_empty());
+    assert!(
+        matches!(&reads.inspect_session(Some(&a.target), true)[..], [Update::Failed { read: Read::Session { .. }, code, .. }] if code == "ambiguous_session")
+    );
+    let refused = reads.read_composer(&a, true, true);
+    assert_eq!(refused.len(), 2);
+    assert!(
+        refused
+            .iter()
+            .all(|update| matches!(update,Update::Failed{code,..} if code=="ambiguous_session"))
+    );
+    assert!(
+        matches!(&reads.read_archive_transcript(&a.target,4)[..],[Update::Failed{code,..}] if code=="ambiguous_session")
+    );
+    assert!(sent(&mut reads).is_empty());
+    assert!(
+        matches!(&reply(&mut reads,"studio",peer_archive,slice("peer archive"))[..],[Update::ArchiveTranscript{target,generation:2,messages}] if *target==b.target && messages[0].text=="peer archive")
+    );
+    reads.select(b.target.clone());
+    sent(&mut reads);
+    reads.read_composer(&b, true, true);
+    let peer = sent(&mut reads);
+    reads.inspect_session(Some(&b.target), false);
+    let peer_inspector = id_of(&sent(&mut reads), "transcript.session");
+    assert!(
+        matches!(&reply(&mut reads, "studio", peer_inspector, json!({"harness":"codex","tokens":[],"compactions":[],"subagents":[]}))[..], [Update::Session { target, .. }] if *target == b.target)
+    );
+    assert!(peer.iter().all(|(host, _)| host == "studio"));
+    assert!(
+        matches!(&reply(&mut reads,"studio",id_of(&peer,"harness.models"),catalog.clone())[..],[Update::ComposerModels{scope,..}] if *scope==b)
+    );
+    // A later unique owner inventory is required to admit the local selector again.
+    reads.line("local", DOWN);
+    reads.line("local", UP);
+    let inventory = id_of(&sent(&mut reads), "portfolio");
+    reply(&mut reads, "local", inventory, valid);
+    sent(&mut reads);
+    reads.select(a.target.clone());
+    sent(&mut reads);
+    assert!(reads.read_composer(&a, true, true).is_empty());
+    let recovered = sent(&mut reads);
+    assert_eq!(recovered.len(), 2);
+    assert!(recovered.iter().all(|(host, _)| host == "local"));
+    assert!(
+        matches!(&reply(&mut reads,"local",id_of(&recovered,"harness.models"),catalog)[..],[Update::ComposerModels{scope,..}] if *scope==a)
+    );
+}
+
+#[test]
+fn harness_session_reads_retire_by_inspector_and_selection() {
+    let mut reads = Reads::new(["local".into(), "studio".into(), "old".into()]);
+    let operations: Vec<_> = ALL.into_iter().chain(["transcript.session"]).collect();
+    for host in ["local", "studio"] {
+        connect(&mut reads, host, &operations);
+    }
+    connect(&mut reads, "old", &ALL);
+    let read = |reads: &mut Reads, target: &Target| {
+        reads.select(target.clone());
+        assert!(
+            sent(reads)
+                .iter()
+                .all(|(_, frame)| frame["op"] != "transcript.session")
+        );
+        assert!(reads.inspect_session(Some(target), false).is_empty());
+        let frames = sent(reads);
+        assert_eq!(frames[0].0, target.host);
+        assert_eq!(
+            frames[0].1["params"],
+            json!({"effort": target.session, "block": target.worker})
+        );
+        id_of(&frames, "transcript.session")
+    };
+    let a = Target::worker("local", "Atlas", "block:a");
+    let b = Target::worker("local", "Atlas", "block:b");
+    let namesake = Target::worker("studio", "Atlas", "block:a");
+    let a1 = read(&mut reads, &a);
+    let b1 = read(&mut reads, &b);
+    let a2 = read(&mut reads, &a);
+    assert!(reply(&mut reads, "local", a1, Value::Null).is_empty());
+    assert!(reply(&mut reads, "local", b1, Value::Null).is_empty());
+    assert!(reply(&mut reads, "studio", a2, Value::Null).is_empty());
+    assert_eq!(
+        reply(&mut reads, "local", a2, Value::Null),
+        vec![Update::Session {
+            target: a.clone(),
+            details: Value::Null
+        }]
+    );
+
+    reads.inspect_session(Some(&a), true);
+    let closed = id_of(&sent(&mut reads), "transcript.session");
+    reads.inspect_session(None, false);
+    assert!(reply(&mut reads, "local", closed, Value::Null).is_empty());
+    let peer = read(&mut reads, &namesake);
+    let details = json!({"harness":"codex","model":"Peer fixture","tokens":[],"compactions":[],"subagents":[]});
+    assert_eq!(
+        reply(&mut reads, "studio", peer, details.clone()),
+        vec![Update::Session {
+            target: namesake,
+            details
+        }]
+    );
+    let old = Target::worker("old", "Atlas", "block:a");
+    reads.select(old.clone());
+    sent(&mut reads);
+    assert!(
+        matches!(reads.inspect_session(Some(&old), false).as_slice(),
+        [Update::Failed { host, code, read: Read::Session { .. }}]
+        if host == "old" && code == "unsupported_operation")
+    );
+    assert!(sent(&mut reads).is_empty());
+}
+
+#[test]
+fn archive_and_inspector_reads_retire_independently() {
+    let mut reads = Reads::new(["local".into(), "studio".into()]);
+    connect(
+        &mut reads,
+        "local",
+        &[
+            "portfolio",
+            "board",
+            "transcript.slice",
+            "transcript.session",
+        ],
+    );
+    connect(&mut reads, "studio", &ALL);
+    let live_a = Target::worker("local", "Atlas", "block:a");
+    let live_b = Target::worker("local", "Atlas", "block:b");
+    let archive = Target::worker("studio", "Atlas", "block:a");
+
+    reads.select(live_a.clone());
+    sent(&mut reads);
+    reads.inspect_session(Some(&live_a), false);
+    let old_session = id_of(&sent(&mut reads), "transcript.session");
+    reads.read_archive_transcript(&archive, 1);
+    let archive_id = id_of(&sent(&mut reads), "transcript.slice");
+
+    reads.select(live_b.clone());
+    sent(&mut reads);
+    reads.inspect_session(Some(&live_b), false);
+    let new_session = id_of(&sent(&mut reads), "transcript.session");
+    assert!(reply(&mut reads, "local", old_session, Value::Null).is_empty());
+    assert!(matches!(
+        &reply(&mut reads, "studio", archive_id, slice("Archive survives live navigation"))[..],
+        [Update::ArchiveTranscript { target, generation: 1, .. }] if *target == archive
+    ));
+
+    reads.read_archive_transcript(&archive, 2);
+    let retired_archive = id_of(&sent(&mut reads), "transcript.slice");
+    reads.cancel_archive_transcript();
+    assert!(
+        reply(
+            &mut reads,
+            "studio",
+            retired_archive,
+            slice("Retired archive")
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        reply(&mut reads, "local", new_session, Value::Null),
+        [Update::Session {
+            target: live_b,
+            details: Value::Null
+        }]
+    );
 }

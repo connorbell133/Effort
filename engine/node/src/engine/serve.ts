@@ -1,3 +1,4 @@
+import { connectionOwner } from "./connectionOwner.ts";
 import { withAudience } from "./audience.ts";
 import { itemAction, jump, sendKickoff } from "./boardActions.ts";
 import type { BoardDetails } from "../shared/projectionProtocol.ts";
@@ -31,6 +32,7 @@ import { finishWorkerEnvironment } from "./workflowEnvironment.ts";
 import { startStandaloneQueue, type QueueScheduler } from "./queue.ts";
 import { checkBurstInWorker } from "./burstCheckWorker.ts";
 import { authorizeTerminalAttach } from "./terminalAttach.ts";
+import { lookupRunWindow } from "./runWindow.ts";
 import { callerBurstCheckInput, callerBurstCreateInput, callerBurstResolveInput, callerBurstSelection } from "./callerBurst.ts";
 import { traceOperation } from "../node/telemetry.ts";
 import { openEngineConnection, socketAccepts, type EngineConnection } from "../node/engineLifecycle.ts";
@@ -107,6 +109,16 @@ import { fetchPrs } from "./gitinfo.ts";
 import { leadProblems } from "./leadHealth.ts";
 import { autoAct, autoNotify, detachMemo, holdEngine, startDue } from "./acting.ts";
 import { WorkTimingRecorder } from "./workTiming.ts";
+
+function connectionCapabilities() {
+  try {
+    if (connectionOwner().read().status === "ready") return engineCapabilities;
+  } catch { /* Corrupt or unreadable state cannot enable edits. */ }
+  return {
+    ...engineCapabilities,
+    operations: engineCapabilities.operations.filter(op => op !== "hosts.connections.edit" && op !== "hosts.connections.lookup"),
+  };
+}
 
 const log = (e: unknown) => console.error("rex-effort serve: " + String(e).slice(-350));
 
@@ -856,6 +868,15 @@ export class ServiceModel {
     }
     return { ok: true } as const;
   }
+  async finalHandoff(effort: string) {
+    const { handoffSnapshot } = await import("./handoffSnapshot.ts");
+    return handoffSnapshot(effort, async () => {
+      if (!this.link.up) return this.sessionRows;
+      const rows = await sessionInventory(this.link.request.bind(this.link));
+      if (rows.some(row => typeof row.label !== "string")) throw Error("Invalid Rex session inventory");
+      return rows;
+    });
+  }
   async query(q: Bag): Promise<unknown> {
     switch (q.op) {
       case "ping":
@@ -867,7 +888,7 @@ export class ServiceModel {
             .sort(),
           runtime: "typescript",
           implementation: "effort-node",
-          protocol: engineCapabilities,
+          protocol: connectionCapabilities(),
           pid: process.pid,
         };
       case "call":
@@ -1200,6 +1221,7 @@ export async function serveCommand(args: string[]) {
                 timeoutMs: request.op === "terminal.reopen" ? 120_000 : 30_000,
               });
             case "operation.lookup": return lookupOperation(request.params.effort, request.params.requestId);
+            case "window.run.lookup": return lookupRunWindow(request.params);
             case "window.run":
               return runWorkflowInWorker(new URL("./runWindow.ts", import.meta.url), request.op, request.params, {
                 signal: disconnected.signal,
@@ -1218,10 +1240,24 @@ export async function serveCommand(args: string[]) {
               return import("./harnessReads.ts").then(({ discoverHarness }) =>
                 discoverHarness(request, block => model.query({ op: "block", block, method: "process" })));
             case "block.diff": return blockDiff(request.params, disconnected.signal);
+            case "handoff.snapshot": return model.finalHandoff(request.params.effort);
             case "archived.screen": return archivedScreen(stateDir, request.params.block);
             case "setup.skills":
             case "effort.diagnosis":
               return runWorkflowInWorker(new URL("./localOperations.ts", import.meta.url), request.op, request.params);
+            case "hosts.connections.read":
+              return Promise.resolve(connectionOwner().read());
+            case "hosts.connections.lookup":
+              return Promise.resolve(connectionOwner().lookup(request.params));
+            case "hosts.connections.edit":
+              return runWorkflowInWorker(new URL("./localOperations.ts", import.meta.url), request.op, request.params, {
+                pool: "configuration", lane: "connection-edits",
+              }).then(result => {
+                // A failed acknowledgement can follow an already visible rename.
+                if (result.status === "ambiguous" || (result.status === "known" && result.receipt.outcome === "committed"))
+                  broadcast({ event: { event: "effort.config_changed" } });
+                return result;
+              });
             case "hosts.routes.set":
               // Once dispatched, a lost transport must not cancel a committed change.
               return runWorkflowInWorker(new URL("./localOperations.ts", import.meta.url), request.op, request.params, {

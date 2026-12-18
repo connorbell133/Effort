@@ -39,39 +39,7 @@
     "result": {
       "oneOf": [
         {
-          "type": "object",
-          "required": [
-            "status",
-            "value"
-          ],
-          "additionalProperties": false,
-          "properties": {
-            "status": {
-              "const": "done"
-            },
-            "value": {
-              "type": "object",
-              "required": [
-                "session",
-                "block"
-              ],
-              "additionalProperties": false,
-              "properties": {
-                "session": {
-                  "type": "string",
-                  "pattern": "^session:[A-Za-z0-9_-]{1,128}$"
-                },
-                "block": {
-                  "type": "string",
-                  "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
-                },
-                "window": {
-                  "type": "string",
-                  "pattern": "^window:[A-Za-z0-9_-]{1,64}$"
-                }
-              }
-            }
-          }
+          "$ref": "#/$defs/done"
         },
         {
           "type": "object",
@@ -90,6 +58,121 @@
             "message": {
               "type": "string",
               "minLength": 1
+            }
+          }
+        }
+      ]
+    },
+    "done": {
+      "type": "object",
+      "required": [
+        "status",
+        "value"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "const": "done"
+        },
+        "value": {
+          "type": "object",
+          "required": [
+            "session",
+            "block"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "session": {
+              "type": "string",
+              "pattern": "^session:[A-Za-z0-9_-]{1,128}$"
+            },
+            "block": {
+              "type": "string",
+              "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
+            },
+            "window": {
+              "type": "string",
+              "pattern": "^window:[A-Za-z0-9_-]{1,64}$"
+            }
+          }
+        }
+      }
+    },
+    "lookupParams": {
+      "type": "object",
+      "required": [
+        "effort",
+        "requestId",
+        "fingerprint"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "effort": {
+          "$ref": "#/$defs/params/properties/effort"
+        },
+        "requestId": {
+          "$ref": "#/$defs/params/properties/requestId"
+        },
+        "fingerprint": {
+          "description": "The SHA-256 of the original Run params JSON with keys sorted, including the source block, command and requireCwd when supplied.",
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    "lookupResult": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "required": [
+            "operation",
+            "host",
+            "effort",
+            "requestId",
+            "fingerprint",
+            "result"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "operation": {
+              "const": "window.run"
+            },
+            "host": {
+              "type": "string",
+              "minLength": 1
+            },
+            "effort": {
+              "$ref": "#/$defs/params/properties/effort"
+            },
+            "requestId": {
+              "$ref": "#/$defs/params/properties/requestId"
+            },
+            "fingerprint": {
+              "description": "The SHA-256 of the original Run params JSON with keys sorted, including the source block, command and requireCwd when supplied.",
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "result": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/done"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "status"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "status": {
+                      "const": "pending"
+                    }
+                  }
+                }
+              ]
             }
           }
         }

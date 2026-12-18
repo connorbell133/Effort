@@ -10,6 +10,10 @@ mod connections;
 pub mod effort;
 pub mod notifications;
 pub mod setup;
+mod setup_action_client;
+mod setup_action_process;
+mod setup_action_receipt;
+pub mod setup_actions;
 pub mod view;
 pub mod voice;
 

@@ -4,6 +4,7 @@
 //! first ([`recovery`]).
 
 mod board;
+pub mod composer;
 pub mod config;
 mod installed;
 pub mod recovery;
@@ -15,6 +16,7 @@ use std::collections::{HashMap, HashSet};
 use serde_json::{Value, json};
 
 use crate::model::{InboxItem, Target, Tool};
+use composer::Scope;
 
 use board::{Board, Disconnect, Patch};
 
@@ -72,6 +74,8 @@ pub enum HostStatus {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Read {
     Portfolio,
+    ComposerCommands(Scope),
+    ComposerModels(Scope),
     Board {
         session: String,
     },
@@ -84,15 +88,27 @@ pub enum Read {
         target: Target,
         generation: u64,
     },
+    Session {
+        session: String,
+        block: String,
+    },
     /// `screen`: the selected worker's terminal text, which the renderer's `BlockScreen` shows
     /// in place of a conversation that has none. Read-only.
     Screen {
         session: String,
         block: String,
     },
-    /// `upkeep.preview` of Archive (`close`): a dry run, read-only.
+    /// `upkeep.preview`: a dry run of this exact action, read-only.
     Preview {
         session: String,
+        action: &'static str,
+    },
+    Profiles {
+        session: String,
+    },
+    BurstCheck {
+        session: String,
+        profile: String,
     },
     /// `block.diff`: the selected worker's changes, live files or the recorded jj `@`.
     Diff {
@@ -112,21 +128,35 @@ impl Read {
             Self::Portfolio => None,
             Self::Board { session }
             | Self::Transcript { session, .. }
+            | Self::Session { session, .. }
             | Self::Screen { session, .. }
             | Self::Preview { session, .. }
+            | Self::Profiles { session }
+            | Self::BurstCheck { session, .. }
             | Self::Diff { session, .. }
             | Self::Archived { session } => Some(session),
             Self::ArchiveTranscript { target, .. } => Some(&target.session),
+            Self::ComposerCommands(scope) | Self::ComposerModels(scope) => {
+                Some(&scope.target.session)
+            }
         }
     }
 
     fn op(&self) -> &'static str {
         match self {
             Self::Portfolio => "portfolio",
+            Self::ComposerCommands(_) => "harness.commands",
+            Self::ComposerModels(_) => "harness.models",
             Self::Board { .. } => "board",
             Self::Transcript { .. } | Self::ArchiveTranscript { .. } => "transcript.slice",
+            Self::Session { .. } => "transcript.session",
             Self::Screen { .. } => "screen",
+            Self::Preview {
+                action: "doctor", ..
+            } => "effort.diagnosis",
             Self::Preview { .. } => "upkeep.preview",
+            Self::Profiles { .. } => "profiles",
+            Self::BurstCheck { .. } => "burst.check",
             Self::Diff { .. } => "block.diff",
             Self::Archived { .. } => "archived",
         }
@@ -160,6 +190,7 @@ pub struct WorkerRow {
     pub since: Option<String>,
     /// The Board's `role` (`agent`, `shell`, …).
     pub role: Option<String>,
+    pub harness: Option<String>,
     /// The Board names a transcript for it.
     pub transcript: bool,
     pub cwd: Option<String>,
@@ -212,6 +243,12 @@ pub struct Message {
     pub tool: Option<Tool>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct TranscriptPage {
+    pub records: Vec<Value>,
+    pub whole: bool,
+}
+
 /// What the view applies, in order. Stale replies never become one.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Update {
@@ -232,14 +269,27 @@ pub enum Update {
         session: String,
         rows: Rows,
     },
+    ComposerCommands {
+        scope: Scope,
+        commands: Vec<composer::Command>,
+    },
+    ComposerModels {
+        scope: Scope,
+        models: Option<composer::Models>,
+    },
     Transcript {
         target: Target,
         messages: Vec<Message>,
+        page: TranscriptPage,
     },
     ArchiveTranscript {
         target: Target,
         generation: u64,
         messages: Vec<Message>,
+    },
+    Session {
+        target: Target,
+        details: Value,
     },
     /// The last [`SCREEN_LINES`] lines of the selected worker's terminal.
     Screen {
@@ -251,12 +301,24 @@ pub enum Update {
         read: Read,
         code: String,
     },
-    /// Archive's dry run for a session: its lines and the `(id, fingerprint)` it would close.
+    /// A dry run bound to its original host, effort and action.
     Preview {
         host: String,
         session: String,
+        action: &'static str,
         lines: Vec<String>,
-        resources: Vec<(String, String)>,
+        resources: Vec<PreviewResource>,
+    },
+    BurstProfiles {
+        host: String,
+        session: String,
+        profiles: Vec<BurstProfile>,
+    },
+    BurstChecked {
+        host: String,
+        session: String,
+        profile: String,
+        checked: BurstCheck,
     },
     /// The engine's `BlockDiff` for the selected worker, asked with `recorded`.
     Diff {
@@ -321,6 +383,8 @@ pub const SCREEN_LINES: usize = 400;
 pub struct Reads {
     links: HashMap<String, Link>,
     selection: Option<Target>,
+    composer_scope: Option<Scope>,
+    inspected: Option<(Target, Read)>,
     /// Bumped on every selection, and captured by each request as it starts.
     generation: u64,
     outgoing: Vec<(String, String)>,
@@ -347,9 +411,64 @@ impl Reads {
 
     /// An unknown host, or one that cannot answer, is sent nothing: never another host's namesake.
     pub fn select(&mut self, target: Target) -> Vec<Update> {
+        if self.selection.as_ref() != Some(&target) {
+            self.inspect_session(None, false);
+        }
         self.generation += 1;
+        self.composer_scope = None;
         self.selection = Some(target);
-        self.load_selection()
+        let mut updates = self.load_selection();
+        updates.extend(self.read_inspected());
+        updates
+    }
+
+    /// Only the visible Session surface owns this read. Dropping it retires its pending ID,
+    /// even if the same worker's inspector is reopened before the reply.
+    pub fn inspect_session(&mut self, target: Option<&Target>, refresh: bool) -> Vec<Update> {
+        let target = target.filter(|target| Some(*target) == self.selection.as_ref());
+        if self.inspected.as_ref().map(|(target, _)| target) != target {
+            if let Some((target, read)) = self.inspected.take()
+                && let Some(link) = self.links.get_mut(&target.host)
+                && let Some(id) = link.latest.remove(&read)
+            {
+                link.pending.remove(&id);
+            }
+            let Some(target) = target else { return vec![] };
+            let Some(block) = target.worker.clone() else {
+                return vec![];
+            };
+            self.inspected = Some((
+                target.clone(),
+                Read::Session {
+                    session: target.session.clone(),
+                    block,
+                },
+            ));
+        } else if !refresh {
+            return vec![];
+        }
+        self.read_inspected()
+    }
+
+    fn read_inspected(&mut self) -> Vec<Update> {
+        let Some((target, read)) = self.inspected.clone() else {
+            return vec![];
+        };
+        self.request(&target.host, read).into_iter().collect()
+    }
+
+    pub fn refresh_board(&mut self, target: &Target) -> Vec<Update> {
+        let read = Read::Board {
+            session: target.session.clone(),
+        };
+        if !self
+            .links
+            .get(&target.host)
+            .is_some_and(|link| link.status == HostStatus::Ready)
+        {
+            return vec![failed(&target.host, read, "unavailable")];
+        }
+        self.request(&target.host, read).into_iter().collect()
     }
 
     pub fn line(&mut self, host: &str, line: &str) -> Vec<Update> {
@@ -420,12 +539,18 @@ impl Reads {
         }
         let target = match &read {
             Read::Transcript { session, block }
+            | Read::Session { session, block }
             | Read::Screen { session, block }
             | Read::Diff { session, block, .. } => Some(Target::worker(host, session, block)),
             _ => None,
         };
         if let Some(code) = frame["code"].as_str() {
             return vec![failed(host, read, code)];
+        }
+        if matches!(read, Read::ComposerCommands(_) | Read::ComposerModels(_))
+            && frame.get("result").is_none()
+        {
+            return vec![failed(host, read, "invalid_result")];
         }
         let result = &frame["result"];
         // `diffActions.ts`: a block the effort does not have is a failure, not an empty diff.
@@ -434,6 +559,18 @@ impl Reads {
         }
         let mut ambiguous_inventory = HashSet::new();
         let update = match &read {
+            Read::ComposerCommands(scope) => {
+                composer::commands(result).map(|commands| Update::ComposerCommands {
+                    scope: scope.clone(),
+                    commands,
+                })
+            }
+            Read::ComposerModels(scope) => {
+                composer::models(result).map(|models| Update::ComposerModels {
+                    scope: scope.clone(),
+                    models,
+                })
+            }
             Read::Portfolio => sessions(result).map(|(sessions, ambiguous)| {
                 ambiguous_inventory = ambiguous;
                 Update::Sessions {
@@ -442,24 +579,67 @@ impl Reads {
                 }
             }),
             Read::Board { .. } => unreachable!("Board replies are reconciled above"),
-            Read::Preview { session } => {
-                preview(result).map(|(lines, resources)| Update::Preview {
+            Read::Preview { session, action } => {
+                let dry = if *action == "doctor" {
+                    diagnosis(result).map(|lines| (lines, vec![]))
+                } else {
+                    preview(result)
+                };
+                dry.map(|(lines, resources)| Update::Preview {
                     host: host.into(),
                     session: session.clone(),
+                    action,
                     lines,
                     resources,
                 })
             }
-            Read::Transcript { .. } => messages(result)
-                .zip(target)
-                .map(|(messages, target)| Update::Transcript { target, messages }),
+            Read::Profiles { session } => {
+                burst_profiles(result).map(|profiles| Update::BurstProfiles {
+                    host: host.into(),
+                    session: session.clone(),
+                    profiles,
+                })
+            }
+            Read::BurstCheck { session, profile } => {
+                burst_check(result).map(|checked| Update::BurstChecked {
+                    host: host.into(),
+                    session: session.clone(),
+                    profile: profile.clone(),
+                    checked,
+                })
+            }
+            Read::Transcript { .. } => {
+                messages(result)
+                    .zip(target)
+                    .map(|((messages, page), target)| Update::Transcript {
+                        target,
+                        messages,
+                        page,
+                    })
+            }
             Read::ArchiveTranscript { target, generation } => {
-                messages(result).map(|messages| Update::ArchiveTranscript {
+                messages(result).map(|(messages, _page)| Update::ArchiveTranscript {
                     target: target.clone(),
                     generation: *generation,
                     messages,
                 })
             }
+            Read::Session { .. } => frame
+                .get("result")
+                .filter(|result| {
+                    result.is_null()
+                        || (matches!(
+                            result["harness"].as_str(),
+                            Some("claude" | "codex" | "opencode")
+                        ) && ["tokens", "compactions", "subagents"]
+                            .into_iter()
+                            .all(|key| result[key].is_array()))
+                })
+                .zip(target)
+                .map(|(details, target)| Update::Session {
+                    target,
+                    details: details.clone(),
+                }),
             Read::Diff { recorded, .. } => {
                 diff(result).zip(target).map(|(diff, target)| Update::Diff {
                     target,
@@ -617,6 +797,7 @@ impl Reads {
                         read,
                         Read::Transcript { .. }
                             | Read::ArchiveTranscript { .. }
+                            | Read::Session { .. }
                             | Read::Diff { .. }
                     )
                 });
@@ -734,12 +915,22 @@ impl Reads {
             session: open.session.clone(),
             block: open.worker.clone().unwrap_or_default(),
         };
-        self.request(host, read).into_iter().collect()
+        let refresh = self
+            .inspected
+            .as_ref()
+            .is_some_and(|(target, _)| target == open);
+        let mut updates: Vec<_> = self.request(host, read).into_iter().collect();
+        if refresh {
+            updates.extend(self.read_inspected());
+        }
+        updates
     }
 
     fn load_selection_on(&mut self, host: &str) -> Vec<Update> {
         if self.selection.as_ref().is_some_and(|t| t.host == host) {
-            self.load_selection()
+            let mut updates = self.load_selection();
+            updates.extend(self.read_inspected());
+            updates
         } else {
             vec![]
         }
@@ -814,11 +1005,99 @@ impl Reads {
         (true, self.request(&host, read).into_iter().collect())
     }
 
+    /// Discover only the exact selected block through its own owner, with the Board's harness hint.
+    /// Selection generation rejects old replies even after A → B → A; no profile catalog substitutes
+    /// for missing worker discovery.
+    pub fn read_composer(&mut self, scope: &Scope, commands: bool, models: bool) -> Vec<Update> {
+        if self.selection.as_ref() != Some(&scope.target) || scope.target.worker.is_none() {
+            return vec![];
+        }
+        if self.composer_scope.as_ref() != Some(scope) {
+            // A harness hint can change while the same block stays selected. Abandon reads
+            // from the earlier hint so a later A → B → A does not reuse an old A request.
+            self.composer_scope = Some(scope.clone());
+            for link in self.links.values_mut() {
+                link.pending.retain(|_, (read, _)| {
+                    !matches!(read, Read::ComposerCommands(_) | Read::ComposerModels(_))
+                });
+                link.latest.retain(|read, _| {
+                    !matches!(read, Read::ComposerCommands(_) | Read::ComposerModels(_))
+                });
+            }
+        }
+        let host = &scope.target.host;
+        let mut updates = Vec::new();
+        for (wanted, read) in [
+            (commands, Read::ComposerCommands(scope.clone())),
+            (models, Read::ComposerModels(scope.clone())),
+        ] {
+            if !wanted {
+                continue;
+            }
+            let Some(link) = self.links.get(host) else {
+                continue;
+            };
+            if link.status != HostStatus::Ready {
+                continue;
+            }
+            if link
+                .pending
+                .values()
+                .any(|(r, generation)| *r == read && *generation == self.generation)
+            {
+                continue;
+            }
+            updates.extend(self.request(host, read));
+        }
+        updates
+    }
+
     /// Reads Archive's dry run for `session` on `host`, as the dashboard's dialog asks.
-    pub fn read_preview(&mut self, host: &str, session: &str) -> Vec<Update> {
+    pub fn read_preview(&mut self, host: &str, session: &str, action: &'static str) -> Vec<Update> {
         let read = Read::Preview {
             session: session.into(),
+            action,
         };
+        if action == "doctor" && host != "local" {
+            return vec![failed(host, read, "local_only")];
+        }
+        if !self
+            .links
+            .get(host)
+            .is_some_and(|link| link.status == HostStatus::Ready)
+        {
+            return vec![failed(host, read, "unavailable")];
+        }
+        self.request(host, read).into_iter().collect()
+    }
+
+    pub fn burst_profiles(&mut self, host: &str, session: &str) -> Vec<Update> {
+        self.request_burst_read(
+            host,
+            Read::Profiles {
+                session: session.into(),
+            },
+        )
+    }
+
+    pub fn burst_check(&mut self, host: &str, session: &str, profile: &str) -> Vec<Update> {
+        self.request_burst_read(
+            host,
+            Read::BurstCheck {
+                session: session.into(),
+                profile: profile.into(),
+            },
+        )
+    }
+
+    fn request_burst_read(&mut self, host: &str, read: Read) -> Vec<Update> {
+        if !self
+            .links
+            .get(host)
+            .is_some_and(|link| link.status == HostStatus::Ready)
+        {
+            return vec![failed(host, read, "unavailable")];
+        }
         self.request(host, read).into_iter().collect()
     }
 
@@ -881,7 +1160,10 @@ impl Reads {
         // Neither needs Rex (`operations-v1.json`, `needsRex`).
         let without_rex = matches!(
             read,
-            Read::Transcript { .. } | Read::ArchiveTranscript { .. } | Read::Diff { .. }
+            Read::Transcript { .. }
+                | Read::ArchiveTranscript { .. }
+                | Read::Session { .. }
+                | Read::Diff { .. }
         );
         match link.status {
             HostStatus::Ready => {}
@@ -900,6 +1182,9 @@ impl Reads {
         let id = link.last_id;
         let params = match &read {
             Read::Portfolio => json!({}),
+            Read::ComposerCommands(scope) | Read::ComposerModels(scope) => {
+                json!({"block": scope.target.worker, "harness": scope.harness})
+            }
             Read::Board { session } => {
                 link.boards.entry(session.clone()).or_default();
                 json!({"effort": session})
@@ -910,9 +1195,16 @@ impl Reads {
             Read::ArchiveTranscript { target, .. } => {
                 json!({"effort": target.session, "block": target.worker, "query": {"limit": 100}})
             }
+            Read::Session { session, block } => json!({"effort": session, "block": block}),
             // The desktop's `screenTail`: 64 KiB of the block's screen.
             Read::Screen { block, .. } => json!({"block": block, "bytes": 65536}),
-            Read::Preview { session } => json!({"effort": session, "action": "close"}),
+            Read::Preview {
+                session,
+                action: "doctor",
+            } => json!({"effort": session}),
+            Read::Preview { session, action } => json!({"effort": session, "action": action}),
+            Read::Profiles { session } => json!({"effort": session}),
+            Read::BurstCheck { session, profile } => json!({"effort": session, "profile": profile}),
             Read::Diff {
                 session,
                 block,
@@ -961,7 +1253,12 @@ impl Link {
         self.latest.get(read) == Some(&id)
             && (!matches!(
                 read,
-                Read::Transcript { .. } | Read::Screen { .. } | Read::Diff { .. }
+                Read::Transcript { .. }
+                    | Read::Session { .. }
+                    | Read::Screen { .. }
+                    | Read::Diff { .. }
+                    | Read::ComposerCommands(_)
+                    | Read::ComposerModels(_)
             ) || generation == selected)
     }
 
@@ -1073,8 +1370,100 @@ fn diff(result: &Value) -> Option<Value> {
     Some(diff)
 }
 
-/// Archive's lines and the `(id, fingerprint)` of each resource it would close.
-type Dry = (Vec<String>, Vec<(String, String)>);
+/// Read-only profile fields displayed by the launch dialog.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BurstProfile {
+    pub name: String,
+    pub agent: String,
+    pub default: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BurstCheck {
+    pub checkout: Option<String>,
+    pub role: Option<String>,
+    pub problems: Vec<String>,
+}
+
+fn burst_profiles(result: &Value) -> Option<Vec<BurstProfile>> {
+    let profiles: Vec<_> = result
+        .as_array()?
+        .iter()
+        .map(|row| {
+            Some(BurstProfile {
+                name: string(&row["name"])?,
+                agent: string(&row["agent"])?,
+                default: row["default"].as_bool()?,
+            })
+        })
+        .collect::<Option<_>>()?;
+    let mut names = std::collections::HashSet::new();
+    profiles
+        .iter()
+        .all(|p| !p.name.is_empty() && names.insert(&p.name))
+        .then_some(profiles)
+}
+
+fn burst_check(result: &Value) -> Option<BurstCheck> {
+    let mut problems = Vec::new();
+    for skill in result["skills"].as_array()? {
+        if !skill["available"].as_bool()? {
+            problems.push(format!("Unavailable skill: {}", string(&skill["name"])?));
+        }
+    }
+    for item in result["unavailable"].as_array()? {
+        let name = string(item)?;
+        if !problems
+            .iter()
+            .any(|p| p == &format!("Unavailable skill: {name}"))
+        {
+            problems.push(format!("Unavailable skill: {name}"));
+        }
+    }
+    let layout = result["layout"].as_object()?;
+    if !layout.get("refused")?.is_null() && !layout["refused"].is_string() {
+        return None;
+    }
+    if layout.get("policy").and_then(Value::as_str) != Some("automatic") {
+        problems.push("The owner does not permit automatic checkout placement.".into());
+    }
+    if result["pr_without_remote"] == true {
+        problems.push(
+            "The selected profile requires a pull request but no remote is available.".into(),
+        );
+    }
+    for field in ["refused", "error"] {
+        if let Some(reason) = layout.get(field).and_then(string) {
+            problems.push(reason);
+        }
+    }
+    let checkout = layout.get("checkout").and_then(string);
+    let role = layout.get("role").and_then(string);
+    if checkout.is_none() || !matches!(role.as_deref(), Some("writer" | "helper")) {
+        problems.push("The owner did not return a complete checkout plan.".into());
+    }
+    Some(BurstCheck {
+        checkout,
+        role,
+        problems,
+    })
+}
+
+/// The resources and exact skip groups the owner returned for an upkeep dry run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreviewResource {
+    pub id: String,
+    pub fingerprint: String,
+    pub label: String,
+    pub skip_key: Option<String>,
+}
+
+type Dry = (Vec<String>, Vec<PreviewResource>);
+
+fn diagnosis(result: &Value) -> Option<Vec<String>> {
+    result["session"].as_str()?;
+    result["problems"].as_array()?.iter().map(string).collect()
+}
 
 fn preview(result: &Value) -> Option<Dry> {
     let lines = result["lines"]
@@ -1085,7 +1474,14 @@ fn preview(result: &Value) -> Option<Dry> {
     let resources = result["resources"]
         .as_array()?
         .iter()
-        .map(|r| Some((string(&r["id"])?, string(&r["fingerprint"])?)))
+        .map(|r| {
+            Some(PreviewResource {
+                id: string(&r["id"])?,
+                fingerprint: string(&r["fingerprint"])?,
+                label: string(&r["label"])?,
+                skip_key: string(&r["skipKey"]),
+            })
+        })
         .collect::<Option<_>>()?;
     Some((lines, resources))
 }
@@ -1132,20 +1528,29 @@ fn archived(result: &Value) -> Option<Vec<ArchivedBlock>> {
         .collect()
 }
 
-fn messages(result: &Value) -> Option<Vec<Message>> {
-    result["messages"]
+pub(crate) fn transcript_message(m: &Value) -> Option<Message> {
+    let role = string(&m["role"]).unwrap_or_else(|| "raw".to_owned());
+    let text = string(&m["text"])?;
+    Some(Message {
+        id: string(&m["id"]).unwrap_or_default(),
+        tool: Tool::from_message(&role, &text, &m["tool"], &m["at"]),
+        role,
+        text,
+        sender: m["sender"].clone(),
+    })
+}
+
+fn messages(result: &Value) -> Option<(Vec<Message>, TranscriptPage)> {
+    let (messages, records) = result["messages"]
         .as_array()?
         .iter()
-        .map(|m| {
-            let role = string(&m["role"])?;
-            let text = string(&m["text"])?;
-            Some(Message {
-                id: string(&m["id"])?,
-                tool: Tool::from_message(&role, &text, &m["tool"], &m["at"]),
-                role,
-                text,
-                sender: m["sender"].clone(),
-            })
-        })
-        .collect()
+        .filter_map(|record| Some((transcript_message(record)?, record.clone())))
+        .unzip();
+    Some((
+        messages,
+        TranscriptPage {
+            records,
+            whole: result["start"].as_u64() == Some(0),
+        },
+    ))
 }

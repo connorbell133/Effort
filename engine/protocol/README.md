@@ -118,6 +118,7 @@ Reads can refresh derived state such as a cached handoff. When a projection invo
 
 - For `burst.create` and `burst.cli.create`, use `operation.lookup` with the original effort and request ID. A pending receipt calls for further observation. A missing receipt or unavailable Rex evidence leaves launch status unresolved. Progress from `burst.cli.create` uses the transport request ID and does not confirm a launch.
 - For `effort.create`, `effort.init` and `project.lead.open`, use `provisioning.lookup` on the original host with the same request ID. Where applicable, `provisioning.resume` uses that same ID to reconcile recorded creation evidence.
+- For `window.run`, use `window.run.lookup` on the original private owner connection when that owner advertises it. Pass the exact `effort`, `requestId`, and lowercase SHA-256 of the original `window.run` parameters. Hash the UTF-8 bytes of compact JavaScript JSON with keys in this order: `block`, `command`, `effort`, `requestId`, `requireCwd` (omit the last key if absent in the original request). Match those selectors, the owner and the operation on any returned receipt before using its resource IDs. This read works when Rex is down. A null or pending result leaves the attempt unresolved, and the client must send no automatic replacement or repeated Run. No browser or peer route exposes the lookup.
 - For `recorder.request` and `recorder.answer`, receipt recovery requires the original request to have supplied a durable ID on an owner that advertises `recorder.lookup`. Match the operation, effort, request ID and caller block. Without receipt support or an original ID, inspect the original PR and recorder as for an uncertain external effect.
 - For the terminal mutations (`terminal.key`, `terminal.answer`, `terminal.approve`, `terminal.place`, `terminal.detach`, `terminal.reopen`), `port.lease`, `service.start` and `notes.append`, use the documented explicit repeat with the same ID and inputs. This request can perform the write when the host never recorded the original intent. A terminal or service request can report `in_progress` while the original worker holds the request or `uncertain` if the host cannot confirm its effect. Inspect the original resource before any replacement request.
 
@@ -221,6 +222,48 @@ asks the owner for. Each operation is `localOnly`, and no gateway route builds o
   accepts. The `settings.*` operations keep their narrower scope.
 - `hosts.routes.set` replaces the saved list of other-host connections. Passwords
   never travel in it. Each name is unique, and `local` is reserved.
+
+### Private connection owner
+
+Negotiate `hosts.connections.read` on the device owner's private socket. It takes
+`{}` and returns `{status:"disabled"}` until the owner has a provisioned private
+snapshot. Once provisioned, the owner advertises `hosts.connections.edit` and
+`hosts.connections.lookup`. A successful read returns
+`{status:"ready",ownerId,rows:[{name,revision,url,passwordPresent}]}`. A removed name
+has `url:null` and keeps its revision. A name with no row has revision zero.
+
+Submit one edit with `{ownerId,requestId,name,expectedRevision,action}`.
+`action` is `{kind:"remove"}` or `{kind:"add"|"edit",url,credential}`.
+Use a normalized HTTP(S) origin. `credential` is `{kind:"keep"}`,
+`{kind:"forget"}`, or `{kind:"change",value}`. Submit a new UUID for each explicit
+user action. The owner checks the selected name again under its lock after any
+peer validation. A credential-only edit advances that name's revision. The host
+emits its existing configuration refresh event after a confirmed commit.
+
+A known result is `{status:"known",receipt:{version:1,ownerId,requestId,name,revision,outcome}}`.
+Outcomes are `committed`, `conflict`, `password_rejected`, and `limit_reached`.
+Conflicts report the revision observed by the owner. An edit may also return
+`disabled`, `wrong_owner`, `request_id_reused`, or `ambiguous` status.
+For an ambiguous result, disconnect, or timeout, send
+`hosts.connections.lookup` with the original `{ownerId,requestId}` on that device.
+Lookup returns the original known result, `unknown`, `disabled`, or `wrong_owner`.
+An unknown receipt does not authorize replay. A reused ID for a credential
+replacement returns `request_id_reused`, even when the public intent is identical.
+Use lookup for its original result. Other duplicate edits with the original
+public intent return the recorded result. Different public intent under the same
+ID is refused. Passwords are absent from reads, receipts, events and recovery metadata.
+
+The internal snapshot commits the connection and receipt in one file replacement.
+A provisioned owner refuses the legacy whole-list writer and legacy settings
+writes to `hosts`. Current gateway and Rune relay discovery hide the legacy
+pair, and the Electron legacy action refuses before contacting a peer. Updated Node
+relays consume the exact owner, name and revision from the committed snapshot.
+Their handle exports no credential, and stale selectors cannot dispatch another
+request. Reconciliation replaces or stops only changed peer bindings.
+Offline import and export are internal migration primitives exercised with
+disposable state. There is no automatic migration or shipped migration command.
+Keep legacy clients and daemons stopped during conversion. Older binaries do
+not understand the authority switch. Export while quiesced before downgrading.
 
 ## Checkout, delivery, cleanup and harness operations
 
@@ -347,3 +390,29 @@ See the [parameter and result schemas](harness-v1.schema.json).
 ### Recorder receipt recovery
 
 Clients can supply a `requestId` to `recorder.request` and `recorder.answer` when the owner advertises `recorder.lookup`. After a lost reply, look up the same operation, effort, request ID and caller block. Reusing a request ID with the original inputs returns its saved result or `uncertain`. The host rejects reuse with different inputs. If a Rex reply was lost, inspect the recorder’s terminal while the request is uncertain.
+
+### Final handoff snapshot
+
+A private app connection to the Effort owner can negotiate `handoff.snapshot`.
+The request has one field, `effort`, using the exact registered bare name on
+that owner. A registered name can contain spaces, Unicode, or punctuation such
+as `@` or `:`. The owner matches the name literally, with no alias, host suffix,
+or Rex ID interpretation. The app chooses the owner through the connection and
+supplies no host or path in the request. The operation has no legacy or browser route and
+requires no active Rex session.
+
+Success returns `{text, at, final: true}`. The owner reads at most 256 KiB from
+the existing regular `handoff.md` in that effort's canonical state directory.
+`at` is the file's modification time in UTC. The result schema permits null
+for an unknown timestamp. This owner requires a readable file and returns its
+timestamp. Missing, open, ambiguous, or concurrently changed records fail the
+read. The owner checks the recorded close, recognizes an observed live session
+or a reused label, and verifies that the config, state and handoff file identities
+stayed stable across the read. The config and saved handoff must predate the
+recorded close. The owner accepts both Node and retired Python UTC close
+timestamps. A later config rewrite can be a session rebind. The existing
+reopen lock file persists after use and the older reopen path leaves the close
+marker intact, so the owner also refuses a record with that file. Those records
+can still appear as archived in other views. The operation never calls the live
+handoff generator or creates a lock. A retry uses the same
+owner and exact effort and reads the then-current saved snapshot.
