@@ -15,7 +15,7 @@ fn filter_file(case: &str) -> std::path::PathBuf {
 
 #[test]
 fn filter_edits_survive_worker_changes_and_relaunch_without_saving_worker_data() {
-    use crate::tests::{act, node, open_by_keyboard, tree, window_sized};
+    use crate::tests::{act, node, open_by_keyboard, press, tree, window_sized};
     use rune::a11y::{Action, ActionData};
     use std::os::unix::fs::PermissionsExt;
 
@@ -41,10 +41,31 @@ fn filter_edits_survive_worker_changes_and_relaunch_without_saving_worker_data()
         rt
     };
     let mut rt = open(&a);
-    act(&mut rt, &a.key("changes-filter-toggle"), Action::Click);
+    let expand = node(&tree(&rt), &a.key("changes-expand-all")).unwrap();
+    assert!(
+        expand["description"]
+            .as_str()
+            .unwrap()
+            .contains("No changed files")
+    );
+    assert!(
+        !expand["actions"]
+            .as_array()
+            .unwrap()
+            .contains(&Value::from("click"))
+    );
+    act(&mut rt, &a.key("changes-filter-toggle"), Action::Focus);
+    press(&mut rt, rune::Key::Enter);
     let set = |rt: &mut rune::Runtime<crate::Shell>, target: &Target, field, text: &str| {
         let key = target.key(field);
         let input = node(&tree(rt), &key).unwrap();
+        assert_eq!(input["role"], "text-input");
+        assert!(
+            input["description"]
+                .as_str()
+                .unwrap()
+                .contains("across workers")
+        );
         assert!(
             input["description"]
                 .as_str()
@@ -61,6 +82,12 @@ fn filter_edits_survive_worker_changes_and_relaunch_without_saving_worker_data()
     set(&mut rt, &a, "changes-include", "first");
     set(&mut rt, &a, "changes-include", "*.rs, équipe/**");
     set(&mut rt, &a, "changes-exclude", "*.test.rs");
+    act(&mut rt, &a.key("changes-exclude"), Action::Focus);
+    press(&mut rt, rune::Key::Enter);
+    assert_eq!(
+        node(&tree(&rt), &a.key("changes-exclude")).unwrap()["value"],
+        "*.test.rs"
+    );
     act(&mut rt, &a.key("changes-filter-toggle"), Action::Click);
     drop(rt);
     let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
@@ -89,6 +116,64 @@ fn filter_edits_survive_worker_changes_and_relaunch_without_saving_worker_data()
     assert!(node(&tree(&rt), &a.key("changes-include")).is_none());
     drop(rt);
     std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn toolbar_and_file_headers_work_from_the_keyboard_and_keep_their_target() {
+    use crate::tests::{act, has_state, node, open_by_keyboard, press, read, tree, window_sized};
+    use rune::a11y::Action;
+    let mut rt = window_sized((1440.0, 900.0));
+    let target = Target::worker("local", "atlas", "a");
+    open_by_keyboard(&mut rt, &target);
+    rt.update(|s, _| {
+        s.changes.follow(&target);
+        s.changes.received(
+            &target,
+            false,
+            &serde_json::json!({
+                "source":"checkout", "jj":{"enabled":true,"colocated":true},
+                "files":[{"path":"src/lib.rs","status":"added","binary":false,"truncated":false,
+                          "additions":1,"deletions":0,"patch":"@@ -0,0 +1 @@\n+added\n"}]
+            }),
+        );
+        s.panel = crate::Panel::Changes;
+    });
+    rt.frame(0.0);
+    for key in ["changes-layout", "changes-comparison-source"] {
+        let group = node(&tree(&rt), &target.key(key)).unwrap();
+        assert_eq!(group["role"], "group");
+        assert!(
+            group["description"]
+                .as_str()
+                .unwrap()
+                .contains("atlas on host local")
+        );
+    }
+    let activate = |rt: &mut rune::Runtime<crate::Shell>, key: &str| {
+        act(rt, key, Action::Focus);
+        press(rt, rune::Key::Enter);
+    };
+    for field in [
+        "changes-layout-split",
+        "changes-layout-unified",
+        "changes-wrap",
+        "changes-expand-all",
+    ] {
+        let key = target.key(field);
+        activate(&mut rt, &key);
+        assert!(
+            has_state(&node(&tree(&rt), &key).unwrap(), "checked"),
+            "{key}"
+        );
+    }
+    let file = crate::model::item_key("changes-file", &target, "src/lib.rs");
+    assert!(has_state(&node(&tree(&rt), &file).unwrap(), "expanded"));
+    activate(&mut rt, &file);
+    assert!(!has_state(&node(&tree(&rt), &file).unwrap(), "expanded"));
+    activate(&mut rt, &target.key("changes-source-recorded"));
+    assert!(read(&mut rt, |s| s.changes.recorded));
+    activate(&mut rt, &target.key("changes-source-live"));
+    assert!(!read(&mut rt, |s| s.changes.recorded));
 }
 
 #[test]
