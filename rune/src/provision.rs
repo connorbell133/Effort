@@ -1,5 +1,6 @@
 //! Native project routes and owner-validated effort provisioning.
 
+mod overview;
 #[cfg(test)]
 mod tests;
 mod view;
