@@ -23,6 +23,8 @@ pub const PROMPT: TextStyle = TextStyle::new(14.0, 400.0).lh(21.0);
 pub const CHAT_MAX_W: f32 = 736.0;
 /// `.chat-composer-lane` and `.messages-timeline-scroll` inline padding at `sm` and up (3rem).
 pub const CHAT_LANE_INSET: f32 = 48.0;
+/// `--app-scrollbar-width` in the desktop renderer.
+pub const APP_SCROLLBAR_W: f32 = 6.0;
 /// `--workspace-topbar-height`.
 pub const TOPBAR_H: f32 = 52.0;
 /// `--workspace-titlebar-control-size`: the sidebar toggle is `1.75rem` from `sm` (40rem), else `2rem`.

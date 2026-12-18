@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::Shell;
 use crate::model::{Author, HostState, Line, Session, Target, Worker};
-use crate::theme::Palette;
+use crate::theme::{APP_SCROLLBAR_W, Palette};
 use crate::transcript_rows::{
     ControlTarget, Kind, Message, Timeline, Width, placement,
     presentation::{self, Press, Prose},
@@ -22,6 +22,7 @@ pub struct Controls {
     generation: u64,
     open: HashSet<String>,
     copied_until: HashMap<String, f64>,
+    overflowing: bool,
 }
 
 impl Controls {
@@ -29,6 +30,7 @@ impl Controls {
         self.generation = self.generation.wrapping_add(1);
         self.open.clear();
         self.copied_until.clear();
+        self.overflowing = false;
     }
 
     pub fn poll(&mut self, now: f64) -> bool {
@@ -36,6 +38,33 @@ impl Controls {
         self.copied_until.retain(|_, until| *until > now);
         self.copied_until.len() != before
     }
+}
+
+pub fn scrollbar_gutter(s: &Shell) -> f32 {
+    if s.transcript_controls.overflowing {
+        APP_SCROLLBAR_W
+    } else {
+        0.0
+    }
+}
+
+/// The desktop timeline reserves its classic scrollbar only when content overflows.
+/// Rune's bar overlays the viewport, so reserve the same inline space in the live transcript.
+pub fn watch_scrollbar(el: El, target: &Target) -> El {
+    let target = target.clone();
+    el.on_layout_tx(move |_: &mut Shell, _, tx| {
+        let target = target.clone();
+        tx.read_scroll_offset(target.key("transcript"), move |s: &mut Shell, pos, tx| {
+            let overflowing = pos.is_some_and(|at| at.max[1] > 0.5);
+            if s.nav.open_target() == Some(&target)
+                && s.transcript_controls.overflowing != overflowing
+            {
+                s.transcript_controls.overflowing = overflowing;
+            } else {
+                tx.live_only();
+            }
+        });
+    })
 }
 
 fn records<'a>(s: &'a Shell, target: &Target) -> Option<Cow<'a, [Value]>> {
@@ -255,7 +284,15 @@ pub fn rows(
                         .map(|(id, tool)| {
                             crate::tool_rows::view::attached(s, target, id, tool, &context, p)
                         });
-                    presentation::cards(&cards, attached, &context, open, &press, p)
+                    let lane = presentation::cards(&cards, attached, &context, open, &press, p);
+                    if let Some(id) = id {
+                        lane.key(format!(
+                            "{}:row",
+                            crate::model::item_key("message", target, id)
+                        ))
+                    } else {
+                        lane
+                    }
                 }
                 Kind::User | Kind::Assistant => {
                     let copy = layout.control(index, &worker.name, &session.name);

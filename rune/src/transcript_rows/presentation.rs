@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use rune::{Cursor, El, ScrollSpec, Tx, col, icon, row, text, tok::Family, tok::TextStyle};
+use rune::{Color, Cursor, El, ScrollSpec, Tx, col, icon, row, text, tok::Family, tok::TextStyle};
 
 use crate::theme::{self, Palette};
 
@@ -16,6 +16,26 @@ pub type Press<S> = Rc<dyn Fn(&mut S, &str, &mut Tx)>;
 const TINY: TextStyle = TextStyle::new(11.0, 400.0).lh(16.0);
 const TINY_MEDIUM: TextStyle = TextStyle::new(11.0, 500.0).lh(16.0);
 const MONO: TextStyle = TINY.family(Family::Mono);
+const CARD_TITLE: TextStyle = TextStyle::new(13.0, 500.0).lh(19.5);
+
+/// CSS surfaces composite their translucent token in sRGB over the chat background.
+fn chat_overlay(p: &Palette, color: Color, opacity: f32) -> Color {
+    let [r, g, b, a] = color.premul_srgb(opacity);
+    let [bg_r, bg_g, bg_b, _] = p.bg.premul_srgb(1.0);
+    let [red, green, blue] = [(r, bg_r), (g, bg_g), (b, bg_b)]
+        .map(|(over, under)| ((over + under * (1.0 - a)) * 255.0).round() as u8);
+    Color::srgb_u8(red, green, blue)
+}
+
+/// MessagesTimeline's `bg-muted/40` preserves the muted surface's own alpha.
+pub(crate) fn output_background(p: &Palette) -> Color {
+    chat_overlay(p, p.muted_surface, 0.4)
+}
+
+/// The native HTML summary uses the renderer's base `outline-ring/50`.
+pub(crate) fn summary_ring(p: &Palette) -> Color {
+    chat_overlay(p, p.ring, 0.5)
+}
 
 pub struct Prose<'a> {
     pub body: El,
@@ -98,7 +118,7 @@ pub fn prose<S: 'static>(line: &Row<'_>, prose: Prose<'_>, press: &Press<S>, p: 
     if let Some(copy) = prose.copy {
         let button = button(row(), &copy.id, copy.name, &copy.help, p)
             .center()
-            .size(26.0, f32::from(line.geometry.metadata_height))
+            .size(24.0, f32::from(line.geometry.metadata_height))
             .child(
                 icon(
                     if prose.copied {
@@ -241,7 +261,7 @@ pub fn special<S: 'static>(
                         .mt(4.0)
                         .max_h(384.0)
                         .radius(6.0)
-                        .fill(p.muted_surface.alpha(0.4))
+                        .fill(output_background(p))
                         .scroll(ScrollSpec {
                             stick_bottom: false,
                         })
@@ -279,34 +299,41 @@ pub fn cards<S: 'static>(
     let mut lane = col().gap(6.0).pb(8.0);
     for card in cards {
         let fields = card.action.fields;
-        let lead = if card.received {
-            Some(match fields["by"].as_str() {
-                Some("app") if card.route.is_none() => "From Effort app",
-                Some("board") if card.route.is_none() => "From Board",
-                _ => "From sender",
-            })
+        let heading = row().center_y().min_h(20.0).px(10.0).gap(6.0);
+        let heading = if card.action.kind == ActionKind::Send {
+            heading.child(icon(&theme::SEND, 12.0).color(p.muted).a11y_hidden())
         } else {
-            fields["name"]
-                .as_str()
-                .or_else(|| fields["session"].as_str())
+            heading
         };
-        let mut section = col()
+        let section = col()
             .radius(12.0)
             .border(1.0, p.border.alpha(0.65))
             .border_layout()
             .fill(p.card)
             .px(4.0)
             .py(6.0)
-            .gap(4.0)
             .role("group")
             .label(card.title.clone())
-            .child(
-                text(card.title.clone())
-                    .font(TINY_MEDIUM)
-                    .color(p.muted)
-                    .px(10.0)
-                    .min_h(20.0),
-            );
+            .child(heading.child(text(card.title.clone()).font(TINY_MEDIUM).color(p.muted)));
+        match card.action.kind {
+            ActionKind::Note => {
+                lane = lane.child(section.child(note_destination(card, press, p)));
+                continue;
+            }
+            ActionKind::Send => {
+                lane = lane.child(
+                    section
+                        .child(send_destination(card, press, p))
+                        .child(send_text(card, context, open, press, p)),
+                );
+                continue;
+            }
+            _ => {}
+        }
+        let lead = fields["name"]
+            .as_str()
+            .or_else(|| fields["session"].as_str());
+        let mut section = section.gap(4.0);
         if let Some(link) = card.link() {
             let label = lead.unwrap_or(link.name);
             let control = button(row(), &link.id, link.name, &link.help, p)
@@ -375,17 +402,7 @@ pub fn cards<S: 'static>(
         if card.report_path.is_some() {
             section = section.child(text("Report").font(theme::XS).color(p.muted).px(10.0));
         }
-        if card.action.kind == ActionKind::Note {
-            if let Some(note) = fields["text"].as_str() {
-                section = section.child(
-                    text(note.to_owned())
-                        .font(theme::XS)
-                        .color(p.muted)
-                        .wrap()
-                        .px(10.0),
-                );
-            }
-        } else if card.action.kind == ActionKind::Sweep {
+        if card.action.kind == ActionKind::Sweep {
             for (key, label) in [
                 ("retired", "Retired"),
                 ("removed", "Removed"),
@@ -413,8 +430,116 @@ pub fn cards<S: 'static>(
     lane
 }
 
+fn destination_row() -> El {
+    // ThreadDetailsControl's title row: min-h-8, px-2.5, gap-2.5, pt-1.5 and a 1 pt border.
+    row()
+        .min_h(32.0)
+        .items_start()
+        .px(11.0)
+        .pt(7.0)
+        .pb(1.0)
+        .gap(10.0)
+}
+
+fn note_destination<S: 'static>(card: &Card<'_>, press: &Press<S>, p: &Palette) -> El {
+    let fields = card.action.fields;
+    let label = fields["text"]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("note {}", fields["cleared"]));
+    let row = destination_row()
+        .child(
+            icon(&theme::FILE_TEXT, 14.0)
+                .mt(1.0)
+                .color(p.muted)
+                .a11y_hidden(),
+        )
+        .child(
+            text(label.clone())
+                .font(CARD_TITLE)
+                .color(p.fg)
+                .max_lines(2)
+                .grow(1.0),
+        );
+    if let Some(link) = card.link() {
+        // Keep the existing link name and contextual help, with the note on the title row.
+        let row = button(row, &link.id, link.name, &link.help, p)
+            .role("link")
+            .description(format!("{} {label}", link.help));
+        on_press(row, &link.id, press)
+    } else {
+        row
+    }
+}
+
+fn send_destination<S: 'static>(card: &Card<'_>, press: &Press<S>, p: &Palette) -> El {
+    let fields = card.action.fields;
+    let endpoint = if card.received {
+        match fields["by"].as_str() {
+            Some("app") => "Effort app",
+            Some("board") => "Board",
+            _ => "Sender unknown",
+        }
+    } else {
+        fields["name"].as_str().unwrap_or("Recipient unknown")
+    };
+    let effort = card.route.as_ref().map(|target| target.session.as_str());
+    let caption = effort.unwrap_or("Received in this conversation");
+    let mut row = destination_row()
+        .child(
+            text(if card.received { "From" } else { "To" })
+                .font(CARD_TITLE)
+                .color(p.muted),
+        )
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .child(text(endpoint).font(CARD_TITLE).color(p.fg).truncate())
+                .child(text(caption).font(theme::XS).color(p.muted).truncate()),
+        );
+    if let Some(link) = card.link() {
+        row = row.child(
+            icon(&theme::CHEVRON_RIGHT, 14.0)
+                .color(p.muted)
+                .a11y_hidden(),
+        );
+        on_press(
+            button(row, &link.id, link.name, &link.help, p).role("link"),
+            &link.id,
+            press,
+        )
+    } else {
+        row
+    }
+}
+
+fn send_text<S: 'static>(
+    card: &Card<'_>,
+    context: &str,
+    open: &HashSet<String>,
+    press: &Press<S>,
+    p: &Palette,
+) -> El {
+    let meta = col().min_h(20.0).pl(36.0).pr(10.0);
+    let Some(body) = card.text else {
+        return meta;
+    };
+    let text = text(body).wrap().font(theme::XS).color(p.muted);
+    if let Some(control) = card.text_disclosure(open, context) {
+        let disclosure = button(meta, &control.id, control.name, &control.help, p)
+            .focus_ring(2.0, -2.0, summary_ring(p))
+            .expanded(control.expanded)
+            .child(text.max_lines(if control.expanded { 0 } else { 3 }));
+        on_press(disclosure, &control.id, press)
+    } else {
+        meta.child(text)
+    }
+}
+
 fn disclosure_button<S: 'static>(d: &Disclosure, press: &Press<S>, p: &Palette) -> El {
     let section = button(row(), &d.id, d.name, &d.help, p)
+        .focus_ring(2.0, -2.0, summary_ring(p))
         .expanded(d.expanded)
         .center_y()
         .gap(4.0)
@@ -443,7 +568,7 @@ fn button(el: El, id: &str, name: &str, help: &str, p: &Palette) -> El {
         .press_on_return()
         .cursor(Cursor::Pointer)
         .radius(6.0)
-        .focus_ring(2.0, -2.0, p.ring)
+        .focus_ring(2.0, -2.0, p.ring.alpha(p.ring.a * 0.8))
         .hover_fill(p.accent)
 }
 
