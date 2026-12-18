@@ -440,11 +440,15 @@ test("installed gateways preserve browser permissions and remote recovery across
     writeFileSync(join(home, "burst.json"), JSON.stringify({ hosts: { studio: controlled.url } }));
     writeFileSync(join(home, "host-passwords.json"), JSON.stringify({ studio: peerPassword }), { mode: 0o600 });
     const freshGateway = () => child(callerDirectory, selected, entry, "serve", "--http");
-    async function directHistory(base, block, expected) {
+    async function directHistory(base, block, expected, { waitForInventory = false } = {}) {
       await until(async () => {
         const response = await fetch(base + "/bridge/transcriptSlice", data([block, { limit: 20 }]));
         const result = await response.json();
         if (response.status === 503 && /unavailable|connection|starting|not reachable/i.test(String(result?.error))) return false;
+        // A fresh listener can accept this block-only read before the SDK receives the owner's state.
+        // Wait for that specific response without priming a Board or changing the requested scope.
+        if (waitForInventory && typeof block === "string" && response.status === 500
+          && result?.error === "The host's block inventory is unavailable. Specify the effort to read this block.") return false;
         assert.equal(response.status, 200, JSON.stringify(result));
         assert.deepEqual(result.messages.map(message => message.text), [expected]);
         return true;
@@ -452,7 +456,7 @@ test("installed gateways preserve browser permissions and remote recovery across
     }
     server = freshGateway();
     const firstUrl = "http://127.0.0.1:" + await portOf(server);
-    await directHistory(firstUrl, lead, "Local archived transcript");
+    await directHistory(firstUrl, lead, "Local archived transcript", { waitForInventory: true });
     await directHistory(firstUrl, archived, "Local archived transcript");
     await directHistory(firstUrl, archived + "@studio", "Studio archived transcript");
     await directHistory(firstUrl, { block: archived + "@studio", effort: effort + "@studio" }, "Studio archived transcript");
@@ -460,7 +464,7 @@ test("installed gateways preserve browser permissions and remote recovery across
     server = freshGateway();
     const port = await portOf(server);
     const url = "http://127.0.0.1:" + port;
-    await directHistory(url, archived, "Local archived transcript");
+    await directHistory(url, archived, "Local archived transcript", { waitForInventory: true });
     await directHistory(url, archived + "@studio", "Studio archived transcript");
     const archiveWithoutBoard = await fetch(url + "/bridge/capture", data([archived]));
     assert.equal(archiveWithoutBoard.status, 200, await archiveWithoutBoard.clone().text());

@@ -1,0 +1,34 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 31,
+        "op": "archived.report",
+        "audience": "app",
+        "params": { "effort": "Atlas", "block": "block:helper", "path": "/fixture/reports/report #%.md" }
+      },
+      "reply": {
+        "version": 1,
+        "id": 31,
+        "result": {
+          "path": "/fixture/reports/report #%.md",
+          "kind": "text",
+          "text": "# Synthetic archived report\n",
+          "truncated": false,
+          "mtime": "2026-12-13T10:00:00.000Z"
+        }
+      }
+    }
+  ],
+  "rejected": [
+    { "code": "invalid_request", "request": { "version": 1, "id": 32, "op": "archived.report", "params": { "effort": "Atlas@studio", "block": "block:helper", "path": "/fixture/report.md" } } },
+    { "code": "invalid_request", "request": { "version": 1, "id": 33, "op": "archived.report", "params": { "effort": "Atlas", "block": "block:helper@studio", "path": "/fixture/report.md" } } },
+    { "code": "invalid_request", "request": { "version": 1, "id": 34, "op": "archived.report", "params": { "effort": "Atlas", "block": "block:helper" } } },
+    { "code": "invalid_request", "request": { "version": 1, "id": 35, "op": "archived.report", "params": { "effort": "Atlas", "block": "block:helper", "path": "x\u0000y" } } }
+  ],
+  "invalidResults": [
+    { "path": "/fixture/report.png", "kind": "image", "text": "image bytes", "truncated": false, "mtime": "2026-12-13T10:00:00.000Z" },
+    { "path": "/fixture/report.md", "kind": "text", "text": "missing truncation flag", "mtime": "2026-12-13T10:00:00.000Z" }
+  ]
+}

@@ -23,6 +23,8 @@ pub const PROMPT: TextStyle = TextStyle::new(14.0, 400.0).lh(21.0);
 pub const CHAT_MAX_W: f32 = 736.0;
 /// `.chat-composer-lane` and `.messages-timeline-scroll` inline padding at `sm` and up (3rem).
 pub const CHAT_LANE_INSET: f32 = 48.0;
+/// `--app-scrollbar-width` in the desktop renderer.
+pub const APP_SCROLLBAR_W: f32 = 6.0;
 /// `--workspace-topbar-height`.
 pub const TOPBAR_H: f32 = 52.0;
 /// `--workspace-titlebar-control-size`: the sidebar toggle is `1.75rem` from `sm` (40rem), else `2rem`.
@@ -355,6 +357,12 @@ lucide!(
     "archive-restore",
     "2",
     r#"<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h2"/><path d="M20 8v11a2 2 0 0 1-2 2h-2"/><path d="m9 15 3-3 3 3"/><path d="M12 12v9"/>"#
+);
+lucide!(
+    NOTEBOOK_PEN,
+    "notebook-pen",
+    "2",
+    r#"<path d="M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7.4"/><path d="M2 6h4"/><path d="M2 10h4"/><path d="M2 14h4"/><path d="M2 18h4"/><path d="M21.378 5.626a1 1 0 1 0-3.004-3.004l-5.01 5.012a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506z"/>"#
 );
 lucide!(
     SEND,

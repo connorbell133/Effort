@@ -46,6 +46,28 @@
       "type": "string",
       "pattern": "^block:[A-Za-z0-9_-]{1,64}$"
     },
+    "archivedReportParams": {
+      "type": "object",
+      "properties": {
+        "effort": { "type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$" },
+        "block": { "$ref": "#/$defs/qualifiedBlock" },
+        "path": { "type": "string", "minLength": 1, "x-effort-maxUtf16CodeUnits": 4096, "pattern": "^[^\\u0000]+$" }
+      },
+      "required": ["effort", "block", "path"],
+      "additionalProperties": false
+    },
+    "archivedReportText": {
+      "type": "object",
+      "properties": {
+        "path": { "type": "string", "pattern": "^/[^\\u0000]*$" },
+        "kind": { "const": "text" },
+        "text": { "type": "string", "x-effort-maxUtf16CodeUnits": 1048576 },
+        "truncated": { "type": "boolean" },
+        "mtime": { "type": "string" }
+      },
+      "required": ["path", "kind", "text", "truncated", "mtime"],
+      "additionalProperties": false
+    },
     "screenParams": {
       "type": "object",
       "properties": {

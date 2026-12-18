@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 /** How long a refused password, or a removed connection, is left before both are read again. */
 const REREAD_MS = 30_000;
+const ARCHIVE_REPORT = "archived.report";
 
 // Rune's operation → the bridge method and arguments the desktop uses for it.
 const OPERATIONS = {
@@ -129,10 +130,12 @@ export function relay({ config, password, version = "", HostConnection, bare, in
     }) };
   }
 
+  const offersReport = () => connection.methods?.has("archived") && connection.methods.has("readFile");
   async function answer({ id, op, params = {}, archiveTranscript = false }) {
     if (op === "ping") {
       // Only what this host's bridge lists, as the desktop checks before a call. A bridge too old to list is not limited.
       const offered = Object.keys(OPERATIONS).filter(name => connection.methods?.has(OPERATIONS[name][0]) ?? true);
+      if (offersReport()) offered.push(ARCHIVE_REPORT);
       return write({ id, result: { runtime: "typescript", archiveTranscriptScope: true, peerSetupStatus: setupSupported(), protocol: { version: 1, operations: offered } } });
     }
     const refuse = (code, error) => write({ version: 1, id, code, error });
@@ -147,6 +150,30 @@ export function relay({ config, password, version = "", HostConnection, bare, in
         if (!done) refuse("host_failed", "Could not check setup for this connection.");
       }
       return;
+    }
+    if (op === ARCHIVE_REPORT) {
+      if (!offersReport()) return refuse("unsupported_operation", "This owner does not offer archived report reads.");
+      const { effort, block, path } = params ?? {};
+      if (typeof effort !== "string" || !effort || typeof block !== "string" || !/^block:[\w-]{1,64}$/.test(block)
+        || typeof path !== "string" || !path || path.length > 4096 || path.includes("\0")) {
+        return refuse("invalid_request", "An exact archived report selection is required.");
+      }
+      try {
+        // The recorded path is opaque. Verify it against the current owning archive before
+        // using the desktop reader, which resolves roots and authorizes real paths itself.
+        const rows = await connection.call("archived", [effort]);
+        const matching = Array.isArray(rows) ? rows.filter(row => row?.id === block) : [];
+        if (done || !offersReport() || matching.length !== 1 || matching[0].report !== path) {
+          return refuse("unavailable", "The archived report selection is unavailable.");
+        }
+        const result = await connection.call("readFile", [effort, block, path]);
+        if (result == null) return refuse("unavailable", "The archived report is unavailable.");
+        // The archived report viewer shows text; keep image bytes off the private pipe.
+        const report = result.kind === "image" ? { kind: result.kind, path: result.path } : result;
+        return write({ version: 1, id, result: report });
+      } catch {
+        return refuse("unavailable", "The archived report is unavailable.");
+      }
     }
     if (!Object.hasOwn(OPERATIONS, op)) return refuse("unsupported_operation", `${config.name} is not asked for ${op}.`);
     const [method, args] = OPERATIONS[op];

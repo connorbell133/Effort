@@ -68,6 +68,12 @@ pub(crate) fn act(rt: &mut Runtime<Shell>, key: &str, action: Action) {
     rt.frame(0.0);
 }
 
+/// Focuses a specific control by its accessibility ID and activates it with Return.
+fn activate_by_return(rt: &mut Runtime<Shell>, key: &str) {
+    act(rt, key, Action::Focus);
+    press(rt, Key::Enter);
+}
+
 /// Focuses a sidebar row by its accessibility ID and activates it with Return.
 pub(crate) fn open_by_keyboard(rt: &mut Runtime<Shell>, target: &Target) {
     act(rt, &target.key("worker"), Action::Focus);
@@ -293,7 +299,7 @@ fn replays_the_navigation_fixture_through_the_window() {
             }
             // Only local presentation acts: an effort row's menu trigger, the workspace panel's
             // toggle and its Config disclosure, and burst rows, the dashboard's tabs and Blocks
-            // rows (which open a worker), Back and Forward, and
+            // rows and checkout menus (local navigation and copying), Back and Forward,
             // Settings, Project and New effort, which send nothing without an engine.
             if n["key"].as_str().is_some_and(|k| {
                 [
@@ -307,6 +313,7 @@ fn replays_the_navigation_fixture_through_the_window() {
                     "checkouts-scope-",
                     "checkout-fold-toggle:",
                     "checkout-agent:",
+                    "checkout-menu:",
                 ]
                 .iter()
                 .any(|p| k.starts_with(p))
@@ -2066,6 +2073,169 @@ fn dictation_types_into_its_own_draft_and_drops_an_answer_from_before_a_switch()
     assert_eq!(draft(&mut rt, &b), "", "B's draft never takes A's words");
 }
 
+/// The shared mic's task destination is the mounted Burst generation, never the session's
+/// worker composer. Cancel/reopen drops a late transcript even while the same effort stays open.
+#[test]
+fn burst_task_dictation_keeps_drafts_separate_and_drops_a_closed_generation() {
+    let dir = std::env::temp_dir().join(format!("rune-burst-dictate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let owner_log = dir.join("owner");
+    let helper_log = dir.join("helper");
+    let relay = [
+        "python3",
+        "-c",
+        ARCHIVE_RELAY,
+        owner_log.to_str().unwrap(),
+        crate::dashboard::FIXTURE,
+    ]
+    .map(String::from);
+    let helper = [
+        "python3",
+        "-c",
+        DICTATE_HELPER,
+        helper_log.to_str().unwrap(),
+        &integrations::dictation::PROTOCOL.to_string(),
+    ]
+    .map(String::from);
+    let mut rt = window_sized((1280.0, 800.0));
+    let atlas = Target::session("local", "atlas");
+    let worker = Target::worker("local", "atlas", "a");
+    rt.update(|s, _| {
+        s.connect(
+            vec![("local".into(), relay.to_vec())],
+            std::sync::Arc::new(|| {}),
+        );
+        s.mic.found = Some(integrations::dictation::Found::Helper(helper.to_vec()));
+        s.mic.wake = Some(std::sync::Arc::new(|| {}));
+        s.drafts
+            .insert(worker.clone(), rune::TextEdit::new("Worker unchanged"));
+    });
+    pump(&mut rt, "Atlas", |n| {
+        node(n, &atlas.key("session")).is_some()
+    });
+    rt.update(|s, tx| s.open(atlas.clone(), tx));
+    rt.frame(0.0);
+    pump(&mut rt, "Burst available", |n| {
+        node(n, &atlas.key("dashboard-burst")).is_some_and(|x| !has_state(&x, "disabled"))
+    });
+    act(&mut rt, &atlas.key("dashboard-burst"), Action::Click);
+    pump_mic(&mut rt, "the Burst task mic", |_, n| {
+        node(n, &atlas.key("burst-task-dictate"))
+            .is_some_and(|x| x["name"] == "Dictate (hold to talk)")
+    });
+    let mic = node(&tree(&rt), &atlas.key("burst-task-dictate")).unwrap();
+    assert_eq!(mic["role"], "button");
+    let description = mic["description"].as_str().unwrap();
+    assert!(
+        description.contains("Burst task in atlas on host local"),
+        "{description}"
+    );
+    let first_scope = read(&mut rt, |s| s.burst_task_scope().unwrap());
+
+    act(&mut rt, &atlas.key("burst-task"), Action::Focus);
+    press(&mut rt, Key::Text("Task:".into()));
+    rt.update(|s, _| assert!(s.bind_burst_mic(&atlas)));
+    let _first = speak(&mut rt, &atlas);
+    pump_mic(&mut rt, "the first task transcript", |s, _| {
+        s.dashboard
+            .burst_drafts
+            .get(&atlas)
+            .is_some_and(|d| d.text == "Task: heard 1")
+    });
+    let launch = node(&tree(&rt), &atlas.key("burst-start")).unwrap();
+    assert!(
+        has_state(&launch, "disabled"),
+        "cannot launch while recording"
+    );
+    act(&mut rt, &atlas.key("burst-task"), Action::Focus);
+    press(&mut rt, Key::Enter);
+    assert!(!read(&mut rt, |s| s.mic.recording(&atlas)));
+
+    let hold = dir.join("helper.hold");
+    std::fs::write(&hold, "").unwrap();
+    rt.update(|s, _| assert!(s.bind_burst_mic(&atlas)));
+    let _second = speak(&mut rt, &atlas);
+    pump_mic(&mut rt, "the second segment out", |_, _| {
+        transcribed(&helper_log) == 2
+    });
+    // A notice from this mounted recording must not appear in the same effort's next modal,
+    // even before its asynchronous microphone poll retires the old generation.
+    rt.update(|s, _| {
+        s.mic.notice = Some(integrations::mic::Notice {
+            target: atlas.clone(),
+            title: "Dictation failed",
+            why: "Synthetic old generation".into(),
+        });
+    });
+    rt.frame(0.0);
+    let current_notice = tree(&rt);
+    let alert = node(&current_notice, &atlas.key("dictate-error")).unwrap();
+    assert_eq!(alert["role"], "alert");
+    let dismiss = node(&current_notice, &atlas.key("dictate-error-dismiss")).unwrap();
+    assert_eq!(dismiss["role"], "button");
+    assert!(
+        dismiss["description"]
+            .as_str()
+            .unwrap()
+            .contains("atlas on host local")
+    );
+    assert!(
+        dismiss["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|action| action == "click")
+    );
+    act(&mut rt, &atlas.key("dictate-error-dismiss"), Action::Click);
+    assert!(node(&tree(&rt), &atlas.key("dictate-error")).is_none());
+    assert_eq!(
+        read(&mut rt, |s| s.dashboard.burst_drafts[&atlas].text.clone()),
+        "Task: heard 1"
+    );
+    // A second notice tests the immediate generation switch independently of dismissal.
+    rt.update(|s, _| {
+        s.mic.notice = Some(integrations::mic::Notice {
+            target: atlas.clone(),
+            title: "Dictation failed",
+            why: "Synthetic old generation".into(),
+        })
+    });
+    rt.frame(0.0);
+    act(&mut rt, &atlas.key("burst-cancel"), Action::Click);
+    assert!(read(&mut rt, |s| s.burst_task_scope().is_none()));
+    act(&mut rt, &atlas.key("dashboard-burst"), Action::Click);
+    assert_ne!(
+        read(&mut rt, |s| s.burst_task_scope().unwrap()),
+        first_scope
+    );
+    assert!(
+        node(&tree(&rt), &atlas.key("dictate-error")).is_none(),
+        "old modal notice does not flash in the new task"
+    );
+    pump_mic(
+        &mut rt,
+        "the reopened task and canceled recording",
+        |s, _| !s.mic.burst_busy(&atlas) && s.dashboard.burst_drafts[&atlas].text.is_empty(),
+    );
+    std::fs::remove_file(&hold).unwrap();
+    rt.update(|s, _| assert!(s.bind_burst_mic(&atlas)));
+    let _third = speak(&mut rt, &atlas);
+    pump_mic(&mut rt, "the third transcript", |s, _| {
+        s.dashboard.burst_drafts[&atlas].text == "heard 3"
+    });
+    assert_eq!(draft(&mut rt, &worker), "Worker unchanged");
+    assert_eq!(
+        draft(&mut rt, &atlas),
+        "",
+        "the task must not become a composer draft"
+    );
+    assert!(!owner_log.exists(), "dictating never launches a burst");
+    rt.update(|s, _| s.stop_burst_mic(&atlas));
+    drop(rt);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// EFT-375: a microphone the system refuses (a preview without the audio-input entitlement
 /// reads as Denied) says why, as `DictateButton` does, keeps the draft and records nothing;
 /// Dismiss closes the notice and the caret goes back to the draft.
@@ -2333,7 +2503,10 @@ fn the_dashboard_lays_out_its_sections_and_metric_grid_as_the_renderer() {
         );
         assert_eq!(shown["current"], "page");
         assert_eq!(lead["name"], "Orchestrator");
-        assert_eq!(lead["description"], "Opens Atlas lead's chat.");
+        assert_eq!(
+            lead["description"],
+            "Opens Atlas lead's chat (worker lead) in atlas on host local."
+        );
         let (a, b) = (bounds(&shown), bounds(&lead));
         assert!(a[1] == b[1] && a[3] == 32.0 && a[0] + a[2] <= b[0]);
 
@@ -2378,13 +2551,16 @@ fn the_dashboard_lays_out_its_sections_and_metric_grid_as_the_renderer() {
         // Each row names its checkout as `CheckoutChip` does; a block with none names nothing.
         assert_eq!(
             rows[0]["description"],
-            "Idle. Ship login and search. Checkout app · main · writer"
+            "Idle. Ship login and search. Checkout app · main · writer. Open Atlas lead's chat (worker lead) in atlas on host local."
         );
         assert_eq!(
             rows[1]["description"],
-            "Working. Writing the login form. Checkout login · login · writer"
+            "Working. Writing the login form. Checkout login · login · writer. Open Worker A's chat (worker a) in atlas on host local."
         );
-        assert_eq!(rows[2]["description"], "Idle. Search");
+        assert_eq!(
+            rows[2]["description"],
+            "Idle. Search. Open Worker B's chat (worker b) in atlas on host local."
+        );
         for pair in rows.windows(2) {
             let (top, next) = (bounds(&pair[0]), bounds(&pair[1]));
             assert!(top[0] == next[0] && top[1] + top[3] <= next[1]);
@@ -2464,6 +2640,163 @@ fn an_away_hosts_dashboard_keeps_its_last_board_without_actions() {
     );
 }
 
+/// Identical labels and IDs are deliberately projected on two hosts. The active dashboard's
+/// contextual help and navigation targets must both follow its exact host/effort/worker.
+#[test]
+fn dashboard_needs_you_and_orchestrator_metadata_qualify_same_name_owners() {
+    let mut rt = window_sized((1280.0, 800.0));
+    let local = Target::session("local", "atlas");
+    let studio = Target::session("studio", "atlas");
+    let need_id = "ask:fixture/a";
+    rt.update(|s, _| {
+        let mut home = s.dashboard.home(&local).unwrap().clone();
+        home.needs.push(crate::dashboard::home::Need {
+            id: need_id.into(),
+            merge: false,
+            block: Some("a".into()),
+            title: "ASK Worker A".into(),
+            text: "Synthetic question".into(),
+            actionable: true,
+        });
+        s.dashboard
+            .homes
+            .insert((local.host.clone(), local.session.clone()), home.clone());
+        // Both route projections must contain the exact Board's orchestrator and worker IDs.
+        s.nav
+            .sessions
+            .iter_mut()
+            .find(|session| session.host == local.host && session.id == local.session)
+            .unwrap()
+            .workers = home.blocks.clone();
+        home.host = studio.host.clone();
+        s.dashboard
+            .homes
+            .insert((studio.host.clone(), studio.session.clone()), home);
+        let mut peer = s.nav.session(&local.host, &local.session).unwrap().clone();
+        peer.host = studio.host.clone();
+        let session = s
+            .nav
+            .sessions
+            .iter_mut()
+            .find(|s| s.host == studio.host && s.id == studio.session)
+            .unwrap();
+        *session = peer;
+    });
+    for target in [&local, &studio] {
+        rt.update(|s, tx| s.open(target.clone(), tx));
+        rt.frame(0.0);
+        let nodes = tree(&rt);
+        let lead_key = target.key("dashboard-tab-orchestrator");
+        let link_key = model::item_key("needs-you-open", target, need_id);
+        let lead = node(&nodes, &lead_key).expect("orchestrator action");
+        let link = node(&nodes, &link_key).expect("Needs you Open chat action");
+        let block_key = model::item_key("dashboard-block", target, "a");
+        let parent_key = format!("{}:/r/app", target.host);
+        let folded_lane = model::item_key(
+            "checkout-lane",
+            target,
+            &format!("{}:/w/old-fix", target.host),
+        );
+        let fold_key = model::item_key("checkout-fold-toggle", target, &parent_key);
+        let block = node(&nodes, &block_key).expect("exact dashboard worker action");
+        let fold = node(&nodes, &fold_key).expect("exact checkout fold action");
+        assert_eq!(block["role"], "button");
+        assert_eq!(block["name"], "Worker A");
+        assert_eq!(
+            block["description"],
+            format!(
+                "Working. Writing the login form. Checkout login · login · writer. Open Worker A's chat (worker a) in atlas on host {}.",
+                target.host
+            )
+        );
+        assert_eq!(fold["role"], "button");
+        assert_eq!(fold["name"], "1 finished checkout");
+        assert_eq!(
+            fold["description"],
+            format!(
+                "Show the 1 finished checkout under checkout app on host {} in the dashboard for atlas on host {}. Its PR is merged or closed and nobody works in it.",
+                target.host, target.host
+            )
+        );
+        assert!(has_state(&fold, "collapsed"));
+        assert!(node(&nodes, &folded_lane).is_none());
+        assert_eq!(lead["role"], "button");
+        assert_eq!(link["role"], "link");
+        assert_eq!(
+            lead["description"],
+            format!(
+                "Opens Atlas lead's chat (worker lead) in atlas on host {}.",
+                target.host
+            )
+        );
+        assert_eq!(
+            link["description"],
+            format!(
+                "Open Worker A's chat (worker a) in atlas on host {} to review ASK Worker A.",
+                target.host
+            )
+        );
+        for control in [&lead, &link, &block, &fold] {
+            let actions = control["actions"].as_array().unwrap();
+            assert!(
+                actions.contains(&Value::String("focus".into()))
+                    && actions.contains(&Value::String("click".into())),
+                "{control}"
+            );
+            assert!(!has_state(control, "disabled"));
+        }
+        assert_ne!(
+            model::item_key("needs-you-open", &local, need_id),
+            model::item_key("needs-you-open", &studio, need_id)
+        );
+        assert_ne!(
+            model::item_key("dashboard-block", &local, "a"),
+            model::item_key("dashboard-block", &studio, "a")
+        );
+        assert_ne!(
+            model::item_key("checkout-fold-toggle", &local, "local:/r/app"),
+            model::item_key("checkout-fold-toggle", &studio, "studio:/r/app")
+        );
+        activate_by_return(&mut rt, &fold_key);
+        rt.settle_all();
+        rt.frame(0.0);
+        let expanded = node(&tree(&rt), &fold_key).expect("expanded exact checkout fold");
+        assert!(has_state(&expanded, "expanded"));
+        assert_eq!(
+            expanded["description"],
+            format!(
+                "Fold the 1 finished checkout under checkout app on host {} in the dashboard for atlas on host {} again.",
+                target.host, target.host
+            )
+        );
+        assert!(node(&tree(&rt), &folded_lane).is_some());
+        activate_by_return(&mut rt, &fold_key);
+        rt.settle_all();
+        rt.frame(0.0);
+        assert!(node(&tree(&rt), &folded_lane).is_none());
+        activate_by_return(&mut rt, &block_key);
+        assert_eq!(
+            read(&mut rt, |s| s.nav.open_target().cloned()),
+            Some(Target::worker(&target.host, &target.session, "a"))
+        );
+        rt.update(|s, tx| s.open(target.clone(), tx));
+        rt.frame(0.0);
+        act(&mut rt, &link_key, Action::Focus);
+        press(&mut rt, Key::Enter);
+        assert_eq!(
+            read(&mut rt, |s| s.nav.open_target().cloned()),
+            Some(Target::worker(&target.host, &target.session, "a"))
+        );
+        rt.update(|s, tx| s.open(target.clone(), tx));
+        rt.frame(0.0);
+        act(&mut rt, &lead_key, Action::Click);
+        assert_eq!(
+            read(&mut rt, |s| s.nav.open_target().cloned()),
+            Some(Target::worker(&target.host, &target.session, "lead"))
+        );
+    }
+}
+
 /// An engine for Archive's Confirm: the dashboard fixture's Boards, a preview whose fingerprint
 /// follows `LOG.phase` (`first`, `changed`: Worker C starts, `silent`: the engine's state moves
 /// with no Board change), and an `upkeep.apply` that applies only that fingerprint.
@@ -2503,7 +2836,7 @@ for line in sys.stdin:
     op, params = request["op"], request.get("params", {})
     answer = lambda result: say({"version": 1, "id": request["id"], "result": result})
     if op == "ping":
-        ops = ["portfolio", "board", "upkeep.preview", "upkeep.apply", "effort.diagnosis", "profiles", "burst.check", "burst.create", "operation.lookup"]
+        ops = ["portfolio", "board", "upkeep.preview", "upkeep.apply", "effort.diagnosis", "profiles", "burst.check", "burst.create", "operation.lookup", "checkout.action"]
         say({"id": request["id"], "result": {"runtime": "typescript", "protocol": {"version": 1, "operations": ops, "audiences": ["app"]}}})
     elif op == "portfolio":
         answer([{"name": n, "effort": True, "live": True, "projectKey": "app"} for n in ("atlas", "beacon")])
@@ -2512,13 +2845,51 @@ for line in sys.stdin:
     elif op == "effort.diagnosis":
         answer({"session": params["effort"], "problems": ["Fixture warning: pending test configuration" if "upkeep-geometry" in log else "Fixture warning"]})
     elif op == "profiles":
-        answer([{"name": "backend", "agent": "codex", "default": True}])
+        profiles = [{"name":"backend","agent":"codex","default":True,"until":"report","place":"worktree"}]
+        if "profile-opener" in log:
+            with open(log + ".profiles", "a") as out:
+                out.write(params["effort"]+"\n")
+            if params["effort"] == "atlas":
+                def profiles_later(rid=request["id"], rows=profiles):
+                    while os.path.exists(log + ".profiles-hold"):
+                        time.sleep(0.01)
+                    say({"version":1,"id":rid,"result":rows})
+                threading.Thread(target=profiles_later, daemon=True).start()
+            else:
+                answer([])
+        else:
+            answer(profiles)
     elif op == "burst.check":
-        answer({"agent": "codex", "kind": "codex", "model": None, "model_source": "default", "skills": [], "unavailable": [], "discoverable": [], "layout": {"policy": "automatic", "checkout": "/fixture/checkout", "role": "writer", "refused": None}})
+        advanced = "advanced" in log
+        skills = [{"name":"base-skill","path":"/fixture/base","source":"/fixture/base","scope":"repo","delivery":None,"others":[],"available":False,"reason":"Fixture unavailable"}] if advanced else []
+        if "/fixture/extra" in params.get("skills", []):
+            skills += [{"name":"extra-skill","path":"/fixture/extra","source":"/fixture/extra","scope":"repo","delivery":"native","seen":"/fixture/extra","others":[],"available":True,"reason":""}]
+        offers = [{"name":"extra-skill","path":"/fixture/extra","source":"/fixture/extra","scope":"repo","delivery":"native"}] if advanced else []
+        answer({"agent": "codex", "kind": "codex", "model": None, "model_source": "default", "skills": skills, "unavailable": ["base-skill"] if advanced else [], "discoverable": offers, "layout": {"policy": "ask" if advanced else "automatic", "checkout": params.get("dir", params.get("repo", "/fixture/checkout")), "role": "writer", "refused": None}})
     elif op == "burst.create":
         with open(log, "a") as out:
             out.write(json.dumps(params, sort_keys=True) + "\n")
-        answer({"phase": "started", "requestId": params["requestId"], "effort": params["effort"]})
+        if "typed-queue" in log and params.get("after"):
+            answer({"phase":"queued","requestId":params["requestId"],"effort":params["effort"],"name":params["name"],"queueId":"fixture-queue-1","after":"owner-resolved-a","afterName":"Resolved Worker A"})
+        else:
+            answer({"phase": "queued" if params.get("after") else "started", "requestId": params["requestId"], "effort": params["effort"]})
+    elif op == "operation.lookup":
+        if "restored-queue" in log:
+            answer({"operation":"burst.create","host":"owner-machine.local","result":{"phase":"queued","requestId":params["requestId"],"effort":params["effort"],"name":"restored-proof","queueId":"fixture-restored-queue","after":"owner-resolved-a","afterName":"Resolved Worker A"}})
+        else:
+            answer({"operation":"burst.create", "result":{"phase":"started","requestId": params["requestId"], "effort": params["effort"]}})
+    elif op == "checkout.action":
+        with open(log, "a") as out:
+            out.write(json.dumps(params, sort_keys=True) + "\n")
+        def checkout_later(rid=request["id"], params=params):
+            while os.path.exists(log + ".checkout-hold"):
+                time.sleep(0.02)
+            parent = params["path"] if params["action"] == "fork" else None
+            path = "/w/fixture-fork" if parent else params["path"]
+            output = {"name":params["name"],"path":path,"parent":parent} if parent else {}
+            result = {"command":params["action"],"path":path,"parent":parent,"branch":"fixture","commit":"fixture","state":None,"conflicts":[],"output":output,"text":"Fixture checkout result","exitCode":0}
+            say({"version": 1, "id": rid, "result": result})
+        threading.Thread(target=checkout_later, daemon=True).start()
     elif op == "upkeep.preview" and params["action"] in ("sweep", "retire"):
         action = params["action"]
         lines = ["would retire Worker A", "would retire Worker B"]
@@ -3593,6 +3964,1073 @@ fn grouped_upkeep_dialog_geometry_matches_the_recorded_reference_fixture() {
     let _ = std::fs::remove_file(format!("{}.reads", log.display()));
 }
 
+#[test]
+fn advanced_dashboard_burst_binds_launch_to_checked_dependency_and_run_only_skills() {
+    let log = std::env::temp_dir().join(format!("rune-burst-advanced-ui-{}", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let relay = [
+        "python3",
+        "-c",
+        ARCHIVE_RELAY,
+        log.to_str().unwrap(),
+        crate::dashboard::FIXTURE,
+    ]
+    .map(String::from);
+    let mut rt = window_sized((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.connect(
+            vec![("local".into(), relay.to_vec())],
+            std::sync::Arc::new(|| {}),
+        )
+    });
+    let atlas = Target::session("local", "atlas");
+    pump(&mut rt, "Atlas Board", |n| {
+        node(n, &atlas.key("session")).is_some()
+    });
+    act(&mut rt, &atlas.key("session"), Action::Focus);
+    press(&mut rt, Key::Enter);
+    pump(&mut rt, "Burst available", |n| {
+        node(n, &atlas.key("dashboard-burst")).is_some_and(|x| !has_state(&x, "disabled"))
+    });
+    act(&mut rt, &atlas.key("dashboard-burst"), Action::Click);
+    let extra = model::item_key("burst-add-skill", &atlas, "/fixture/extra");
+    let base = model::item_key("burst-skill", &atlas, "/fixture/base");
+    let skill_picker = atlas.key("burst-add-skill-picker");
+    pump(&mut rt, "Initial plan", |n| {
+        node(n, &skill_picker).is_some()
+    });
+    let initial = tree(&rt);
+    for (purpose, role, action) in [
+        ("burst-task", "multiline-text-input", "set-value"),
+        ("burst-name", "text-input", "set-value"),
+        ("burst-profiles", "button", "expand"),
+        ("burst-run", "button", "expand"),
+        ("burst-checkout", "button", "expand"),
+        ("burst-add-skill-picker", "button", "expand"),
+    ] {
+        let control = node(&initial, &atlas.key(purpose)).unwrap();
+        assert_eq!(control["role"], role);
+        assert!(
+            control["description"]
+                .as_str()
+                .unwrap()
+                .contains("atlas on host local"),
+            "{control}"
+        );
+        assert!(
+            control["actions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|a| a == action),
+            "{control}"
+        );
+    }
+    let disabled_start = node(&initial, &atlas.key("burst-start")).unwrap();
+    assert_eq!(disabled_start["role"], "button");
+    assert_eq!(
+        disabled_start["name"],
+        "Approve and start (1 unavailable skill)"
+    );
+    // The packaged renderer's Button applies -2pt horizontal margins to its Zap icon.
+    let assert_launch_width = |rt: &Runtime<Shell>, expected: f32| {
+        let [x, _, width, height] = rect(rt, &atlas.key("burst-start"));
+        assert!(
+            (width - expected).abs() < 0.25,
+            "launch width {width}, expected {expected}"
+        );
+        assert!((x + width - 871.0).abs() < 0.1);
+        assert_eq!(height, 32.0);
+    };
+    assert_launch_width(&rt, 290.46875);
+    assert!(has_state(&disabled_start, "disabled"));
+    assert!(
+        disabled_start["description"]
+            .as_str()
+            .unwrap()
+            .contains("A lost receipt is not retried automatically.")
+    );
+    assert_eq!(
+        rect(&rt, &atlas.key("burst-dialog")),
+        [384.0, 16.0, 512.0, 768.0]
+    );
+    rt.update(|s, _| s.zoom_level = 1.0);
+    rt.frame(0.0);
+    let scaled_trigger = atlas.key("burst-profiles");
+    let scaled_width = rect(&rt, &scaled_trigger)[2];
+    act(&mut rt, &scaled_trigger, Action::Click);
+    let scaled_popup = format!("{scaled_trigger}-options");
+    pump(&mut rt, "Scaled listbox", |n| {
+        node(n, &scaled_popup).is_some()
+    });
+    assert!(
+        (rect(&rt, &scaled_popup)[2] - scaled_width).abs() < 1.0,
+        "anchored select matches its trigger at application zoom"
+    );
+    press(&mut rt, Key::Escape);
+    rt.update(|s, _| s.zoom_level = 0.0);
+    rt.frame(0.0);
+    for (trigger, expected_count) in [
+        ("burst-profiles", 1),
+        ("burst-checkout", 8),
+        ("burst-run", 2),
+    ] {
+        let key = atlas.key(trigger);
+        assert_eq!(
+            rect(&rt, &key)[2..],
+            [462.0, 28.0],
+            "{trigger} compact trigger"
+        );
+        act(&mut rt, &key, Action::Click);
+        let popup = format!("{key}-options");
+        pump(&mut rt, "Native select listbox", |n| {
+            node(n, &popup).is_some()
+        });
+        let nodes = tree(&rt);
+        let option_nodes: Vec<_> = nodes
+            .iter()
+            .filter(|x| {
+                x["role"] == "list-box-option"
+                    && x["key"].as_str().is_some_and(|k| k.starts_with("burst-"))
+            })
+            .collect();
+        assert_eq!(option_nodes.len(), expected_count, "{trigger}");
+        assert_eq!(
+            option_nodes
+                .iter()
+                .filter(|option| has_state(option, "selected"))
+                .count(),
+            1
+        );
+        assert!((rect(&rt, &popup)[2] - 462.0).abs() < 0.1);
+        for option in option_nodes {
+            assert!(
+                option["description"]
+                    .as_str()
+                    .unwrap()
+                    .contains("atlas on host local"),
+                "{option}"
+            );
+            assert!(
+                option["actions"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|action| action == "click"),
+                "{option}"
+            );
+            assert_eq!(
+                rect(&rt, option["key"].as_str().unwrap())[2..],
+                [452.0, 28.0]
+            );
+        }
+        press(&mut rt, Key::Escape);
+        assert!(node(&tree(&rt), &popup).is_none());
+    }
+    act(&mut rt, &atlas.key("burst-task"), Action::Focus);
+    press(&mut rt, Key::Text("Synthetic advanced task".into()));
+    act(&mut rt, &atlas.key("burst-name"), Action::Focus);
+    press(&mut rt, Key::Text("EFT-123".into()));
+    let nodes = tree(&rt);
+    assert!(node(&nodes, &atlas.key("burst-start")).is_some_and(|x| has_state(&x, "disabled")));
+    // Advance the same debounce clock as the native poll hook before waiting for the owner.
+    rt.update(|s, tx| {
+        s.poll_burst_choices(0.0, tx);
+    });
+    rt.update(|s, tx| {
+        s.poll_burst_choices(0.2, tx);
+    });
+    // The owner rechecks changed text automatically; an old plan cannot enable launch meanwhile.
+    pump(&mut rt, "Automatically checked name", |n| {
+        node(n, &skill_picker).is_some()
+    });
+    act(&mut rt, &atlas.key("burst-run"), Action::Click);
+    let after = model::item_key("burst-after", &atlas, "a");
+    pump(&mut rt, "Run options", |n| node(n, &after).is_some());
+    act(&mut rt, &after, Action::Click);
+    pump(
+        &mut rt,
+        "Checked predecessor and settled dialog layout",
+        |n| {
+            node(n, &skill_picker).is_some()
+                && node(n, &atlas.key("burst-dialog"))
+                    .is_some_and(|dialog| dialog["bounds"][3].as_f64() == Some(712.5))
+        },
+    );
+    assert_eq!(
+        rect(&rt, &atlas.key("burst-dialog")),
+        [384.0, 43.75, 512.0, 712.5]
+    );
+    assert_eq!(
+        node(&tree(&rt), &atlas.key("burst-start")).unwrap()["name"],
+        "Approve and queue (1 unavailable skill)"
+    );
+    assert_launch_width(&rt, 300.453_13);
+    act(&mut rt, &skill_picker, Action::Click);
+    pump(&mut rt, "Run-only skill options", |n| {
+        node(n, &extra).is_some()
+    });
+    let offer = node(&tree(&rt), &extra).unwrap();
+    assert_eq!(offer["role"], "list-box-option");
+    let help = offer["description"].as_str().unwrap();
+    assert!(
+        help.contains("/fixture/extra")
+            && help.contains("atlas on host local")
+            && help.contains("does not edit the profile"),
+        "{help}"
+    );
+    act(&mut rt, &extra, Action::Click);
+    pump(&mut rt, "Added checked skill", |n| {
+        node(n, &model::item_key("burst-skill", &atlas, "/fixture/extra")).is_some()
+    });
+    assert!(node(&tree(&rt), &atlas.key("burst-start")).is_some_and(|x| has_state(&x, "disabled")));
+    let required = node(&tree(&rt), &base).unwrap();
+    assert_eq!(required["role"], "check-box");
+    assert!(has_state(&required, "checked"));
+    assert!(
+        required["description"]
+            .as_str()
+            .unwrap()
+            .contains("/fixture/base")
+    );
+    assert!(
+        required["description"]
+            .as_str()
+            .unwrap()
+            .contains("atlas on host local")
+    );
+    act(&mut rt, &base, Action::Click);
+    let nodes = tree(&rt);
+    assert!(!has_state(&node(&nodes, &base).unwrap(), "checked"));
+    assert!(node(&nodes, &atlas.key("burst-start")).is_some_and(
+        |x| !has_state(&x, "disabled") && x["name"] == "Approve and queue without base-skill"
+    ));
+    assert!(!log.exists());
+    act(&mut rt, &atlas.key("burst-task"), Action::Focus);
+    press(&mut rt, Key::Enter);
+    assert!(read(&mut rt, |s| s.dashboard.burst_drafts[&atlas]
+        .text
+        .ends_with('\n')));
+    assert!(
+        !log.exists(),
+        "ordinary Return never submits a checked task"
+    );
+    let primary = if cfg!(target_os = "macos") {
+        rune::Mods::CMD.union(rune::Mods::LOGO)
+    } else {
+        rune::Mods::CMD.union(rune::Mods::CTRL)
+    };
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: primary,
+    });
+    rt.frame(0.0);
+    pump(&mut rt, "Synthetic queued write", |_| {
+        std::fs::read_to_string(&log).is_ok_and(|x| x.lines().count() == 1)
+    });
+    let actual: Value =
+        serde_json::from_str(std::fs::read_to_string(&log).unwrap().trim()).unwrap();
+    assert_eq!(actual["after"], "a");
+    assert_eq!(actual["name"], "EFT-123");
+    assert_eq!(actual["skills"], serde_json::json!(["/fixture/extra"]));
+    assert_eq!(actual["without"], serde_json::json!(["base-skill"]));
+    assert!(actual.get("repo").is_none() && actual.get("dir").is_none());
+    pump(&mut rt, "Queued receipt", |n| {
+        node(n, &atlas.key("burst-check-receipt")).is_some()
+    });
+    act(&mut rt, &atlas.key("burst-check-receipt"), Action::Click);
+    pump(&mut rt, "Read existing receipt", |n| {
+        node(n, &atlas.key("burst-error")).is_some_and(|x| x["name"] == "Burst started.")
+    });
+    assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
+    let _ = std::fs::remove_file(log);
+}
+
+/// A complete queue receipt closes its original launch dialog and produces a scoped toast,
+/// while the durable pending journal remains reachable by reopening Burst.
+#[test]
+fn typed_queued_burst_toast_keeps_the_original_receipt_available() {
+    let log = std::env::temp_dir().join(format!("rune-typed-queue-{}", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let relay = [
+        "python3",
+        "-c",
+        ARCHIVE_RELAY,
+        log.to_str().unwrap(),
+        crate::dashboard::FIXTURE,
+    ]
+    .map(String::from);
+    let mut rt = window_sized((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.connect(
+            vec![("local".into(), relay.to_vec())],
+            std::sync::Arc::new(|| {}),
+        )
+    });
+    let atlas = Target::session("local", "atlas");
+    pump(&mut rt, "Atlas", |n| {
+        node(n, &atlas.key("session")).is_some()
+    });
+    rt.update(|s, tx| s.open(atlas.clone(), tx));
+    rt.frame(0.0);
+    pump(&mut rt, "Burst available", |n| {
+        node(n, &atlas.key("dashboard-burst")).is_some_and(|x| !has_state(&x, "disabled"))
+    });
+    activate_by_return(&mut rt, &atlas.key("dashboard-burst"));
+    pump(&mut rt, "Checked owner plan", |n| {
+        node(n, &atlas.key("burst-plan")).is_some()
+    });
+    act(&mut rt, &atlas.key("burst-task"), Action::Focus);
+    press(&mut rt, Key::Text("Fake queued task".into()));
+    act(&mut rt, &atlas.key("burst-name"), Action::Focus);
+    press(&mut rt, Key::Text("queued-proof".into()));
+    activate_by_return(&mut rt, &atlas.key("burst-run"));
+    let after = model::item_key("burst-after", &atlas, "a");
+    pump(&mut rt, "After option", |n| node(n, &after).is_some());
+    activate_by_return(&mut rt, &after);
+    rt.update(|s, tx| {
+        s.poll_burst_choices(0.0, tx);
+    });
+    rt.update(|s, tx| {
+        s.poll_burst_choices(0.2, tx);
+    });
+    pump(&mut rt, "Ready after checked dependency", |n| {
+        node(n, &atlas.key("burst-start")).is_some_and(|x| !has_state(&x, "disabled"))
+    });
+    activate_by_return(&mut rt, &atlas.key("burst-start"));
+    pump(&mut rt, "Exactly one synthetic queue dispatch", |_| {
+        std::fs::read_to_string(&log).is_ok_and(|value| value.lines().count() == 1)
+    });
+    let record = read(&mut rt, |s| {
+        s.live
+            .as_ref()
+            .unwrap()
+            .client
+            .submissions()
+            .iter()
+            .find(|e| e.op == "burst.create" && e.host == "local" && e.params["effort"] == "atlas")
+            .unwrap()
+            .id
+            .clone()
+    });
+    let toast = model::item_key("burst-submitted-toast", &atlas, &record);
+    let dismiss = model::item_key("burst-submitted-toast-dismiss", &atlas, &record);
+    pump(&mut rt, "Typed queue toast", |n| node(n, &toast).is_some());
+    let nodes = tree(&rt);
+    let status = node(&nodes, &toast).unwrap();
+    assert_eq!(status["name"], "Burst submitted");
+    let notice = node(
+        &nodes,
+        &model::item_key("burst-submitted-toast-item", &atlas, &record),
+    )
+    .unwrap();
+    assert!(
+        notice["name"]
+            .as_str()
+            .unwrap()
+            .contains("after Resolved Worker A")
+    );
+    let sent: Value = serde_json::from_str(std::fs::read_to_string(&log).unwrap().trim()).unwrap();
+    assert_eq!(
+        sent["after"], "a",
+        "the original checked predecessor is still what was submitted"
+    );
+    assert!(
+        status["description"]
+            .as_str()
+            .unwrap()
+            .contains("atlas on host local")
+    );
+    assert!(node(&nodes, &atlas.key("burst-dialog")).is_none());
+    assert!(read(&mut rt, |s| !s
+        .dashboard
+        .burst_drafts
+        .contains_key(&atlas)));
+    assert!(read(&mut rt, |s| s
+        .live
+        .as_ref()
+        .unwrap()
+        .client
+        .submissions()
+        .iter()
+        .any(
+            |e| e.id == record && e.state == crate::engine::recovery::State::Pending
+        )));
+    activate_by_return(&mut rt, &dismiss);
+    assert!(node(&tree(&rt), &toast).is_none());
+    activate_by_return(&mut rt, &atlas.key("dashboard-burst"));
+    pump(&mut rt, "Original queued receipt", |n| {
+        node(n, &atlas.key("burst-check-receipt")).is_some()
+    });
+    assert!(node(&tree(&rt), &atlas.key("burst-start")).is_some_and(|x| has_state(&x, "disabled")));
+    activate_by_return(&mut rt, &atlas.key("burst-check-receipt"));
+    pump(&mut rt, "Read original receipt", |n| {
+        node(n, &atlas.key("burst-error")).is_some_and(|x| x["name"] == "Burst started.")
+    });
+    assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
+    let _ = std::fs::remove_file(log);
+}
+
+/// A previously unresolved durable submission is confirmed only by an explicit original-owner
+/// receipt lookup. That complete typed queue result presents the scoped toast and never replays launch.
+#[test]
+fn restored_burst_queue_receipt_presents_after_explicit_lookup_without_replay() {
+    let log = std::env::temp_dir().join(format!("rune-restored-queue-{}", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let relay = [
+        "python3",
+        "-c",
+        ARCHIVE_RELAY,
+        log.to_str().unwrap(),
+        crate::dashboard::FIXTURE,
+    ]
+    .map(String::from);
+    let mut rt = window_sized((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.connect(
+            vec![("local".into(), relay.to_vec())],
+            std::sync::Arc::new(|| {}),
+        )
+    });
+    let atlas = Target::session("local", "atlas");
+    pump(&mut rt, "Atlas", |n| {
+        node(n, &atlas.key("session")).is_some()
+    });
+    rt.update(|s, tx| s.open(atlas.clone(), tx));
+    rt.frame(0.0);
+    pump(&mut rt, "Burst profiles available", |n| {
+        node(n, &atlas.key("dashboard-burst")).is_some_and(|x| !has_state(&x, "disabled"))
+    });
+    act(&mut rt, &atlas.key("dashboard-burst"), Action::Click);
+    pump(&mut rt, "Initial owner plan", |n| {
+        node(n, &atlas.key("burst-plan")).is_some()
+    });
+    act(&mut rt, &atlas.key("burst-task"), Action::Focus);
+    press(&mut rt, Key::Text("Restored synthetic task".into()));
+    act(&mut rt, &atlas.key("burst-name"), Action::Focus);
+    press(&mut rt, Key::Text("restored-proof".into()));
+    act(&mut rt, &atlas.key("burst-run"), Action::Click);
+    let after = model::item_key("burst-after", &atlas, "a");
+    pump(&mut rt, "After option", |n| node(n, &after).is_some());
+    act(&mut rt, &after, Action::Click);
+    rt.update(|s, tx| {
+        s.poll_burst_choices(0.0, tx);
+        s.poll_burst_choices(0.2, tx);
+    });
+    pump(&mut rt, "Checked launch", |n| {
+        node(n, &atlas.key("burst-start")).is_some_and(|x| !has_state(&x, "disabled"))
+    });
+    act(&mut rt, &atlas.key("burst-start"), Action::Click);
+    pump(&mut rt, "Unresolved receipt", |n| {
+        node(n, &atlas.key("burst-check-receipt")).is_some()
+    });
+    let id = read(&mut rt, |s| {
+        s.live
+            .as_ref()
+            .unwrap()
+            .client
+            .submissions()
+            .iter()
+            .find(|entry| entry.op == "burst.create")
+            .unwrap()
+            .id
+            .clone()
+    });
+    let toast = model::item_key("burst-submitted-toast", &atlas, &id);
+    assert!(node(&tree(&rt), &toast).is_none());
+    // The journal remains in the owner client; remove only ephemeral UI tracking as on restart.
+    rt.update(|s, _| s.dashboard.burst_submitted.clear());
+    rt.frame(0.0);
+    act(&mut rt, &atlas.key("burst-cancel"), Action::Click);
+    act(&mut rt, &atlas.key("dashboard-burst"), Action::Click);
+    pump(&mut rt, "Original owner recovery", |n| {
+        node(n, &atlas.key("burst-check-receipt")).is_some()
+    });
+    act(&mut rt, &atlas.key("burst-check-receipt"), Action::Click);
+    pump(&mut rt, "Complete recovered typed queue receipt", |n| {
+        node(n, &toast).is_some()
+    });
+    assert_eq!(node(&tree(&rt), &toast).unwrap()["name"], "Burst submitted");
+    assert!(node(&tree(&rt), &atlas.key("burst-dialog")).is_none());
+    assert!(read(&mut rt, |s| s
+        .live
+        .as_ref()
+        .unwrap()
+        .client
+        .submissions()
+        .iter()
+        .any(
+            |entry| entry.id == id && entry.state == crate::engine::recovery::State::Pending
+        )));
+    assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
+    let _ = std::fs::remove_file(log);
+}
+
+/// The dashboard opener describes and awaits the exact owner's profiles. A delayed response
+/// from the old route cannot enable a different effort, including when that effort has no profiles.
+#[test]
+fn dashboard_burst_requires_nonempty_current_owner_profiles() {
+    let log = std::env::temp_dir().join(format!("rune-profile-opener-{}", std::process::id()));
+    let profiles = std::path::PathBuf::from(format!("{}.profiles", log.display()));
+    let hold = std::path::PathBuf::from(format!("{}.profiles-hold", log.display()));
+    for path in [&log, &profiles, &hold] {
+        let _ = std::fs::remove_file(path);
+    }
+    std::fs::write(&hold, "").unwrap();
+    let relay = [
+        "python3",
+        "-c",
+        ARCHIVE_RELAY,
+        log.to_str().unwrap(),
+        crate::dashboard::FIXTURE,
+    ]
+    .map(String::from);
+    let mut rt = window_sized((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.connect(
+            vec![("local".into(), relay.to_vec())],
+            std::sync::Arc::new(|| {}),
+        )
+    });
+    let atlas = Target::session("local", "atlas");
+    let beacon = Target::session("local", "beacon");
+    let available = |n: &[Value], target: &Target| {
+        node(n, &target.key("dashboard-burst")).is_some_and(|x| !has_state(&x, "disabled"))
+    };
+    pump(&mut rt, "Both efforts", |n| {
+        node(n, &atlas.key("session")).is_some() && node(n, &beacon.key("session")).is_some()
+    });
+    rt.update(|s, tx| s.open(atlas.clone(), tx));
+    rt.frame(0.0);
+    pump(&mut rt, "Atlas profile read is held", |n| {
+        std::fs::read_to_string(&profiles).is_ok_and(|text| text.contains("atlas"))
+            && node(n, &atlas.key("dashboard-burst")).is_some()
+    });
+    let pending = node(&tree(&rt), &atlas.key("dashboard-burst")).unwrap();
+    assert!(has_state(&pending, "disabled"));
+    assert!(
+        pending["description"]
+            .as_str()
+            .unwrap()
+            .contains("Reading available burst profiles")
+    );
+    rt.update(|s, tx| s.open(beacon.clone(), tx));
+    rt.frame(0.0);
+    pump(&mut rt, "Beacon empty owner profiles", |n| {
+        node(n, &beacon.key("dashboard-burst")).is_some_and(|x| {
+            has_state(&x, "disabled")
+                && x["description"]
+                    .as_str()
+                    .is_some_and(|d| d.contains("no available burst profiles"))
+        })
+    });
+    std::fs::remove_file(&hold).unwrap();
+    rt.update(|s, tx| {
+        s.poll(1.0, tx);
+        // Deliver the old owner's exact projection while Beacon remains the mounted scope.
+        // Its real delayed fixture response is released above; this controls its ordering.
+        s.burst_update(&crate::engine::Update::BurstProfiles {
+            host: "local".into(),
+            session: "atlas".into(),
+            profiles: vec![crate::engine::BurstProfile {
+                name: "backend".into(),
+                agent: "codex".into(),
+                default: true,
+                model: None,
+                effort: None,
+                until: Some("report".into()),
+                place: Some("worktree".into()),
+                model_warning: None,
+            }],
+        });
+    });
+    rt.frame(0.0);
+    assert!(!available(&tree(&rt), &beacon));
+    rt.update(|s, tx| s.open(atlas.clone(), tx));
+    rt.frame(0.0);
+    pump(&mut rt, "Atlas fresh owner profiles", |n| {
+        available(n, &atlas)
+    });
+    rt.update(|s, _| s.refresh_burst_profiles());
+    rt.frame(0.0);
+    assert!(
+        !available(&tree(&rt), &atlas),
+        "focus refresh requires a fresh profile inventory"
+    );
+    pump(&mut rt, "Refreshed owner profiles", |n| {
+        available(n, &atlas)
+    });
+    act(&mut rt, &atlas.key("dashboard-burst"), Action::Click);
+    pump(&mut rt, "Atlas checked plan", |n| {
+        node(n, &atlas.key("burst-plan")).is_some()
+    });
+    assert!(node(&tree(&rt), &atlas.key("burst-start")).is_some_and(|x| has_state(&x, "disabled")));
+    assert!(!log.exists(), "profile reads never launch a burst");
+    let _ = std::fs::remove_file(profiles);
+}
+
+fn checkout_action_fixture() -> String {
+    let mut fixture: Value = serde_json::from_str(crate::dashboard::FIXTURE).unwrap();
+    let board = fixture["boards"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|b| b["host"] == "local" && b["name"] == "atlas")
+        .unwrap();
+    for checkout in board["checkouts"].as_array_mut().unwrap() {
+        if checkout["path"] == "/w/login" || checkout["path"] == "/w/search" {
+            checkout["base_commit"] = "fixture-base".into();
+            checkout["head"] = "fixture-tip".into();
+            checkout["branch"] = "fixture-branch".into();
+            checkout["parent"] = "/r/app".into();
+            checkout["own"] = false.into();
+            checkout["fork"] = if checkout["path"] == "/w/login" {
+                "login-fork".into()
+            } else {
+                "search-fork".into()
+            };
+        }
+    }
+    fixture.to_string()
+}
+
+#[test]
+fn checkout_lane_actions_confirm_exact_identity_before_fake_owner_dispatch() {
+    let log = std::env::temp_dir().join(format!("rune-checkout-actions-ui-{}", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let fixture = checkout_action_fixture();
+    let relay = [
+        "python3",
+        "-c",
+        ARCHIVE_RELAY,
+        log.to_str().unwrap(),
+        &fixture,
+    ]
+    .map(String::from);
+    let mut rt = window_sized((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.connect(
+            vec![("local".into(), relay.to_vec())],
+            std::sync::Arc::new(|| {}),
+        )
+    });
+    let atlas = Target::session("local", "atlas");
+    pump(&mut rt, "Atlas Board", |n| {
+        node(n, &atlas.key("session")).is_some()
+    });
+    act(&mut rt, &atlas.key("session"), Action::Focus);
+    press(&mut rt, Key::Enter);
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let lane_key = "local:/w/login";
+    let writer = Target::worker("local", "atlas", "a");
+    let menu = model::item_key("checkout-menu", &atlas, lane_key);
+    let copy = model::item_key("checkout-copy-path", &atlas, lane_key);
+    let chat = model::item_key("checkout-open-writer", &writer, lane_key);
+    let changes = model::item_key("checkout-show-changes", &writer, lane_key);
+    pump(&mut rt, "Login checkout menu", |n| {
+        node(n, &menu).is_some_and(|x| !has_state(&x, "disabled"))
+    });
+    assert_eq!(rect(&rt, &menu)[2..], [176.0, 24.0]);
+    activate_by_return(&mut rt, &menu);
+    let popup = model::item_key("checkout-menu-popup", &atlas, lane_key);
+    let bounds = rect(&rt, &popup);
+    assert!(
+        (bounds[2] - 186.109).abs() < 2.0,
+        "checkout menu width {bounds:?}"
+    );
+    assert_eq!(bounds[3], 215.0);
+    for key in [&copy, &chat, &changes] {
+        assert!(node(&tree(&rt), key).is_some_and(|n| {
+            n["description"]
+                .as_str()
+                .is_some_and(|v| v.contains("/w/login") && v.contains("local"))
+        }));
+    }
+    act(&mut rt, &copy, Action::Click);
+    assert_eq!(
+        clipboard.text().map(|t| t.to_string()).as_deref(),
+        Some("/w/login")
+    );
+    let copied = model::item_key("checkout-copy-toast", &atlas, "/w/login");
+    assert!(node(&tree(&rt), &copied).is_some_and(|n| n["name"] == "Copied the checkout's path"));
+    act(
+        &mut rt,
+        &model::item_key("checkout-copy-toast-dismiss", &atlas, "/w/login"),
+        Action::Click,
+    );
+    activate_by_return(&mut rt, &menu);
+    act(&mut rt, &chat, Action::Click);
+    assert_eq!(
+        read(&mut rt, |s| s.nav.open_target().cloned()),
+        Some(writer.clone())
+    );
+    rt.update(|s, tx| s.open(atlas.clone(), tx));
+    rt.frame(0.0);
+    activate_by_return(&mut rt, &menu);
+    act(&mut rt, &changes, Action::Click);
+    assert_eq!(
+        read(&mut rt, |s| s.nav.open_target().cloned()),
+        Some(writer)
+    );
+    assert_eq!(read(&mut rt, |s| s.panel), Panel::Changes);
+    rt.update(|s, tx| s.open(atlas.clone(), tx));
+    rt.frame(0.0);
+    assert!(
+        !log.exists(),
+        "Opening chat, inspecting changes and copying a path never submits an owner mutation"
+    );
+    for (index, (path, action)) in [("/w/login", "merge-back"), ("/w/search", "abandon")]
+        .into_iter()
+        .enumerate()
+    {
+        let menu = model::item_key("checkout-menu", &atlas, &format!("local:{path}"));
+        pump(&mut rt, "Lane menu", |n| {
+            node(n, &menu).is_some_and(|x| !has_state(&x, "disabled"))
+        });
+        activate_by_return(&mut rt, &menu);
+        let option = model::item_key(&format!("checkout-action-{action}"), &atlas, path);
+        assert!(node(&tree(&rt), &option).is_some_and(|n| {
+            n["description"]
+                .as_str()
+                .is_some_and(|d| d.contains(path) && d.contains("atlas") && d.contains("local"))
+        }));
+        activate_by_return(&mut rt, &option);
+        let confirm = model::item_key(&format!("checkout-confirm-{action}"), &atlas, path);
+        let confirm_control = node(&tree(&rt), &confirm).unwrap();
+        assert_eq!(confirm_control["role"], "button");
+        assert!(!has_state(&confirm_control, "disabled"));
+        let help = confirm_control["description"].as_str().unwrap();
+        assert!(
+            help.contains(path) && help.contains("atlas") && help.contains("local"),
+            "{help}"
+        );
+        assert!(
+            confirm_control["actions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|action| action == "click")
+        );
+        // Actual packaged renderer at 1280×800, same action text and lane title line count.
+        let (dialog, title, description, footer) = if action == "merge-back" {
+            (
+                [384.0, 314.75, 512.0, 170.5],
+                [409.0, 339.75, 462.0, 27.5],
+                [409.0, 375.25, 462.0, 20.0],
+                [385.0, 419.25, 510.0, 65.0],
+            )
+        } else {
+            (
+                [384.0, 304.75, 512.0, 190.5],
+                [409.0, 329.75, 462.0, 27.5],
+                [409.0, 365.25, 462.0, 40.0],
+                [385.0, 429.25, 510.0, 65.0],
+            )
+        };
+        for (purpose, expected) in [
+            ("checkout-action-dialog", dialog),
+            ("checkout-action-title", title),
+            ("checkout-action-description", description),
+            ("checkout-action-footer", footer),
+        ] {
+            assert_eq!(
+                rect(&rt, &model::item_key(purpose, &atlas, path)),
+                expected,
+                "{action} {purpose}"
+            );
+        }
+        assert_eq!(
+            std::fs::read_to_string(&log)
+                .unwrap_or_default()
+                .lines()
+                .count(),
+            index
+        );
+        if index == 0 {
+            // A Board observation after opening the confirmation changes only the fork tip.
+            let update_head = |s: &mut Shell, head: &str| {
+                let checkout = s
+                    .dashboard
+                    .homes
+                    .get_mut(&("local".into(), "atlas".into()))
+                    .unwrap()
+                    .checkouts
+                    .as_mut()
+                    .unwrap()
+                    .iter_mut()
+                    .find(|c| c.path == path)
+                    .unwrap();
+                checkout.head = Some(head.into());
+            };
+            rt.update(|s, _| update_head(s, "changed-tip"));
+            rt.frame(0.0);
+            assert!(node(&tree(&rt), &confirm).is_some_and(|n| has_state(&n, "disabled")));
+            assert!(!log.exists());
+            activate_by_return(&mut rt, &model::item_key("checkout-cancel", &atlas, path));
+            rt.update(|s, _| update_head(s, "fixture-tip"));
+            rt.frame(0.0);
+            activate_by_return(&mut rt, &menu);
+            activate_by_return(&mut rt, &option);
+            assert!(node(&tree(&rt), &confirm).is_some_and(|n| !has_state(&n, "disabled")));
+        }
+        activate_by_return(&mut rt, &confirm);
+        let toast = model::item_key("checkout-action-toast-item", &atlas, path);
+        pump(&mut rt, "Fake owner result notification", |n| {
+            node(n, &toast).is_some_and(|x| x["name"] == "Fixture checkout result")
+        });
+        let recovery_id = read(&mut rt, |s| {
+            s.live
+                .as_ref()
+                .unwrap()
+                .client
+                .submissions()
+                .iter()
+                .find(|e| e.op == "checkout.action" && e.params["path"] == path)
+                .unwrap()
+                .id
+                .clone()
+        });
+        activate_by_return(
+            &mut rt,
+            &model::item_key("checkout-recovery-open", &atlas, &recovery_id),
+        );
+        let result = model::item_key("checkout-action-result", &atlas, path);
+        assert!(node(&tree(&rt), &result).is_some_and(|x| x["name"] == "Fixture checkout result"));
+        let records: Vec<Value> = std::fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(records.len(), index + 1);
+        assert_eq!(records[index]["effort"], "atlas");
+        assert_eq!(records[index]["action"], action);
+        assert_eq!(records[index]["path"], path);
+        assert_eq!(records[index]["expected"]["baseCommit"], "fixture-base");
+        assert_eq!(records[index]["expected"]["head"], "fixture-tip");
+        assert!(records[index].get("requestId").is_none());
+        activate_by_return(
+            &mut rt,
+            &model::item_key("checkout-dismiss-recovery", &atlas, path),
+        );
+    }
+    let _ = std::fs::remove_file(log);
+}
+
+#[test]
+fn dashboard_operator_navigation_preserves_drafts_and_serializes_same_owner_mutations() {
+    let log =
+        std::env::temp_dir().join(format!("rune-combined-dashboard-ui-{}", std::process::id()));
+    let side = |ext: &str| std::path::PathBuf::from(format!("{}.{ext}", log.display()));
+    let clean = || {
+        let _ = std::fs::remove_file(&log);
+        for ext in ["reads", "checkout-hold", "hold"] {
+            let _ = std::fs::remove_file(side(ext));
+        }
+    };
+    clean();
+    let fixture = checkout_action_fixture();
+    let relay = [
+        "python3",
+        "-c",
+        ARCHIVE_RELAY,
+        log.to_str().unwrap(),
+        &fixture,
+    ]
+    .map(String::from);
+    let mut rt = window_sized((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.connect(
+            vec![("local".into(), relay.to_vec())],
+            std::sync::Arc::new(|| {}),
+        )
+    });
+    let atlas = Target::session("local", "atlas");
+    let beacon = Target::session("local", "beacon");
+    let writes = || {
+        std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    let navigate = |rt: &mut Runtime<Shell>, t: &Target| {
+        rt.update(|s, tx| s.open(t.clone(), tx));
+        rt.frame(0.0);
+        pump(rt, "Owner dashboard", |n| {
+            node(n, &t.key("dashboard-more")).is_some()
+        });
+    };
+    let archive = |rt: &mut Runtime<Shell>, t: &Target| {
+        act(rt, &t.key("dashboard-more"), Action::Click);
+        act(rt, &t.key("dashboard-menu-archive-effort"), Action::Click);
+        pump(rt, "Archive owner preview", |n| {
+            node(n, &t.key("archive-steps")).is_some()
+        });
+    };
+    pump(&mut rt, "Atlas and Beacon available", |n| {
+        node(n, &atlas.key("session")).is_some() && node(n, &beacon.key("session")).is_some()
+    });
+    navigate(&mut rt, &atlas);
+    pump(&mut rt, "Burst available", |n| {
+        node(n, &atlas.key("dashboard-burst")).is_some_and(|x| !has_state(&x, "disabled"))
+    });
+    act(&mut rt, &atlas.key("dashboard-burst"), Action::Click);
+    pump(&mut rt, "Checked owner plan", |n| {
+        node(n, &atlas.key("burst-plan")).is_some()
+    });
+    act(&mut rt, &atlas.key("burst-task"), Action::Focus);
+    press(
+        &mut rt,
+        Key::Text("Synthetic draft across operator routes".into()),
+    );
+    // A deep-link navigation unmounts the modal while retaining its effort's draft.
+    navigate(&mut rt, &beacon);
+    assert!(node(&tree(&rt), &atlas.key("burst-dialog")).is_none());
+    assert_eq!(
+        read(&mut rt, |s| s.dashboard.burst_drafts[&atlas].text.clone()),
+        "Synthetic draft across operator routes"
+    );
+    navigate(&mut rt, &atlas);
+    pump(&mut rt, "Restored owner profiles", |n| {
+        node(n, &atlas.key("dashboard-burst")).is_some_and(|x| !has_state(&x, "disabled"))
+    });
+    act(&mut rt, &atlas.key("dashboard-burst"), Action::Click);
+    pump(&mut rt, "Restored checked draft", |n| {
+        node(n, &atlas.key("burst-start")).is_some_and(|x| !has_state(&x, "disabled"))
+    });
+    act(&mut rt, &atlas.key("burst-cancel"), Action::Click);
+
+    let path = "/w/login";
+    let menu = model::item_key("checkout-menu", &atlas, &format!("local:{path}"));
+    let action = model::item_key("checkout-action-merge-back", &atlas, path);
+    let confirmation = model::item_key("checkout-confirm-merge-back", &atlas, path);
+    let dialog = model::item_key("checkout-action-dialog", &atlas, path);
+    pump(&mut rt, "Exact checkout lane", |n| {
+        node(n, &menu).is_some_and(|x| !has_state(&x, "disabled"))
+    });
+    act(&mut rt, &menu, Action::Click);
+    act(&mut rt, &action, Action::Click);
+    std::fs::write(side("checkout-hold"), "").unwrap();
+    act(&mut rt, &confirmation, Action::Click);
+    pump(&mut rt, "One pending checkout write", |_| writes() == 1);
+    let recovery_id = read(&mut rt, |s| {
+        s.live
+            .as_ref()
+            .unwrap()
+            .client
+            .submissions()
+            .iter()
+            .find(|e| e.op == "checkout.action" && e.params["path"] == path)
+            .unwrap()
+            .id
+            .clone()
+    });
+    // The same host's other effort can still review and confirm its independent archive.
+    navigate(&mut rt, &beacon);
+    assert!(node(&tree(&rt), &dialog).is_none());
+    assert!(node(&tree(&rt), &beacon.key("checkout-recovery")).is_none());
+    archive(&mut rt, &beacon);
+    assert!(
+        node(&tree(&rt), &beacon.key("archive-confirm"))
+            .is_some_and(|x| !has_state(&x, "disabled"))
+    );
+    navigate(&mut rt, &atlas);
+    assert!(node(&tree(&rt), &beacon.key("archive-dialog")).is_none());
+    archive(&mut rt, &atlas);
+    assert!(
+        node(&tree(&rt), &atlas.key("archive-confirm")).is_some_and(|n| {
+            has_state(&n, "disabled")
+                && n["description"]
+                    .as_str()
+                    .is_some_and(|d| d.contains("checkout action"))
+        })
+    );
+    // A stale queued accessibility callback cannot bypass the visual confirmation guard.
+    rt.update(|s, _| s.confirm_archive(&atlas));
+    assert_eq!(writes(), 1);
+    act(&mut rt, &atlas.key("archive-cancel"), Action::Click);
+    let recovery = model::item_key("checkout-recovery-open", &atlas, &recovery_id);
+    act(&mut rt, &recovery, Action::Click);
+    std::fs::remove_file(side("checkout-hold")).unwrap();
+    pump(&mut rt, "Original checkout result", |n| {
+        node(n, &model::item_key("checkout-action-result", &atlas, path))
+            .is_some_and(|x| x["name"] == "Fixture checkout result")
+    });
+    act(
+        &mut rt,
+        &model::item_key("checkout-dismiss-recovery", &atlas, path),
+        Action::Click,
+    );
+    assert_eq!(writes(), 1);
+
+    // Conversely an unsettled upkeep disables both new checkout mutations for that owner.
+    archive(&mut rt, &atlas);
+    std::fs::write(side("hold"), "").unwrap();
+    act(&mut rt, &atlas.key("archive-confirm"), Action::Click);
+    pump(&mut rt, "One pending upkeep write", |_| writes() == 2);
+    act(&mut rt, &atlas.key("archive-cancel"), Action::Click);
+    act(&mut rt, &menu, Action::Click);
+    assert!(node(&tree(&rt), &action).is_some_and(|n| {
+        has_state(&n, "disabled")
+            && n["description"]
+                .as_str()
+                .is_some_and(|d| d.contains("upkeep action"))
+    }));
+    std::fs::remove_file(side("hold")).unwrap();
+    pump(
+        &mut rt,
+        "The same checkout unlocks after the original upkeep result",
+        |n| node(n, &action).is_some_and(|x| !has_state(&x, "disabled")),
+    );
+    assert_eq!(writes(), 2);
+    clean();
+}
+
+#[test]
+fn compact_burst_uses_the_default_windows_fixed_dialog_insets() {
+    let log = std::env::temp_dir().join(format!(
+        "rune-burst-advanced-default-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&log);
+    let relay = [
+        "python3",
+        "-c",
+        ARCHIVE_RELAY,
+        log.to_str().unwrap(),
+        crate::dashboard::FIXTURE,
+    ]
+    .map(String::from);
+    let mut rt = window_sized((960.0, 600.0));
+    rt.update(|s, _| {
+        s.connect(
+            vec![("local".into(), relay.to_vec())],
+            std::sync::Arc::new(|| {}),
+        )
+    });
+    let atlas = Target::session("local", "atlas");
+    pump(&mut rt, "Atlas Board", |n| {
+        node(n, &atlas.key("session")).is_some()
+    });
+    act(&mut rt, &atlas.key("session"), Action::Focus);
+    press(&mut rt, Key::Enter);
+    pump(&mut rt, "Burst available", |n| {
+        node(n, &atlas.key("dashboard-burst")).is_some_and(|x| !has_state(&x, "disabled"))
+    });
+    act(&mut rt, &atlas.key("dashboard-burst"), Action::Click);
+    pump(&mut rt, "Checked advanced plan", |n| {
+        node(n, &atlas.key("burst-add-skill-picker")).is_some()
+    });
+    assert_eq!(
+        rect(&rt, &atlas.key("burst-dialog")),
+        [224.0, 16.0, 512.0, 568.0]
+    );
+    assert_eq!(rect(&rt, &atlas.key("burst-profiles"))[2..], [462.0, 28.0]);
+    act(&mut rt, &atlas.key("burst-cancel"), Action::Click);
+    assert!(!log.exists(), "Only owner plan reads were performed");
+    let _ = std::fs::remove_file(log);
+}
+
 /// A real native tree may not expose two actions for a single owner Board selector, even if
 /// a portfolio names both the configured effort and the unaddressable plain Rex label.
 #[test]
@@ -3734,6 +5172,177 @@ for line in sys.stdin:
     );
     assert_eq!(read(&mut rt, |s| s.drafts[&bw].text.clone()), draft);
     assert_eq!(read(&mut rt, |s| s.send_blocked(&bw)), None);
+}
+
+#[test]
+fn checkout_fork_and_catch_up_use_existing_owner_contract_with_checked_dialogs() {
+    let log = std::env::temp_dir().join(format!("rune-fork-catch-up-ui-{}", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let fixture = checkout_action_fixture();
+    let relay = [
+        "python3",
+        "-c",
+        ARCHIVE_RELAY,
+        log.to_str().unwrap(),
+        &fixture,
+    ]
+    .map(String::from);
+    let mut rt = window_sized((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.connect(
+            vec![("local".into(), relay.to_vec())],
+            std::sync::Arc::new(|| {}),
+        )
+    });
+    let atlas = Target::session("local", "atlas");
+    pump(&mut rt, "Atlas Board", |n| {
+        node(n, &atlas.key("session")).is_some()
+    });
+    act(&mut rt, &atlas.key("session"), Action::Focus);
+    press(&mut rt, Key::Enter);
+    let main = "/r/app";
+    let menu = model::item_key("checkout-menu", &atlas, "local:/r/app");
+    pump(&mut rt, "Main lane", |n| node(n, &menu).is_some());
+    act(&mut rt, &menu, Action::Click);
+    let fork = model::item_key("checkout-action-fork", &atlas, main);
+    assert!(node(&tree(&rt), &fork).is_some());
+    for action in ["catch-up", "merge-back", "abandon"] {
+        assert!(
+            node(
+                &tree(&rt),
+                &model::item_key(&format!("checkout-action-{action}"), &atlas, main)
+            )
+            .is_none()
+        );
+    }
+    act(&mut rt, &fork, Action::Click);
+    let confirm = model::item_key("checkout-confirm-fork", &atlas, main);
+    let field = model::item_key("checkout-action-name", &atlas, main);
+    let cancel = model::item_key("checkout-cancel", &atlas, main);
+    let name_field = node(&tree(&rt), &field).unwrap();
+    assert_eq!(name_field["role"], "text-input");
+    let description = name_field["description"].as_str().unwrap();
+    assert!(
+        description.contains(main) && description.contains("atlas on host local"),
+        "{description}"
+    );
+    assert!(
+        name_field["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|action| action == "set-value")
+    );
+    assert_eq!(
+        rect(
+            &rt,
+            &model::item_key("checkout-action-dialog", &atlas, main)
+        ),
+        [384.0, 271.75, 512.0, 256.5]
+    );
+    assert_eq!(rect(&rt, &field), [409.0, 410.25, 462.0, 28.0]);
+    assert!(node(&tree(&rt), &confirm).is_some_and(|n| has_state(&n, "disabled")));
+    act(&mut rt, &field, Action::Focus);
+    press(&mut rt, Key::Text("bad/name".into()));
+    assert!(node(&tree(&rt), &confirm).is_some_and(|n| has_state(&n, "disabled")));
+    // Return within an invalid name cannot dispatch a disabled fork.
+    press(&mut rt, Key::Enter);
+    assert!(node(&tree(&rt), &confirm).is_some_and(|n| has_state(&n, "disabled")));
+    assert!(!log.exists());
+    activate_by_return(&mut rt, &cancel);
+    act(&mut rt, &menu, Action::Click);
+    act(&mut rt, &fork, Action::Click);
+    act(&mut rt, &field, Action::Focus);
+    press(&mut rt, Key::Text("fixture-fork".into()));
+    assert!(node(&tree(&rt), &confirm).is_some_and(|n| !has_state(&n, "disabled")));
+    assert!(!log.exists());
+    activate_by_return(&mut rt, &confirm);
+    pump(&mut rt, "Exact named fork result", |n| {
+        node(
+            n,
+            &model::item_key("checkout-action-toast-item", &atlas, main),
+        )
+        .is_some_and(|n| n["name"] == "Fixture checkout result")
+    });
+    let records = || {
+        std::fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let first = records();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0]["effort"], "atlas");
+    assert_eq!(first[0]["path"], main);
+    assert_eq!(first[0]["action"], "fork");
+    assert_eq!(first[0]["name"], "fixture-fork");
+    assert_eq!(first[0]["expected"]["main"], main);
+    assert!(first[0].get("requestId").is_none());
+    let id = read(&mut rt, |s| {
+        s.live
+            .as_ref()
+            .unwrap()
+            .client
+            .submissions()
+            .iter()
+            .find(|e| e.op == "checkout.action" && e.params["action"] == "fork")
+            .unwrap()
+            .id
+            .clone()
+    });
+    act(
+        &mut rt,
+        &model::item_key("checkout-recovery-open", &atlas, &id),
+        Action::Click,
+    );
+    act(
+        &mut rt,
+        &model::item_key("checkout-dismiss-recovery", &atlas, main),
+        Action::Click,
+    );
+    let path = "/w/login";
+    let menu = model::item_key("checkout-menu", &atlas, "local:/w/login");
+    act(&mut rt, &menu, Action::Click);
+    act(
+        &mut rt,
+        &model::item_key("checkout-action-catch-up", &atlas, path),
+        Action::Click,
+    );
+    assert_eq!(
+        rect(
+            &rt,
+            &model::item_key("checkout-action-dialog", &atlas, path)
+        ),
+        [384.0, 304.75, 512.0, 190.5]
+    );
+    assert!(
+        node(
+            &tree(&rt),
+            &model::item_key("checkout-action-name", &atlas, path)
+        )
+        .is_none()
+    );
+    act(
+        &mut rt,
+        &model::item_key("checkout-confirm-catch-up", &atlas, path),
+        Action::Click,
+    );
+    pump(&mut rt, "Exact Catch up result", |n| {
+        node(
+            n,
+            &model::item_key("checkout-action-toast-item", &atlas, path),
+        )
+        .is_some_and(|n| n["name"] == "Fixture checkout result")
+    });
+    let all = records();
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[1]["action"], "catch-up");
+    assert_eq!(all[1]["effort"], "atlas");
+    assert_eq!(all[1]["path"], path);
+    assert!(all[1].get("name").is_none() && all[1].get("requestId").is_none());
+    assert_eq!(all[1]["expected"]["head"], "fixture-tip");
+    let _ = std::fs::remove_file(log);
 }
 
 #[test]

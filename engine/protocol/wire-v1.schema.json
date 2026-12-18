@@ -75,6 +75,7 @@
             "board.recordingHistory",
             "portfolio.programs",
             "archived.inventory",
+            "archived.report",
             "archived",
             "handoff",
             "handoff.snapshot",

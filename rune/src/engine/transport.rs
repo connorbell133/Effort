@@ -444,8 +444,13 @@ impl Client {
         updates
     }
 
-    pub fn burst_check(&mut self, host: &str, session: &str, profile: &str) -> Vec<Update> {
-        let updates = self.reads.burst_check(host, session, profile);
+    pub fn burst_check(
+        &mut self,
+        host: &str,
+        session: &str,
+        spec: super::BurstSpec,
+    ) -> Vec<Update> {
+        let updates = self.reads.burst_check(host, session, spec);
         self.flush();
         updates
     }
@@ -462,6 +467,25 @@ impl Client {
 
     pub fn cancel_archive_transcript(&mut self) {
         self.reads.cancel_archive_transcript();
+    }
+
+    pub fn archive_report_support(&self, host: &str) -> Option<(super::HostStatus, Option<u64>)> {
+        self.reads.archive_report_support(host)
+    }
+
+    pub fn read_archive_report(
+        &mut self,
+        target: &Target,
+        path: &str,
+        generation: u64,
+    ) -> Vec<Update> {
+        let updates = self.reads.read_archive_report(target, path, generation);
+        self.flush();
+        updates
+    }
+
+    pub fn cancel_archive_report(&mut self) {
+        self.reads.cancel_archive_report();
     }
 
     /// See [`Reads::read_archived`].

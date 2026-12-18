@@ -128,18 +128,20 @@ fn block_row(block: &Target, b: &ArchivedBlock, p: &Palette) -> El {
             .color(p.muted),
     ];
     if let Some(report) = &b.report {
-        // The renderer opens it in the block's read-only chat, in the panel's File tab: Rune has
-        // report viewer is separate, so the path shows and does not open.
+        let target = block.clone();
         description.push(
             text(report.clone())
                 .key(block.key("archived-report"))
                 .role("link")
                 .label(format!("Report of {}", b.name))
                 .description(format!(
-                    "The report {} wrote, at {report} on host {}. The read-only report viewer is unavailable.",
-                    b.name, block.host
+                    "Opens the read-only report for {} in effort {} on host {}.",
+                    b.name, block.session, block.host
                 ))
-                .aria_disabled(true)
+                .focusable(true)
+                .press_on_return()
+                .focus_ring(2.0, -2.0, p.ring)
+                .on_press(move |s: &mut Shell, tx: &mut Tx| s.open_archived_report(&target, tx))
                 .font(XS.lh(18.0).family(rune::tok::Family::Mono))
                 .color(p.info)
                 .min_w(0.0)

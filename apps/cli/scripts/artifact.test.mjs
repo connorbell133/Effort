@@ -3,7 +3,7 @@ import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { createServer } from "node:net";
-import { createInterface } from "node:readline";
+import { ownerLines } from "../src/fixtures/ownerLines.ts";
 import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
@@ -235,7 +235,7 @@ createServer(socket => {
       connections.add(socket);
       socket.once("close", () => connections.delete(socket));
       socket.write('{"link":"down","engine":"typescript","version":1}\n');
-      createInterface({ input: socket }).on("line", line => {
+      ownerLines(socket).on("line", line => {
         const request = JSON.parse(line);
         if (request.op === "ping") {
           const operations = advertised ? ["checkout.touched"] : [];
@@ -311,9 +311,8 @@ createServer(socket => {
     const requests = [];
     let resolvesCaller = true;
     const owner = createServer(socket => {
-      socket.on("error", () => socket.destroy());
       socket.write('{"link":"up","engine":"typescript","version":1}\n');
-      createInterface({ input: socket }).on("line", line => {
+      ownerLines(socket).on("line", line => {
         const { id, op } = JSON.parse(line);
         requests.push(op);
         const operations = ["queue.cancel", "checkout.hold", "burst.create"];
@@ -362,7 +361,7 @@ createServer(socket => {
   const observerSocket = join(dir, "observer.sock");
   const observer = createServer(socket => {
     socket.write('{"link":"up","engine":"typescript-read"}\n');
-    createInterface({ input: socket }).once("line", line => {
+    ownerLines(socket).once("line", line => {
       const request = JSON.parse(line);
       socket.end(JSON.stringify({ id: request.id, result: { op: request.op } }) + "\n");
     });
@@ -395,7 +394,7 @@ createServer(socket => {
     let protocol = { version: 999, operations: [] };
     const owner = createServer(socket => {
       socket.write('{"link":"up","engine":"typescript"}\n');
-      createInterface({ input: socket }).on("line", line => {
+      ownerLines(socket).on("line", line => {
         const { id, op, params } = JSON.parse(line);
         attempted.push(op);
         const result = op === "caller.resolve" ? { effort: "Fixture" }

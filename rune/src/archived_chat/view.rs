@@ -1,9 +1,9 @@
 //! Closed chat: the shared recorded message and Tool Rows timeline without live controls.
-use rune::{El, LiveRegion, ScrollSpec, Tx, col, row, text};
+use rune::{El, LiveRegion, ScrollSpec, Tx, col, icon, row, text};
 
 use super::{ArchiveView, LoadState, ReadFailure, Unavailable};
 use crate::Shell;
-use crate::theme::{self, Palette, SM, SM_MEDIUM, XS};
+use crate::theme::{self, Palette, SM, SM_MEDIUM, XS, XS_MEDIUM};
 
 pub(crate) fn page(s: &Shell, archive: &ArchiveView, inset: f32, p: &Palette) -> El {
     let row_data = &archive.row;
@@ -49,21 +49,79 @@ pub(crate) fn page(s: &Shell, archive: &ArchiveView, inset: f32, p: &Palette) ->
             .truncate()
             .grow(1.0)
             .min_w(0.0),
-        )
+        );
+    let closed_at = crate::settings::archived::view::when(&row_data.closed_at);
+    let closed = format!("Closed {closed_at}. Read-only.");
+    let footer = col()
+        .w_full()
+        .px(theme::CHAT_LANE_INSET)
+        .pb(16.0)
+        .items_center()
         .child(
-            text("Closed")
-                .key(target.key("archived-closed"))
-                .description(format!(
-                    "Closed {}. {}",
-                    crate::settings::archived::view::when(&row_data.closed_at),
-                    if row_data.effort_live {
-                        "Effort is active."
-                    } else {
-                        "Effort is closed."
-                    }
-                ))
-                .font(XS)
-                .color(p.muted),
+            row()
+                .key(target.key("archived-read-only-footer"))
+                .w_full()
+                .max_w(s.appearance.prefs.chat_width.max_w())
+                .min_w(0.0)
+                .px(12.0)
+                .py(8.0)
+                .gap(8.0)
+                .center()
+                .radius(8.0)
+                .border(1.0, p.border)
+                .border_layout()
+                .fill(p.bg)
+                .child(icon(&theme::ARCHIVE, 14.0).color(p.muted).a11y_hidden())
+                .child(
+                    text(closed)
+                        .key(target.key("archived-closed"))
+                        .description(if row_data.effort_live {
+                            "Effort is active."
+                        } else {
+                            "Effort is closed."
+                        })
+                        .font(XS)
+                        .color(p.muted)
+                        .wrap()
+                        .min_w(0.0),
+                )
+                .children(s.archive_report_path(target).map(|path| {
+                    let name = path.rsplit('/').next().unwrap_or(path).to_owned();
+                    let target = target.clone();
+                    row()
+                        .gap(4.0)
+                        .center_y()
+                        .min_w(0.0)
+                        .child(text("report").font(XS).color(p.muted).a11y_hidden())
+                        .child(
+                            row()
+                                .key(target.key("archived-report-show"))
+                                .role("button")
+                                .label("Report")
+                                .description(format!("Opens the read-only report for {context}."))
+                                .focusable(true)
+                                .press_on_return()
+                                .focus_ring(2.0, -2.0, p.ring)
+                                .hover_fill(p.accent)
+                                .radius(4.0)
+                                .gap(4.0)
+                                .px(4.0)
+                                .center_y()
+                                .min_w(0.0)
+                                .child(icon(&theme::FILE_TEXT, 12.0).color(p.fg).a11y_hidden())
+                                .child(
+                                    text(name)
+                                        .font(XS_MEDIUM)
+                                        .color(p.fg)
+                                        .truncate()
+                                        .min_w(0.0)
+                                        .a11y_hidden(),
+                                )
+                                .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                                    s.open_archived_report(&target, tx)
+                                }),
+                        )
+                })),
         );
     let status = match &archive.state {
         LoadState::Loading => Some("Reading archived chat…"),
@@ -171,4 +229,5 @@ pub(crate) fn page(s: &Shell, archive: &ArchiveView, inset: f32, p: &Palette) ->
         })
         .child(header)
         .child(body)
+        .child(footer)
 }
