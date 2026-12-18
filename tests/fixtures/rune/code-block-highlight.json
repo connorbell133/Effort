@@ -656,14 +656,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 77,
-          "exactRanges": 4
+          "matching": 81,
+          "exactRanges": 5
         },
         "dark": {
-          "matching": 77,
-          "exactRanges": 4
+          "matching": 81,
+          "exactRanges": 5
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "ruby",
@@ -1354,14 +1355,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 61,
-          "exactRanges": 2
+          "matching": 63,
+          "exactRanges": 4
         },
         "dark": {
-          "matching": 61,
-          "exactRanges": 2
+          "matching": 63,
+          "exactRanges": 4
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "nix-function",
@@ -1372,14 +1374,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 76,
-          "exactRanges": 2
+          "matching": 83,
+          "exactRanges": 7
         },
         "dark": {
-          "matching": 76,
-          "exactRanges": 2
+          "matching": 83,
+          "exactRanges": 7
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "dart-class",
@@ -1538,14 +1541,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 81,
+          "matching": 86,
           "exactRanges": 18
         },
         "dark": {
-          "matching": 81,
+          "matching": 86,
           "exactRanges": 18
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "vue-binding",
@@ -1556,12 +1560,12 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 96,
-          "exactRanges": 16
+          "matching": 113,
+          "exactRanges": 18
         },
         "dark": {
-          "matching": 96,
-          "exactRanges": 16
+          "matching": 113,
+          "exactRanges": 18
         }
       }
     },
@@ -1574,14 +1578,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 63,
-          "exactRanges": 15
+          "matching": 75,
+          "exactRanges": 21
         },
         "dark": {
-          "matching": 63,
-          "exactRanges": 15
+          "matching": 75,
+          "exactRanges": 21
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "svelte-condition",
@@ -1592,12 +1597,12 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 87,
-          "exactRanges": 20
+          "matching": 92,
+          "exactRanges": 25
         },
         "dark": {
-          "matching": 87,
-          "exactRanges": 20
+          "matching": 92,
+          "exactRanges": 25
         }
       }
     },
@@ -1889,7 +1894,18 @@
         "$label"
       ],
       "expectDistinctStyles": true,
-      "expectNative": true
+      "expectNative": true,
+      "expectMetrics": {
+        "light": {
+          "matching": 93,
+          "exactRanges": 5
+        },
+        "dark": {
+          "matching": 93,
+          "exactRanges": 5
+        }
+      },
+      "expectInkParity": true
     },
     {
       "id": "swift-declaration-specifiers",
@@ -1978,7 +1994,18 @@
         "mutable"
       ],
       "expectDistinctStyles": true,
-      "expectNative": true
+      "expectNative": true,
+      "expectMetrics": {
+        "light": {
+          "matching": 103,
+          "exactRanges": 19
+        },
+        "dark": {
+          "matching": 103,
+          "exactRanges": 19
+        }
+      },
+      "expectInkParity": true
     },
     {
       "id": "java-object-type-declaration-context",
@@ -2270,7 +2297,17 @@
       "matchInk": [],
       "matchReference": [
         "=>"
-      ]
+      ],
+      "expectMetrics": {
+        "light": {
+          "matching": 190,
+          "exactRanges": 50
+        },
+        "dark": {
+          "matching": 190,
+          "exactRanges": 50
+        }
+      }
     },
     {
       "id": "markdown-link-reference-boundaries",

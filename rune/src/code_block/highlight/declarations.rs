@@ -196,7 +196,7 @@ pub(super) fn colors(
 ) -> Vec<Option<DeclarationInk>> {
     let js = matches!(language, "typescript" | "javascript" | "tsx" | "jsx");
     let typed = matches!(language, "java" | "csharp");
-    if !js && !typed && language != "ruby" {
+    if !js && !typed && !matches!(language, "ruby" | "lua") {
         return Vec::new();
     }
     let sequence = Sequence { source, tokens };
@@ -248,7 +248,7 @@ pub(super) fn colors(
             // TextMate's entity.name.function scope includes the singleton receiver and dot.
             colors[index + 1] = Some(DeclarationInk::Function);
             colors[index + 2] = Some(DeclarationInk::Function);
-        } else if (typed || language == "ruby")
+        } else if (typed || matches!(language, "ruby" | "lua"))
             && capture == "function.definition"
             && let Some(names) = parameters(&sequence, index + 1, typed)
         {

@@ -90,6 +90,17 @@ pub(super) fn refine(
             paint.push(offset..offset + text.len(), OPERATOR);
         }
         ("css", "number") => return css_dimensions(paint, text, offset),
+        ("nix", "string") => return nix_complete_strings(paint, text, offset),
+        ("nix", "property")
+            if neighbors.before.as_ref().is_some_and(|previous| {
+                previous.name == "punctuation.delimiter"
+                    && previous.text == "."
+                    && previous.gap.is_empty()
+            }) =>
+        {
+            paint.push(offset..offset + text.len(), (0x636363, 0xa3a3a3));
+        }
+
         ("php", "preproc") => return php_delimiters(paint, text, offset),
         ("php", "variable") => return leading_marker(paint, text, offset, b'$', VARIABLE),
         ("php", "operator") if matches!(text.trim_ascii_end(), "." | ".=" | "->") => {
@@ -994,6 +1005,38 @@ fn rust_split_string(
 
 /// The native CSS lexer can merge consecutive complete dimensions into a single numeric capture.
 /// Split only the reference grammar's recognized unit suffixes after complete decimal numbers.
+fn nix_complete_strings(paint: &mut Paint, text: &str, offset: usize) -> bool {
+    let mut ranges = Vec::new();
+    let mut at = 0;
+    while at < text.len() {
+        at += text[at..]
+            .bytes()
+            .take_while(u8::is_ascii_whitespace)
+            .count();
+        if at == text.len() {
+            break;
+        }
+        let Some(rest) = text[at..].strip_prefix('"') else {
+            return false;
+        };
+        let Some(end) = rest.find('"') else {
+            return false;
+        };
+        if rest[..end].contains('\\') || rest[..end].contains("${") {
+            return false;
+        }
+        let stop = at + 1 + end;
+        ranges.push((at, stop));
+        at = stop + 1;
+    }
+    for (start, stop) in ranges {
+        paint.push(offset + start..offset + start + 1, PUNCTUATION);
+        paint.push(offset + start + 1..offset + stop, STRING);
+        paint.push(offset + stop..offset + stop + 1, PUNCTUATION);
+    }
+    true
+}
+
 fn css_dimensions(paint: &mut Paint, text: &str, offset: usize) -> bool {
     let mut runs = Vec::new();
     let mut found_unit = false;
