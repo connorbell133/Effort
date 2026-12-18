@@ -1,0 +1,14 @@
+{
+  "hello": {
+    "request": {"id": 1, "op": "hello", "protocol": 1},
+    "reply": {"id": 1, "ok": {"protocol": 1, "ops": ["hello", "github"]}}
+  },
+  "github": {
+    "request": {"id": 2, "op": "github", "protocol": 1},
+    "ready": {"id": 2, "ok": {"cli": {"state": "ready", "version": "v2.74.1"}, "authentication": "ready"}},
+    "attention": {"id": 2, "ok": {"cli": {"state": "ready", "version": "v2.74.1"}, "authentication": "attention"}},
+    "missing": {"id": 2, "ok": {"cli": {"state": "missing", "version": null}, "authentication": "unknown"}},
+    "unknown": {"id": 2, "ok": {"cli": {"state": "unknown", "version": null}, "authentication": "unknown"}},
+    "timeout": {"id": 2, "error": "timeout"}
+  }
+}
