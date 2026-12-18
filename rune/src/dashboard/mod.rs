@@ -263,7 +263,7 @@ impl Dashboard {
         self.portfolio.extend(sessions.iter().map(|s| Listing {
             host: host.into(),
             name: s.id.clone(),
-            label: s.label.clone(),
+            label: s.label.clone().unwrap_or_else(|| s.id.clone()),
             effort: s.effort,
             project: s.project.clone(),
             project_name: s.project_name.clone(),

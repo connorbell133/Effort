@@ -625,6 +625,7 @@ impl Shell {
             super::Page::Notifications
             | super::Page::Agents
             | super::Page::Voice(_)
+            | super::Page::Effort(_)
             | super::Page::Archived(_) => None,
         }
     }

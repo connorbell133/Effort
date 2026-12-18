@@ -138,6 +138,7 @@ fn links_open_only_what_they_name_on_the_host_they_name() {
             host: "local".into(),
             id: "v1.2".into(),
             name: "v1.2".into(),
+            label: None,
             kind: SessionKind::Effort,
             workers: vec![],
             inbox: vec![],
