@@ -1216,7 +1216,7 @@ mod tests {
     #[test]
     #[ignore = "requires Node 24 or later for the isolated owner fixture"]
     fn committed_peer_setup_menu_is_conditional_and_details_are_selector_bound() {
-        use crate::tests::press;
+        use crate::tests::{press, rect};
         use rune::Key;
 
         let stage = Stage::new();
@@ -1262,6 +1262,10 @@ mod tests {
         rt.frame(0.0);
         assert!(has_state(&node(&tree(&rt), &trigger).unwrap(), "focused"));
 
+        let status_key = format!("{STUDIO}-status");
+        let closed_trigger = rect(&rt, &trigger);
+        let closed_status = rect(&rt, &status_key);
+
         // Reply correlation is scoped to both the original owner/revision and the exact request.
         rt.update(|s, _| {
             let live = s.live.as_mut().unwrap();
@@ -1281,13 +1285,22 @@ mod tests {
                     },
                 },
             );
-            let rows = vec![SetupItem {
-                id: "rex".into(),
-                label: "Studio Rex".into(),
-                required: true,
-                detail: "Studio checked".into(),
-                evidence: Some("Studio verified".into()),
-            }];
+            let rows = vec![
+                SetupItem {
+                    id: "rex".into(),
+                    label: "Studio Rex".into(),
+                    required: true,
+                    detail: "Studio checked".into(),
+                    evidence: Some("Studio verified".into()),
+                },
+                SetupItem {
+                    id: "github".into(),
+                    label: "Studio GitHub".into(),
+                    required: false,
+                    detail: "Synthetic optional check.".into(),
+                    evidence: None,
+                },
+            ];
             let mut old = selector.clone();
             old.revision += 1;
             state.peer_setup_reply("studio", &old, 77, Some(rows.clone()));
@@ -1306,6 +1319,26 @@ mod tests {
             "Studio Rex"
         );
         assert!(node(&tree(&rt), &format!("{SPARE}-setup-rex")).is_none());
+        let expanded_trigger = rect(&rt, &trigger);
+        let expanded_status = rect(&rt, &status_key);
+        let relative = |trigger: [f32; 4], status: [f32; 4]| {
+            [
+                trigger[0] + trigger[2] / 2.0 - status[0] - status[2] / 2.0,
+                trigger[1] + trigger[3] / 2.0 - status[1] - status[3] / 2.0,
+            ]
+        };
+        let closed = relative(closed_trigger, closed_status);
+        let expanded = relative(expanded_trigger, expanded_status);
+        assert!(
+            (expanded[0] - closed[0]).abs() <= 1.0 && (expanded[1] - closed[1]).abs() <= 1.0,
+            "adding setup details moved the More trigger relative to the identity: closed {closed:?}, expanded {expanded:?}"
+        );
+        let details = rect(&rt, &format!("{setup}-details"));
+        assert!((details[0] - expanded_status[0]).abs() <= 1.0);
+        assert!(
+            (details[0] + details[2] - expanded_trigger[0] - expanded_trigger[2]).abs() <= 1.0,
+            "Setup details must span the identity and control columns"
+        );
 
         act(&mut rt, &format!("{SPARE}-more"), Action::Click);
         rt.settle_all();
