@@ -8,6 +8,7 @@ pub mod composer;
 pub mod config;
 mod installed;
 pub mod recovery;
+pub mod run_window;
 pub mod transport;
 mod writes;
 
@@ -404,6 +405,8 @@ struct Link {
     app_audience: bool,
     archive_transcript_scope: bool,
     rex_up: bool,
+    /// Invalidates a Run still waiting for its durable receipt when this link goes away.
+    run_epoch: u64,
     /// Never reset, so a reply from an earlier connection matches nothing.
     last_id: u64,
     pending: HashMap<u64, (Read, u64)>,
@@ -452,6 +455,7 @@ pub struct Reads {
     outgoing: Vec<(String, String)>,
     journal: Option<recovery::Journal>,
     held: Vec<writes::Held>,
+    local_run_owner: Option<String>,
 }
 
 impl Reads {
@@ -460,8 +464,14 @@ impl Reads {
     }
 
     pub fn new(hosts: impl IntoIterator<Item = String>) -> Self {
+        let links: HashMap<_, _> = hosts.into_iter().map(|h| (h, Link::default())).collect();
+        let local_run_owner = links
+            .contains_key("local")
+            .then(run_window::local_owner)
+            .flatten();
         Self {
-            links: hosts.into_iter().map(|h| (h, Link::default())).collect(),
+            links,
+            local_run_owner,
             ..Self::default()
         }
     }
@@ -823,6 +833,7 @@ impl Reads {
             return vec![];
         };
         link.ping = None;
+        link.run_epoch = link.run_epoch.wrapping_add(1);
         link.operations.clear();
         link.archive_transcript_scope = false;
         for board in link.boards.values_mut() {
@@ -855,6 +866,7 @@ impl Reads {
                 vec![]
             }
             HostStatus::Ready if !up => {
+                link.run_epoch = link.run_epoch.wrapping_add(1);
                 // Rex-dependent reads in flight can no longer be answered.
                 for board in link.boards.values_mut() {
                     board.disconnected(Disconnect::Rex);
