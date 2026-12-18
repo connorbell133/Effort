@@ -163,8 +163,13 @@ impl Client {
         updates
     }
 
-    pub fn burst_check(&mut self, host: &str, session: &str, profile: &str) -> Vec<Update> {
-        let updates = self.reads.burst_check(host, session, profile);
+    pub fn burst_check(
+        &mut self,
+        host: &str,
+        session: &str,
+        spec: super::BurstSpec,
+    ) -> Vec<Update> {
+        let updates = self.reads.burst_check(host, session, spec);
         self.flush();
         updates
     }

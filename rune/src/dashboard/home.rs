@@ -30,6 +30,8 @@ pub struct Home {
     pub needs_you: usize,
     /// Queued bursts as (name, status): a cleanup preview reads them.
     pub queue: Vec<(String, String)>,
+    /// Checkout paths of queued bursts, so dependencies remain owner-scoped.
+    pub queued_checkouts: BTreeMap<String, String>,
     /// `home.orchestrator`: the lead's block ID.
     pub orchestrator: Option<String>,
     /// `home.at`, the Board's last activity when the portfolio does not say.
@@ -112,7 +114,12 @@ pub struct Checkout {
     pub branch: Option<String>,
     pub head: Option<String>,
     pub base: Option<String>,
+    pub base_commit: Option<String>,
     pub parent: Option<String>,
+    pub fork: Option<String>,
+    pub own: bool,
+    /// Whether the owner supplied all required nullable identity fields.
+    pub identity_complete: bool,
     pub made_by: Option<String>,
     pub writer: Option<String>,
     pub helpers: Vec<String>,
@@ -278,6 +285,17 @@ impl Home {
                 .flatten()
                 .filter_map(|q| Some((string(&q["name"])?, string(&q["status"])?)))
                 .collect(),
+            queued_checkouts: board["queue"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|q| {
+                    Some((
+                        string(&q["name"])?,
+                        string(&q["checkout"]).filter(|p| !p.is_empty())?,
+                    ))
+                })
+                .collect(),
             orchestrator: string(&board["orchestrator"]),
             at: string(&board["at"]),
             prs_at: board.get("prs_at").map(string),
@@ -363,7 +381,15 @@ fn checkout(c: &Value) -> Option<Checkout> {
         branch: string(&c["branch"]),
         head: string(&c["head"]),
         base: string(&c["base"]),
+        base_commit: string(&c["base_commit"]),
         parent: string(&c["parent"]),
+        fork: string(&c["fork"]),
+        own: c["own"] == true,
+        identity_complete: ["branch", "head", "parent", "base_commit"]
+            .iter()
+            .all(|k| c.get(k).is_some_and(|v| v.is_null() || v.is_string()))
+            && c.get("fork").is_none_or(|v| v.is_null() || v.is_string())
+            && c.get("own").is_none_or(Value::is_boolean),
         made_by: string(&c["made_by"]),
         writer: string(&c["writer"]),
         helpers: strings(&c["helpers"]),

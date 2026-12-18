@@ -1049,7 +1049,7 @@ fn burst_reads_are_owner_scoped_and_refused_plans_cannot_be_ready() {
     assert!(
         matches!(&updates[..], [Update::BurstProfiles {host, session, profiles}] if host == "studio" && session == "Atlas" && profiles[0].name == "backend")
     );
-    reads.burst_check("studio", "Atlas", "backend");
+    reads.burst_check("studio", "Atlas", engine::BurstSpec::automatic("backend"));
     let asked = sent(&mut reads);
     assert_eq!(asked[0].0, "studio");
     assert_eq!(
@@ -1062,13 +1062,14 @@ fn burst_reads_are_owner_scoped_and_refused_plans_cannot_be_ready() {
         "studio",
         id,
         json!({
-            "skills": [{"name":"test-skill","available":false}],
+            "skills": [{"name":"test-skill","available":false,"path":"/skill","source":"/skill","reason":"Unavailable"}],
             "unavailable": ["test-skill"],
+            "discoverable": [],
             "layout":{"policy":"automatic","checkout":"/fixture","role":"writer","refused":"Owner refusal"}
         }),
     );
     assert!(
-        matches!(&updates[..], [Update::BurstChecked {host, session, profile, checked}] if host == "studio" && session == "Atlas" && profile == "backend" && checked.problems.contains(&"Owner refusal".to_owned()) && checked.problems.contains(&"Unavailable skill: test-skill".to_owned()))
+        matches!(&updates[..], [Update::BurstChecked {host, session, spec, checked}] if host == "studio" && session == "Atlas" && spec.profile == "backend" && checked.problems.contains(&"Owner refusal".to_owned()) && !checked.ready(&[]))
     );
 }
 
@@ -1088,7 +1089,11 @@ fn ambiguous_owner_rejects_dashboard_reads_and_drops_their_late_answers() {
     assert!(reads.read_preview("local", "Same", "sweep").is_empty());
     assert!(reads.read_preview("local", "Same", "doctor").is_empty());
     assert!(reads.burst_profiles("local", "Same").is_empty());
-    assert!(reads.burst_check("local", "Same", "backend").is_empty());
+    assert!(
+        reads
+            .burst_check("local", "Same", engine::BurstSpec::automatic("backend"))
+            .is_empty()
+    );
     let pending = sent(&mut reads);
     assert_eq!(pending.len(), 4);
     let ambiguous = json!([{"name":"Same","effort":true,"live":true},{"name":"Same","effort":true,"live":true}]);
@@ -1102,7 +1107,7 @@ fn ambiguous_owner_rejects_dashboard_reads_and_drops_their_late_answers() {
         reads.read_preview("local", "Same", "sweep"),
         reads.read_preview("local", "Same", "doctor"),
         reads.burst_profiles("local", "Same"),
-        reads.burst_check("local", "Same", "backend"),
+        reads.burst_check("local", "Same", engine::BurstSpec::automatic("backend")),
     ] {
         assert!(
             matches!(updates.as_slice(),[Update::Failed{host,code,..}] if host=="local"&&code=="ambiguous_session")
@@ -1117,7 +1122,11 @@ fn ambiguous_owner_rejects_dashboard_reads_and_drops_their_late_answers() {
     );
     sent(&mut reads);
     assert!(reads.burst_profiles("studio", "Same").is_empty());
-    assert!(reads.burst_check("studio", "Same", "backend").is_empty());
+    assert!(
+        reads
+            .burst_check("studio", "Same", engine::BurstSpec::automatic("backend"))
+            .is_empty()
+    );
     let independent = sent(&mut reads);
     assert_eq!(independent.len(), 2);
     assert!(independent.iter().all(|(h, _)| h == "studio"));

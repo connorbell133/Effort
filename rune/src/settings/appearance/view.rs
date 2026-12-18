@@ -289,7 +289,7 @@ fn trigger(menu: Menu, open: bool, label: &str, shown: String, help: String, p: 
 
 /// `SelectTrigger size="sm"` (`min-h-7 px-2.5 gap-1.5 rounded-lg border-input`); the caller
 /// gives its width and press.
-pub(in crate::settings) fn select_trigger(
+pub(crate) fn select_trigger(
     key: &str,
     open: bool,
     label: &str,
@@ -405,7 +405,7 @@ pub fn options(s: &Shell, menu: Menu, p: &Palette) -> El {
 
 /// `SelectPopup align="end"` under the trigger keyed `anchor` (`sideOffset` 4, at least `min_w`
 /// wide, `p-1 rounded-lg dropdown-glass`). The caller gives its close.
-pub(in crate::settings) fn listbox(anchor: &str, label: &str, min_w: f32, p: &Palette) -> El {
+pub(crate) fn listbox(anchor: &str, label: &str, min_w: f32, p: &Palette) -> El {
     col()
         .key(format!("{anchor}-options"))
         .role("listbox")
@@ -430,7 +430,7 @@ pub(in crate::settings) fn listbox(anchor: &str, label: &str, min_w: f32, p: &Pa
 }
 
 /// A `SelectItem` (`min-h-7 px-2 py-1 rounded-sm`) keyed `key`; the caller gives its press.
-pub(in crate::settings) fn option(key: &str, title: String, chosen: bool, p: &Palette) -> El {
+pub(crate) fn option(key: &str, title: String, chosen: bool, p: &Palette) -> El {
     let option = row()
         .key(key.to_owned())
         .role("option")
