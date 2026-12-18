@@ -469,6 +469,55 @@ mod tests {
     }
 
     #[test]
+    fn edit_form_matches_the_reference_field_and_action_layout() {
+        let mut window = window(Editor::new(Change::Edit(fixture_host())));
+        window.frame(0.0);
+        let elements = window.elements();
+        let element = |suffix: &str| {
+            let key = format!("connections-local-host-studio-edit-{suffix}");
+            elements
+                .iter()
+                .find(|element| element.key.as_deref() == Some(key.as_str()))
+                .unwrap_or_else(|| panic!("missing {key}"))
+        };
+        let dialog = element("dialog").rect;
+        let close = element("cancel").rect;
+        let name = element("name");
+        let address = element("address");
+        let password = element("password");
+        let review = element("review");
+        assert_eq!(dialog[2], 576.0);
+        assert_eq!(name.rect[2..], [144.0, 32.0]);
+        assert_eq!(name.rect[0] + name.rect[2] + 12.0, address.rect[0]);
+        assert!(name.disabled && !address.disabled);
+        assert_eq!(password.rect[2], review.rect[2]);
+        assert_eq!(review.rect[3], 32.0);
+        assert_eq!(password.rect[0], review.rect[0]);
+        assert_eq!(close[2..], [28.0, 28.0]);
+        assert!(close[0] > dialog[0] + dialog[2] - 48.0);
+        assert!(close[1] < name.rect[1]);
+        assert!(elements.iter().any(|element| element.text.as_deref().is_some_and(|text| {
+            text.contains("Without a password on the host, anyone who can reach the address can act on it.")
+        })));
+        assert!(
+            elements
+                .iter()
+                .any(|element| element.text.as_deref().is_some_and(|text| {
+                    text.contains("The name follows the host's efforts and blocks after @")
+                }))
+        );
+        assert!(elements.iter().any(|element| {
+            element
+                .text
+                .as_deref()
+                .is_some_and(|text| text.contains("An address outside your tailnet needs one."))
+        }));
+        assert!(element("revision").rect[1] < review.rect[1]);
+        assert!(element("keep").rect[3] <= 18.0 && element("forget").rect[3] <= 18.0);
+        window.update(|state, _| assert!(state.confirmed.is_empty()));
+    }
+
+    #[test]
     fn add_requires_review_and_the_secure_input_hides_its_value() {
         let marker = "synthetic-password-for-headless-test";
         let mut editor = Editor::new(Change::Add);

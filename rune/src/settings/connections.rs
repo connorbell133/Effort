@@ -255,3 +255,62 @@ mod contract;
 mod editor;
 
 pub(crate) mod editing;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::{Cx, Env, Runtime};
+
+    #[test]
+    fn unreachable_connection_explains_the_recovery_and_retains_the_detail_row() {
+        let mut rt = Runtime::new(
+            (),
+            |_: &(), _: &mut Cx<()>| {
+                let palette = Palette::new(true);
+                let status = |state| ConnectionStatus {
+                    state,
+                    url: Some("http://127.0.0.1:4100".into()),
+                    ..ConnectionStatus::default()
+                };
+                col()
+                    .child(environment(
+                        "outpost",
+                        &status(ConnectionState::Down),
+                        None,
+                        None,
+                        true,
+                        false,
+                        &palette,
+                    ))
+                    .child(environment(
+                        "studio",
+                        &status(ConnectionState::Up),
+                        None,
+                        None,
+                        true,
+                        false,
+                        &palette,
+                    ))
+            },
+            (846.0, 300.0),
+            Env::new(false, 1.0),
+        );
+        rt.frame(0.0);
+        let elements = rt.elements();
+        let element = |key| {
+            elements
+                .iter()
+                .find(|element| element.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key}"))
+        };
+        let help = element("connections-local-host-outpost-help");
+        assert_eq!(
+            help.text.as_deref(),
+            Some("Check that Effort is running on this host and its saved address is correct.")
+        );
+        let unreachable = element("connections-local-host-outpost").rect;
+        let connected = element("connections-local-host-studio").rect;
+        assert!((unreachable[3] - connected[3] - 18.0).abs() < 0.5);
+        assert_eq!(connected[1], unreachable[1] + unreachable[3]);
+    }
+}
