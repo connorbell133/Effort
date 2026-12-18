@@ -171,6 +171,7 @@ impl Shell {
         if self.ask_leave(settings::Leave::Open(target.clone()), tx) {
             return;
         }
+        self.global_setup.close_page();
         self.dismiss_archived_chat();
         self.settings = None;
         if self.nav.open_target() != Some(&target) {
@@ -244,7 +245,7 @@ fn shell() -> AppSpec<Shell> {
             let installed = std::env::var("EFFORT_RUNE_ENGINE")
                 .map_or(engine::transport::bundled(), |v| v == "installed");
             if installed && s.live.is_none() {
-                s.global_setup.probe = Some(settings::setup::probe_tools);
+                s.global_setup.enable(wake.clone());
                 s.notes.listen(wake.clone());
                 s.listen_for_dictation(wake.clone());
                 let mut hosts = vec![("local".into(), engine::transport::installed_relay())];

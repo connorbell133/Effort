@@ -431,6 +431,7 @@ impl Shell {
         // under the modal in a window that stops drawing frames.
         tx.instant();
         let page = Page::Appearance(Box::new(appearance::Page::new(&self.appearance.prefs)));
+        self.global_setup.close_page();
         self.settings = Some(State::new(opener.into(), None, page));
         if let Some(target) = target {
             self.pick_settings(target);
@@ -447,7 +448,7 @@ impl Shell {
             return;
         }
         if let Some(state) = self.settings.take() {
-            self.global_setup.close_history();
+            self.global_setup.close_page();
             // Gone at once, as the route it stands for, not left fading in a still window.
             tx.instant();
             // `AppRouteModal`'s `finalFocus`: the opener with its ring after a keyboard (or
@@ -542,7 +543,7 @@ impl Shell {
         if section == Section::Setup {
             self.open_global_setup(tx);
         } else {
-            self.global_setup.close_history();
+            self.global_setup.close_page();
         }
         self.read_archive();
     }
