@@ -772,7 +772,7 @@ fn run_help_disambiguates_same_language_fences_and_recovers_saved_metadata() {
 #[test]
 fn explicit_run_and_receipt_use_the_same_worker_in_the_real_window() {
     use crate::tests::{labelled, open_by_keyboard, press, pump, read};
-    use rune::Key;
+    use rune::{Key, KeyEvent, Mods};
     use std::sync::Arc;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -829,9 +829,33 @@ fn explicit_run_and_receipt_use_the_same_worker_in_the_real_window() {
     let action = node(&tree(&rt), &button).unwrap();
     assert_control(&action, "Run in a new shell block", "working directory");
     assert!(!has_state(&action, "disabled"));
+    // The native Mac host restricts Tab to fields and lists when Keyboard navigation is off.
+    rt.set_full_keyboard_access(false);
     act(&mut rt, &button, Action::Focus);
+    let wrap = format!("{key}:wrap");
+    let copy = format!("{key}:copy");
+    for next in [&wrap, &copy] {
+        press(&mut rt, Key::Tab);
+        assert!(
+            has_state(&node(&tree(&rt), next).unwrap(), "focused"),
+            "Tab reaches {next}"
+        );
+    }
+    for next in [&wrap, &button] {
+        rt.key(KeyEvent {
+            key: Key::Tab,
+            mods: Mods {
+                shift: true,
+                ..Default::default()
+            },
+        });
+        rt.frame(0.0);
+        assert!(
+            has_state(&node(&tree(&rt), next).unwrap(), "focused"),
+            "Shift+Tab reaches {next}"
+        );
+    }
     assert!(!saved.exists(), "render and focus cannot dispatch Run");
-    assert!(has_state(&node(&tree(&rt), &button).unwrap(), "focused"));
     press(&mut rt, Key::Enter);
 
     let status = format!("{key}:run-status");
@@ -852,8 +876,12 @@ fn explicit_run_and_receipt_use_the_same_worker_in_the_real_window() {
         "Check receipt",
         "Sends no command.",
     );
-    act(&mut rt, &check, Action::Focus);
-    assert!(has_state(&node(&tree(&rt), &check).unwrap(), "focused"));
+    act(&mut rt, &copy, Action::Focus);
+    press(&mut rt, Key::Tab);
+    assert!(
+        has_state(&node(&tree(&rt), &check).unwrap(), "focused"),
+        "Tab reaches check"
+    );
     press(&mut rt, Key::Enter);
     let open = format!("{key}:run-open");
     pump(&mut rt, "correlated synthetic Run receipt", |nodes| {
@@ -869,8 +897,12 @@ fn explicit_run_and_receipt_use_the_same_worker_in_the_real_window() {
         "Open",
         "verified shell block \"block:opened\" in the original effort.",
     );
-    act(&mut rt, &open, Action::Focus);
-    assert!(has_state(&node(&tree(&rt), &open).unwrap(), "focused"));
+    act(&mut rt, &copy, Action::Focus);
+    press(&mut rt, Key::Tab);
+    assert!(
+        has_state(&node(&tree(&rt), &open).unwrap(), "focused"),
+        "Tab reaches open"
+    );
     press(&mut rt, Key::Enter);
     assert_eq!(
         read(&mut rt, |s| s.nav.open_target().cloned()),
