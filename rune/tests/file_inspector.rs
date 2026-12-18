@@ -520,10 +520,10 @@ fn markdown_source_and_rendered_share_the_current_files_scroll_offset() {
     };
     let offset = |rt: &Runtime<Harness>| rt.scroll_offset_f64(&scroll(rt)).unwrap().1;
     open(&mut rt);
-    seek(&mut rt, 400.0);
+    seek(&mut rt, 520.0);
     click(&mut rt, &studio, "file-source");
     assert!(
-        (offset(&rt) - 400.0).abs() < 1.0,
+        (offset(&rt) - 520.0).abs() < 1.0,
         "Source reset the File scroll"
     );
     seek(&mut rt, 650.0);

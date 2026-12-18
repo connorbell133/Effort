@@ -666,6 +666,12 @@ fn archived_report_opens_the_exact_owner_file_and_closes_independently_of_chat()
         .expect("File Markdown fences use the shared code block frame");
     let actions_key = actions["key"].as_str().unwrap();
     let base = actions_key.strip_suffix(":actions").unwrap();
+    let rendered_fill = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some(base))
+        .unwrap()
+        .fill;
     let wrap = format!("{base}:wrap");
     let copy = format!("{base}:copy");
     assert_eq!(node(&nodes, &wrap).unwrap()["name"], "Disable line wrap");
@@ -685,6 +691,49 @@ fn archived_report_opens_the_exact_owner_file_and_closes_independently_of_chat()
 
     act(&mut rt, &studio.key("file-source"), Action::Click);
     let source_key = studio.key("file-source-code");
+    let viewport = rect(&rt, &studio.key("file-content"));
+    let source = rect(&rt, &source_key);
+    // The actual Electron File source uses ChatMarkdown px-3/py-1, the shared
+    // code frame's 1pt border and 30pt header, then pre's 14.4pt/12.8pt inset.
+    assert!(
+        (source[0] - viewport[0] - 27.4).abs() < 0.2,
+        "source x: {source:?}"
+    );
+    assert!(
+        (source[1] - viewport[1] - 47.8).abs() < 0.2,
+        "source y: {source:?}"
+    );
+    let source_frame_prefix = studio.key("file-source-frame");
+    let frame = rt
+        .elements()
+        .into_iter()
+        .find(|el| {
+            el.key
+                .as_deref()
+                .is_some_and(|key| key.starts_with(&source_frame_prefix))
+        })
+        .expect("File source uses the shared code frame");
+    assert_eq!(frame.fill, rendered_fill);
+    assert!((frame.rect[0] - viewport[0] - 12.0).abs() < 0.2);
+    assert!((frame.rect[1] - viewport[1] - 4.0).abs() < 0.2);
+    assert!((frame.rect[2] - viewport[2] + 24.0).abs() < 0.2);
+    let source_frame = frame.key.unwrap();
+    let source_wrap = format!("{source_frame}:wrap");
+    let source_copy = format!("{source_frame}:copy");
+    let source_nodes = tree(&rt);
+    assert_eq!(
+        node(&source_nodes, &source_wrap).unwrap()["name"],
+        "Disable line wrap"
+    );
+    assert_eq!(
+        node(&source_nodes, &source_copy).unwrap()["name"],
+        "Copy code"
+    );
+    assert!(
+        !source_nodes
+            .iter()
+            .any(|n| n["name"] == "Run in a new shell block")
+    );
     let source_ink: Vec<_> = rt
         .frame_snapshot(0.0)
         .snapshot
@@ -703,6 +752,21 @@ fn archived_report_opens_the_exact_owner_file_and_closes_independently_of_chat()
             .iter()
             .any(|(_, color)| *color != source_ink[0].1),
         "Markdown source has no syntax color distinctions"
+    );
+    act(&mut rt, &source_wrap, Action::Click);
+    assert_eq!(
+        node(&tree(&rt), &source_wrap).unwrap()["name"],
+        "Wrap lines"
+    );
+    act(&mut rt, &source_wrap, Action::Click);
+    assert_eq!(
+        node(&tree(&rt), &source_wrap).unwrap()["name"],
+        "Disable line wrap"
+    );
+    act(&mut rt, &source_copy, Action::Click);
+    assert_eq!(
+        clipboard.text().map(|value| value.to_string()).as_deref(),
+        Some("# studio synthetic report\n\nFixture.\n\n```sh\nprintf fixture\n```")
     );
     assert!(
         !tree(&rt)
