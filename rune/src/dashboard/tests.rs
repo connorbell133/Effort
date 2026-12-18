@@ -1753,6 +1753,22 @@ for line in sys.stdin:
         wait(&mut rt, "synthetic exact owner Board", |nodes| {
             node(nodes, &scope.key("bursts-rest")).is_some_and(|row| row["name"] == "Completed (2)")
         });
+        // Even an exact-write-capable owner must not expose Retire Finished:
+        // its explicit block operation does not atomically require finished work.
+        act(&mut rt, &scope.key("bursts-menu"), Action::Click);
+        let finished_key = scope.key("bursts-retire-finished");
+        let finished = node(&tree(&rt), &finished_key).unwrap();
+        assert_eq!(finished["name"], "Retire finished (2)");
+        assert!(has_state(&finished, "disabled"));
+        assert!(
+            finished["description"]
+                .as_str()
+                .unwrap()
+                .contains("owner must verify finished eligibility")
+        );
+        assert!(!rt.accessibility_action(&finished_key, Action::Click, None));
+        assert!(!previews.exists() && writes().is_empty());
+        crate::tests::press(&mut rt, rune::Key::Escape);
         if matches!(mode, "success" | "unknown-recovery") {
             act(&mut rt, &scope.key("bursts-rest"), Action::Click);
             let nodes = tree(&rt);
