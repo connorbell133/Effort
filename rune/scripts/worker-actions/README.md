@@ -1,0 +1,21 @@
+# Local worker platform actions
+
+The Open in Rex helper uses the same layout and connected-client selection implementation as the Electron desktop. `open-in-rex.ts` checks the requested host, effort, and exact block against a fresh Board returned by the selected local owner before calling it. A namesake effort or a replacement block cannot pass that check. The existing Rex layout operation then resolves the exact block's session via `rex session inspect BLOCK_ID`; Board's `session` is a display label, not a Rex session ID.
+
+`main.ts` is the one-shot entry. The native caller supplies its already selected local owner relay argv as JSON in `RUNE_WORKER_OWNER`, and passes `host effort block` as three separate arguments. The adapter changes the final relay argument from `--connect` to `--connect-only`, waits up to six seconds for an owner link and six seconds for its Board request, and stops the disposable relay. The only platform action is the existing `openInRex` function, including its partial-effect, permission, and timeout feedback. A response is a single JSON record with `ok` and, on refusal, `message`. A nonzero process exit follows a refusal. Native integration must show this message without guessing whether an earlier layout step succeeded and must never retry automatically.
+
+The native packaging and UI registration are subsequent integration work. The preview can package this entry with `node scripts/worker-actions/bundle.mjs "$app/Contents/Resources/worker-actions"` from the Rune root. The resulting `bridge.mjs` runs under the same installed desktop runtime as the terminal helper. Invoke only from the current local worker action, disable while in flight, and bind the result to that exact host/effort/block. Remote and sample rows stay disabled. Existing sidebar, chat, dashboard, and lead Open in Rex controls should share that action and expose their current contextual IDs and action descriptions.
+
+## Stop / Retire owner operation
+
+Use the active host's existing `upkeep.preview` with `{ effort, action: "retire", block, exactBlock: true }` and its response's single resource. Engine `upkeepOperation.ts` verifies that `block` still matches after successor resolution; `retirePlanned` refuses the orchestrator and active queue claims. `UpkeepPlan` hashes the resolved effort/action/exact-block scope and resource identity. A preview resource ID is a SHA-256 digest, not a Rex block ID. The native confirmation should send the same parameters plus `expected: [{ id, fingerprint }]` from that scoped preview. An empty selection indicates nothing can retire, and a stale, kept, failed, empty, or mismatching outcome must not report success. A new exact block preview is required following a stale result. The shared native upkeep action receipt should bind effort, action, block, and exact mode, including host and the current Board identity. No direct Rex close or legacy unbound fallback is needed.
+
+## Tests
+
+Run from the checkout root after installing the existing desktop dependencies and building the client SDK:
+
+```sh
+node --test rune/scripts/worker-actions/*.test.ts apps/desktop/src/main/openInRex.test.ts
+```
+
+The tests supply fake Rex runners and a synthetic SDK owner process. They exercise exact owner selection, namesake hosts, stale and replaced blocks, remote disabled behavior, connect-only routing, client availability, permission feedback, and the shared existing layout and cleanup tests. No real Rex app or owner is needed. Native UI action hookup and a paired disposable Mac proof remain to be completed.
