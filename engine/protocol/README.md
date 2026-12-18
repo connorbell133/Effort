@@ -132,6 +132,10 @@ The `effort.create`, `effort.init`, and `project.lead.open` operations use a cal
 
 Look up a request with `provisioning.lookup`. `provisioning.resume` can complete bookkeeping only for an exact existing Rex creation. If the target could have been created without a recorded identity, the host returns `uncertain` for operator inspection and does not issue a second Rex create. Reusing an ID with different inputs is invalid.
 
+### Private owner folder selection
+
+`project.folders` is a v1 read on the selected private Node owner connection and works when Rex is down. Pass exactly `{ "path": string | null }`; null selects that owner's home. Absolute Unix paths are normalized lexically. No host field or routing suffix is interpreted. The owner lists one level of visible directories, including directory symlinks, and flags Git and Jujutsu checkouts. It uses its existing filesystem permissions. The reply carries the lexical path, parent (null at root), home, checkout flag, and immediate children. Match the selected owner connection and revision, request ID, browse generation, and returned path before using the result. The lookup is absent from browser and peer HTTP routes and does not authorize project creation.
+
 ## Portable operation contracts
 
 Copy just this directory and run `node --test portable.test.mjs` with Node 24.
