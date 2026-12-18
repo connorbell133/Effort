@@ -55,9 +55,14 @@ fn project_navigation_and_new_effort_use_owner_inspection_and_recovery() {
     assert_eq!(field["value"], root);
     let name = rect(&rt, "new-effort-name");
     let dir = rect(&rt, "new-effort-dir");
+    pump(
+        &mut rt,
+        "the owner advertises a configured model",
+        |nodes| node(nodes, "new-effort-harness:fixture-codex").is_some(),
+    );
     let model_panel = rect(&rt, "new-effort-model-panel");
-    assert_eq!([name[0], name[2], name[3]], [552.0, 448.0, 28.0]);
-    assert_eq!([dir[0], dir[2], dir[3]], [552.0, 448.0, 28.0]);
+    assert_eq!(name, [553.0, 147.0, 446.0, 26.0]);
+    assert_eq!(dir, [553.0, 251.0, 446.0, 26.0]);
     assert_eq!(
         [model_panel[0], model_panel[2], model_panel[3]],
         [552.0, 448.0, 192.0]
@@ -276,12 +281,31 @@ fn recent_directories_follow_live_local_boards_and_can_be_picked_without_launchi
         }),
         expected
     );
+    // The renderer anchors the popup to the input inside its one-point frame.
+    assert_eq!(rect(&rt, "new-effort-dir"), [553.0, 251.0, 446.0, 26.0]);
+    assert!(node(&tree(&rt), "new-effort-model-panel").is_none());
+    assert!(node(&tree(&rt), "new-effort-harness-default").is_none());
+    assert!(node(&tree(&rt), "new-effort-blocker").is_some());
+    assert_eq!(rect(&rt, "new-effort-start")[1], 374.0);
+    // A late catalog can place an interactive model row underneath the open popup.
+    rt.update(|s, _| {
+        s.provision.agents.push(("claude".into(), "claude".into()));
+        s.provision.catalogs.insert(
+            "claude".into(),
+            Catalog {
+                models: vec![("fixture".into(), "Fixture".into())],
+                efforts: vec![],
+            },
+        );
+    });
+    rt.frame(0.0);
     act(&mut rt, "new-effort-dir", Action::Focus);
     crate::tests::press(&mut rt, rune::Key::Down);
     let list = node(&tree(&rt), "new-effort-recent-options").unwrap();
     assert_eq!(list["role"], "list-box");
     let pane = rect(&rt, "new-effort-dir");
     let options = rect(&rt, "new-effort-recent-options");
+    assert_eq!(options, [553.0, 281.0, 446.0, 178.0]);
     assert_eq!(options[2], pane[2]);
     assert_eq!(options[1], pane[1] + pane[3] + 4.0);
     let option = "new-effort-recent:local:%2Ffixture%2Fatlas%2Ftools";
