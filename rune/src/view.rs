@@ -919,15 +919,28 @@ fn sidebar_popup(s: &Shell, width: f32, p: &Palette) -> El {
                     .a11y_hidden(),
             );
         }
-        popup = popup.child(menu_item(
+        let picker_available = s.live.is_some();
+        let mut add = menu_item(
             "sidebar-scope-add-project".into(),
             "Add project…",
-            format!("Opens the project folder picker for this sidebar. {UNAVAILABLE}"),
+            if picker_available {
+                "Open the project folder picker for This Mac or a connected desktop host.".into()
+            } else {
+                format!("Opens the project folder picker for this sidebar. {UNAVAILABLE}")
+            },
             &theme::PLUS,
             p.fg,
             p.muted,
             p,
-        ));
+        );
+        if picker_available {
+            add = add
+                .aria_disabled(false)
+                .opacity(1.0)
+                .press_on_return()
+                .on_press(|s: &mut Shell, tx: &mut Tx| s.open_add_project_from_sidebar(tx));
+        }
+        popup = popup.child(add);
     } else if let Some(target) = &s.sidebar.bursts_menu {
         let current_show = s.sidebar_show();
         let current_sort = s.sidebar.sort.unwrap_or(Sort::Status);
