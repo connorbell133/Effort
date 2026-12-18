@@ -868,6 +868,15 @@ export class ServiceModel {
     }
     return { ok: true } as const;
   }
+  async finalHandoff(effort: string) {
+    const { handoffSnapshot } = await import("./handoffSnapshot.ts");
+    return handoffSnapshot(effort, async () => {
+      if (!this.link.up) return this.sessionRows;
+      const rows = await sessionInventory(this.link.request.bind(this.link));
+      if (rows.some(row => typeof row.label !== "string")) throw Error("Invalid Rex session inventory");
+      return rows;
+    });
+  }
   async query(q: Bag): Promise<unknown> {
     switch (q.op) {
       case "ping":
@@ -1231,6 +1240,7 @@ export async function serveCommand(args: string[]) {
               return import("./harnessReads.ts").then(({ discoverHarness }) =>
                 discoverHarness(request, block => model.query({ op: "block", block, method: "process" })));
             case "block.diff": return blockDiff(request.params, disconnected.signal);
+            case "handoff.snapshot": return model.finalHandoff(request.params.effort);
             case "archived.screen": return archivedScreen(stateDir, request.params.block);
             case "setup.skills":
             case "effort.diagnosis":
