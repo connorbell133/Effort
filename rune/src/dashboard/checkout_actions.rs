@@ -1,6 +1,6 @@
 //! The checkout map's owner-scoped action menu, explicit confirmation, and journal recovery.
 
-use rune::{El, Tx, col, icon, row, text};
+use rune::{El, TextEdit, Tx, col, icon, row, text, text_input};
 
 use super::{
     checkout_action::{Action, Selection},
@@ -23,6 +23,7 @@ pub(super) struct Menu {
 pub(super) enum Dialog {
     Confirm {
         selection: Box<Selection>,
+        name: TextEdit,
         error: Option<String>,
     },
     Result {
@@ -151,7 +152,9 @@ fn current(s: &Shell, given: &Selection) -> bool {
 impl Shell {
     fn confirm_checkout_action(&mut self, given: &Selection) {
         let Some(Dialog::Confirm {
-            selection: shown, ..
+            selection: shown,
+            name,
+            ..
         }) = self.dashboard.checkout_dialog.as_ref()
         else {
             return;
@@ -159,6 +162,11 @@ impl Shell {
         if shown.as_ref() != given {
             return;
         }
+        let name = name.clone();
+        let Some(params) = given.request(given.action.needs_name().then_some(name.text.as_str()))
+        else {
+            return;
+        };
         let failure = if !current(self, given) {
             Some(
                 "The owner Board changed. Reopen the checkout menu to review the current identity.",
@@ -169,6 +177,7 @@ impl Shell {
         if let Some(reason) = failure {
             self.dashboard.checkout_dialog = Some(Dialog::Confirm {
                 selection: Box::new(given.clone()),
+                name,
                 error: Some(reason.into()),
             });
             return;
@@ -176,7 +185,7 @@ impl Shell {
         match self.live.as_mut().unwrap().client.submit(
             &given.owner.host,
             "checkout.action",
-            given.request(),
+            params,
         ) {
             Ok(id) => {
                 let opener = anchor(&given.viewer, &given.lane);
@@ -188,7 +197,7 @@ impl Shell {
                     owner: given.owner.clone(),
                     viewer: given.viewer.clone(),
                     path: given.path.clone(),
-                    title: format!("{}: {}", given.action.label(), given.name),
+                    title: format!("{}: {}", given.action.submit_label(), given.name),
                     opener: opener.clone(),
                     result: None,
                     since: None,
@@ -203,6 +212,7 @@ impl Shell {
             Err(_) => {
                 self.dashboard.checkout_dialog = Some(Dialog::Confirm {
                     selection: Box::new(given.clone()),
+                    name,
                     error: Some(
                         "Nothing was sent. Inspect existing recovery records before trying again."
                             .into(),
@@ -399,11 +409,12 @@ pub(crate) fn menu(s: &Shell, p: &Palette) -> Option<El> {
             // Both mutation choices share the same in-flight checkout. One recovery item cannot
             // be mistaken for a new merge or abandonment.
             let id = existing.id.clone();
+            let owner = Target::session(&existing.host, existing.params["effort"].as_str()?);
             let opener = anchor(&selected.viewer, &selected.lane);
             return Some(popup.child(row()
-                .key(item_key("checkout-menu-recovery", &selected.owner, &selected.path))
+                .key(item_key("checkout-menu-recovery", &owner, &selected.path))
                 .role("menuitem").label("Review checkout action")
-                .description(format!("Review the recorded checkout action for {} in {} on host {}. Sends no mutation.",selected.path,selected.owner.session,selected.owner.host))
+                .description(format!("Review the recorded checkout action for {} in {} on host {}. Sends no mutation.",selected.path,owner.session,owner.host))
                 .focusable(true).focus_fill(p.accent).hover_fill(p.accent).min_h(28.0).padding(6.0).radius(6.0)
                 .child(text("Review checkout action").font(SM).color(p.fg))
                 .on_press(move |s: &mut Shell, _: &mut Tx| {
@@ -444,10 +455,19 @@ pub(crate) fn menu(s: &Shell, p: &Palette) -> Option<El> {
                     s.dashboard.close_operator_popups();
                     s.dashboard.checkout_dialog = Some(Dialog::Confirm {
                         selection: Box::new(selected.clone()),
+                        name: TextEdit::default(),
                         error: None,
                     });
                     tx.focus(
-                        item_key("checkout-cancel", &selected.owner, &selected.path),
+                        item_key(
+                            if selected.action.needs_name() {
+                                "checkout-action-name"
+                            } else {
+                                "checkout-cancel"
+                            },
+                            &selected.owner,
+                            &selected.path,
+                        ),
                         false,
                     );
                 }
@@ -544,15 +564,23 @@ pub(crate) fn dialog(s: &Shell, p: &Palette) -> Option<El> {
     match dialog {
         Dialog::Confirm {
             selection: given,
+            name,
             error,
         } => {
             let owner = &given.owner;
             let path = &given.path;
-            let title = format!("{} {}", given.action.label(), given.name);
+            let title = format!("{} {}", given.action.submit_label(), given.name);
             let opener = anchor(&given.viewer, &given.lane);
             // A name-free action has only DialogHeader and DialogFooter in the renderer.
             let mut body = col()
-                .padding(24.0)
+                .key(item_key("checkout-action-header", owner, path))
+                .px(24.0)
+                .pt(24.0)
+                .pb(if given.action.needs_name() {
+                    12.0
+                } else {
+                    24.0
+                })
                 .gap(8.0)
                 .child(
                     text(title.clone())
@@ -586,6 +614,21 @@ pub(crate) fn dialog(s: &Shell, p: &Palette) -> Option<El> {
                         .wrap(),
                 );
             }
+            let valid_name =
+                !given.action.needs_name() || super::checkout_action::valid_name(name.text.trim());
+            let name_panel=given.action.needs_name().then(|| {
+                let edit=given.clone();let submit=given.clone();
+                col().key(item_key("checkout-action-name-panel",owner,path)).px(24.0).pt(4.0).pb(24.0).gap(6.0)
+                    .child(text("Name").font(SM_MEDIUM.lh(16.0)).color(p.fg))
+                    .child(text_input(name,SM).key(item_key("checkout-action-name",owner,path)).single_line().label("Name")
+                        .description(format!("Name the new fork from {path} for {} on host {}. One letter or digit followed by up to 63 letters, digits, dots, underscores or hyphens.",owner.session,owner.host))
+                        .max_len(64).h(28.0).px(9.0).border(1.0,p.input).border_layout().radius(8.0)
+                        .fill(if p.dark{p.input.alpha(p.input.a*0.32)}else{p.bg}).color(p.fg)
+                        .on_edit_opt(move |s:&mut Shell|match &mut s.dashboard.checkout_dialog {
+                            Some(Dialog::Confirm{selection,name,..}) if selection.as_ref()==&edit=>Some(name),_=>None,
+                        })
+                        .on_submit(move |s:&mut Shell,_:&mut Tx|s.confirm_checkout_action(&submit)))
+            });
             let close_to = opener.clone();
             let cancel_callback = move |s: &mut Shell, tx: &mut Tx| {
                 s.dashboard.checkout_dialog = None;
@@ -620,12 +663,12 @@ pub(crate) fn dialog(s: &Shell, p: &Palette) -> Option<El> {
                 .on_press(cancel_callback);
             let selected = given.clone();
             let confirm = row().key(item_key(&format!("checkout-confirm-{}",given.action.op()),owner,path))
-                .role("button").label(given.action.label())
-                .description(format!("Confirm {} of {} in {} on host {} against the checked owner identity. {} No automatic retry.",given.action.label(),path,owner.session,owner.host,given.summary()))
+                .role("button").label(given.action.submit_label())
+                .description(format!("Confirm {} of {} in {} on host {} against the checked owner identity. {} {} No automatic retry.",given.action.submit_label(),path,owner.session,owner.host,given.summary(),if !valid_name{"Enter a valid fork name first."}else{""}))
                 .focusable(true).focus_ring(2.0,-2.0,p.ring).h(32.0).px(12.0).center_y().radius(8.0)
                 .fill(if given.action == Action::Abandon {p.destructive} else {p.fg})
-                .child(text(given.action.label()).font(SM_MEDIUM).color(if given.action == Action::Abandon {rune::Color::WHITE} else {p.bg}));
-            let confirm = if refusal.is_some() {
+                .child(text(given.action.submit_label()).font(SM_MEDIUM).color(if given.action == Action::Abandon {rune::Color::WHITE} else {p.bg}));
+            let confirm = if refusal.is_some() || !valid_name {
                 confirm.aria_disabled(true).opacity(0.64)
             } else {
                 confirm
@@ -634,6 +677,7 @@ pub(crate) fn dialog(s: &Shell, p: &Palette) -> Option<El> {
             Some(overlay(
                 frame(owner, path, &title, opener, p)
                     .child(body)
+                    .children(name_panel)
                     .child(
                         super::view::footer(
                             p,

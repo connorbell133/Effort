@@ -10,15 +10,19 @@ use crate::model::Target;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Action {
+    Fork,
+    CatchUp,
     MergeBack,
     Abandon,
 }
 
 impl Action {
-    pub const ALL: [Action; 2] = [Self::MergeBack, Self::Abandon];
+    pub const ALL: [Action; 4] = [Self::Fork, Self::CatchUp, Self::MergeBack, Self::Abandon];
 
     pub fn op(self) -> &'static str {
         match self {
+            Self::Fork => "fork",
+            Self::CatchUp => "catch-up",
             Self::MergeBack => "merge-back",
             Self::Abandon => "abandon",
         }
@@ -26,6 +30,8 @@ impl Action {
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::Fork => "Fork…",
+            Self::CatchUp => "Catch up",
             Self::MergeBack => "Merge back",
             Self::Abandon => "Abandon",
         }
@@ -33,6 +39,12 @@ impl Action {
 
     pub fn description(self) -> &'static str {
         match self {
+            Self::Fork => {
+                "Make a new checkout and branch from this one's last commit, for a new burst to work in."
+            }
+            Self::CatchUp => {
+                "Merge what this checkout's base gained into it. Conflicts are listed and nothing changes."
+            }
             Self::MergeBack => "Merge this fork into its parent's branch, locally.",
             Self::Abandon => {
                 "Remove this checkout from the map and save its work on a branch or Jujutsu bookmark."
@@ -40,16 +52,46 @@ impl Action {
         }
     }
 
+    pub fn submit_label(self) -> &'static str {
+        if self == Self::Fork {
+            "Fork"
+        } else {
+            self.label()
+        }
+    }
+
+    pub fn needs_name(self) -> bool {
+        self == Self::Fork
+    }
+
+    fn maker(self) -> bool {
+        self != Self::Fork
+    }
+
     fn valid(self, checkout: &Checkout) -> bool {
         if !checkout.identity_complete
             || checkout.missing
-            || checkout.elsewhere.is_some()
             || !checkout.path.starts_with('/')
             || checkout.path.contains('\0')
-            || checkout.own
-            || checkout.kind == Kind::Main
-            || checkout.path == checkout.main
         {
+            return false;
+        }
+        if self == Self::Fork {
+            // The displayed effort may fork a checkout it knows, including its own main.
+            return checkout.kind != Kind::Folder;
+        }
+        if checkout.elsewhere.is_some() {
+            return false;
+        }
+        if self == Self::CatchUp {
+            return matches!(checkout.kind, Kind::Worktree | Kind::Jj)
+                && checkout
+                    .base
+                    .as_deref()
+                    .is_some_and(|base| !base.trim().is_empty() && !base.contains('\0'));
+        }
+        // Existing destructive actions must not touch an effort's own or main checkout.
+        if checkout.own || checkout.kind == Kind::Main || checkout.path == checkout.main {
             return false;
         }
         match self {
@@ -61,11 +103,12 @@ impl Action {
                 Some(name) => valid_name(name),
                 None => checkout.orphan,
             },
+            Self::Fork | Self::CatchUp => false,
         }
     }
 }
 
-fn valid_name(name: &str) -> bool {
+pub(super) fn valid_name(name: &str) -> bool {
     name.len() <= 64
         && name
             .as_bytes()
@@ -130,7 +173,7 @@ impl Selection {
             return None;
         }
         let path = &lane.checkout.path;
-        let maker = map::lane_effort(lane, &viewer.session, true);
+        let owner = map::lane_effort(lane, &viewer.session, action.maker());
         let records = homes.iter().filter(|h| h.host == lane.host).flat_map(|h| {
             h.checkouts
                 .iter()
@@ -138,25 +181,36 @@ impl Selection {
                 .filter(move |c| &c.path == path)
                 .map(move |c| (*h, c))
         });
-        // A conflicting claim must never choose the first project effort's record.
-        let candidates: Vec<_> = records.filter(|(_, c)| c.elsewhere.is_none()).collect();
-        if candidates
-            .iter()
-            .filter(|(_, c)| c.made_by.is_some() || c.fork.is_some())
-            .count()
-            > 1
-        {
-            return None;
-        }
-        let claim = candidates
-            .iter()
-            .find(|(_, c)| c.made_by.is_some() || c.fork.is_some());
-        let selected = match claim {
-            Some((home, _)) if lane.made_in.as_ref().is_some_and(|made| made != &home.name) => {
+        let selected = if !action.maker() {
+            // Fork uses the displayed effort when that Board knows the source, otherwise the
+            // map's first known effort. Never borrow a conflicting owner's merged identity.
+            let mut known = records.filter(|(home, _)| home.name == owner);
+            let selected = known.next()?;
+            if known.next().is_some() {
                 return None;
             }
-            Some(pair) => *pair,
-            None => candidates.into_iter().find(|(h, _)| h.name == maker)?,
+            selected
+        } else {
+            // A conflicting claim must never choose the first project effort's record.
+            let candidates: Vec<_> = records.filter(|(_, c)| c.elsewhere.is_none()).collect();
+            if candidates
+                .iter()
+                .filter(|(_, c)| c.made_by.is_some() || c.fork.is_some())
+                .count()
+                > 1
+            {
+                return None;
+            }
+            let claim = candidates
+                .iter()
+                .find(|(_, c)| c.made_by.is_some() || c.fork.is_some());
+            match claim {
+                Some((home, _)) if lane.made_in.as_ref().is_some_and(|made| made != &home.name) => {
+                    return None;
+                }
+                Some(pair) => *pair,
+                None => candidates.into_iter().find(|(h, _)| h.name == owner)?,
+            }
         };
         let (home, checkout) = selected;
         if !action.valid(checkout) {
@@ -180,8 +234,16 @@ impl Selection {
         format!("Branch: {branch} · Commit: {head} · Parent: {parent}")
     }
 
-    pub fn request(&self) -> Value {
-        json!({"effort":self.owner.session,"action":self.action.op(),"path":self.path,"expected":self.identity.params()})
+    pub fn request(&self, name: Option<&str>) -> Option<Value> {
+        let mut request = json!({"effort":self.owner.session,"action":self.action.op(),"path":self.path,"expected":self.identity.params()});
+        if self.action.needs_name() {
+            let name = name?.trim();
+            if !valid_name(name) {
+                return None;
+            }
+            request["name"] = name.into();
+        }
+        Some(request)
     }
 }
 
@@ -238,7 +300,7 @@ mod tests {
         .unwrap();
         assert_eq!(s.owner, Target::session("local", "owner"));
         assert_eq!(
-            s.request(),
+            s.request(None).unwrap(),
             json!({"effort":"owner","action":"merge-back","path":"/fixture/fork","expected":{"main":"/fixture","branch":"feature","head":"head","parent":"/fixture","baseCommit":"base","fork":"feature"}})
         );
         let changed = board("local", "owner", checkout(json!({"head":"updated"})));
@@ -294,5 +356,67 @@ mod tests {
             )
             .is_some()
         );
+    }
+    #[test]
+    fn fork_uses_the_viewers_known_source_while_catch_up_uses_the_maker() {
+        let viewer = board(
+            "local",
+            "viewer",
+            checkout(
+                json!({"made_by":null,"fork":null,"head":"viewer-tip","elsewhere":{"effort":"maker","what":"its burst"}}),
+            ),
+        );
+        let maker = board("local", "maker", checkout(json!({"head":"maker-tip"})));
+        let remote = board("studio", "viewer", checkout(json!({"head":"remote-tip"})));
+        let homes = [&viewer, &maker, &remote];
+        let lanes = map::lanes(&homes);
+        let lane = lanes.iter().find(|l| l.host == "local").unwrap();
+        let target = Target::session("local", "viewer");
+        let fork = Selection::resolve(&target, lane, &homes, Action::Fork).unwrap();
+        assert_eq!(fork.owner, target);
+        assert_eq!(
+            fork.request(Some("  fixture-fork  ")).unwrap()["expected"]["head"],
+            "viewer-tip"
+        );
+        assert_eq!(
+            fork.request(Some("  fixture-fork  ")).unwrap()["name"],
+            "fixture-fork"
+        );
+        for invalid in ["", "bad/name", "-bad", "hello world"] {
+            assert!(fork.request(Some(invalid)).is_none());
+        }
+        assert!(fork.request(None).is_none());
+        let catch = Selection::resolve(&target, lane, &homes, Action::CatchUp).unwrap();
+        assert_eq!(catch.owner, Target::session("local", "maker"));
+        let params = catch.request(None).unwrap();
+        assert_eq!(params["action"], "catch-up");
+        assert_eq!(params["expected"]["head"], "maker-tip");
+        assert!(params.get("name").is_none());
+    }
+
+    #[test]
+    fn fork_accepts_main_and_catch_up_requires_a_known_worktree_base() {
+        let main = checkout(
+            json!({"path":"/fixture","kind":"main","own":true,"fork":null,"made_by":null,"parent":null,"base":null,"base_commit":null}),
+        );
+        let fork = selected(Action::Fork, main.clone()).unwrap();
+        assert_eq!(fork.request(Some("feature-1")).unwrap()["path"], "/fixture");
+        assert!(selected(Action::CatchUp, main).is_none());
+        for invalid in [
+            json!({"missing":true}),
+            json!({"kind":"folder"}),
+            json!({"head":4}),
+        ] {
+            assert!(selected(Action::Fork, checkout(invalid)).is_none());
+        }
+        for invalid in [
+            json!({"missing":true}),
+            json!({"kind":"folder"}),
+            json!({"base":null}),
+            json!({"base":""}),
+        ] {
+            assert!(selected(Action::CatchUp, checkout(invalid)).is_none());
+        }
+        assert!(selected(Action::CatchUp, checkout(json!({"kind":"jj","own":true}))).is_some());
     }
 }

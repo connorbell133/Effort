@@ -2527,7 +2527,10 @@ for line in sys.stdin:
         def checkout_later(rid=request["id"], params=params):
             while os.path.exists(log + ".checkout-hold"):
                 time.sleep(0.02)
-            result = {"command":params["action"],"path":params["path"],"parent":None,"branch":"fixture","commit":"fixture","state":None,"conflicts":[],"output":{},"text":"Fixture checkout result","exitCode":0}
+            parent = params["path"] if params["action"] == "fork" else None
+            path = "/w/fixture-fork" if parent else params["path"]
+            output = {"name":params["name"],"path":path,"parent":parent} if parent else {}
+            result = {"command":params["action"],"path":path,"parent":parent,"branch":"fixture","commit":"fixture","state":None,"conflicts":[],"output":output,"text":"Fixture checkout result","exitCode":0}
             say({"version": 1, "id": rid, "result": result})
         threading.Thread(target=checkout_later, daemon=True).start()
     elif op == "upkeep.preview" and params["action"] in ("sweep", "retire"):
@@ -3834,7 +3837,7 @@ fn checkout_lane_actions_confirm_exact_identity_before_fake_owner_dispatch() {
         (bounds[2] - 186.109).abs() < 2.0,
         "checkout menu width {bounds:?}"
     );
-    assert_eq!(bounds[3], 159.0);
+    assert_eq!(bounds[3], 215.0);
     for key in [&copy, &chat, &changes] {
         assert!(node(&tree(&rt), key).is_some_and(|n| {
             n["description"]
@@ -4341,4 +4344,158 @@ for line in sys.stdin:
     );
     assert_eq!(read(&mut rt, |s| s.drafts[&bw].text.clone()), draft);
     assert_eq!(read(&mut rt, |s| s.send_blocked(&bw)), None);
+}
+
+#[test]
+fn checkout_fork_and_catch_up_use_existing_owner_contract_with_checked_dialogs() {
+    let log = std::env::temp_dir().join(format!("rune-fork-catch-up-ui-{}", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let fixture = checkout_action_fixture();
+    let relay = [
+        "python3",
+        "-c",
+        ARCHIVE_RELAY,
+        log.to_str().unwrap(),
+        &fixture,
+    ]
+    .map(String::from);
+    let mut rt = window_sized((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.connect(
+            vec![("local".into(), relay.to_vec())],
+            std::sync::Arc::new(|| {}),
+        )
+    });
+    let atlas = Target::session("local", "atlas");
+    pump(&mut rt, "Atlas Board", |n| {
+        node(n, &atlas.key("session")).is_some()
+    });
+    act(&mut rt, &atlas.key("session"), Action::Focus);
+    press(&mut rt, Key::Enter);
+    let main = "/r/app";
+    let menu = model::item_key("checkout-menu", &atlas, "local:/r/app");
+    pump(&mut rt, "Main lane", |n| node(n, &menu).is_some());
+    act(&mut rt, &menu, Action::Click);
+    let fork = model::item_key("checkout-action-fork", &atlas, main);
+    assert!(node(&tree(&rt), &fork).is_some());
+    for action in ["catch-up", "merge-back", "abandon"] {
+        assert!(
+            node(
+                &tree(&rt),
+                &model::item_key(&format!("checkout-action-{action}"), &atlas, main)
+            )
+            .is_none()
+        );
+    }
+    act(&mut rt, &fork, Action::Click);
+    let confirm = model::item_key("checkout-confirm-fork", &atlas, main);
+    let field = model::item_key("checkout-action-name", &atlas, main);
+    let cancel = model::item_key("checkout-cancel", &atlas, main);
+    assert_eq!(
+        rect(
+            &rt,
+            &model::item_key("checkout-action-dialog", &atlas, main)
+        ),
+        [384.0, 271.75, 512.0, 256.5]
+    );
+    assert_eq!(rect(&rt, &field), [409.0, 410.25, 462.0, 28.0]);
+    assert!(node(&tree(&rt), &confirm).is_some_and(|n| has_state(&n, "disabled")));
+    act(&mut rt, &field, Action::Focus);
+    press(&mut rt, Key::Text("bad/name".into()));
+    assert!(node(&tree(&rt), &confirm).is_some_and(|n| has_state(&n, "disabled")));
+    assert!(!log.exists());
+    act(&mut rt, &cancel, Action::Click);
+    act(&mut rt, &menu, Action::Click);
+    act(&mut rt, &fork, Action::Click);
+    act(&mut rt, &field, Action::Focus);
+    press(&mut rt, Key::Text("fixture-fork".into()));
+    assert!(node(&tree(&rt), &confirm).is_some_and(|n| !has_state(&n, "disabled")));
+    assert!(!log.exists());
+    act(&mut rt, &confirm, Action::Click);
+    pump(&mut rt, "Exact named fork result", |n| {
+        node(
+            n,
+            &model::item_key("checkout-action-toast-item", &atlas, main),
+        )
+        .is_some_and(|n| n["name"] == "Fixture checkout result")
+    });
+    let records = || {
+        std::fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let first = records();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0]["effort"], "atlas");
+    assert_eq!(first[0]["path"], main);
+    assert_eq!(first[0]["action"], "fork");
+    assert_eq!(first[0]["name"], "fixture-fork");
+    assert_eq!(first[0]["expected"]["main"], main);
+    assert!(first[0].get("requestId").is_none());
+    let id = read(&mut rt, |s| {
+        s.live
+            .as_ref()
+            .unwrap()
+            .client
+            .submissions()
+            .iter()
+            .find(|e| e.op == "checkout.action" && e.params["action"] == "fork")
+            .unwrap()
+            .id
+            .clone()
+    });
+    act(
+        &mut rt,
+        &model::item_key("checkout-recovery-open", &atlas, &id),
+        Action::Click,
+    );
+    act(
+        &mut rt,
+        &model::item_key("checkout-dismiss-recovery", &atlas, main),
+        Action::Click,
+    );
+    let path = "/w/login";
+    let menu = model::item_key("checkout-menu", &atlas, "local:/w/login");
+    act(&mut rt, &menu, Action::Click);
+    act(
+        &mut rt,
+        &model::item_key("checkout-action-catch-up", &atlas, path),
+        Action::Click,
+    );
+    assert_eq!(
+        rect(
+            &rt,
+            &model::item_key("checkout-action-dialog", &atlas, path)
+        ),
+        [384.0, 304.75, 512.0, 190.5]
+    );
+    assert!(
+        node(
+            &tree(&rt),
+            &model::item_key("checkout-action-name", &atlas, path)
+        )
+        .is_none()
+    );
+    act(
+        &mut rt,
+        &model::item_key("checkout-confirm-catch-up", &atlas, path),
+        Action::Click,
+    );
+    pump(&mut rt, "Exact Catch up result", |n| {
+        node(
+            n,
+            &model::item_key("checkout-action-toast-item", &atlas, path),
+        )
+        .is_some_and(|n| n["name"] == "Fixture checkout result")
+    });
+    let all = records();
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[1]["action"], "catch-up");
+    assert_eq!(all[1]["effort"], "atlas");
+    assert_eq!(all[1]["path"], path);
+    assert!(all[1].get("name").is_none() && all[1].get("requestId").is_none());
+    assert_eq!(all[1]["expected"]["head"], "fixture-tip");
+    let _ = std::fs::remove_file(log);
 }
