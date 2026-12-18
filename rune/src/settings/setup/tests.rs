@@ -157,6 +157,48 @@ fn sidebar_setup_guide_shares_required_status_and_opens_setup() {
     );
 }
 
+#[test]
+fn guide_shows_only_known_configured_linear_as_an_optional_issue() {
+    use crate::settings::setup_action_receipt::{Identity, Source};
+    let mut rt = window_sized((960.0, 600.0));
+    rt.update(|s, _| {
+        let setup = &mut s.global_setup;
+        setup.link = HostStatus::Ready;
+        setup.settle(
+            Instant::now(),
+            Some(Tools {
+                rex: true,
+                github: true,
+            }),
+        );
+        setup.actions.linear = Some((Source::Saved, Identity::Attention));
+    });
+    rt.frame(0.0);
+    assert_eq!(
+        node(&tree(&rt), "setup-guide-progress").unwrap()["description"],
+        "3/6"
+    );
+    act(&mut rt, "setup-guide", Action::Click);
+    let nodes = tree(&rt);
+    let issue = node(&nodes, "setup-guide-issue-linear").unwrap();
+    assert!(
+        issue["description"]
+            .as_str()
+            .unwrap()
+            .contains("Optional. Linear identity check failed")
+    );
+    rt.update(|s, _| s.global_setup.actions.linear = Some((Source::None, Identity::Optional)));
+    rt.frame(0.0);
+    assert!(node(&tree(&rt), "setup-guide-issue-linear").is_none());
+    // The open modal intentionally removes its background trigger from AX.
+    crate::tests::press(&mut rt, rune::Key::Escape);
+    assert!(node(&tree(&rt), "setup-guide-popup").is_none());
+    assert_eq!(
+        node(&tree(&rt), "setup-guide-progress").unwrap()["description"],
+        "3/5"
+    );
+}
+
 fn local_incident_reply(history: Value) -> Vec<Update> {
     let mut reads = Reads::new(["local".into(), "studio".into()]);
     assert!(reads.setup_incidents(1).is_some());
@@ -553,4 +595,150 @@ fn a_closed_or_reopened_incident_disclosure_ignores_old_answers() {
     ));
     state.history_answer(2, None);
     assert!(matches!(state.history, Some(History::Unavailable)));
+}
+
+#[test]
+fn actual_setup_controls_use_private_action_pipe_and_clear_the_secure_draft() {
+    use crate::settings::setup_action_receipt::{Identity, Source};
+    use crate::settings::setup_actions::SavedKey;
+    const CANDIDATE: &str = "fixture-credential-never-record";
+    let dir = std::env::temp_dir().join(format!("rune-setup-actions-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let runtime = dir.join("runtime");
+    let script = dir.join("setup-action-helper.js");
+    fs::write(
+        &runtime,
+        "#!/bin/sh\n[ \"$ELECTRON_RUN_AS_NODE\" = 1 ] || exit 91\nexec python3 \"$1\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(
+        &script,
+        include_str!("../../../../tests/fixtures/rune/settings/setup-action-process.py"),
+    )
+    .unwrap();
+
+    let mut rt = window_sized((1280.0, 900.0));
+    rt.update(|s, _| {
+        let state = &mut s.global_setup;
+        state.probe = Some(|| Tools {
+            rex: true,
+            github: true,
+        });
+        state.settle(
+            Instant::now(),
+            Some(Tools {
+                rex: true,
+                github: true,
+            }),
+        );
+        state.actions.inject(
+            move || Found::Helper {
+                runtime: runtime.clone(),
+                script: script.clone(),
+            },
+            Arc::new(|| {}),
+        );
+    });
+    rt.frame(0.0);
+
+    // A real subprocess, always using the fixture. Poll only until the matching
+    // receipt repaints the actual Setup view.
+    macro_rules! until {
+        ($condition:expr) => {{
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                rt.frame(0.0);
+                if $condition {
+                    break;
+                }
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }};
+    }
+    // Opening or explicitly refreshing the compact guide performs only the
+    // accepted local/GitHub checks. The private credential helper belongs to
+    // the full Setup page, where the secure editor and its actions are visible.
+    act(&mut rt, "setup-guide", Action::Click);
+    assert!(!dir.join("calls.txt").exists());
+    act(&mut rt, "setup-guide-check-again", Action::Click);
+    until!(node(&tree(&rt), "setup-guide-check-again").is_some_and(|n| !has_state(&n, "disabled")));
+    assert!(!dir.join("calls.txt").exists());
+    act(&mut rt, "setup-guide-open-setup", Action::Click);
+    assert!(node(&tree(&rt), "setup-guide-popup").is_none());
+    until!(node(&tree(&rt), "setup-linear-key").is_some());
+    assert_eq!(
+        fs::read_to_string(dir.join("calls.txt")).unwrap(),
+        "hello\n"
+    );
+    act(&mut rt, "setup-check-again", Action::Click);
+    until!(
+        node(&tree(&rt), "setup-status-linear").unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .contains("No key configured")
+    );
+    rt.update(|s, _| {
+        s.global_setup
+            .actions
+            .client
+            .keys()
+            .draft()
+            .replace_str(CANDIDATE);
+    });
+    rt.frame(0.0);
+    assert!(!format!("{:?}", tree(&rt)).contains(CANDIDATE));
+    act(&mut rt, "setup-linear-save-key", Action::Click);
+    until!(node(&tree(&rt), "setup-linear-refresh").is_some());
+    rt.update(|s, _| {
+        assert!(s.global_setup.actions.client.keys().draft().is_empty());
+        assert_eq!(
+            s.global_setup.actions.client.editor().saved(),
+            SavedKey::Saved
+        );
+        assert_eq!(
+            s.global_setup.actions.linear,
+            Some((Source::Saved, Identity::Ready))
+        );
+    });
+    act(&mut rt, "setup-linear-refresh", Action::Click);
+    until!(node(&tree(&rt), "setup-linear-refresh").is_none());
+
+    act(&mut rt, "setup-terminal-preview-github-auth", Action::Click);
+    until!(node(&tree(&rt), "setup-terminal-confirm").is_some_and(|n| !has_state(&n, "disabled")));
+    act(&mut rt, "setup-terminal-cancel", Action::Click);
+    assert!(node(&tree(&rt), "setup-terminal-confirm").is_none());
+    act(&mut rt, "setup-terminal-preview-github-auth", Action::Click);
+    until!(node(&tree(&rt), "setup-terminal-confirm").is_some_and(|n| !has_state(&n, "disabled")));
+    act(&mut rt, "setup-terminal-confirm", Action::Click);
+    until!(
+        node(&tree(&rt), "setup-action-status").is_some_and(|n| n["label"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Opened in Terminal"))
+            || fs::read_to_string(dir.join("calls.txt"))
+                .unwrap()
+                .contains("terminal.open\n")
+    );
+    // Wait for the one fake opener receipt before requesting removal.
+    until!(node(&tree(&rt), "setup-linear-remove-key").is_some_and(|n| !has_state(&n, "disabled")));
+    act(&mut rt, "setup-linear-remove-key", Action::Click);
+    act(&mut rt, "setup-linear-cancel-remove", Action::Click);
+    act(&mut rt, "setup-linear-remove-key", Action::Click);
+    act(&mut rt, "setup-linear-confirm-remove", Action::Click);
+    until!(
+        node(&tree(&rt), "setup-status-linear").unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .contains("Saved key removed")
+    );
+    act(&mut rt, "settings-section-appearance", Action::Click);
+    assert_eq!(
+        fs::read_to_string(dir.join("calls.txt")).unwrap(),
+        "hello\nlinear.status\nlinear.save\nlinear.refresh\nterminal.preview\nterminal.preview\nterminal.open\nlinear.remove\n"
+    );
+    assert!(!format!("{:?}", tree(&rt)).contains(CANDIDATE));
+    drop(rt);
+    fs::remove_dir_all(dir).unwrap();
 }

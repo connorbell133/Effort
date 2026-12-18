@@ -78,7 +78,7 @@ export async function saveLinearKey(value: unknown, store: KeyStore = keychainSt
   const key = await validateLinearKey(value);
   await store.write(key);
 }
-export async function manageLinearKey(value: unknown, remove: boolean) {
+export async function withLinearCredentialLock<T>(operation: () => Promise<T>): Promise<T> {
   // The adapter shares the saved account and lock path with compatibility desktop installations.
   const home = effortHome();
   mkdirSync(home, { recursive: true });
@@ -89,9 +89,15 @@ export async function manageLinearKey(value: unknown, remove: boolean) {
     { stdio: ["ignore", "ignore", "ignore", fd] });
     if (lock.status === 42) throw Error("Another credential change is in progress. Try again.");
     if (lock.status !== 0) throw Error("Keychain credential change could not acquire its lock.", { cause: lock.error });
-    if (remove) await keychainStore().remove();
-    else await saveLinearKey(value);
+    return await operation();
   } finally {
     closeSync(fd);
   }
+}
+
+export async function manageLinearKey(value: unknown, remove: boolean) {
+  return withLinearCredentialLock(async () => {
+    if (remove) await keychainStore().remove();
+    else await saveLinearKey(value);
+  });
 }

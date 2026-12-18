@@ -276,6 +276,7 @@ fn rows(home: &Value) -> Option<Rows> {
                 unfinished: block["unfinished"].as_str().is_some_and(|u| !u.is_empty()),
                 since: string(&block["since"]),
                 role: string(&block["role"]),
+                harness: string(&block["harness"]),
                 transcript: block["transcript"].as_str().is_some_and(|t| !t.is_empty()),
                 cwd: string(&block["cwd"]),
             })

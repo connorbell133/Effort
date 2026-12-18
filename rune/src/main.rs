@@ -3,6 +3,7 @@
 mod archived_chat;
 mod changes;
 mod code_block;
+mod composer;
 mod dashboard;
 mod engine;
 mod fixture;
@@ -37,6 +38,7 @@ use model::{Navigator, Selection, Target};
 pub struct Shell {
     nav: Navigator,
     drafts: HashMap<Target, TextEdit>,
+    composer: composer::Composer,
     /// Where each transcript was left above its end, restored when it mounts again.
     scroll: HashMap<Target, f32>,
     /// The effort or worker row whose actions menu is open.
@@ -110,6 +112,7 @@ impl Shell {
         Self {
             nav: fixture::navigator(&trace),
             drafts: HashMap::new(),
+            composer: Default::default(),
             scroll: HashMap::new(),
             menu: None,
             worker_selection: Default::default(),

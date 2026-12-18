@@ -3427,9 +3427,19 @@ for line in sys.stdin:
     let draft = "Private synthetic draft";
     rt.update(|s, _| s.drafts.entry(bw.clone()).or_default().text = draft.into());
     assert_eq!(read(&mut rt, |s| s.send_blocked(&bw)), None);
-    // Apply exactly the invalidation emitted by the owner protocol test: the old selection and
-    // draft cannot activate actions after this selector was removed on the studio connection.
+    // Both namesake hosts hold projected transcript records and action snapshots before the
+    // owner reports ambiguity. Only the now-unaddressable studio selector may be revoked.
     rt.update(|s, _| {
+        let live = s.live.as_mut().unwrap();
+        for (worker, effort) in [(&aw, &a), (&bw, &b)] {
+            live.transcript_pages.insert(worker.clone(), engine::TranscriptPage {
+                records: vec![serde_json::json!({"id":"fixture","role":"assistant","text":"Private fixture"})],
+                whole: true,
+            });
+            live.action_boards.insert(effort.clone(),serde_json::json!({"actions":[]}));
+        }
+        // Apply exactly the invalidation emitted by the owner protocol test: the old selection
+        // and draft cannot activate actions after this selector was removed on the studio connection.
         s.apply(vec![
             engine::Update::Sessions {
                 host: "studio".into(),
@@ -3442,7 +3452,12 @@ for line in sys.stdin:
                 },
                 code: "ambiguous_session".into(),
             },
-        ])
+        ]);
+        let live = s.live.as_ref().unwrap();
+        assert!(!live.transcript_pages.contains_key(&bw));
+        assert!(!live.action_boards.contains_key(&b));
+        assert!(live.transcript_pages.contains_key(&aw));
+        assert!(live.action_boards.contains_key(&a));
     });
     rt.frame(0.0);
     assert!(node(&tree(&rt), &bw.key("worker")).is_none());
@@ -3473,7 +3488,7 @@ for line in sys.stdin:
             id:"Alias".into(),label:Some("Shared label".into()),effort:true,live:true,project:None,project_name:None,last_activity:None,project_lead:false,
         }]},
         engine::Update::Workers { host:"studio".into(),session:"Alias".into(),rows:engine::Rows {
-            workers:vec![engine::WorkerRow { id:"block:worker".into(),name:"Worker A".into(),state:"idle".into(),accepted:false,unfinished:false,since:None,role:Some("agent".into()),transcript:false,cwd:None }],
+            workers:vec![engine::WorkerRow { id:"block:worker".into(),name:"Worker A".into(),state:"idle".into(),accepted:false,unfinished:false,since:None,role:Some("agent".into()),harness:None,transcript:false,cwd:None }],
             inbox:vec![],board:serde_json::json!({"name":"Alias","host":"local","blocks":[{"id":"block:worker","name":"Worker A","role":"agent","state":"idle"}]}),
         }}
     ]));
