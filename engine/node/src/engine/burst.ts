@@ -1,9 +1,11 @@
+import { connectionStoreFile } from "../shared/connectionProtocol.ts";
 import type { SkillCheck } from "../shared/effort.ts";
 import { projectConfig, projectIdentity } from "./projectConfig.ts";
 import { HARNESS_KINDS, storedProblems } from "../shared/settingsSchema.ts";
 import {
   existsSync,
   linkSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -77,6 +79,7 @@ export function loadBurst(
     if (initialize || (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     global = {};
   }
+  if (lstatSync(join(home, connectionStoreFile), { throwIfNoEntry: false })) delete global.hosts;
   const conf = merge(merge(merge(starter, global), mine), project?.burst ?? {});
   // The Checkout policy is per project and per effort: an effort's own setting is the more specific one.
   if (mine.checkout_policy) conf.checkout_policy = merge(conf.checkout_policy || {}, mine.checkout_policy);

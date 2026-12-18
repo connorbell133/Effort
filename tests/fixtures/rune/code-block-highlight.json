@@ -41,14 +41,15 @@
       ],
       "expectMetrics": {
         "light": {
-          "matching": 52,
+          "matching": 57,
           "exactRanges": 0
         },
         "dark": {
-          "matching": 52,
+          "matching": 57,
           "exactRanges": 0
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "shell",
@@ -169,7 +170,17 @@
       "expectDistinctStyles": false,
       "expectNative": false,
       "matchInk": [],
-      "expectInkParity": true
+      "expectInkParity": true,
+      "expectMetrics": {
+        "light": {
+          "matching": 20,
+          "exactRanges": 0
+        },
+        "dark": {
+          "matching": 20,
+          "exactRanges": 0
+        }
+      }
     },
     {
       "id": "plaintext-crlf",
@@ -178,7 +189,17 @@
       "expectDistinctStyles": false,
       "expectNative": false,
       "matchInk": [],
-      "expectInkParity": true
+      "expectInkParity": true,
+      "expectMetrics": {
+        "light": {
+          "matching": 18,
+          "exactRanges": 0
+        },
+        "dark": {
+          "matching": 18,
+          "exactRanges": 0
+        }
+      }
     },
     {
       "id": "empty-fence",
@@ -187,7 +208,17 @@
       "expectDistinctStyles": false,
       "expectNative": false,
       "matchInk": [],
-      "expectInkParity": true
+      "expectInkParity": true,
+      "expectMetrics": {
+        "light": {
+          "matching": 0,
+          "exactRanges": 0
+        },
+        "dark": {
+          "matching": 0,
+          "exactRanges": 0
+        }
+      }
     },
     {
       "id": "long-wrap",
@@ -202,14 +233,15 @@
       ],
       "expectMetrics": {
         "light": {
-          "matching": 189,
+          "matching": 196,
           "exactRanges": 1
         },
         "dark": {
-          "matching": 189,
+          "matching": 196,
           "exactRanges": 1
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "bidi-quoted",
@@ -289,14 +321,15 @@
       ],
       "expectMetrics": {
         "light": {
-          "matching": 77,
-          "exactRanges": 14
+          "matching": 79,
+          "exactRanges": 17
         },
         "dark": {
-          "matching": 77,
-          "exactRanges": 14
+          "matching": 79,
+          "exactRanges": 17
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "typescript-declarations",
@@ -307,11 +340,11 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 66,
+          "matching": 76,
           "exactRanges": 5
         },
         "dark": {
-          "matching": 66,
+          "matching": 76,
           "exactRanges": 5
         }
       }
@@ -343,14 +376,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 75,
+          "matching": 80,
           "exactRanges": 7
         },
         "dark": {
-          "matching": 75,
+          "matching": 80,
           "exactRanges": 7
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "jsx",
@@ -494,7 +528,8 @@
           "matching": 82,
           "exactRanges": 7
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "markdown",
@@ -530,7 +565,8 @@
           "matching": 49,
           "exactRanges": 5
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "toml",
@@ -541,14 +577,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 60,
-          "exactRanges": 5
+          "matching": 67,
+          "exactRanges": 6
         },
         "dark": {
-          "matching": 60,
-          "exactRanges": 5
+          "matching": 67,
+          "exactRanges": 6
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "xml",
@@ -721,14 +758,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 68,
-          "exactRanges": 3
+          "matching": 72,
+          "exactRanges": 10
         },
         "dark": {
-          "matching": 68,
-          "exactRanges": 3
+          "matching": 72,
+          "exactRanges": 10
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "graphql",
@@ -831,14 +869,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 42,
-          "exactRanges": 2
+          "matching": 73,
+          "exactRanges": 5
         },
         "dark": {
-          "matching": 42,
-          "exactRanges": 2
+          "matching": 73,
+          "exactRanges": 5
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "xml-elements",
@@ -993,12 +1032,12 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 68,
-          "exactRanges": 5
+          "matching": 71,
+          "exactRanges": 7
         },
         "dark": {
-          "matching": 68,
-          "exactRanges": 5
+          "matching": 71,
+          "exactRanges": 7
         }
       }
     },
@@ -1089,6 +1128,572 @@
         "dark": {
           "matching": 71,
           "exactRanges": 4
+        }
+      }
+    },
+    {
+      "id": "typescript-const-context",
+      "language": "ts",
+      "code": "export const direct = 1;\nlet mutable = direct;\nconst { item: alias } = record;\nconst [first] = list;\nconst asserted = value as const;\nconst /* note */ delayed = 3;\nfunction pick<const T>(value: T): T { return value; }\nconst enum Mode { Ready }\nfor (const item of items) { consume(item); }\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [
+        "direct",
+        "mutable",
+        "asserted",
+        "item of"
+      ],
+      "expectMetrics": {
+        "light": {
+          "matching": 194,
+          "exactRanges": 9
+        },
+        "dark": {
+          "matching": 194,
+          "exactRanges": 9
+        }
+      }
+    },
+    {
+      "id": "javascript-const-context",
+      "language": "js",
+      "code": "const label = \"sample\";\nlet changeable = label;\nconst { item } = record;\nvar old = 2;\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [
+        "label",
+        "changeable"
+      ],
+      "expectMetrics": {
+        "light": {
+          "matching": 64,
+          "exactRanges": 4
+        },
+        "dark": {
+          "matching": 64,
+          "exactRanges": 4
+        }
+      }
+    },
+    {
+      "id": "powershell-scoped",
+      "language": "pwsh",
+      "code": "# sample\n$global:sample = 2\n${display name} = \"example\"\n$items = @($global:sample, $true, $null, $_)\nWrite-Output $items\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [
+        "${display name}",
+        "$true",
+        "$null"
+      ],
+      "expectMetrics": {
+        "light": {
+          "matching": 91,
+          "exactRanges": 11
+        },
+        "dark": {
+          "matching": 91,
+          "exactRanges": 11
+        }
+      }
+    },
+    {
+      "id": "toml-key-context",
+      "language": "toml",
+      "code": "[metadata]\n\"display name\" = \"example\"\n'single' = \"sample\"\nconfig.name = \"demo\"\n[[entries]]\ncount = 2\n[package.details]\nenabled = true\n[\"quoted table\"]\nname = \"café\"\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [
+        "metadata",
+        "'single'",
+        "entries",
+        "package",
+        "details",
+        "\"quoted table\""
+      ],
+      "expectMetrics": {
+        "light": {
+          "matching": 141,
+          "exactRanges": 19
+        },
+        "dark": {
+          "matching": 141,
+          "exactRanges": 19
+        }
+      },
+      "expectInkParity": true
+    },
+    {
+      "id": "rust-split-escape",
+      "language": "rust",
+      "code": "fn sample() {\n    let text = \"say \\\"hi\\\" and \\\\ slash\";\n    let byte = b\"line\\n\";\n    let ch = '\\n';\n    let raw = r#\"raw \\\"#;\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [
+        "fn",
+        "\\\"",
+        "line",
+        "\\n"
+      ],
+      "expectMetrics": {
+        "light": {
+          "matching": 88,
+          "exactRanges": 23
+        },
+        "dark": {
+          "matching": 88,
+          "exactRanges": 23
+        }
+      },
+      "expectInkParity": true
+    },
+    {
+      "id": "cmake-target",
+      "language": "cmake",
+      "code": "# sample\ncmake_minimum_required(VERSION 3.20)\nproject(Sample LANGUAGES CXX)\nadd_library(sample STATIC sample.cpp)\ntarget_compile_features(sample PRIVATE cxx_std_20)\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 152,
+          "exactRanges": 5
+        },
+        "dark": {
+          "matching": 152,
+          "exactRanges": 5
+        }
+      },
+      "expectInkParity": true
+    },
+    {
+      "id": "cmake-options",
+      "language": "cmake",
+      "code": "set(NAME \"sample\")\noption(ENABLED \"Enable sample\" ON)\nif(ENABLED)\n  message(STATUS \"${NAME}\")\nendif()\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 72,
+          "exactRanges": 4
+        },
+        "dark": {
+          "matching": 72,
+          "exactRanges": 4
+        }
+      }
+    },
+    {
+      "id": "proto-message",
+      "language": "proto",
+      "code": "syntax = \"proto3\";\npackage sample;\nmessage Card {\n  string name = 1;\n  bool active = 2;\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 69,
+          "exactRanges": 4
+        },
+        "dark": {
+          "matching": 69,
+          "exactRanges": 4
+        }
+      },
+      "expectInkParity": true
+    },
+    {
+      "id": "proto-service",
+      "language": "protobuf",
+      "code": "// sample\nservice Cards {\n  rpc Read(CardRequest) returns (Card);\n}\nmessage CardRequest { int32 id = 1; repeated string tags = 2; }\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 107,
+          "exactRanges": 4
+        },
+        "dark": {
+          "matching": 107,
+          "exactRanges": 4
+        }
+      },
+      "expectInkParity": true
+    },
+    {
+      "id": "nix-let",
+      "language": "nix",
+      "code": "# sample\nlet name = \"café\"; count = 2;\nin { inherit name count; active = true; }\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 61,
+          "exactRanges": 2
+        },
+        "dark": {
+          "matching": 61,
+          "exactRanges": 2
+        }
+      }
+    },
+    {
+      "id": "nix-function",
+      "language": "nix",
+      "code": "{ pkgs, enabled ? false }:\nlet items = [ \"one\" \"two\" ];\nin if enabled then pkgs.lib.length items else 0\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 76,
+          "exactRanges": 2
+        },
+        "dark": {
+          "matching": 76,
+          "exactRanges": 2
+        }
+      }
+    },
+    {
+      "id": "dart-class",
+      "language": "dart",
+      "code": "// sample\nclass Card {\n  final int count = 2;\n  String label(String name) => \"café $name\";\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": false,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 13,
+          "exactRanges": 0
+        },
+        "dark": {
+          "matching": 13,
+          "exactRanges": 0
+        }
+      }
+    },
+    {
+      "id": "dart-function",
+      "language": "dart",
+      "code": "void main() {\n  var items = <String>[\"one\", \"two\"];\n  final active = items.isNotEmpty;\n  if (active) print(items.first);\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": false,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 52,
+          "exactRanges": 0
+        },
+        "dark": {
+          "matching": 52,
+          "exactRanges": 0
+        }
+      }
+    },
+    {
+      "id": "scala-case",
+      "language": "scala",
+      "code": "// sample\ncase class Card(name: String, count: Int)\nval item = Card(\"café\", 2)\n",
+      "expectDistinctStyles": true,
+      "expectNative": false,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 8,
+          "exactRanges": 0
+        },
+        "dark": {
+          "matching": 8,
+          "exactRanges": 0
+        }
+      }
+    },
+    {
+      "id": "scala-function",
+      "language": "scala",
+      "code": "def total(values: List[Int]): Int = {\n  values.filter(_ > 0).sum\n}\nval active = true\n",
+      "expectDistinctStyles": true,
+      "expectNative": false,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 25,
+          "exactRanges": 0
+        },
+        "dark": {
+          "matching": 25,
+          "exactRanges": 0
+        }
+      }
+    },
+    {
+      "id": "zig-function",
+      "language": "zig",
+      "code": "// sample\nconst std = @import(\"std\");\nfn label(name: []const u8) []const u8 {\n    return name;\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 77,
+          "exactRanges": 6
+        },
+        "dark": {
+          "matching": 77,
+          "exactRanges": 6
+        }
+      },
+      "expectInkParity": true
+    },
+    {
+      "id": "zig-struct",
+      "language": "zig",
+      "code": "const Card = struct {\n    count: u32,\n    active: bool = true,\n};\nconst card = Card{ .count = 2 };\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 71,
+          "exactRanges": 5
+        },
+        "dark": {
+          "matching": 71,
+          "exactRanges": 5
+        }
+      },
+      "expectInkParity": true
+    },
+    {
+      "id": "r-data",
+      "language": "r",
+      "code": "# sample\ncount <- 2\ncard <- list(name = \"café\", active = TRUE)\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 50,
+          "exactRanges": 1
+        },
+        "dark": {
+          "matching": 50,
+          "exactRanges": 1
+        }
+      },
+      "expectInkParity": true
+    },
+    {
+      "id": "r-function",
+      "language": "r",
+      "code": "total <- function(values) {\n  sum(values[values > 0])\n}\nvalues <- c(1, 2, 3)\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 62,
+          "exactRanges": 3
+        },
+        "dark": {
+          "matching": 62,
+          "exactRanges": 3
+        }
+      },
+      "expectInkParity": true
+    },
+    {
+      "id": "vue-component",
+      "language": "vue",
+      "code": "<script setup lang=\"ts\">\nconst label = \"café\";\n</script>\n<template><p>{{ label }}</p></template>\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 76,
+          "exactRanges": 18
+        },
+        "dark": {
+          "matching": 76,
+          "exactRanges": 18
+        }
+      }
+    },
+    {
+      "id": "vue-binding",
+      "language": "vue",
+      "code": "<template>\n  <button :disabled=\"!active\" @click=\"select\">{{ name }}</button>\n</template>\n<style scoped>button { color: red; }</style>\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 96,
+          "exactRanges": 16
+        },
+        "dark": {
+          "matching": 96,
+          "exactRanges": 16
+        }
+      }
+    },
+    {
+      "id": "svelte-component",
+      "language": "svelte",
+      "code": "<script>\n  let count = 2;\n</script>\n<button on:click={() => count += 1}>{count}</button>\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 61,
+          "exactRanges": 15
+        },
+        "dark": {
+          "matching": 61,
+          "exactRanges": 15
+        }
+      }
+    },
+    {
+      "id": "svelte-condition",
+      "language": "svelte",
+      "code": "{#if active}\n  <p class=\"sample\">{name}</p>\n{:else}\n  <p>Inactive</p>\n{/if}\n<style>.sample { color: red; }</style>\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 87,
+          "exactRanges": 20
+        },
+        "dark": {
+          "matching": 87,
+          "exactRanges": 20
+        }
+      }
+    },
+    {
+      "id": "wgsl-function",
+      "language": "wgsl",
+      "code": "// sample\nfn shade(value: f32) -> vec4<f32> {\n  return vec4<f32>(value, 0.0, 1.0, 1.0);\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 71,
+          "exactRanges": 10
+        },
+        "dark": {
+          "matching": 71,
+          "exactRanges": 10
+        }
+      }
+    },
+    {
+      "id": "wgsl-vertex",
+      "language": "wgsl",
+      "code": "struct Vertex { position: vec4<f32>, };\n@vertex fn main() -> @builtin(position) vec4<f32> {\n  return vec4<f32>(0.0, 0.0, 0.0, 1.0);\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 95,
+          "exactRanges": 11
+        },
+        "dark": {
+          "matching": 95,
+          "exactRanges": 11
+        }
+      }
+    },
+    {
+      "id": "powershell-automatic",
+      "language": "powershell",
+      "code": "# sample\n$script:name = \"demo\"\n${env:HOME}\n$items = @($false, $null, $_, $?, $PSVersionTable)\nWrite-Output $items\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [
+        "${env:HOME}",
+        "$false",
+        "$null",
+        "$PSVersionTable"
+      ],
+      "expectMetrics": {
+        "light": {
+          "matching": 92,
+          "exactRanges": 12
+        },
+        "dark": {
+          "matching": 92,
+          "exactRanges": 12
+        }
+      }
+    },
+    {
+      "id": "toml-table-paths",
+      "language": "toml",
+      "code": "[[products.items]]\nname = \"sample\"\n[\"quoted\".nested]\n'literal key' = 2\n[metadata]\ncreated = 2026-01-02T10:20:30Z\nlocal_time = 10:20:30\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 119,
+          "exactRanges": 14
+        },
+        "dark": {
+          "matching": 119,
+          "exactRanges": 14
+        }
+      },
+      "expectInkParity": true
+    },
+    {
+      "id": "zig-declarations",
+      "language": "zig",
+      "code": "pub fn main() void {\n    var count: u32 = 2;\n    count += 1;\n}\nconst State = enum { ready, waiting };\ntest \"sample\" { _ = State.ready; }\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [
+        "fn",
+        "var",
+        "enum",
+        "const"
+      ],
+      "expectMetrics": {
+        "light": {
+          "matching": 99,
+          "exactRanges": 6
+        },
+        "dark": {
+          "matching": 99,
+          "exactRanges": 6
+        }
+      }
+    },
+    {
+      "id": "powershell-special-names",
+      "language": "powershell",
+      "code": "# sample\n$names = @($args, $Error, $PID, $HOME, $PSItem)\n$symbols = @($_, $?, $$, $^)\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [],
+      "expectMetrics": {
+        "light": {
+          "matching": 59,
+          "exactRanges": 10
+        },
+        "dark": {
+          "matching": 59,
+          "exactRanges": 10
         }
       }
     }
