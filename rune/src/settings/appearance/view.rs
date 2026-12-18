@@ -304,6 +304,7 @@ pub(in crate::settings) fn select_trigger(
         .description(help)
         .expanded(open)
         .focusable(true)
+        .press_on_return()
         .no_focus_ring()
         .focus_ring(3.0, 0.0, p.ring.alpha(0.24))
         .h(28.0)

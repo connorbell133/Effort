@@ -75,6 +75,11 @@ fn without_the_helper_voice_says_it_is_unavailable_here() {
         // Neither can be pressed.
         assert!(!rt.accessibility_action(view::SELECT, Action::Click, None));
         assert!(!rt.accessibility_action(view::REFRESH, Action::Click, None));
+        // Even if the unavailable select is focused for inspection, Return cannot open it.
+        let _ = rt.accessibility_action(view::SELECT, Action::Focus, None);
+        rt.frame(0.0);
+        press(&mut rt, Key::Enter);
+        assert!(node(&tree(&rt), "voice-model-options").is_none());
         assert!(read(&mut rt, |s| s.mic.selection.is_none()));
     }
 }
@@ -273,7 +278,15 @@ fn voice_saves_the_global_model_the_mic_dictates_with_in_every_effort() {
     assert_eq!(sx + sw, rx + rw - 16.0);
 
     // The options: Whisper (chosen), then each installed model.
-    act(&mut rt, view::SELECT, Action::Click);
+    act(&mut rt, view::SELECT, Action::Focus);
+    press(&mut rt, Key::Enter);
+    assert!(node(&tree(&rt), "voice-model-options").is_some());
+    press(&mut rt, Key::Escape);
+    assert!(node(&tree(&rt), "voice-model-options").is_none());
+    act(&mut rt, view::SELECT, Action::Focus);
+    press(&mut rt, Key::Text(" ".into()));
+    assert!(node(&tree(&rt), "voice-model-options").is_some());
+    assert!(lines(&relay_log, "settings.set").is_empty());
     let nodes = tree(&rt);
     let options: Vec<String> = nodes
         .iter()

@@ -147,6 +147,81 @@ fn opened(size: (f32, f32), file: Option<&std::path::Path>) -> Runtime<Shell> {
     rt
 }
 
+#[test]
+fn settings_rows_reflow_inside_the_actual_modal_and_keep_control_focus() {
+    let mut rt = opened((1280.0, 800.0), None);
+    let key = Menu::ChatWidth.key();
+    let row_key = "appearance-chat-width-row";
+    let wide_row = rect(&rt, row_key);
+    let wide = rect(&rt, key);
+    assert!(wide_row[2] - 32.0 >= 512.0);
+    assert_eq!(wide_row[0] + wide_row[2] - wide[0] - wide[2], 16.0);
+    act(&mut rt, key, Action::Focus);
+    let resize = |rt: &mut Runtime<Shell>, width| {
+        rt.set_viewport((width, 800.0), 1.0);
+        for _ in 0..60 {
+            rt.frame(1.0 / 60.0);
+        }
+    };
+    // At 800pt the full 240pt Settings navigation remains, leaving a narrow content row even
+    // though the viewport is desktop-sized. The control stacks under its description.
+    resize(&mut rt, 800.0);
+    let narrow_row = rect(&rt, row_key);
+    let narrow = rect(&rt, key);
+    assert!(narrow_row[2] - 32.0 < 512.0);
+    assert_eq!(narrow[0] - narrow_row[0], 16.0);
+    assert!(narrow[1] - narrow_row[1] > wide[1] - wide_row[1]);
+    assert!(has_state(&node(&tree(&rt), key).unwrap(), "focused"));
+    // Crossing Settings' own md breakpoint shrinks its navigation to icons. At 720pt the
+    // actual content container is now wide enough to lay out horizontally again.
+    resize(&mut rt, 720.0);
+    let rail_row = rect(&rt, row_key);
+    let rail_control = rect(&rt, key);
+    assert!(rail_row[2] - 32.0 >= 512.0);
+    assert_eq!(
+        rail_row[0] + rail_row[2] - rail_control[0] - rail_control[2],
+        16.0
+    );
+    assert!(has_state(&node(&tree(&rt), key).unwrap(), "focused"));
+    resize(&mut rt, 800.0);
+    let repeated_row = rect(&rt, row_key);
+    let repeated = rect(&rt, key);
+    assert_eq!(repeated_row[2..], narrow_row[2..]);
+    assert_eq!(
+        [repeated[0] - repeated_row[0], repeated[1] - repeated_row[1]],
+        [narrow[0] - narrow_row[0], narrow[1] - narrow_row[1]]
+    );
+    assert!(has_state(&node(&tree(&rt), key).unwrap(), "focused"));
+    resize(&mut rt, 1280.0);
+    let restored_row = rect(&rt, row_key);
+    let restored = rect(&rt, key);
+    assert_eq!(restored_row[2..], wide_row[2..]);
+    assert_eq!(
+        [
+            restored[0] - restored_row[0],
+            restored[1] - restored_row[1],
+            restored[2],
+            restored[3]
+        ],
+        [
+            wide[0] - wide_row[0],
+            wide[1] - wide_row[1],
+            wide[2],
+            wide[3]
+        ]
+    );
+    assert!(has_state(&node(&tree(&rt), key).unwrap(), "focused"));
+    // Each normal activation toggles exactly once. Both keyboard paths remain available
+    // on the same control after repeated reflows and focus preservation.
+    press(&mut rt, Key::Enter);
+    assert!(node(&tree(&rt), &format!("{key}-option:wide")).is_some());
+    press(&mut rt, Key::Escape);
+    assert!(node(&tree(&rt), &format!("{key}-option:wide")).is_none());
+    act(&mut rt, key, Action::Focus);
+    press(&mut rt, Key::Text(" ".into()));
+    assert!(node(&tree(&rt), &format!("{key}-option:wide")).is_some());
+}
+
 fn private_file(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("rune-appearance-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
