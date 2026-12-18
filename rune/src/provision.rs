@@ -387,9 +387,8 @@ impl Shell {
             self.provision.form.name.text.is_empty(),
             self.provision.form.folder.text.is_empty(),
         ) {
-            (true, true) => return Some("Enter a name and working directory."),
-            (true, false) => return Some("Enter a name."),
-            (false, true) => return Some("Enter a working directory."),
+            (true, _) => return Some("Name the effort to start it."),
+            (false, true) => return Some("Choose a working directory to start it."),
             (false, false) => {}
         }
         self.name_problem()
