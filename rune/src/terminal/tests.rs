@@ -331,6 +331,77 @@ fn a_host_that_goes_away_ends_the_attachment_and_only_reconnect_attaches_again()
 }
 
 #[test]
+fn reconnect_focus_survives_a_first_frame_before_the_focus_request_is_committed() {
+    let log = scratch("reconnect-focus");
+    let mut rt = live("terminal.attach", Some(&log));
+    let a = Target::worker("local", "Atlas", "block:a");
+    pump(&mut rt, "the board", |n| {
+        node(n, &a.key("worker")).is_some()
+    });
+    open(&mut rt, &a);
+    act(&mut rt, &a.key("terminal"), Action::Click);
+    pump(&mut rt, "A's grid", |n| {
+        node(n, &a.key("terminal-input")).is_some()
+    });
+    let old = records(&log)[0]["argv"][4].as_str().unwrap().to_owned();
+
+    let fail = |rt: &mut Runtime<Shell>| {
+        rt.update(|s, _| {
+            s.terminal.core.fail("Synthetic disconnect.");
+            // The fixture helper remains alive but sends no events. Deliver the verified
+            // first frame at an exact transaction boundary, rather than racing a subprocess.
+            s.terminal.core.helper.as_mut().unwrap().argv =
+                ["python3", "-c", "import sys\nfor line in sys.stdin: pass"]
+                    .map(String::from)
+                    .to_vec();
+        });
+        rt.frame(0.0);
+        act(rt, &a.key("terminal-reconnect"), Action::Focus);
+    };
+    let first_frame = |s: &mut Shell, tx: &mut rune::Tx| {
+        let core = &mut s.terminal.core;
+        let token = core.token().unwrap().to_owned();
+        assert_ne!(token, old);
+        // A previous attachment cannot claim the focus intent or publish a grid.
+        assert!(!core.receive(json!({"kind":"frame","token":old,"lines":[]}), tx));
+        assert!(core.receive(json!({"kind":"ready","token":token,"host":"local","effort":"Atlas","session":"session:proof","block":"block:a"}), tx));
+        assert!(core.receive(json!({"kind":"frame","token":token,"cols":20,"rows":4,"background":0x1d1f21,"lines":[{"y":0,"text":"block:a ready","runs":[]}]}), tx));
+    };
+
+    fail(&mut rt);
+    // Rune may run poll after the Reconnect handler and before its focus request commits.
+    rt.update(|s, tx| {
+        assert_eq!(tx.focused(), Some(a.key("terminal-reconnect").as_str()));
+        s.reconnect_terminal(&a, tx);
+        first_frame(s, tx);
+    });
+    rt.frame(0.0);
+    let grid = node(&tree(&rt), &a.key("terminal-input")).unwrap();
+    assert!(
+        has_state(&grid, "focused"),
+        "first frame lost Reconnect focus: {grid}"
+    );
+
+    // If the user moved focus while the next attachment connected, the first frame
+    // must not take it back from that other control.
+    fail(&mut rt);
+    rt.update(|s, tx| s.reconnect_terminal(&a, tx));
+    rt.frame(0.0);
+    act(&mut rt, &a.key("terminal-chat"), Action::Focus);
+    rt.update(|s, tx| first_frame(s, tx));
+    rt.frame(0.0);
+    let nodes = tree(&rt);
+    assert!(has_state(
+        &node(&nodes, &a.key("terminal-chat")).unwrap(),
+        "focused"
+    ));
+    assert!(!has_state(
+        &node(&nodes, &a.key("terminal-input")).unwrap(),
+        "focused"
+    ));
+}
+
+#[test]
 fn the_toggle_says_why_it_cannot_attach_and_stays_away_from_other_workers() {
     let log = scratch("offer");
     let a = Target::worker("local", "Atlas", "block:a");
