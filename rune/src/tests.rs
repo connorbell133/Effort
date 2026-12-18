@@ -3314,6 +3314,80 @@ fn sidebar_project_scope_is_host_qualified_and_uses_portfolio_identity() {
 }
 
 #[test]
+fn sidebar_scope_choice_clears_search_and_selection_but_keeps_the_open_draft() {
+    let mut rt = observed((960.0, 600.0));
+    let local = Target::worker("local", "atlas", "a");
+    let studio = Target::worker("studio", "atlas", "b");
+    rt.update(|s, tx| {
+        s.open(local.clone(), tx);
+        s.drafts
+            .insert(local.clone(), TextEdit::new("Draft to retain"));
+    });
+    act(&mut rt, "project-scope", Action::Click);
+    act(&mut rt, "sidebar-scope-project:local:app", Action::Click);
+    rt.update(|s, _| s.select_worker(&local, &["a".into()], false));
+    act(&mut rt, "sidebar-search", Action::Focus);
+    press(&mut rt, Key::Text("Worker A".into()));
+    assert!(read(&mut rt, |s| s.worker_selection.contains(&local)));
+    assert!(node(&tree(&rt), "sidebar-clear-search").is_some());
+
+    act(&mut rt, "project-scope", Action::Click);
+    act(&mut rt, "sidebar-scope-project:studio:app", Action::Click);
+    let nodes = tree(&rt);
+    assert!(node(&nodes, "sidebar-clear-search").is_none());
+    assert!(node(&nodes, &studio.key("worker")).is_some());
+    assert!(node(&nodes, &local.key("worker")).is_none());
+    assert!(has_state(
+        &node(&nodes, "project-scope").unwrap(),
+        "focused"
+    ));
+    assert!(!read(&mut rt, |s| s.worker_selection.contains(&local)));
+    assert_eq!(
+        read(&mut rt, |s| s.nav.open_target().cloned()),
+        Some(local.clone())
+    );
+    assert_eq!(
+        read(&mut rt, |s| s.drafts.get(&local).unwrap().text.clone()),
+        "Draft to retain"
+    );
+}
+
+#[test]
+fn sidebar_completed_and_other_folds_are_independent_by_preset_and_host() {
+    let mut rt = observed((960.0, 600.0));
+    rt.update(|s, _| {
+        for session in &mut s.nav.sessions {
+            if session.id == "atlas" {
+                session.workers[0].state = "done".into();
+            }
+        }
+    });
+    let local = Target::session("local", "atlas");
+    let studio = Target::session("studio", "atlas");
+    let folded = |rt: &Runtime<Shell>, target: &Target, label: &str| {
+        let n = node(&tree(rt), &target.key("bursts-rest")).unwrap();
+        assert!(n["name"].as_str().unwrap().starts_with(label));
+        !has_state(&n, "expanded")
+    };
+    act(&mut rt, &local.key("bursts-menu"), Action::Click);
+    act(&mut rt, &local.key("bursts-show-NeedsYou"), Action::Click);
+    assert!(folded(&rt, &local, "Other"));
+    act(&mut rt, &local.key("bursts-rest"), Action::Click);
+    assert!(!folded(&rt, &local, "Other"));
+    assert!(folded(&rt, &studio, "Other"));
+    act(&mut rt, &local.key("bursts-menu"), Action::Click);
+    act(&mut rt, &local.key("bursts-show-Active"), Action::Click);
+    assert!(folded(&rt, &local, "Completed"));
+    assert!(folded(&rt, &studio, "Completed"));
+    act(&mut rt, &local.key("bursts-rest"), Action::Click);
+    assert!(!folded(&rt, &local, "Completed"));
+    act(&mut rt, &local.key("bursts-menu"), Action::Click);
+    act(&mut rt, &local.key("bursts-show-NeedsYou"), Action::Click);
+    assert!(!folded(&rt, &local, "Other"));
+    assert!(folded(&rt, &studio, "Other"));
+}
+
+#[test]
 fn sidebar_filter_folds_hidden_workers_and_search_opens_the_host_and_bursts() {
     let mut rt = observed((960.0, 600.0));
     let local = Target::session("local", "atlas");

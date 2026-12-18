@@ -42,7 +42,7 @@ pub struct Sidebar {
     pub sort: Option<Sort>,
     pub folded_hosts: HashSet<String>,
     pub folded_bursts: HashSet<Target>,
-    pub expanded_rest: HashSet<Target>,
+    pub expanded_rest: HashSet<(Target, Show)>,
     /// Where the state is saved, once the window has a state folder.
     saved: Option<PathBuf>,
 }
@@ -53,7 +53,7 @@ pub enum Scope {
     Project { host: String, key: String },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Show {
     Active,
     NeedsYou,
@@ -79,13 +79,21 @@ impl Sidebar {
                 .contains(&Target::session(&session.host, &session.id))
     }
 
-    pub fn rest_open(&self, session: &Session) -> bool {
+    pub fn rest_open(&self, session: &Session, show: Show) -> bool {
         self.expanded_rest
-            .contains(&Target::session(&session.host, &session.id))
+            .contains(&(Target::session(&session.host, &session.id), show))
     }
 }
 
 impl Shell {
+    pub fn sidebar_show(&self) -> Show {
+        self.sidebar.show.unwrap_or(if self.live.is_some() {
+            Show::Active
+        } else {
+            Show::All
+        })
+    }
+
     pub fn sidebar_scope_for(&self, target: &Target) -> Scope {
         match self
             .dashboard
@@ -175,11 +183,7 @@ impl Shell {
     ) -> (Vec<&'a Worker>, Vec<&'a Worker>) {
         let query = self.sidebar.query();
         let self_match = self.sidebar_session_matches(session, &query);
-        let show = self.sidebar.show.unwrap_or(if self.live.is_some() {
-            Show::Active
-        } else {
-            Show::All
-        });
+        let show = self.sidebar_show();
         let mut rows = Vec::new();
         let mut rest = Vec::new();
         for worker in &session.workers {

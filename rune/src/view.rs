@@ -664,6 +664,7 @@ fn sidebar_popup(s: &Shell, p: &Palette) -> El {
             popup = popup.child(item(key, label, description, selected).on_press(
                 move |s: &mut Shell, tx: &mut Tx| {
                     s.sidebar.scope = Some(scope.clone());
+                    s.sidebar.search = TextEdit::default();
                     s.clear_worker_selection();
                     s.sidebar.scope_menu = false;
                     tx.focus("project-scope", false);
@@ -671,11 +672,7 @@ fn sidebar_popup(s: &Shell, p: &Palette) -> El {
             ));
         }
     } else if let Some(target) = &s.sidebar.bursts_menu {
-        let current_show = s.sidebar.show.unwrap_or(if s.live.is_some() {
-            Show::Active
-        } else {
-            Show::All
-        });
+        let current_show = s.sidebar_show();
         let current_sort = s.sidebar.sort.unwrap_or(Sort::Status);
         for (name, show) in [
             ("Active", Show::Active),
@@ -1303,7 +1300,8 @@ fn session_children(
     }
     list = list.child(bursts_header(s, &target, session, p));
     if s.sidebar.bursts_open(session) {
-        let rest_open = s.sidebar.rest_open(session);
+        let show = s.sidebar_show();
+        let rest_open = s.sidebar.rest_open(session, show);
         let ordered: Vec<String> = rows
             .iter()
             .chain(rest.iter().filter(|_| rest_open))
@@ -1313,8 +1311,8 @@ fn session_children(
             list = list.child(worker_row(s, session, worker, open, op, p, &ordered));
         }
         if !rest.is_empty() {
-            let fold = target.clone();
-            let label = if s.sidebar.show.unwrap_or(Show::Active) == Show::NeedsYou {
+            let fold = (target.clone(), show);
+            let label = if show == Show::NeedsYou {
                 "Other"
             } else {
                 "Completed"
