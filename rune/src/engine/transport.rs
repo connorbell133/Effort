@@ -32,7 +32,7 @@ enum Incoming {
 #[allow(unused_imports)]
 pub use super::installed::{
     RELAY_FLAG, bundled, desktop_folders, host_relays, installed_relay, is_desktop, run_relay,
-    staged_hosts, terminal_helper,
+    staged_hosts, terminal_helper, worker_actions_helper,
 };
 
 pub struct Client {
