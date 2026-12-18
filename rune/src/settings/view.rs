@@ -349,6 +349,7 @@ fn nav_item(
             }
         })
         .focusable(true)
+        .press_on_return()
         .focus_ring(2.0, -2.0, p.ring)
         .on_press(move |s: &mut Shell, tx: &mut Tx| s.choose_section(section, tx));
     if current {

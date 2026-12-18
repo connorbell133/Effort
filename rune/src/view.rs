@@ -399,6 +399,7 @@ fn sidebar_toggle(shown: bool, size: f32, p: &Palette) -> El {
         )
         .checked(shown)
         .focusable(true)
+        .press_on_return()
         .focus_ring(2.0, -2.0, p.ring)
         .hover_fill(p.accent)
         .on_press(|s: &mut Shell, tx: &mut Tx| {
@@ -477,13 +478,21 @@ fn history_button(back: bool, can: bool, p: &Palette) -> El {
             "Opens again what Go back left (⌘]).",
         )
     };
+    let help = if can {
+        what.to_owned()
+    } else if back {
+        format!("{what} No previous view is available.")
+    } else {
+        format!("{what} No next view is available.")
+    };
     let el = row()
         .key(key)
         .role("button")
         .label(label)
-        .description(what)
+        .description(help)
         .aria_disabled(!can)
         .focusable(can)
+        .press_on_return()
         .hover_fill(if can {
             p.accent
         } else {
@@ -1398,9 +1407,10 @@ fn sidebar_footer(s: &Shell, p: &Palette) -> El {
                 .role("button")
                 .label("Settings")
                 .description(
-                    "Opens Settings for an effort on its own host: its checkout policy and project setup.",
+                    "Opens Settings, starting with Appearance on this device. Includes local setup, connections, and the shown effort's settings.",
                 )
                 .focusable(true)
+                .press_on_return()
                 .focus_ring(2.0, -2.0, p.ring)
                 .hover_fill(p.row_hover)
                 .on_press(|s: &mut Shell, tx: &mut Tx| s.open_settings("settings", tx)),
@@ -1706,6 +1716,7 @@ fn panel_toggle(docked: Option<bool>, pressed: bool, p: &Palette) -> El {
                 "Shows or hides the workspace panel: Session, Inbox, Work, Blocks and Bursts.",
             )
             .focusable(true)
+            .press_on_return()
             .focus_ring(2.0, -2.0, p.ring)
             .hover_fill(p.accent)
             .on_press(move |s: &mut Shell, tx: &mut Tx| {
@@ -2971,6 +2982,7 @@ fn inbox_surface(s: &Shell, target: &Target, width: f32, p: &Palette) -> El {
             ))
             .expanded(s.operator.filter_menu == Some(n))
             .focusable(true)
+            .press_on_return()
             .focus_ring(2.0, -2.0, p.ring)
             .on_press(move |s: &mut Shell, _: &mut Tx| {
                 s.operator.filter_menu = (s.operator.filter_menu != Some(n)).then_some(n);
