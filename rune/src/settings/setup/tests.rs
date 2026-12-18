@@ -1237,7 +1237,7 @@ fn actual_setup_controls_use_private_action_pipe_and_clear_the_secure_draft() {
 
 #[test]
 fn verified_harness_terminal_routes_require_a_current_owner_and_explicit_confirmation() {
-    use crate::engine::config::{SettingRow, SetupHarnessKind};
+    use crate::engine::config::SettingRow;
     use crate::integrations::setup_read::{HarnessCommands, HarnessIdentity};
     let dir =
         std::env::temp_dir().join(format!("rune-setup-harness-actions-{}", std::process::id()));
