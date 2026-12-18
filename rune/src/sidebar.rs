@@ -53,6 +53,15 @@ pub enum Scope {
     Project { host: String, key: String },
 }
 
+/// The project's owner identity is a JSON pair with its location. Legacy identities can be
+/// literal checkout paths. This is display metadata only; actions retain the exact owner key.
+pub fn project_location(key: &str) -> String {
+    serde_json::from_str::<Value>(key)
+        .ok()
+        .and_then(|identity| identity.as_array()?.get(1)?.as_str().map(str::to_owned))
+        .unwrap_or_else(|| key.to_owned())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Show {
     Active,
@@ -133,10 +142,53 @@ impl Shell {
                 }
             }
         }
-        projects.sort_by(|(_, label_a), (_, label_b)| {
-            label_a.to_lowercase().cmp(&label_b.to_lowercase())
+        projects.sort_by(|(a, label_a), (b, label_b)| {
+            label_a
+                .to_lowercase()
+                .cmp(&label_b.to_lowercase())
+                .then_with(|| match (a, b) {
+                    (
+                        Scope::Project {
+                            host: host_a,
+                            key: key_a,
+                        },
+                        Scope::Project {
+                            host: host_b,
+                            key: key_b,
+                        },
+                    ) => (host_a, key_a).cmp(&(host_b, key_b)),
+                    _ => std::cmp::Ordering::Equal,
+                })
         });
         projects
+    }
+
+    pub fn sidebar_has_other(&self) -> bool {
+        self.nav.sessions.iter().any(|session| {
+            self.sidebar_scope_for(&Target::session(&session.host, &session.id)) == Scope::Other
+        })
+    }
+
+    pub fn sidebar_finished_count(&self, target: &Target) -> Option<usize> {
+        let session = self.nav.session(&target.host, &target.session)?;
+        let mut count = 0;
+        for worker in session
+            .workers
+            .iter()
+            .filter(|worker| worker.role.as_deref() == Some("agent"))
+        {
+            match session.status_of(worker) {
+                Status::Accepted => count += 1,
+                Status::Done => {
+                    let detail = self.dashboard.home(target)?.details.get(&worker.id)?;
+                    if !detail.open_pr {
+                        count += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Some(count)
     }
 
     pub fn sidebar_session_matches(&self, session: &Session, query: &str) -> bool {

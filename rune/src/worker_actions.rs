@@ -10,6 +10,7 @@ pub(crate) struct WorkerSelection {
     scope: Option<Target>,
     ids: HashSet<String>,
     anchor: Option<String>,
+    selecting: bool,
 }
 
 impl WorkerSelection {
@@ -21,7 +22,28 @@ impl WorkerSelection {
 
     /// Explicit selections supersede the navigation row's default selected state.
     pub(crate) fn active(&self) -> bool {
-        !self.ids.is_empty()
+        self.selecting || !self.ids.is_empty()
+    }
+
+    pub(crate) fn selecting(&self, target: &Target) -> bool {
+        self.selecting && self.in_scope(target)
+    }
+
+    pub(crate) fn begin_selecting(&mut self, target: &Target) {
+        self.set_scope(target);
+        self.selecting = true;
+    }
+
+    pub(crate) fn selected_count(&self, session: &crate::model::Session) -> usize {
+        let target = Target::session(&session.host, &session.id);
+        if !self.in_scope(&target) {
+            return 0;
+        }
+        session
+            .workers
+            .iter()
+            .filter(|worker| self.ids.contains(&worker.id))
+            .count()
     }
 
     pub(crate) fn forget_scope(&mut self, target: &Target) {
@@ -116,6 +138,37 @@ impl Shell {
 
     pub(crate) fn clear_worker_selection(&mut self) {
         self.worker_selection = WorkerSelection::default();
+    }
+
+    pub(crate) fn toggle_worker_selection_mode(&mut self, target: &Target) {
+        if self.worker_selection.selecting(target) {
+            self.clear_worker_selection();
+        } else if self.nav.session(&target.host, &target.session).is_some() {
+            self.worker_selection.begin_selecting(target);
+        }
+    }
+
+    pub(crate) fn toggle_worker_in_mode(&mut self, target: &Target, ordered: &[String]) {
+        if self.worker_selection.selecting(target) && self.nav.worker(target).is_some() {
+            // Explicit Select mode toggles only the pressed row; it never seeds the open worker.
+            self.worker_selection.choose(target, None, ordered, false);
+        }
+    }
+
+    pub(crate) fn mark_selected_workers_read(&mut self, target: &Target) {
+        let first = self
+            .nav
+            .session(&target.host, &target.session)
+            .and_then(|session| {
+                session
+                    .workers
+                    .iter()
+                    .map(|worker| Target::worker(&session.host, &session.id, &worker.id))
+                    .find(|worker| self.worker_selection.contains(worker))
+            });
+        if let Some(worker) = first {
+            self.worker_mark_read(&worker, true);
+        }
     }
 
     pub(crate) fn worker_mark_read(&mut self, target: &Target, read: bool) {

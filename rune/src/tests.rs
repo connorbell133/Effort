@@ -3553,3 +3553,215 @@ fn sidebar_filter_folds_hidden_workers_and_search_opens_the_host_and_bursts() {
     press(&mut rt, Key::Escape);
     assert!(node(&tree(&rt), "session:local:atlas").is_none());
 }
+
+#[test]
+fn sidebar_search_scope_and_bursts_menu_match_measured_desktop_layout() {
+    let mut rt = observed((1280.0, 800.0));
+    let effort = Target::session("local", "atlas");
+    let local = Target::session("local", "app").key("sidebar-scope-project");
+    let studio = Target::session("studio", "app").key("sidebar-scope-project");
+    let bounds = |rt: &Runtime<Shell>, key: &str| {
+        node(&tree(rt), key).expect(key)["bounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n.as_f64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let dimensions = |rt: &Runtime<Shell>, key: &str, width: f64, height: f64| {
+        let rect = bounds(rt, key);
+        assert!(
+            (rect[2] - width).abs() < 0.5 && (rect[3] - height).abs() < 0.5,
+            "{key}: {rect:?}, expected {width}×{height}"
+        );
+    };
+    dimensions(&rt, "project-scope", 255.0, 32.0);
+    act(&mut rt, "sidebar-search", Action::Focus);
+    press(&mut rt, Key::Text("Worker B".into()));
+    dimensions(&rt, "sidebar-clear-search", 24.0, 24.0);
+    dimensions(&rt, "sidebar-search", 151.0, 21.0);
+    act(&mut rt, "sidebar-clear-search", Action::Click);
+    act(&mut rt, "project-scope", Action::Click);
+    dimensions(&rt, &local, 247.0, 44.0);
+    dimensions(&rt, &studio, 247.0, 44.0);
+    dimensions(&rt, "sidebar-scope-other", 247.0, 28.0);
+    assert_eq!(node(&tree(&rt), &local).unwrap()["name"], "app · This Mac");
+    assert_eq!(node(&tree(&rt), &studio).unwrap()["name"], "app · studio");
+    assert!(has_state(
+        &node(&tree(&rt), "sidebar-scope-add-project").unwrap(),
+        "disabled"
+    ));
+    assert!(bounds(&rt, &local)[1] < bounds(&rt, &studio)[1]);
+    assert!(bounds(&rt, &studio)[1] < bounds(&rt, "sidebar-scope-other")[1]);
+    press(&mut rt, Key::Escape);
+    act(&mut rt, &effort.key("bursts-menu"), Action::Click);
+    let popup = format!("{}-popup", effort.key("bursts-menu"));
+    dimensions(&rt, &popup, 160.0, 336.0);
+    let top = bounds(&rt, &popup)[1];
+    for (key, offset) in [
+        ("bursts-show-Active", 33.0),
+        ("bursts-show-NeedsYou", 61.0),
+        ("bursts-show-All", 89.0),
+        ("bursts-sort-Status", 154.0),
+        ("bursts-sort-Recent", 182.0),
+        ("bursts-sort-Name", 210.0),
+        ("bursts-retire-finished", 247.0),
+        ("bursts-menu-mark-read", 275.0),
+        ("bursts-menu-select", 303.0),
+    ] {
+        let key = effort.key(key);
+        dimensions(&rt, &key, 150.0, 28.0);
+        assert!(
+            (bounds(&rt, &key)[1] - top - offset).abs() < 0.5,
+            "{key} offset"
+        );
+    }
+    assert_eq!(
+        crate::sidebar::project_location(r#"["local","/fixture/project"]"#),
+        "/fixture/project"
+    );
+    assert_eq!(
+        crate::sidebar::project_location("legacy/project"),
+        "legacy/project"
+    );
+}
+
+#[test]
+fn sidebar_select_mode_taps_exact_workers_marks_their_completion_and_preserves_navigation() {
+    let mut rt = observed((1280.0, 800.0));
+    let local = Target::session("local", "atlas");
+    let a = Target::worker("local", "atlas", "a");
+    let b = Target::worker("local", "atlas", "b");
+    rt.update(|s, tx| {
+        s.open(a.clone(), tx);
+        s.drafts
+            .insert(a.clone(), TextEdit::new("Keep the current draft"));
+        for session in s
+            .nav
+            .sessions
+            .iter_mut()
+            .filter(|session| session.id == "atlas")
+        {
+            let worker = session
+                .workers
+                .iter_mut()
+                .find(|worker| worker.id == "b")
+                .unwrap();
+            worker.role = Some("agent".into());
+            worker.state = "idle".into();
+            worker.accepted = false;
+            worker.unfinished = false;
+            session.inbox.push(InboxItem {
+                id: "select-mode-report".into(),
+                kind: InboxKind::Done,
+                block: Some("b".into()),
+                title: "Done".into(),
+                text: "Synthetic".into(),
+                generation: Some("1".into()),
+                actionable: false,
+            });
+        }
+        let home = s
+            .dashboard
+            .homes
+            .get_mut(&("local".into(), "atlas".into()))
+            .unwrap();
+        home.details.entry("b".into()).or_default().open_pr = false;
+    });
+    act(&mut rt, &local.key("bursts-menu"), Action::Click);
+    let nodes = tree(&rt);
+    let retire = node(&nodes, &local.key("bursts-retire-finished")).unwrap();
+    assert_eq!(retire["name"], "Retire finished (1)");
+    assert!(has_state(&retire, "disabled"));
+    assert!(!has_state(
+        &node(&nodes, &local.key("bursts-menu-mark-read")).unwrap(),
+        "disabled"
+    ));
+    act(&mut rt, &local.key("bursts-menu-select"), Action::Click);
+    let nodes = tree(&rt);
+    assert_eq!(
+        node(&nodes, &local.key("worker-selection-bar")).unwrap()["name"],
+        "Tap rows to select"
+    );
+    assert!(has_state(
+        &node(&nodes, &local.key("worker-selection-mark-read")).unwrap(),
+        "disabled"
+    ));
+    assert!(
+        node(&nodes, &b.key("worker")).unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .contains("Toggle selection for")
+    );
+    act(&mut rt, &b.key("worker"), Action::Click);
+    assert!(read(&mut rt, |s| s.worker_selection.contains(&b)));
+    assert!(
+        !read(&mut rt, |s| s.worker_selection.contains(&a)),
+        "tap mode must not seed the open worker"
+    );
+    assert_eq!(
+        read(&mut rt, |s| s.nav.open_target().cloned()),
+        Some(a.clone())
+    );
+    assert_eq!(
+        node(&tree(&rt), &local.key("worker-selection-bar")).unwrap()["name"],
+        "1 selected"
+    );
+    act(
+        &mut rt,
+        &local.key("worker-selection-mark-read"),
+        Action::Click,
+    );
+    assert!(!read(&mut rt, |s| s
+        .operator
+        .unread_report(s.nav.session("local", "atlas").unwrap(), "b")));
+    assert!(read(&mut rt, |s| s
+        .operator
+        .unread_report(s.nav.session("studio", "atlas").unwrap(), "b")));
+    act(&mut rt, &b.key("worker"), Action::Click);
+    assert_eq!(
+        node(&tree(&rt), &local.key("worker-selection-bar")).unwrap()["name"],
+        "Tap rows to select"
+    );
+    act(&mut rt, &local.key("bursts-menu"), Action::Click);
+    assert_eq!(
+        node(&tree(&rt), &local.key("bursts-menu-select")).unwrap()["name"],
+        "Done selecting"
+    );
+    act(&mut rt, &local.key("bursts-menu-select"), Action::Click);
+    assert!(node(&tree(&rt), &local.key("worker-selection-bar")).is_none());
+    assert_eq!(
+        read(&mut rt, |s| s.drafts[&a].text.clone()),
+        "Keep the current draft"
+    );
+    rt.update(|s, _| {
+        s.dashboard
+            .homes
+            .get_mut(&("local".into(), "atlas".into()))
+            .unwrap()
+            .details
+            .get_mut("b")
+            .unwrap()
+            .open_pr = true;
+        let session = s.nav.session("local", "atlas").unwrap();
+        for item in session
+            .inbox
+            .iter()
+            .filter(|item| item.block.as_deref() == Some("b"))
+        {
+            s.operator.set_read(session, item, false);
+        }
+    });
+    act(&mut rt, &local.key("bursts-menu"), Action::Click);
+    assert_eq!(
+        node(&tree(&rt), &local.key("bursts-retire-finished")).unwrap()["name"],
+        "Retire finished (0)"
+    );
+    act(&mut rt, &local.key("bursts-menu-mark-read"), Action::Click);
+    assert!(!read(&mut rt, |s| s
+        .operator
+        .unread_report(s.nav.session("local", "atlas").unwrap(), "b")));
+    assert!(read(&mut rt, |s| s
+        .operator
+        .unread_report(s.nav.session("studio", "atlas").unwrap(), "b")));
+}

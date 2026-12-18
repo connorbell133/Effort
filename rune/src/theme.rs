@@ -435,6 +435,12 @@ lucide!(
     r#"<path d="M2 5h20"/><path d="M6 12h12"/><path d="M9 19h6"/>"#
 );
 lucide!(
+    LIST_CHECKS,
+    "list-checks",
+    "2",
+    r#"<path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/>"#
+);
+lucide!(
     CIRCLE_ALERT,
     "circle-alert",
     "2",

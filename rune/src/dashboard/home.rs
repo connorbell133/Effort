@@ -65,6 +65,8 @@ pub struct Detail {
     pub checkout: Option<String>,
     pub branch: Option<String>,
     pub checkout_role: Option<String>,
+    /// A block with an open PR is not a settled DONE burst.
+    pub open_pr: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -155,6 +157,9 @@ impl Home {
                         checkout: string(&b["checkout"]).filter(|c| !c.is_empty()),
                         branch: string(&b["branch"]),
                         checkout_role: string(&b["checkout_role"]),
+                        open_pr: b["prs"]
+                            .as_array()
+                            .is_some_and(|prs| prs.iter().any(|pr| pr["state"] == "open")),
                     },
                 ))
             })
