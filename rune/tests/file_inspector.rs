@@ -499,9 +499,9 @@ fn markdown_source_and_rendered_share_the_current_files_scroll_offset() {
             })
             .unwrap()
     };
-    let seek = |rt: &mut Runtime<Harness>, y| {
+    let seek = |rt: &mut Runtime<Harness>, y: f32| {
         let key = scroll(rt);
-        assert!(rt.scroll_max_f64(&key).unwrap().1 > y);
+        assert!(rt.scroll_max_f64(&key).unwrap().1 > f64::from(y));
         rt.update(|_, tx| tx.scroll_to_instant(&key, 0.0, y));
         rt.settle_all();
         rt.frame(0.0);
