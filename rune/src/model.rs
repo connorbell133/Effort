@@ -242,6 +242,9 @@ pub struct Session {
     pub host: String,
     pub id: String,
     pub name: String,
+    /// The portfolio's `session` label, as Settings' effort picker names it; `None` when the
+    /// host sent none.
+    pub label: Option<String>,
     pub kind: SessionKind,
     pub workers: Vec<Worker>,
     /// The effort's inbox as the engine last reported it.
@@ -469,6 +472,7 @@ mod tests {
             host: host.into(),
             id: "atlas".into(),
             name: "Atlas".into(),
+            label: None,
             kind: SessionKind::Effort,
             workers: ids.iter().map(|id| worker(id)).collect(),
             inbox: vec![],
