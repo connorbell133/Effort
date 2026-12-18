@@ -40,6 +40,8 @@ fn open(rt: &mut Runtime<Shell>, path: &str) {
     let header = key("changes-file", path);
     act(rt, &header, Action::Focus);
     press(rt, Key::Enter);
+    rt.settle_all();
+    rt.frame(0.0);
     assert!(has_state(
         node(&tree(rt), &header).expect("file header"),
         "expanded"
@@ -82,6 +84,8 @@ fn deleted_filename_is_struck_and_split_files_use_only_the_existing_side() {
         &target().key("changes-layout-split"),
         Action::Click,
     );
+    rt.settle_all();
+    rt.frame(0.0);
     let nodes = tree(&rt);
     for (path, present, absent) in [(deleted, "old", "new"), (added, "new", "old")] {
         let base = key("diff-line", path);
@@ -103,7 +107,7 @@ fn deleted_filename_is_struck_and_split_files_use_only_the_existing_side() {
         let column = rt
             .elements()
             .into_iter()
-            .find(|e| e.key.as_deref() == Some(format!("{base}:column:{present}").as_str()))
+            .find(|e| e.key.as_deref() == Some(format!("{base}:viewport:{present}").as_str()))
             .unwrap();
         let patch = rt
             .elements()
@@ -148,6 +152,16 @@ fn patch_word_emphasis_and_syntax_are_paint_only_and_copy_preserves_source() {
         colors.windows(2).any(|pair| pair[0] != pair[1]),
         "Rust keywords and comments have source syntax ink"
     );
+    let display = snapshot
+        .commands
+        .iter()
+        .find_map(|command| match command {
+            PaintCommand::Text(run) if run.key.as_deref() == Some(code_key.as_str()) => {
+                Some(run.display.clone())
+            }
+            _ => None,
+        })
+        .expect("recorded code paint");
     let marked: Vec<_> = snapshot
         .commands
         .iter()
@@ -157,7 +171,7 @@ fn patch_word_emphasis_and_syntax_are_paint_only_and_copy_preserves_source() {
                 role: "highlight",
                 text_bytes: Some(range),
                 ..
-            } if key.as_ref() == code_key => Some(&new[range.clone()]),
+            } if key.as_ref() == code_key => Some(&display[range.clone()]),
             _ => None,
         })
         .collect();
@@ -167,7 +181,16 @@ fn patch_word_emphasis_and_syntax_are_paint_only_and_copy_preserves_source() {
         "word ranges match recorded Pierre word diff"
     );
     let unicode_key = format!("{base}:1:all:1:code");
-    let unicode = "let café = \"⭐\";";
+    let unicode_display = snapshot
+        .commands
+        .iter()
+        .find_map(|command| match command {
+            PaintCommand::Text(run) if run.key.as_deref() == Some(unicode_key.as_str()) => {
+                Some(run.display.clone())
+            }
+            _ => None,
+        })
+        .expect("UTF-8 code paint");
     let marked_unicode: Vec<_> = snapshot
         .commands
         .iter()
@@ -177,7 +200,7 @@ fn patch_word_emphasis_and_syntax_are_paint_only_and_copy_preserves_source() {
                 role: "highlight",
                 text_bytes: Some(range),
                 ..
-            } if key.as_ref() == unicode_key => Some(&unicode[range.clone()]),
+            } if key.as_ref() == unicode_key => Some(&unicode_display[range.clone()]),
             _ => None,
         })
         .collect();

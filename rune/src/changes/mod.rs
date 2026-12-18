@@ -2,6 +2,7 @@
 //! files / Recorded @ choice, and what the tab keeps open. The engine attributes and computes the
 //! diff; nothing here reads a checkout.
 
+mod patch_ink;
 mod view;
 
 #[cfg(test)]
@@ -124,6 +125,8 @@ pub struct Changes {
     pub open: HashSet<String>,
     pub split: bool,
     pub wrap: bool,
+    // Memo of paint ranges for the owner-supplied patch bytes, independent of selection.
+    ink: patch_ink::Cache,
     filter_shown: Option<bool>,
     // shortcut: the filter lasts as long as the window (the renderer also keeps it over reloads).
     pub include: TextEdit,
