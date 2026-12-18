@@ -161,6 +161,55 @@ fn desktop_transcript_reserves_the_scrollbar_only_when_the_timeline_overflows() 
 }
 
 #[test]
+fn a_bottom_aligned_transcript_has_only_the_desktop_composer_inset_when_status_is_empty() {
+    let target = Target::worker("local", "atlas", "b");
+    let transcript = target.key("transcript");
+    let closing = format!("{}:row", item_key("message", &target, "closing"));
+    let mut rt = window_sized((1280.0, 820.0));
+    let mut records: Vec<_> = (0..44)
+        .map(|i| json!({"id":format!("line-{i}"),"role":"assistant","text":"Synthetic overflow."}))
+        .collect();
+    records.push(json!({"id":"closing","role":"assistant","text":"Closing synthetic reply."}));
+    rt.update(|s, tx| {
+        s.open(target.clone(), tx);
+        s.dock_closed = true;
+        s.fixture_transcript(target.clone(), records);
+        let session = s
+            .nav
+            .sessions
+            .iter_mut()
+            .find(|session| session.host == target.host && session.id == target.session)
+            .unwrap();
+        let worker = session
+            .workers
+            .iter_mut()
+            .find(|worker| Some(worker.id.as_str()) == target.worker.as_deref())
+            .unwrap();
+        worker.state.clear();
+    });
+    rt.frame(0.0);
+    rt.settle_all();
+    rt.frame(0.0);
+    rt.update(|_, tx| tx.scroll_to_instant(transcript.clone(), 0.0, 10000.0));
+    rt.settle_all();
+    rt.frame(0.0);
+
+    // Electron uses a floating composer whose desktop overlay starts eight points
+    // above its card. With no working row, there is no additional timeline tail.
+    let [_, viewport_y, _, viewport_h] = rect(&rt, &transcript);
+    let [_, last_y, _, last_h] = rect(&rt, &closing);
+    let inset = viewport_y + viewport_h - (last_y + last_h);
+    assert!(
+        (inset - 8.0).abs() <= 0.1,
+        "the last row must end eight points above the composer, got {inset}"
+    );
+    assert!(
+        super::node(&super::tree(&rt), "conversation-status").is_none(),
+        "an empty worker state must not create a phantom timeline status row"
+    );
+}
+
+#[test]
 fn recorded_note_and_received_card_match_the_desktop_heights_and_keep_scoped_controls() {
     let target = Target::worker("local", "atlas", "b");
     let mut rt = window_sized((1280.0, 820.0));
