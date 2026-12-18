@@ -26,12 +26,16 @@
       "inbox":[{"id":"archived-ask","kind":"ask","block":null,"title":"Historical question","text":"Archived effort."}]
     },
     {
-      "host":"studio","name":"atlas@studio","session":"Atlas remote","live":true,"merge_ready":2,
-      "inbox":[{"id":"remote-done","kind":"done","block":null,"title":"Unscoped completion","text":"Same checkout path on a different host."}]
+      "host":"studio","name":"atlas@studio","session":"Atlas local","live":true,"merge_ready":2,
+      "inbox":[
+        {"id":"remote-review","kind":"ask","block":"block:needs-review","title":"Question","text":"Needs review on a different host."},
+        {"id":"remote-done","kind":"done","block":"block:done","title":"Report","text":"Same checkout path and worker ID on a different host."}
+      ]
     }
   ],
   "expected":{
     "overview":{"actionable":3,"problems":1,"unread":1,"ready":1,"active":1},
+    "remote_overview":{"actionable":1,"problems":0,"unread":1,"ready":2,"active":1},
     "review":[["local","atlas"],["local","atlas-lead"],["local","gone"]],
     "report":[["local","atlas","block:done","new-report"]]
   }

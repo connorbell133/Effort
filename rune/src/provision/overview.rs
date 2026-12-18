@@ -5,7 +5,7 @@ use rune::{El, GridTrack, Tx, col, text};
 use crate::Shell;
 use crate::components::small_button;
 use crate::dashboard::Listing;
-use crate::model::{InboxItem, InboxKind, ProjectRef, Target};
+use crate::model::{InboxItem, InboxKind, ProjectRef, Target, encode_key};
 use crate::settings::view::{group, section, setting_row_with};
 use crate::theme::{Palette, SM, SM_MEDIUM, XS};
 
@@ -66,7 +66,11 @@ pub(super) fn attention(
             active.clone().filter(|m| m.live && !m.project_lead).count() as u64,
         ),
     ];
-    let summary = summary_section(project, name, stats, narrow, p);
+    let owner_key = members
+        .iter()
+        .find_map(|member| member.project.as_ref())
+        .unwrap_or(&project.key);
+    let summary = summary_section(project, owner_key, name, stats, narrow, p);
     let mut needs = vec![];
     let mut unread = vec![];
     for member in active {
@@ -158,12 +162,19 @@ pub(super) fn attention(
 
 fn summary_section(
     project: &ProjectRef,
+    owner_key: &String,
     name: &str,
     stats: [(&str, &str, u64); 5],
     narrow: bool,
     p: &Palette,
 ) -> El {
     let columns = [GridTrack::fr(1.0); 5];
+    let scope = [&project.host, owner_key];
+    let description = if name.starts_with('/') {
+        format!("Project on host {}.", project.host)
+    } else {
+        format!("Project {name} on host {}.", project.host)
+    };
     section(
         format!("project-attention:{}", project.key()),
         name,
@@ -173,22 +184,30 @@ fn summary_section(
     )
     .child(
         col()
-            .key("project-attention-totals")
+            .key(encode_key("project-attention-totals", scope))
+            .role("group")
+            .label("Project attention totals")
+            .description(description.clone())
             .grid_columns(&columns[..if narrow { 2 } else { 5 }])
             .gap(16.0)
             .px(if narrow { 12.0 } else { 16.0 })
             .py(12.0)
             .children(stats.map(|(id, label, count)| {
                 col()
-                    .key(format!("project-total:{id}"))
+                    .key(encode_key(
+                        "project-total",
+                        [&project.host, owner_key, &id.to_owned()],
+                    ))
+                    .label(format!("{label}: {count}"))
+                    .description(description.clone())
                     .min_w(0.0)
                     .gap(4.0)
-                    .child(text(label).font(XS).color(p.muted).wrap())
+                    .child(text(label).font(XS).color(p.muted).wrap().a11y_hidden())
                     .child(
                         text(count.to_string())
-                            .key(format!("project-count:{id}"))
                             .font(SM_MEDIUM)
-                            .color(p.fg),
+                            .color(p.fg)
+                            .a11y_hidden(),
                     )
             })),
     )
@@ -204,17 +223,13 @@ fn attention_row(
     p: &Palette,
 ) -> El {
     let canonical = Target::session(&member.host, &member.name);
-    let host = if member.host == "local" {
-        "This Mac"
-    } else {
-        &member.host
-    };
+    let host = &member.host;
+    let effort = &member.name;
     let help = match &destination.worker {
-        Some(worker) => format!(
-            "Read the completion report from {worker} for {} on {host}.",
-            member.label
-        ),
-        None => format!("{action_label} for {} on {host}.", member.label),
+        Some(worker) => {
+            format!("Read the completion report from {worker} for effort {effort} on host {host}.")
+        }
+        None => format!("{action_label} for effort {effort} on host {host}."),
     };
     setting_row_with(
         canonical.key(&format!("project-{purpose}-row")),
