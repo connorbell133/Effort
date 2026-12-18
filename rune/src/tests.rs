@@ -652,7 +652,8 @@ fn matches_the_renderer_geometry() {
             ("sidebar-toggle", [10.0, 12.0, 28.0, 28.0]),
             ("wordmark", [50.0, 16.0, 5089.0 * 20.0 / 1495.0, 20.0]),
             ("project-scope", [8.0, 60.0, 255.0, 32.0]),
-            ("sidebar-search", [40.0, 100.0, 183.0, 24.0]),
+            // The actual EFT-384 Electron reference input: h-8 wrapper, 21pt text field.
+            ("sidebar-search", [40.0, 101.5, 183.0, 21.0]),
             ("sidebar-list", [0.0, 136.0, 271.0, 368.0]),
             ("shelf:local", [10.0, 136.0, 251.0, 32.0]),
             ("session:local:atlas", [8.0, 177.0, 255.0, 32.0]),

@@ -944,15 +944,18 @@ fn sidebar_popup(s: &Shell, width: f32, p: &Palette) -> El {
                 .aria_disabled(false).opacity(1.0).press_on_return().on_press(move |s:&mut Shell,tx:&mut Tx| { s.toggle_worker_selection_mode(&select); s.sidebar.bursts_menu=None; tx.focus(select.key("bursts-menu"),false); });
             popup = popup
                 .child(separator("bursts-action-separator"))
-                .child(menu_item(
-                    target.key("bursts-retire-finished"),
-                    &retire_label,
-                    retire_help,
-                    &theme::POWER,
-                    p.fg,
-                    p.muted,
-                    p,
-                ))
+                .child(
+                    menu_item(
+                        target.key("bursts-retire-finished"),
+                        &retire_label,
+                        retire_help,
+                        &theme::POWER,
+                        p.fg,
+                        p.muted,
+                        p,
+                    )
+                    .gap(6.0),
+                )
                 .child(mark_read)
                 .child(selection_action);
         }
