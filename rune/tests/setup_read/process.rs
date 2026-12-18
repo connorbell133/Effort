@@ -206,6 +206,51 @@ fn only_explicit_harness_read_sends_fixed_kind_and_reaps_its_process_group() {
 }
 
 #[test]
+fn metadata_only_harness_identity_starts_no_account_check_and_reaps_its_process_group() {
+    let stage = Stage::new();
+    let apps = stage.app(
+        "identity app",
+        DESKTOP_ID,
+        "0.1.4",
+        Some("harness-identity"),
+    );
+    let now = Instant::now();
+    let (send, receive) = channel();
+    let mut adapter = Adapter::default();
+    adapter.open();
+    assert!(adapter.refresh_harness_identity(
+        None,
+        find(std::slice::from_ref(&apps), desktop),
+        now,
+        wake(&send)
+    ));
+    until(&mut adapter, &receive, now, |a| {
+        a.state().status == Status::Checked
+    });
+    assert_eq!(
+        requests(&apps),
+        vec![
+            serde_json::json!({"id":1,"op":"hello","protocol":1}),
+            serde_json::json!({"id":2,"op":"harness-identity","kind":"custom","protocol":1})
+        ]
+    );
+    assert!(adapter.state().harness_result.is_none());
+    assert_eq!(
+        adapter
+            .state()
+            .harness_identity
+            .as_ref()
+            .unwrap()
+            .commands
+            .as_ref()
+            .unwrap()
+            .harness,
+        "fixed settings"
+    );
+    assert_stopped(&apps, 2);
+}
+
+#[test]
 fn one_explicit_read_uses_the_installed_runtime_and_cleans_up_its_group_on_success() {
     let stage = Stage::new();
     // App version is deliberately old; its actual helper's negotiated protocol decides.

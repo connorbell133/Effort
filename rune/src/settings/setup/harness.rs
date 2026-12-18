@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use rune::{Tx, Waker};
 
 use crate::engine::config::{SettingRow, SetupHarnessKind};
-use crate::integrations::setup_read::{HarnessReadiness, Status};
+use crate::integrations::setup_read::{HarnessIdentity, HarnessReadiness, Status};
 use crate::integrations::setup_read_process::{Adapter, Found};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -30,23 +30,25 @@ fn bounded_name(value: &str) -> bool {
 pub fn choice(rows: &[SettingRow]) -> Option<Choice> {
     let read = |key: &str| {
         let mut values = rows.iter().filter(|row| row.key == key);
-        let first = values.next()?.value.as_str()?;
-        values.next().is_none().then_some(first)
+        let Some(first) = values.next() else {
+            return Some(None);
+        };
+        values.next().is_none().then_some(first.value.as_str())
     };
-    let profile = read("burst.default").unwrap_or("");
+    let profile = read("burst.default")?.unwrap_or("");
     if !profile.is_empty() && !bounded_name(profile) {
         return None;
     }
-    let agent = read(&format!("burst.profiles.{profile}.agent"))
+    let agent = read(&format!("burst.profiles.{profile}.agent"))?
         .filter(|v| !v.is_empty())
         .unwrap_or("claude");
     if !bounded_name(agent) {
         return None;
     }
-    let declared = read(&format!("burst.agents.{agent}.kind"))
+    let declared = read(&format!("burst.agents.{agent}.kind"))?
         .filter(|v| !v.is_empty())
         .unwrap_or(agent);
-    let cmd = read(&format!("burst.agents.{agent}.cmd")).unwrap_or("");
+    let cmd = read(&format!("burst.agents.{agent}.cmd"))?.unwrap_or("");
     let standard = |kind: &str| {
         declared == kind
             && cmd.strip_prefix(kind).is_some_and(|tail| {
@@ -60,7 +62,7 @@ pub fn choice(rows: &[SettingRow]) -> Option<Choice> {
     } else {
         None
     };
-    let model = read(&format!("burst.profiles.{profile}.model"))
+    let model = read(&format!("burst.profiles.{profile}.model"))?
         .filter(|v| bounded_name(v))
         .map(str::to_owned);
     Some(Choice {
@@ -84,9 +86,11 @@ pub struct State {
     checked: Option<Instant>,
     pub choice: Option<Choice>,
     pub skills: Option<bool>,
-    pub explicit: bool,
+    explicit: bool,
     helper: Adapter,
+    helper_reads_account: bool,
     pub readiness: Option<HarnessReadiness>,
+    pub identity: Option<HarnessIdentity>,
     pub helper_outcome: Status,
 }
 
@@ -115,12 +119,20 @@ impl State {
         self.choice = None;
         self.skills = None;
         self.readiness = None;
+        self.identity = None;
         self.helper_outcome = Status::Idle;
     }
 
     pub fn close_helper(&mut self) {
         self.helper.close();
         self.explicit = false;
+        if self.helper_outcome == Status::Checking {
+            self.helper_outcome = if self.readiness.is_some() {
+                Status::Checked
+            } else {
+                Status::Idle
+            };
+        }
     }
 
     pub fn pending(&self) -> bool {
@@ -140,8 +152,7 @@ impl State {
         rows: Option<&[SettingRow]>,
         now: Instant,
     ) -> Option<SetupHarnessKind> {
-        if request != self.generation || !self.pending.is_some_and(|(p, _)| p == Pending::Settings)
-        {
+        if !self.accepts_settings(request) {
             return None;
         }
         self.pending = None;
@@ -151,6 +162,7 @@ impl State {
             self.skills = None;
             self.helper.close();
             self.readiness = None;
+            self.identity = None;
             self.helper_outcome = Status::Idle;
         }
         self.choice = next;
@@ -159,21 +171,31 @@ impl State {
         Some(kind)
     }
 
-    pub fn check_helper(
-        &mut self,
-        kind: SetupHarnessKind,
-        found: Found,
-        now: Instant,
-        wake: Waker,
-    ) {
-        if !self.explicit || self.choice.as_ref().and_then(|choice| choice.kind) != Some(kind) {
+    pub fn accepts_settings(&self, request: u64) -> bool {
+        request == self.generation && self.pending.is_some_and(|(p, _)| p == Pending::Settings)
+    }
+
+    pub fn check_helper(&mut self, found: Found, now: Instant, wake: Waker) {
+        let Some(choice) = &self.choice else {
+            return;
+        };
+        if self.helper.state().status == Status::Checking
+            || (!self.explicit && self.identity.is_some())
+        {
             return;
         }
+        let kind = choice.kind;
+        self.helper_reads_account = self.explicit && kind.is_some();
         self.helper.open();
-        if self
-            .helper
-            .refresh_harness(kind, found, now, move || wake())
-        {
+        let started = match (self.helper_reads_account, kind) {
+            (true, Some(kind)) => self
+                .helper
+                .refresh_harness(kind, found, now, move || wake()),
+            _ => self
+                .helper
+                .refresh_harness_identity(kind, found, now, move || wake()),
+        };
+        if started {
             self.settle_helper();
         }
         self.explicit = false;
@@ -181,8 +203,20 @@ impl State {
 
     fn settle_helper(&mut self) {
         let status = self.helper.state().status;
+        if !self.helper_reads_account {
+            if status == Status::Checked {
+                self.identity = self.helper.state().harness_identity.clone();
+            }
+            return;
+        }
         if status == Status::Checked {
             self.readiness = self.helper.state().harness_result.clone();
+            if let Some(readiness) = &self.readiness {
+                self.identity = Some(HarnessIdentity {
+                    kind: Some(readiness.kind),
+                    commands: readiness.commands.clone(),
+                });
+            }
         } else if status != Status::Checking {
             self.readiness = None;
         }
@@ -271,6 +305,26 @@ mod tests {
         for custom in ["env codex", "/usr/bin/codex", "codex-wrapper", "claude", ""] {
             assert_eq!(choice(&rows(custom, "model-a")).unwrap().kind, None);
         }
+    }
+
+    #[test]
+    fn ambiguous_owner_profile_never_falls_back_to_another_standard_harness() {
+        let mut rows = vec![
+            row("burst.default", "primary"),
+            row("burst.profiles.primary.agent", "codex"),
+            row("burst.agents.codex.cmd", "codex"),
+            row("burst.agents.claude.cmd", "claude"),
+        ];
+        assert_eq!(choice(&rows).unwrap().kind, Some(SetupHarnessKind::Codex));
+        rows.push(row("burst.profiles.primary.agent", "claude"));
+        assert!(choice(&rows).is_none());
+        rows.pop();
+        let mut empty_model = row("burst.profiles.primary.model", "");
+        empty_model.value = serde_json::Value::Null;
+        rows.push(empty_model);
+        let choice = choice(&rows).unwrap();
+        assert_eq!(choice.kind, Some(SetupHarnessKind::Codex));
+        assert_eq!(choice.model, None);
     }
 
     #[test]

@@ -86,9 +86,8 @@ fn guide_status(state: &State) -> &'static str {
 
 fn guide_checks(state: &State) -> Vec<Check> {
     state.snapshot.as_ref().map_or_else(Vec::new, |snapshot| {
-        // The default harness still needs verification. Expose that as an optional unknown
-        // reminder, as Electron does for an unverified custom command. Linear remains optional
-        // without a known configured key; it does not contribute an invented issue.
+        // The default harness and its skills participate as optional checks. Linear remains
+        // optional without a known configured key and does not contribute an invented issue.
         checks(state, snapshot)
             .into_iter()
             .filter(|item| {
@@ -288,11 +287,7 @@ pub(crate) fn guide_popup(state: &State, width: f32, p: &Palette) -> El {
             .help(detail)
             .gap(8.0)
             .py(6.0)
-            .h(if item.required || item.reminder.is_some() {
-                32.0
-            } else {
-                40.0
-            })
+            .h(if item.required { 32.0 } else { 40.0 })
             .center_y()
             .child(
                 row()
@@ -640,7 +635,7 @@ fn reminder_button(item: &Check, dismiss: bool, p: &Palette) -> El {
         ("setup-show-reminder", "Show reminder")
     };
     row().key(format!("{id}-{}", item.id)).role("button")
-        .label(format!("{label}: {}", item.label))
+        .label(format!("{}: {}", if dismiss { "Dismiss reminder" } else { label }, item.label))
         .description(if dismiss { "Hide this optional setup reminder from the guide and progress count. Restore it in Settings, Setup." } else { "Restore this optional setup reminder to the guide and progress count." })
         .focusable(true).focus_ring(2.0, -2.0, p.ring).center_y().h(28.0).px(8.0).radius(6.0)
         .hover_fill(p.accent)
@@ -723,6 +718,12 @@ fn harness_checks(state: &State) -> Vec<Check> {
             "Check the default harness and its Effort skills in the Effort desktop app.",
         )];
     };
+    let commands = state
+        .harness
+        .identity
+        .as_ref()
+        .filter(|identity| identity.kind == choice.kind)
+        .and_then(|identity| identity.commands.as_ref());
     let Some(kind) = choice.kind else {
         return vec![Check::new(
             "harness",
@@ -730,7 +731,7 @@ fn harness_checks(state: &State) -> Vec<Check> {
             false,
             None,
             "Custom command: verify installation, authentication and Effort skills in Settings → Agents.",
-        )];
+        ).with_reminder(commands.map(|value| value.harness.as_str()))];
     };
     let skill_name = if kind == SetupHarnessKind::Claude {
         "Effort plugin"
@@ -747,7 +748,6 @@ fn harness_checks(state: &State) -> Vec<Check> {
         .readiness
         .as_ref()
         .filter(|value| value.kind == kind);
-    let commands = readiness.and_then(|value| value.commands.as_ref());
     let mut skills = Check::new(
         "skills",
         skill_name,
@@ -759,7 +759,7 @@ fn harness_checks(state: &State) -> Vec<Check> {
             None => "Owner skill discovery has not verified this harness. Check again.",
         },
     )
-    .with_reminder(commands.map(|value| value.skills.as_str()));
+    .with_reminder(commands.and_then(|value| value.skills.as_deref()));
     skills.known_missing = state.harness.skills == Some(false);
     let tool_detail = format!(
         "Default profile {}{}: {}",
@@ -814,7 +814,7 @@ fn harness_checks(state: &State) -> Vec<Check> {
             auth_ready.then_some("CLI sign-in verified"),
             auth_detail,
         )
-        .with_reminder(commands.map(|value| value.authentication.as_str())),
+        .with_reminder(commands.and_then(|value| value.authentication.as_deref())),
         skills,
     ]
 }

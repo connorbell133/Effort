@@ -1,4 +1,5 @@
-//! Owns one private Setup helper process per explicit read. No renderer/engine registration
+//! Owns one private Setup helper process per read. Account checks are explicit;
+//! the optional reminder's fixed metadata can be read on startup. No renderer/engine registration
 //! is needed to discover and exercise it.
 
 use super::setup_read::{ANSWER, MAX_LINE, ReadState};
@@ -220,6 +221,20 @@ impl Adapter {
         wake: impl Fn() + Send + 'static,
     ) -> bool {
         let Some(frame) = self.state.refresh_harness(kind, now) else {
+            return false;
+        };
+        self.start(found, wake, &frame);
+        true
+    }
+
+    pub fn refresh_harness_identity(
+        &mut self,
+        kind: Option<SetupHarnessKind>,
+        found: Found,
+        now: Instant,
+        wake: impl Fn() + Send + 'static,
+    ) -> bool {
+        let Some(frame) = self.state.refresh_harness_identity(kind, now) else {
             return false;
         };
         self.start(found, wake, &frame);

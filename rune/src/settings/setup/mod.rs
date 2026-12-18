@@ -124,6 +124,12 @@ impl State {
             || self.harness.pending()
     }
 
+    fn check_harness_helper(&mut self, now: Instant) {
+        if let (Some(find), Some(wake)) = (&self.github_find, &self.github_wake) {
+            self.harness.check_helper(find(), now, wake.clone());
+        }
+    }
+
     fn github_failed(&self) -> bool {
         matches!(
             self.github_outcome,
@@ -286,6 +292,8 @@ impl Shell {
         }
         if self.global_setup.harness.needs_read(Instant::now()) {
             self.read_harness(false, false);
+        } else if !self.global_setup.harness.pending() {
+            self.global_setup.check_harness_helper(Instant::now());
         }
     }
 
@@ -436,25 +444,21 @@ impl Shell {
             Update::ConfigChanged { host } if host == "local" => self.read_harness(false, true),
             Update::Config { host, reply, .. } if host == "local" => match reply {
                 Reply::HarnessSettings { request, rows } => {
-                    if let Some(kind) =
-                        self.global_setup
-                            .harness
-                            .settings(*request, Some(rows), now)
+                    if !self.global_setup.harness.accepts_settings(*request) {
+                        return true;
+                    }
+                    let kind = self
+                        .global_setup
+                        .harness
+                        .settings(*request, Some(rows), now);
+                    self.global_setup.check_harness_helper(now);
+                    if let Some(kind) = kind
+                        && let Some(live) = &mut self.live
+                        && let Some(update) = live
+                            .client
+                            .config(|reads| reads.setup_skills(*request, kind))
                     {
-                        let state = &mut self.global_setup;
-                        if state.harness.explicit
-                            && let (Some(find), Some(wake)) =
-                                (&state.github_find, &state.github_wake)
-                        {
-                            state.harness.check_helper(kind, find(), now, wake.clone());
-                        }
-                        if let Some(live) = &mut self.live
-                            && let Some(update) = live
-                                .client
-                                .config(|reads| reads.setup_skills(*request, kind))
-                        {
-                            self.global_setup_update(&update);
-                        }
+                        self.global_setup_update(&update);
                     }
                     return true;
                 }

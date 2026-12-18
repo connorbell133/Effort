@@ -114,7 +114,7 @@ export async function harnessProbeItems(run: RunProbe, kind: "claude" | "codex",
   const auth: SetupItem = {id:"harness-auth",label:`${kind} authentication`,state:"unknown",required:false,detail:`Run ${kind === "claude" ? "claude auth login" : "codex login"}, then check again.`};
   if (tool.state === "ready") {
     const r = await run(kind, kind === "claude" ? ["auth", "status", "--json"] : ["login", "status"]);
-    const ready = kind === "claude" ? json(r.out)?.loggedIn === true : /logged in/i.test(r.out);
+    const ready = kind === "claude" ? json(r.out)?.loggedIn === true : /^\s*logged in(?: using\b|\s*$)/im.test(r.out);
     auth.state = r.code === 0 && ready ? "ready" : "unknown";
     if (auth.state === "ready") auth.evidence = "CLI sign-in verified";
     if (auth.state === "ready") auth.detail = "Harness reports an authenticated account; no agent turn was run.";

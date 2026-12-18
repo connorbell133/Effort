@@ -93,7 +93,52 @@ fn harness_capability_is_negotiated_separately_and_only_accepts_the_exact_kind()
     assert_eq!(readiness.kind, SetupHarnessKind::Codex);
     assert_eq!(readiness.cli, Cli::Ready("v1.2.3".into()));
     assert_eq!(readiness.authentication, Authentication::Unknown);
-    assert_eq!(readiness.commands.unwrap().skills, "fixed skills");
+    assert_eq!(
+        readiness.commands.unwrap().skills.as_deref(),
+        Some("fixed skills")
+    );
+    assert!(state.result.is_none());
+}
+
+#[test]
+fn identity_only_is_an_independent_capability_and_custom_has_no_auth_or_skill_commands() {
+    let now = Instant::now();
+    let mut state = ReadState::default();
+    state.open();
+    state.refresh_harness_identity(None, now).unwrap();
+    assert!(
+        state
+            .receive(
+                now,
+                &frame(&json!({"id":1,"ok":{"protocol":1,"ops":["hello","harness"]}}))
+            )
+            .is_none()
+    );
+    assert_eq!(state.status, Status::Incompatible);
+    state.refresh_harness_identity(None, now).unwrap();
+    let second = state
+        .receive(
+            now,
+            &frame(&json!({"id":2,"ok":{"protocol":1,"ops":["hello","harness-identity"]}})),
+        )
+        .unwrap();
+    assert_eq!(
+        request(second),
+        json!({"id":3,"op":"harness-identity","kind":"custom","protocol":1})
+    );
+    assert_eq!(state.deadline(), Some(now + Duration::from_secs(5)));
+    state.receive(
+        now,
+        &frame(&json!({"id":3,"ok":{"kind":"custom","commands":{"harness":"fixed settings"}}})),
+    );
+    assert_eq!(state.status, Status::Checked);
+    let identity = state.harness_identity.unwrap();
+    assert_eq!(identity.kind, None);
+    let commands = identity.commands.unwrap();
+    assert_eq!(commands.harness, "fixed settings");
+    assert_eq!(commands.authentication, None);
+    assert_eq!(commands.skills, None);
+    assert!(state.harness_result.is_none());
     assert!(state.result.is_none());
 }
 
