@@ -3439,7 +3439,10 @@ fn live_inspector_surfaces_are_readable_and_scope_their_actions() {
     assert_eq!(finished_row["role"], "button");
     act(&mut rt, &finished, Action::Click);
     let agent = crate::model::item_key("session-subagent", &worker, "proof-sub");
-    assert!(labelled(&tree(&rt), &agent, "Fixture subagent"));
+    let session_nodes = tree(&rt);
+    assert!(labelled(&session_nodes, &agent, "Fixture subagent"));
+    let meta = crate::model::item_key("session-subagent-meta", &worker, "proof-sub");
+    assert!(labelled(&session_nodes, &meta, "completed"));
 
     act(&mut rt, "inspector-tab:work", Action::Click);
     let pr = crate::model::item_key("work-pr", &effort, "PROOF-1/proof/project#7");
@@ -3453,13 +3456,22 @@ fn live_inspector_surfaces_are_readable_and_scope_their_actions() {
             .unwrap()
             .contains("on host local")
     );
+    assert!(node(&elements, &effort.key("work-tickets")).is_some());
+    assert!(node(&elements, &effort.key("work-pull-requests")).is_none());
     let ticket = crate::model::item_key("work-ticket", &effort, "PROOF-1");
     assert_eq!(rect(&rt, &ticket)[3], 32.0);
 
     act(&mut rt, "inspector-tab:blocks", Action::Click);
     let to = shell.key("inspector-block");
     assert_eq!(node(&tree(&rt), &to).unwrap()["role"], "link");
-    assert!(node(&tree(&rt), &shell.key("inspector-block-resources")).is_some());
+    let block_nodes = tree(&rt);
+    assert!(node(&block_nodes, &shell.key("inspector-block-resources")).is_some());
+    let port = crate::model::item_key("inspector-block-port", &shell, ":4100");
+    let hold = crate::model::item_key("inspector-block-hold", &shell, "fixture-resource");
+    assert!(labelled(&block_nodes, &port, ":4100"));
+    assert!(labelled(&block_nodes, &hold, "fixture-resource"));
+    let duplicate = crate::model::item_key("inspector-block-hold", &shell, ":4100");
+    assert!(node(&block_nodes, &duplicate).is_none());
     act(&mut rt, &to, Action::Click);
     assert_eq!(read(&mut rt, |s| s.nav.open_target().cloned()), Some(shell));
     act(&mut rt, "inspector-tab:session", Action::Click);
@@ -3528,7 +3540,44 @@ fn inspector_tab_counts_and_blocks_sections_match_the_renderer() {
 
     rt.update(|s, _| {
         let home = s.dashboard.homes.get_mut(&key).unwrap();
-        home.blocks.retain(|b| b.id != "block:shell");
+        let sample = home.blocks[1].clone();
+        for (role, name) in [
+            ("cockpit", "Proof board"),
+            ("recorder", "Proof recorder"),
+            ("service", "Proof service"),
+        ] {
+            let mut block = sample.clone();
+            block.id = format!("block:{role}");
+            block.name = name.into();
+            block.role = Some(role.into());
+            home.blocks.push(block);
+        }
+    });
+    rt.frame(0.0);
+    assert_eq!(
+        element(&rt, "inspector-tab-count:blocks").text.as_deref(),
+        Some("4")
+    );
+    let nodes = tree(&rt);
+    let mut previous_y = 0.0;
+    for role in ["service", "recorder", "shell", "cockpit"] {
+        let group = effort.key(&format!("inspector-blocks-{role}"));
+        let y = rect(&rt, &group)[1];
+        assert!(y > previous_y, "{role}");
+        previous_y = y;
+        let target = Target::worker("local", "Inspector proof", &format!("block:{role}"));
+        assert_eq!(
+            node(&nodes, &target.key("inspector-block")).unwrap()["role"],
+            "link"
+        );
+        let [_, _, w, h] = rect(&rt, &target.key("inspector-block-role-icon"));
+        assert_eq!([w, h], [16.0, 16.0]);
+    }
+
+    rt.update(|s, _| {
+        let home = s.dashboard.homes.get_mut(&key).unwrap();
+        home.blocks
+            .retain(|b| matches!(b.role.as_deref(), Some("agent" | "orchestrator")));
         home.prs.retain(|pr| pr.state != "open");
     });
     rt.frame(0.0);
@@ -3537,4 +3586,16 @@ fn inspector_tab_counts_and_blocks_sections_match_the_renderer() {
         el.key.as_deref(),
         Some("inspector-tab-count:work" | "inspector-tab-count:blocks")
     )));
+
+    rt.update(|s, _| {
+        let home = s.dashboard.homes.get_mut(&key).unwrap();
+        home.tickets.clear();
+        home.prs.truncate(1);
+    });
+    act(&mut rt, "inspector-tab:work", Action::Click);
+    let nodes = tree(&rt);
+    assert!(node(&nodes, &effort.key("work-tickets")).is_none());
+    let prs = effort.key("work-pull-requests");
+    assert!(node(&nodes, &prs).is_some());
+    assert_eq!(rect(&rt, &prs)[1], 52.0);
 }
