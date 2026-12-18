@@ -1,5 +1,4 @@
-//! Local Setup prerequisites. Only the headless fixture links this module until the
-//! desktop adapter and Settings integration are ready.
+//! Secure key editor and fixed local Terminal confirmation intents.
 
 use rune::{El, SecretInput, SecretString, TextStyle, secret_input};
 
@@ -59,6 +58,9 @@ pub enum SavedKey {
 pub enum KeyError {
     Unavailable,
     InvalidInput,
+    // The standalone two-phase fixture models a rejected identity separately.
+    #[cfg(test)]
+    #[allow(dead_code)]
     IdentityRejected,
     ChangeUnverified,
 }
@@ -74,6 +76,10 @@ pub struct VerifyKey {
     key: SecretString,
 }
 
+// Test-only split validation model. The registered helper validates and writes
+// under one credential lock; its client retains only the write ticket.
+#[cfg(test)]
+#[allow(dead_code)]
 impl VerifyKey {
     pub fn id(&self) -> RequestId {
         self.id
@@ -88,6 +94,8 @@ impl VerifyKey {
     }
 }
 
+#[cfg(test)]
+#[allow(dead_code)]
 pub struct IdentityReply(VerifyKey, bool);
 
 pub struct WriteKey {
@@ -97,11 +105,15 @@ pub struct WriteKey {
 
 impl WriteKey {
     /// A missing candidate requests removal of the saved item.
+    #[cfg(test)]
+    #[allow(dead_code)]
     pub fn key(&self) -> Option<&SecretString> {
         self.key.as_ref()
     }
 
     /// Only acknowledge success once the local store verifies the change by readback.
+    #[cfg(test)]
+    #[allow(dead_code)]
     pub fn reply(self, verified: bool) -> WriteReply {
         WriteReply(self.id, verified)
     }
@@ -157,8 +169,21 @@ impl KeyEditor {
             .disabled(!self.available || !matches!(self.phase, Phase::Idle))
     }
 
+    pub fn set_available(&mut self, available: bool) {
+        self.available = available;
+    }
+
     pub fn draft(&mut self) -> &mut SecretInput {
         &mut self.draft
+    }
+
+    pub fn set_saved(&mut self, saved: SavedKey) {
+        if !matches!(self.phase, Phase::Checking(_) | Phase::Writing(..)) {
+            self.saved = saved;
+            if saved == SavedKey::None && self.is_removing() {
+                self.phase = Phase::Idle;
+            }
+        }
     }
 
     pub fn saved(&self) -> SavedKey {
@@ -245,6 +270,8 @@ impl KeyEditor {
     }
 
     /// A reply for a cancelled or older validation is discarded with its secret.
+    #[cfg(test)]
+    #[allow(dead_code)]
     pub fn identity_reply(&mut self, reply: IdentityReply) -> Option<Result<WriteKey, KeyError>> {
         let IdentityReply(VerifyKey { id, key }, verified) = reply;
         if !matches!(self.phase, Phase::Checking(pending) if pending == id) {
@@ -281,7 +308,12 @@ impl KeyEditor {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Harness {
+    // The installed helper resolves the effective harness in production.
+    #[cfg(test)]
+    #[allow(dead_code)]
     Codex,
+    #[cfg(test)]
+    #[allow(dead_code)]
     Claude,
     Other,
 }
@@ -319,6 +351,8 @@ impl TerminalAction {
         self.id
     }
 
+    #[cfg(test)]
+    #[allow(dead_code)]
     pub fn harness(self) -> Harness {
         self.harness
     }

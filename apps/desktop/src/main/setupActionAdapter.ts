@@ -1,26 +1,27 @@
-// Fixture-only local action contract. None of these operations is registered with
-// Electron, Rex, the gateway, or the independently negotiated GitHub read helper.
-import { validateLinearKey, type KeyStore } from "./linearKeychain.ts";
+// Private local action contract, independent of the GitHub read helper and public bridge.
+import { validateLinearKey, retryLinearCredentialAccess, type KeyStore } from "./linearKeychain.ts";
+import { readLinearSetup, type LinearSource, type LinearIdentity } from "./linearSetup.ts";
 import { setupAction } from "./setupTerminal.ts";
 
 export const ACTION_MARKER = "@effort-setup-action ";
 const PROTOCOL = 1;
-const OPERATIONS = ["hello", "linear.save", "linear.remove", "linear.refresh", "terminal.preview", "terminal.open"] as const;
+const OPERATIONS = ["hello", "linear.status", "linear.save", "linear.remove", "linear.refresh", "terminal.preview", "terminal.open"] as const;
 type Status = "saved" | "removed" | "current" | "refresh-pending" | "preview-ready" | "opened";
 type ErrorCode = "invalid-request" | "unsupported-version" | "unsupported-operation" | "not-negotiated"
   | "activation-required" | "stale-request" | "busy" | "cancelled" | "identity-rejected"
   | "change-unverified" | "unsupported-action" | "preview-required" | "terminal-unavailable";
 type Result =
-  | { id: number; ok: { protocol: number; ops: typeof OPERATIONS } | { state: Status; refreshPending?: boolean } }
+  | { id: number; ok: { protocol: number; ops: typeof OPERATIONS } | { state: Status; refreshPending?: boolean } | { state: "linear-status"; source: LinearSource; identity: LinearIdentity } }
   | { id: number | null; error: ErrorCode };
 type Action = ReturnType<typeof setupAction>;
 type Dependencies = {
   identity: typeof fetch;
   store: KeyStore;
+  inherited?: () => string | undefined;
   withCredentialLock: (operation: () => Promise<void>) => Promise<void>;
   owner: { refreshCredential: () => Promise<boolean>; setupChanged: () => void };
   terminal: {
-    context: () => { harness: string; root: string; home: string; host: string };
+    context: () => { harness: string; root: string; home: string; host: string } | Promise<{ harness: string; root: string; home: string; host: string }>;
     openPreview: (action: Action) => Promise<void>;
   };
 };
@@ -112,12 +113,23 @@ export function createSetupActionAdapter(deps: Dependencies) {
     }
     if (active) return { id, error: "busy" };
     switch (op) {
+      case "linear.status": {
+        active = { id, writing: false, cancelled: false };
+        try {
+          retryLinearCredentialAccess();
+          const { source, state: identity } = await readLinearSetup(deps.store, deps.identity, deps.inherited?.() ?? "");
+          if (active.cancelled) return { id, error: "cancelled" };
+          return { id, ok: { state: "linear-status", source, identity } };
+        } catch { return { id, error: "change-unverified" }; }
+        finally { active = undefined; }
+      }
       case "linear.save":
       case "linear.remove":
         return change(id, op, candidate);
       case "linear.refresh": {
         active = { id, writing: true, cancelled: false };
         try {
+          refreshPending = true;
           return { id, ok: { state: await refreshOwner() ? "refresh-pending" : "current" } };
         } finally {
           active = undefined;
@@ -125,11 +137,15 @@ export function createSetupActionAdapter(deps: Dependencies) {
       }
       case "terminal.preview": {
         preview = undefined;
+        const current = { id, writing: false, cancelled: false };
+        active = current;
         try {
-          const { harness, root, home, host } = deps.terminal.context();
+          const { harness, root, home, host } = await deps.terminal.context();
+          if (current.cancelled) return { id, error: "cancelled" };
           preview = { id, action: setupAction(r.action, harness, root, home, host) };
           return { id, ok: { state: "preview-ready" } };
         } catch { return { id, error: "unsupported-action" }; }
+        finally { active = undefined; }
       }
       case "terminal.open": {
         if (!preview || preview.id !== r.preview) return { id, error: "preview-required" };

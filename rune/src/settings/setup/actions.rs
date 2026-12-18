@@ -1,0 +1,318 @@
+//! Local Setup actions. Only explicit controls can submit a mutation or Terminal
+//! intent. Opening the page negotiates with the installed helper without reading a key.
+
+use std::sync::mpsc::TryRecvError;
+use std::time::{Duration, Instant};
+
+use rune::{Tx, Waker};
+
+use crate::integrations::setup_read_process::Found;
+use crate::settings::setup_action_client::ActionClient;
+use crate::settings::setup_action_process::{ActionRunner, find};
+use crate::settings::setup_action_receipt::{Failure, Identity, Outcome, Source};
+use crate::settings::setup_actions::{Harness, KeyEditor, SavedKey, TerminalPreview};
+
+pub(super) struct Actions {
+    pub client: ActionClient,
+    runner: ActionRunner,
+    pub preview: TerminalPreview,
+    pub message: Option<&'static str>,
+    pub terminal_notice: bool,
+    pub linear: Option<(Source, Identity)>,
+    linear_checked: Option<Instant>,
+    check_requested: bool,
+    find: Option<Box<dyn Fn() -> Found + Send + Sync>>,
+    wake: Option<Waker>,
+    visible: bool,
+}
+
+impl Default for Actions {
+    fn default() -> Self {
+        Self {
+            client: ActionClient::new(KeyEditor::new(false, SavedKey::Unavailable)),
+            runner: ActionRunner::default(),
+            preview: TerminalPreview::default(),
+            message: None,
+            terminal_notice: false,
+            linear: None,
+            linear_checked: None,
+            check_requested: false,
+            find: None,
+            wake: None,
+            visible: false,
+        }
+    }
+}
+
+impl Actions {
+    pub(super) fn enable(&mut self, wake: Waker) {
+        use crate::engine::transport::{desktop_folders, is_desktop};
+        self.find = Some(Box::new(|| find(&desktop_folders(), is_desktop)));
+        self.wake = Some(wake);
+    }
+
+    #[cfg(test)]
+    pub(super) fn inject(&mut self, find: impl Fn() -> Found + Send + Sync + 'static, wake: Waker) {
+        self.find = Some(Box::new(find));
+        self.wake = Some(wake);
+    }
+
+    pub(super) fn open(&mut self, tx: &mut Tx) {
+        self.visible = true;
+        self.client.enter();
+        if self.runner.running() {
+            return;
+        }
+        let (Some(find), Some(wake)) = (&self.find, &self.wake) else {
+            return;
+        };
+        self.message = None;
+        if self.runner.start(find(), wake.clone()) && self.client.hello(&mut self.runner) {
+            self.schedule(tx);
+        } else {
+            self.message = Some(
+                "Install or update the Effort desktop app on this Mac to manage the key or open setup commands.",
+            );
+        }
+    }
+
+    pub(super) fn check(&mut self, tx: &mut Tx) {
+        self.terminal_notice = false;
+        self.open(tx);
+        self.check_requested = true;
+        self.try_check(tx);
+    }
+
+    fn try_check(&mut self, tx: &mut Tx) {
+        if self.visible && self.check_requested && self.client.status(&mut self.runner) {
+            self.check_requested = false;
+            self.linear_checked = None;
+            self.schedule(tx);
+        }
+    }
+
+    pub(super) fn close(&mut self) {
+        self.visible = false;
+        self.check_requested = false;
+        self.preview.cancel();
+        self.client.close(&mut self.runner);
+        self.stop_if_closed();
+    }
+
+    fn stop_if_closed(&mut self) {
+        // A dispatched write remains serialized even if the page closes. A
+        // validated result or exact process stop is required before retry.
+        if !self.visible && self.client.pending_id().is_none() {
+            self.stop();
+        }
+    }
+
+    fn stop(&mut self) {
+        self.runner.stop();
+        self.client.disconnected();
+        self.client.keys().set_available(false);
+    }
+
+    fn schedule(&self, tx: &mut Tx) {
+        if let Some(deadline) = self.runner.deadline() {
+            tx.wake_after(deadline.saturating_duration_since(Instant::now()));
+        }
+    }
+
+    pub(super) fn save(&mut self, tx: &mut Tx) {
+        self.terminal_notice = false;
+        self.message = Some(if self.client.save(&mut self.runner) {
+            "Validating credential change…"
+        } else {
+            "Enter a Linear API key (8–4096 characters, no spaces)."
+        });
+        self.schedule(tx);
+    }
+
+    pub(super) fn remove(&mut self, tx: &mut Tx) {
+        self.terminal_notice = false;
+        if self.client.remove(&mut self.runner) {
+            self.message = Some("Validating credential change…");
+        }
+        self.schedule(tx);
+    }
+
+    pub(super) fn retry_refresh(&mut self, tx: &mut Tx) {
+        self.terminal_notice = false;
+        if self.client.retry_refresh(&mut self.runner) {
+            self.message = Some("Refreshing the local Effort link…");
+        }
+        self.schedule(tx);
+    }
+
+    pub(super) fn request_terminal(&mut self, id: &str, tx: &mut Tx) {
+        self.terminal_notice = true;
+        // The installed helper resolves the actual current harness and pins the
+        // fixed action. The native UI never constructs shell command text.
+        if let Some(action) = self
+            .preview
+            .request(id, Harness::Other, self.client.can_start())
+        {
+            if self.client.preview(action, &mut self.runner) {
+                self.message = None;
+            } else {
+                self.preview.cancel();
+            }
+        }
+        self.schedule(tx);
+    }
+
+    pub(super) fn cancel_terminal(&mut self, tx: &mut Tx) {
+        let waiting = self.client.pending_id().is_some();
+        self.preview.cancel();
+        self.client.cancel_preview(&mut self.runner);
+        if waiting && self.client.pending_id().is_none() {
+            // A cancelled pending preview must not race the next action.
+            self.stop();
+            self.open(tx);
+        }
+    }
+
+    pub(super) fn open_terminal(&mut self, tx: &mut Tx) {
+        if let Some(intent) = self.preview.confirm()
+            && self.client.open_terminal(intent, &mut self.runner)
+        {
+            self.message = Some("Opening the setup command preview…");
+        }
+        self.schedule(tx);
+    }
+
+    pub(super) fn linear_verified(&self) -> bool {
+        self.linear_checked.is_some()
+    }
+
+    pub(super) fn poll(&mut self, now: Instant, tx: &mut Tx) -> bool {
+        let mut changed = false;
+        if let Some(checked) = self.linear_checked {
+            let remaining =
+                Duration::from_secs(60).saturating_sub(now.saturating_duration_since(checked));
+            if remaining.is_zero() {
+                self.linear_checked = None;
+                changed = self.visible;
+            } else if self.visible {
+                tx.wake_after(remaining);
+            }
+        }
+        if !self.runner.running() {
+            if self.client.pending_id().is_some() {
+                self.stop();
+                self.preview.cancel();
+                self.message =
+                    Some("The local Setup helper disconnected. Check again before retrying.");
+                return true;
+            }
+            return changed;
+        }
+        if self
+            .runner
+            .deadline()
+            .is_some_and(|deadline| now >= deadline)
+        {
+            self.stop();
+            self.preview.cancel();
+            self.message = Some(
+                "Setup action timed out. The result could not be verified. Check again before retrying.",
+            );
+            return true;
+        }
+        for _ in 0..8 {
+            match self.runner.receive() {
+                Ok(line) => {
+                    if let Some(outcome) = self.client.receive(&line, &mut self.runner) {
+                        changed = true;
+                        if self.client.pending_id().is_none() {
+                            self.runner.settled();
+                        }
+                        self.settle(outcome);
+                    }
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    self.stop();
+                    self.preview.cancel();
+                    self.message =
+                        Some("The local Setup helper disconnected. Check again before retrying.");
+                    return true;
+                }
+            }
+        }
+        self.stop_if_closed();
+        if !self.client.ready() && self.client.pending_id().is_none() {
+            self.stop();
+        }
+        self.try_check(tx);
+        self.schedule(tx);
+        changed
+    }
+
+    fn settle(&mut self, outcome: Result<Outcome, Failure>) {
+        let (message, close_preview) = match outcome {
+            Ok(Outcome::Ready) => {
+                self.client.keys().set_available(true);
+                (None, false)
+            }
+            Ok(Outcome::LinearStatus { source, identity }) => {
+                self.linear = Some((source, identity));
+                self.linear_checked = Some(Instant::now());
+                (None, false)
+            }
+            Ok(Outcome::Saved { .. }) => {
+                self.linear = Some((Source::Saved, Identity::Ready));
+                self.linear_checked = Some(Instant::now());
+                (Some("Key saved in macOS Keychain."), false)
+            }
+            Ok(Outcome::Removed { .. }) => {
+                self.linear = None;
+                self.linear_checked = None;
+                (
+                    Some("Saved key removed. An inherited environment key may still be used."),
+                    false,
+                )
+            }
+            Ok(Outcome::Current) => (Some("Engine refresh completed."), false),
+            Ok(Outcome::RefreshPending) => (
+                Some(
+                    "Engine refresh pending; reconnect to apply saved credentials to active work.",
+                ),
+                false,
+            ),
+            Ok(Outcome::PreviewReady) => (None, false),
+            Ok(Outcome::Opened) => (
+                Some("Opened in Terminal. Press Enter there to run, then Check again here."),
+                true,
+            ),
+            Err(Failure::IdentityRejected) => (
+                Some(
+                    "Linear key could not be validated; the saved key was not replaced. Check the key and connection.",
+                ),
+                false,
+            ),
+            Err(Failure::ChangeUnverified | Failure::MalformedReply) => (
+                Some("Credential change could not be verified. Check again."),
+                true,
+            ),
+            Err(Failure::Cancelled) => (None, true),
+            Err(
+                Failure::TerminalUnavailable
+                | Failure::UnsupportedAction
+                | Failure::PreviewRequired,
+            ) => (
+                Some("Could not open the setup command preview. Try again."),
+                true,
+            ),
+            Err(_) => (
+                Some("Setup action unavailable. Update the Effort desktop app or check again."),
+                true,
+            ),
+        };
+        self.message = message;
+        if close_preview {
+            self.preview.cancel();
+        }
+    }
+}

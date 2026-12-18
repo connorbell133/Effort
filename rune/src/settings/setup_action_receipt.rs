@@ -6,8 +6,9 @@ use serde_json::Value;
 const MARKER: &str = "@effort-setup-action ";
 const MAX_LINE: usize = 1024;
 const MAX_ID: u64 = (1 << 53) - 1;
-const OPS: [&str; 6] = [
+const OPS: [&str; 7] = [
     "hello",
+    "linear.status",
     "linear.save",
     "linear.remove",
     "linear.refresh",
@@ -18,6 +19,7 @@ const OPS: [&str; 6] = [
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Expect {
     Hello,
+    Status,
     Save,
     Remove,
     Refresh,
@@ -25,9 +27,26 @@ pub enum Expect {
     Open,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Source {
+    Saved,
+    Environment,
+    None,
+    Unavailable,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Identity {
+    Ready,
+    Attention,
+    Unknown,
+    Optional,
+}
+
 #[derive(Debug, Eq, PartialEq)]
 pub enum Outcome {
     Ready,
+    LinearStatus { source: Source, identity: Identity },
     Saved { refresh_pending: bool },
     Removed { refresh_pending: bool },
     Current,
@@ -138,6 +157,18 @@ fn decode(kind: Expect, ok: &Value) -> Option<Outcome> {
         .then_some(Outcome::Ready);
     }
     let state = ok["state"].as_str()?;
+    if (kind, state, count) == (Expect::Status, "linear-status", 3) {
+        let (source, identity) = match (ok["source"].as_str()?, ok["identity"].as_str()?) {
+            ("saved", "ready") => (Source::Saved, Identity::Ready),
+            ("saved", "attention") => (Source::Saved, Identity::Attention),
+            ("environment", "ready") => (Source::Environment, Identity::Ready),
+            ("environment", "attention") => (Source::Environment, Identity::Attention),
+            ("none", "optional") => (Source::None, Identity::Optional),
+            ("unavailable", "unknown") => (Source::Unavailable, Identity::Unknown),
+            _ => return None,
+        };
+        return Some(Outcome::LinearStatus { source, identity });
+    }
     match (kind, state, count) {
         (Expect::Save, "saved", 2) => Some(Outcome::Saved {
             refresh_pending: ok["refreshPending"].as_bool()?,

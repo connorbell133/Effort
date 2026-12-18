@@ -1,11 +1,12 @@
-//! Local action client. The test runner is the only caller of this module.
-//! Production Settings and the GitHub read helper have no dependency on it.
+//! Local action client, independent of the GitHub read helper.
 
 use rune::SecretString;
 use serde_json::{Value, json};
 
-use super::setup_action_receipt::{Expect, Failure, Outcome, ReceiptReader};
-use super::setup_actions::{KeyEditor, OpenTerminal, TerminalAction, WriteKey, WriteTicket};
+use super::setup_action_receipt::{Expect, Failure, Outcome, ReceiptReader, Source};
+use super::setup_actions::{
+    KeyEditor, OpenTerminal, SavedKey, TerminalAction, WriteKey, WriteTicket,
+};
 
 pub(super) trait Runner {
     fn submit(&mut self, request: Request) -> bool;
@@ -26,6 +27,7 @@ impl Request {
 
 enum Operation {
     Hello,
+    Status,
     Save(WriteTicket),
     Remove(WriteTicket),
     Refresh,
@@ -37,6 +39,7 @@ impl Operation {
     fn header(&self, id: u64) -> (Value, Expect) {
         let (op, expects) = match self {
             Self::Hello => ("hello", Expect::Hello),
+            Self::Status => ("linear.status", Expect::Status),
             Self::Save(_) => ("linear.save", Expect::Save),
             Self::Remove(_) => ("linear.remove", Expect::Remove),
             Self::Refresh => ("linear.refresh", Expect::Refresh),
@@ -101,6 +104,41 @@ impl ActionClient {
         }
     }
 
+    pub(super) fn editor(&self) -> &KeyEditor {
+        &self.keys
+    }
+
+    pub(super) fn pending_id(&self) -> Option<u64> {
+        self.current.as_ref().map(|(id, _)| *id)
+    }
+
+    pub(super) fn ready(&self) -> bool {
+        self.ready
+    }
+
+    pub(super) fn preview_ready(&self, action: TerminalAction) -> bool {
+        self.preview.is_some_and(|(_, preview)| preview == action)
+    }
+
+    pub(super) fn disconnected(&mut self) {
+        if let Some(id) = self.pending_id() {
+            self.runner_stopped(id);
+        }
+        self.ready = false;
+        self.preview = None;
+    }
+
+    pub(super) fn cancel_preview(&mut self, runner: &mut impl Runner) {
+        if let Some((id, _)) = self.preview.take() {
+            runner.cancel(id);
+        }
+        if let Some((id, Operation::Preview(_))) = self.current.as_ref() {
+            runner.cancel(*id);
+            self.reader.abandon(*id);
+            self.current = None;
+        }
+    }
+
     pub(super) fn keys(&mut self) -> &mut KeyEditor {
         &mut self.keys
     }
@@ -111,6 +149,10 @@ impl ActionClient {
 
     pub(super) fn hello(&mut self, runner: &mut impl Runner) -> bool {
         self.visible && self.current.is_none() && self.send(Operation::Hello, None, runner)
+    }
+
+    pub(super) fn status(&mut self, runner: &mut impl Runner) -> bool {
+        self.can_start() && self.send(Operation::Status, None, runner)
     }
 
     pub(super) fn save(&mut self, runner: &mut impl Runner) -> bool {
@@ -177,6 +219,15 @@ impl ActionClient {
         }
         match op {
             Operation::Hello => self.ready = outcome == Ok(Outcome::Ready),
+            Operation::Status => {
+                if let Ok(Outcome::LinearStatus { source, .. }) = &outcome {
+                    self.keys.set_saved(match source {
+                        Source::Saved => SavedKey::Saved,
+                        Source::Unavailable => SavedKey::Unavailable,
+                        _ => SavedKey::None,
+                    });
+                }
+            }
             Operation::Save(ticket) | Operation::Remove(ticket) => {
                 let verified = outcome.is_ok();
                 let _ = self.keys.write_reply(ticket.reply(verified));
@@ -214,7 +265,7 @@ impl ActionClient {
         true
     }
 
-    fn can_start(&self) -> bool {
+    pub(super) fn can_start(&self) -> bool {
         self.visible && self.ready && self.current.is_none()
     }
 

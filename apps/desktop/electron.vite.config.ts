@@ -16,6 +16,7 @@ export default defineConfig({
         index: resolve("src/main/index.ts"),
         "dictate-helper": resolve("src/main/dictateHelperMain.ts"),
         "setup-read-helper": resolve("src/main/setupReadHelperMain.ts"),
+        "setup-action-helper": resolve("src/main/setupActionHelperMain.ts"),
       } },
     },
     plugins: [{

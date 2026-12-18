@@ -1,6 +1,7 @@
 //! Global setup for this Mac. Opening checks local executable metadata; explicit Check
 //! again also reads GitHub readiness through the installed desktop's private helper.
 
+mod actions;
 pub(super) mod view;
 
 use std::os::unix::fs::PermissionsExt;
@@ -89,6 +90,7 @@ pub struct State {
     github_checked: Option<Instant>,
     github_stale: bool,
     github_unavailable: Option<&'static str>,
+    actions: actions::Actions,
 }
 
 impl State {
@@ -96,7 +98,8 @@ impl State {
         use crate::engine::transport::{desktop_folders, is_desktop};
         self.probe = Some(probe_tools);
         self.github_find = Some(Box::new(|| find(&desktop_folders(), is_desktop)));
-        self.github_wake = Some(wake);
+        self.github_wake = Some(wake.clone());
+        self.actions.enable(wake);
     }
 
     fn checking(&self) -> bool {
@@ -113,6 +116,7 @@ impl State {
     pub fn close_page(&mut self) {
         self.close_history();
         self.github.close();
+        self.actions.close();
     }
 
     pub(super) fn close_history(&mut self) {
@@ -207,6 +211,7 @@ impl Shell {
         let state = &mut self.global_setup;
         state.close_history();
         state.github.open();
+        state.actions.open(tx);
         if state
             .snapshot
             .as_ref()
@@ -223,6 +228,7 @@ impl Shell {
         }
         self.check_setup_tools(tx);
         let state = &mut self.global_setup;
+        state.actions.check(tx);
         if let (Some(find), Some(wake)) = (&state.github_find, &state.github_wake) {
             let found = find();
             let unavailable = match &found {
@@ -265,9 +271,11 @@ impl Shell {
     }
 
     pub fn poll_global_setup(&mut self, tx: &mut Tx) -> bool {
-        (self.settings.as_ref().map(Settings::section) == Some(Section::Setup)
-            || self.global_setup.load.is_some())
-            && self.global_setup.poll(Instant::now(), tx)
+        let now = Instant::now();
+        let actions = self.global_setup.actions.poll(now, tx);
+        let visible = self.settings.as_ref().map(Settings::section) == Some(Section::Setup)
+            || self.global_setup.load.is_some();
+        actions | (visible && self.global_setup.poll(now, tx))
     }
 
     fn toggle_local_incidents(&mut self, tx: &mut Tx) {

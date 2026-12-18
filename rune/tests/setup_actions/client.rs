@@ -47,7 +47,7 @@ fn ready(client: &mut ActionClient, runner: &mut FakeRunner, id: u64) {
         runner.requests.last().unwrap(),
         &json!({"id": id, "op": "hello", "protocol": 1})
     );
-    let reply = json!({"id":id,"ok":{"protocol":1,"ops":["hello","linear.save","linear.remove","linear.refresh","terminal.preview","terminal.open"]}});
+    let reply = json!({"id":id,"ok":{"protocol":1,"ops":["hello","linear.status","linear.save","linear.remove","linear.refresh","terminal.preview","terminal.open"]}});
     assert_eq!(
         client.receive(&format!("@effort-setup-action {reply}"), runner),
         Some(Ok(Outcome::Ready))
@@ -202,4 +202,39 @@ fn runner_refusal_leaves_saved_status_and_requires_a_new_handshake() {
     runner.disconnected = false;
     assert!(!client.save(&mut runner));
     ready(&mut client, &mut runner, 3);
+}
+
+#[test]
+fn explicit_status_and_preview_cancellation_preserve_the_current_helper_session() {
+    use super::setup_action_receipt::{Identity, Source};
+    let (mut client, mut runner) = client();
+    client.enter();
+    assert!(!client.ready());
+    ready(&mut client, &mut runner, 1);
+    assert!(client.ready() && client.can_start());
+    client.keys().set_available(true);
+    assert!(client.status(&mut runner));
+    assert_eq!(client.pending_id(), Some(2));
+    assert!(runner.secret.is_none());
+    assert_eq!(
+        client.receive(r#"@effort-setup-action {"id":2,"ok":{"state":"linear-status","source":"none","identity":"optional"}}"#, &mut runner),
+        Some(Ok(Outcome::LinearStatus { source: Source::None, identity: Identity::Optional }))
+    );
+    assert_eq!(client.editor().saved(), SavedKey::None);
+    let action = TerminalAction::for_row("github-auth", Harness::Codex).unwrap();
+    assert!(client.preview(action, &mut runner));
+    assert!(!client.preview_ready(action));
+    assert_eq!(
+        client.receive(
+            r#"@effort-setup-action {"id":3,"ok":{"state":"preview-ready"}}"#,
+            &mut runner
+        ),
+        Some(Ok(Outcome::PreviewReady))
+    );
+    assert!(client.preview_ready(action));
+    client.cancel_preview(&mut runner);
+    assert!(!client.preview_ready(action));
+    assert!(!client.open_terminal(terminal_intent("github-auth"), &mut runner));
+    client.disconnected();
+    assert!(!client.ready() && !client.can_start());
 }

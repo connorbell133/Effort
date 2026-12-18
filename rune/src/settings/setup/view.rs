@@ -9,6 +9,11 @@ use crate::Shell;
 use crate::engine::HostStatus;
 use crate::engine::config::IncidentSummary;
 use crate::integrations::setup_read::{Authentication, Cli, Status};
+use crate::settings::setup_action_receipt::{Identity, Source};
+use crate::settings::setup_actions::{
+    CANCEL_REMOVE, CANCEL_TERMINAL, CONFIRM_REMOVE, CONFIRM_TERMINAL, Control, Harness, REMOVE,
+    SAVE, SavedKey, TERMINAL_PREVIEW_HELP, TerminalAction,
+};
 use crate::settings::view::{card, group, section};
 use crate::theme::{self, Palette, SM, SM_MEDIUM, XS};
 
@@ -32,9 +37,7 @@ pub fn page(state: &State, body: El, p: &Palette) -> El {
             "setup-linear",
             "Linear API key",
             "Stored globally for this Effort home in macOS Keychain. A saved key takes precedence over the inherited environment. Removing it does not revoke it in Linear.",
-            vec![col().key("setup-linear-key-row").px(16.0).pt(12.0).pb(20.0).gap(4.0)
-                .child(text("API key").font(SM_MEDIUM).color(p.fg))
-                .child(text("Enter or replace the key in the native Effort desktop app on this Mac. Other platforms can use LINEAR_API_KEY.").wrap().max_w(672.0).font(XS.lh(18.0)).color(p.muted))],
+            vec![linear_key(state, p)],
             p,
         ))
         .child(group(
@@ -44,6 +47,162 @@ pub fn page(state: &State, body: El, p: &Palette) -> El {
             vec![history(state, p)],
             p,
         ))
+}
+
+fn action_button(
+    control: Control,
+    enabled: bool,
+    p: &Palette,
+    press: impl Fn(&mut Shell, &mut Tx) + 'static,
+) -> El {
+    let button = row()
+        .key(control.id)
+        .role("button")
+        .label(control.label)
+        .description(control.help)
+        .h(32.0)
+        .px(11.0)
+        .radius(8.0)
+        .border(1.0, p.input)
+        .border_layout()
+        .focusable(true)
+        .focus_ring(2.0, -2.0, p.ring)
+        .center_y()
+        .child(
+            text(control.label)
+                .font(SM_MEDIUM)
+                .color(p.fg)
+                .a11y_hidden(),
+        );
+    if enabled {
+        button.hover_fill(p.accent).on_press(press)
+    } else {
+        button.disabled(true).opacity(0.64)
+    }
+}
+
+fn linear_key(state: &State, p: &Palette) -> El {
+    let actions = &state.actions;
+    let can_manage = actions.client.ready();
+    let editor = actions.client.editor();
+    let mut body = col().key("setup-linear-key-row").px(16.0).pt(12.0).pb(20.0).gap(4.0)
+        .child(text("API key").font(SM_MEDIUM).color(p.fg))
+        .child(text(if can_manage {
+            "Enter a key from Linear → Settings → Security & access. A read-only identity check must pass before replacing the saved key."
+        } else {
+            "Enter or replace the key in the native Effort desktop app on this Mac. Other platforms can use LINEAR_API_KEY."
+        }).wrap().max_w(672.0).font(XS.lh(18.0)).color(p.muted));
+    if can_manage {
+        let enabled = actions.client.can_start();
+        body = body.child(
+            row()
+                .key("setup-linear-actions")
+                .gap(8.0)
+                .center_y()
+                .py(8.0)
+                .child(
+                    editor
+                        .field(SM)
+                        .h(32.0)
+                        .px(10.0)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .radius(8.0)
+                        .border(1.0, p.input)
+                        .border_layout()
+                        .focus_ring(2.0, -2.0, p.ring)
+                        .disabled(!enabled || editor.is_removing())
+                        .on_secret_edit(|s: &mut Shell| {
+                            s.global_setup.actions.client.keys().draft()
+                        }),
+                )
+                .child(action_button(
+                    SAVE,
+                    enabled && editor.can_save(),
+                    p,
+                    |s, tx| s.global_setup.actions.save(tx),
+                ))
+                .child(action_button(
+                    REMOVE,
+                    enabled && editor.can_remove(),
+                    p,
+                    |s, _| {
+                        s.global_setup.actions.client.keys().request_remove();
+                    },
+                )),
+        );
+        if editor.is_removing() {
+            body = body.child(col().gap(8.0).child(text("Remove the saved key from this Mac? This does not revoke it in Linear.").font(SM).color(p.fg).wrap())
+                .child(row().gap(8.0)
+                    .child(action_button(CONFIRM_REMOVE, enabled, p, |s, tx| s.global_setup.actions.remove(tx)))
+                    .child(action_button(CANCEL_REMOVE, enabled, p, |s, _| { s.global_setup.actions.client.keys().cancel(); }))));
+        }
+    }
+    if actions.client.refresh_pending() {
+        body = body.child(text("Engine refresh pending; reconnect to apply saved credentials to active work.").font(XS).color(p.muted).wrap())
+            .child(action_button(Control { id: "setup-linear-refresh", label: "Retry engine refresh", help: "Retry applying the verified local credential change without writing the key again." }, actions.client.can_start(), p, |s, tx| s.global_setup.actions.retry_refresh(tx)));
+    }
+    if let Some(message) = actions.message.filter(|_| !actions.terminal_notice) {
+        body = body.child(
+            text(message)
+                .key("setup-action-status")
+                .role("status")
+                .font(SM)
+                .wrap()
+                .color(p.fg),
+        );
+    }
+    body
+}
+
+fn terminal_title(id: &str) -> &'static str {
+    match id {
+        "rex" => "Set up Rex",
+        "rex-link" => "Connect Rex",
+        "github" => "Set up GitHub CLI",
+        "github-auth" => "Sign in to GitHub",
+        "harness" => "Set up default harness",
+        "linear" => "Set up Linear",
+        _ => "Review setup command",
+    }
+}
+
+fn terminal_trigger(id: &'static str, enabled: bool, p: &Palette) -> El {
+    let action = TerminalAction::for_row(id, Harness::Other).expect("fixed Setup row");
+    let button = row()
+        .key(action.trigger_id())
+        .role("button")
+        .label(format!("Open Terminal: {}", terminal_title(id)))
+        .description(TERMINAL_PREVIEW_HELP)
+        .focusable(true)
+        .focus_ring(2.0, -2.0, p.ring)
+        .size(28.0, 28.0)
+        .center()
+        .radius(8.0)
+        .child(icon(&theme::TERMINAL, 14.0).color(p.fg).a11y_hidden());
+    if enabled {
+        button
+            .hover_fill(p.accent)
+            .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                s.global_setup.actions.request_terminal(id, tx)
+            })
+    } else {
+        button.disabled(true).opacity(0.64)
+    }
+}
+
+fn terminal_confirmation(state: &State, id: &str, p: &Palette) -> El {
+    let actions = &state.actions;
+    let ready = actions
+        .preview
+        .pending()
+        .is_some_and(|action| actions.client.preview_ready(action));
+    col().key("setup-terminal-confirmation").px(16.0).py(8.0).gap(8.0)
+        .child(text(terminal_title(id)).font(SM_MEDIUM).color(p.fg))
+        .child(text("Terminal will display the fixed setup commands. Press Enter there to run, or Ctrl-C to cancel.").font(XS).color(p.muted).wrap())
+        .child(row().gap(8.0)
+            .child(action_button(CONFIRM_TERMINAL, ready && actions.client.can_start(), p, |s, tx| s.global_setup.actions.open_terminal(tx)))
+            .child(action_button(CANCEL_TERMINAL, true, p, |s, tx| s.global_setup.actions.cancel_terminal(tx))))
 }
 
 fn readiness(state: &State, p: &Palette) -> El {
@@ -163,13 +322,47 @@ fn readiness(state: &State, p: &Palette) -> El {
                 "linear",
                 "Linear",
                 false,
-                None,
-                "Optional for local briefs and non-Linear work. Check the key in the Effort desktop app.",
+                state
+                    .actions
+                    .linear
+                    .filter(|(_, identity)| {
+                        state.actions.linear_verified() && *identity == Identity::Ready
+                    })
+                    .map(|_| "API identity verified"),
+                match state.actions.linear {
+                    Some((_, Identity::Ready)) if !state.actions.linear_verified() => {
+                        "Linear identity was verified at the last check. Check again to verify."
+                    }
+                    Some((Source::Saved, Identity::Ready)) => {
+                        "Saved Keychain key validated. Project access is not checked."
+                    }
+                    Some((Source::Environment, Identity::Ready)) => {
+                        "Inherited environment key validated. Project access is not checked."
+                    }
+                    Some((_, Identity::Attention)) => {
+                        "Linear identity check failed. Check the key and connection; previous saved key is unchanged."
+                    }
+                    Some((_, Identity::Unknown)) => {
+                        "Keychain access unavailable. Unlock or allow access, then check again."
+                    }
+                    Some((_, Identity::Optional)) => {
+                        "Optional for local briefs and non-Linear work. No key configured."
+                    }
+                    _ if state.actions.client.editor().saved() == SavedKey::None => {
+                        "Saved key removed. An inherited environment key may still be used."
+                    }
+                    _ => {
+                        "Optional for local briefs and non-Linear work. Check the key in the Effort desktop app."
+                    }
+                },
             ),
         ];
         for (index, (id, label, required, evidence, detail)) in items.into_iter().enumerate() {
             let evidence = evidence.filter(|_| current || matches!(id, "github" | "github-auth"));
-            let entry = status_row(id, label, required, evidence, detail, p);
+            let mut entry = status_row(id, label, required, evidence, detail, p);
+            if state.actions.client.ready() {
+                entry = entry.child(terminal_trigger(id, state.actions.client.can_start(), p));
+            }
             rows = rows.child(if index + 1 == items.len() {
                 entry
             } else {
@@ -179,6 +372,25 @@ fn readiness(state: &State, p: &Palette) -> El {
             });
         }
         results.push(rows);
+        if let Some(action) = state.actions.preview.pending() {
+            results.push(terminal_confirmation(state, action.id(), p));
+        }
+        if let Some(message) = state
+            .actions
+            .message
+            .filter(|_| state.actions.terminal_notice)
+        {
+            results.push(
+                text(message)
+                    .key("setup-action-status")
+                    .role("status")
+                    .font(SM)
+                    .wrap()
+                    .color(p.fg)
+                    .px(16.0)
+                    .py(8.0),
+            );
+        }
         results.push(
             text(if state.stale {
                 "Checked over a minute ago."
@@ -195,7 +407,11 @@ fn readiness(state: &State, p: &Palette) -> El {
     section(
         "setup-readiness".into(),
         "Global setup on this Mac",
-        "This setup applies across projects on this Mac. Rex and GitHub are required checks. Harnesses and Linear are optional. Open setup commands in the Effort desktop app. Checks never install or sign in.",
+        if state.actions.client.ready() {
+            "This setup applies across projects on this Mac. Rex and GitHub are required checks. Harnesses and Linear are optional. Open a setup command in Terminal when you need it; checks never install or sign in."
+        } else {
+            "This setup applies across projects on this Mac. Rex and GitHub are required checks. Harnesses and Linear are optional. Open setup commands in the Effort desktop app. Checks never install or sign in."
+        },
         Some(action),
         p,
     ).child(card("setup-readiness", results, p))

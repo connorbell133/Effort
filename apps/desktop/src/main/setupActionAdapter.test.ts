@@ -13,6 +13,12 @@ const request = (id: number, op: string) => ({ id, op, protocol: 1 });
 const viewer = () => Response.json({ data: { viewer: { id: "synthetic-viewer" } } });
 let fixtureId = 0;
 
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
 function fixture() {
   let stored: string | undefined = prior;
   const behavior = {
@@ -90,7 +96,7 @@ test("only a negotiated explicit local action can call identity, Keychain, owner
   const hello = actionReceipt(await adapter.receive(request(1, "hello")));
   assert.match(hello, /^@effort-setup-action /);
   assert.doesNotMatch(hello, /"github"/);
-  for (const op of ["linear.save", "linear.remove", "linear.refresh", "terminal.preview", "terminal.open"]) {
+  for (const op of ["linear.status", "linear.save", "linear.remove", "linear.refresh", "terminal.preview", "terminal.open"]) {
     const extras = op === "terminal.preview" ? { action: "rex" } : op === "terminal.open" ? { preview: 1 } : {};
     assert.deepEqual(await adapter.receive({ ...request(2, op), ...extras }), { id: 2, error: "activation-required" });
   }
@@ -98,7 +104,7 @@ test("only a negotiated explicit local action can call identity, Keychain, owner
   assert.deepEqual(await adapter.activate({ ...request(2, "linear.save"), protocol: 2 }, key), { id: 2, error: "unsupported-version" });
   assert.deepEqual(await adapter.activate(request(Number.MAX_SAFE_INTEGER + 1, "linear.save"), key), { id: null, error: "invalid-request" });
   assert.deepEqual(await adapter.activate(request(2, "github")), { id: 2, error: "unsupported-operation" });
-  assert.deepEqual(calls, []);
+  assert.equal(calls.length, 0);
 });
 
 test("confirmed storage refreshes the owner without a secret and retries without another write", async () => {
@@ -140,7 +146,7 @@ test("invalid identity and failed write or removal readback preserve the prior i
 test("cancelling before write discards a late identity response and serializes retry", async () => {
   const { adapter, calls, behavior, stored } = fixture();
   await adapter.receive(request(1, "hello"));
-  const late = Promise.withResolvers<Response>();
+  const late = deferred<Response>();
   behavior.fetch = async () => late.promise;
   const first = adapter.activate(request(2, "linear.save"), key);
   adapter.cancel(2);
@@ -162,8 +168,8 @@ test("lock failure is redacted, and a confirmed write holds the action slot thro
   assert.equal(stored(), prior);
 
   behavior.lock = true;
-  const arrived = Promise.withResolvers<void>();
-  const readback = Promise.withResolvers<void>();
+  const arrived = deferred<void>();
+  const readback = deferred<void>();
   behavior.readback = () => {
     arrived.resolve();
     return readback.promise;
@@ -225,5 +231,65 @@ test("a successful fake Terminal open writes the canonical Enter-gated script wi
       await rm(commandFile);
       await rm(dirname(commandFile), { recursive: true });
     }
+  }
+});
+
+test("explicit status projects only the local source and verified identity", async () => {
+  const { adapter, calls, behavior } = fixture();
+  await adapter.receive(request(1, "hello"));
+  assert.equal(calls.length, 0);
+  const ready = await adapter.activate(request(2, "linear.status"));
+  assert.deepEqual(ready, { id: 2, ok: { state: "linear-status", source: "saved", identity: "ready" } });
+  assert.deepEqual(calls, ["readback", "identity"]);
+  behavior.fetch = async () => Response.json({ errors: [{ message: prior }] });
+  const rejected = actionReceipt(await adapter.activate(request(3, "linear.status")));
+  assert.match(rejected, /"identity":"attention"/);
+  assert.ok(!rejected.includes(prior));
+  assert.ok(!calls.includes("write") && !calls.includes("owner-refresh"));
+});
+
+test("private stream negotiates, separates the synthetic candidate and never returns it", async () => {
+  const { PassThrough } = await import("node:stream");
+  const { createInterface } = await import("node:readline");
+  const { serveSetupActions } = await import("./setupActionHelper.ts");
+  const { adapter, calls, behavior, stored } = fixture();
+  behavior.open = async file => {
+    assert.match(await readFile(file, "utf8"), /Press Enter to run these commands/);
+    await rm(dirname(file), { recursive: true });
+    return "";
+  };
+  const input = new PassThrough(), output = new PassThrough();
+  const lines = createInterface({ input: output })[Symbol.asyncIterator]();
+  const serving = serveSetupActions(adapter, input, output);
+  async function send(header: object, candidate?: string) {
+    input.write(JSON.stringify(header) + "\n");
+    if (candidate !== undefined) {
+      input.write(candidate.slice(0, 4));
+      input.write(candidate.slice(4) + "\n");
+    }
+    const { value } = await lines.next();
+    assert.ok(typeof value === "string" && value.startsWith("@effort-setup-action "));
+    assert.ok(!value.includes(key) && !value.includes(prior));
+    return JSON.parse(value.slice("@effort-setup-action ".length));
+  }
+  try {
+    assert.equal((await send(request(1, "hello"))).ok.protocol, 1);
+    assert.equal(calls.length, 0);
+    assert.equal((await send(request(2, "linear.save"), "a".repeat(4097))).error, "identity-rejected");
+    assert.ok(!calls.includes("identity"));
+    assert.equal((await send(request(3, "linear.save"), key)).ok.state, "saved");
+    assert.equal(stored(), key);
+    assert.equal((await send({ ...request(4, "terminal.preview"), action: "github-auth" })).ok.state, "preview-ready");
+    assert.ok(!calls.includes("terminal-open"));
+    assert.equal((await send({ ...request(5, "terminal.open"), preview: 4 })).ok.state, "opened");
+    assert.equal((await send({ ...request(6, "terminal.open"), preview: 4 })).error, "preview-required");
+    assert.equal((await send(request(7, "linear.remove"))).ok.state, "removed");
+    assert.equal(stored(), undefined);
+    assert.equal(calls.filter(call => call === "terminal-open").length, 1);
+    assert.equal(calls.filter(call => call === "owner-refresh").length, 2);
+  } finally {
+    input.end();
+    await serving;
+    output.end();
   }
 });

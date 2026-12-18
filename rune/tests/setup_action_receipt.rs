@@ -12,7 +12,7 @@ fn reads_exact_receipts_from_the_injected_electron_adapter() {
     .unwrap();
     let mut reader = ReceiptReader::default();
     assert!(reader.expect(1, Expect::Hello));
-    assert_eq!(reader.receive(r#"@effort-setup-action {"id":1,"ok":{"protocol":1,"ops":["hello","linear.save","linear.remove","linear.refresh","terminal.preview","terminal.open"]}}"#), Some(Ok(Outcome::Ready)));
+    assert_eq!(reader.receive(r#"@effort-setup-action {"id":1,"ok":{"protocol":1,"ops":["hello","linear.status","linear.save","linear.remove","linear.refresh","terminal.preview","terminal.open"]}}"#), Some(Ok(Outcome::Ready)));
     assert!(reader.expect(2, Expect::Save));
     assert_eq!(
         reader.receive(frames["savedPending"].as_str().unwrap()),
@@ -103,4 +103,25 @@ fn ignores_unrelated_frames_and_late_replies_after_abandoning() {
     );
     assert_eq!(reader.receive(reply), None);
     assert!(!reader.expect(2, Expect::Save));
+}
+
+#[test]
+fn linear_status_projects_only_consistent_source_and_identity() {
+    use setup_action_receipt::{Identity, Source};
+    let mut reader = ReceiptReader::default();
+    assert!(reader.expect(1, Expect::Status));
+    assert_eq!(
+        reader.receive(r#"@effort-setup-action {"id":1,"ok":{"state":"linear-status","source":"saved","identity":"ready"}}"#),
+        Some(Ok(Outcome::LinearStatus { source: Source::Saved, identity: Identity::Ready }))
+    );
+    assert!(reader.expect(2, Expect::Status));
+    assert_eq!(
+        reader.receive(r#"@effort-setup-action {"id":2,"ok":{"state":"linear-status","source":"none","identity":"ready"}}"#),
+        Some(Err(Failure::MalformedReply))
+    );
+    assert!(reader.expect(3, Expect::Status));
+    assert_eq!(
+        reader.receive(r#"@effort-setup-action {"id":3,"ok":{"state":"linear-status","source":"saved","identity":"ready","key":"fixture-private"}}"#),
+        Some(Err(Failure::MalformedReply))
+    );
 }
