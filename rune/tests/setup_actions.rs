@@ -1,3 +1,9 @@
+#[path = "setup_actions/client.rs"]
+mod client;
+#[path = "../src/settings/setup_action_client.rs"]
+mod setup_action_client;
+#[path = "../src/settings/setup_action_receipt.rs"]
+mod setup_action_receipt;
 #[path = "../src/settings/setup_actions.rs"]
 mod setup_actions;
 

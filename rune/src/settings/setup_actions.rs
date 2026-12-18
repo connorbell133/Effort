@@ -105,9 +105,21 @@ impl WriteKey {
     pub fn reply(self, verified: bool) -> WriteReply {
         WriteReply(self.id, verified)
     }
+
+    pub(super) fn handoff(self) -> (WriteTicket, Option<SecretString>) {
+        (WriteTicket(self.id), self.key)
+    }
 }
 
 pub struct WriteReply(RequestId, bool);
+
+pub(super) struct WriteTicket(RequestId);
+
+impl WriteTicket {
+    pub(super) fn reply(self, verified: bool) -> WriteReply {
+        WriteReply(self.0, verified)
+    }
+}
 
 #[derive(Clone, Copy)]
 enum Phase {
@@ -205,6 +217,14 @@ impl KeyEditor {
         let id = self.next_request();
         self.phase = Phase::Checking(id);
         Ok(VerifyKey { id, key: candidate })
+    }
+
+    /// The action helper owns both identity validation and the verified store
+    /// write under one lock. The UI retains only the ticket while it runs.
+    pub(super) fn submit_save(&mut self) -> Result<WriteKey, KeyError> {
+        let VerifyKey { id, key } = self.begin_save()?;
+        self.phase = Phase::Writing(id, SavedKey::Saved);
+        Ok(WriteKey { id, key: Some(key) })
     }
 
     pub fn request_remove(&mut self) -> bool {
