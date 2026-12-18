@@ -2758,7 +2758,10 @@ for line in sys.stdin:
         else:
             answer({"phase": "queued" if params.get("after") else "started", "requestId": params["requestId"], "effort": params["effort"]})
     elif op == "operation.lookup":
-        answer({"operation":"burst.create", "result":{"phase":"started","requestId": params["requestId"], "effort": params["effort"]}})
+        if "restored-queue" in log:
+            answer({"operation":"burst.create","host":"owner-machine.local","result":{"phase":"queued","requestId":params["requestId"],"effort":params["effort"],"name":"restored-proof","queueId":"fixture-restored-queue","after":"owner-resolved-a","afterName":"Resolved Worker A"}})
+        else:
+            answer({"operation":"burst.create", "result":{"phase":"started","requestId": params["requestId"], "effort": params["effort"]}})
     elif op == "checkout.action":
         with open(log, "a") as out:
             out.write(json.dumps(params, sort_keys=True) + "\n")
@@ -4209,6 +4212,101 @@ fn typed_queued_burst_toast_keeps_the_original_receipt_available() {
     pump(&mut rt, "Read original receipt", |n| {
         node(n, &atlas.key("burst-error")).is_some_and(|x| x["name"] == "Burst started.")
     });
+    assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
+    let _ = std::fs::remove_file(log);
+}
+
+/// A previously unresolved durable submission is confirmed only by an explicit original-owner
+/// receipt lookup. That complete typed queue result presents the scoped toast and never replays launch.
+#[test]
+fn restored_burst_queue_receipt_presents_after_explicit_lookup_without_replay() {
+    let log = std::env::temp_dir().join(format!("rune-restored-queue-{}", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let relay = [
+        "python3",
+        "-c",
+        ARCHIVE_RELAY,
+        log.to_str().unwrap(),
+        crate::dashboard::FIXTURE,
+    ]
+    .map(String::from);
+    let mut rt = window_sized((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.connect(
+            vec![("local".into(), relay.to_vec())],
+            std::sync::Arc::new(|| {}),
+        )
+    });
+    let atlas = Target::session("local", "atlas");
+    pump(&mut rt, "Atlas", |n| {
+        node(n, &atlas.key("session")).is_some()
+    });
+    rt.update(|s, tx| s.open(atlas.clone(), tx));
+    rt.frame(0.0);
+    pump(&mut rt, "Burst profiles available", |n| {
+        node(n, &atlas.key("dashboard-burst")).is_some_and(|x| !has_state(&x, "disabled"))
+    });
+    act(&mut rt, &atlas.key("dashboard-burst"), Action::Click);
+    pump(&mut rt, "Initial owner plan", |n| {
+        node(n, &atlas.key("burst-plan")).is_some()
+    });
+    act(&mut rt, &atlas.key("burst-task"), Action::Focus);
+    press(&mut rt, Key::Text("Restored synthetic task".into()));
+    act(&mut rt, &atlas.key("burst-name"), Action::Focus);
+    press(&mut rt, Key::Text("restored-proof".into()));
+    act(&mut rt, &atlas.key("burst-run"), Action::Click);
+    let after = model::item_key("burst-after", &atlas, "a");
+    pump(&mut rt, "After option", |n| node(n, &after).is_some());
+    act(&mut rt, &after, Action::Click);
+    rt.update(|s, tx| {
+        s.poll_burst_choices(0.0, tx);
+        s.poll_burst_choices(0.2, tx);
+    });
+    pump(&mut rt, "Checked launch", |n| {
+        node(n, &atlas.key("burst-start")).is_some_and(|x| !has_state(&x, "disabled"))
+    });
+    act(&mut rt, &atlas.key("burst-start"), Action::Click);
+    pump(&mut rt, "Unresolved receipt", |n| {
+        node(n, &atlas.key("burst-check-receipt")).is_some()
+    });
+    let id = read(&mut rt, |s| {
+        s.live
+            .as_ref()
+            .unwrap()
+            .client
+            .submissions()
+            .iter()
+            .find(|entry| entry.op == "burst.create")
+            .unwrap()
+            .id
+            .clone()
+    });
+    let toast = model::item_key("burst-submitted-toast", &atlas, &id);
+    assert!(node(&tree(&rt), &toast).is_none());
+    // The journal remains in the owner client; remove only ephemeral UI tracking as on restart.
+    rt.update(|s, _| s.dashboard.burst_submitted.clear());
+    rt.frame(0.0);
+    act(&mut rt, &atlas.key("burst-cancel"), Action::Click);
+    act(&mut rt, &atlas.key("dashboard-burst"), Action::Click);
+    pump(&mut rt, "Original owner recovery", |n| {
+        node(n, &atlas.key("burst-check-receipt")).is_some()
+    });
+    act(&mut rt, &atlas.key("burst-check-receipt"), Action::Click);
+    pump(&mut rt, "Complete recovered typed queue receipt", |n| {
+        node(n, &toast).is_some()
+    });
+    assert_eq!(node(&tree(&rt), &toast).unwrap()["name"], "Burst submitted");
+    assert!(node(&tree(&rt), &atlas.key("burst-dialog")).is_none());
+    assert!(read(&mut rt, |s| s
+        .live
+        .as_ref()
+        .unwrap()
+        .client
+        .submissions()
+        .iter()
+        .any(
+            |entry| entry.id == id && entry.state == crate::engine::recovery::State::Pending
+        )));
     assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
     let _ = std::fs::remove_file(log);
 }

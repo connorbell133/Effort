@@ -30,7 +30,8 @@ pub(crate) struct Burst {
 #[derive(Clone)]
 pub(super) struct SubmittedBurst {
     id: String,
-    queued: bool,
+    /// None means an explicit inspection of an older durable journal.
+    queued: Option<bool>,
 }
 
 pub(super) struct Notice {
@@ -485,13 +486,43 @@ impl Shell {
             .submit(&target.host, "burst.create", params)
         {
             Ok(id) => {
-                self.dashboard
-                    .burst_submitted
-                    .insert(target.clone(), SubmittedBurst { id, queued });
+                self.dashboard.burst_submitted.insert(
+                    target.clone(),
+                    SubmittedBurst {
+                        id,
+                        queued: Some(queued),
+                    },
+                );
             }
             Err(_) => {
                 self.dashboard.burst.as_mut().unwrap().error = Some("The burst was not sent. Inspect any existing recovery record before launching again.".into());
             }
+        }
+    }
+
+    fn check_burst_receipt(&mut self, target: &Target, id: &str) {
+        if self.nav.open_target() != Some(target)
+            || self
+                .burst_submission(target)
+                .is_none_or(|entry| entry.id != id)
+        {
+            return;
+        }
+        if self
+            .live
+            .as_mut()
+            .is_some_and(|live| live.client.check_receipt(id).is_ok())
+        {
+            // The restored journal contains the operation identity, but not its private original
+            // task or queue selection. Present only the complete typed receipt answering this
+            // explicit check, using its original authority rather than replaying a write.
+            self.dashboard
+                .burst_submitted
+                .entry(target.clone())
+                .or_insert_with(|| SubmittedBurst {
+                    id: id.to_owned(),
+                    queued: None,
+                });
         }
     }
 
@@ -579,7 +610,7 @@ impl Shell {
         // The owner resolves handoffs and successors when queueing, so its canonical after ID
         // can legitimately differ from the checked selection. A direct-run request cannot
         // spontaneously become a queue receipt. Restored journals remain inspect-only.
-        if sent.is_some_and(|sent| !sent.queued) {
+        if sent.is_some_and(|sent| sent.queued == Some(false)) {
             return None;
         }
         confirmed_queue(submission)
@@ -1181,8 +1212,9 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
             State::Sending | State::Checking | State::Settled(_) | State::Refused(_)
         ) {
             let check_id = id.clone();
+            let owner = target.clone();
             panel = panel.child(small_button(target.key("burst-check-receipt"), "Check status", format!("Read the existing burst receipt for {} on host {}. Does not launch another agent.", target.session, target.host), None, p)
-                .on_press(move |s: &mut Shell, _: &mut Tx| { if let Some(live) = &mut s.live { let _ = live.client.check_receipt(&check_id); } }));
+                .on_press(move |s: &mut Shell, _: &mut Tx| s.check_burst_receipt(&owner, &check_id)));
             if matches!(
                 submission.state,
                 State::Missing | State::InspectTarget | State::InspectStatus
