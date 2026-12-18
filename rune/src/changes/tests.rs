@@ -1,5 +1,115 @@
 use super::*;
 
+fn filter_file(case: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "effort-changes-{case}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&dir).unwrap();
+    dir.join("changes-filter.json")
+}
+
+#[test]
+fn filter_edits_survive_worker_changes_and_relaunch_without_saving_worker_data() {
+    use crate::tests::{act, node, open_by_keyboard, tree, window_sized};
+    use rune::a11y::{Action, ActionData};
+    use std::os::unix::fs::PermissionsExt;
+
+    let path = filter_file("reload");
+    let a = Target::worker("local", "atlas", "a");
+    let b = Target::worker("local", "atlas", "b");
+    let open = |target: &Target| {
+        let mut rt = window_sized((1440.0, 900.0));
+        open_by_keyboard(&mut rt, target);
+        rt.update(|s, _| {
+            s.changes.use_filter(path.clone());
+            s.changes.follow(target);
+            s.changes.received(
+                target,
+                false,
+                &serde_json::json!({
+                    "source": "checkout", "files": [], "branch": "private-branch"
+                }),
+            );
+            s.panel = crate::Panel::Changes;
+        });
+        rt.frame(0.0);
+        rt
+    };
+    let mut rt = open(&a);
+    act(&mut rt, &a.key("changes-filter-toggle"), Action::Click);
+    let set = |rt: &mut rune::Runtime<crate::Shell>, target: &Target, field, text: &str| {
+        let key = target.key(field);
+        let input = node(&tree(rt), &key).unwrap();
+        assert!(
+            input["description"]
+                .as_str()
+                .unwrap()
+                .contains("atlas on host local")
+        );
+        assert!(rt.accessibility_action(
+            &key,
+            Action::SetValue,
+            Some(ActionData::Value(text.into()))
+        ));
+        rt.frame(0.0);
+    };
+    set(&mut rt, &a, "changes-include", "first");
+    set(&mut rt, &a, "changes-include", "*.rs, équipe/**");
+    set(&mut rt, &a, "changes-exclude", "*.test.rs");
+    act(&mut rt, &a.key("changes-filter-toggle"), Action::Click);
+    drop(rt);
+    let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        saved,
+        serde_json::json!({"include":"*.rs, équipe/**","exclude":"*.test.rs"})
+    );
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+
+    let mut rt = open(&b);
+    for (field, expected) in [
+        ("changes-include", "*.rs, équipe/**"),
+        ("changes-exclude", "*.test.rs"),
+    ] {
+        assert_eq!(node(&tree(&rt), &b.key(field)).unwrap()["value"], expected);
+        assert!(node(&tree(&rt), &a.key(field)).is_none());
+        set(&mut rt, &b, field, "");
+    }
+    // Clearing the last pattern keeps the current editor mounted until we leave this worker.
+    assert!(node(&tree(&rt), &b.key("changes-exclude")).is_some());
+    drop(rt);
+    let rt = open(&a);
+    assert!(node(&tree(&rt), &a.key("changes-include")).is_none());
+    drop(rt);
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn malformed_filters_are_read_field_by_field_and_left_alone_until_an_edit() {
+    let path = filter_file("malformed");
+    for (raw, exclude) in [
+        ("not json", ""),
+        (r#"{"include":17,"exclude":"tests/**"}"#, "tests/**"),
+    ] {
+        std::fs::write(&path, raw).unwrap();
+        let mut changes = Changes::default();
+        changes.use_filter(path.clone());
+        assert!(changes.filter.include.text.is_empty());
+        assert_eq!(changes.filter.exclude.text, exclude);
+        assert_eq!(changes.filter_shown(), !exclude.is_empty());
+        drop(changes);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), raw);
+    }
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
 #[test]
 fn the_file_filter_matches_as_the_renderers_does() {
     let patterns = split_patterns(" *.ts , ./src/**,*.{md,py} ,, ");

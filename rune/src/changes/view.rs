@@ -48,19 +48,19 @@ pub fn surface(s: &Shell, target: &Target, p: &Palette) -> El {
                 .gap(6.0)
                 .border_sides([0.0, 0.0, 1.0, 0.0], p.border.alpha(0.6))
                 .child(filter_input(
-                    &changes.include,
+                    &changes.filter.include,
                     target.key("changes-include"),
                     "Files to include",
                     format!("Shows only the matching files of {to}."),
-                    |s| &mut s.changes.include,
+                    |s| &mut s.changes.filter.include,
                     p,
                 ))
                 .child(filter_input(
-                    &changes.exclude,
+                    &changes.filter.exclude,
                     target.key("changes-exclude"),
                     "Files to exclude",
                     format!("Hides the matching files of {to}."),
-                    |s| &mut s.changes.exclude,
+                    |s| &mut s.changes.filter.exclude,
                     p,
                 )),
         );
@@ -448,10 +448,11 @@ fn filter_input(
         .key(key)
         .label(label)
         .description(format!(
-            "{help} Comma-separated, text or globs (*.ts, src/**, *.{{md,py}})."
+            "{help} Comma-separated, text or globs (*.ts, src/**, *.{{md,py}}). This filter applies across workers."
         ))
         .placeholder(label, p.muted.alpha(0.7))
         .on_edit(field)
+        .on_input_change(|s: &mut Shell, _: &mut Tx| s.changes.filter.save())
         .grow(1.0)
         .min_w(0.0)
         .h(28.0)

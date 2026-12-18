@@ -84,7 +84,9 @@ As in Effort, a Changes pick belongs to that worker: opening another worker retu
 
 It draws the renderer's source row (**Live files** / **Recorded @**), file count and totals, expand or collapse all, the include / exclude file filter, unified or split layout, line wrapping, and each file's hunks. Tab enters each diff column, the arrows move by line and Page Up and Page Down by hunk. Every line the engine sends is drawn; `truncated` is the engine's (3,000 lines of whole hunks a file).
 
-Not as in Effort: no syntax or word highlighting; the filter is not kept across launches; **Jujutsu setup** is drawn and not connected; a deleted file's name is not struck through; the tab is not re-read when the window regains focus; rows are not windowed, so a full-size file is slow to draw.
+Rune saves only the include and exclude patterns in `changes-filter.json` in the app’s local state folder. A saved pattern opens the filter for each worker and on relaunch. Fixture windows keep the patterns in memory.
+
+Not as in Effort: no syntax or word highlighting; **Jujutsu setup** is drawn and not connected; a deleted file's name is not struck through; the tab is not re-read when the window regains focus; rows are not windowed, so a full-size file is slow to draw.
 
 ## Answer a worker
 

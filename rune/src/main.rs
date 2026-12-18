@@ -11,6 +11,7 @@ mod fixture;
 mod inspector;
 mod integrations;
 mod live;
+mod local_snapshot;
 mod model;
 mod navigation;
 mod operator;

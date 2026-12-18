@@ -7,16 +7,13 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io::Write as _;
-use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::PathBuf;
-use std::sync::mpsc::{Sender, channel};
-use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
+use crate::local_snapshot::SnapshotWriter;
 use crate::model::{InboxItem, InboxKind, Session, Target};
 
 /// One filter: its ID, its label and its `(value, title)` options, the first the default.
@@ -115,45 +112,9 @@ pub(crate) fn iso_ms(iso: &str) -> Option<u64> {
 #[derive(Default)]
 struct Marks {
     /// The writer thread's queue, so a press never waits on the disk.
-    writer: Option<(Sender<String>, thread::JoinHandle<()>)>,
+    writer: Option<SnapshotWriter>,
     read: HashSet<String>,
     archived: HashSet<String>,
-}
-
-impl Drop for Marks {
-    /// Lets the writer finish the last snapshot.
-    fn drop(&mut self) {
-        if let Some((queue, thread)) = self.writer.take() {
-            drop(queue);
-            let _ = thread.join();
-        }
-    }
-}
-
-/// Writes each snapshot over the file, skipping to the latest of a backlog.
-fn marks_writer(path: PathBuf) -> (Sender<String>, thread::JoinHandle<()>) {
-    let (queue, snapshots) = channel::<String>();
-    let thread = thread::spawn(move || {
-        while let Ok(mut data) = snapshots.recv() {
-            while let Ok(newer) = snapshots.try_recv() {
-                data = newer;
-            }
-            let tmp = path.with_extension("tmp");
-            let written = fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .mode(0o600)
-                .open(&tmp)
-                .and_then(|mut f| f.write_all(data.as_bytes()))
-                .and_then(|()| fs::rename(&tmp, &path));
-            if let Err(e) = written {
-                // The mark still holds for this window.
-                eprintln!("could not save Inbox marks: {e}");
-            }
-        }
-    });
-    (queue, thread)
 }
 
 fn digest(key: &str) -> String {
@@ -181,7 +142,7 @@ impl Operator {
             self.marks.read = set(&saved["read"]);
             self.marks.archived = set(&saved["archived"]);
         }
-        self.marks.writer = Some(marks_writer(path));
+        self.marks.writer = Some(SnapshotWriter::new(path, "Inbox marks"));
     }
 
     fn mark(key: Option<String>, set: &mut HashSet<String>, on: bool) {
@@ -195,7 +156,7 @@ impl Operator {
     }
 
     fn save(&self) {
-        let Some((queue, _)) = &self.marks.writer else {
+        let Some(writer) = &self.marks.writer else {
             return;
         };
         fn sorted(s: &HashSet<String>) -> Vec<&String> {
@@ -205,7 +166,7 @@ impl Operator {
         }
         let data =
             json!({"read": sorted(&self.marks.read), "archived": sorted(&self.marks.archived)});
-        let _ = queue.send(data.to_string());
+        writer.save(data.to_string());
     }
 
     /// `sentPending`: sent within the last minute and Rex has reported nothing newer.
