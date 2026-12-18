@@ -10,6 +10,7 @@ import { effortHome } from "./paths.ts";
 import { BadRequest } from "./badRequest.ts";
 import { HostUnavailable } from "./engineAvailability.ts";
 import { NotFoundError } from "./notFound.ts";
+import { privateProjectMethods } from "./privateProjectPeer.ts";
 
 type PasswordStore = { read(): Record<string, string>; save(all: Record<string, string>): Promise<void> };
 
@@ -121,6 +122,10 @@ class PeerRunUnavailable extends Error {
   readonly code = "peer_run_unavailable_before_dispatch";
 }
 
+class PeerProjectUnavailable extends Error {
+  readonly code = "peer_project_unavailable_before_dispatch";
+}
+
 export class HostConnection {
   readonly name: string;
   readonly url: string;
@@ -209,6 +214,8 @@ export class HostConnection {
     let silent: NodeJS.Timeout | undefined;
     try {
       const headers = this.headers;
+      // A prior connection's private project advertisement must never authorize a new endpoint.
+      for (const method of privateProjectMethods) this.methods?.delete(method);
       const info = await this.fetch(`${this.url}/bridge/info`, { headers, signal: AbortSignal.any([stream.signal, AbortSignal.timeout(QUICK_MS)]) });
       let legacyBoards = true;
       if (info.ok) {
@@ -223,11 +230,18 @@ export class HostConnection {
         if (auth && Array.isArray(methods) && methods.length === 0)
           throw new Locked(this.opts.password === undefined ? askedForPassword(this.name) : refusedPassword(this.name));
         this.methods = Array.isArray(methods) ? new Set(methods) : null;
+        const privateDiscovery = auth === true && !!this.opts.password && !info.redirected
+          && (!info.url || new URL(info.url).origin === new URL(this.url).origin)
+          && privateProjectMethods.every(method => this.methods?.has(method));
+        if (!privateDiscovery)
+          for (const method of privateProjectMethods) this.methods?.delete(method);
       } else {
         // A bridge from before /bridge/info: its method list is all it says about itself.
         const list = await this.fetch(`${this.url}/bridge`, { headers, signal: AbortSignal.any([stream.signal, AbortSignal.timeout(QUICK_MS)]) });
         if (!list.ok) throw new Error(`no Effort bridge at ${this.url} (HTTP ${list.status})`);
         this.methods = new Set((await list.json()) as string[]);
+        // Only the authenticated modern owner discovery can advertise these private operations.
+        for (const method of privateProjectMethods) this.methods.delete(method);
         this.version = null;
         this.settingsWrites = undefined;
       }
@@ -329,6 +343,10 @@ export class HostConnection {
 
   private async request(method: string, args: unknown[]): Promise<unknown> {
     const receiptRun = method === "runReceipt";
+    const privateProject = privateProjectMethods.some(name => name === method);
+    const projectLead = method === "privateProjectLeadOpen";
+    if (privateProject && (!this.opts.password || !this.methods?.has(method)))
+      throw new PeerProjectUnavailable("The authenticated peer does not advertise private project provisioning.");
     if (receiptRun && !this.methods?.has(method))
       throw new PeerRunUnavailable(this.name + " does not advertise Run receipts. Update Effort there or wait for the connection.");
     if (this.methods && !this.methods.has(method))
@@ -336,20 +354,24 @@ export class HostConnection {
     let res: Response;
     const fork = method === "checkoutAction" && args[1] === "fork";
     const timeoutOptions = fork ? this.opts.fork : undefined;
+    // The SDK's owner lead workflow has a longer receipt deadline than ordinary peer calls.
+    // Import only for this method so standalone gateway consumers can use the ordinary transport.
+    const timeoutMs = projectLead ? (await import("@effort/client-ts")).PROVISIONING_REPLY_TIMEOUT_MS + 5_000
+      : QUICK.has(method) ? QUICK_MS : SLOW_MS;
     try {
       res = await this.fetch(`${this.url}/bridge/${method}`, {
         method: "POST",
         headers: { "content-type": "application/json", ...this.headers },
         body: JSON.stringify(args),
-        signal: AbortSignal.timeout(timeoutOptions?.timeoutMs ?? (QUICK.has(method) ? QUICK_MS : SLOW_MS)),
-        ...(receiptRun ? { redirect: "error" as const } : {}),
+        signal: AbortSignal.timeout(timeoutOptions?.timeoutMs ?? timeoutMs),
+        ...(receiptRun || privateProject ? { redirect: "error" as const } : {}),
         ...(timeoutOptions ? { dispatcher: timeoutOptions.dispatcher } : {}),
       });
     } catch (e) {
       const cause = (e as { cause?: { code?: string } }).cause;
       const message = `${this.name} did not answer ${method}: ${(e as Error).name === "TimeoutError" ? "timed out" : cause?.code || (e as Error).message}`;
       if (receiptRun) throw new PeerReplyUncertain(message + ". Check the Board before trying again.", { cause: e });
-      if (this.opts.preserveUncertainty) throw new PeerReplyUncertain(message, { cause: e });
+      if (privateProject || this.opts.preserveUncertainty) throw new PeerReplyUncertain(message, { cause: e });
       // No answer from the host is the host being away, answered 503 with its cause, not a failed request.
       throw new HostUnavailable((e as Error).name === "TimeoutError" ? "unresponsive" : "unreachable", { message, cause: e });
     }
@@ -360,21 +382,27 @@ export class HostConnection {
       if (receiptRun) throw new PeerRunUnavailable(message);
       throw new Error(message);
     }
+    if (privateProject && (res.redirected || res.ok && res.status !== 200))
+      throw new PeerReplyUncertain("The owner did not return a complete private project reply.");
     if (res.status === 202) return null;
     const out = (await res.json().catch(error => {
       if (res.ok && receiptRun) throw new PeerReplyUncertain(this.name + " did not return a Run receipt. Check the Board before trying again.", { cause: error });
-      if (res.ok && this.opts.preserveUncertainty) throw new PeerReplyUncertain(`${this.name} did not return a complete ${method} reply.`, { cause: error });
+      if (res.ok && (privateProject || this.opts.preserveUncertainty)) throw new PeerReplyUncertain(`${this.name} did not return a complete ${method} reply.`, { cause: error });
       return null;
     })) as { error?: string; code?: unknown } | null;
     if (!res.ok) {
       const message = out?.error ?? `${this.name}: ${method} answered HTTP ${res.status}`;
       if (receiptRun && res.status >= 500)
         throw new PeerReplyUncertain(message + " Check the Board before trying again.");
+      if (projectLead && res.status >= 500)
+        throw new PeerReplyUncertain("The owner did not confirm the project lead launch. Look up its original receipt.");
       // The host's own verdict on the request stays what it was, so this host answers it the same way, not 500.
       if (res.status === 400 && out?.code === "invalid_request") throw new BadRequest(message);
       if (res.status === 404 && out?.code === "not_found") throw new NotFoundError(message);
       throw new Error(message);
     }
+    if (privateProject && (out === null ? method !== "privateProvisioningLookup" : typeof out !== "object" || Array.isArray(out)))
+      throw new PeerReplyUncertain("The owner did not return the private project result.");
     return out;
   }
 

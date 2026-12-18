@@ -68,6 +68,8 @@ pub struct Provision {
     submission: Option<(String, Selection)>,
     submission_add: Option<AddScope>,
     notice: Option<(Selection, String)>,
+    add_outcome: Option<String>,
+    receipt_problem: Option<String>,
     asked_agents: bool,
     agents: Vec<(String, String)>,
     waiting_catalogs: Vec<String>,
@@ -178,6 +180,10 @@ impl Provision {
             }
             _ => {}
         }
+        self.record_inspection("local", reply);
+    }
+
+    fn record_inspection(&mut self, host: &str, reply: &Reply) {
         let request = match reply {
             Reply::Inspected { request, .. } | Reply::SessionList { request, .. } => *request,
             Reply::Refused {
@@ -191,6 +197,10 @@ impl Provision {
         };
         if let Some((id, intent)) = &mut self.inspection
             && *id == request
+            && match &intent.kind {
+                IntentKind::Add(scope) => scope.host == host,
+                _ => host == "local",
+            }
         {
             intent.reply = Some(reply.clone());
         }
@@ -239,6 +249,9 @@ impl Shell {
     }
 
     pub fn add_project_reply(&mut self, host: &str, reply: &Reply) {
+        if host != "local" {
+            self.provision.record_inspection(host, reply);
+        }
         let live = self.live.as_ref();
         self.provision.add_project.read_reply(host, reply, |op| {
             live.and_then(|live| live.client.config_epoch(host, op))
@@ -468,27 +481,37 @@ impl Shell {
         self.inspect(IntentKind::Lead(project), params);
     }
 
+    fn add_capable(&self, scope: &AddScope) -> bool {
+        !self.provision.busy()
+            && self.live.as_ref().is_some_and(|live| {
+                live.client
+                    .writable(&scope.host, "project.lead.open")
+                    .is_ok()
+            })
+    }
+
     fn start_add_project(&mut self, scope: AddScope) {
-        if Browser::local_scope(self).as_ref() != Some(&scope)
+        if Browser::project_scope(self).as_ref() != Some(&scope)
             || self.provision.add_project.review.is_some()
-            || !self.launch_capable("project.lead.open", "project.inspect")
+            || !self.add_capable(&scope)
         {
             return;
         }
-        let params = json!({"host":"local","checkout":scope.path});
+        let params = json!({"host":scope.host,"checkout":scope.path});
+        self.provision.add_outcome = None;
         self.inspect(IntentKind::Add(scope), params);
     }
 
     fn confirm_add_project(&mut self, review: AddReview) {
         if self.provision.add_project.review.as_ref() != Some(&review)
-            || Browser::local_scope(self).as_ref() != Some(&review.scope)
-            || !self.launch_capable("project.lead.open", "project.inspect")
+            || Browser::project_scope(self).as_ref() != Some(&review.scope)
+            || !self.add_capable(&review.scope)
         {
             return;
         }
         self.provision.add_project.review = None;
         let params = json!({
-            "host":"local",
+            "host":review.scope.host,
             "checkout":review.scope.path,
             "expectedProject":review.key,
         });
@@ -543,6 +566,9 @@ impl Shell {
         self.provision.sequence += 1;
         let request = self.provision.sequence;
         let reply = match &kind {
+            IntentKind::Add(scope) if scope.host != "local" => live
+                .client
+                .config(|reads| reads.inspect_owner_folder(&scope.host, request, &scope.path)),
             IntentKind::Create | IntentKind::Lead(_) | IntentKind::Add(_) => {
                 live.client.config(|r| {
                     r.inspect_launch_folder(
@@ -563,8 +589,12 @@ impl Shell {
                 reply: None,
             },
         ));
-        if let Some(crate::engine::Update::Config { reply, .. }) = reply {
-            self.provision.read_reply(&reply);
+        if let Some(crate::engine::Update::Config { host, reply, .. }) = reply {
+            if host == "local" {
+                self.provision.read_reply(&reply);
+            } else {
+                self.provision.record_inspection(&host, &reply);
+            }
         }
     }
 
@@ -599,28 +629,42 @@ impl Shell {
         let Some((id, origin)) = self.provision.submission.as_ref() else {
             return false;
         };
-        let Some(state) = self
+        let Some(entry) = self
             .live
             .as_ref()
             .and_then(|l| l.client.submissions().iter().find(|entry| &entry.id == id))
-            .map(|entry| &entry.state)
         else {
             return false;
         };
         let origin = origin.clone();
         let add_scope = self.provision.submission_add.clone();
+        let host = add_scope
+            .as_ref()
+            .map_or("local", |scope| scope.host.as_str())
+            .to_owned();
+        if entry.host != host || (add_scope.is_some() && entry.op != "project.lead.open") {
+            return false;
+        }
+        let state = &entry.state;
         let same_add = add_scope
             .as_ref()
-            .is_none_or(|scope| Browser::local_scope(self).as_ref() == Some(scope));
+            .is_none_or(|scope| Browser::project_scope(self).as_ref() == Some(scope));
         match state {
             State::Settled(receipt) => {
                 let is_add = add_scope.is_some();
                 let target = receipt["effort"]["name"].as_str().and_then(|name| {
                     if is_add {
+                        if receipt["phase"] != "complete"
+                            || receipt["effort"]["host"] != host
+                            || name.is_empty()
+                            || name.contains('\0')
+                        {
+                            return None;
+                        }
                         receipt["effort"]["orchestrator"]
                             .as_str()
                             .filter(|block| crate::engine::valid_block_id(block))
-                            .map(|block| Target::worker("local", name, block))
+                            .map(|block| Target::worker(&host, name, block))
                     } else {
                         Some(Target::session("local", name))
                     }
@@ -636,20 +680,40 @@ impl Shell {
                 let complete = receipt["phase"] == "complete";
                 self.provision.submission = None;
                 self.provision.submission_add = None;
+                self.provision.receipt_problem = None;
                 if complete && let Some(live) = &mut self.live {
-                    live.client.refresh_local_portfolio();
+                    live.client.refresh_portfolio(&host);
                 }
                 if let Some(target) = target {
                     if origin == self.nav.selection && same_add {
                         self.open(target, tx);
+                    } else if is_add {
+                        self.provision.add_outcome = Some(format!(
+                            "The Team Lead {} was opened on {}. Open it from that owner's sidebar.",
+                            target.session,
+                            add_project::host_label(&host)
+                        ));
                     }
+                } else if is_add {
+                    self.provision.notice = Some((
+                        origin,
+                        format!("{}: {problem}", add_project::host_label(&host)),
+                    ));
                 } else if same_add {
                     self.provision.notice = Some((origin, problem));
                 }
                 true
             }
             State::Refused(reason) => {
-                if same_add {
+                if add_scope.is_some() {
+                    self.provision.notice = Some((
+                        origin,
+                        format!(
+                            "{} refused the operation ({reason}).",
+                            add_project::host_label(&host)
+                        ),
+                    ));
+                } else if same_add {
                     self.provision.notice = Some((
                         origin,
                         format!("The owner refused the operation ({reason})."),
@@ -657,6 +721,7 @@ impl Shell {
                 }
                 self.provision.submission = None;
                 self.provision.submission_add = None;
+                self.provision.receipt_problem = None;
                 true
             }
             _ => false,
@@ -666,8 +731,7 @@ impl Shell {
     fn finish_inspection(&mut self, mut intent: Intent, reply: Reply, tx: &mut Tx) {
         let add_scope = match &intent.kind {
             IntentKind::Add(scope) => {
-                if Browser::local_scope(self).as_ref() != Some(scope)
-                    || !self.launch_capable("project.lead.open", "project.inspect")
+                if Browser::project_scope(self).as_ref() != Some(scope) || !self.add_capable(scope)
                 {
                     return;
                 }
@@ -696,7 +760,7 @@ impl Shell {
                     ..
                 },
             ) if serde_json::from_str::<[String; 2]>(&key).is_ok_and(|[host, key_root]| {
-                host == "local"
+                host == scope.host
                     && key_root == root
                     && add_project::normalize(&root).as_ref() == Some(&root)
                     && add_project::normalize(&selected).as_ref() == Some(&selected)
@@ -706,7 +770,7 @@ impl Shell {
                     tx.focus_when_shown(
                         add_project::folder_key(
                             "add-project-confirm-owner",
-                            "local",
+                            &scope.host,
                             Some(&scope.path),
                         ),
                         true,
@@ -758,11 +822,25 @@ impl Shell {
         origin: Selection,
         add_scope: Option<AddScope>,
     ) {
+        let host = add_scope
+            .as_ref()
+            .map_or("local", |scope| scope.host.as_str())
+            .to_owned();
+        if let Some(scope) = &add_scope
+            && (op != "project.lead.open"
+                || Browser::project_scope(self).as_ref() != Some(scope)
+                || !self.add_capable(scope)
+                || params["host"] != scope.host
+                || params["checkout"] != scope.path)
+        {
+            return;
+        }
         let Some(live) = &mut self.live else { return };
-        match live.client.submit("local", op, params) {
+        match live.client.submit(&host, op, params) {
             Ok(id) | Err(Rejected::Unconfirmed(id)) => {
                 self.provision.submission = Some((id, origin));
                 self.provision.submission_add = add_scope;
+                self.provision.receipt_problem = None;
             }
             Err(Rejected::NotSent(reason)) => {
                 self.provision.notice =

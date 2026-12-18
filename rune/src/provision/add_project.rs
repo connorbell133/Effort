@@ -149,10 +149,11 @@ enum FolderState {
     Failed(String),
 }
 
-/// The exact current local folder and owner negotiation, never carried across a
+/// The exact current folder and owner negotiation, never carried across a
 /// second selection or reconnect. The request's sequence also changes for native pickers.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct AddScope {
+    pub(super) host: String,
     pub(super) path: String,
     generation: u64,
     epoch: u64,
@@ -333,8 +334,23 @@ impl Browser {
         }
         let multiple_hosts = s.nav.hosts.iter().any(|(host, _)| host != "local");
         let selected = s.live.as_mut().and_then(|live| {
-            let binding = folder_binding(&request.host, multiple_hosts, |op| {
-                live.client.config_epoch(&request.host, op)
+            let host = &request.host;
+            let desktop_add = (host != "local")
+                .then(|| {
+                    let epoch = live.client.config_epoch(host, DESKTOP_FOLDERS)?;
+                    (live.client.config_epoch(host, "project.inspect") == Some(epoch)
+                        && live.client.config_epoch(host, "provisioning.lookup") == Some(epoch)
+                        && live.client.writable(host, "project.lead.open").is_ok())
+                    .then_some(FolderBinding {
+                        operation: DESKTOP_FOLDERS,
+                        epoch,
+                    })
+                })
+                .flatten();
+            let binding = desktop_add.or_else(|| {
+                folder_binding(host, multiple_hosts, |op| {
+                    live.client.config_epoch(host, op)
+                })
             })?;
             Some((live, binding))
         });
@@ -464,35 +480,44 @@ impl Browser {
         }
     }
 
-    /// Only an explicit selection from the current local picker can be submitted.
-    pub(super) fn local_scope(s: &Shell) -> Option<AddScope> {
+    /// Only an explicit selection from the current local picker or authenticated desktop owner can be submitted.
+    pub(super) fn project_scope(s: &Shell) -> Option<AddScope> {
         let browser = &s.provision.add_project;
         let request = browser.request.as_ref()?;
         if s.nav.selection != Selection::AddProject
-            || request.host != "local"
             || browser.fixture.is_some()
             || browser.native_dialog.is_some()
         {
             return None;
         }
+        let host = &request.host;
         let path = match &browser.state {
-            FolderState::Local(Some(path)) => path,
+            FolderState::Local(Some(path)) if host == "local" => path,
             FolderState::Ready(listing) => &listing.path,
             _ => return None,
         };
         let client = &s.live.as_ref()?.client;
-        let epoch = client.config_epoch("local", "project.inspect")?;
+        let epoch = client.config_epoch(host, "project.inspect")?;
+        if host != "local"
+            && !browser.binding.is_some_and(|binding| {
+                binding.operation == DESKTOP_FOLDERS && binding.epoch == epoch
+            })
+        {
+            return None;
+        }
         // The existing write journal persists before dispatch, but cannot settle
         // an uncertain launch unless this same owner offers its receipt lookup.
-        if client.config_epoch("local", "provisioning.lookup") != Some(epoch) {
+        if client.config_epoch(host, "provisioning.lookup") != Some(epoch) {
             return None;
         }
         if let Some(binding) = browser.binding
-            && client.config_epoch("local", binding.operation) != Some(binding.epoch)
+            && (client.config_epoch(host, binding.operation) != Some(binding.epoch)
+                || binding.epoch != epoch)
         {
             return None;
         }
         Some(AddScope {
+            host: host.clone(),
             path: path.clone(),
             generation: browser.sequence,
             epoch,
@@ -508,7 +533,7 @@ impl Browser {
     }
 }
 
-fn host_label(host: &str) -> &str {
+pub(super) fn host_label(host: &str) -> &str {
     if host == "local" { "This Mac" } else { host }
 }
 
@@ -1017,10 +1042,9 @@ pub(super) fn view(s: &Shell, height: f32, p: &Palette) -> El {
     let expected = browser
         .current_folder()
         .map(|(host, path)| (host.to_owned(), path.to_owned()));
-    let scope = Browser::local_scope(s);
-    let available = scope.is_some()
-        && browser.review.is_none()
-        && s.launch_capable("project.lead.open", "project.inspect");
+    let scope = Browser::project_scope(s);
+    let available =
+        scope.as_ref().is_some_and(|scope| s.add_capable(scope)) && browser.review.is_none();
     let confirm_help = confirm_path.map_or_else(
         || {
             format!(
@@ -1034,7 +1058,10 @@ pub(super) fn view(s: &Shell, height: f32, p: &Palette) -> El {
             } else if available
                 || (scope.is_some() && (s.provision.busy() || browser.review.is_some()))
             {
-                format!("Add {path} on This Mac after checking its owning project.")
+                format!(
+                    "Add {path} on {} after checking its owning project.",
+                    host_label(host)
+                )
             } else {
                 format!(
                     "Selected {path} on {}. Adding projects is unavailable here.",
@@ -1072,8 +1099,9 @@ pub(super) fn view(s: &Shell, height: f32, p: &Palette) -> El {
         .children(
             (confirm_path.is_some()
                 && browser.fixture.is_none()
-                && (host != "local"
-                    || (!available && !s.provision.busy() && browser.review.is_none())))
+                && !available
+                && !s.provision.busy()
+                && browser.review.is_none())
             .then(|| {
                 text("Adding projects is unavailable here.")
                     .key("add-project-confirm-unavailable")
@@ -1097,8 +1125,8 @@ pub(super) fn view(s: &Shell, height: f32, p: &Palette) -> El {
                 .color(p.muted)
         }))
         .children(browser.review.as_ref().map(|review| {
-            let enabled = Browser::local_scope(s).as_ref() == Some(&review.scope)
-                && s.launch_capable("project.lead.open", "project.inspect");
+            let enabled = Browser::project_scope(s).as_ref() == Some(&review.scope)
+                && s.add_capable(&review.scope);
             let captured = review.clone();
             col()
                 .key("add-project-owner-review")
@@ -1117,13 +1145,15 @@ pub(super) fn view(s: &Shell, height: f32, p: &Palette) -> El {
                     action(
                         folder_key(
                             "add-project-confirm-owner",
-                            "local",
+                            &review.scope.host,
                             Some(&review.scope.path),
                         ),
                         "Open owning project",
                         format!(
-                            "Open the owning project {} on This Mac for the selected folder {}.",
-                            review.root, review.scope.path
+                            "Open the owning project {} on {} for the selected folder {}.",
+                            review.root,
+                            host_label(&review.scope.host),
+                            review.scope.path
                         ),
                         enabled,
                         p,
@@ -1139,8 +1169,16 @@ pub(super) fn view(s: &Shell, height: f32, p: &Palette) -> El {
                         p,
                     )
                     .on_press(|s: &mut Shell, tx: &mut Tx| {
-                        s.provision.add_project.review = None;
-                        tx.focus_when_shown("add-project", false);
+                        if let Some(review) = s.provision.add_project.review.take() {
+                            tx.focus_when_shown(
+                                folder_key(
+                                    "add-project-confirm",
+                                    &review.scope.host,
+                                    Some(&review.scope.path),
+                                ),
+                                false,
+                            );
+                        }
                     }),
                 )
         }))

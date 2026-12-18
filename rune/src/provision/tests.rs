@@ -974,3 +974,201 @@ fn project_attention_reads_only_current_owner_portfolio_and_keeps_reports_separa
     }
     assert!(read(&mut rt, |s| s.provision.submission.is_none()));
 }
+
+#[test]
+fn remote_add_project_requires_exact_authenticated_owner_and_recovers_one_launch() {
+    let relay = include_str!("../../../tests/fixtures/rune/remote-add-project-relay.py");
+    let root = "/fixture/Project";
+    let path = "/fixture/Project/nested";
+    let folder = crate::model::encode_key("add-project-folder", ["studio", path]);
+    let confirm = crate::model::encode_key("add-project-confirm", ["studio", path]);
+    let review = crate::model::encode_key("add-project-confirm-owner", ["studio", path]);
+    for mode in [
+        "uncertain",
+        "late-switch",
+        "raw",
+        "no-lookup",
+        "wrong-root",
+        "wrong-host",
+    ] {
+        let log =
+            std::env::temp_dir().join(format!("rune-remote-add-{}-{mode}", std::process::id()));
+        let _ = std::fs::remove_file(&log);
+        let records = || {
+            std::fs::read_to_string(&log)
+                .unwrap_or_default()
+                .lines()
+                .map(|line| serde_json::from_str::<Value>(line).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let mut rt = window_sized((1280., 900.));
+        rt.update(|s, tx| {
+            s.connect(
+                ["local", "studio"]
+                    .into_iter()
+                    .map(|host| {
+                        (
+                            host.into(),
+                            ["python3", "-c", relay, host, mode, log.to_str().unwrap()]
+                                .map(str::to_owned)
+                                .to_vec(),
+                        )
+                    })
+                    .collect(),
+                Arc::new(|| {}),
+            );
+            s.follow("/projects/add", tx);
+        });
+        pump(&mut rt, "opened Add Project picker", |nodes| {
+            node(nodes, "add-project-host").is_some()
+        });
+        act(&mut rt, "add-project-host", Action::Click);
+        pump(&mut rt, "selected synthetic desktop owner", |nodes| {
+            crate::tests::labelled(nodes, "add-project-host:studio", "studio")
+        });
+        act(&mut rt, "add-project-host:studio", Action::Click);
+        pump(&mut rt, "desktop owner's private folder", |nodes| {
+            node(nodes, &folder).is_some()
+        });
+        act(&mut rt, &folder, Action::Click);
+        pump(&mut rt, "desktop owner's exact selected path", |nodes| {
+            node(nodes, &confirm).is_some()
+        });
+        let action = node(&tree(&rt), &confirm).unwrap();
+        assert_eq!(
+            crate::tests::has_state(&action, "disabled"),
+            matches!(mode, "raw" | "no-lookup"),
+            "{mode}"
+        );
+        assert!(
+            records().is_empty(),
+            "folder selection must not inspect or launch"
+        );
+        if matches!(mode, "raw" | "no-lookup") {
+            drop(rt);
+            continue;
+        }
+        act(&mut rt, &confirm, Action::Click);
+        if matches!(mode, "wrong-root" | "wrong-host") {
+            pump(&mut rt, "ambiguous owner refused", |nodes| {
+                node(nodes, "provision-error").is_some()
+            });
+            assert!(node(&tree(&rt), &review).is_none());
+            assert_eq!(records().len(), 1);
+        } else {
+            pump(&mut rt, "explicit remote owning project review", |nodes| {
+                node(nodes, &review).is_some()
+            });
+            assert_eq!(
+                node(&tree(&rt), &review).unwrap()["description"],
+                format!("Open the owning project {root} on studio for the selected folder {path}.")
+            );
+            assert_eq!(records().len(), 1);
+            // A-B-A must re-inspect even though the chosen path and owner name are identical.
+            act(&mut rt, "add-project-host", Action::Click);
+            act(&mut rt, "add-project-host:local", Action::Click);
+            assert!(node(&tree(&rt), &review).is_none());
+            act(&mut rt, "add-project-host", Action::Click);
+            act(&mut rt, "add-project-host:studio", Action::Click);
+            pump(&mut rt, "fresh desktop folder", |nodes| {
+                node(nodes, &folder).is_some()
+            });
+            act(&mut rt, &folder, Action::Click);
+            pump(&mut rt, "same path needs fresh approval", |nodes| {
+                node(nodes, &confirm).is_some()
+            });
+            assert!(node(&tree(&rt), &review).is_none());
+            act(&mut rt, &confirm, Action::Click);
+            pump(&mut rt, "fresh remote review", |nodes| {
+                node(nodes, &review).is_some()
+            });
+            act(&mut rt, &review, Action::Click);
+            pump(
+                &mut rt,
+                "only receipt recovery after ambiguous launch",
+                |nodes| node(nodes, "provision-receipt").is_some(),
+            );
+            assert!(crate::tests::has_state(
+                &node(&tree(&rt), &confirm).unwrap(),
+                "disabled"
+            ));
+            let before = records();
+            assert_eq!(
+                before
+                    .iter()
+                    .filter(|r| r[1] == "project.lead.open")
+                    .count(),
+                1
+            );
+            if mode == "late-switch" {
+                act(&mut rt, "add-project-host", Action::Click);
+                act(&mut rt, "add-project-host:local", Action::Click);
+                assert!(node(&tree(&rt), &confirm).is_none());
+                let check = node(&tree(&rt), "provision-receipt").unwrap();
+                assert!(
+                    check["description"]
+                        .as_str()
+                        .unwrap()
+                        .contains("original owner on studio")
+                );
+            }
+            act(&mut rt, "provision-receipt", Action::Click);
+            let lead = Target::worker("studio", "Fixture lead", "block:fixture-peer-lead");
+            if mode == "late-switch" {
+                pump(
+                    &mut rt,
+                    "late receipt visible without stealing another owner's picker",
+                    |nodes| node(nodes, "provision-outcome").is_some(),
+                );
+                assert_eq!(
+                    read(&mut rt, |s| s.nav.selection.clone()),
+                    Selection::AddProject
+                );
+                assert!(node(&tree(&rt), &lead.key("composer")).is_none());
+                assert!(
+                    node(&tree(&rt), "provision-outcome").unwrap()["name"]
+                        .as_str()
+                        .unwrap()
+                        .contains("Fixture lead was opened on studio")
+                );
+            } else {
+                pump(
+                    &mut rt,
+                    "exact remote receipt selects the owner's conversation",
+                    |nodes| node(nodes, &lead.key("composer")).is_some(),
+                );
+                assert_eq!(read(&mut rt, |s| s.nav.open_target().cloned()), Some(lead));
+                let launch = records()
+                    .into_iter()
+                    .find(|row| row[1] == "project.lead.open")
+                    .unwrap();
+                assert_eq!(
+                    launch[2]["expectedProject"],
+                    json!(["studio", root]).to_string()
+                );
+            }
+            let after = records();
+            assert!(after.iter().all(|record| record[0] == "studio"));
+            assert_eq!(
+                after
+                    .iter()
+                    .filter(|record| record[1] == "project.lead.open")
+                    .count(),
+                1
+            );
+            assert_eq!(
+                after
+                    .iter()
+                    .filter(|record| record[1] == "provisioning.lookup")
+                    .count(),
+                1
+            );
+            assert_eq!(
+                before.last().unwrap()[2]["requestId"],
+                after.last().unwrap()[2]["requestId"]
+            );
+        }
+        drop(rt);
+        let _ = std::fs::remove_file(&log);
+    }
+}

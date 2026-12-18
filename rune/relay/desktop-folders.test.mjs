@@ -29,7 +29,7 @@ function listing(label, request) {
   };
 }
 
-async function owner(t, name, hasFolders = true) {
+async function owner(t, name, hasFolders = true, privateProjectPeer) {
   const password = `private-fixture-password-${name}`;
   const calls = [];
   const listeners = () => () => {};
@@ -49,6 +49,7 @@ async function owner(t, name, hasFolders = true) {
     },
   }, listeners, undefined, undefined, {
     own: { handlers, subscribe: listeners },
+    privateProjectPeer,
     auth: () => ({ password, names: [] }),
   });
   server.listen(0, "127.0.0.1");
@@ -244,4 +245,98 @@ test("the owner surface still requires authorized Host, Origin and bridge creden
   assert.equal(await ask({ authorization, origin: "https://outside.invalid" }), 403);
   assert.equal(await ask({ authorization, host: "outside.invalid" }), 403);
   assert.deepEqual(studio.calls, []);
+});
+
+// Exercise the real authenticated desktop listener and HostConnection together. A failed
+// transport after dispatch must lead to a receipt read, never a second lead launch.
+const inspect = "project.inspect", launch = "project.lead.open", lookup = "provisioning.lookup";
+const checkout = "/home/fixture/A @B", root = "/home/fixture";
+const requestId = "rune-" + "a".repeat(32);
+const selection = { host: "studio", checkout };
+const projectKey = host => JSON.stringify([host, root]);
+const lead = { ...selection, expectedProject: projectKey("studio"), requestId };
+const complete = { operation: launch, requestId, phase: "complete",
+  effort: { name: "Atlas", host: "local", orchestrator: "block:001", path: root, session: "Atlas" } };
+
+function projectFixture() {
+  const calls = [];
+  const state = { calls, receipt: complete, current: true };
+  const handlers = {
+    async privateProjectInspect(args) {
+      calls.push([inspect, args]);
+      return { host: "local", key: projectKey("local"), root, selected: checkout, name: "fixture", known: null };
+    },
+    async privateProjectLeadOpen(args) { calls.push([launch, args]); return state.receipt; },
+    async privateProvisioningLookup(args) { calls.push([lookup, args]); return state.receipt; },
+  };
+  state.peer = { available: async () => state.current, handlers };
+  return state;
+}
+
+test("a lost remote lead response recovers by original request on the exact peer once", { timeout: 5000 }, async t => {
+  const state = projectFixture();
+  const studio = await owner(t, "studio", true, state.peer);
+  const client = reader(t, studio, { options: { fetch: async (url, init) => {
+    const result = await fetch(url, init);
+    if (url.endsWith("/privateProjectLeadOpen")) {
+      assert.equal(init.redirect, "error");
+      await result.text();
+      throw Error("reply dropped");
+    }
+    return result;
+  } } });
+  await client.greeted();
+  const ping = (await client.ask("ping", {})).result;
+  assert.match(ping.projectOwner, /^[a-f0-9]{64}$/);
+  for (const op of [inspect, launch, lookup]) assert(ping.protocol.operations.includes(op));
+  const project = await client.ask(inspect, selection);
+  assert.deepEqual(project.result, { host: "studio", key: projectKey("studio"), root, selected: checkout });
+  for (const invalid of [{ agent: "other" }, { host: "attic" }, { checkout: "/a/../b" },
+    { expectedProject: projectKey("local") }, { requestId: "wrong" }, { effort: "other" }])
+    assert.equal((await client.ask(launch, { ...lead, ...invalid })).code, "invalid_request");
+  assert.equal((await client.ask(lookup, lead)).code, "invalid_request");
+  assert.equal((await client.ask(launch, lead)).code, "host_failed");
+  const recovered = await client.ask(lookup, { requestId });
+  assert.deepEqual(recovered.result, { operation: launch, phase: "complete", requestId,
+    effort: { name: "Atlas", host: "studio", orchestrator: "block:001" } });
+  assert.deepEqual(state.calls, [
+    [inspect, { host: "local", checkout }],
+    [launch, { host: "local", checkout, requestId, expectedProject: projectKey("local") }],
+    [lookup, { requestId }],
+  ]);
+  state.receipt = null;
+  assert.equal((await client.ask(lookup, { requestId })).result, null);
+  for (const invalid of [{ operation: "effort.init" }, { requestId: "other" },
+    { effort: { ...complete.effort, host: "attic" } }, { phase: "unknown" }]) {
+    state.receipt = { ...complete, ...invalid };
+    assert.equal((await client.ask(lookup, { requestId })).code, "host_failed");
+  }
+  state.receipt = { operation: launch, phase: "uncertain", requestId, message: studio.password };
+  assert.equal((await client.ask(lookup, { requestId })).result.phase, "uncertain");
+  assert.ok(!JSON.stringify([client.frames, client.logs]).includes(studio.password));
+  assert.equal(studio.state.publicCalls, 0);
+});
+
+test("no launch on legacy discovery, a changed route or a redirected peer", { timeout: 5000 }, async t => {
+  const state = projectFixture();
+  const studio = await owner(t, "studio", true, state.peer);
+  const attic = await owner(t, "attic");
+  let current = true;
+  const retired = reader(t, studio, { folderRouteCurrent: () => current });
+  const legacy = reader(t, attic);
+  const redirected = reader(t, studio, { options: { fetch: async (url, init) => {
+    const response = await fetch(url, init);
+    if (url.endsWith("/bridge/info")) Object.defineProperty(response, "redirected", { value: true });
+    return response;
+  } } });
+  await Promise.all([retired.greeted(), legacy.greeted(), redirected.greeted()]);
+  assert((await retired.ask("ping", {})).result.projectOwner);
+  current = false;
+  for (const client of [legacy, retired, redirected]) {
+    const { result } = await client.ask("ping", {});
+    assert.equal(result.projectOwner, undefined);
+    assert(!result.protocol.operations.includes(launch));
+    assert.equal((await client.ask(launch, lead)).code, "unsupported_operation");
+  }
+  assert.deepEqual(state.calls, []);
 });

@@ -401,6 +401,8 @@ struct Link {
     ping: Option<u64>,
     /// The discovery reply id identifies this connection for owner-bound folder reads.
     config_epoch: Option<u64>,
+    /// Digest of the authenticated peer route. Only receipt reads may outlive its epoch.
+    project_owner: Option<String>,
     /// 0 is the legacy flat dialect.
     version: u8,
     operations: Vec<String>,
@@ -461,8 +463,8 @@ pub struct Reads {
 }
 
 impl Reads {
-    pub fn refresh_local_portfolio(&mut self) {
-        self.request("local", Read::Portfolio);
+    pub fn refresh_portfolio(&mut self, host: &str) {
+        self.request(host, Read::Portfolio);
     }
 
     pub fn new(hosts: impl IntoIterator<Item = String>) -> Self {
@@ -837,6 +839,7 @@ impl Reads {
         link.ping = None;
         link.run_epoch = link.run_epoch.wrapping_add(1);
         link.config_epoch = None;
+        link.project_owner = None;
         link.operations.clear();
         link.archive_transcript_scope = false;
         for board in link.boards.values_mut() {
@@ -898,6 +901,7 @@ impl Reads {
         let link = self.links.get_mut(host).expect("caller found the host");
         let ping = link.ping.take();
         link.config_epoch = None;
+        link.project_owner = None;
         let protocol = &result["protocol"];
         let operations = protocol["operations"].as_array().and_then(|ops| {
             ops.iter()
@@ -924,6 +928,33 @@ impl Reads {
                 return set_status(link, host, HostStatus::Unsupported)
                     .into_iter()
                     .collect();
+            }
+        }
+        if host != "local" {
+            // Never infer launch authority from the generic engine method list.
+            const PROJECT: [&str; 3] = [
+                "project.inspect",
+                "project.lead.open",
+                "provisioning.lookup",
+            ];
+            if link.version == 1
+                && PROJECT
+                    .iter()
+                    .chain([&"desktop.folders"])
+                    .all(|name| link.operations.iter().any(|op| op == name))
+            {
+                link.project_owner = result["projectOwner"]
+                    .as_str()
+                    .filter(|id| {
+                        id.len() == 64
+                            && id
+                                .bytes()
+                                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+                    })
+                    .map(str::to_owned);
+            }
+            if link.project_owner.is_none() {
+                link.operations.retain(|op| !PROJECT.contains(&op.as_str()));
             }
         }
         link.config_epoch = ping;

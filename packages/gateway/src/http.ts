@@ -10,6 +10,7 @@ import { allowedHost } from "./hostAddress.ts";
 import { isHostUnavailable } from "./engineAvailability.ts";
 import { BadRequest, isBadRequest } from "./badRequest.ts";
 import { isNotFound } from "./notFound.ts";
+import { privateProjectMethods, type PrivateProjectPeer } from "./privateProjectPeer.ts";
 
 export { allowedHost, PENDING, type Handlers };
 
@@ -152,6 +153,8 @@ export function serveBridge<Event extends object>(
   host: {
     info?: Record<string, unknown>;
     own?: { handlers: Handlers; subscribe: (cb: (c: Event) => void) => () => void };
+    /** Extra named operations for the authenticated non-browser native peer only. */
+    privateProjectPeer?: PrivateProjectPeer;
     auth?: () => { password: string | null; names: readonly string[] };
     pingMs?: number;
   } = {},
@@ -178,8 +181,22 @@ export function serveBridge<Event extends object>(
     const path = (req.url ?? "").split("?")[0]!;
     const api = path === "/bridge" || path.startsWith("/bridge/");
     const signedIn = !password || authorized(req.headers, password);
+    const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? "")?.[1];
+    // Node fetch also sends Sec-Fetch-Mode: cors. Browser Origin, cookies and other
+    // Fetch Metadata do not authenticate the private native peer.
+    const privatePeer = host.own && host.privateProjectPeer && password
+      && req.headers["x-effort-via"] === "1" && passwordMatches(bearer, password)
+      && req.headers.origin === undefined && req.headers.cookie === undefined
+      && req.headers["sec-fetch-site"] === undefined && req.headers["sec-fetch-dest"] === undefined
+      && req.headers["sec-fetch-user"] === undefined
+      && (req.headers["sec-fetch-mode"] === undefined || req.headers["sec-fetch-mode"] === "cors")
+      ? host.privateProjectPeer : undefined;
+    const discovered = async () => [
+      ...Object.keys(handlers).filter(name => !privateProjectMethods.some(method => method === name)),
+      ...(privatePeer && await privatePeer.available() ? privateProjectMethods : []),
+    ];
     if (req.method === "GET" && path === "/bridge/info")
-      return send(200, { ...host.info, auth: !!password, methods: signedIn ? Object.keys(handlers) : [] });
+      return send(200, { ...host.info, auth: !!password, methods: signedIn ? await discovered() : [] });
     if (req.method === "POST" && (path === "/bridge/login" || path === "/bridge/logout")) {
       if (!/^application\/json\b/i.test(req.headers["content-type"] ?? "")) return send(415, { error: "content-type must be application/json" });
       const cookie = (value: string, age: number) =>
@@ -202,7 +219,7 @@ export function serveBridge<Event extends object>(
       return send(200, null);
     }
     if (api && !signedIn) return send(401, { error: "This host asks for its bridge password.", auth: true });
-    if (req.method === "GET" && path === "/bridge") return send(200, Object.keys(handlers));
+    if (req.method === "GET" && path === "/bridge") return send(200, await discovered());
     if (req.method === "GET" && path === "/bridge/events") {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
       res.write(": hi\n\n");
@@ -228,12 +245,18 @@ export function serveBridge<Event extends object>(
       return serveStatic(res, root, path, enc, req.method === "HEAD", dest);
     }
     const name = path.startsWith("/bridge/") ? path.slice("/bridge/".length) : "";
-    const handler = Object.hasOwn(handlers, name) ? handlers[name] : undefined;
+    const privateMethod = privateProjectMethods.find(method => method === name);
+    const handler = privateMethod
+      ? req.method === "POST" && privatePeer && await privatePeer.available() ? privatePeer.handlers[privateMethod] : undefined
+      : Object.hasOwn(handlers, name) ? handlers[name] : undefined;
     if (req.method !== "POST" || !handler) return send(404, { error: `no ${req.method} ${path}` });
     if (!/^application\/json\b/i.test(req.headers["content-type"] ?? ""))
       return send(415, { error: "content-type must be application/json" });
     try {
-      const out = await handler(...(await body(req, maxBody)));
+      const args = await body(req, maxBody);
+      if (privateMethod && host.auth?.().password !== password)
+        return send(401, { error: "This host asks for its bridge password.", auth: true });
+      const out = await handler(...args);
       send(out === PENDING ? 202 : 200, out === PENDING ? null : out);
     } catch (e: any) {
       if (e instanceof TooLarge) {

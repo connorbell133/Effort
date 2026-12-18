@@ -304,6 +304,7 @@ function distribution(root, useInstalled = true) {
   const script = join(root, "Rune.app/Contents/Resources/host-relay.mjs");
   mkdirSync(dirname(script), { recursive: true });
   cpSync(fileURLToPath(new URL("./host-relay.mjs", import.meta.url)), script);
+  cpSync(fileURLToPath(new URL("./peer-project.mjs", import.meta.url)), join(dirname(script), "peer-project.mjs"));
   const app = process.env.EFFORT_RELAY_TEST_APP;
   if (app && useInstalled) return { script, node: join(app, "Contents/MacOS/Effort"), gateway: join(app, "Contents/Resources/node_modules/@effort/gateway") };
   execFileSync(process.execPath, [fileURLToPath(new URL("../../packages/gateway/scripts/build.mjs", import.meta.url))]);

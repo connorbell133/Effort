@@ -241,6 +241,10 @@ impl Client {
     }
 
     #[allow(dead_code)]
+    pub fn can_check_receipt(&self, id: &str) -> bool {
+        self.reads.can_check_receipt(id)
+    }
+
     pub fn check_receipt(&mut self, id: &str) -> Result<(), &'static str> {
         let checked = self.reads.check_receipt(id);
         self.flush();
@@ -262,8 +266,8 @@ impl Client {
         self.reads.submissions()
     }
 
-    pub fn refresh_local_portfolio(&mut self) {
-        self.reads.refresh_local_portfolio();
+    pub fn refresh_portfolio(&mut self, host: &str) {
+        self.reads.refresh_portfolio(host);
         self.flush();
     }
 

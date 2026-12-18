@@ -200,12 +200,11 @@ pub const DESKTOP_FOLDERS: &str = "desktop.folders";
 pub const PROJECT_FOLDERS: &str = "project.folders";
 /// Answered for the client's own host only, as the gateway's `browserLocalOnly` answers
 /// `projectConfig` and `projectConfigUpdate`: no client offers project setup on a connection (EFT-326).
-const OWN_HOST_ONLY: [&str; 5] = [
+const OWN_HOST_ONLY: [&str; 4] = [
     "project.config",
     SETUP_WRITE,
     "diagnostics.incidents.read",
     "setup.skills",
-    "project.inspect",
 ];
 
 impl Reads {
@@ -288,11 +287,20 @@ impl Reads {
     }
 
     pub fn inspect_launch_folder(&mut self, request: u64, folder: &str) -> Option<Update> {
+        self.inspect_owner_folder("local", request, folder)
+    }
+
+    pub fn inspect_owner_folder(
+        &mut self,
+        host: &str,
+        request: u64,
+        folder: &str,
+    ) -> Option<Update> {
         self.config_call(
-            "local",
+            host,
             "",
             Call::Inspect { request },
-            json!({"host":"local","checkout":folder}),
+            json!({"host":host,"checkout":folder}),
         )
     }
 
@@ -517,7 +525,7 @@ impl Reads {
                         available,
                     })
                 }
-                Call::Inspect { request } if result["host"] == "local" => result["key"]
+                Call::Inspect { request } if result["host"] == host => result["key"]
                     .as_str()
                     .filter(|key| !key.trim().is_empty())
                     .map(|key| Reply::Inspected {
