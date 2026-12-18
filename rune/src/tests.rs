@@ -3864,6 +3864,42 @@ fn advanced_dashboard_burst_binds_launch_to_checked_dependency_and_run_only_skil
     pump(&mut rt, "Initial plan", |n| {
         node(n, &skill_picker).is_some()
     });
+    let initial = tree(&rt);
+    for (purpose, role, action) in [
+        ("burst-task", "multiline-text-input", "set-value"),
+        ("burst-name", "text-input", "set-value"),
+        ("burst-profiles", "button", "expand"),
+        ("burst-run", "button", "expand"),
+        ("burst-checkout", "button", "expand"),
+        ("burst-add-skill-picker", "button", "expand"),
+    ] {
+        let control = node(&initial, &atlas.key(purpose)).unwrap();
+        assert_eq!(control["role"], role);
+        assert!(
+            control["description"]
+                .as_str()
+                .unwrap()
+                .contains("atlas on host local"),
+            "{control}"
+        );
+        assert!(
+            control["actions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|a| a == action),
+            "{control}"
+        );
+    }
+    let disabled_start = node(&initial, &atlas.key("burst-start")).unwrap();
+    assert_eq!(disabled_start["role"], "button");
+    assert!(has_state(&disabled_start, "disabled"));
+    assert!(
+        disabled_start["description"]
+            .as_str()
+            .unwrap()
+            .contains("A lost receipt is not retried automatically.")
+    );
     assert_eq!(
         rect(&rt, &atlas.key("burst-dialog")),
         [384.0, 16.0, 512.0, 768.0]
@@ -3909,8 +3945,30 @@ fn advanced_dashboard_burst_binds_launch_to_checked_dependency_and_run_only_skil
             })
             .collect();
         assert_eq!(option_nodes.len(), expected_count, "{trigger}");
+        assert_eq!(
+            option_nodes
+                .iter()
+                .filter(|option| has_state(option, "selected"))
+                .count(),
+            1
+        );
         assert!((rect(&rt, &popup)[2] - 462.0).abs() < 0.1);
         for option in option_nodes {
+            assert!(
+                option["description"]
+                    .as_str()
+                    .unwrap()
+                    .contains("atlas on host local"),
+                "{option}"
+            );
+            assert!(
+                option["actions"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|action| action == "click"),
+                "{option}"
+            );
             assert_eq!(
                 rect(&rt, option["key"].as_str().unwrap())[2..],
                 [452.0, 28.0]
@@ -3957,13 +4015,38 @@ fn advanced_dashboard_burst_binds_launch_to_checked_dependency_and_run_only_skil
     pump(&mut rt, "Run-only skill options", |n| {
         node(n, &extra).is_some()
     });
+    let offer = node(&tree(&rt), &extra).unwrap();
+    assert_eq!(offer["role"], "list-box-option");
+    let help = offer["description"].as_str().unwrap();
+    assert!(
+        help.contains("/fixture/extra")
+            && help.contains("atlas on host local")
+            && help.contains("does not edit the profile"),
+        "{help}"
+    );
     act(&mut rt, &extra, Action::Click);
     pump(&mut rt, "Added checked skill", |n| {
         node(n, &model::item_key("burst-skill", &atlas, "/fixture/extra")).is_some()
     });
     assert!(node(&tree(&rt), &atlas.key("burst-start")).is_some_and(|x| has_state(&x, "disabled")));
+    let required = node(&tree(&rt), &base).unwrap();
+    assert_eq!(required["role"], "checkbox");
+    assert!(has_state(&required, "checked"));
+    assert!(
+        required["description"]
+            .as_str()
+            .unwrap()
+            .contains("/fixture/base")
+    );
+    assert!(
+        required["description"]
+            .as_str()
+            .unwrap()
+            .contains("atlas on host local")
+    );
     act(&mut rt, &base, Action::Click);
     let nodes = tree(&rt);
+    assert!(!has_state(&node(&nodes, &base).unwrap(), "checked"));
     assert!(node(&nodes, &atlas.key("burst-start")).is_some_and(
         |x| !has_state(&x, "disabled") && x["name"] == "Approve and queue without base-skill"
     ));
@@ -4330,7 +4413,21 @@ fn checkout_lane_actions_confirm_exact_identity_before_fake_owner_dispatch() {
         }));
         act(&mut rt, &option, Action::Click);
         let confirm = model::item_key(&format!("checkout-confirm-{action}"), &atlas, path);
-        assert!(node(&tree(&rt), &confirm).is_some_and(|n| !has_state(&n, "disabled")));
+        let confirm_control = node(&tree(&rt), &confirm).unwrap();
+        assert_eq!(confirm_control["role"], "button");
+        assert!(!has_state(&confirm_control, "disabled"));
+        let help = confirm_control["description"].as_str().unwrap();
+        assert!(
+            help.contains(path) && help.contains("atlas") && help.contains("local"),
+            "{help}"
+        );
+        assert!(
+            confirm_control["actions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|action| action == "click")
+        );
         // Actual packaged renderer at 1280×800, same action text and lane title line count.
         let (dialog, title, description, footer) = if action == "merge-back" {
             (
@@ -4829,6 +4926,20 @@ fn checkout_fork_and_catch_up_use_existing_owner_contract_with_checked_dialogs()
     let confirm = model::item_key("checkout-confirm-fork", &atlas, main);
     let field = model::item_key("checkout-action-name", &atlas, main);
     let cancel = model::item_key("checkout-cancel", &atlas, main);
+    let name_field = node(&tree(&rt), &field).unwrap();
+    assert_eq!(name_field["role"], "text-input");
+    let description = name_field["description"].as_str().unwrap();
+    assert!(
+        description.contains(main) && description.contains("atlas on host local"),
+        "{description}"
+    );
+    assert!(
+        name_field["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|action| action == "set-value")
+    );
     assert_eq!(
         rect(
             &rt,
