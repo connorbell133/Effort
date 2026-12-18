@@ -65,10 +65,17 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
             tx.request_poll();
         });
     let inset = titlebar_inset(side.is_some(), window);
+    let guide = || {
+        (s.global_setup.guide_open && (side.is_some() || s.sidebar.drawer_open)).then(|| {
+            let width = side.unwrap_or_else(|| theme::sidebar_drawer_width(window));
+            crate::settings::setup::guide_popup(&s.global_setup, width, &p)
+        })
+    };
     if let Some(archive) = s.archived_chat.current() {
         return shell
             .child(crate::archived_chat::page(s, archive, inset, &p).paint_order(-1))
-            .children(sidebar_overlay(s, grain, side.is_some(), window, &p));
+            .children(sidebar_overlay(s, grain, side.is_some(), window, &p))
+            .children(guide());
     }
     // Settings opens over an empty inset, in the conversation's and workspace panel's place; a
     // drawer the sidebar opened stays under the modal.
@@ -101,7 +108,11 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
             .session(&t.host, &t.session)
             .map(|session| (t, session))
     }) {
-        shell = shell.child(row_menu(menu.0, menu.1, &p));
+        if let Some(worker) = s.nav.worker(menu.0) {
+            shell = shell.child(worker_menu(s, menu.0, menu.1, worker, &p));
+        } else if menu.0.worker.is_none() {
+            shell = shell.child(row_menu(menu.0, menu.1, &p));
+        }
     }
     if let Some(menu) = s.dashboard.menu.as_ref().and_then(|t| {
         s.nav
@@ -174,6 +185,7 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     shell
         .children(toggle)
         .children(sidebar_overlay(s, grain, shown.is_some(), window, &p))
+        .children(guide())
 }
 
 /// Whether the sidebar takes its place in the row: open (`SidebarProvider`'s `open`) in a window
@@ -300,7 +312,7 @@ fn sidebar(s: &Shell, grain: &Pixels, width: f32, drawer: bool, window: f32, p: 
         .child(sidebar_header(s, drawer, window, p))
         .child(scope_and_search(p))
         .child(sidebar_list(s, p))
-        .child(sidebar_footer(s.live.is_some(), p));
+        .child(sidebar_footer(s, p));
     if !drawer {
         let el = el.child(sidebar_rail(width, window, p));
         return if s.sidebar.collapsing {
@@ -565,6 +577,7 @@ fn sidebar_list(s: &Shell, p: &Palette) -> El {
     let mut list = col()
         .key("sidebar-list")
         .role("listbox")
+        .multiselectable(true)
         .label("Sessions and workers")
         .description_static("Up and Down move between sessions and workers on every host; Return opens the focused one.")
         .focus_group()
@@ -601,7 +614,7 @@ fn sidebar_list(s: &Shell, p: &Palette) -> El {
                 p,
             ));
             if folder {
-                list = session_children(list, session, open, &s.operator, p);
+                list = session_children(s, list, session, open, &s.operator, p);
             }
         }
     }
@@ -845,7 +858,7 @@ fn row_menu(target: &Target, session: &Session, p: &Palette) -> El {
 /// (`opacity-64`). It stays focusable so its target can be read, but cannot be activated.
 fn menu_item(
     key: String,
-    label: &'static str,
+    label: &str,
     description: String,
     glyph: &'static Icon,
     color: rune::Color,
@@ -871,12 +884,193 @@ fn menu_item(
         .radius(6.0)
         .opacity(0.64)
         .child(icon(glyph, 16.0).color(icon_color).mx(-2.0))
-        .child(text(label).font(SM).color(color))
+        .child(text(label.to_owned()).font(SM).color(color))
+}
+
+/// Worker actions share the effort popup styling but stay scoped to the worker or its selection.
+fn worker_menu(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &Palette) -> El {
+    let scope = format!(
+        "{} ({}) in {} on host {}",
+        worker.name, worker.id, session.name, session.host
+    );
+    let close_to = target.key("worker");
+    let mut menu = col()
+        .key(target.key("worker-menu-popup"))
+        .role("menu")
+        .label(format!("{}: actions", worker.name))
+        .anchored(
+            target.key("row-menu"),
+            rune::Side::Bottom,
+            rune::Align::End,
+            4.0,
+        )
+        .anchored_round()
+        .modal_tx(true, move |s: &mut Shell, tx: &mut Tx| {
+            s.menu = None;
+            tx.focus(close_to.clone(), false);
+        })
+        .min_w(128.0)
+        .padding(4.0)
+        .radius(8.0)
+        .backdrop_blur(BackdropBlur::new(12.0).saturate(1.14))
+        .fill(p.popover)
+        .border(1.0, p.popover_border)
+        .border_layout()
+        .box_shadow(Shadow {
+            x: 0.0,
+            y: 18.0,
+            blur: 44.0,
+            spread: -18.0,
+            color: rune::Color::BLACK.alpha(if p.dark { 0.8 } else { 0.55 }),
+            inset: false,
+        });
+    let targets = s.worker_selection.targets(target, &session.workers);
+    let multiple = targets.len() > 1;
+    if !multiple {
+        let reason = if target.host == "local" {
+            "The local Rex app activation helper is not available in Rune."
+        } else {
+            "Open in Rex requires a connected local Rex app; this worker belongs to a remote host."
+        };
+        menu = menu.child(
+            menu_item(
+                target.key("worker-open-in-rex"),
+                "Open in Rex",
+                format!("Opens {scope} in Rex. {reason}"),
+                &theme::REX,
+                p.fg,
+                p.fg,
+                p,
+            )
+            .focusable(false),
+        );
+    }
+    let has_report = targets.iter().any(|t| {
+        session.inbox.iter().any(|i| {
+            i.kind == InboxKind::Done
+                && i.block.as_ref() == t.worker.as_ref()
+                && i.key(&session.host, &session.id).is_some()
+        })
+    });
+    let read = multiple || s.operator.unread_report(session, &worker.id);
+    let label = if multiple {
+        format!("Mark {} read", targets.len())
+    } else if read {
+        "Mark read".into()
+    } else {
+        "Mark unread".into()
+    };
+    let description = if multiple {
+        format!(
+            "Marks completion reports for the selected {} workers in {} on host {} as read.",
+            targets.len(),
+            session.name,
+            session.host
+        )
+    } else {
+        format!(
+            "Marks completion reports for {scope} as {}.",
+            if read { "read" } else { "unread" }
+        )
+    };
+    let mark_target = target.clone();
+    let mark = menu_item(
+        target.key("worker-mark-read"),
+        &label,
+        description,
+        if read {
+            &theme::CHECK_CHECK
+        } else {
+            &theme::MAIL
+        },
+        p.fg,
+        p.muted,
+        p,
+    );
+    menu = menu.child(if has_report {
+        mark.aria_disabled(false)
+            .opacity(1.0)
+            .press_on_return()
+            .autofocus()
+            .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                s.worker_mark_read(&mark_target, read);
+                s.toggle_menu(mark_target.clone(), tx);
+            })
+    } else {
+        mark.description(format!(
+            "No completion report is available to mark for {scope}."
+        ))
+        .focusable(false)
+    });
+    let action_target = target.clone();
+    if multiple {
+        menu = menu.child(
+            menu_item(
+                target.key("worker-clear-selection"),
+                "Clear selection",
+                format!(
+                    "Clears the worker selection in {} on host {}.",
+                    session.name, session.host
+                ),
+                &theme::X,
+                p.fg,
+                p.muted,
+                p,
+            )
+            .aria_disabled(false)
+            .opacity(1.0)
+            .press_on_return()
+            .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                s.clear_worker_selection();
+                s.toggle_menu(action_target.clone(), tx);
+            }),
+        );
+    } else {
+        let copy = menu_item(
+            target.key("worker-copy-id"),
+            "Copy block id",
+            format!("Copies the block ID for {scope} to the clipboard."),
+            &theme::COPY,
+            p.fg,
+            p.muted,
+            p,
+        )
+        .aria_disabled(false)
+        .opacity(1.0)
+        .press_on_return();
+        menu = menu.child(if has_report { copy } else { copy.autofocus() }.on_press(
+            move |s: &mut Shell, tx: &mut Tx| {
+                s.copy_worker_id(&action_target, tx);
+                s.toggle_menu(action_target.clone(), tx);
+            },
+        ));
+    }
+    let close_verb = |worker: &Worker| match worker.role.as_deref() {
+        Some("agent" | "recorder") => Some("Retire"),
+        Some("service" | "shell") => Some("Stop"),
+        _ => None,
+    };
+    let label = if multiple {
+        let count = targets
+            .iter()
+            .filter_map(|t| s.nav.worker(t))
+            .filter(|w| close_verb(w).is_some())
+            .count();
+        Some(format!("Retire {count} selected…"))
+    } else {
+        close_verb(worker).map(|verb| format!("{verb}…"))
+    };
+    if let Some(label) = label {
+        menu = menu.child(row().h(1.0).mx(8.0).my(4.0).fill(p.border).a11y_hidden())
+            .child(menu_item(target.key("worker-retire"), &label, format!("Closes the selected worker scope in {} on host {}. Exact-block confirmation and recovery are not available in this build.", session.name, session.host), &theme::POWER, p.destructive, p.destructive, p));
+    }
+    menu
 }
 
 /// What `EffortFolderRows` lists under an open folder: a plain session's promotion, its Bursts
 /// header and workers, or a line saying it has none.
 fn session_children(
+    s: &Shell,
     mut list: El,
     session: &Session,
     open: Option<&Target>,
@@ -905,8 +1099,9 @@ fn session_children(
         list = list.child(el);
     }
     list = list.child(bursts_header(&target, session, p));
+    let ordered: Vec<_> = session.workers.iter().map(|w| w.id.clone()).collect();
     for worker in &session.workers {
-        list = list.child(worker_row(session, worker, open, op, p));
+        list = list.child(worker_row(s, session, worker, open, op, p, &ordered));
     }
     list
 }
@@ -997,11 +1192,13 @@ fn bursts_header(target: &Target, session: &Session, p: &Palette) -> El {
 /// The status pill is `useBlockTopStatus`: the shared status, and Done only while its report
 /// is unread.
 fn worker_row(
+    s: &Shell,
     session: &Session,
     worker: &Worker,
     open: Option<&Target>,
     op: &Operator,
     p: &Palette,
+    ordered: &[String],
 ) -> El {
     let target = Target::worker(&session.host, &session.id, &worker.id);
     // `useBlockTopStatus`: you just sent it something, so it is working before Rex says so.
@@ -1020,7 +1217,10 @@ fn worker_row(
     );
     // An idle row recedes unless it is open or needs you (`shouldRecede`).
     let recede = worker.state == "idle" && status != Status::NeedsYou && open != Some(&target);
+    let wrapper_key = target.key("worker-row-container");
+    let menu_open = s.menu.as_ref() == Some(&target);
     let mut row = nav_row(target.clone(), &worker.name, description, open, 6.0, p)
+        .w_full()
         .h(36.0)
         .pl(36.0)
         .pr(10.0)
@@ -1047,6 +1247,7 @@ fn worker_row(
     if status == Status::Working {
         row = row.child(
             row_slot()
+                .group_opacity(if menu_open { 0.0 } else { 1.0 }, 0.0)
                 // `animate-[spin_3s_linear_infinite]`, which has no reduced-motion override.
                 .child(
                     icon(&theme::CIRCLE_DASHED, 12.0)
@@ -1058,12 +1259,57 @@ fn worker_row(
     } else if let Some((glyph, color)) = pill {
         row = row.child(
             row_slot()
+                .group_opacity(if menu_open { 0.0 } else { 1.0 }, 0.0)
                 .key(target.key("worker-status"))
                 .child(icon(glyph, 12.0).color(color))
                 .a11y_hidden(),
         );
     }
-    row
+    let selected = s.worker_selection.contains(&target);
+    if s.worker_selection.active() {
+        // Current::Page and the active row's focus/paint stay with navigation, even when it
+        // is explicitly deselected. AccessKit maps checked on an option to selected.
+        row = row.checked(selected);
+    }
+    if selected && open != Some(&target) {
+        row = row.fill(p.row_selected).hover_fill(p.row_selected);
+        if let Some(ring) = p.row_active_ring {
+            row = row.border(1.0, ring).no_focus_ring();
+        }
+    }
+    let ordered = ordered.to_vec();
+    let toggle = target.clone();
+    let range = target.clone();
+    let toggle_order = ordered.clone();
+    let menu_target = target.clone();
+    let option = row
+        .on_press_with(Mods::CMD, move |s: &mut Shell, _tx: &mut Tx| {
+            s.select_worker(&toggle, &toggle_order, false);
+        })
+        .on_press_with(Mods::SHIFT, move |s: &mut Shell, _tx: &mut Tx| {
+            s.select_worker(&range, &ordered, true);
+        })
+        .on_secondary_press(move |s: &mut Shell, _, tx: &mut Tx| {
+            s.toggle_menu(menu_target.clone(), tx);
+        });
+    let trailing = rune::row().pin(None, Some(6.0), Some(6.0), None).child(icon_button(
+            rune::row()
+                .key(target.key("row-menu"))
+                .role("button")
+                .label(format!("{}: actions", worker.name))
+                .description(format!("Opens the actions for {} ({}) in {} on host {}. Mark completion read or unread, copy the block ID, or inspect other actions.", worker.name, worker.id, session.name, session.host))
+                .expanded(menu_open)
+                .radius(8.0)
+                .fill(if menu_open { p.accent } else { rune::Color::TRANSPARENT })
+                .hover_fill(p.accent)
+                .on_press(move |s: &mut Shell, tx: &mut Tx| s.toggle_menu(target.clone(), tx)),
+            &theme::ELLIPSIS, 24.0, 14.0, p.muted,
+        ).group_opacity(if menu_open { 1.0 } else { 0.0 }, 1.0));
+    rune::row()
+        .key(wrapper_key)
+        .hover_group_pointer()
+        .child(option)
+        .child(trailing)
 }
 
 /// The trailing status slot (`ml-auto flex h-6 gap-1.5`).
@@ -1146,43 +1392,14 @@ fn reveal_row(key: String, tx: &mut Tx) {
 }
 
 /// `SidebarChromeFooter`: the setup guide and the settings button.
-fn sidebar_footer(live: bool, p: &Palette) -> El {
-    // This build runs no setup check, so only the fixture shows a count.
-    let (count, what) = if live {
-        (
-            "not checked",
-            "Opens the setup checklist; setup is not checked by this build.",
-        )
-    } else {
-        (
-            "0/1",
-            "Opens the setup checklist; 0/1 is the reference fixture's state, not a check of this Mac.",
-        )
-    };
-    let setup = chrome_on(col(), "setup-guide", "Setup guide", what);
+fn sidebar_footer(s: &Shell, p: &Palette) -> El {
     col()
         .key("sidebar-footer")
         .px(8.0)
         .pt(4.0)
         .pb(8.0)
         .gap(8.0)
-        .child(
-            setup
-                .border(1.0, p.border)
-                .border_layout()
-                .radius(6.0)
-                .px(10.0)
-                .py(8.0)
-                .child(
-                    row()
-                        .gap(8.0)
-                        .center_y()
-                        .child(icon(&theme::CIRCLE_ALERT, 14.0).color(p.destructive))
-                        .child(text("Setup guide").font(XS_MEDIUM).color(p.fg).grow(1.0))
-                        .child(text(count).font(XS).color(p.fg.alpha(0.7))),
-                )
-                .child(row().mt(8.0).h(2.0).radius(1.0).fill(p.muted_surface)),
-        )
+        .child(crate::settings::setup::guide(&s.global_setup, p))
         .child(row().child(icon_button(
             row()
                 .key("settings")
@@ -1283,7 +1500,7 @@ fn conversation(s: &Shell, docked: bool, inset: f32, window: f32, p: &Palette) -
                     let body = if s.live.is_some() && worker.shows_screen() {
                         screen(s, target, session, worker, p)
                     } else {
-                        transcript(s, target, session, worker, p)
+                        transcript(s, target, session, worker, window, p)
                     };
                     pane.child(body)
                         .child(composer(s, target, session, worker, p))
@@ -1629,10 +1846,7 @@ fn status(s: &Shell, p: &Palette) -> El {
     }
 }
 
-/// `MessagesTimeline`: a 24 pt fade header, then each line in the `--chat-content-max-width`
-/// lane: the worker's as assistant rows, the person's as a `You` bubble, and a turn Effort or
-/// another block typed as a `SentMessageRow` card headed by its sender. Then this window's sends
-/// that the transcript does not show yet, and the working line.
+/// Recorded transcript for the read-only archived chat.
 pub(crate) fn transcript_messages(
     s: &Shell,
     target: &Target,
@@ -1700,8 +1914,30 @@ pub(crate) fn transcript_messages(
     lane
 }
 
-fn transcript(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &Palette) -> El {
-    let mut lane = transcript_messages(s, target, &session.name, &worker.name, &worker.output, p);
+/// `MessagesTimeline`: a 24 pt fade header, then each line in the `--chat-content-max-width`
+/// lane: the worker's as assistant rows, the person's as a `You` bubble, and a turn Effort or
+/// another block typed as a `SentMessageRow` card headed by its sender. Then this window's sends
+/// that the transcript does not show yet, and the working line.
+fn transcript(
+    s: &Shell,
+    target: &Target,
+    session: &Session,
+    worker: &Worker,
+    window: f32,
+    p: &Palette,
+) -> El {
+    let width = if window < 640.0 {
+        crate::transcript_rows::Width::Compact
+    } else {
+        crate::transcript_rows::Width::Desktop
+    };
+    let mut lane = col()
+        .w_full()
+        .max_w(s.appearance.prefs.chat_width.max_w())
+        .self_center()
+        .children(crate::transcript_view::rows(
+            s, target, session, worker, width, p,
+        ));
     lane = deliveries(s, target, worker, lane, p);
     lane = lane.child(status(s, p));
     let mut log = col()
@@ -1856,7 +2092,7 @@ fn you_bubble(author: String, body: El, p: &Palette) -> El {
 
 /// `SentMessageRow`: `rounded-xl border border-border/65 bg-card px-3 py-2`, its `text-2xs`
 /// heading naming who sent it and why.
-fn sent_card(author: String, label: &str, body: El, p: &Palette) -> El {
+pub(crate) fn sent_card(author: String, label: &str, body: El, p: &Palette) -> El {
     col().child(
         col()
             .radius(12.0)
