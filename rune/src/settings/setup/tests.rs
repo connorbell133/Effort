@@ -88,7 +88,7 @@ fn sidebar_setup_guide_shares_required_status_and_opens_setup() {
     );
     assert_eq!(
         node(&nodes, "setup-guide-progress").unwrap()["description"],
-        "2/4"
+        "2/5"
     );
     act(&mut rt, "setup-guide", Action::Click);
     let nodes = tree(&rt);
@@ -97,6 +97,32 @@ fn sidebar_setup_guide_shares_required_status_and_opens_setup() {
     assert!(node(&nodes, "setup-guide-issue-github").is_some());
     assert!(node(&nodes, "setup-guide-issue-github-auth").is_some());
     assert!(node(&nodes, "setup-guide-issue-linear").is_none());
+    let harness = node(&nodes, "setup-guide-issue-harness").unwrap();
+    assert_eq!(harness["name"], "Default harness");
+    assert!(
+        harness["description"]
+            .as_str()
+            .unwrap()
+            .contains("Optional. Not checked by this native build.")
+    );
+    assert_eq!(
+        node(&nodes, "setup-guide-open-setup").unwrap()["role"],
+        "link"
+    );
+    // Reference popup has align offset 4, 26pt viewport padding plus its border, compact
+    // label-only issue rows and 28pt-high actions. Keep detail in help rather than wrapping it.
+    let popup = rect(&rt, "setup-guide-popup");
+    let retry = rect(&rt, "setup-guide-check-again");
+    let issue = rect(&rt, "setup-guide-issue-github-auth");
+    assert_eq!([popup[0], popup[2]], [12.0, 247.0]);
+    assert_eq!([retry[0], retry[3]], [39.0, 28.0]);
+    assert!(issue[3] <= 33.0, "required compact row is {issue:?}");
+    assert!(
+        node(&nodes, "setup-guide-issue-github-auth").unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .contains("Active account unverified")
+    );
     assert!(!has_state(
         &node(&nodes, "setup-guide-check-again").unwrap(),
         "disabled"
@@ -127,7 +153,7 @@ fn sidebar_setup_guide_shares_required_status_and_opens_setup() {
     ));
     assert_eq!(
         node(&tree(&rt), "setup-guide-progress").unwrap()["description"],
-        "3/4"
+        "3/5"
     );
 }
 

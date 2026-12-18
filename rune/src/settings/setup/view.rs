@@ -1,7 +1,7 @@
 use std::fmt::Write;
 
-use rune::tok::Family;
-use rune::{Align, Color, El, Icon, ScrollSpec, Side, Tx, col, el, icon, row, text};
+use rune::tok::{Family, TextStyle};
+use rune::{Align, Color, El, Icon, ScrollSpec, Side, Span, Tx, col, el, icon, row, text};
 use serde_json::json;
 
 use super::{History, State};
@@ -48,11 +48,12 @@ fn guide_status(state: &State) -> &'static str {
 
 fn guide_checks(state: &State) -> Vec<Check> {
     state.snapshot.as_ref().map_or_else(Vec::new, |snapshot| {
-        // Native Setup does not yet probe optional harness/Linear integrations. The guide
-        // includes the known required checks and never invents optional reminder failures.
+        // The default harness still needs verification. Expose that as an optional unknown
+        // reminder, as Electron does for an unverified custom command. Linear remains optional
+        // without a known configured key; it does not contribute an invented issue.
         checks(state, snapshot)
             .into_iter()
-            .filter(|item| item.required)
+            .filter(|item| item.required || item.id == "harness")
             .collect()
     })
 }
@@ -61,6 +62,10 @@ fn guide_checks(state: &State) -> Vec<Check> {
 pub(crate) fn guide(state: &State, p: &Palette) -> El {
     let items = guide_checks(state);
     let complete = items.iter().filter(|item| item.evidence.is_some()).count();
+    let missing_required = items
+        .iter()
+        .filter(|item| item.required && item.evidence.is_none())
+        .count();
     let total = items.len();
     let status = guide_status(state);
     let (count, label) = if total == 0 {
@@ -76,10 +81,12 @@ pub(crate) fn guide(state: &State, p: &Palette) -> El {
     } else {
         let label = if !status.is_empty() {
             status.into()
+        } else if missing_required != 0 {
+            format!("Setup · {missing_required} to check")
         } else if total == complete {
             "Setup checked".into()
         } else {
-            format!("Setup · {} to check", total - complete)
+            format!("Setup · {} optional", total - complete)
         };
         (format!("{complete}/{total}"), label)
     };
@@ -130,7 +137,7 @@ pub(crate) fn guide(state: &State, p: &Palette) -> El {
         .py(8.0)
         .child(row().gap(8.0).center_y()
             .child(icon(if done { &theme::CIRCLE_CHECK } else { &theme::CIRCLE_ALERT }, 14.0)
-                .color(if total == 0 { p.muted } else if done { p.success_fg } else { p.destructive }).a11y_hidden())
+                .color(if total == 0 { p.muted } else if done { p.success_fg } else if missing_required != 0 { p.destructive } else { p.warning_fg }).a11y_hidden())
             .child(text("Setup guide").font(XS_MEDIUM).color(p.fg).grow(1.0))
             .child(text(count).font(XS).color(p.fg.alpha(0.7))))
         .children((total != 0 && !status.is_empty()).then(||
@@ -141,14 +148,19 @@ pub(crate) fn guide(state: &State, p: &Palette) -> El {
 pub(crate) fn guide_popup(state: &State, width: f32, p: &Palette) -> El {
     let items = guide_checks(state);
     let status = guide_status(state);
-    let ready = !items.is_empty() && items.iter().all(|item| item.evidence.is_some());
+    let ready = !items.is_empty()
+        && items
+            .iter()
+            .filter(|item| item.required)
+            .all(|item| item.evidence.is_some());
     let can_check = state.probe.is_some() && !state.checking();
     let mut actions = row().gap(8.0).center_y();
     let retry = row().key(GUIDE_RETRY).role("button").label("Check again")
         .description("Recheck Rex, the local Effort link, GitHub CLI version and active account on this Mac.")
-        .focusable(true).h(26.0).px(8.0).center_y().radius(6.0)
+        .focusable(true).h(28.0).px(7.0).center_y().radius(6.0)
         .border(1.0, p.border).border_layout()
-        .child(text("Check again").font(XS).color(p.fg));
+        .fill(if p.dark { p.input.alpha(p.input.a * 0.32) } else { p.bg })
+        .child(text("Check again").font(SM_MEDIUM).color(p.fg));
     actions = actions.child(if can_check {
         retry
             .autofocus()
@@ -157,11 +169,11 @@ pub(crate) fn guide_popup(state: &State, width: f32, p: &Palette) -> El {
     } else {
         retry.disabled(true).opacity(0.64)
     });
-    let open = row().key(GUIDE_OPEN).role("button").label("Open Setup")
+    let open = row().key(GUIDE_OPEN).role("link").label("Open Setup")
         .description("Open Settings, Setup on this Mac, with the full local setup checks and incident history.")
-        .focusable(true).h(26.0).px(8.0).center_y().radius(4.0).hover_fill(p.accent)
+        .focusable(true).h(28.0).px(8.0).center_y().radius(4.0).hover_fill(p.accent)
         .on_press(|s: &mut Shell, tx: &mut Tx| s.open_setup_from_guide(tx))
-        .child(text("Open Setup").font(XS).color(p.fg));
+        .child(text("Open Setup").font(XS).color(p.fg).spans(vec![Span::new(0, "Open Setup".len()).underline(p.fg)]));
     actions = actions.child(if can_check { open } else { open.autofocus() });
     let mut body = col().key("setup-guide-content").gap(6.0).min_h(0.0);
     if !status.is_empty() {
@@ -178,6 +190,65 @@ pub(crate) fn guide_popup(state: &State, width: f32, p: &Palette) -> El {
                 .wrap(),
         );
     }
+    let mut issues = col()
+        .key("setup-guide-issues")
+        .role("list")
+        .label("Setup checks needing attention");
+    let issues_to_show: Vec<_> = items
+        .into_iter()
+        .filter(|item| item.evidence.is_none())
+        .collect();
+    let count = issues_to_show.len();
+    for (index, item) in issues_to_show.into_iter().enumerate() {
+        let detail = if item.required {
+            format!("Needs setup. {}", item.detail)
+        } else {
+            format!(
+                "Optional. Not checked by this native build. {}",
+                item.detail
+            )
+        };
+        let color = if item.required {
+            p.error_fg
+        } else {
+            p.warning_fg
+        };
+        let mut entry = row()
+            .key(format!("setup-guide-issue-{}", item.id))
+            .role("listitem")
+            .label(item.label)
+            .description(detail.clone())
+            .help(detail)
+            .gap(8.0)
+            .py(6.0)
+            .h(if item.required { 32.0 } else { 40.0 })
+            .center_y()
+            .child(
+                row()
+                    .size(16.0, 16.0)
+                    .center()
+                    .child(el().size(14.0, 14.0).radius(7.0).border(1.2, color))
+                    .a11y_hidden(),
+            )
+            .child(
+                text(item.label)
+                    .font(SM_MEDIUM)
+                    .color(p.fg)
+                    .min_w(0.0)
+                    .grow(1.0)
+                    .truncate(),
+            )
+            .children((!item.required).then(|| text("Not checked").font(XS).color(p.muted)));
+        if index + 1 != count {
+            entry = entry
+                .border_sides([0.0, 0.0, 1.0, 0.0], p.border)
+                .border_layout();
+        }
+        issues = issues.child(entry);
+    }
+    if count != 0 {
+        body = body.child(issues);
+    }
     if ready {
         body = body.child(
             text("Required checks complete.")
@@ -186,48 +257,30 @@ pub(crate) fn guide_popup(state: &State, width: f32, p: &Palette) -> El {
                 .wrap(),
         );
     }
-    let mut issues = col()
-        .key("setup-guide-issues")
-        .role("list")
-        .label("Required checks needing attention");
-    let mut has_issues = false;
-    for item in items.into_iter().filter(|item| item.evidence.is_none()) {
-        has_issues = true;
-        issues = issues.child(
-            col()
-                .key(format!("setup-guide-issue-{}", item.id))
-                .role("listitem")
-                .label(item.label)
-                .description(format!("Needs setup. {}", item.detail))
-                .gap(4.0)
-                .py(6.0)
-                .border_sides([0.0, 0.0, 1.0, 0.0], p.border)
-                .border_layout()
-                .child(text(item.label).font(XS).color(p.fg).wrap())
-                .child(text(item.detail).font(XS).color(p.muted).wrap()),
-        );
-    }
-    if has_issues {
-        body = body.child(issues);
-    }
     col()
         .key("setup-guide-popup")
         .role("dialog")
         .label("Setup guide")
-        .description("Local required checks. Check again or open the full Setup page.")
+        .description(
+            "Local setup checks and optional reminders. Check again or open the full Setup page.",
+        )
         .focus_group()
-        .anchored(GUIDE, Side::Top, Align::Start, 4.0)
+        .anchored(GUIDE, Side::Top, Align::Center, 4.0)
         .anchored_round()
-        .w((width - 24.0).max(160.0))
+        .w((width - 25.0).max(160.0))
         .max_h(380.0)
-        .padding(10.0)
+        .padding(26.0)
         .gap(8.0)
         .radius(8.0)
         .fill(p.popover)
         .border(1.0, p.popover_border)
         .border_layout()
         .modal_tx(true, |s: &mut Shell, tx: &mut Tx| s.close_setup_guide(tx))
-        .child(text("Setup guide").font(SM_MEDIUM).color(p.fg))
+        .child(
+            text("Setup guide")
+                .font(TextStyle::new(14.0, 600.0).lh(14.0))
+                .color(p.fg),
+        )
         .child(body.scroll(ScrollSpec::default()))
         .child(actions)
 }
