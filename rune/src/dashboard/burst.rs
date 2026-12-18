@@ -27,6 +27,12 @@ pub(crate) struct Burst {
     recheck_due: Option<(BurstSpec, String, f64)>,
 }
 
+#[derive(Clone)]
+pub(super) struct SubmittedBurst {
+    id: String,
+    after: Option<String>,
+}
+
 pub(super) struct Notice {
     id: String,
     target: Target,
@@ -416,7 +422,11 @@ impl Shell {
                     && submission.host == target.host
                     && submission.params["effort"] == target.session
                     && (!submission.state.finished()
-                        || self.dashboard.burst_submitted.get(target) == Some(&submission.id))
+                        || self
+                            .dashboard
+                            .burst_submitted
+                            .get(target)
+                            .is_some_and(|sent| sent.id == submission.id))
             })
     }
 
@@ -466,6 +476,7 @@ impl Shell {
             .without(&burst.choices.omitted);
         let task = self.dashboard.burst_drafts[target].text.trim();
         let params = spec.launch(&target.session, task, &without);
+        let after = params["after"].as_str().map(str::to_owned);
         match self
             .live
             .as_mut()
@@ -474,7 +485,9 @@ impl Shell {
             .submit(&target.host, "burst.create", params)
         {
             Ok(id) => {
-                self.dashboard.burst_submitted.insert(target.clone(), id);
+                self.dashboard
+                    .burst_submitted
+                    .insert(target.clone(), SubmittedBurst { id, after });
             }
             Err(_) => {
                 self.dashboard.burst.as_mut().unwrap().error = Some("The burst was not sent. Inspect any existing recovery record before launching again.".into());
@@ -487,7 +500,7 @@ impl Shell {
             .dashboard
             .burst_submitted
             .iter()
-            .map(|(target, id)| (target.clone(), id.clone()))
+            .map(|(target, sent)| (target.clone(), sent.id.clone()))
             .collect();
         for (target, id) in submitted {
             let Some(submission) = self
@@ -503,13 +516,13 @@ impl Shell {
                 })
                 .cloned()
             else {
-                if let Some(id) = self.dashboard.burst_submitted.remove(&target) {
-                    self.dashboard.burst_presented.remove(&id);
+                if let Some(sent) = self.dashboard.burst_submitted.remove(&target) {
+                    self.dashboard.burst_presented.remove(&sent.id);
                 }
                 continue;
             };
             if !submission.state.finished() {
-                if let Some((title, text)) = confirmed_queue(&submission)
+                if let Some((title, text)) = self.queue_receipt(&target, &submission)
                     && self.dashboard.burst_presented.insert(submission.id.clone())
                 {
                     self.dashboard.burst_drafts.remove(&target);
@@ -550,6 +563,25 @@ impl Shell {
             let _ = self.live.as_mut().unwrap().client.dismiss(&submission.id);
             self.dashboard.burst_submitted.remove(&target);
             self.dashboard.burst_presented.remove(&submission.id);
+        }
+    }
+
+    fn queue_receipt(
+        &self,
+        target: &Target,
+        submission: &Submission,
+    ) -> Option<(&'static str, String)> {
+        let sent = self
+            .dashboard
+            .burst_submitted
+            .get(target)
+            .filter(|sent| sent.id == submission.id);
+        if let Some(sent) = sent {
+            // The exact checked predecessor lives with the submission in this running window.
+            // Old persisted journals have no private request input and are always inspect-only.
+            confirmed_queue(submission, Some(sent.after.as_deref()?))
+        } else {
+            confirmed_queue(submission, None)
         }
     }
 
@@ -1134,7 +1166,7 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
     if let Some(submission) = pending {
         let id = submission.id.clone();
         panel = panel.child(
-            text(if confirmed_queue(submission).is_some() {
+            text(if s.queue_receipt(target, submission).is_some() {
                 "Burst queued. Wait for the predecessor to be accepted or check the existing receipt."
             } else {
                 "The owner’s burst receipt is unresolved. Check its status before another launch."
@@ -1641,7 +1673,10 @@ fn input_fill(p: &Palette) -> rune::Color {
 /// A complete typed owner receipt can be presented as successful queue submission.
 /// The durable original remains Pending and checkable; incomplete or unrelated replies cannot
 /// dismiss a draft or make an unknown write look confirmed.
-fn confirmed_queue(submission: &Submission) -> Option<(&'static str, String)> {
+fn confirmed_queue(
+    submission: &Submission,
+    expected_after: Option<&str>,
+) -> Option<(&'static str, String)> {
     if !matches!(submission.state, State::Pending) || submission.op != "burst.create" {
         return None;
     }
@@ -1679,9 +1714,12 @@ fn confirmed_queue(submission: &Submission) -> Option<(&'static str, String)> {
     {
         return None;
     }
-    result["after"]
+    let after = result["after"]
         .as_str()
         .filter(|after| !after.trim().is_empty())?;
+    if expected_after.is_some_and(|expected| expected != after) {
+        return None;
+    }
     let after_name = result["afterName"]
         .as_str()
         .filter(|after| !after.trim().is_empty())?;
@@ -1720,29 +1758,41 @@ mod receipt_tests {
             evidence: Some(owner.clone()),
             state: State::Pending,
         };
-        assert_eq!(confirmed_queue(&submission).unwrap().0, "Burst submitted");
+        assert_eq!(
+            confirmed_queue(&submission, Some("block:predecessor"))
+                .unwrap()
+                .0,
+            "Burst submitted"
+        );
         for (field, wrong) in [
             ("requestId", json!("wrong")),
             ("effort", json!("beacon")),
             ("name", json!("wrong")),
             ("queueId", json!("path/to/other")),
             ("after", json!("")),
+            ("after", json!("block:other")),
             ("afterName", json!(null)),
         ] {
             let mut unrelated = owner.clone();
             unrelated[field] = wrong;
             submission.evidence = Some(unrelated);
-            assert!(confirmed_queue(&submission).is_none(), "{field}");
+            assert!(
+                confirmed_queue(&submission, Some("block:predecessor")).is_none(),
+                "{field}"
+            );
         }
         submission.evidence =
             Some(json!({"operation":"burst.create","host":"studio","result":owner}));
-        assert!(confirmed_queue(&submission).is_none(), "other host");
+        assert!(
+            confirmed_queue(&submission, Some("block:predecessor")).is_none(),
+            "other host"
+        );
         submission.evidence =
             Some(json!({"operation":"burst.create","host":"local","result":owner}));
-        assert!(confirmed_queue(&submission).is_some());
+        assert!(confirmed_queue(&submission, Some("block:predecessor")).is_some());
         submission.state = State::CheckReceipt;
         assert!(
-            confirmed_queue(&submission).is_none(),
+            confirmed_queue(&submission, Some("block:predecessor")).is_none(),
             "lost cannot be presented"
         );
     }

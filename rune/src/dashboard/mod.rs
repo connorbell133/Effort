@@ -54,7 +54,7 @@ pub struct Dashboard {
     checkout_dialog: Option<checkout_actions::Dialog>,
     checkout_notices: Vec<checkout_actions::Notice>,
     pub(super) burst_drafts: HashMap<Target, rune::TextEdit>,
-    pub(super) burst_submitted: HashMap<Target, String>,
+    pub(super) burst_submitted: HashMap<Target, burst::SubmittedBurst>,
     burst_presented: HashSet<String>,
     burst_notices: Vec<burst::Notice>,
     burst_focus: Option<Target>,
