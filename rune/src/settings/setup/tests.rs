@@ -1007,6 +1007,30 @@ fn actual_setup_controls_use_private_action_pipe_and_clear_the_secure_draft() {
     });
     rt.frame(0.0);
     assert!(!format!("{:?}", tree(&rt)).contains(CANDIDATE));
+    for dark in [false, true] {
+        use crate::settings::appearance::Mode;
+        rt.update(|s, _| s.appearance.prefs.mode = if dark { Mode::Dark } else { Mode::Light });
+        rt.frame(0.0);
+        act(&mut rt, "setup-linear-save-key", Action::Focus);
+        let palette = crate::theme::Palette::new(dark);
+        let elements = rt.elements();
+        let find = |key| {
+            elements
+                .iter()
+                .find(|element| element.key.as_deref() == Some(key))
+                .unwrap()
+        };
+        let save = find("setup-linear-save-key");
+        assert!(save.focused && !save.disabled);
+        assert_eq!(save.fill, palette.fg);
+        assert_eq!(save.border_color, Some(palette.fg));
+        let field_fill = if dark {
+            palette.input.alpha(palette.input.a * 0.32)
+        } else {
+            palette.bg
+        };
+        assert_eq!(find("setup-linear-key").fill, field_fill);
+    }
     act(&mut rt, "setup-linear-save-key", Action::Click);
     until!(node(&tree(&rt), "setup-linear-refresh").is_some());
     rt.update(|s, _| {
