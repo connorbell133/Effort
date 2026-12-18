@@ -7,7 +7,7 @@ use super::{
     map::{self, Lane},
 };
 use crate::{
-    Shell,
+    Panel, Shell,
     engine::recovery::{State, Submission},
     model::{Target, item_key},
     theme::{self, Palette, SM, SM_MEDIUM},
@@ -43,10 +43,25 @@ pub(super) struct Notice {
     opener: String,
     result: Option<String>,
     since: Option<f64>,
+    copied: bool,
 }
 
 fn anchor(viewer: &Target, lane: &str) -> String {
     item_key("checkout-menu", viewer, lane)
+}
+
+fn lane(s: &Shell, viewer: &Target, key: &str) -> Option<Lane> {
+    map::lanes(&s.dashboard.map_efforts(viewer))
+        .into_iter()
+        .find(|lane| lane.key == key)
+}
+
+fn writer_target(lane: &Lane) -> Option<(Target, String)> {
+    let writer = lane.agents.iter().find(|a| a.writer)?;
+    Some((
+        Target::worker(&writer.host, &writer.effort, &writer.id),
+        writer.name.clone(),
+    ))
 }
 
 fn selection(s: &Shell, viewer: &Target, lane: &str, action: Action) -> Option<Selection> {
@@ -177,6 +192,7 @@ impl Shell {
                     opener: opener.clone(),
                     result: None,
                     since: None,
+                    copied: false,
                 });
                 self.dashboard.checkout_dialog = Some(Dialog::Result {
                     id,
@@ -197,24 +213,14 @@ impl Shell {
     }
 }
 
-/// Give the lane name the same menu affordance as Electron, only for applicable actions.
+/// Every checkout's name opens the same menu as the renderer; read-only actions stay available
+/// on a cached lane even when its owner does not offer mutations.
 pub(super) fn trigger(s: &Shell, viewer: &Target, lane: &Lane, name: El, p: &Palette) -> El {
-    let homes = s.dashboard.map_efforts(viewer);
-    let choices = Action::ALL
-        .iter()
-        .any(|a| Selection::resolve(viewer, lane, &homes, *a).is_some());
-    if !choices {
-        return name;
-    }
     let menu = Menu {
         viewer: viewer.clone(),
         lane: lane.key.clone(),
     };
     let open = s.dashboard.checkout_menu.as_ref() == Some(&menu);
-    let enabled = s
-        .live
-        .as_ref()
-        .is_some_and(|live| live.client.offers(&lane.host, "checkout.action"));
     let trigger = name
         .key(anchor(viewer, &lane.key))
         .role("button")
@@ -223,11 +229,10 @@ pub(super) fn trigger(s: &Shell, viewer: &Target, lane: &Lane, name: El, p: &Pal
         .expanded(open)
         .focusable(true)
         .focus_ring(2.0, -2.0, p.ring)
+        .min_h(24.0)
+        .w_full()
         .radius(4.0)
         .hover_fill(p.accent);
-    if !enabled {
-        return trigger.aria_disabled(true);
-    }
     trigger.on_press(move |s: &mut Shell, _: &mut Tx| {
         let open = s.dashboard.checkout_menu.as_ref() == Some(&menu);
         s.dashboard.close_operator_popups();
@@ -242,6 +247,7 @@ pub(crate) fn menu(s: &Shell, p: &Palette) -> Option<El> {
     if s.nav.open_target() != Some(&menu.viewer) {
         return None;
     }
+    let lane = lane(s, &menu.viewer, &menu.lane)?;
     let opener = anchor(&menu.viewer, &menu.lane);
     let close_to = opener.clone();
     let mut popup = col()
@@ -255,7 +261,7 @@ pub(crate) fn menu(s: &Shell, p: &Palette) -> Option<El> {
             s.dashboard.checkout_menu = None;
             tx.focus(close_to.clone(), false);
         })
-        .min_w(152.0)
+        .min_w(128.0)
         .padding(4.0)
         .radius(8.0)
         .fill(p.popover)
@@ -263,10 +269,130 @@ pub(crate) fn menu(s: &Shell, p: &Palette) -> Option<El> {
         .border_layout()
         .box_shadow(super::view::popup_shadow(p));
     let mut first = true;
-    for action in Action::ALL {
-        let Some(selected) = selection(s, &menu.viewer, &menu.lane, action) else {
-            continue;
-        };
+    if let Some((writer, name)) = writer_target(&lane) {
+        let away = super::view::away(s, &writer.host);
+        for (changes, purpose, label, glyph) in [
+            (
+                false,
+                "checkout-open-writer",
+                format!("Open {name}'s chat"),
+                &theme::MESSAGE_SQUARE,
+            ),
+            (
+                true,
+                "checkout-show-changes",
+                "Show changes".into(),
+                &theme::FILE_DIFF,
+            ),
+        ] {
+            let to = writer.clone();
+            let viewer = menu.viewer.clone();
+            let lane_key = menu.lane.clone();
+            let mut item = menu_item(
+                item_key(purpose, &writer, &lane.key),
+                &label,
+                format!(
+                    "{} for {name} in {} on host {} at {}.",
+                    if changes {
+                        "Open the writer's Changes inspector"
+                    } else {
+                        "Open the writer's conversation"
+                    },
+                    writer.session,
+                    writer.host,
+                    lane.checkout.path
+                ),
+                Some(glyph),
+                p.fg,
+                p,
+            );
+            if first {
+                item = item.autofocus();
+                first = false;
+            }
+            popup = popup.child(if away {
+                item.aria_disabled(true)
+            } else {
+                item.on_press(move |s: &mut Shell, tx: &mut Tx| {
+                    if s.nav.open_target() != Some(&viewer)
+                        || super::view::away(s, &to.host)
+                        || self::lane(s, &viewer, &lane_key)
+                            .and_then(|l| writer_target(&l))
+                            .is_none_or(|(current, _)| current != to)
+                    {
+                        return;
+                    }
+                    s.dashboard.close_operator_popups();
+                    s.open(to.clone(), tx);
+                    if changes && s.nav.open_target() == Some(&to) {
+                        s.panel = Panel::Changes;
+                        s.dock_closed = false;
+                        s.sheet_open = true;
+                        s.changes.set_recorded(false);
+                        s.changes.stale = true;
+                    }
+                })
+            });
+        }
+    }
+    let path = lane.checkout.path.clone();
+    let scope = menu.viewer.clone();
+    let lane_key = menu.lane.clone();
+    let close_to = anchor(&scope, &lane_key);
+    let mut copy = menu_item(
+        item_key("checkout-copy-path", &scope, &lane_key),
+        "Copy path",
+        format!("Copy {} on host {} to the clipboard.", path, lane.host),
+        Some(&theme::COPY),
+        p.fg,
+        p,
+    );
+    if first {
+        copy = copy.autofocus();
+    }
+    popup = popup.child(copy.on_press(move |s: &mut Shell, tx: &mut Tx| {
+        if s.nav.open_target() != Some(&scope)
+            || self::lane(s, &scope, &lane_key).is_none_or(|l| l.checkout.path != path)
+        {
+            return;
+        }
+        s.dashboard.close_operator_popups();
+        tx.copy(path.clone());
+        tx.focus(close_to.clone(), false);
+        let id = format!(
+            "clipboard:{}",
+            item_key("checkout-copy-path", &scope, &lane_key)
+        );
+        s.dashboard.checkout_notices.retain(|n| n.id != id);
+        s.dashboard.checkout_notices.push(Notice {
+            id,
+            owner: scope.clone(),
+            viewer: scope.clone(),
+            path: path.clone(),
+            title: "Copied the checkout's path".into(),
+            opener: close_to.clone(),
+            result: Some(String::new()),
+            since: Some(tx.clock()),
+            copied: true,
+        });
+        tx.wake_after(std::time::Duration::from_secs(5));
+    }));
+    let offered = s
+        .live
+        .as_ref()
+        .is_some_and(|l| l.client.offers(&lane.host, "checkout.action"));
+    if !offered {
+        return Some(popup);
+    }
+    let choices: Vec<_> = Action::ALL
+        .iter()
+        .filter_map(|action| selection(s, &menu.viewer, &menu.lane, *action))
+        .collect();
+    if !choices.is_empty() {
+        popup = popup.child(row().h(1.0).my(4.0).fill(p.border).a11y_hidden());
+    }
+    for selected in choices {
+        let action = selected.action;
         let existing = pending(s, &selected);
         if let Some(existing) = existing {
             // Both mutation choices share the same in-flight checkout. One recovery item cannot
@@ -278,7 +404,7 @@ pub(crate) fn menu(s: &Shell, p: &Palette) -> Option<El> {
                 .role("menuitem").label("Review checkout action")
                 .description(format!("Review the recorded checkout action for {} in {} on host {}. Sends no mutation.",selected.path,selected.owner.session,selected.owner.host))
                 .focusable(true).focus_fill(p.accent).hover_fill(p.accent).min_h(28.0).padding(6.0).radius(6.0)
-                .autofocus().child(text("Review checkout action").font(SM).color(p.fg))
+                .child(text("Review checkout action").font(SM).color(p.fg))
                 .on_press(move |s: &mut Shell, _: &mut Tx| {
                     s.dashboard.close_operator_popups();
                     s.dashboard.checkout_dialog=Some(Dialog::Result{id:id.clone(),opener:opener.clone(),auto_close:false});
@@ -290,35 +416,25 @@ pub(crate) fn menu(s: &Shell, p: &Palette) -> Option<El> {
         } else {
             p.fg
         };
-        let mut item = row()
-            .key(item_key(
+        let item = menu_item(
+            item_key(
                 &format!("checkout-action-{}", action.op()),
                 &selected.owner,
                 &selected.path,
-            ))
-            .role("menuitem")
-            .label(action.label())
-            .description(format!(
+            ),
+            action.label(),
+            format!(
                 "{} Confirm {} for {} on host {}. {}",
                 action.description(),
                 selected.path,
                 selected.owner.session,
                 selected.owner.host,
                 reason.unwrap_or_default()
-            ))
-            .focusable(true)
-            .no_focus_ring()
-            .focus_fill(p.accent)
-            .hover_fill(p.accent)
-            .min_h(28.0)
-            .padding(6.0)
-            .radius(6.0)
-            .center_y()
-            .child(text(action.label()).font(SM).color(tone));
-        if first {
-            item = item.autofocus();
-            first = false;
-        }
+            ),
+            None,
+            tone,
+            p,
+        );
         popup = popup.child(if reason.is_some() {
             item.aria_disabled(true).opacity(0.64)
         } else {
@@ -337,7 +453,34 @@ pub(crate) fn menu(s: &Shell, p: &Palette) -> Option<El> {
             })
         });
     }
-    (!first).then_some(popup)
+    Some(popup)
+}
+
+fn menu_item(
+    key: String,
+    label: &str,
+    help: String,
+    glyph: Option<&'static rune::Icon>,
+    tone: rune::Color,
+    p: &Palette,
+) -> El {
+    row()
+        .key(key)
+        .role("menuitem")
+        .label(label.to_owned())
+        .description(help)
+        .focusable(true)
+        .no_focus_ring()
+        .focus_fill(p.accent)
+        .hover_fill(p.accent)
+        .min_h(28.0)
+        .px(8.0)
+        .py(4.0)
+        .gap(8.0)
+        .radius(6.0)
+        .center_y()
+        .children(glyph.map(|g| icon(g, 16.0).color(tone.alpha(0.8)).mx(-2.0).a11y_hidden()))
+        .child(text(label.to_owned()).font(SM).color(tone))
 }
 
 fn frame(target: &Target, path: &str, title: &str, opener: String, p: &Palette) -> El {
@@ -607,14 +750,13 @@ pub(super) fn recovery(s: &Shell, target: &Target, p: &Palette) -> Option<El> {
 
 impl Shell {
     pub(crate) fn poll_checkout_success(&mut self, now: f64, tx: &mut Tx) -> bool {
-        let Some(live) = &self.live else {
-            return false;
-        };
+        let live = self.live.as_ref();
         let mut changed = false;
         let mut fresh = Vec::new();
         self.dashboard.checkout_notices.retain_mut(|notice| {
             if notice.result.is_none() {
-                let Some(entry) = live.client.submissions().iter().find(|e| e.id == notice.id)
+                let Some(entry) =
+                    live.and_then(|l| l.client.submissions().iter().find(|e| e.id == notice.id))
                 else {
                     return false;
                 };
@@ -637,7 +779,7 @@ impl Shell {
                     _ => return true,
                 }
             }
-            let due = 5.0 - (now - notice.since.unwrap_or(now));
+            let due = 5.0 - (now - *notice.since.get_or_insert(now));
             if due <= 0.0 {
                 changed = true;
                 false
@@ -664,15 +806,16 @@ pub(super) fn success_cards(s: &Shell, p: &Palette) -> Vec<El> {
     s.dashboard.checkout_notices.iter().rev().filter_map(|notice| {
         let output=notice.result.as_ref()?;
         let owner=&notice.owner;let path=&notice.path;let id=notice.id.clone();
-        let mut card=col().key(item_key("checkout-action-toast",owner,path)).role("status").label(notice.title.clone())
-            .description(format!("{} for {path} in {} on host {}. Review the receipt on its owner dashboard.",notice.title,owner.session,owner.host))
+        let prefix=if notice.copied{"checkout-copy-toast"}else{"checkout-action-toast"};
+        let help=if notice.copied{format!("Copied {path} from host {} to the clipboard.",owner.host)}else{format!("{} for {path} in {} on host {}. Review the receipt on its owner dashboard.",notice.title,owner.session,owner.host)};
+        let mut card=col().key(item_key(prefix,owner,path)).role("status").label(notice.title.clone()).description(help)
             .padding(14.0).gap(2.0).radius(8.0).fill(p.popover).border(1.0,p.popover_border).border_layout()
             .box_shadow(Shadow{x:0.0,y:10.0,blur:30.0,spread:0.0,color:rune::Color::BLACK.alpha(0.25),inset:false})
             .child(row().gap(8.0).center_y().child(icon(&theme::CIRCLE_CHECK,16.0).color(p.success_fg)).child(text(notice.title.clone()).font(SM_MEDIUM).color(p.fg)));
-        if s.nav.open_target()!=Some(owner){card=card.child(text(format!("{} on host {}",owner.session,owner.host)).font(theme::XS).color(p.muted));}
-        Some(card.child(text(output.clone()).key(item_key("checkout-action-toast-item",owner,path)).font(SM).color(p.muted).wrap())
-            .child(row().key(item_key("checkout-action-toast-dismiss",owner,path)).role("button").label("Dismiss")
-                .description(format!("Dismiss this notification for {path} in {} on host {}. The recorded owner result remains available.",owner.session,owner.host))
+        if !notice.copied && s.nav.open_target()!=Some(owner){card=card.child(text(format!("{} on host {}",owner.session,owner.host)).font(theme::XS).color(p.muted));}
+        let dismiss_help=if notice.copied{format!("Dismiss the copied-path notification for {path}. It does not change the clipboard.")}else{format!("Dismiss this notification for {path} in {} on host {}. The recorded owner result remains available.",owner.session,owner.host)};
+        Some(card.children((!output.is_empty()).then(||text(output.clone()).key(item_key(&format!("{prefix}-item"),owner,path)).font(SM).color(p.muted).wrap()))
+            .child(row().key(item_key(&format!("{prefix}-dismiss"),owner,path)).role("button").label("Dismiss").description(dismiss_help)
                 .focusable(true).focus_ring(2.0,-2.0,p.ring).pin(None,Some(-6.0),Some(-6.0),None).size(22.0,22.0).center().radius(11.0).fill(p.popover).border(1.0,p.popover_border).hover_fill(p.accent)
                 .child(icon(&theme::X,12.0).color(p.muted)).on_press(move |s:&mut Shell,_:&mut Tx|s.dashboard.checkout_notices.retain(|n|n.id!=id))))
     }).collect()

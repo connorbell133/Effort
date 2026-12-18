@@ -555,7 +555,7 @@ fn metrics(
 }
 
 /// Its host stopped answering: what the dashboard shows is the last Board it sent.
-fn away(s: &Shell, host: &str) -> bool {
+pub(super) fn away(s: &Shell, host: &str) -> bool {
     s.nav
         .hosts
         .iter()

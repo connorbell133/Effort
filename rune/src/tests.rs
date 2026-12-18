@@ -3757,6 +3757,66 @@ fn checkout_lane_actions_confirm_exact_identity_before_fake_owner_dispatch() {
     });
     act(&mut rt, &atlas.key("session"), Action::Focus);
     press(&mut rt, Key::Enter);
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let lane_key = "local:/w/login";
+    let writer = Target::worker("local", "atlas", "a");
+    let menu = model::item_key("checkout-menu", &atlas, lane_key);
+    let copy = model::item_key("checkout-copy-path", &atlas, lane_key);
+    let chat = model::item_key("checkout-open-writer", &writer, lane_key);
+    let changes = model::item_key("checkout-show-changes", &writer, lane_key);
+    pump(&mut rt, "Login checkout menu", |n| {
+        node(n, &menu).is_some_and(|x| !has_state(&x, "disabled"))
+    });
+    assert_eq!(rect(&rt, &menu)[2..], [176.0, 24.0]);
+    act(&mut rt, &menu, Action::Click);
+    let popup = model::item_key("checkout-menu-popup", &atlas, lane_key);
+    let bounds = rect(&rt, &popup);
+    assert!(
+        (bounds[2] - 186.109).abs() < 2.0,
+        "checkout menu width {bounds:?}"
+    );
+    assert_eq!(bounds[3], 159.0);
+    for key in [&copy, &chat, &changes] {
+        assert!(node(&tree(&rt), key).is_some_and(|n| {
+            n["description"]
+                .as_str()
+                .is_some_and(|v| v.contains("/w/login") && v.contains("local"))
+        }));
+    }
+    act(&mut rt, &copy, Action::Click);
+    assert_eq!(
+        clipboard.text().map(|t| t.to_string()).as_deref(),
+        Some("/w/login")
+    );
+    let copied = model::item_key("checkout-copy-toast", &atlas, "/w/login");
+    assert!(node(&tree(&rt), &copied).is_some_and(|n| n["name"] == "Copied the checkout's path"));
+    act(
+        &mut rt,
+        &model::item_key("checkout-copy-toast-dismiss", &atlas, "/w/login"),
+        Action::Click,
+    );
+    act(&mut rt, &menu, Action::Click);
+    act(&mut rt, &chat, Action::Click);
+    assert_eq!(
+        read(&mut rt, |s| s.nav.open_target().cloned()),
+        Some(writer.clone())
+    );
+    rt.update(|s, tx| s.open(atlas.clone(), tx));
+    rt.frame(0.0);
+    act(&mut rt, &menu, Action::Click);
+    act(&mut rt, &changes, Action::Click);
+    assert_eq!(
+        read(&mut rt, |s| s.nav.open_target().cloned()),
+        Some(writer)
+    );
+    assert_eq!(read(&mut rt, |s| s.panel), Panel::Changes);
+    rt.update(|s, tx| s.open(atlas.clone(), tx));
+    rt.frame(0.0);
+    assert!(
+        !log.exists(),
+        "Opening chat, inspecting changes and copying a path never submits an owner mutation"
+    );
     for (index, (path, action)) in [("/w/login", "merge-back"), ("/w/search", "abandon")]
         .into_iter()
         .enumerate()

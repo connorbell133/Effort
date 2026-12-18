@@ -320,7 +320,7 @@ impl Shell {
             if self.notes.deliver(now, &self.nav) {
                 tx.wake_after(std::time::Duration::from_secs(1));
             }
-            return false;
+            return self.poll_checkout_success(now, tx);
         };
         let mut updates = live.client.poll();
         self.notes.visible = tx.window_visible();
