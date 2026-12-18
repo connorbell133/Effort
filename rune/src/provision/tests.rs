@@ -554,6 +554,90 @@ fn add_project_native_picker_cancels_preserves_local_path_and_cannot_add() {
 }
 
 #[test]
+fn local_add_project_confirms_the_owner_root_then_recovers_one_exact_lead() {
+    let (mut rt, root) = window("add-uncertain");
+    let path = format!("{root}/nested");
+    let confirm = crate::model::encode_key("add-project-confirm", ["local", path.as_str()]);
+    let review = crate::model::encode_key("add-project-confirm-owner", ["local", path.as_str()]);
+    rt.update(|s, tx| s.follow("/projects/add", tx));
+    pump(&mut rt, "the local folder picker", |nodes| {
+        node(nodes, "add-project-native-choose").is_some()
+    });
+    act(&mut rt, "add-project-native-choose", Action::Click);
+    rt.resolve_file_dialog(Some(path.clone().into())).unwrap();
+    rt.frame(0.0);
+    assert!(read(&mut rt, |s| !s.provision.busy()));
+    let action = node(&tree(&rt), &confirm).unwrap();
+    assert!(!crate::tests::has_state(&action, "disabled"));
+    assert_eq!(
+        action["description"],
+        format!("Add {path} on This Mac after checking its owning project.")
+    );
+    act(&mut rt, &confirm, Action::Click);
+    pump(&mut rt, "explicit owning-root review", |nodes| {
+        node(nodes, &review).is_some()
+    });
+    let action = node(&tree(&rt), &review).unwrap();
+    assert_eq!(
+        action["description"],
+        format!("Open the owning project {root} on This Mac for the selected folder {path}.")
+    );
+    assert!(read(&mut rt, |s| s.provision.submission.is_none()));
+
+    // Leaving and returning to the same picker must not revive the old review.
+    rt.update(|s, tx| s.back(tx));
+    rt.update(|s, tx| s.follow("/projects/add", tx));
+    pump(&mut rt, "fresh local folder picker", |nodes| {
+        node(nodes, "add-project-native-choose").is_some()
+    });
+    assert!(node(&tree(&rt), &review).is_none());
+    act(&mut rt, "add-project-native-choose", Action::Click);
+    rt.resolve_file_dialog(Some(path.clone().into())).unwrap();
+    rt.frame(0.0);
+    act(&mut rt, &confirm, Action::Click);
+    pump(&mut rt, "fresh explicit owning-root review", |nodes| {
+        node(nodes, &review).is_some()
+    });
+    act(&mut rt, &review, Action::Click);
+    pump(
+        &mut rt,
+        "uncertain Add can only check its receipt",
+        |nodes| node(nodes, "provision-receipt").is_some(),
+    );
+    assert!(crate::tests::has_state(
+        &node(&tree(&rt), &confirm).unwrap(),
+        "disabled"
+    ));
+    act(&mut rt, "provision-receipt", Action::Click);
+    let lead = Target::worker("local", "Atlas lead", "block:fixture-lead");
+    pump(&mut rt, "the exact returned lead conversation", |nodes| {
+        node(nodes, &lead.key("composer")).is_some()
+    });
+    assert_eq!(read(&mut rt, |s| s.nav.open_target().cloned()), Some(lead));
+}
+
+#[test]
+fn local_add_project_rejects_an_ambiguous_owner_without_a_launch() {
+    let (mut rt, root) = window("add-ambiguous");
+    let path = format!("{root}/nested");
+    let confirm = crate::model::encode_key("add-project-confirm", ["local", path.as_str()]);
+    let review = crate::model::encode_key("add-project-confirm-owner", ["local", path.as_str()]);
+    rt.update(|s, tx| s.follow("/projects/add", tx));
+    pump(&mut rt, "local folder picker", |nodes| {
+        node(nodes, "add-project-native-choose").is_some()
+    });
+    act(&mut rt, "add-project-native-choose", Action::Click);
+    rt.resolve_file_dialog(Some(path.into())).unwrap();
+    rt.frame(0.0);
+    act(&mut rt, &confirm, Action::Click);
+    pump(&mut rt, "invalid owner identity refused", |nodes| {
+        node(nodes, "provision-error").is_some()
+    });
+    assert!(node(&tree(&rt), &review).is_none());
+    assert!(read(&mut rt, |s| s.provision.submission.is_none()));
+}
+
+#[test]
 fn project_attention_reads_only_current_owner_portfolio_and_keeps_reports_separate() {
     let fixture: Value = serde_json::from_str(include_str!(
         "../../../tests/fixtures/rune/project-attention.json"
