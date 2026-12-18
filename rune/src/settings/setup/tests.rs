@@ -22,6 +22,180 @@ fn setup_probes_only_executable_metadata() {
     assert!(!tools.github);
 }
 
+#[test]
+fn sidebar_setup_guide_shares_required_status_and_opens_setup() {
+    use crate::tests::{press, read};
+    use rune::Key;
+    let mut rt = window_sized((960.0, 600.0));
+    let initial = tree(&rt);
+    let trigger = node(&initial, "setup-guide").unwrap();
+    assert!(
+        trigger["description"]
+            .as_str()
+            .unwrap()
+            .contains("not checked")
+    );
+    assert_eq!(
+        trigger["description"]
+            .as_str()
+            .unwrap()
+            .matches("not checked")
+            .count(),
+        1
+    );
+    assert!(
+        trigger["actions"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("click"))
+    );
+    assert_eq!(
+        node(&initial, "setup-guide-progress").unwrap()["description"],
+        "Status unknown"
+    );
+    act(&mut rt, "setup-guide", Action::Click);
+    assert!(node(&tree(&rt), "setup-guide-popup").is_some());
+    assert!(has_state(
+        &node(&tree(&rt), "setup-guide-check-again").unwrap(),
+        "disabled"
+    ));
+    press(&mut rt, Key::Escape);
+    assert!(node(&tree(&rt), "setup-guide-popup").is_none());
+    assert!(has_state(
+        &node(&tree(&rt), "setup-guide").unwrap(),
+        "focused"
+    ));
+
+    rt.update(|s, _| {
+        s.global_setup.probe = Some(|| Tools {
+            rex: true,
+            github: false,
+        });
+        s.global_setup.link = HostStatus::Ready;
+        s.global_setup.settle(
+            Instant::now(),
+            Some(Tools {
+                rex: true,
+                github: false,
+            }),
+        );
+    });
+    rt.frame(0.0);
+    let nodes = tree(&rt);
+    assert_eq!(
+        node(&nodes, "setup-guide").unwrap()["name"],
+        "Setup guide · Setup · 2 to check"
+    );
+    assert_eq!(
+        node(&nodes, "setup-guide-progress").unwrap()["description"],
+        "2/5"
+    );
+    act(&mut rt, "setup-guide", Action::Click);
+    let nodes = tree(&rt);
+    assert!(node(&nodes, "setup-guide-issue-rex").is_none());
+    assert!(node(&nodes, "setup-guide-issue-rex-link").is_none());
+    assert!(node(&nodes, "setup-guide-issue-github").is_some());
+    assert!(node(&nodes, "setup-guide-issue-github-auth").is_some());
+    assert!(node(&nodes, "setup-guide-issue-linear").is_none());
+    let harness = node(&nodes, "setup-guide-issue-harness").unwrap();
+    assert_eq!(harness["name"], "Default harness");
+    assert!(
+        harness["description"]
+            .as_str()
+            .unwrap()
+            .contains("Optional. Not checked by this native build.")
+    );
+    assert_eq!(
+        node(&nodes, "setup-guide-open-setup").unwrap()["role"],
+        "link"
+    );
+    // Reference popup has align offset 4, 26pt viewport padding plus its border, compact
+    // label-only issue rows and 28pt-high actions. Keep detail in help rather than wrapping it.
+    let popup = rect(&rt, "setup-guide-popup");
+    let retry = rect(&rt, "setup-guide-check-again");
+    let issue = rect(&rt, "setup-guide-issue-github-auth");
+    assert_eq!([popup[0], popup[2]], [12.0, 247.0]);
+    assert_eq!([retry[0], retry[3]], [39.0, 28.0]);
+    assert!(issue[3] <= 33.0, "required compact row is {issue:?}");
+    assert!(
+        node(&nodes, "setup-guide-issue-github-auth").unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .contains("Active account unverified")
+    );
+    assert!(!has_state(
+        &node(&nodes, "setup-guide-check-again").unwrap(),
+        "disabled"
+    ));
+    rt.update(|s, _| {
+        s.global_setup.probe = Some(|| Tools {
+            rex: true,
+            github: true,
+        });
+    });
+    act(&mut rt, "setup-guide-check-again", Action::Click);
+    crate::tests::pump(&mut rt, "refreshed guide metadata", |nodes| {
+        node(nodes, "setup-guide-issue-github").is_none()
+            && node(nodes, "setup-guide-issue-github-auth").is_some()
+    });
+    act(&mut rt, "setup-guide-open-setup", Action::Click);
+    assert!(node(&tree(&rt), "setup-guide-popup").is_none());
+    assert!(node(&tree(&rt), "setup-readiness").is_some());
+    assert_eq!(
+        read(&mut rt, |s| s.settings.as_ref().map(Settings::section)),
+        Some(Section::Setup)
+    );
+    rt.update(|s, tx| s.close_settings(tx));
+    rt.frame(0.0);
+    assert!(has_state(
+        &node(&tree(&rt), "setup-guide").unwrap(),
+        "focused"
+    ));
+    assert_eq!(
+        node(&tree(&rt), "setup-guide-progress").unwrap()["description"],
+        "3/5"
+    );
+}
+
+#[test]
+fn guide_shows_only_known_configured_linear_as_an_optional_issue() {
+    use crate::settings::setup_action_receipt::{Identity, Source};
+    let mut rt = window_sized((960.0, 600.0));
+    rt.update(|s, _| {
+        let setup = &mut s.global_setup;
+        setup.link = HostStatus::Ready;
+        setup.settle(
+            Instant::now(),
+            Some(Tools {
+                rex: true,
+                github: true,
+            }),
+        );
+        setup.actions.linear = Some((Source::Saved, Identity::Attention));
+    });
+    rt.frame(0.0);
+    assert_eq!(
+        node(&tree(&rt), "setup-guide-progress").unwrap()["description"],
+        "3/6"
+    );
+    act(&mut rt, "setup-guide", Action::Click);
+    let nodes = tree(&rt);
+    let issue = node(&nodes, "setup-guide-issue-linear").unwrap();
+    assert!(
+        issue["description"]
+            .as_str()
+            .unwrap()
+            .contains("Optional. Linear identity check failed")
+    );
+    rt.update(|s, _| s.global_setup.actions.linear = Some((Source::None, Identity::Optional)));
+    rt.frame(0.0);
+    assert!(node(&tree(&rt), "setup-guide-issue-linear").is_none());
+    assert_eq!(
+        node(&tree(&rt), "setup-guide-progress").unwrap()["description"],
+        "3/5"
+    );
+}
+
 fn local_incident_reply(history: Value) -> Vec<Update> {
     let mut reads = Reads::new(["local".into(), "studio".into()]);
     assert!(reads.setup_incidents(1).is_some());
@@ -442,7 +616,7 @@ fn actual_setup_controls_use_private_action_pipe_and_clear_the_secure_draft() {
     .unwrap();
 
     let mut rt = window_sized((1280.0, 900.0));
-    rt.update(|s, tx| {
+    rt.update(|s, _| {
         let state = &mut s.global_setup;
         state.probe = Some(|| Tools {
             rex: true,
@@ -462,10 +636,8 @@ fn actual_setup_controls_use_private_action_pipe_and_clear_the_secure_draft() {
             },
             Arc::new(|| {}),
         );
-        s.open_settings("settings", tx);
     });
     rt.frame(0.0);
-    act(&mut rt, "settings-section-setup", Action::Click);
 
     // A real subprocess, always using the fixture. Poll only until the matching
     // receipt repaints the actual Setup view.
@@ -482,6 +654,16 @@ fn actual_setup_controls_use_private_action_pipe_and_clear_the_secure_draft() {
             }
         }};
     }
+    // Opening or explicitly refreshing the compact guide performs only the
+    // accepted local/GitHub checks. The private credential helper belongs to
+    // the full Setup page, where the secure editor and its actions are visible.
+    act(&mut rt, "setup-guide", Action::Click);
+    assert!(!dir.join("calls.txt").exists());
+    act(&mut rt, "setup-guide-check-again", Action::Click);
+    until!(node(&tree(&rt), "setup-guide-check-again").is_some_and(|n| !has_state(&n, "disabled")));
+    assert!(!dir.join("calls.txt").exists());
+    act(&mut rt, "setup-guide-open-setup", Action::Click);
+    assert!(node(&tree(&rt), "setup-guide-popup").is_none());
     until!(node(&tree(&rt), "setup-linear-key").is_some());
     assert_eq!(
         fs::read_to_string(dir.join("calls.txt")).unwrap(),

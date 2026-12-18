@@ -100,6 +100,9 @@ impl Shell {
 
     /// Returns to the previous entry. False when there is none.
     pub fn back(&mut self, tx: &mut Tx) -> bool {
+        if self.back_from_archive(tx) {
+            return true;
+        }
         // Settings is no entry of its own: Back closes it first, as the renderer's Back leaves its
         // Settings route, and asks first while the project name holds an edit.
         if self.settings.is_some() {
@@ -161,6 +164,9 @@ impl Shell {
                 return;
             };
             s.menu = None;
+            if s.global_setup.guide_open {
+                s.global_setup.close_page();
+            }
             if crate::theme::sidebar_is_drawer(window) {
                 if s.sidebar.drawer_open {
                     s.close_drawer(tx);
@@ -189,6 +195,9 @@ impl Shell {
     pub fn close_drawer(&mut self, tx: &mut Tx) {
         if std::mem::take(&mut self.sidebar.drawer_open) {
             self.menu = None;
+            if self.global_setup.guide_open {
+                self.global_setup.close_page();
+            }
             tx.focus("sidebar-toggle", false);
         }
     }
@@ -204,6 +213,7 @@ impl Shell {
 pub fn on_key(s: &mut Shell, event: &KeyEvent, tx: &mut Tx) -> bool {
     match event.key {
         // `DictateButton`: Esc while recording discards it, before anything else sees it.
+        Key::Escape if s.back_from_archive(tx) => true,
         Key::Escape if s.escape_mic() => true,
         Key::BrowserBack => s.back(tx),
         Key::BrowserForward => s.forward(tx),

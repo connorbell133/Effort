@@ -242,6 +242,19 @@ impl Reads {
             ));
         }
         let link = self.links.get_mut(host).expect("offers found the host");
+        if link.can_target(session).is_err() {
+            return Some(config_update(
+                host,
+                session,
+                0,
+                Reply::Refused {
+                    call,
+                    message:
+                        "The owner returned an ambiguous effort selector. Refresh its inventory."
+                            .into(),
+                },
+            ));
+        }
         link.last_id += 1;
         let id = link.last_id;
         let frame = link.frame(id, call.op(), &params);

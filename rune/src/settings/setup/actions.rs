@@ -193,8 +193,9 @@ impl Actions {
                 Duration::from_secs(60).saturating_sub(now.saturating_duration_since(checked));
             if remaining.is_zero() {
                 self.linear_checked = None;
-                changed = self.visible;
-            } else if self.visible {
+                // Known optional readiness also appears in the sidebar guide.
+                changed = true;
+            } else {
                 tx.wake_after(remaining);
             }
         }

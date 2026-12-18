@@ -46,6 +46,7 @@ fn read_worker(client: &mut Client, block: &str) -> Value {
                 Update::Transcript {
                     target,
                     messages: m,
+                    ..
                 } => {
                     assert_eq!(target.worker.as_deref(), Some(block));
                     messages = Some(m);
@@ -55,6 +56,7 @@ fn read_worker(client: &mut Client, block: &str) -> Value {
                 | Update::Screen { .. }
                 | Update::Preview { .. }
                 | Update::Archived { .. }
+                | Update::ArchiveTranscript { .. }
                 | Update::Diff { .. }
                 | Update::Submissions
                 | Update::Config { .. }

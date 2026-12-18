@@ -61,7 +61,7 @@ fn connect(reads: &mut Reads, host: &str, operations: &[&str]) -> Vec<(String, V
         reads,
         host,
         ping,
-        json!({"runtime": "typescript", "protocol": protocol}),
+        json!({"runtime": "typescript", "protocol": protocol, "archiveTranscriptScope": true}),
     );
     sent(reads)
 }
@@ -697,6 +697,7 @@ fn transcript_tool_results_reuse_the_pending_call_id() {
         Update::Transcript {
             target: observed,
             messages,
+            ..
         },
     ] = first.as_slice()
     else {
@@ -723,6 +724,7 @@ fn transcript_tool_results_reuse_the_pending_call_id() {
         Update::Transcript {
             target: observed,
             messages,
+            ..
         },
     ] = result.as_slice()
     else {
@@ -733,4 +735,166 @@ fn transcript_tool_results_reuse_the_pending_call_id() {
     let tool = messages[4].tool.as_ref().unwrap();
     assert_eq!(tool.result, ResultState::Finished);
     assert!(tool.detail().ends_with("Found one example phrase."));
+}
+
+#[test]
+fn owner_inventory_never_aliases_two_same_host_selectors() {
+    let mut reads = Reads::new(["local".into(), "studio".into()]);
+    for host in ["local", "studio"] {
+        let asked = connect(&mut reads, host, &["portfolio", "board"]);
+        let portfolio = id_of(&asked, "portfolio");
+        // A configured effort takes precedence over a plain Rex label when name is equal.
+        // Neither of two plain rows with an identical selector can be addressed independently.
+        let updates = reply(
+            &mut reads,
+            host,
+            portfolio,
+            json!([
+                {"name":"Atlas", "effort":false,"live":true,"session":"Alias"},
+                {"name":"Atlas", "effort":true,"live":true,"session":"Atlas", "projectKey":"project"},
+                {"name":"Separate", "effort":false,"live":true,"session":"Separate"},
+                {"name":"Ambiguous", "effort":false,"live":true},
+                {"name":"Ambiguous", "effort":false,"live":true},
+                {"name":"Duplicate", "effort":true,"live":true},
+                {"name":"Duplicate", "effort":true,"live":true}
+            ]),
+        );
+        let [
+            Update::Sessions {
+                host: result_host,
+                sessions,
+            },
+            Update::Failed {
+                host: error_host,
+                read: Read::Portfolio,
+                code,
+            },
+            Update::Failed {
+                read: Read::Board { session: ambiguous },
+                code: ambiguous_code,
+                ..
+            },
+            Update::Failed {
+                read: Read::Board { session: duplicate },
+                code: duplicate_code,
+                ..
+            },
+        ] = updates.as_slice()
+        else {
+            panic!("{updates:?}")
+        };
+        assert_eq!(result_host, host);
+        assert_eq!(error_host, host);
+        assert_eq!(code, "ambiguous_session");
+        assert_eq!(
+            (ambiguous.as_str(), ambiguous_code.as_str()),
+            ("Ambiguous", "ambiguous_session")
+        );
+        assert_eq!(
+            (duplicate.as_str(), duplicate_code.as_str()),
+            ("Duplicate", "ambiguous_session")
+        );
+        assert_eq!(sessions.len(), 2);
+        assert_eq!(sessions[0].id, "Atlas");
+        assert!(sessions[0].effort);
+        assert_eq!(sessions[0].label.as_deref(), Some("Atlas"));
+        assert_eq!(sessions[1].id, "Separate");
+        assert!(!sessions[1].effort);
+        let frames = sent(&mut reads);
+        assert_eq!(frames.len(), 2);
+        assert!(
+            frames
+                .iter()
+                .all(|(on, frame)| on == host && frame["op"] == "board")
+        );
+        assert_eq!(frames[0].1["params"], json!({"effort":"Atlas"}));
+        assert_eq!(frames[1].1["params"], json!({"effort":"Separate"}));
+    }
+}
+
+#[test]
+fn archived_transcript_is_scoped_and_independent_of_live_selection() {
+    let mut reads = Reads::new(["local".into(), "studio".into()]);
+    connect(&mut reads, "local", &ALL);
+    connect(&mut reads, "studio", &ALL);
+    let local = Target::worker("local", "Atlas", "block:a");
+    let studio = Target::worker("studio", "Atlas", "block:a");
+    reads.select(local.clone());
+    let live = id_of(&sent(&mut reads), "transcript.slice");
+    assert!(reads.read_archive_transcript(&studio, 1).is_empty());
+    let requests = reads.take_outgoing();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].0, "studio");
+    let frame: Value = serde_json::from_str(&requests[0].1).unwrap();
+    assert_eq!(frame["op"], "transcript.slice");
+    assert_eq!(frame["archiveTranscript"], true);
+    assert_eq!(
+        frame["params"],
+        json!({"effort":"Atlas", "block":"block:a", "query":{"limit":100}})
+    );
+    let first = frame["id"].as_u64().unwrap();
+    reads.cancel_archive_transcript();
+    assert!(reply(&mut reads, "studio", first, slice("old archive")).is_empty());
+    let updates = reply(&mut reads, "local", live, slice("live transcript"));
+    assert_eq!(texts(&updates), ["live transcript"]);
+    reads.read_archive_transcript(&studio, 2);
+    let second = id_of(&sent(&mut reads), "transcript.slice");
+    let markdown = "Studio archive\n\n```text\nsynthetic example\n```";
+    let updates = reply(
+        &mut reads,
+        "studio",
+        second,
+        json!({
+            "start": 0,
+            "messages": [
+                {"id": "archived-prose", "role": "assistant", "text": markdown},
+                {"id": "archived-tool", "role": "tool", "text": "Read",
+                 "tool": {"name": "Read", "input": {"path": "example.txt"},
+                          "done": true, "output": "Synthetic archived result"}},
+            ],
+        }),
+    );
+    let [
+        Update::ArchiveTranscript {
+            target,
+            generation: 2,
+            messages,
+        },
+    ] = updates.as_slice()
+    else {
+        panic!("expected the current archive reply, got {updates:?}");
+    };
+    assert_eq!(*target, studio);
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[0].text, markdown);
+    assert_eq!(messages[1].id, "archived-tool");
+    assert!(
+        messages[1]
+            .tool
+            .as_ref()
+            .unwrap()
+            .detail()
+            .ends_with("Synthetic archived result")
+    );
+    assert!(sent(&mut reads).is_empty());
+}
+
+#[test]
+fn an_old_peer_relay_cannot_downgrade_an_archive_to_a_block_only_read() {
+    let mut reads = Reads::new(["studio".into()]);
+    reads.line("studio", UP);
+    let ping = id_of(&sent(&mut reads), "ping");
+    reply(
+        &mut reads,
+        "studio",
+        ping,
+        json!({"runtime":"typescript", "protocol":{"version":1,"operations":ALL}}),
+    );
+    sent(&mut reads);
+    let target = Target::worker("studio", "Atlas", "block:a");
+    let updates = reads.read_archive_transcript(&target, 1);
+    assert!(
+        matches!(&updates[..], [Update::Failed { host, read: Read::ArchiveTranscript { target: refused, generation: 1 }, code }] if host == "studio" && *refused == target && code == "unsupported_operation")
+    );
+    assert!(sent(&mut reads).is_empty());
 }

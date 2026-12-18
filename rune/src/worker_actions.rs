@@ -1,0 +1,295 @@
+//! Sidebar selection and local completion marks. A selection belongs to one host-qualified effort.
+use std::collections::HashSet;
+
+use crate::Shell;
+use crate::model::{InboxKind, Target};
+use rune::Tx;
+
+#[derive(Default)]
+pub(crate) struct WorkerSelection {
+    scope: Option<Target>,
+    ids: HashSet<String>,
+    anchor: Option<String>,
+}
+
+impl WorkerSelection {
+    fn in_scope(&self, target: &Target) -> bool {
+        self.scope
+            .as_ref()
+            .is_some_and(|scope| scope.host == target.host && scope.session == target.session)
+    }
+
+    /// Explicit selections supersede the navigation row's default selected state.
+    pub(crate) fn active(&self) -> bool {
+        !self.ids.is_empty()
+    }
+
+    pub(crate) fn forget_scope(&mut self, target: &Target) {
+        if self.in_scope(target) {
+            *self = Self::default();
+        }
+    }
+
+    pub(crate) fn contains(&self, target: &Target) -> bool {
+        self.in_scope(target)
+            && target
+                .worker
+                .as_ref()
+                .is_some_and(|id| self.ids.contains(id))
+    }
+
+    fn set_scope(&mut self, target: &Target) {
+        if !self.in_scope(target) {
+            *self = Self {
+                scope: Some(Target::session(&target.host, &target.session)),
+                ..Self::default()
+            };
+        }
+    }
+
+    pub(crate) fn choose(
+        &mut self,
+        target: &Target,
+        open: Option<&Target>,
+        ordered: &[String],
+        range: bool,
+    ) {
+        let Some(id) = target.worker.as_ref() else {
+            return;
+        };
+        if !ordered.contains(id) {
+            return;
+        }
+        self.set_scope(target);
+        // Retired rows cannot join an action; an open row seeds a new selection only on the same effort.
+        let open_id = open
+            .filter(|t| self.in_scope(t))
+            .and_then(|t| t.worker.as_ref());
+        if range {
+            let anchor = (if self.ids.is_empty() {
+                open_id
+            } else {
+                self.anchor.as_ref()
+            })
+            .cloned();
+            if let (Some(a), Some(b)) = (
+                anchor
+                    .as_ref()
+                    .and_then(|a| ordered.iter().position(|k| k == a)),
+                ordered.iter().position(|k| k == id),
+            ) {
+                self.ids
+                    .extend(ordered[a.min(b)..=a.max(b)].iter().cloned());
+                self.anchor = anchor;
+                return;
+            }
+        } else if self.ids.is_empty() {
+            if let Some(open_id) = open_id.filter(|k| *k != id) {
+                self.ids.insert(open_id.clone());
+            }
+        } else if self.ids.remove(id) {
+            return;
+        }
+        self.ids.insert(id.clone());
+        self.anchor = Some(id.clone());
+    }
+
+    pub(crate) fn targets(&self, target: &Target, live: &[crate::model::Worker]) -> Vec<Target> {
+        if self.contains(target) {
+            live.iter()
+                .filter(|w| self.ids.contains(&w.id))
+                .map(|w| Target::worker(&target.host, &target.session, &w.id))
+                .collect()
+        } else {
+            vec![target.clone()]
+        }
+    }
+}
+
+impl Shell {
+    pub(crate) fn select_worker(&mut self, target: &Target, ordered: &[String], range: bool) {
+        if self.nav.worker(target).is_some() {
+            self.worker_selection
+                .choose(target, self.nav.open_target(), ordered, range);
+        }
+    }
+
+    pub(crate) fn clear_worker_selection(&mut self) {
+        self.worker_selection = WorkerSelection::default();
+    }
+
+    pub(crate) fn worker_mark_read(&mut self, target: &Target, read: bool) {
+        let Some(session) = self.nav.session(&target.host, &target.session) else {
+            return;
+        };
+        if self.nav.worker(target).is_none() {
+            return;
+        }
+        let targets = self.worker_selection.targets(target, &session.workers);
+        for target in targets {
+            for report in session
+                .inbox
+                .iter()
+                .filter(|i| i.kind == InboxKind::Done && i.block.as_ref() == target.worker.as_ref())
+            {
+                self.operator.set_read(session, report, read);
+            }
+        }
+    }
+
+    pub(crate) fn copy_worker_id(&self, target: &Target, tx: &mut Tx) {
+        if let Some(worker) = self.nav.worker(target) {
+            tx.copy(worker.id.clone());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn worker_menu_marks_and_copies_only_its_scoped_recipient() {
+        use crate::model::InboxItem;
+        use crate::tests::{act, has_state, node, read, tree, window_sized};
+        use rune::a11y::Action;
+        let mut rt = window_sized((1280., 820.));
+        let clipboard = rune::clipboard::memory();
+        rt.use_clipboard(&clipboard);
+        let local = Target::worker("local", "atlas", "b");
+        let studio = Target::worker("studio", "atlas", "b");
+        rt.update(|s, _| {
+            for session in &mut s.nav.sessions {
+                if session.id == "atlas" {
+                    session.inbox.push(InboxItem {
+                        id: "done-id".into(),
+                        kind: InboxKind::Done,
+                        block: Some("b".into()),
+                        title: "Done".into(),
+                        text: "finished".into(),
+                        generation: Some("1".into()),
+                        actionable: false,
+                    });
+                }
+            }
+        });
+        rt.frame(0.);
+        act(&mut rt, &studio.key("row-menu"), Action::Click);
+        let nodes = tree(&rt);
+        assert!(node(&nodes, &studio.key("worker-menu-popup")).is_some());
+        let mark = node(&nodes, &studio.key("worker-mark-read")).unwrap();
+        assert_eq!(mark["name"], "Mark read");
+        assert!(
+            mark["description"]
+                .as_str()
+                .unwrap()
+                .contains("host studio")
+        );
+        assert!(has_state(
+            &node(&nodes, &studio.key("worker-open-in-rex")).unwrap(),
+            "disabled"
+        ));
+        act(&mut rt, &studio.key("worker-mark-read"), Action::Click);
+        assert!(read(&mut rt, |s| s
+            .operator
+            .unread_report(s.nav.session("local", "atlas").unwrap(), "b")));
+        assert!(!read(&mut rt, |s| s
+            .operator
+            .unread_report(s.nav.session("studio", "atlas").unwrap(), "b")));
+        act(&mut rt, &studio.key("row-menu"), Action::Click);
+        assert_eq!(
+            node(&tree(&rt), &studio.key("worker-mark-read")).unwrap()["name"],
+            "Mark unread"
+        );
+        act(&mut rt, &studio.key("worker-copy-id"), Action::Click);
+        assert_eq!(
+            clipboard.text().map(|v| v.to_string()).as_deref(),
+            Some("b")
+        );
+        assert!(node(&tree(&rt), &local.key("worker-menu-popup")).is_none());
+    }
+
+    #[test]
+    fn explicitly_deselecting_the_current_worker_keeps_navigation_and_focus() {
+        use crate::tests::{act, has_state, node, open_by_keyboard, read, tree, window_sized};
+        use rune::{KeyPlatform, Mods, PhysicalInput, a11y::Action};
+        let mut rt = window_sized((1280., 820.));
+        rt.set_key_platform(KeyPlatform::Mac);
+        let a = Target::worker("local", "atlas", "a");
+        let b = Target::worker("local", "atlas", "b");
+        let namesake = Target::worker("studio", "atlas", "b");
+        open_by_keyboard(&mut rt, &a);
+        act(&mut rt, &a.key("worker"), Action::Focus);
+        let row =
+            |rt: &rune::Runtime<Shell>, t: &Target| node(&tree(rt), &t.key("worker")).unwrap();
+        let cmd_click = |rt: &mut rune::Runtime<Shell>, t: &Target| {
+            let key = t.key("worker");
+            let rect = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key.as_str()))
+                .unwrap()
+                .rect;
+            let point = (rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0);
+            rt.physical_input(PhysicalInput::Modifiers(Mods::CMD));
+            rt.pointer_move(point.0, point.1);
+            rt.pointer_down(point.0, point.1);
+            rt.pointer_up(point.0, point.1);
+            rt.physical_input(PhysicalInput::Modifiers(Mods::NONE));
+            rt.frame(0.0);
+        };
+        assert!(has_state(&row(&rt, &a), "selected"));
+        assert!(has_state(&row(&rt, &a), "focused"));
+        cmd_click(&mut rt, &b);
+        assert!(has_state(&row(&rt, &a), "selected"));
+        assert!(has_state(&row(&rt, &b), "selected"));
+        cmd_click(&mut rt, &a);
+        let current = row(&rt, &a);
+        assert_eq!(current["current"], "page");
+        assert!(has_state(&current, "unselected"));
+        assert!(has_state(&current, "focused"));
+        assert!(has_state(&row(&rt, &b), "selected"));
+        assert!(has_state(&row(&rt, &namesake), "unselected"));
+        assert_eq!(
+            read(&mut rt, |s| s.nav.open_target().cloned()),
+            Some(a.clone())
+        );
+        assert!(read(&mut rt, |s| s.worker_selection.contains(&b)
+            && !s.worker_selection.contains(&a)));
+        cmd_click(&mut rt, &a);
+        assert!(has_state(&row(&rt, &a), "selected"));
+        assert_eq!(row(&rt, &a)["current"], "page");
+        assert!(has_state(&row(&rt, &b), "selected"));
+        // With no explicit worker selection left, the navigation row resumes its default AX
+        // selected state and the same worker remains current. Namesake IDs never change.
+        cmd_click(&mut rt, &b);
+        cmd_click(&mut rt, &a);
+        assert!(!read(&mut rt, |s| s.worker_selection.active()));
+        assert!(has_state(&row(&rt, &a), "selected"));
+        assert_eq!(row(&rt, &a)["current"], "page");
+        assert!(has_state(&row(&rt, &a), "focused"));
+        assert_eq!(read(&mut rt, |s| s.nav.open_target().cloned()), Some(a));
+    }
+
+    #[test]
+    fn range_and_toggle_never_cross_an_effort_or_host() {
+        let target = |host, session, id| Target::worker(host, session, id);
+        let a = target("local", "one", "a");
+        let c = target("local", "one", "c");
+        let remote = target("studio", "one", "c");
+        let other = target("local", "two", "c");
+        let order = ["a".into(), "b".into(), "c".into()];
+        let mut state = WorkerSelection::default();
+        state.choose(&c, Some(&a), &order, true);
+        assert!(
+            state.contains(&a)
+                && state.contains(&target("local", "one", "b"))
+                && state.contains(&c)
+        );
+        state.choose(&c, Some(&a), &order, false);
+        assert!(!state.contains(&c));
+        state.choose(&remote, Some(&a), &order, false);
+        assert!(state.contains(&remote) && !state.contains(&a) && !state.contains(&c));
+        state.choose(&other, Some(&remote), &order, true);
+        assert!(state.contains(&other) && !state.contains(&remote));
+    }
+}
