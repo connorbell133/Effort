@@ -86,6 +86,12 @@ pub enum Read {
     Board {
         session: String,
     },
+    // An independently correlated full Board read after a reviewed exact close, using the same wire op.
+    RetireBatchBoard {
+        session: String,
+        batch: u64,
+        step: usize,
+    },
     Transcript {
         session: String,
         block: String,
@@ -151,6 +157,7 @@ impl Read {
         match self {
             Self::Portfolio => None,
             Self::Board { session }
+            | Self::RetireBatchBoard { session, .. }
             | Self::Transcript { session, .. }
             | Self::Session { session, .. }
             | Self::Screen { session, .. }
@@ -174,7 +181,7 @@ impl Read {
             Self::Portfolio => "portfolio",
             Self::ComposerCommands(_) => "harness.commands",
             Self::ComposerModels(_) => "harness.models",
-            Self::Board { .. } => "board",
+            Self::Board { .. } | Self::RetireBatchBoard { .. } => "board",
             Self::Transcript { .. } | Self::ArchiveTranscript { .. } => "transcript.slice",
             Self::Session { .. } => "transcript.session",
             Self::FileLookup { .. } => "file.find",
@@ -363,6 +370,13 @@ pub enum Update {
         host: String,
         session: String,
         rows: Rows,
+    },
+    RetireBatchBoard {
+        host: String,
+        session: String,
+        batch: u64,
+        step: usize,
+        epoch: Option<String>,
     },
     ComposerCommands {
         scope: Scope,
@@ -638,6 +652,30 @@ impl Reads {
         self.outgoing.push(("local".into(), frame.to_string()));
     }
 
+    pub fn retire_batch_board(&mut self, target: &Target, batch: u64, step: usize) -> Vec<Update> {
+        let read = Read::RetireBatchBoard {
+            session: target.session.clone(),
+            batch,
+            step,
+        };
+        if !self
+            .links
+            .get(&target.host)
+            .is_some_and(|link| link.status == HostStatus::Ready)
+        {
+            return vec![failed(&target.host, read, "unavailable")];
+        }
+        self.request(&target.host, read).into_iter().collect()
+    }
+
+    pub fn board_epoch(&self, target: &Target) -> Option<&str> {
+        self.links
+            .get(&target.host)?
+            .boards
+            .get(&target.session)?
+            .epoch()
+    }
+
     pub fn line(&mut self, host: &str, line: &str) -> Vec<Update> {
         let Ok(mut frame) = serde_json::from_str::<Value>(line) else {
             return vec![];
@@ -733,6 +771,33 @@ impl Reads {
         ) {
             link.latest.remove(&read);
         }
+        if let Read::RetireBatchBoard {
+            session,
+            batch,
+            step,
+        } = &read
+        {
+            link.latest.remove(&read);
+            let board = link.boards.get_mut(session).expect("a Board was requested");
+            if let Some(code) = frame["code"].as_str() {
+                return vec![failed(host, read.clone(), code)];
+            }
+            let home = frame["result"].take();
+            let unchanged = board.matches_snapshot(&home);
+            let mut updates = match board.snapshot(session, home, link.version == 0) {
+                Ok(Some(rows)) => vec![workers_update(host, session, rows)],
+                Ok(None) if unchanged => vec![],
+                _ => return vec![failed(host, read.clone(), "stale_or_invalid_board")],
+            };
+            updates.push(Update::RetireBatchBoard {
+                host: host.into(),
+                session: session.clone(),
+                batch: *batch,
+                step: *step,
+                epoch: board.epoch().map(str::to_owned),
+            });
+            return updates;
+        }
         if let Read::Board { session } = &read {
             let board = link.boards.get_mut(session).expect("a Board was requested");
             let update = if let Some(code) = frame["code"].as_str() {
@@ -790,7 +855,9 @@ impl Reads {
                     sessions,
                 }
             }),
-            Read::Board { .. } => unreachable!("Board replies are reconciled above"),
+            Read::Board { .. } | Read::RetireBatchBoard { .. } => {
+                unreachable!("Board replies are reconciled above")
+            }
             Read::Preview {
                 session,
                 block,
@@ -1641,7 +1708,7 @@ impl Reads {
             Read::ComposerCommands(scope) | Read::ComposerModels(scope) => {
                 json!({"block": scope.target.worker, "harness": scope.harness})
             }
-            Read::Board { session } => {
+            Read::Board { session } | Read::RetireBatchBoard { session, .. } => {
                 link.boards.entry(session.clone()).or_default();
                 json!({"effort": session})
             }

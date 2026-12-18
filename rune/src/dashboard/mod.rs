@@ -13,6 +13,7 @@ pub mod home;
 pub mod map;
 mod metrics;
 mod plan;
+pub(crate) mod retire_batch;
 mod view;
 
 use std::collections::{HashMap, HashSet};
@@ -79,6 +80,8 @@ pub struct Dashboard {
     pub archive: Option<(Target, Option<Preview>)>,
     /// The exact worker and its displayed Stop/Retire label when its confirmation opened.
     exact_close: Option<crate::worker_actions::CloseTarget>,
+    retire_batch: Option<retire_batch::Batch>,
+    next_retire_batch: u64,
     pub upkeep_action: Upkeep,
     pub upkeep_opener: Option<String>,
     /// An effort-row preview belongs to its row, while the original route remains open.
@@ -138,6 +141,9 @@ impl Dashboard {
     /// Only one dashboard operator popup can own focus. Drafts, submissions and their
     /// receipts remain attached to their original targets when presentation is replaced.
     pub(crate) fn close_operator_popups(&mut self) {
+        if let Some(batch) = &mut self.retire_batch {
+            batch.leave();
+        }
         self.menu = None;
         self.archive = None;
         self.upkeep_sidebar_origin = None;
@@ -506,6 +512,9 @@ impl Dashboard {
 
     /// A host stopped answering: a preview it gave may no longer hold once it is back.
     pub fn host_left(&mut self, host: &str) {
+        if let Some(batch) = &mut self.retire_batch {
+            batch.host_left(host);
+        }
         if let Some((target, preview)) = &mut self.archive
             && target.host == host
         {

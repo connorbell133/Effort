@@ -412,6 +412,21 @@ impl Client {
         updates
     }
 
+    pub(crate) fn retire_batch_board(
+        &mut self,
+        target: &Target,
+        batch: u64,
+        step: usize,
+    ) -> Vec<Update> {
+        let updates = self.reads.retire_batch_board(target, batch, step);
+        self.flush();
+        updates
+    }
+
+    pub(crate) fn board_epoch(&self, target: &Target) -> Option<&str> {
+        self.reads.board_epoch(target)
+    }
+
     /// See [`Reads::read_screen`].
     pub fn read_screen(&mut self) -> Vec<Update> {
         let updates = self.reads.read_screen();

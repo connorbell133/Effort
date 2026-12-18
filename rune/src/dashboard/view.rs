@@ -1442,6 +1442,9 @@ fn lane_row(
 /// disk, and the confirmation it binds. Confirm's description names exactly what it sends, or why
 /// the preview confirms nothing now; what came of it is this dialog's effort's alone.
 pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
+    if let Some(batch) = super::retire_batch::dialog(s, p) {
+        return Some(batch);
+    }
     let (target, preview) = s.dashboard.archive.as_ref()?;
     if target.worker.is_some() {
         return s
@@ -2279,7 +2282,7 @@ fn upkeep_plan_view(
 }
 
 /// `dialog-backdrop`: --background at 64 % (dark) over blur(4px), the popup centred on it.
-fn overlay(popup: El, action: Upkeep, p: &Palette) -> El {
+pub(super) fn overlay(popup: El, action: Upkeep, p: &Palette) -> El {
     col()
         .key(format!("{}-overlay", action.prefix()))
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))

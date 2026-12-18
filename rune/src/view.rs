@@ -1051,12 +1051,58 @@ fn sidebar_popup(s: &Shell, width: f32, p: &Palette) -> El {
                 || "Retire finished".to_owned(),
                 |n| format!("Retire finished ({n})"),
             );
+            let closes = crate::dashboard::retire_batch::recipients(
+                s,
+                target,
+                crate::dashboard::retire_batch::Source::Finished,
+            );
+            let unavailable = closes
+                .as_deref()
+                .and_then(|closes| crate::dashboard::retire_batch::unavailable(s, target, closes));
             let retire_help = if finished == Some(0) {
                 format!("No finished agents to retire in {scope}.")
             } else {
                 format!(
-                    "Retires finished agents in {scope}. Exact-block confirmation and recovery are not available in this build."
+                    "Retires finished agents in {scope}. {}",
+                    unavailable.unwrap_or(if closes.is_some() {
+                        "Opens an exact confirmation for the finished workers."
+                    } else {
+                        "The finished workers cannot be verified against their owning Board."
+                    })
                 )
+            };
+            let retire = menu_item(
+                target.key("bursts-retire-finished"),
+                &retire_label,
+                retire_help,
+                &theme::POWER,
+                p.fg,
+                p.muted,
+                p,
+            )
+            .gap(6.0);
+            let retire = if let Some(closes) =
+                closes.filter(|closes| !closes.is_empty() && unavailable.is_none())
+            {
+                let own = target.clone();
+                retire
+                    .aria_disabled(false)
+                    .opacity(1.0)
+                    .press_on_return()
+                    .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                        if s.sidebar.bursts_menu.as_ref() == Some(&own) {
+                            crate::dashboard::retire_batch::open(
+                                s,
+                                tx,
+                                &own,
+                                crate::dashboard::retire_batch::Source::Finished,
+                                &closes,
+                                &own.key("bursts-menu"),
+                            );
+                        }
+                    })
+            } else {
+                retire
             };
             let marks = target.clone();
             let mut mark_read = menu_item(
@@ -1089,18 +1135,7 @@ fn sidebar_popup(s: &Shell, width: f32, p: &Palette) -> El {
                 .aria_disabled(false).opacity(1.0).press_on_return().on_press(move |s:&mut Shell,tx:&mut Tx| { s.toggle_worker_selection_mode(&select); s.sidebar.bursts_menu=None; tx.focus(select.key("bursts-menu"),false); });
             popup = popup
                 .child(separator("bursts-action-separator"))
-                .child(
-                    menu_item(
-                        target.key("bursts-retire-finished"),
-                        &retire_label,
-                        retire_help,
-                        &theme::POWER,
-                        p.fg,
-                        p.muted,
-                        p,
-                    )
-                    .gap(6.0),
-                )
+                .child(retire)
                 .child(mark_read)
                 .child(selection_action);
         }
@@ -1711,20 +1746,20 @@ fn worker_menu(s: &Shell, target: &Target, session: &Session, worker: &Worker, p
             .collect::<Vec<_>>()
             .join(", ");
         let single = if multiple { None } else { closable.first() };
-        let unavailable =
-            single.and_then(|close| crate::dashboard::worker_close_unavailable(s, close));
+        let session_target = Target::session(&target.host, &target.session);
+        let unavailable = if multiple {
+            crate::dashboard::retire_batch::unavailable(s, &session_target, &closable)
+        } else {
+            single.and_then(|close| crate::dashboard::worker_close_unavailable(s, close))
+        };
         let description = if recipients.is_empty() {
             format!(
                 "No selected worker can be closed in {} on host {}.",
                 session.name, session.host
             )
         } else {
-            let reason = if multiple {
-                "Closing multiple workers is not available in this build."
-            } else {
-                unavailable
-                    .unwrap_or("Opens an exact owner preview and confirmation before closing.")
-            };
+            let reason = unavailable
+                .unwrap_or("Opens an exact owner preview and confirmation before closing.");
             format!(
                 "Closes {recipients} in {} on host {}. Chats and screens stay readable under Archived. Worktrees and branches stay for sweep. {reason}",
                 session.name, session.host
@@ -1745,6 +1780,23 @@ fn worker_menu(s: &Shell, target: &Target, session: &Session, worker: &Worker, p
                 .press_on_return()
                 .on_press(move |s: &mut Shell, tx: &mut Tx| {
                     crate::dashboard::open_worker_close(s, tx, &close);
+                })
+        } else if multiple && !closable.is_empty() && unavailable.is_none() {
+            let own = target.clone();
+            item.aria_disabled(false)
+                .opacity(1.0)
+                .press_on_return()
+                .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                    if s.menu.as_ref() == Some(&own) {
+                        crate::dashboard::retire_batch::open(
+                            s,
+                            tx,
+                            &session_target,
+                            crate::dashboard::retire_batch::Source::Selected,
+                            &closable,
+                            &own.key("worker"),
+                        );
+                    }
                 })
         } else {
             item
@@ -1859,12 +1911,18 @@ fn session_children(
     }
     let selected = s.worker_selection.selected_count(session);
     if selected != 0 || s.worker_selection.selecting(&target) {
-        list = list.child(worker_selection_bar(&target, session, selected, p));
+        list = list.child(worker_selection_bar(s, &target, session, selected, p));
     }
     list
 }
 
-fn worker_selection_bar(target: &Target, session: &Session, count: usize, p: &Palette) -> El {
+fn worker_selection_bar(
+    s: &Shell,
+    target: &Target,
+    session: &Session,
+    count: usize,
+    p: &Palette,
+) -> El {
     let scope = format!("{} on host {}", session.name, session.host);
     let title = if count == 0 {
         "Tap rows to select".to_owned()
@@ -1900,17 +1958,97 @@ fn worker_selection_bar(target: &Target, session: &Session, count: usize, p: &Pa
             s.clear_worker_selection();
             tx.focus(clear_target.key("bursts-menu"), false);
         });
-    row().key(target.key("worker-selection-bar")).role("group").label(title.clone())
+    let closes = crate::dashboard::retire_batch::recipients(
+        s,
+        target,
+        crate::dashboard::retire_batch::Source::Selected,
+    )
+    .unwrap_or_default();
+    let unavailable = crate::dashboard::retire_batch::unavailable(s, target, &closes);
+    let help = format!(
+        "Retires the selected workers in {scope}. {}",
+        unavailable.unwrap_or("Opens an exact confirmation for the selected workers.")
+    );
+    let retire = row()
+        .key(target.key("worker-selection-retire"))
+        .role("button")
+        .label("Retire")
+        .description(help)
+        .h(24.0)
+        .px(8.0)
+        .center_y()
+        .radius(4.0)
+        .border(
+            1.0,
+            p.destructive
+                .alpha(if unavailable.is_some() { 0.64 } else { 1.0 }),
+        )
+        .child(text("Retire").font(XS_MEDIUM).color(p.destructive));
+    let retire = if unavailable.is_none() {
+        let own = target.clone();
+        retire
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(2.0, -2.0, p.ring)
+            .hover_fill(p.accent)
+            .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                crate::dashboard::retire_batch::open(
+                    s,
+                    tx,
+                    &own,
+                    crate::dashboard::retire_batch::Source::Selected,
+                    &closes,
+                    &own.key("worker-selection-retire"),
+                );
+            })
+    } else {
+        retire.aria_disabled(true).opacity(0.64)
+    };
+    row()
+        .key(target.key("worker-selection-bar"))
+        .role("group")
+        .label(title.clone())
         .description(format!("Worker selection for {scope}."))
-        .mx(4.0).my(4.0).px(8.0).py(4.0).gap(4.0).center_y().radius(8.0).border(1.0,p.border).border_layout().fill(p.sidebar).sticky_bottom(0.0)
-        .box_shadow(Shadow{x:0.0,y:1.0,blur:2.0,spread:0.0,color:rune::Color::BLACK.alpha(0.05),inset:false})
-        .child(text(title).font(XS).color(p.muted).grow(1.0).min_w(0.0).truncate())
-        .child(icon_button(mark,&theme::CHECK_CHECK,24.0,14.0,if count!=0 {p.fg}else{p.muted.alpha(0.64)}))
-        .child(row().key(target.key("worker-selection-retire")).role("button").label("Retire")
-            .description(format!("Retires the selected workers in {scope}. Exact-block confirmation and recovery are not available in this build."))
-            .aria_disabled(true).h(24.0).px(8.0).center_y().radius(4.0).border(1.0,p.destructive.alpha(0.64)).opacity(0.64)
-            .child(text("Retire").font(XS_MEDIUM).color(p.destructive)))
-        .child(icon_button(clear,&theme::X,24.0,14.0,p.muted))
+        .mx(4.0)
+        .my(4.0)
+        .px(8.0)
+        .py(4.0)
+        .gap(4.0)
+        .center_y()
+        .radius(8.0)
+        .border(1.0, p.border)
+        .border_layout()
+        .fill(p.sidebar)
+        .sticky_bottom(0.0)
+        .box_shadow(Shadow {
+            x: 0.0,
+            y: 1.0,
+            blur: 2.0,
+            spread: 0.0,
+            color: rune::Color::BLACK.alpha(0.05),
+            inset: false,
+        })
+        .child(
+            text(title)
+                .font(XS)
+                .color(p.muted)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate(),
+        )
+        .child(icon_button(
+            mark,
+            &theme::CHECK_CHECK,
+            24.0,
+            14.0,
+            if count != 0 {
+                p.fg
+            } else {
+                p.muted.alpha(0.64)
+            },
+        ))
+        .child(retire)
+        .child(icon_button(clear, &theme::X, 24.0, 14.0, p.muted))
 }
 
 /// `Make this an effort`: a text button under the plain session (`px-2.5 ps-9 py-1`, `min-h-6`).
