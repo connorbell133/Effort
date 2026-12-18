@@ -98,6 +98,12 @@ impl WorkerSelection {
         }
     }
 
+    pub(crate) fn forget_host(&mut self, host: &str) {
+        if self.scope.as_ref().is_some_and(|scope| scope.host == host) {
+            *self = Self::default();
+        }
+    }
+
     /// A successful exact close removes only its own selection. Cancel and uncertain outcomes
     /// leave the other inspected rows alone.
     pub(crate) fn forget_target(&mut self, target: &Target) {

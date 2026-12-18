@@ -64,7 +64,7 @@ jobs:
           mkdir -p packages/gateway/node_modules/@effort
           ln -s "$PWD/packages/client-ts" packages/gateway/node_modules/@effort/client-ts
           node --test packages/gateway/test/private-project-peer.test.ts
-      - run: node --test rune/scripts/terminal/bridge.test.mjs rune/scripts/terminal/inspector.test.mjs rune/relay/*.test.mjs rune/relay/fixtures/atomic-connection-owner.test.mjs rune/relay/fixtures/owner-connection-contract.test.mjs rune/scripts/dogfood/verify-receipts.test.mjs
+      - run: node --test rune/scripts/terminal/bridge.test.mjs rune/scripts/terminal/inspector.test.mjs rune/relay/*.test.mjs rune/relay/fixtures/atomic-connection-owner.test.mjs rune/relay/fixtures/owner-connection-contract.test.mjs rune/relay/fixtures/native-connection-editor.test.mjs rune/scripts/dogfood/verify-receipts.test.mjs
       - run: node --test apps/desktop/scripts/installed-artifact-manifest.test.mjs apps/desktop/scripts/installed-proof-support.test.mjs
       - run: node apps/desktop/scripts/check-package-boundaries.mjs
       - run: pnpm --dir packages/ui typecheck
