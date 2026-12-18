@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 const UP: &str = r#"{"version":1,"engine":"typescript","link":"up"}"#;
 const DOWN: &str = r#"{"version":1,"engine":"typescript","link":"down"}"#;
-const OPS: [&str; 10] = [
+const OPS: [&str; 12] = [
     "burst.create",
     "operation.lookup",
     "notes.append",
@@ -29,6 +29,8 @@ const OPS: [&str; 10] = [
     "terminal.key",
     "portfolio",
     "upkeep.apply",
+    "window.run",
+    "window.run.lookup",
     "checkout.action",
 ];
 
@@ -934,6 +936,126 @@ fn ambiguity_refuses_a_write_still_waiting_for_its_durable_journal() {
 }
 
 #[test]
+fn code_run_is_durable_private_and_only_checks_the_original_owner_after_loss() {
+    use engine::run_window::{LOOKUP, RUN};
+    let journal = Journal::new("code-run");
+    let mut reads = client(&journal);
+    let target = model::Target::worker("local", "Atlas", "block:source");
+    let remote = model::Target::worker("studio", "Atlas", "block:source");
+    let command = "fixture-only 雪 e\u{301}\nnext";
+    assert!(
+        reads
+            .submit("local", RUN, json!({ "command": command }))
+            .is_err()
+    );
+    assert!(reads.submit_run(&remote, "fence", command, true).is_err());
+    assert!(sent(&mut reads).is_empty());
+    let id = reads.submit_run(&target, "fence", command, true).unwrap();
+    let (host, request) = one(&mut reads);
+    assert_eq!(host, "local");
+    assert_eq!(request["op"], RUN);
+    assert_eq!(
+        request["params"],
+        json!({
+            "effort":"Atlas","block":"block:source","command":command,"requireCwd":true,"requestId":id,
+        })
+    );
+    assert!(!journal.text().contains("fixture-only"));
+    let metadata: Value = serde_json::from_str(&journal.text()).unwrap();
+    let fingerprint = &metadata[0]["params"]["fingerprint"];
+    let owner = &metadata[0]["params"]["owner"];
+    assert_eq!(fingerprint.as_str().unwrap().len(), 64);
+    assert_eq!(
+        reads.submit_run(&target, "sibling", command, false),
+        Err(Rejected::Unconfirmed(id.clone()))
+    );
+    assert_eq!(
+        reads.submit_run(&target, "fence", "changed", true),
+        Err(Rejected::Unconfirmed(id.clone()))
+    );
+    assert!(sent(&mut reads).is_empty());
+    drop(reads); // Loss across a window restart. Keep only owner identity and hashes.
+
+    let mut reads = Reads::new(["local".into(), "studio".into()]);
+    reads.use_journal(journal.0.clone()).unwrap();
+    connect(&mut reads, "local");
+    connect(&mut reads, "studio");
+    reads.line("local", DOWN);
+    assert!(
+        sent(&mut reads).is_empty(),
+        "reconnect and link-down do not replay Run"
+    );
+    assert_eq!(state(&reads, &id), State::CheckReceipt);
+    assert!(
+        reads
+            .confirm_repeat(&id, request["params"].clone())
+            .is_err()
+    );
+
+    let result = json!({
+        "status":"done","value":{"session":"session:atlas","block":"block:opened","window":"window:opened"},
+    });
+    let mut proof = json!({
+        "operation":RUN,"effort":"Atlas","requestId":id,"host":owner,
+        "fingerprint":fingerprint,"result":result,
+    });
+    for value in [
+        Value::Null,
+        json!("{synthetic mismatch}"),
+        json!({"status":"pending"}),
+        result.clone(),
+    ] {
+        reads.check_receipt(&id).unwrap();
+        let (host, lookup) = one(&mut reads);
+        assert_eq!(host, "local");
+        assert_eq!(lookup["op"], LOOKUP);
+        assert_eq!(
+            lookup["params"],
+            json!({"effort":"Atlas","requestId":id,"fingerprint":fingerprint})
+        );
+        reply(&mut reads, "studio", &lookup, proof.clone());
+        assert_eq!(state(&reads, &id), State::Checking);
+        let (response, expected) = if value.is_null() {
+            (Value::Null, State::Missing)
+        } else if value.is_string() {
+            let mut wrong = proof.clone();
+            wrong["host"] = "somewhere-else".into();
+            (wrong, State::CheckReceipt)
+        } else {
+            proof["result"] = value.clone();
+            let expected = if value["status"] == "pending" {
+                State::Pending
+            } else {
+                State::Settled(result.clone())
+            };
+            (proof.clone(), expected)
+        };
+        reply(&mut reads, "local", &lookup, response);
+        assert_eq!(state(&reads, &id), expected);
+        assert!(sent(&mut reads).is_empty());
+    }
+}
+
+#[test]
+fn file_save_cannot_dispatch_run_after_the_original_link_ended() {
+    use engine::recovery::Store;
+    let journal = Journal::new("held-code-run");
+    let mut reads = Reads::new(["local".into()]);
+    let (send, saved) = std::sync::mpsc::channel();
+    reads
+        .use_store(journal.0.clone(), Store::Background(send))
+        .unwrap();
+    connect(&mut reads, "local");
+    let target = model::Target::worker("local", "Atlas", "block:source");
+    let id = reads
+        .submit_run(&target, "fence", "fixture-only", false)
+        .unwrap();
+    let (generation, _) = saved.recv_timeout(Duration::from_secs(1)).unwrap();
+    assert!(sent(&mut reads).is_empty());
+    reads.closed("local");
+    connect(&mut reads, "local");
+    reads.saved(generation, true);
+    assert!(matches!(state(&reads, &id), State::Refused(_)));
 fn fork_receipt_checks_original_parent_and_named_new_checkout_without_replay() {
     let journal = Journal::new("checkout-fork-reply");
     let mut reads = client(&journal);

@@ -1,7 +1,10 @@
 //! `MarkdownCodeBlock` for transcript text: the fenced blocks in a message's projected text, and
-//! each block's wrap and Copy state. Nothing here runs or reads what a block shows.
+//! each block's local controls. Explicit Run requests leave through the owner's durable write journal.
 
 mod highlight;
+mod run;
+mod run_view;
+pub(crate) use run_view::recoveries as run_recoveries;
 pub mod view;
 
 #[cfg(test)]
@@ -10,7 +13,7 @@ mod tests;
 use std::borrow::Cow;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use rune::Tx;
 
@@ -129,6 +132,8 @@ fn push_prose<'a>(out: &mut Vec<Part<'a>>, text: &'a str) {
 #[derive(Default)]
 pub struct Blocks {
     unwrapped: HashSet<String>,
+    run_notices: HashMap<String, String>,
+    run_errors: HashMap<String, &'static str>,
     /// The block whose Copy shows Copied, until this clock time.
     copied: Option<(String, f64)>,
     /// Paint is a memo of exact source bytes; it owns neither fence identity nor actions.
