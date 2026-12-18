@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 const UP: &str = r#"{"version":1,"engine":"typescript","link":"up"}"#;
 const DOWN: &str = r#"{"version":1,"engine":"typescript","link":"down"}"#;
-const OPS: [&str; 9] = [
+const OPS: [&str; 11] = [
     "burst.create",
     "operation.lookup",
     "notes.append",
@@ -29,6 +29,8 @@ const OPS: [&str; 9] = [
     "terminal.key",
     "portfolio",
     "upkeep.apply",
+    "window.run",
+    "window.run.lookup",
 ];
 
 /// A fresh journal path, removed with its directory when dropped.
@@ -870,4 +872,263 @@ fn ambiguity_refuses_a_write_still_waiting_for_its_durable_journal() {
         state(&reads, &id),
         State::Refused("ambiguous_session".into())
     );
+}
+
+#[test]
+fn code_run_is_durable_private_and_only_checks_the_original_owner_after_loss() {
+    use engine::run_window::{LOOKUP, RUN};
+    let journal = Journal::new("code-run");
+    let mut reads = client(&journal);
+    let target = model::Target::worker("local", "Atlas", "block:source");
+    let remote = model::Target::worker("studio", "Atlas", "block:source");
+    let command = "fixture-only 雪 e\u{301}\nnext";
+    assert!(
+        reads
+            .submit("local", RUN, json!({ "command": command }))
+            .is_err()
+    );
+    assert!(reads.submit_run(&remote, "fence", command, true).is_err());
+    assert!(sent(&mut reads).is_empty());
+    let id = reads.submit_run(&target, "fence", command, true).unwrap();
+    let (host, request) = one(&mut reads);
+    assert_eq!(host, "local");
+    assert_eq!(request["op"], RUN);
+    assert_eq!(
+        request["params"],
+        json!({
+            "effort":"Atlas","block":"block:source","command":command,"requireCwd":true,"requestId":id,
+        })
+    );
+    assert!(!journal.text().contains("fixture-only"));
+    let metadata: Value = serde_json::from_str(&journal.text()).unwrap();
+    let fingerprint = &metadata[0]["params"]["fingerprint"];
+    let owner = &metadata[0]["params"]["owner"];
+    assert_eq!(fingerprint.as_str().unwrap().len(), 64);
+    assert_eq!(
+        reads.submit_run(&target, "sibling", command, false),
+        Err(Rejected::Unconfirmed(id.clone()))
+    );
+    assert_eq!(
+        reads.submit_run(&target, "fence", "changed", true),
+        Err(Rejected::Unconfirmed(id.clone()))
+    );
+    assert!(sent(&mut reads).is_empty());
+    drop(reads); // Loss across a window restart. Keep only owner identity and hashes.
+
+    let mut reads = Reads::new(["local".into(), "studio".into()]);
+    reads.use_journal(journal.0.clone()).unwrap();
+    connect(&mut reads, "local");
+    connect(&mut reads, "studio");
+    reads.line("local", DOWN);
+    assert!(
+        sent(&mut reads).is_empty(),
+        "reconnect and link-down do not replay Run"
+    );
+    assert_eq!(state(&reads, &id), State::CheckReceipt);
+    assert!(
+        reads
+            .confirm_repeat(&id, request["params"].clone())
+            .is_err()
+    );
+
+    let result = json!({
+        "status":"done","value":{"session":"session:atlas","block":"block:opened","window":"window:opened"},
+    });
+    let mut proof = json!({
+        "operation":RUN,"effort":"Atlas","requestId":id,"host":owner,
+        "fingerprint":fingerprint,"result":result,
+    });
+    for value in [
+        Value::Null,
+        json!("{synthetic mismatch}"),
+        json!({"status":"pending"}),
+        result.clone(),
+    ] {
+        reads.check_receipt(&id).unwrap();
+        let (host, lookup) = one(&mut reads);
+        assert_eq!(host, "local");
+        assert_eq!(lookup["op"], LOOKUP);
+        assert_eq!(
+            lookup["params"],
+            json!({"effort":"Atlas","requestId":id,"fingerprint":fingerprint})
+        );
+        reply(&mut reads, "studio", &lookup, proof.clone());
+        assert_eq!(state(&reads, &id), State::Checking);
+        let (response, expected) = if value.is_null() {
+            (Value::Null, State::Missing)
+        } else if value.is_string() {
+            let mut wrong = proof.clone();
+            wrong["host"] = "somewhere-else".into();
+            (wrong, State::CheckReceipt)
+        } else {
+            proof["result"] = value.clone();
+            let expected = if value["status"] == "pending" {
+                State::Pending
+            } else {
+                State::Settled(result.clone())
+            };
+            (proof.clone(), expected)
+        };
+        reply(&mut reads, "local", &lookup, response);
+        assert_eq!(state(&reads, &id), expected);
+        assert!(sent(&mut reads).is_empty());
+    }
+}
+
+#[test]
+fn file_save_cannot_dispatch_run_after_the_original_link_ended() {
+    use engine::recovery::Store;
+    let journal = Journal::new("held-code-run");
+    let mut reads = Reads::new(["local".into()]);
+    let (send, saved) = std::sync::mpsc::channel();
+    reads
+        .use_store(journal.0.clone(), Store::Background(send))
+        .unwrap();
+    connect(&mut reads, "local");
+    let target = model::Target::worker("local", "Atlas", "block:source");
+    let id = reads
+        .submit_run(&target, "fence", "fixture-only", false)
+        .unwrap();
+    let (generation, _) = saved.recv_timeout(Duration::from_secs(1)).unwrap();
+    assert!(sent(&mut reads).is_empty());
+    reads.closed("local");
+    connect(&mut reads, "local");
+    reads.saved(generation, true);
+    assert!(matches!(state(&reads, &id), State::Refused(_)));
+    assert!(sent(&mut reads).is_empty());
+}
+
+#[test]
+fn exact_retire_journal_guards_scope_and_rejects_wrong_or_empty_resource_outcomes() {
+    let journal = Journal::new("exact-retire");
+    let mut reads = client(&journal);
+    let params = json!({"effort":"Atlas", "action":"retire", "block":"block:a", "exactBlock":true,
+        "expected":[{"id":"a".repeat(64),"fingerprint":"f".repeat(64)}]});
+    for invalid in [
+        json!({"effort":"Atlas", "action":"retire", "block":"block:a"}),
+        json!({"effort":"Atlas", "action":"retire", "block":"Worker A", "exactBlock":true, "expected":params["expected"]}),
+        json!({"effort":"Atlas", "action":"close", "block":"block:a", "exactBlock":true, "expected":params["expected"]}),
+        json!({"effort":"Atlas", "action":"retire", "block":"block:a", "exactBlock":true, "expected":[]}),
+    ] {
+        assert_eq!(
+            reads.submit("local", "upkeep.apply", invalid),
+            Err(Rejected::NotSent("invalid_params"))
+        );
+    }
+    assert!(sent(&mut reads).is_empty());
+    let id = reads
+        .submit("local", "upkeep.apply", params.clone())
+        .unwrap();
+    let (host, frame) = one(&mut reads);
+    assert_eq!(host, "local");
+    assert_eq!(frame["params"], params);
+    let mut other = params.clone();
+    other["block"] = json!("block:b");
+    assert_eq!(
+        reads.submit("local", "upkeep.apply", other),
+        Err(Rejected::Unconfirmed(id.clone()))
+    );
+    assert_eq!(
+        reads.submit(
+            "local",
+            "upkeep.apply",
+            json!({"effort":"Atlas","action":"retire","expected":[]})
+        ),
+        Err(Rejected::Unconfirmed(id.clone()))
+    );
+    assert!(sent(&mut reads).is_empty());
+    let outcome =
+        |resource: &str, status: &str| json!({"id":resource, "label":"Worker", "status":status});
+    let result = |resources: Vec<Value>| json!({"lines":["fixture outcome"],"resources":resources});
+    let correct = result(vec![outcome(&"a".repeat(64), "applied")]);
+    reply(&mut reads, "studio", &frame, correct.clone());
+    assert_eq!(state(&reads, &id), State::Sending);
+    let remote = reads
+        .submit("studio", "upkeep.apply", params.clone())
+        .unwrap();
+    let (host, remote_frame) = one(&mut reads);
+    assert_eq!(host, "studio");
+    reply(&mut reads, "studio", &remote_frame, correct.clone());
+    assert_eq!(state(&reads, &remote), State::Settled(correct.clone()));
+    assert_eq!(state(&reads, &id), State::Sending);
+    reply(
+        &mut reads,
+        "local",
+        &frame,
+        result(vec![outcome(&"b".repeat(64), "applied")]),
+    );
+    assert_eq!(state(&reads, &id), State::InspectStatus);
+    drop(reads);
+    let mut reads = client(&journal);
+    assert_eq!(state(&reads, &id), State::InspectStatus);
+    assert_eq!(
+        reads
+            .submissions()
+            .iter()
+            .find(|e| e.id == id)
+            .unwrap()
+            .params,
+        params
+    );
+    assert!(sent(&mut reads).is_empty());
+    assert_eq!(
+        reads.confirm_repeat(&id, params.clone()),
+        Err("not_repeatable")
+    );
+    assert_eq!(
+        reads.submit("local", "upkeep.apply", params.clone()),
+        Err(Rejected::Unconfirmed(id.clone()))
+    );
+    reads.dismiss(&id).unwrap();
+    for invalid in [
+        result(vec![]),
+        result(vec![
+            outcome(&"a".repeat(64), "applied"),
+            outcome(&"b".repeat(64), "applied"),
+        ]),
+        result(vec![outcome(&"a".repeat(64), "unknown")]),
+    ] {
+        let id = reads
+            .submit("local", "upkeep.apply", params.clone())
+            .unwrap();
+        let frame = one(&mut reads).1;
+        reply(&mut reads, "local", &frame, invalid);
+        assert_eq!(state(&reads, &id), State::InspectStatus);
+        reads.dismiss(&id).unwrap();
+    }
+    for status in ["stale", "kept", "failed", "applied"] {
+        let id = reads
+            .submit("local", "upkeep.apply", params.clone())
+            .unwrap();
+        let frame = one(&mut reads).1;
+        let observed = result(vec![outcome(&"a".repeat(64), status)]);
+        reply(&mut reads, "local", &frame, observed.clone());
+        assert_eq!(state(&reads, &id), State::Settled(observed));
+    }
+    assert!(sent(&mut reads).is_empty(), "no automatic retry");
+}
+
+#[test]
+fn exact_retire_without_remote_apply_capability_never_falls_back_to_this_mac() {
+    let journal = Journal::new("exact-retire-unsupported");
+    let mut reads = Reads::new(["local".into(), "studio".into()]);
+    reads.use_journal(journal.0.clone()).unwrap();
+    connect(&mut reads, "local");
+    reads.line("studio", UP);
+    let ping = one(&mut reads).1;
+    reply(
+        &mut reads,
+        "studio",
+        &ping,
+        json!({"runtime":"typescript", "protocol":{"version":1,"operations":["portfolio","upkeep.preview"]}}),
+    );
+    sent(&mut reads);
+    let exact = json!({"effort":"Atlas", "action":"retire", "block":"block:a", "exactBlock":true,
+        "expected":[{"id":"a".repeat(64), "fingerprint":"f".repeat(64)}]});
+    assert_eq!(
+        reads.submit("studio", "upkeep.apply", exact),
+        Err(Rejected::NotSent("unsupported_operation"))
+    );
+    assert!(reads.submissions().is_empty());
+    assert!(sent(&mut reads).is_empty());
 }

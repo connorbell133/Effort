@@ -22,6 +22,7 @@ fn listing(host: &str, name: &str, effort: bool) -> Listing {
         project_name: None,
         last_activity: None,
         project_lead: false,
+        signals: Default::default(),
         live: true,
     }
 }

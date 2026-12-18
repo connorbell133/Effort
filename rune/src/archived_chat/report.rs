@@ -265,13 +265,14 @@ pub(crate) fn panel(
             crate::code_block::view::block(
                 s,
                 format!("{}:{view}", target.key("file-source-frame")),
-                Some(target.key("file-source-code")),
+                crate::code_block::view::Surface::File {
+                    source_key: Some(target.key("file-source-code")),
+                },
                 0,
                 language,
                 body,
                 true,
                 &context,
-                "File pane",
                 p,
             )
         },
@@ -386,13 +387,12 @@ fn report_markdown(
             ] => crate::code_block::view::block(
                 s,
                 format!("{}:{view}:{ordinal}", target.key("file-code-block")),
-                None,
+                crate::code_block::view::Surface::File { source_key: None },
                 ordinal,
                 language,
                 code,
                 *settled,
                 context,
-                "File pane",
                 p,
             ),
             _ => prose(source),
