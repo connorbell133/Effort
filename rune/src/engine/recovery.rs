@@ -21,7 +21,10 @@ const JOURNALED: [(&str, &[&str]); 8] = [
     ("burst.create", &["effort", "name"]),
     ("notes.append", &["effort"]),
     ("queue.start", &["effort", "name", "expectedQueueId"]),
-    ("upkeep.apply", &["effort", "action"]),
+    (
+        "upkeep.apply",
+        &["effort", "action", "block", "exactBlock", "expected"],
+    ),
     ("effort.create", &["name"]),
     ("effort.init", &["session"]),
     ("project.lead.open", &[]),
@@ -38,14 +41,41 @@ pub(super) fn kept(op: &str) -> Option<&'static [&'static str]> {
         .map(|(_, fields)| *fields)
 }
 
+/// Exact retirement's owner preview always returns one SHA-256 resource and fingerprint.
+/// Retain that selection so the journal can verify the returned outcome after dispatch.
+pub(super) fn exact_upkeep_resource(params: &Map<String, Value>) -> Option<&str> {
+    if params.get("action")?.as_str()? != "retire"
+        || !params.get("exactBlock")?.as_bool()?
+        || !super::valid_block_id(params.get("block")?.as_str()?)
+    {
+        return None;
+    }
+    let [resource] = params.get("expected")?.as_array()?.as_slice() else {
+        return None;
+    };
+    let id = resource["id"].as_str()?;
+    let fingerprint = resource["fingerprint"].as_str()?;
+    if resource.as_object()?.len() != 2
+        || !super::valid_fingerprint(id)
+        || !super::valid_fingerprint(fingerprint)
+    {
+        return None;
+    }
+    Some(id)
+}
+
 pub(super) fn inspect_fields(op: &str, params: &Map<String, Value>) -> Value {
     let fields = kept(op).unwrap_or_default();
+    let retain_exact = op == "upkeep.apply" && exact_upkeep_resource(params).is_some();
     Value::Object(
         fields
             .iter()
             .filter_map(|&f| {
-                let value = params.get(f).filter(|v| v.is_string())?;
-                Some((f.to_owned(), value.clone()))
+                let value = params.get(f)?;
+                if op == "upkeep.apply" && matches!(f, "block" | "exactBlock" | "expected") {
+                    return retain_exact.then(|| (f.to_owned(), value.clone()));
+                }
+                value.is_string().then(|| (f.to_owned(), value.clone()))
             })
             .collect(),
     )
@@ -191,6 +221,35 @@ pub(super) fn answered(submission: &Submission, result: &Value) -> State {
         "block.send" => result["status"] == "delivered",
         "notes.append" => result.is_array(),
         "queue.start" => result.is_string(),
+        // Exact retirement can settle only the one owner resource the original preview selected.
+        "upkeep.apply" if submission.params["exactBlock"] == true => {
+            let expected = submission
+                .params
+                .as_object()
+                .and_then(exact_upkeep_resource);
+            let resource = result["resources"].as_array().and_then(|resources| {
+                let [resource] = resources.as_slice() else {
+                    return None;
+                };
+                Some(resource)
+            });
+            let valid = result["lines"]
+                .as_array()
+                .is_some_and(|lines| lines.iter().all(Value::is_string))
+                && expected.is_some()
+                && resource.is_some_and(|resource| {
+                    resource["id"].as_str() == expected
+                        && resource["label"].is_string()
+                        && matches!(
+                            resource["status"].as_str(),
+                            Some("applied" | "stale" | "kept" | "failed")
+                        )
+                });
+            if !valid {
+                return State::InspectStatus;
+            }
+            true
+        }
         // Its per-resource statuses are the outcome, applied or not.
         "upkeep.apply" => result["lines"].is_array() && result["resources"].is_array(),
         _ => false,

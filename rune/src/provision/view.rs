@@ -165,7 +165,7 @@ pub fn project_picker(s: &Shell, p: &Palette) -> El {
     stack.child(menu)
 }
 
-pub fn page(s: &Shell, pane: El, inset: f32, p: &Palette) -> El {
+pub fn page(s: &Shell, pane: El, inset: f32, window: f32, p: &Palette) -> El {
     let (title, body) = match &s.nav.selection {
         Selection::NewEffort(_) => ("New effort", new_effort(s, p)),
         Selection::Project(project, lead) => (
@@ -174,7 +174,7 @@ pub fn page(s: &Shell, pane: El, inset: f32, p: &Palette) -> El {
             } else {
                 "Project dashboard"
             },
-            project_page(s, project, *lead, p),
+            project_page(s, project, *lead, window < 640.0, p),
         ),
         _ => unreachable!("only provisioning pages use this view"),
     };
@@ -267,19 +267,28 @@ fn field(
 
 fn new_effort(s: &Shell, p: &Palette) -> El {
     let form = &s.provision.form;
-    let enabled = s.can_start();
+    let problem = s.start_problem();
+    let help = "Validate the directory on this Mac and start the named effort with the shown orchestrator.";
     let start = action_surface(
         "new-effort-start",
         "Start effort",
-        "Validate the directory on this Mac and start the named effort with the shown orchestrator.",
-        enabled,
-        &Palette { fg: p.bg, ..p.clone() },
+        problem.map_or_else(|| help.to_owned(), |reason| format!("{help} {reason}")),
+        problem.is_none(),
+        &Palette {
+            fg: p.bg,
+            ..p.clone()
+        },
     )
     .fill(p.fg)
     .hover_fill(p.fg.alpha(0.90))
     .gap(8.0)
     .child(icon(&theme::PLUS, 16.0).color(p.bg).a11y_hidden())
-    .child(text("Start effort").font(SM_MEDIUM).color(p.bg).a11y_hidden())
+    .child(
+        text("Start effort")
+            .font(SM_MEDIUM)
+            .color(p.bg)
+            .a11y_hidden(),
+    )
     .on_press(|s: &mut Shell| s.start_effort());
     // NewEffortPane: the page's padding is outside the max-w-md form.
     col()
@@ -498,7 +507,7 @@ fn orchestrator(s: &Shell, p: &Palette) -> El {
     options
 }
 
-fn project_page(s: &Shell, project: &ProjectRef, lead: bool, p: &Palette) -> El {
+fn project_page(s: &Shell, project: &ProjectRef, lead: bool, narrow: bool, p: &Palette) -> El {
     let members: Vec<_> = s
         .dashboard
         .portfolio
@@ -517,20 +526,21 @@ fn project_page(s: &Shell, project: &ProjectRef, lead: bool, p: &Palette) -> El 
         .px(24.0)
         .pt(24.0)
         .pb(48.0)
-        .gap(24.0)
-        .child(
-            text(name.to_owned())
-                .font(BASE_SEMIBOLD)
-                .color(p.fg)
-                .role("heading"),
-        )
-        .child(
-            text(format!("{} · {}", project.root, project.host))
-                .font(XS)
-                .color(p.muted)
-                .wrap(),
-        );
+        .gap(24.0);
     if lead {
+        body = body
+            .child(
+                text(name.to_owned())
+                    .font(BASE_SEMIBOLD)
+                    .color(p.fg)
+                    .role("heading"),
+            )
+            .child(
+                text(format!("{} · {}", project.root, project.host))
+                    .font(XS)
+                    .color(p.muted)
+                    .wrap(),
+            );
         if let Some(member) = members
             .iter()
             .find(|member| member.project_lead && member.live)
@@ -564,6 +574,9 @@ fn project_page(s: &Shell, project: &ProjectRef, lead: bool, p: &Palette) -> El 
             );
         }
     } else {
+        body = body.child(super::overview::attention(
+            s, project, name, &members, narrow, p,
+        ));
         let target = project.clone();
         let lead = project.clone();
         body = body.child(
@@ -639,17 +652,23 @@ fn project_page(s: &Shell, project: &ProjectRef, lead: bool, p: &Palette) -> El 
 }
 
 pub fn adopt_controls(s: &Shell, target: &Target, session: &Session, p: &Palette) -> El {
-    let enabled = s.can_adopt_session(target);
+    let problem = s.adopt_problem(target);
+    let enabled = problem.is_none();
     let target = target.clone();
+    let mut help = format!(
+        "Adopt the exact Rex session {} on {} as an effort.",
+        session.label.as_deref().unwrap_or(&session.name),
+        session.host
+    );
+    if let Some(reason) = problem {
+        help.push(' ');
+        help.push_str(reason);
+    }
     row()
         .key(target.key("make-effort"))
         .role("button")
         .label("Make this an effort")
-        .description(format!(
-            "Adopt the exact Rex session {} on {} as an effort.",
-            session.label.as_deref().unwrap_or(&session.name),
-            session.host
-        ))
+        .description(help)
         .aria_disabled(!enabled)
         .focusable(enabled)
         .press_on_return()

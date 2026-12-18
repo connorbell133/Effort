@@ -343,6 +343,7 @@ mod tests {
             action: Upkeep::Sweep,
             host: "local".into(),
             effort: "fixture".into(),
+            block: None,
             inputs: "".into(),
             lines: [
                 "would retire Worker A",

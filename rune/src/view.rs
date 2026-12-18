@@ -113,7 +113,7 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         if let Some(worker) = s.nav.worker(menu.0) {
             shell = shell.child(worker_menu(s, menu.0, menu.1, worker, &p));
         } else if menu.0.worker.is_none() {
-            shell = shell.child(row_menu(menu.0, menu.1, &p));
+            shell = shell.child(row_menu(s, menu.0, menu.1, &p));
         }
     }
     if let Some(menu) = s.dashboard.menu.as_ref().and_then(|t| {
@@ -163,6 +163,7 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
             why,
             "Could not send. The draft and its files are kept.",
             "Closes this notice. Nothing is sent.",
+            target.key("composer"),
             // Clears only the notice: the draft and its files stay, and nothing is sent.
             move |s: &mut Shell| {
                 s.operator.refused.remove(&dismiss);
@@ -182,7 +183,20 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
             &notice.why,
             "Dictation stopped. The draft is kept as it was.",
             "Closes this notice. The draft is kept.",
+            notice.target.key("composer"),
             |s: &mut Shell| s.mic.notice = None,
+            &p,
+        ));
+    } else if let Some(notice) = &s.open_rex.notice {
+        shell = shell.child(toast(
+            &notice.target,
+            "open-in-rex-error",
+            "Could not open in Rex",
+            &notice.why,
+            "Open in Rex failed for the selected local block.",
+            "Closes this notice and returns focus to the Open in Rex control or its row.",
+            notice.focus.clone(),
+            |s: &mut Shell| s.open_rex.notice = None,
             &p,
         ));
     }
@@ -403,6 +417,7 @@ fn sidebar_toggle(shown: bool, size: f32, p: &Palette) -> El {
         )
         .checked(shown)
         .focusable(true)
+        .press_on_return()
         .focus_ring(2.0, -2.0, p.ring)
         .hover_fill(p.accent)
         .on_press(|s: &mut Shell, tx: &mut Tx| {
@@ -481,13 +496,21 @@ fn history_button(back: bool, can: bool, p: &Palette) -> El {
             "Opens again what Go back left (⌘]).",
         )
     };
+    let help = if can {
+        what.to_owned()
+    } else if back {
+        format!("{what} No previous view is available.")
+    } else {
+        format!("{what} No next view is available.")
+    };
     let el = row()
         .key(key)
         .role("button")
         .label(label)
-        .description(what)
+        .description(help)
         .aria_disabled(!can)
         .focusable(can)
+        .press_on_return()
         .hover_fill(if can {
             p.accent
         } else {
@@ -791,9 +814,15 @@ fn session_row(
 ///
 /// The first item takes focus either way; its `bg-accent` highlight shows only when the keyboard
 /// opened the menu (focus-visible), as Base UI highlights nothing on a pointer open.
-fn row_menu(target: &Target, session: &Session, p: &Palette) -> El {
+fn row_menu(s: &Shell, target: &Target, session: &Session, p: &Palette) -> El {
     let on = format!("{} on host {}", session.name, session.host);
     let close_to = target.key("session");
+    let description = format!("Opens the {on} effort's lead block in Rex.");
+    let lead = s
+        .dashboard
+        .home(target)
+        .and_then(|home| home.orchestrator.as_ref())
+        .map(|id| Target::worker(&target.host, &target.session, id));
     let sweep = menu_item(
         target.key("sweep"),
         "Sweep finished work…",
@@ -837,11 +866,13 @@ fn row_menu(target: &Target, session: &Session, p: &Palette) -> El {
             inset: false,
         })
         // `Sidebar.tsx`'s effort actions: Open in Rex (the lead's block), Sweep, then Archive.
-        .child(
+        .child(crate::worker_actions::open_rex::control(
+            s,
+            lead,
             menu_item(
                 target.key("open-in-rex"),
                 "Open in Rex",
-                format!("Opens the {on} effort's lead block in Rex. {UNAVAILABLE}"),
+                description.clone(),
                 &theme::REX,
                 p.fg,
                 // `RexIcon` is an image, so the item's `[&>svg]:opacity-80` does not dim it.
@@ -851,10 +882,12 @@ fn row_menu(target: &Target, session: &Session, p: &Palette) -> El {
                     rune::Color::BLACK
                 },
                 p,
-            )
-            // Out of the menu's focus order, which starts at Sweep.
-            .focusable(false),
-        )
+            ),
+            description,
+            target.key("session"),
+            true,
+            p,
+        ))
         .child(sweep.autofocus())
         // `MenuSeparator`: `mx-2 my-1 h-px bg-border`.
         .child(row().h(1.0).mx(8.0).my(4.0).fill(p.border).a11y_hidden())
@@ -942,23 +975,27 @@ fn worker_menu(s: &Shell, target: &Target, session: &Session, worker: &Worker, p
     let targets = s.worker_selection.targets(target, &session.workers);
     let multiple = targets.len() > 1;
     if !multiple {
-        let reason = if target.host == "local" {
-            "The local Rex app activation helper is not available in Rune."
-        } else {
-            "Open in Rex requires a connected local Rex app; this worker belongs to a remote host."
-        };
-        menu = menu.child(
+        let description = format!(
+            "Opens {} in {} on host {} in Rex.",
+            worker.name, session.name, session.host
+        );
+        menu = menu.child(crate::worker_actions::open_rex::control(
+            s,
+            Some(target.clone()),
             menu_item(
                 target.key("worker-open-in-rex"),
                 "Open in Rex",
-                format!("Opens {scope} in Rex. {reason}"),
+                description.clone(),
                 &theme::REX,
                 p.fg,
                 p.fg,
                 p,
-            )
-            .focusable(false),
-        );
+            ),
+            description,
+            target.key("worker"),
+            true,
+            p,
+        ));
     }
     let has_report = targets.iter().any(|t| {
         session.inbox.iter().any(|i| {
@@ -1060,24 +1097,69 @@ fn worker_menu(s: &Shell, target: &Target, session: &Session, worker: &Worker, p
             },
         ));
     }
-    let close_verb = |worker: &Worker| match worker.role.as_deref() {
-        Some("agent" | "recorder") => Some("Retire"),
-        Some("service" | "shell") => Some("Stop"),
-        _ => None,
-    };
+    let closable = crate::worker_actions::close_targets(&s.nav, target, &targets);
     let label = if multiple {
-        let count = targets
-            .iter()
-            .filter_map(|t| s.nav.worker(t))
-            .filter(|w| close_verb(w).is_some())
-            .count();
+        let count = closable.len();
         Some(format!("Retire {count} selected…"))
     } else {
-        close_verb(worker).map(|verb| format!("{verb}…"))
+        closable.first().map(|worker| format!("{}…", worker.verb))
     };
     if let Some(label) = label {
-        menu = menu.child(row().h(1.0).mx(8.0).my(4.0).fill(p.border).a11y_hidden())
-            .child(menu_item(target.key("worker-retire"), &label, format!("Closes the selected worker scope in {} on host {}. Exact-block confirmation and recovery are not available in this build.", session.name, session.host), &theme::POWER, p.destructive, p.destructive, p));
+        let recipients = closable
+            .iter()
+            .map(|worker| {
+                format!(
+                    "{} ({}, {}, {})",
+                    worker.name,
+                    worker.target.worker.as_deref().unwrap_or_default(),
+                    worker.role,
+                    worker.verb
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let single = if multiple { None } else { closable.first() };
+        let unavailable =
+            single.and_then(|close| crate::dashboard::worker_close_unavailable(s, close));
+        let description = if recipients.is_empty() {
+            format!(
+                "No selected worker can be closed in {} on host {}.",
+                session.name, session.host
+            )
+        } else {
+            let reason = if multiple {
+                "Closing multiple workers is not available in this build."
+            } else {
+                unavailable
+                    .unwrap_or("Opens an exact owner preview and confirmation before closing.")
+            };
+            format!(
+                "Closes {recipients} in {} on host {}. Chats and screens stay readable under Archived. Worktrees and branches stay for sweep. {reason}",
+                session.name, session.host
+            )
+        };
+        let item = menu_item(
+            target.key("worker-retire"),
+            &label,
+            description,
+            &theme::POWER,
+            p.destructive,
+            p.destructive,
+            p,
+        );
+        let item = if let Some(close) = single.filter(|_| unavailable.is_none()).cloned() {
+            item.aria_disabled(false)
+                .opacity(1.0)
+                .press_on_return()
+                .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                    crate::dashboard::open_worker_close(s, tx, &close);
+                })
+        } else {
+            item
+        };
+        menu = menu
+            .child(row().h(1.0).mx(8.0).my(4.0).fill(p.border).a11y_hidden())
+            .child(item);
     }
     menu
 }
@@ -1402,9 +1484,10 @@ fn sidebar_footer(s: &Shell, p: &Palette) -> El {
                 .role("button")
                 .label("Settings")
                 .description(
-                    "Opens Settings for an effort on its own host: its checkout policy and project setup.",
+                    "Opens Settings, starting with Appearance on this device. Includes local setup, connections, and the shown effort's settings.",
                 )
                 .focusable(true)
+                .press_on_return()
                 .focus_ring(2.0, -2.0, p.ring)
                 .hover_fill(p.row_hover)
                 .on_press(|s: &mut Shell, tx: &mut Tx| s.open_settings("settings", tx)),
@@ -1429,7 +1512,7 @@ fn conversation(s: &Shell, docked: bool, inset: f32, window: f32, zoom: f32, p: 
         .fill(p.bg);
     match &s.nav.selection {
         Selection::Project(..) | Selection::NewEffort(_) => {
-            crate::provision::page(s, pane, inset, p)
+            crate::provision::page(s, pane, inset, window, p)
         }
         Selection::None | Selection::AddProject => pane.child(header(None, docked, inset)).child(
             col().grow(1.0).center().child(
@@ -1486,7 +1569,7 @@ fn conversation(s: &Shell, docked: bool, inset: f32, window: f32, zoom: f32, p: 
                             .clip_corners([0.0; 4]),
                         )
                         .child(row().grow(1.0))
-                        .child(open_in_rex(target, session, worker, p))
+                        .child(open_in_rex(s, target, session, worker, p))
                         .children(crate::terminal::view::toggle(s, target, session, worker, p));
                     if let Some(shown) = shown {
                         bar = bar.child(checkout_chip(target, worker, shown, p));
@@ -1671,26 +1754,33 @@ fn checkout_chip(target: &Target, worker: &Worker, shown: &Presentation, p: &Pal
 
 /// ChatHeader's Open in Rex (`size="icon-xs" variant="ghost"`, `RexIcon` at `size-4`), which
 /// Effort shows for every live worker.
-fn open_in_rex(target: &Target, session: &Session, worker: &Worker, p: &Palette) -> El {
+fn open_in_rex(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &Palette) -> El {
     let description = format!(
-        "Opens the Rex block for {} in {} on host {}. {UNAVAILABLE}",
+        "Opens the Rex block for {} in {} on host {}.",
         worker.name, session.name, session.host
     );
-    icon_button(
-        row()
-            .key(target.key("open-in-rex"))
-            .role("button")
-            .label("Open in Rex")
-            .description(description)
-            .aria_disabled(true),
-        &theme::REX,
-        24.0,
-        16.0,
-        if p.dark {
-            rune::Color::WHITE
-        } else {
-            rune::Color::BLACK
-        },
+    crate::worker_actions::open_rex::control(
+        s,
+        Some(target.clone()),
+        icon_button(
+            row()
+                .key(target.key("open-in-rex"))
+                .role("button")
+                .label("Open in Rex")
+                .aria_disabled(true),
+            &theme::REX,
+            24.0,
+            16.0,
+            if p.dark {
+                rune::Color::WHITE
+            } else {
+                rune::Color::BLACK
+            },
+        ),
+        description,
+        target.key("open-in-rex"),
+        false,
+        p,
     )
 }
 
@@ -1710,6 +1800,7 @@ fn panel_toggle(docked: Option<bool>, pressed: bool, p: &Palette) -> El {
                 "Shows or hides the workspace panel: Session, Inbox, Work, Blocks and Bursts.",
             )
             .focusable(true)
+            .press_on_return()
             .focus_ring(2.0, -2.0, p.ring)
             .hover_fill(p.accent)
             .on_press(move |s: &mut Shell, tx: &mut Tx| {
@@ -2450,10 +2541,10 @@ fn toast(
     why: &str,
     what: &'static str,
     dismissing: &'static str,
+    close_to: String,
     dismiss: impl Fn(&mut Shell) + 'static,
     p: &Palette,
 ) -> El {
-    let close_to = target.key("composer");
     col()
         .key(target.key(name))
         .role("alert")
@@ -2975,6 +3066,7 @@ fn inbox_surface(s: &Shell, target: &Target, width: f32, p: &Palette) -> El {
             ))
             .expanded(s.operator.filter_menu == Some(n))
             .focusable(true)
+            .press_on_return()
             .focus_ring(2.0, -2.0, p.ring)
             .on_press(move |s: &mut Shell, _: &mut Tx| {
                 s.operator.filter_menu = (s.operator.filter_menu != Some(n)).then_some(n);

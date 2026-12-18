@@ -1,6 +1,7 @@
 //! Native project routes and owner-validated effort provisioning.
 
 mod add_project;
+mod overview;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -275,11 +276,27 @@ impl Shell {
         }
     }
 
+    fn launch_problem(&self, op: &str, read: &str) -> Option<&'static str> {
+        if self.provision.busy() {
+            return Some("An effort or project launch is already in progress.");
+        }
+        let Some(live) = self.live.as_ref() else {
+            return Some("No local Effort owner is connected.");
+        };
+        if let Err(code) = live.client.writable("local", op) {
+            return Some(match code {
+                "no_journal" => "The local recovery journal is unavailable.",
+                "unsupported_operation" => "The local Effort owner does not offer this operation.",
+                "unavailable" | "unknown_host" => "The local Effort owner or Rex is unavailable.",
+                _ => "The local Effort owner cannot perform this action.",
+            });
+        }
+        (!live.client.offers("local", read))
+            .then_some("The local Effort owner does not offer the required read operation.")
+    }
+
     fn launch_capable(&self, op: &str, read: &str) -> bool {
-        !self.provision.busy()
-            && self.live.as_ref().is_some_and(|live| {
-                live.client.writable("local", op).is_ok() && live.client.offers("local", read)
-            })
+        self.launch_problem(op, read).is_none()
     }
 
     fn name_problem(&self) -> Option<&'static str> {
@@ -326,13 +343,29 @@ impl Shell {
             .then_some("Enter an absolute working directory, starting with /.")
     }
 
+    fn start_problem(&self) -> Option<&'static str> {
+        if let Some(reason) = self.launch_problem("effort.create", "project.inspect") {
+            return Some(reason);
+        }
+        match (
+            self.provision.form.name.text.is_empty(),
+            self.provision.form.folder.text.is_empty(),
+        ) {
+            (true, true) => return Some("Enter a name and working directory."),
+            (true, false) => return Some("Enter a name."),
+            (false, true) => return Some("Enter a working directory."),
+            (false, false) => {}
+        }
+        self.name_problem()
+            .or_else(|| self.folder_problem())
+            .or_else(|| {
+                (!self.provision.choice_ready())
+                    .then_some("Choose a supported model and effort for the selected harness.")
+            })
+    }
+
     fn can_start(&self) -> bool {
-        self.launch_capable("effort.create", "project.inspect")
-            && !self.provision.form.name.text.is_empty()
-            && !self.provision.form.folder.text.is_empty()
-            && self.name_problem().is_none()
-            && self.folder_problem().is_none()
-            && self.provision.choice_ready()
+        self.start_problem().is_none()
     }
 
     fn start_effort(&mut self) {
@@ -361,14 +394,27 @@ impl Shell {
         self.inspect(IntentKind::Lead(project), params);
     }
 
+    fn adopt_problem(&self, target: &Target) -> Option<&'static str> {
+        if target.host != "local" {
+            return Some("This action is available only for a session on This Mac.");
+        }
+        if target.worker.is_some() {
+            return Some("Select the session to make it an effort.");
+        }
+        if let Some(reason) = self.launch_problem("effort.init", "call") {
+            return Some(reason);
+        }
+        match self.nav.session("local", &target.session) {
+            None => Some("The selected session is no longer available."),
+            Some(session) if session.kind != SessionKind::Plain => {
+                Some("The selected session is already an effort.")
+            }
+            Some(_) => None,
+        }
+    }
+
     pub fn can_adopt_session(&self, target: &Target) -> bool {
-        target.host == "local"
-            && target.worker.is_none()
-            && self.launch_capable("effort.init", "call")
-            && self
-                .nav
-                .session("local", &target.session)
-                .is_some_and(|s| s.kind == SessionKind::Plain)
+        self.adopt_problem(target).is_none()
     }
 
     pub fn adopt_session(&mut self, target: Target) {
