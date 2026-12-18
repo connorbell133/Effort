@@ -1,6 +1,8 @@
 //! Component fixtures through Rune's actual layout, paint snapshot, AX and event routing.
 use rune::a11y::Action;
-use rune::{Cx, El, Env, Key, KeyEvent, PaintCommand, Runtime, TextStyle, col, text};
+use rune::{
+    Cx, El, Env, Key, KeyEvent, Link, PaintCommand, Runtime, Span, TextStyle, col, rich, text,
+};
 use serde_json::Value;
 
 use crate::model::{Target, item_key};
@@ -246,6 +248,63 @@ fn rich_paint_preserves_styles_and_selectable_text_with_zoomed_typography() {
         rt.frame(0.0);
         assert_eq!(rt.selected_text().as_deref(), Some(prose.as_str()));
     }
+}
+
+#[test]
+fn inline_code_reserves_chip_padding_without_changing_text_or_link_ids() {
+    const SOURCE: &str =
+        "left `inline` [docs](https://example.com/one) and [docs](https://example.com/two).";
+    const VISIBLE: &str = "left inline docs and docs.";
+    let mut control = Runtime::new(
+        (),
+        |_, _| {
+            let p = Palette::new(true);
+            col().padding(12.0).w_full().child(
+                rich(
+                    VISIBLE,
+                    vec![
+                        Span::new(5, 11).mono().size(14.0 * 0.85).color(p.fg),
+                        Span::new(12, 16).color(p.info),
+                        Span::new(21, 25).color(p.info),
+                    ],
+                )
+                .font(crate::theme::MESSAGE)
+                .color(p.fg)
+                .wrap()
+                .link(Link::new(12..16, "first").href("https://example.com/one"))
+                .link(Link::new(21..25, "second").href("https://example.com/two")),
+            )
+        },
+        (640.0, 700.0),
+        Env::new(true, 1.0),
+    );
+    control.frame(0.0);
+    let mut rt = runtime(SOURCE, true, 1.0, 13.0, false);
+    let padded = rt.accessibility_json();
+    let unpadded = control.accessibility_json();
+    let link_bounds = |tree: &Value, key: &str| {
+        let node = nodes(tree).into_iter().find(|n| n["key"] == key).unwrap();
+        assert_eq!(node["role"], "link");
+        let bounds = node["bounds"].as_array().unwrap();
+        [0, 1, 2, 3].map(|n| bounds[n].as_f64().unwrap() as f32)
+    };
+    let link_root = item_key("transcript-link", &target("local"), MESSAGE);
+    let offsets = SOURCE.match_indices("[docs]").map(|(offset, _)| offset);
+    for (offset, control_key) in offsets.zip(["first", "second"]) {
+        let actual = link_bounds(&padded, &format!("{link_root}:{offset}"));
+        let prior = link_bounds(&unpadded, control_key);
+        // Two sides of 0.35em padding plus the transparent 1pt border on each side.
+        // Rune quantizes the layout advance to device pixels at this fixture's scale.
+        let padding = 2.0 * (14.0 * 0.85 * 0.35 + 1.0);
+        assert!((actual[0] - prior[0] - padding).abs() <= 0.5);
+        near(actual[1], prior[1]);
+        near(actual[2], prior[2]);
+    }
+    let key = format!("{}:0", root("local"));
+    assert_eq!(element(&rt, &key).text.as_deref(), Some(VISIBLE));
+    rt.update(|_, tx| tx.select_all_text(key.clone()));
+    rt.frame(0.0);
+    assert_eq!(rt.selected_text().as_deref(), Some(VISIBLE));
 }
 
 #[test]

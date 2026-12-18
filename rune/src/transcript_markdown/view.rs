@@ -5,7 +5,7 @@
 use std::cell::Cell;
 
 use rune::tok::TextStyle;
-use rune::{Color, El, Link, LinkPaint, Span, Tx, col, el, rich, row, text};
+use rune::{Color, El, Link, LinkPaint, Span, SpanBox, Tx, col, el, rich, row, text};
 
 use crate::model::{Target, item_key};
 use crate::theme::{MESSAGE, Palette};
@@ -236,11 +236,7 @@ impl Context<'_> {
             if styled.style.code {
                 // Inline code is relative to the surrounding sentence; the saved absolute code
                 // size belongs to the fenced-code callback. Rune uses the saved global Mono slot.
-                span = span
-                    .mono()
-                    .size(font.size * 0.85)
-                    .color(foreground)
-                    .bg(foreground.alpha(0.10), font.size * 0.35);
+                span = span.mono().size(font.size * 0.85).color(foreground);
             }
             spans.push(span);
         }
@@ -273,11 +269,27 @@ impl Context<'_> {
             );
             actions.push((access.id, destination));
         }
+        // ChatMarkdown's inline code uses 0.1em / 0.35em padding, a transparent
+        // 1pt border and a 0.25rem radius. SpanBox reserves this space in the
+        // shaped line while keeping the original byte ranges and selection.
+        let code_size = font.size * 0.85;
+        let code_box = SpanBox::new()
+            .bg(foreground.alpha(0.10))
+            .pad(code_size * 0.35 + 1.0)
+            .vpad(code_size * 0.10 + 1.0)
+            .radius(4.0);
         let mut view = rich(content.text, spans)
             .font(font)
             .color(foreground)
             .wrap()
             .selectable(true)
+            .span_boxes(
+                content
+                    .styles
+                    .iter()
+                    .filter(|span| span.style.code)
+                    .map(|span| (span.range.clone(), code_box)),
+            )
             .strikes(
                 content
                     .styles
