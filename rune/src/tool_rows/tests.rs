@@ -160,6 +160,7 @@ fn activity_controls_expose_disclosure_state_and_fit_renderer_geometry() {
             let example = tool(&messages[2]).unwrap();
             let target = Target::worker("local", "effort", "block:shared");
             let group = Group {
+                first_message: 1,
                 entries: vec![("read:1", &read), ("example:2", &example)],
                 collapsible: true,
             };
@@ -314,4 +315,135 @@ fn assistant_metadata_is_reserved_before_each_work_group() {
     rt.frame(0.0);
     assert_eq!(gap(&rt, &last_in_first, &prose(4)), 14.0);
     assert_eq!(gap(&rt, &prose(4), &second), 40.0);
+}
+
+#[test]
+fn repeated_tool_help_identifies_the_exact_message_and_namesake_worker() {
+    use crate::Shell;
+    use crate::model::{Session, SessionKind, Worker};
+    use crate::tests::{node, tree};
+    use crate::theme::Palette;
+    use crate::transcript_rows::Width;
+    use rune::{Env, Runtime, col};
+    use serde_json::json;
+
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/rune/transcript-tool-metadata.json"
+    ))
+    .unwrap();
+    let mut descriptions = HashSet::new();
+    for scope in fixture["targets"].as_array().unwrap() {
+        let field = |name: &str| scope[name].as_str().unwrap();
+        let target = Target::worker(field("host"), field("effort"), field("worker"));
+        let worker = Worker {
+            id: field("worker").into(),
+            name: fixture["workerName"].as_str().unwrap().into(),
+            ..Worker::default()
+        };
+        let session = Session {
+            host: target.host.clone(),
+            id: target.session.clone(),
+            name: fixture["effortName"].as_str().unwrap().into(),
+            label: None,
+            kind: SessionKind::Effort,
+            workers: vec![worker.clone()],
+            inbox: vec![],
+        };
+        let records = fixture["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|record| {
+                let id = &record[1];
+                if record[0] == "output" {
+                    return json!({"id": id, "role": "output", "text": fixture["output"]});
+                }
+                let mut projection = fixture["tool"].clone();
+                if record[0] == "attached" {
+                    projection["actions"] = json!([{
+                        "action": "note", "effort": target.session, "by": field("worker"),
+                        "at": fixture["at"], "text": "Synthetic action annotation."
+                    }]);
+                }
+                json!({
+                    "id": id, "role": "tool", "text": "Bash", "at": fixture["at"],
+                    "tool": projection
+                })
+            })
+            .collect();
+
+        let view_target = target.clone();
+        let mut rt = Runtime::new(
+            Shell::from_fixture(),
+            move |s, _| {
+                col().children(crate::transcript_view::rows(
+                    s,
+                    &view_target,
+                    &session,
+                    &worker,
+                    Width::Desktop,
+                    &Palette::new(true),
+                ))
+            },
+            (1280.0, 820.0),
+            Env::new(true, 1.0),
+        );
+        let key = |purpose, id, suffix| format!("{}:{suffix}", item_key(purpose, &target, id));
+        let group_a = key("work-group", "alpha-1", "toggle");
+        let group_b = key("work-group", "beta-1", "toggle");
+        rt.update(|s, _| {
+            s.fixture_transcript(target.clone(), records);
+            // Seed open groups so the test inspects their children without pressing any control.
+            s.tool_rows.toggle(&group_a, &[]);
+            s.tool_rows.toggle(&group_b, &[]);
+        });
+        rt.frame(0.0);
+        let nodes = tree(&rt);
+        let group_a = node(&nodes, &group_a).unwrap();
+        let group_b = node(&nodes, &group_b).unwrap();
+        assert_eq!(group_a["name"], group_b["name"]);
+        let call_1 = node(&nodes, &key("work-entry", "alpha-1", "toggle")).unwrap();
+        let call_2 = node(&nodes, &key("work-entry", "alpha-2", "toggle")).unwrap();
+        assert_eq!(call_1["name"], call_2["name"]);
+        let output_1 = node(&nodes, &key("message", "summary-1", "output")).unwrap();
+        let output_2 = node(&nodes, &key("message", "summary-2", "output")).unwrap();
+        assert_eq!(output_1["name"], output_2["name"]);
+
+        let scope = format!(
+            "Namesake Worker in {} on host {} (worker ID {})",
+            field("effort"),
+            field("host"),
+            field("worker")
+        );
+        for (control, occurrence) in [
+            (group_a, "messages 1 through 2"),
+            (group_b, "messages 4 through 5"),
+            (call_1, "message 1"),
+            (call_2, "message 2"),
+            (output_1, "message 3"),
+            (output_2, "message 6"),
+            (
+                node(&nodes, &key("work-entry", "latest", "toggle")).unwrap(),
+                "message 7",
+            ),
+            (
+                node(&nodes, &key("work-entry", "attached", "toggle")).unwrap(),
+                "message 8",
+            ),
+        ] {
+            assert_eq!(control["role"], "button");
+            let help = control["description"].as_str().unwrap();
+            assert!(help.contains(&format!(
+                "{scope}, {occurrence} in the displayed transcript"
+            )));
+            assert!(!help.contains("synthetic-input-marker"));
+            assert!(!help.contains("synthetic-result-marker"));
+            assert!(!help.contains("synthetic-summary-output-marker"));
+            assert!(
+                descriptions.insert(help.to_owned()),
+                "duplicate help: {help}"
+            );
+        }
+    }
+    assert_eq!(descriptions.len(), 32);
 }

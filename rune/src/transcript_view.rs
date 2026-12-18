@@ -231,6 +231,7 @@ pub fn rows(
         "{} in {} on host {}",
         worker.name, session.name, session.host
     );
+    let tool_scope = crate::tool_rows::view::transcript_scope(target, &worker.name);
     let available = available_targets(s);
     let open = &s.transcript_controls.open;
     let press: Press<Shell> = Rc::new({
@@ -282,7 +283,15 @@ pub fn rows(
                         .zip(line.tool.as_ref())
                         .filter(|_| model.action_work_entry)
                         .map(|(id, tool)| {
-                            crate::tool_rows::view::attached(s, target, id, tool, &context, p)
+                            crate::tool_rows::view::attached(
+                                s,
+                                target,
+                                id,
+                                index,
+                                tool,
+                                &tool_scope,
+                                p,
+                            )
                         });
                     let lane = presentation::cards(&cards, attached, &context, open, &press, p);
                     if let Some(id) = id {
@@ -322,7 +331,7 @@ pub fn rows(
                         muted.info = p.muted;
                         markdown(&model.body, &muted)
                     });
-                    let disclosure = layout.output_disclosure(index, &context, open);
+                    let disclosure = layout.output_disclosure(index, &tool_scope, open);
                     presentation::special(model, muted, disclosure.as_ref(), &press, p)
                         .expect("the transcript row has a special renderer")
                 }
