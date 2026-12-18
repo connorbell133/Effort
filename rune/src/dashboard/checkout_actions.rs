@@ -261,9 +261,10 @@ pub(crate) fn menu(s: &Shell, p: &Palette) -> Option<El> {
             s.dashboard.checkout_menu = None;
             tx.focus(close_to.clone(), false);
         })
-        .min_w(128.0)
+        .min_w(160.0)
         .padding(4.0)
         .radius(8.0)
+        .backdrop_blur(rune::BackdropBlur::new(12.0).saturate(1.14))
         .fill(p.popover)
         .border(1.0, p.popover_border)
         .border_layout()
