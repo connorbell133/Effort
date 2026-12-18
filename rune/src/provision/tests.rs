@@ -283,6 +283,16 @@ fn recent_directories_follow_live_local_boards_and_can_be_picked_without_launchi
     let options = rect(&rt, "new-effort-recent-options");
     assert_eq!(options[2], pane[2]);
     assert_eq!(options[1], pane[1] + pane[3] + 4.0);
+    let option = "new-effort-recent:local:%2Ffixture%2Fatlas%2Ftools";
+    let [x, y, width, height] = rect(&rt, option);
+    let model = rect(&rt, "new-effort-model-panel");
+    assert!(y >= model[1] && y + height <= model[1] + model[3]);
+    assert_eq!(
+        rt.elements_at(x + width - 8.0, y + height / 2.0)
+            .iter()
+            .find_map(|hit| hit.key()),
+        Some(option)
+    );
     crate::tests::press(&mut rt, rune::Key::Down);
     crate::tests::press(&mut rt, rune::Key::Enter);
     let picked = node(&tree(&rt), "new-effort-dir").unwrap();

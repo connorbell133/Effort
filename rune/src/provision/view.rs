@@ -308,12 +308,14 @@ fn working_directory(s: &Shell, p: &Palette) -> El {
                 .focus_group_wrap(false)
                 .anchored_fit("new-effort-dir", Side::Bottom, Align::Start, 4.0)
                 .anchored_round()
+                // The renderer portals the popup above the form and its help text.
+                .raise()
                 .w_full()
                 .max_h(208.0)
                 .scroll(ScrollSpec::default())
                 .padding(4.0)
                 .radius(8.0)
-                .fill(p.popover)
+                .fill(p.popover.alpha(1.0))
                 .border(1.0, p.popover_border)
                 .border_layout()
                 .children(options.into_iter().map(|path| {
