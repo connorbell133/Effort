@@ -20,6 +20,7 @@ mod theme;
 mod tool_rows;
 mod transcript_markdown;
 mod view;
+mod worker_actions;
 
 use std::collections::HashMap;
 
@@ -35,8 +36,9 @@ pub struct Shell {
     drafts: HashMap<Target, TextEdit>,
     /// Where each transcript was left above its end, restored when it mounts again.
     scroll: HashMap<Target, f32>,
-    /// The effort row whose actions menu is open.
+    /// The effort or worker row whose actions menu is open.
     menu: Option<Target>,
+    worker_selection: worker_actions::WorkerSelection,
     /// The sidebar's `surface-grain` texture, decoded once, at 1x and as captured at 2x.
     grain: Pixels,
     grain_2x: Pixels,
@@ -105,6 +107,7 @@ impl Shell {
             drafts: HashMap::new(),
             scroll: HashMap::new(),
             menu: None,
+            worker_selection: Default::default(),
             live: None,
             changes: changes::Changes::default(),
             operator: operator::Operator::default(),
@@ -141,12 +144,19 @@ impl Shell {
         }
     }
 
-    /// Opens or closes an effort row's actions menu; closing returns focus to the row.
+    /// Opens or closes a sidebar row's actions menu; closing returns focus to the row.
     fn toggle_menu(&mut self, session: Target, tx: &mut Tx) {
         if self.menu.take().as_ref() != Some(&session) {
             self.menu = Some(session);
         } else {
-            tx.focus(session.key("session"), false);
+            tx.focus(
+                session.key(if session.worker.is_some() {
+                    "worker"
+                } else {
+                    "session"
+                }),
+                false,
+            );
         }
     }
 
@@ -178,6 +188,7 @@ impl Shell {
         self.global_setup.close_page();
         self.dismiss_archived_chat();
         self.settings = None;
+        self.clear_worker_selection();
         if self.nav.open_target() != Some(&target) {
             self.remember(tx);
         }
