@@ -1,0 +1,34 @@
+{
+  "root": "/fixture/atlas",
+  "boards": [
+    {
+      "host": "local", "name": "Atlas", "orchestrator": "block:lead",
+      "blocks": [
+        { "id": "block:lead", "name": "Lead", "role": "orchestrator", "state": "idle", "cwd": "/fixture/atlas/primary/", "since": "2026-12-01T00:00:00Z" },
+        { "id": "block:shell", "name": "Shell", "role": "shell", "state": "idle", "cwd": "/fixture/atlas/tools", "since": "2026-12-15T00:00:00Z" },
+        { "id": "block:service", "name": "Service", "role": "service", "state": "idle", "cwd": "/fixture/atlas/primary", "since": "2026-12-14T00:00:00Z" },
+        { "id": "block:burst", "name": "Burst", "role": "agent", "state": "idle", "cwd": "/fixture/atlas/burst", "since": "2026-12-17T00:00:00Z" }
+      ]
+    },
+    {
+      "host": "local", "name": "Other", "orchestrator": "block:other",
+      "blocks": [
+        { "id": "block:other", "name": "Lead", "role": "orchestrator", "state": "idle", "cwd": "/fixture/other/primary", "since": "2026-12-16T00:00:00Z" },
+        { "id": "block:other-shell", "name": "Shell", "role": "shell", "state": "idle", "cwd": "/fixture/other/service", "since": "2026-12-17T00:00:00Z" }
+      ]
+    },
+    {
+      "host": "studio", "name": "Atlas remote", "orchestrator": "block:remote",
+      "blocks": [
+        { "id": "block:remote", "name": "Remote Lead", "role": "orchestrator", "state": "idle", "cwd": "/fixture/atlas/studio", "since": "2026-12-17T00:00:00Z" }
+      ]
+    },
+    {
+      "host": "local", "name": "Parked", "orchestrator": "block:parked",
+      "blocks": [
+        { "id": "block:parked", "name": "Parked Lead", "role": "orchestrator", "state": "idle", "cwd": "/fixture/atlas/parked", "since": "2026-12-17T00:00:00Z" }
+      ]
+    }
+  ],
+  "expected": ["/fixture/atlas", "/fixture/atlas/primary", "/fixture/atlas/tools", "/fixture/other/primary", "/fixture/other/service"]
+}

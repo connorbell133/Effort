@@ -135,6 +135,8 @@ impl Home {
                         && b["verdict"]["stale_at"].is_null(),
                     unfinished: b["unfinished"].as_str().is_some_and(|u| !u.is_empty()),
                     role: string(&b["role"]),
+                    since: string(&b["since"]),
+                    cwd: string(&b["cwd"]),
                     ..Worker::default()
                 })
             })

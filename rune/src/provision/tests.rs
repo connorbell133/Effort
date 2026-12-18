@@ -230,3 +230,84 @@ fn project_picker_keeps_stable_siblings_and_selects_the_remote_namesake() {
     assert!(node(&nodes, "project-member:studio:Atlas").is_some());
     assert!(node(&nodes, "project-member:local:Atlas").is_none());
 }
+
+#[test]
+fn recent_directories_follow_live_local_boards_and_can_be_picked_without_launching() {
+    let mut rt = window_sized((1280.0, 900.0));
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/rune/project-recent-directories.json"
+    ))
+    .unwrap();
+    let root = fixture["root"].as_str().unwrap();
+    let key = json!(["local", root]).to_string();
+    let path = format!(
+        "/new?project={}",
+        encode(&json!(["local", key]).to_string())
+    );
+    rt.update(|s, tx| {
+        for board in fixture["boards"].as_array().unwrap() {
+            let home = crate::dashboard::home::Home::parse(board).unwrap();
+            let host = home.host.clone();
+            let name = home.name.clone();
+            s.dashboard.portfolio.push(crate::dashboard::Listing {
+                host: host.clone(),
+                name: name.clone(),
+                label: name.clone(),
+                effort: true,
+                project: (name != "Other").then(|| key.clone()),
+                project_name: None,
+                last_activity: None,
+                project_lead: false,
+                live: name != "Parked",
+            });
+            s.dashboard.homes.insert((host, name), home);
+        }
+        s.follow(&path, tx);
+    });
+    rt.frame(0.0);
+    let expected: Vec<String> = serde_json::from_value(fixture["expected"].clone()).unwrap();
+    assert_eq!(
+        read(&mut rt, |s| {
+            s.recent_folders()
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        }),
+        expected
+    );
+    act(&mut rt, "new-effort-dir", Action::Focus);
+    crate::tests::press(&mut rt, rune::Key::Down);
+    let list = node(&tree(&rt), "new-effort-recent-options").unwrap();
+    assert_eq!(list["role"], "list-box");
+    let pane = rect(&rt, "new-effort-dir");
+    let options = rect(&rt, "new-effort-recent-options");
+    assert_eq!(options[2], pane[2]);
+    assert_eq!(options[1], pane[1] + pane[3] + 4.0);
+    crate::tests::press(&mut rt, rune::Key::Down);
+    crate::tests::press(&mut rt, rune::Key::Enter);
+    let picked = node(&tree(&rt), "new-effort-dir").unwrap();
+    assert_eq!(picked["value"], "/fixture/atlas/primary");
+    assert!(node(&tree(&rt), "new-effort-recent-options").is_none());
+
+    act(&mut rt, "new-effort-recent-folders", Action::Click);
+    crate::tests::press(&mut rt, rune::Key::Escape);
+    assert!(node(&tree(&rt), "new-effort-recent-options").is_none());
+    assert_eq!(
+        node(&tree(&rt), "new-effort-dir").unwrap()["value"],
+        "/fixture/atlas/primary"
+    );
+    rt.update(|s, _| {
+        s.dashboard.portfolio.retain(|row| row.name != "Other");
+        s.provision.form.folder = TextEdit::new("tools");
+        s.provision.recent_menu = true;
+    });
+    rt.frame(0.0);
+    let nodes = tree(&rt);
+    assert!(node(&nodes, "new-effort-recent:/fixture/atlas/tools").is_some());
+    assert!(node(&nodes, "new-effort-recent:/fixture/atlas/primary").is_none());
+    assert!(read(&mut rt, |s| s
+        .recent_folders()
+        .iter()
+        .all(|path| !path.starts_with("/fixture/other"))));
+    assert!(read(&mut rt, |s| s.provision.submission.is_none()));
+}

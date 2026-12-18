@@ -1,4 +1,6 @@
-use rune::{El, ScrollSpec, TextEdit, Tx, col, icon, row, text, text_input};
+use rune::{
+    Align, El, Key, Mods, ScrollSpec, Side, TextEdit, Tx, col, icon, row, text, text_input,
+};
 
 use super::ProjectRef;
 use crate::Shell;
@@ -185,15 +187,7 @@ pub fn page(s: &Shell, pane: El, inset: f32, p: &Palette) -> El {
     )
 }
 
-fn field(
-    key: &str,
-    label: &str,
-    help: &str,
-    edit: &TextEdit,
-    lens: impl for<'a> Fn(&'a mut Shell) -> &'a mut TextEdit + 'static,
-    enabled: bool,
-    p: &Palette,
-) -> El {
+fn field(label: &str, help: &str, input: El, p: &Palette) -> El {
     col()
         .gap(6.0)
         .child(
@@ -202,27 +196,7 @@ fn field(
                 .color(p.fg)
                 .a11y_hidden(),
         )
-        .child(
-            text_input(edit, SM)
-                .key(key.to_owned())
-                .label(label.to_owned())
-                .description(help.to_owned())
-                .single_line()
-                // The renderer's small field is 26 px inside a 1 px input border.
-                .h(28.0)
-                .px(9.0)
-                .radius(8.0)
-                .fill(if p.dark {
-                    p.input.alpha(p.input.a * 0.32)
-                } else {
-                    p.bg
-                })
-                .border(1.0, p.input)
-                .border_layout()
-                .focus_ring(2.0, -2.0, p.ring)
-                .disabled(!enabled)
-                .on_edit(lens),
-        )
+        .child(input)
         .child(
             text(help.to_owned())
                 .font(XS)
@@ -232,8 +206,179 @@ fn field(
         )
 }
 
+fn field_input(
+    key: &str,
+    label: &str,
+    help: &str,
+    edit: &TextEdit,
+    lens: impl for<'a> Fn(&'a mut Shell) -> &'a mut TextEdit + 'static,
+    enabled: bool,
+    p: &Palette,
+) -> El {
+    text_input(edit, SM)
+        .key(key.to_owned())
+        .label(label.to_owned())
+        .description(help.to_owned())
+        .single_line()
+        // The renderer's small field is 26 px inside a 1 px input border.
+        .h(28.0)
+        .px(9.0)
+        .radius(8.0)
+        .fill(if p.dark {
+            p.input.alpha(p.input.a * 0.32)
+        } else {
+            p.bg
+        })
+        .border(1.0, p.input)
+        .border_layout()
+        .focus_ring(2.0, -2.0, p.ring)
+        .disabled(!enabled)
+        .on_edit(lens)
+}
+
+fn folder_option_key(path: &str) -> String {
+    format!("new-effort-recent:{path}")
+}
+
+fn working_directory(s: &Shell, p: &Palette) -> El {
+    let enabled = !s.provision.busy();
+    let dir = &s.provision.form.folder;
+    let recent = s.recent_folders();
+    let help = s
+        .folder_problem()
+        .unwrap_or("The absolute path where the orchestrator starts.");
+    let input = field_input(
+        "new-effort-dir",
+        "Working directory",
+        help,
+        dir,
+        |s| &mut s.provision.form.folder,
+        enabled,
+        p,
+    );
+    if recent.is_empty() || !enabled {
+        return field("Working directory", help, input, p);
+    }
+
+    let typed = dir.text.trim().to_lowercase();
+    let chosen = super::tidy_folder(&dir.text);
+    let show_all = typed.is_empty() || recent.contains(&chosen);
+    let options: Vec<_> = recent
+        .into_iter()
+        .filter(|path| show_all || path.to_lowercase().contains(&typed))
+        .collect();
+    let first = options.first().map(|path| folder_option_key(path));
+    let expanded = s.provision.recent_menu && !options.is_empty();
+    let field_group = col()
+        .key("new-effort-directory-suggestions")
+        .on_focus_within_change(|s: &mut Shell, within, _: &mut Tx| {
+            if !within {
+                s.provision.recent_menu = false;
+            }
+        })
+        .on_key(|s: &mut Shell, event: &rune::KeyEvent, tx: &mut Tx| {
+            if event.key != Key::Escape || !s.provision.recent_menu {
+                return false;
+            }
+            s.provision.recent_menu = false;
+            tx.focus_when_shown("new-effort-dir", true);
+            true
+        })
+        .child(
+            row()
+                .key("new-effort-dir-control")
+                .child(
+                    input
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .pr(30.0)
+                        .placeholder("Type a path, or pick a recent folder", p.muted)
+                        .on_press(|s: &mut Shell| s.provision.recent_menu = true)
+                        .on_key_preview(move |s: &mut Shell, event, tx: &mut Tx| {
+                            if event.key != Key::Down || event.mods != Mods::default() {
+                                return false;
+                            }
+                            let Some(first) = &first else { return false };
+                            s.provision.recent_menu = true;
+                            tx.focus_when_shown(first.clone(), true);
+                            true
+                        }),
+                )
+                .child(
+                    action_surface(
+                        "new-effort-recent-folders",
+                        "Recent working directories",
+                        "Show matching folders from live efforts on this Mac.",
+                        !options.is_empty(),
+                        p,
+                    )
+                    .expanded(expanded)
+                    .pin(Some(2.0), Some(2.0), None, None)
+                    .size(24.0, 24.0)
+                    .center()
+                    .px(0.0)
+                    .child(
+                        icon(&theme::CHEVRON_DOWN, 14.0)
+                            .color(p.muted)
+                            .a11y_hidden(),
+                    )
+                    .on_press(|s: &mut Shell, tx: &mut Tx| {
+                        s.provision.recent_menu = !s.provision.recent_menu;
+                        if s.provision.recent_menu {
+                            tx.focus_when_shown("new-effort-dir", false);
+                        }
+                    }),
+                ),
+        )
+        .children(expanded.then(|| {
+            col()
+                .key("new-effort-recent-options")
+                .role("listbox")
+                .label("Recent working directories")
+                .focus_group()
+                .focus_group_wrap(false)
+                .anchored_fit("new-effort-dir-control", Side::Bottom, Align::Start, 4.0)
+                .anchored_round()
+                .w_full()
+                .max_h(208.0)
+                .scroll(ScrollSpec::default())
+                .padding(4.0)
+                .radius(8.0)
+                .fill(p.popover)
+                .border(1.0, p.popover_border)
+                .border_layout()
+                .children(options.into_iter().map(|path| {
+                    let selected_path = path.to_owned();
+                    action_surface(
+                        folder_option_key(path),
+                        path,
+                        "Use this recent working directory.",
+                        true,
+                        p,
+                    )
+                    .role("option")
+                    .checked(path == chosen)
+                    .h(28.0)
+                    .child(
+                        text(path.to_owned())
+                            .font(XS)
+                            .color(p.fg)
+                            .truncate()
+                            .a11y_hidden(),
+                    )
+                    .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                        s.pick_recent_folder(&selected_path, tx)
+                    })
+                }))
+        }));
+    field("Working directory", help, field_group, p)
+}
+
 fn new_effort(s: &Shell, p: &Palette) -> El {
     let form = &s.provision.form;
+    let name_help = s.name_problem().unwrap_or(
+        "The Rex session's label. Starts with a letter or digit, then letters, digits, spaces, _ . - (no slash), 64 at most.",
+    );
     let enabled = s.can_start();
     let start = action_surface(
         "new-effort-start",
@@ -263,20 +408,39 @@ fn new_effort(s: &Shell, p: &Palette) -> El {
                 .max_w(448.0)
                 .self_center()
                 .gap(20.0)
-                .child(text("Start a Rex session with an orchestrator in your project.").font(SM).color(p.muted).wrap())
+                .child(
+                    text("Start a Rex session with an orchestrator in your project.")
+                        .font(SM)
+                        .color(p.muted)
+                        .wrap(),
+                )
                 .child(
                     col()
                         .key("new-effort-fields")
                         .gap(16.0)
-                        .child(field("new-effort-name", "Name",
-                            s.name_problem().unwrap_or("The Rex session's label. Starts with a letter or digit, then letters, digits, spaces, _ . - (no slash), 64 at most."),
-                            &form.name, |s| &mut s.provision.form.name, !s.provision.busy(), p))
-                        .child(field("new-effort-dir", "Working directory",
-                            s.folder_problem().unwrap_or("The absolute path where the orchestrator starts."),
-                            &form.folder, |s| &mut s.provision.form.folder, !s.provision.busy(), p))
+                        .child(field(
+                            "Name",
+                            name_help,
+                            field_input(
+                                "new-effort-name",
+                                "Name",
+                                name_help,
+                                &form.name,
+                                |s| &mut s.provision.form.name,
+                                !s.provision.busy(),
+                                p,
+                            ),
+                            p,
+                        ))
+                        .child(working_directory(s, p))
                         .child(orchestrator(s, p)),
                 )
-                .child(row().key("new-effort-submit-row").justify_end().child(start))
+                .child(
+                    row()
+                        .key("new-effort-submit-row")
+                        .justify_end()
+                        .child(start),
+                )
                 .children(status(s, p)),
         )
 }
