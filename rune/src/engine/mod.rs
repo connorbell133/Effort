@@ -9,6 +9,7 @@ pub mod config;
 pub mod connections;
 mod installed;
 pub mod recovery;
+pub mod run_window;
 pub mod transport;
 mod writes;
 
@@ -166,6 +167,47 @@ impl Read {
     }
 }
 
+/// Project attention is projected from the owner's portfolio, including efforts whose Board
+/// has not been opened. The Board and portfolio share the same inbox item identities.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProjectSignals {
+    pub archived: bool,
+    pub problems: Vec<String>,
+    pub ready: u64,
+    pub needs_you: u64,
+    pub inbox: Option<Vec<InboxItem>>,
+}
+
+impl ProjectSignals {
+    pub fn from_portfolio(row: &Value) -> Self {
+        Self {
+            archived: row["archived"].as_bool() == Some(true)
+                || row["archived"].as_str().is_some_and(|at| !at.is_empty()),
+            problems: row["problems"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(string)
+                .collect(),
+            ready: row["merge_ready"].as_u64().unwrap_or_default(),
+            needs_you: row["needs_you"].as_u64().unwrap_or_default(),
+            inbox: row["inbox"]
+                .is_array()
+                .then(|| board::inbox(&row["inbox"]))
+                .flatten(),
+        }
+    }
+
+    pub fn actionable(&self) -> u64 {
+        self.inbox.as_ref().map_or(self.needs_you, |items| {
+            items
+                .iter()
+                .filter(|item| item.kind != crate::model::InboxKind::Done && item.actionable)
+                .count() as u64
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionRow {
     /// The engine's effort selector.
@@ -180,6 +222,7 @@ pub struct SessionRow {
     pub project_name: Option<String>,
     pub last_activity: Option<String>,
     pub project_lead: bool,
+    pub signals: ProjectSignals,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -382,6 +425,8 @@ struct Link {
     peer_setup: Option<bool>,
     peer_setup_read: Option<(u64, connections::Selector)>,
     rex_up: bool,
+    /// Invalidates a Run still waiting for its durable receipt when this link goes away.
+    run_epoch: u64,
     /// Never reset, so a reply from an earlier connection matches nothing.
     last_id: u64,
     pending: HashMap<u64, (Read, u64)>,
@@ -433,6 +478,7 @@ pub struct Reads {
     outgoing: Vec<(String, String)>,
     journal: Option<recovery::Journal>,
     held: Vec<writes::Held>,
+    local_run_owner: Option<String>,
 }
 
 impl Reads {
@@ -441,8 +487,14 @@ impl Reads {
     }
 
     pub fn new(hosts: impl IntoIterator<Item = String>) -> Self {
+        let links: HashMap<_, _> = hosts.into_iter().map(|h| (h, Link::default())).collect();
+        let local_run_owner = links
+            .contains_key("local")
+            .then(run_window::local_owner)
+            .flatten();
         Self {
-            links: hosts.into_iter().map(|h| (h, Link::default())).collect(),
+            links,
+            local_run_owner,
             ..Self::default()
         }
     }
@@ -857,6 +909,7 @@ impl Reads {
             return vec![];
         };
         link.ping = None;
+        link.run_epoch = link.run_epoch.wrapping_add(1);
         link.connection_inventory = None;
         link.operations.clear();
         link.archive_transcript_scope = false;
@@ -916,6 +969,7 @@ impl Reads {
                 vec![]
             }
             HostStatus::Ready if !up => {
+                link.run_epoch = link.run_epoch.wrapping_add(1);
                 // Rex-dependent reads in flight can no longer be answered.
                 for board in link.boards.values_mut() {
                     board.disconnected(Disconnect::Rex);
@@ -1472,6 +1526,7 @@ fn sessions(result: &Value) -> Option<(Vec<SessionRow>, HashSet<String>)> {
                 project_name: string(&s["projectName"]),
                 last_activity: string(&s["last_activity"]),
                 project_lead: s["isProjectLead"] == true,
+                signals: ProjectSignals::from_portfolio(s),
             })
         })
         .collect::<Option<Vec<_>>>()?;

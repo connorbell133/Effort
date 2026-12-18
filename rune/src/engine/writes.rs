@@ -5,8 +5,10 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
+use crate::model::Target;
+
 use super::recovery::{self, Class, Journal, Persisted, Rejected, State, Store, Submission};
-use super::{HostStatus, Link, Reads, Update};
+use super::{HostStatus, Link, Reads, Update, run_window};
 
 pub(super) struct Flight {
     submission: String,
@@ -26,6 +28,7 @@ pub(super) struct Held {
     op: String,
     params: Value,
     flight: Flight,
+    run_scope: Option<(u64, String)>,
 }
 
 impl Link {
@@ -66,10 +69,16 @@ impl Reads {
             return vec![];
         }
         for held in ready {
-            let usable = self
-                .links
-                .get(&held.host)
-                .map(|link| link.can_write(&held.op, held.flight.needs_rex));
+            let usable = self.links.get(&held.host).map(|link| {
+                link.can_write(&held.op, held.flight.needs_rex)?;
+                if let Some((epoch, owner)) = &held.run_scope {
+                    if *epoch != link.run_epoch || self.local_run_owner.as_ref() != Some(owner) {
+                        return Err("owner_changed");
+                    }
+                    link.can_target(held.params["effort"].as_str().ok_or("invalid_params")?)?;
+                }
+                Ok(())
+            });
             match (written, usable) {
                 (true, Some(Ok(()))) => self.send(&held.host, &held.op, &held.params, held.flight),
                 // Never dispatched, so it is known not to have run.
@@ -113,7 +122,55 @@ impl Reads {
     /// Journals the write, then queues it for `host` and no other, and returns the submission's
     /// ID, which a receipted write also carries as `requestId`. Only the journaled operations
     /// are accepted. An error means nothing was sent.
-    pub fn submit(&mut self, host: &str, op: &str, mut params: Value) -> Result<String, Rejected> {
+    pub fn submit(&mut self, host: &str, op: &str, params: Value) -> Result<String, Rejected> {
+        if op == run_window::RUN {
+            return Err(Rejected::NotSent("unbound_run"));
+        }
+        self.submit_scoped(host, op, params, None)
+    }
+
+    pub fn run_writable(&self, target: &Target) -> Result<(), &'static str> {
+        if target.host != "local" || target.worker.is_none() {
+            return Err("local_worker_required");
+        }
+        self.local_run_owner.as_ref().ok_or("owner_unknown")?;
+        self.writable(&target.host, run_window::RUN)?;
+        let link = self.links.get(&target.host).ok_or("unknown_host")?;
+        link.can_write(run_window::LOOKUP, false)?;
+        link.can_target(&target.session)?;
+        Ok(())
+    }
+
+    pub fn submit_run(
+        &mut self,
+        target: &Target,
+        fence: &str,
+        command: &str,
+        require_cwd: bool,
+    ) -> Result<String, Rejected> {
+        self.run_writable(target).map_err(Rejected::NotSent)?;
+        let owner = self
+            .local_run_owner
+            .clone()
+            .ok_or(Rejected::NotSent("owner_unknown"))?;
+        let block = target
+            .worker
+            .as_deref()
+            .ok_or(Rejected::NotSent("local_worker_required"))?;
+        let params = run_window::params(&target.session, block, command, require_cwd);
+        if !run_window::valid(&params) || fence.is_empty() || fence.len() > 8192 {
+            return Err(Rejected::NotSent("invalid_params"));
+        }
+        self.submit_scoped(&target.host, run_window::RUN, params, Some((fence, owner)))
+    }
+
+    fn submit_scoped(
+        &mut self,
+        host: &str,
+        op: &str,
+        mut params: Value,
+        run: Option<(&str, String)>,
+    ) -> Result<String, Rejected> {
         let not_sent = Rejected::NotSent;
         if recovery::provisioning(op) && (host != "local" || params["host"] != "local") {
             return Err(not_sent("local_only"));
@@ -136,10 +193,25 @@ impl Reads {
         {
             return Err(not_sent("invalid_params"));
         }
-        let inspect = recovery::inspect_fields(op, fields);
+        let mut inspect = recovery::inspect_fields(op, fields);
+        // Electron coalesces the same command for a worker even if its CWD display changes.
+        // The owner fingerprint still includes the exact requireCwd value we send.
+        let run_dedup = run.as_ref().map(|_| {
+            serde_json::json!({
+                "effort": params["effort"], "block": params["block"], "command": params["command"],
+            })
+        });
+        let dedup = run_dedup.as_ref().unwrap_or(&params);
         if let Some(open) = journal.entries.iter().find(|e| {
             !e.state.finished()
-                && (e.digest == recovery::digest(&e.id, host, op, &params)
+                && (e.digest == recovery::digest(&e.id, host, op, dedup)
+                    || run.as_ref().is_some_and(|(fence, _)| {
+                        e.op == run_window::RUN
+                            && e.host == host
+                            && e.params["effort"] == params["effort"]
+                            && e.params["block"] == params["block"]
+                            && e.params["fence"] == *fence
+                    })
                     || (op == "upkeep.apply"
                         && e.op == op
                         && e.host == host
@@ -149,12 +221,18 @@ impl Reads {
             return Err(Rejected::Unconfirmed(open.id.clone()));
         }
         let id = recovery::new_id().map_err(|_| not_sent("journal_failed"))?;
+        let run_scope = run.map(|(fence, owner)| {
+            inspect["fence"] = fence.into();
+            inspect["owner"] = owner.clone().into();
+            inspect["fingerprint"] = run_window::fingerprint(&params, &id).into();
+            (link.run_epoch, owner)
+        });
         journal.entries.push(Submission {
             id: id.clone(),
             host: host.into(),
             op: op.into(),
             params: inspect,
-            digest: recovery::digest(&id, host, op, &params),
+            digest: recovery::digest(&id, host, op, dedup),
             evidence: None,
             state: State::Sending,
         });
@@ -178,6 +256,7 @@ impl Reads {
                 op: op.into(),
                 params,
                 flight,
+                run_scope,
             }),
             Persisted::Done(_) => self.send(host, op, &params, flight),
         }
@@ -218,10 +297,16 @@ impl Reads {
         let (lookup, params) = recovery::receipt_query(entry).ok_or("no_receipt")?;
         let host = entry.host.clone();
         let needs_rex = recovery::operation(lookup).is_some_and(|(_, rex)| rex);
-        self.links
-            .get(&host)
-            .ok_or("unknown_host")?
-            .can_write(lookup, needs_rex)?;
+        let link = self.links.get(&host).ok_or("unknown_host")?;
+        link.can_write(lookup, needs_rex)?;
+        if lookup == run_window::LOOKUP {
+            link.can_target(params["effort"].as_str().ok_or("invalid_params")?)?;
+            if self.local_run_owner.as_deref() != entry.params["owner"].as_str()
+                || entry.params["owner"].as_str().is_none()
+            {
+                return Err("owner_changed");
+            }
+        }
         self.update(id, |e| e.state = State::Checking);
         let flight = Flight {
             submission: id.into(),

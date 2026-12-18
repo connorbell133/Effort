@@ -250,6 +250,7 @@ impl Shell {
             eprintln!("sending is off: {e}");
         }
         self.operator.use_marks(dir.join("inbox.json"));
+        self.changes.use_filter(dir.join("changes-filter.json"));
         self.sidebar.use_saved(dir.join("sidebar.json"));
         self.appearance.use_saved(dir.join("client-settings.json"));
         let notify = crate::settings::notifications::Prefs::read(self.appearance.saved());
