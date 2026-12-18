@@ -4,6 +4,8 @@
 # installed preview. Refuses a binary whose SHA-256 or compiled-in checkout path is not the expected one.
 #
 #   scripts/dogfood/bundle.sh BINARY SHA256 SOURCE_CHECKOUT OUT_DIR
+# Install the source checkout's desktop dependencies and build its client SDK first,
+# as for scripts/preview/package.sh.
 set -euo pipefail
 binary="${1:?Rune release binary}" want="${2:?its SHA-256}" source="${3:?checkout it was built from}" dir="${4:?output folder}"
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -14,8 +16,13 @@ app="$dir/$name.app"
 [[ ! -e "$app" ]] || fail "$app exists"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$binary" "$app/Contents/MacOS/effort-rune"
-here="$(cd -- "$(dirname -- "$0")" && pwd)"
-cp "$here/../../relay/host-relay.mjs" "$app/Contents/Resources/"
+cp "$source/LICENSE" "$source/rune/relay/host-relay.mjs" "$app/Contents/Resources/"
+# Match the installed preview's helper discovery, including both Ghostty WASM files.
+# The same checkout that produced the binary must provide its helpers.
+node "$source/rune/scripts/terminal/bundle.mjs" "$app/Contents/Resources/terminal"
+for resource in bridge.mjs ghostty-vt.wasm ghostty-callbacks.wasm; do
+  [[ -s "$app/Contents/Resources/terminal/$resource" ]] || fail "missing terminal resource $resource"
+done
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -47,4 +54,5 @@ cmp -s -i $((32 + $(otool -h "$tmp/a" | tail -1 | awk '{print $7}'))) "$tmp/a" "
 echo "binary $want (built from $source)"
 echo "bundled $(shasum -a 256 "$app/Contents/MacOS/effort-rune" | cut -d' ' -f1) at $app"
 echo "relay $(shasum -a 256 "$app/Contents/Resources/host-relay.mjs" | cut -d' ' -f1)"
+shasum -a 256 "$app/Contents/Resources/terminal/"{bridge.mjs,ghostty-vt.wasm,ghostty-callbacks.wasm}
 codesign -dv "$app" 2>&1 | grep -E "^Identifier|flags|CDHash="
