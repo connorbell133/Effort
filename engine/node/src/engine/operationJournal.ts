@@ -36,12 +36,14 @@ export function operationJournal<Kind extends string, Outcome>(operation: Kind, 
       const now = new Date().toISOString();
       return { version: 1, operation, host: hostname(), fingerprint, requestId, effort, createdAt: now, updatedAt: now, outcome };
     },
-    read(id: string): Record | null {
+    read(id: string, { requireIdentity = false } = {}): Record | null {
       const path = pathOf(id);
       try {
         const record = readJson(path) as Record;
         if (record.version !== 1 || (record.operation && record.operation !== operation))
           throw Error("This operation receipt uses an unsupported format.");
+        if (requireIdentity && (record.operation !== operation || typeof record.host !== "string" || !record.host))
+          throw Error("This operation receipt has no owner identity.");
         // The first launch receipts predate journal metadata. Keep their identities and outcomes.
         const time = record.createdAt ?? statSync(path).mtime.toISOString();
         return { ...record, operation, host: record.host ?? hostname(), createdAt: time, updatedAt: record.updatedAt ?? time };
