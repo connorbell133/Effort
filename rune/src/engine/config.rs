@@ -57,6 +57,16 @@ pub enum Call {
         request: u64,
         kind: SetupHarnessKind,
     },
+    Inspect {
+        request: u64,
+    },
+    SessionList {
+        request: u64,
+    },
+    LaunchAgents,
+    LaunchCatalog {
+        kind: String,
+    },
 }
 
 impl Call {
@@ -71,6 +81,10 @@ impl Call {
             Self::Incidents { .. } => "diagnostics.incidents.read",
             Self::HarnessSettings { .. } => "settings.global",
             Self::SetupSkills { .. } => "setup.skills",
+            Self::Inspect { .. } => "project.inspect",
+            Self::SessionList { .. } => "call",
+            Self::LaunchAgents => "settings.global",
+            Self::LaunchCatalog { .. } => "harness.catalog",
         }
     }
 }
@@ -98,6 +112,20 @@ pub enum Reply {
         request: u64,
         kind: SetupHarnessKind,
         available: bool,
+    },
+    Inspected {
+        request: u64,
+        key: String,
+    },
+    SessionList {
+        request: u64,
+        sessions: Vec<(String, String)>,
+    },
+    LaunchAgents(Vec<SettingRow>),
+    LaunchCatalog {
+        kind: String,
+        models: Vec<(String, String)>,
+        efforts: Vec<String>,
     },
     /// The engine refused the call, or this host cannot take it. Nothing was changed.
     Refused {
@@ -136,11 +164,12 @@ pub const SETTING_WRITES: [&str; 2] = ["settings.set", "settings.unset"];
 pub const SETUP_WRITE: &str = "project.config.update";
 /// Answered for the client's own host only, as the gateway's `browserLocalOnly` answers
 /// `projectConfig` and `projectConfigUpdate`: no client offers project setup on a connection (EFT-326).
-const OWN_HOST_ONLY: [&str; 4] = [
+const OWN_HOST_ONLY: [&str; 5] = [
     "project.config",
     SETUP_WRITE,
     "diagnostics.incidents.read",
     "setup.skills",
+    "project.inspect",
 ];
 
 impl Reads {
@@ -164,6 +193,37 @@ impl Reads {
             "",
             Call::SetupSkills { request, kind },
             json!({"kind":kind.as_str()}),
+        )
+    }
+
+    pub fn launch_agents(&mut self) -> Option<Update> {
+        self.config_call("local", "", Call::LaunchAgents, json!({}))
+    }
+
+    pub fn launch_catalog(&mut self, kind: &str) -> Option<Update> {
+        self.config_call(
+            "local",
+            "",
+            Call::LaunchCatalog { kind: kind.into() },
+            json!({"kind": kind}),
+        )
+    }
+
+    pub fn inspect_launch_folder(&mut self, request: u64, folder: &str) -> Option<Update> {
+        self.config_call(
+            "local",
+            "",
+            Call::Inspect { request },
+            json!({"host":"local","checkout":folder}),
+        )
+    }
+
+    pub fn list_adoptable_sessions(&mut self, request: u64) -> Option<Update> {
+        self.config_call(
+            "local",
+            "",
+            Call::SessionList { request },
+            json!({"method":"session.list"}),
         )
     }
 
@@ -335,6 +395,8 @@ impl Reads {
                 Call::Setup => project(result).map(Reply::Saved),
                 Call::Settings => setting_rows(result).map(Reply::Settings),
                 Call::Global => setting_rows(result).map(Reply::Global),
+                Call::LaunchAgents => setting_rows(result).map(Reply::LaunchAgents),
+                Call::LaunchCatalog { ref kind } => catalog(kind, result),
                 Call::Set { .. } | Call::Unset { .. } => setting_rows(result).map(Reply::Written),
                 Call::Incidents { request } => Some(Reply::Incidents {
                     request,
@@ -350,6 +412,26 @@ impl Reads {
                         available,
                     })
                 }
+                Call::Inspect { request } if result["host"] == "local" => result["key"]
+                    .as_str()
+                    .filter(|key| !key.trim().is_empty())
+                    .map(|key| Reply::Inspected {
+                        request,
+                        key: key.into(),
+                    }),
+                Call::Inspect { .. } => None,
+                Call::SessionList { request } => result["sessions"].as_array().and_then(|rows| {
+                    let sessions = rows
+                        .iter()
+                        .map(|row| {
+                            Some((
+                                row["session_id"].as_str()?.to_owned(),
+                                row["label"].as_str()?.to_owned(),
+                            ))
+                        })
+                        .collect::<Option<_>>()?;
+                    Some(Reply::SessionList { request, sessions })
+                }),
             };
             parsed.unwrap_or(Reply::Refused {
                 call,
@@ -370,6 +452,29 @@ impl Reads {
             .map(|(id, p)| config_update(host, &p.session, id, Reply::Lost { call: p.call }))
             .collect()
     }
+}
+
+fn catalog(kind: &str, result: &Value) -> Option<Reply> {
+    let models = result["models"]
+        .as_array()?
+        .iter()
+        .map(|row| {
+            Some((
+                row["id"].as_str()?.to_owned(),
+                row["label"].as_str()?.to_owned(),
+            ))
+        })
+        .collect::<Option<_>>()?;
+    let efforts = result["efforts"]
+        .as_array()?
+        .iter()
+        .map(|level| level.as_str().map(str::to_owned))
+        .collect::<Option<_>>()?;
+    Some(Reply::LaunchCatalog {
+        kind: kind.into(),
+        models,
+        efforts,
+    })
 }
 
 fn config_update(host: &str, session: &str, id: u64, reply: Reply) -> Update {
