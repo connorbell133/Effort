@@ -16,6 +16,8 @@ pub struct SettingRow {
     /// `effort`, `global`, `project`, `built-in` or empty.
     pub source: String,
     pub problem: String,
+    /// The group Settings → Effort shows the row in (`Effort`, `Burst`, …).
+    pub area: String,
 }
 
 /// `project.config`: the parts of a project's setup this build edits or shows.
@@ -319,6 +321,7 @@ fn setting_rows(result: &Value) -> Option<Vec<SettingRow>> {
                 value: row.get("value").cloned().unwrap_or(Value::Null),
                 source: row["source"].as_str().unwrap_or_default().to_owned(),
                 problem: row["problem"].as_str().unwrap_or_default().to_owned(),
+                area: row["area"].as_str().unwrap_or_default().to_owned(),
             })
         })
         .collect()

@@ -7,9 +7,10 @@
 #   b/  the connection "studio": Rune reaches it through EFFORT_RUNE_HOSTS, the renderer through
 #       a's burst.json `hosts` and b's own gateway.
 #
-#   stage.sh ENGINE_ENTRY PORT_A PORT_B
+#   stage.sh ENGINE_ENTRY PORT_A PORT_B [same]
 # ENGINE_ENTRY is a built engine/node/dist/bin/rex-effort-engine; the ports are the two gateways',
-# leased with `rex-effort port`.
+# leased with `rex-effort port`. `same` names studio's effort as the local one (Settings → Effort's
+# namesakes, effort.mjs).
 set -euo pipefail
 umask 077
 engine="${1:?Pass the built engine entry point (engine/node/dist/bin/rex-effort-engine)}"
@@ -93,6 +94,7 @@ ENGINE
 
 effort_a="Rune364-$tag"
 effort_b="Studio364-$tag"
+if [[ "${4:-}" == same ]]; then effort_b="$effort_a"; fi
 owner a "$effort_a" "$(jq -nc --arg url "http://127.0.0.1:$port_b" '{studio:$url}')"
 owner b "$effort_b" '{}'
 {

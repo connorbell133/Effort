@@ -158,6 +158,15 @@ fn incident_preview_formats_only_safe_fields_and_scrolls_inside_the_settings_pag
         rt.scroll_offset_f64("setup-incidents-summary"),
         Some((0.0, preview_y))
     );
+    // The paired Electron fixture uses these viewport bounds at the same scroll offsets.
+    assert_eq!(
+        rect(&rt, "setup-view-incidents"),
+        [353.0, 504.0, 814.0, 20.0]
+    );
+    assert_eq!(
+        rect(&rt, "setup-incidents-summary"),
+        [353.0, 524.0, 814.0, 320.0]
+    );
 }
 
 #[test]
