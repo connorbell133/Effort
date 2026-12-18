@@ -1182,7 +1182,7 @@ fn exact_stop_confirmation_has_scoped_controls_and_safe_cancel_and_loss_states()
 }
 
 #[test]
-fn exact_stop_dialog_initiates_only_one_confirmed_private_owner_resource() {
+fn exact_stop_dialog_refuses_noop_and_stale_then_applies_only_explicit_private_confirmation() {
     use crate::Shell;
     use crate::tests::{act, has_state, node, read, tree, window_sized};
     use rune::a11y::Action;
@@ -1204,12 +1204,20 @@ for line in sys.stdin:
     elif op == 'transcript.slice': result = {'messages':[]}
     elif op == 'upkeep.preview':
         assert params == exact, params
-        result = {'lines':['would retire Worker B'], 'resources':[dict(expected[0], label='Worker B')]}
+        if os.path.exists(log+'.keep'):
+            result = {'lines':['kept Worker B: an active queue launch uses it'], 'resources':[]}
+        elif os.path.exists(log+'.stale'):
+            result = {'lines':['kept Worker B: another operation is using its block'], 'resources':[]}
+        else:
+            result = {'lines':['would retire Worker B'], 'resources':[dict(expected[0], label='Worker B')]}
     elif op == 'upkeep.apply':
         assert params == dict(exact, expected=expected), params
         with open(log, 'a') as out: out.write(json.dumps(params)+'\n')
         while os.path.exists(log+'.hold'): time.sleep(0.01)
-        result = {'lines':['retired Worker B'], 'resources':[{'id':expected[0]['id'], 'label':'Worker B', 'status':'applied'}]}
+        if os.path.exists(log+'.stale'):
+            result = {'lines':['stale Worker B'], 'resources':[{'id':expected[0]['id'], 'label':'Worker B', 'status':'stale'}]}
+        else:
+            result = {'lines':['retired Worker B'], 'resources':[{'id':expected[0]['id'], 'label':'Worker B', 'status':'applied'}]}
     else: raise ValueError(op)
     emit({'version':1, 'id':frame['id'], 'result':result})
 "#;
@@ -1230,7 +1238,9 @@ for line in sys.stdin:
     }
     let log = std::env::temp_dir().join(format!("rune-exact-stop-proof-{}", std::process::id()));
     let hold = std::path::PathBuf::from(format!("{}.hold", log.display()));
-    for path in [&log, &hold] {
+    let keep = std::path::PathBuf::from(format!("{}.keep", log.display()));
+    let stale = std::path::PathBuf::from(format!("{}.stale", log.display()));
+    for path in [&log, &hold, &keep, &stale] {
         let _ = std::fs::remove_file(path);
     }
     let writes = || -> Vec<Value> {
@@ -1272,41 +1282,82 @@ for line in sys.stdin:
     rt.frame(0.0);
     // The sidebar activation itself stays unregistered on this branch. Open the source
     // confirmation with the same exact owner read the future contextual action will use.
-    let open = |rt: &mut rune::Runtime<Shell>| {
+    let open_confirmation = |rt: &mut rune::Runtime<Shell>| {
         rt.update(|s, _| {
             assert!(s.dashboard.open_upkeep(&target, Upkeep::Retire));
             s.dashboard.upkeep_opener = Some(target.key("worker"));
             s.read_preview(&target);
         });
+    };
+    let open = |rt: &mut rune::Runtime<Shell>| {
+        open_confirmation(rt);
         wait(rt, "exact preview", |nodes| {
             node(nodes, &key("confirm")).is_some_and(|confirm| !has_state(&confirm, "disabled"))
         });
     };
+    // The real owner leaves no actionable resource while a queue claim uses the block.
+    std::fs::write(&keep, "").unwrap();
+    open_confirmation(&mut rt);
+    let explanation = crate::model::item_key("retire-preview-disposition", &target, "0");
+    wait(&mut rt, "exact no-op reason", |nodes| {
+        node(nodes, &explanation)
+            .is_some_and(|line| line["name"] == "kept Worker B: an active queue launch uses it")
+    });
+    let confirm = node(&tree(&rt), &key("confirm")).unwrap();
+    assert!(has_state(&confirm, "disabled"));
+    assert!(
+        confirm["description"]
+            .as_str()
+            .unwrap()
+            .contains("active queue launch")
+    );
+    assert!(writes().is_empty());
+    act(&mut rt, &key("cancel"), Action::Click);
+    std::fs::remove_file(&keep).unwrap();
     open(&mut rt);
     assert!(writes().is_empty());
     act(&mut rt, &key("cancel"), Action::Click);
     assert!(writes().is_empty());
     assert!(read(&mut rt, |s| s.worker_selection.contains(&target)
         && s.nav.open_target() == Some(&other)));
+    // The exact resource becomes stale after the operator read it. No success is reported,
+    // even if the owner omitted its optional reason. The new preview explains why it is kept.
+    open(&mut rt);
+    std::fs::write(&stale, "").unwrap();
+    act(&mut rt, &key("confirm"), Action::Click);
+    let outcome = crate::model::item_key("retire-outcome", &target, "0");
+    wait(&mut rt, "scoped stale and kept result", |nodes| {
+        node(nodes, &outcome).is_some_and(|row| row["name"] == "Worker B · Stale")
+            && node(nodes, &explanation).is_some_and(|row| {
+                row["name"] == "kept Worker B: another operation is using its block"
+            })
+    });
+    let nodes = tree(&rt);
+    assert!(node(&nodes, &key("done")).is_none());
+    assert!(has_state(
+        &node(&nodes, &key("confirm")).unwrap(),
+        "disabled"
+    ));
+    assert_eq!(writes().len(), 1);
+    assert!(read(&mut rt, |s| s.worker_selection.contains(&target)
+        && s.drafts[&target].text == "Keep stopped worker draft"));
+    act(&mut rt, &key("cancel"), Action::Click);
+    std::fs::remove_file(&stale).unwrap();
     open(&mut rt);
     std::fs::write(&hold, "").unwrap();
     act(&mut rt, &key("confirm"), Action::Click);
-    wait(&mut rt, "one pending private apply", |nodes| {
-        !writes().is_empty()
+    wait(&mut rt, "one newly confirmed private apply", |nodes| {
+        writes().len() == 2
             && node(nodes, &key("confirm")).is_some_and(|confirm| confirm["name"] == "Closing…")
     });
     rt.update(|s, _| s.confirm_upkeep(&target, Upkeep::Retire));
-    assert_eq!(writes().len(), 1);
+    assert_eq!(writes().len(), 2);
     std::fs::remove_file(&hold).unwrap();
     wait(&mut rt, "scoped confirmed success", |nodes| {
         node(nodes, &key("done")).is_some()
     });
-    assert_eq!(
-        writes(),
-        [
-            json!({"effort":"Fixture", "action":"retire", "block":"block:stop", "exactBlock":true, "expected":[{"id":"a".repeat(64),"fingerprint":"f".repeat(64)}]})
-        ]
-    );
+    let expected = json!({"effort":"Fixture", "action":"retire", "block":"block:stop", "exactBlock":true, "expected":[{"id":"a".repeat(64),"fingerprint":"f".repeat(64)}]});
+    assert_eq!(writes(), [expected.clone(), expected]);
     let done = node(&tree(&rt), &key("done")).unwrap();
     assert_eq!(done["name"], "Stopped Worker B");
     assert!(

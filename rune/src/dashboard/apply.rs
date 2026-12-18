@@ -225,7 +225,14 @@ impl Shell {
                 if resources.iter().any(issue) {
                     let line = |r: &serde_json::Value| {
                         let label = r["label"].as_str().unwrap_or("A resource");
-                        format!("{label} · {}", r["reason"].as_str().unwrap_or("Applied"))
+                        let disposition = match r["status"].as_str() {
+                            Some("applied") => "Applied",
+                            Some("stale") => "Stale",
+                            Some("kept") => "Kept",
+                            Some("failed") => "Failed",
+                            _ => "Unknown outcome",
+                        };
+                        format!("{label} · {}", r["reason"].as_str().unwrap_or(disposition))
                     };
                     let applied = resources
                         .iter()

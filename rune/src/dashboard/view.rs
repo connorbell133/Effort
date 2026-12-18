@@ -1773,6 +1773,21 @@ fn exact_worker_close_dialog(
     let unavailable = upkeep_unavailable(s, target, action);
     let ready =
         s.dashboard.live && !unsettled && unavailable.is_none() && matches!(request, Some(Ok(_)));
+    let dispositional_lines = if matches!(
+        &request,
+        Some(Err(
+            super::archive::Refusal::Empty | super::archive::Refusal::InvalidResource
+        ))
+    ) {
+        s.dashboard
+            .archive
+            .as_ref()
+            .and_then(|(_, preview)| preview.as_ref())
+            .map(|preview| preview.lines.as_slice())
+            .unwrap_or_default()
+    } else {
+        &[]
+    };
     let reason = if closing {
         "Waiting for the owner’s exact-block result. Nothing else is sent."
     } else if unsettled {
@@ -1868,6 +1883,23 @@ fn exact_worker_close_dialog(
                 .pb(12.0),
         );
     }
+    for (index, line) in dispositional_lines.iter().enumerate() {
+        frame = frame.child(
+            text(line.clone())
+                .key(dialog_item(
+                    target,
+                    action,
+                    "preview-disposition",
+                    &index.to_string(),
+                ))
+                .role("status")
+                .font(SM)
+                .color(p.warning_fg)
+                .wrap()
+                .px(24.0)
+                .pb(8.0),
+        );
+    }
     for (index, outcome) in apply.outcomes.iter().enumerate() {
         frame = frame.child(
             text(outcome.clone())
@@ -1894,11 +1926,16 @@ fn exact_worker_close_dialog(
         cancel_button.on_press(cancel.clone()).autofocus()
     };
     let confirm_label = if closing { "Closing…" } else { close.verb };
+    let help = if dispositional_lines.is_empty() {
+        reason.to_owned()
+    } else {
+        format!("{reason} Owner preview: {}", dispositional_lines.join(" "))
+    };
     let confirm = row()
         .key(dialog_key(target, action, "confirm"))
         .role("button")
         .label(confirm_label)
-        .description(format!("{} {scope}. {reason}", close.verb))
+        .description(format!("{} {scope}. {help}", close.verb))
         .focusable(true)
         .focus_ring(2.0, -2.0, p.ring)
         .h(32.0)
