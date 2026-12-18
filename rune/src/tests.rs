@@ -2147,12 +2147,27 @@ fn burst_task_dictation_keeps_drafts_separate_and_drops_a_closed_generation() {
     pump_mic(&mut rt, "the second segment out", |_, _| {
         transcribed(&helper_log) == 2
     });
+    // A notice from this mounted recording must not appear in the same effort's next modal,
+    // even before its asynchronous microphone poll retires the old generation.
+    rt.update(|s, _| {
+        s.mic.notice = Some(integrations::mic::Notice {
+            target: atlas.clone(),
+            title: "Dictation failed",
+            why: "Synthetic old generation".into(),
+        });
+    });
+    rt.frame(0.0);
+    assert!(node(&tree(&rt), &atlas.key("dictate-error")).is_some());
     act(&mut rt, &atlas.key("burst-cancel"), Action::Click);
     assert!(read(&mut rt, |s| s.burst_task_scope().is_none()));
     act(&mut rt, &atlas.key("dashboard-burst"), Action::Click);
     assert_ne!(
         read(&mut rt, |s| s.burst_task_scope().unwrap()),
         first_scope
+    );
+    assert!(
+        node(&tree(&rt), &atlas.key("dictate-error")).is_none(),
+        "old modal notice does not flash in the new task"
     );
     pump_mic(
         &mut rt,
