@@ -3962,6 +3962,21 @@ fn advanced_dashboard_burst_binds_launch_to_checked_dependency_and_run_only_skil
     }
     let disabled_start = node(&initial, &atlas.key("burst-start")).unwrap();
     assert_eq!(disabled_start["role"], "button");
+    assert_eq!(
+        disabled_start["name"],
+        "Approve and start (1 unavailable skill)"
+    );
+    // The packaged renderer's Button applies -2pt horizontal margins to its Zap icon.
+    let assert_launch_width = |rt: &Runtime<Shell>, expected: f32| {
+        let [x, _, width, height] = rect(rt, &atlas.key("burst-start"));
+        assert!(
+            (width - expected).abs() < 0.25,
+            "launch width {width}, expected {expected}"
+        );
+        assert!((x + width - 871.0).abs() < 0.1);
+        assert_eq!(height, 32.0);
+    };
+    assert_launch_width(&rt, 290.46875);
     assert!(has_state(&disabled_start, "disabled"));
     assert!(
         disabled_start["description"]
@@ -4080,6 +4095,11 @@ fn advanced_dashboard_burst_binds_launch_to_checked_dependency_and_run_only_skil
         rect(&rt, &atlas.key("burst-dialog")),
         [384.0, 43.75, 512.0, 712.5]
     );
+    assert_eq!(
+        node(&tree(&rt), &atlas.key("burst-start")).unwrap()["name"],
+        "Approve and queue (1 unavailable skill)"
+    );
+    assert_launch_width(&rt, 300.453125);
     act(&mut rt, &skill_picker, Action::Click);
     pump(&mut rt, "Run-only skill options", |n| {
         node(n, &extra).is_some()

@@ -1315,7 +1315,7 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
     let start=row().key(target.key("burst-start")).role("button").label(button_label.clone())
         .description(format!("Launch the current task with the selected profile in {} on host {}, using the checked checkout and skill plan. A lost receipt is not retried automatically.{}",target.session,target.host,if ready{""}else{" A current plan, task, and settled recovery are required."}))
         .focusable(true).press_on_return().focus_ring(2.0,-2.0,p.ring).h(32.0).px(12.0).gap(8.0).center_y().radius(8.0).fill(p.fg)
-        .child(icon(&theme::ZAP,16.0).color(p.bg).a11y_hidden()).child(text(button_label).font(SM_MEDIUM).color(p.bg));
+        .child(icon(&theme::ZAP,16.0).color(p.bg).mx(-2.0).a11y_hidden()).child(text(button_label).font(SM_MEDIUM).color(p.bg));
     footer = footer
         .child(
             super::view::small_dialog_button(
