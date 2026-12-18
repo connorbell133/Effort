@@ -9,7 +9,7 @@ use crate::theme::{self, Palette, SM, SM_MEDIUM, XS, XS_MEDIUM};
 
 const PAGE: &str = "connections-local";
 const CHECK: &str = "connections-local-check";
-const ABOUT: &str = "Other machines that run Rex and Effort. Their projects join the sidebar; agents, files and settings stay on the host. Manage connections in the Effort desktop app on this Mac.";
+const ABOUT: &str = "Other machines that run Rex and Effort. Their projects join the sidebar; agents, files and settings stay on the host.";
 
 pub(super) fn page(shell: &Shell, compact: bool, p: &Palette) -> El {
     let Some((live, peers)) = shell
@@ -24,10 +24,20 @@ pub(super) fn page(shell: &Shell, compact: bool, p: &Palette) -> El {
                 .padding(16.0).font(SM).wrap().color(p.fg),
         ], p);
     };
-    let about = if live.client.uses_committed_connections() {
+    #[cfg(test)]
+    let add = editing::add(shell, p);
+    #[cfg(not(test))]
+    let add: Option<El> = None;
+    let editing = add.is_some();
+    let about = if editing {
         ABOUT.into()
     } else {
-        format!("{ABOUT} Reopen Rune to load changes to the list.")
+        let manage = "Manage connections in the Effort desktop app on this Mac.";
+        if live.client.uses_committed_connections() {
+            format!("{ABOUT} {manage}")
+        } else {
+            format!("{ABOUT} {manage} Reopen Rune to load changes to the list.")
+        }
     };
     let check = row()
         .key(CHECK)
@@ -54,19 +64,40 @@ pub(super) fn page(shell: &Shell, compact: bool, p: &Palette) -> El {
             }
         });
     let rows = if peers.is_empty() {
-        vec![empty(p)]
+        vec![empty(editing, p)]
     } else {
         peers
             .iter()
-            .map(|(host, status)| environment(host, status, compact, p))
+            .map(|(host, status)| {
+                #[cfg(test)]
+                let actions = editing::row_actions(shell, host, p);
+                #[cfg(not(test))]
+                let actions = None;
+                environment(host, status, actions, compact, p)
+            })
             .collect()
     };
-    section(PAGE.into(), "Connections", &about, Some(check), p).child(card(PAGE, rows, p))
+    let controls = if let Some(add) = add {
+        row().gap(8.0).center_y().child(check).child(add)
+    } else {
+        check
+    };
+    let content = section(PAGE.into(), "Connections", &about, Some(controls), p);
+    #[cfg(test)]
+    let content = content.children(editing::notice(shell, p));
+    content.child(card(PAGE, rows, p))
 }
 
 /// The renderer's EnvironmentRow, as used by HostRow in its read-only mode.
-fn environment(host: &str, status: &ConnectionStatus, compact: bool, p: &Palette) -> El {
+fn environment(
+    host: &str,
+    status: &ConnectionStatus,
+    actions: Option<El>,
+    compact: bool,
+    p: &Palette,
+) -> El {
     use ConnectionState::*;
+    let editable = actions.is_some();
     let (label, color, detail) = match status.state {
         Up => ("Connected", p.muted, None),
         Outdated => ("Connected, another version", p.warning_fg, None),
@@ -75,7 +106,11 @@ fn environment(host: &str, status: &ConnectionStatus, compact: bool, p: &Palette
         Locked => (
             "Password needed",
             p.warning_fg,
-            Some("Set the host’s current bridge password in the Effort desktop app on this Mac."),
+            Some(if editable {
+                "Edit this connection to set its current bridge password."
+            } else {
+                "Set the host’s current bridge password in the Effort desktop app on this Mac."
+            }),
         ),
         GatewayUnavailable => (
             "Update Effort to connect",
@@ -85,7 +120,11 @@ fn environment(host: &str, status: &ConnectionStatus, compact: bool, p: &Palette
         Invalid => (
             "Address unavailable",
             p.destructive,
-            Some("Check the saved address in the Effort desktop app on this Mac."),
+            Some(if editable {
+                "Edit this connection to check its saved address."
+            } else {
+                "Check the saved address in the Effort desktop app on this Mac."
+            }),
         ),
     };
     let dim = if matches!(status.state, Down | Locked | Invalid | GatewayUnavailable) {
@@ -181,9 +220,10 @@ fn environment(host: &str, status: &ConnectionStatus, compact: bool, p: &Palette
                         .color(p.muted.alpha(dim))
                 })),
         )
+        .children(actions)
 }
 
-fn empty(p: &Palette) -> El {
+fn empty(editable: bool, p: &Palette) -> El {
     col()
         .key("connections-local-empty")
         .role("group")
@@ -199,7 +239,7 @@ fn empty(p: &Palette) -> El {
         )
         .child(col().max_w(384.0).min_w(0.0).center().gap(4.0)
             .child(text("No connections").font(rune::tok::TextStyle::new(20.0, 600.0).lh(28.0)).color(p.fg).a11y_hidden())
-            .child(text("Everything shown is on this Mac. Add connections in the Effort desktop app on this Mac.")
+            .child(text(if editable { "Add a connection to list its projects on this Mac." } else { "Everything shown is on this Mac. Add connections in the Effort desktop app on this Mac." })
                 .wrap().align(Align::Center).font(SM).color(p.muted)))
 }
 
@@ -207,3 +247,6 @@ fn empty(p: &Palette) -> El {
 mod contract;
 #[cfg(test)]
 mod editor;
+
+#[cfg(test)]
+pub(crate) mod editing;

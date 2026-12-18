@@ -5,6 +5,9 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
+#[cfg(test)]
+pub mod editing;
+
 pub const READ: &str = "hosts.connections.read";
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -73,11 +73,14 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     // Settings opens over an empty inset, in the conversation's and workspace panel's place; a
     // drawer the sidebar opened stays under the modal.
     if let Some(state) = &s.settings {
-        return shell
+        let modal = shell
             .child(crate::settings::view::inset(&p))
             .children(sidebar_overlay(s, grain, side.is_some(), window, &p))
             .child(crate::settings::view::modal(s, state, window, &p))
             .children(crate::settings::view::discard_dialog(state, &p));
+        #[cfg(test)]
+        let modal = modal.children(crate::settings::connection_fixture::overlay(s, window, &p));
+        return modal;
     }
     // Under the sidebar, so the rail's half over the conversation takes the pointer (`z-20`).
     shell = shell.child(conversation(s, docked.is_some(), inset, window, &p).paint_order(-1));

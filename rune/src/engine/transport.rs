@@ -13,6 +13,11 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+#[cfg(test)]
+use super::connections::{
+    self,
+    editing::{self, Scope},
+};
 use super::connections::{Inventory, Selector};
 use super::recovery::{self, Rejected, Store, Submission};
 use super::{ConnectionState, ConnectionStatus, HostStatus, Reads, Update};
@@ -50,6 +55,8 @@ pub struct Client {
     incoming: Receiver<Incoming>,
     connections: HashMap<String, Arc<Connection>>,
     peers: Option<Peers>,
+    #[cfg(test)]
+    fixture_editor: bool,
     /// For the journal writer's reports: the same queue and wake the relays use.
     report: Sender<Incoming>,
     wake: Arc<dyn Fn() + Send + Sync>,
@@ -116,6 +123,8 @@ impl Client {
             incoming,
             connections: HashMap::new(),
             peers: None,
+            #[cfg(test)]
+            fixture_editor: false,
             report: send,
             wake,
         };
@@ -149,6 +158,79 @@ impl Client {
             self.reads.read_connections();
             self.flush();
         }
+    }
+
+    #[cfg(test)]
+    pub fn enable_fixture_editor(&mut self) {
+        self.manage_peers(HostRelay::fixture(true), [], []);
+        self.fixture_editor = true;
+        self.refresh_connections();
+    }
+
+    #[cfg(test)]
+    pub fn fixture_peer_pid(&self, name: &str) -> Option<u32> {
+        self.connections
+            .get(name)?
+            .lock()
+            .child
+            .as_ref()
+            .map(Child::id)
+    }
+
+    #[cfg(test)]
+    pub fn fixture_editor_available(&self) -> bool {
+        self.fixture_editor
+            && self.writers.contains_key("local")
+            && [connections::READ, editing::EDIT, editing::LOOKUP]
+                .iter()
+                .all(|op| self.reads.offers("local", op))
+    }
+
+    #[cfg(test)]
+    pub fn connection_edit(&mut self, scope: Scope, action: Value) -> Option<u64> {
+        let params = scope.edit(action);
+        self.send_connection_request(editing::EDIT, scope, params)
+    }
+
+    #[cfg(test)]
+    pub fn connection_lookup(&mut self, scope: Scope) -> Option<u64> {
+        let params = scope.lookup();
+        self.send_connection_request(editing::LOOKUP, scope, params)
+    }
+
+    #[cfg(test)]
+    pub fn end_connection_wait(&mut self, id: u64) {
+        if let Some(link) = self.reads.links.get_mut("local")
+            && link
+                .connection_edit
+                .as_ref()
+                .is_some_and(|(current, _)| *current == id)
+        {
+            link.connection_edit = None;
+        }
+    }
+
+    #[cfg(test)]
+    fn send_connection_request(
+        &mut self,
+        op: &'static str,
+        scope: Scope,
+        params: Value,
+    ) -> Option<u64> {
+        if !self.fixture_editor_available() {
+            return None;
+        }
+        let link = self.reads.links.get_mut("local")?;
+        if link.connection_edit.is_some() {
+            return None;
+        }
+        link.last_id += 1;
+        let id = link.last_id;
+        // Credentials pass once through the local writer. The pending entry holds the public scope.
+        let frame = link.frame(id, op, &params).to_string();
+        self.writers.get("local")?.send(frame).ok()?;
+        link.connection_edit = Some((id, scope));
+        Some(id)
     }
 
     fn start_relay(&mut self, host: String, argv: Vec<String>) {
@@ -430,6 +512,12 @@ impl Client {
             | Update::ConfigChanged { host } => host == "local",
             _ => false,
         }) {
+            self.refresh_connections();
+        }
+        #[cfg(test)]
+        if updates.iter().any(
+            |update| matches!(update, Update::ConnectionReply { outcome, .. } if outcome.known()),
+        ) {
             self.refresh_connections();
         }
         let peers = updates.iter().find_map(|update| match update {

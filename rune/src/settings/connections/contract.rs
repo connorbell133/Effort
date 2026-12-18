@@ -4,73 +4,48 @@ use serde_json::{Value, json};
 
 use super::editor::{Change, Intent, Password, SavedHost};
 
-use crate::engine::connections::{Inventory, READ, Snapshot, revision};
-const EDIT: &str = "hosts.connections.edit";
-const LOOKUP: &str = "hosts.connections.lookup";
+use crate::engine::connections::Snapshot;
 
-#[derive(Debug, PartialEq, Eq)]
-enum Outcome {
-    Committed,
-    Conflict,
-    PasswordRejected,
-    LimitReached,
-    OwnerUnavailable,
-    Unconfirmed,
-}
-
-enum EditResult {
-    Resolved(Outcome),
-    Lookup(Pending),
-}
-
-// Retain only public identification after dispatch; the edit and its credential cannot be replayed.
-struct Pending {
-    owner_id: String,
-    request_id: String,
-    name: String,
-    expected_revision: u64,
-}
-
-type Call<'a> = dyn FnMut(&str, Value) -> Option<Value> + 'a;
+use crate::engine::connections::editing::{Outcome, Scope};
 
 impl Snapshot {
-    fn read(call: &mut Call<'_>) -> Option<Self> {
-        match Inventory::parse(&call(READ, json!({}))?)? {
-            Inventory::Ready(snapshot) => Some(snapshot),
-            Inventory::Disabled => None,
-        }
-    }
-
-    fn saved_host(&self, name: &str) -> Option<SavedHost> {
+    pub(super) fn saved_host(&self, name: &str) -> Option<SavedHost> {
         let row = self.rows.get(name)?;
         Some(SavedHost {
             name: name.to_owned(),
             address: row.url.clone()?,
             password_saved: row.password_present,
+            revision: row.revision,
         })
     }
 
     /// Use the snapshot from when the editor opened and a freshly minted request ID when the
     /// user confirms. The editor supplies a canonical origin.
-    fn submit(&self, intent: Intent, request_id: String, call: &mut Call<'_>) -> EditResult {
+    pub(super) fn prepare(
+        &self,
+        intent: Intent,
+        request_id: String,
+    ) -> Result<(Scope, Value), Outcome> {
+        let revision = self.rows.get(&intent.name).map_or(0, |row| row.revision);
         let existing = self.saved_host(&intent.name);
         let matches_saved_host = |host: &SavedHost| {
             existing.as_ref().is_some_and(|row| {
                 row.name == host.name
                     && row.address == host.address
                     && row.password_saved == host.password_saved
+                    && row.revision == host.revision
             })
         };
         let kind = match &intent.change {
             Change::Add if existing.is_none() => "add",
             Change::Edit(host) if matches_saved_host(host) => "edit",
             Change::Remove(host) if matches_saved_host(host) => "remove",
-            _ => return EditResult::Resolved(Outcome::Conflict),
+            _ => return Err(Outcome::Conflict(revision)),
         };
-        let pending = Pending {
+        let scope = Scope {
             owner_id: self.owner_id.clone(),
             request_id,
-            expected_revision: self.rows.get(&intent.name).map_or(0, |row| row.revision),
+            expected_revision: revision,
             name: intent.name,
         };
         let action = if kind == "remove" {
@@ -85,75 +60,59 @@ impl Snapshot {
             };
             json!({ "kind": kind, "url": intent.address, "credential": credential })
         };
-        let reply = call(
-            EDIT,
-            json!({
-                "ownerId": pending.owner_id, "requestId": pending.request_id,
-                "name": pending.name, "expectedRevision": pending.expected_revision, "action": action,
-            }),
-        );
-        match pending.resolve(reply.as_ref(), call) {
-            Some(outcome) => EditResult::Resolved(outcome),
-            None => EditResult::Lookup(pending),
-        }
-    }
-}
-
-impl Pending {
-    fn outcome(&self, reply: &Value) -> Option<Outcome> {
-        let size = reply.as_object()?.len();
-        match (reply["status"].as_str()?, size) {
-            ("disabled" | "wrong_owner", 1) => Some(Outcome::OwnerUnavailable),
-            ("known", 2) => {
-                let receipt = &reply["receipt"];
-                if receipt.as_object()?.len() != 6
-                    || receipt["version"] != 1
-                    || receipt["ownerId"] != self.owner_id
-                    || receipt["requestId"] != self.request_id
-                    || receipt["name"] != self.name
-                {
-                    return None;
-                }
-                let revision = revision(&receipt["revision"])?;
-                match receipt["outcome"].as_str()? {
-                    "committed" if self.expected_revision.checked_add(1) == Some(revision) => {
-                        Some(Outcome::Committed)
-                    }
-                    "conflict" => Some(Outcome::Conflict),
-                    "password_rejected" => Some(Outcome::PasswordRejected),
-                    "limit_reached" => Some(Outcome::LimitReached),
-                    _ => None,
-                }
-            }
-            _ => None,
-        }
-    }
-
-    fn resolve(&self, reply: Option<&Value>, call: &mut Call<'_>) -> Option<Outcome> {
-        let reply = reply?;
-        let outcome = self.outcome(reply)?;
-        if reply["status"] == "known" {
-            // Read the latest inventory. Even a committed receipt cannot select a relay because
-            // another edit may have advanced the row again.
-            call(READ, json!({}));
-        }
-        Some(outcome)
-    }
-
-    fn lookup(&self, call: &mut Call<'_>) -> Outcome {
-        let reply = call(
-            LOOKUP,
-            json!({ "ownerId": self.owner_id, "requestId": self.request_id }),
-        );
-        self.resolve(reply.as_ref(), call)
-            .unwrap_or(Outcome::Unconfirmed)
+        Ok((scope, action))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::connections::{
+        Inventory, READ,
+        editing::{EDIT, LOOKUP},
+    };
     use rune::SecretInput;
+
+    type Call<'a> = dyn FnMut(&str, Value) -> Option<Value> + 'a;
+
+    enum EditResult {
+        Resolved(Outcome),
+        Lookup(Scope),
+    }
+
+    impl Snapshot {
+        fn read(call: &mut Call<'_>) -> Option<Self> {
+            match Inventory::parse(&call(READ, json!({}))?)? {
+                Inventory::Ready(snapshot) => Some(snapshot),
+                Inventory::Disabled => None,
+            }
+        }
+
+        fn submit(&self, intent: Intent, request_id: String, call: &mut Call<'_>) -> EditResult {
+            let (scope, action) = match self.prepare(intent, request_id) {
+                Ok(flight) => flight,
+                Err(outcome) => return EditResult::Resolved(outcome),
+            };
+            match resolve(&scope, call(EDIT, scope.edit(action)), call) {
+                Outcome::Unconfirmed | Outcome::Unknown => EditResult::Lookup(scope),
+                outcome => EditResult::Resolved(outcome),
+            }
+        }
+    }
+
+    fn resolve(scope: &Scope, reply: Option<Value>, call: &mut Call<'_>) -> Outcome {
+        let outcome = reply
+            .as_ref()
+            .map_or(Outcome::Unconfirmed, |reply| scope.outcome(reply));
+        if outcome.known() {
+            call(READ, json!({}));
+        }
+        outcome
+    }
+
+    fn lookup(scope: &Scope, call: &mut Call<'_>) -> Outcome {
+        resolve(scope, call(LOOKUP, scope.lookup()), call)
+    }
 
     const OWNER: &str = "11111111-1111-4111-8111-111111111111";
     const REQUEST: &str = "22222222-2222-4222-8222-222222222222";
@@ -209,7 +168,7 @@ mod tests {
         };
         let mut reads = 0;
         assert_eq!(
-            pending.lookup(&mut |op, params| {
+            lookup(&pending, &mut |op, params| {
                 if op == READ {
                     reads += 1;
                     assert_eq!(params, json!({}));
@@ -220,11 +179,13 @@ mod tests {
                 assert_eq!(request["params"], params);
                 Some(lookup["accepted"][0]["reply"]["result"].clone())
             }),
-            Outcome::Committed
+            Outcome::Committed(1)
         );
         assert_eq!(reads, 1);
         assert_eq!(
-            pending.lookup(&mut |_, _| Some(lookup["invalidResults"][0].clone())),
+            lookup(&pending, &mut |_, _| Some(
+                lookup["invalidResults"][0].clone()
+            )),
             Outcome::Unconfirmed
         );
     }
@@ -254,11 +215,11 @@ mod tests {
                 panic!("expected a lookup");
             };
             for (status, expected) in [
-                ("unknown", Outcome::Unconfirmed),
+                ("unknown", Outcome::Unknown),
                 ("wrong_owner", Outcome::OwnerUnavailable),
             ] {
                 assert_eq!(
-                    pending.lookup(&mut |op, params| {
+                    lookup(&pending, &mut |op, params| {
                         assert_eq!(
                             (op, params),
                             (LOOKUP, json!({ "ownerId": OWNER, "requestId": REQUEST }))
@@ -300,7 +261,7 @@ mod tests {
                 "revision": 5, "outcome": "conflict",
             }}))
         });
-        assert!(matches!(result, EditResult::Resolved(Outcome::Conflict)));
+        assert!(matches!(result, EditResult::Resolved(Outcome::Conflict(5))));
         assert_eq!(reads, 1);
         let remove = Intent {
             change: Change::Remove(snapshot.saved_host("studio").unwrap()),

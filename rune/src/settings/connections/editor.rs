@@ -1,5 +1,4 @@
-//! Native connection dialogs. Confirmation produces a local intent. The owner contract will
-//! bind that intent to the original revision and request receipt before registration.
+//! Native connection dialogs. Confirmation produces a single intent for the captured revision.
 
 use rune::{El, SecretInput, SecretString, TextEdit, Tx, col, row, secret_input, text, text_input};
 
@@ -11,6 +10,7 @@ pub(super) struct SavedHost {
     pub name: String,
     pub address: String,
     pub password_saved: bool,
+    pub revision: u64,
 }
 
 pub(super) enum Change {
@@ -59,7 +59,7 @@ impl Editor {
         }
     }
 
-    fn scope(&self) -> String {
+    pub(super) fn scope(&self) -> String {
         match &self.change {
             Change::Add => "connections-local-add".into(),
             Change::Edit(host) => format!("connections-local-host-{}-edit", host.name),
@@ -74,7 +74,7 @@ impl Editor {
         }
     }
 
-    fn confirmed_name(&self) -> String {
+    pub(super) fn confirmed_name(&self) -> String {
         match &self.change {
             Change::Add => self.name().to_ascii_lowercase(),
             Change::Edit(_) | Change::Remove(_) => self.name().to_owned(),
@@ -86,10 +86,19 @@ impl Editor {
             .expose_secret(|password| !password.trim().is_empty())
     }
 
+    fn invalid_password(&self) -> bool {
+        !self.forget
+            && self.password.expose_secret(|password| {
+                let value = password.trim();
+                value.len() > 1024 || !value.bytes().all(|byte| (b' '..=b'~').contains(&byte))
+            })
+    }
+
     fn ready_to_review(&self) -> bool {
         matches!(self.change, Change::Remove(_))
             || (valid_name(&self.confirmed_name())
-                && normalize_origin(&self.address.text).is_some())
+                && normalize_origin(&self.address.text).is_some()
+                && !self.invalid_password())
     }
 
     fn confirm(self) -> Option<Intent> {
@@ -129,6 +138,7 @@ pub(super) fn dialog<S: 'static>(
     cancel: fn(&mut S, &mut Tx),
     confirm: fn(&mut S, &mut Tx),
     width: f32,
+    revision: u64,
     p: &Palette,
 ) -> El {
     let key = editor.scope();
@@ -152,7 +162,9 @@ pub(super) fn dialog<S: 'static>(
             "dialog"
         })
         .label(title)
-        .description("Connection settings on this Mac.")
+        .description("Connection settings on this Mac. Escape cancels the unsaved change.")
+        .focusable(true)
+        .no_focus_ring()
         .w(width.min(576.0))
         .min_w(0.0)
         .radius(16.0)
@@ -171,6 +183,21 @@ pub(super) fn dialog<S: 'static>(
         p,
     )
     .on_press(move |s: &mut S, tx: &mut Tx| cancel(s, tx));
+    let revision_help = if revision == 0 {
+        "No saved revision for this name. A concurrent add will cause a conflict.".into()
+    } else {
+        format!(
+            "Based on saved revision {revision}. If this connection changes before confirmation, the change will be refused."
+        )
+    };
+    let revision_note = || {
+        text(revision_help.clone())
+            .key(format!("{key}-revision"))
+            .role("status")
+            .wrap()
+            .font(XS)
+            .color(p.muted)
+    };
     if editor.review {
         let effect = if remove {
             format!(
@@ -222,6 +249,7 @@ pub(super) fn dialog<S: 'static>(
         });
         return popup
             .child(text(effect).wrap().font(SM).color(p.muted))
+            .child(revision_note())
             .child(
                 row()
                     .gap(8.0)
@@ -259,7 +287,7 @@ pub(super) fn dialog<S: 'static>(
             .child(text(label).font(XS_MEDIUM).color(p.fg).a11y_hidden())
             .child(input(control, width, 32.0, false, p))
     };
-    let wide = width.min(576.0) - 48.0;
+    let wide = (width.min(576.0) - 48.0).max(0.0);
     let layout = if width >= 500.0 {
         row()
             .gap(12.0)
@@ -276,7 +304,7 @@ pub(super) fn dialog<S: 'static>(
     let password = secret_input(&editor.password, SM)
         .key(format!("{key}-password"))
         .label("Password")
-        .description("The host’s bridge password. Leave blank to keep a saved password.")
+        .description(format!("Bridge password for {}. Enter a replacement, leave blank to keep the saved password, or choose Forget.", if editor.name().is_empty() { "the new connection" } else { editor.name() }))
         .placeholder(
             if saved && !editor.forget {
                 "Saved. Type a new one to change it."
@@ -287,23 +315,43 @@ pub(super) fn dialog<S: 'static>(
         )
         .disabled(editor.forget)
         .on_secret_edit_opt(move |s: &mut S| draft(s).map(|e| &mut e.password));
-    let forget = saved.then(|| {
-        button(
-            format!("{key}-forget"),
-            if editor.forget {
-                "Keep the saved password"
-            } else {
-                "Forget the saved password"
-            },
-            "Choose whether to remove this host’s saved password when you confirm the edit.".into(),
+    let credentials = saved.then(|| {
+        let keeping = !editor.forget && !editor.has_new_password();
+        let keep = button(
+            format!("{key}-keep"),
+            "Keep saved password",
+            format!(
+                "Continue using the bridge password saved for {}.",
+                editor.name()
+            ),
             p,
         )
+        .checked(keeping)
+        .fill(if keeping { p.accent } else { p.bg })
         .on_press(move |s: &mut S| {
             if let Some(editor) = draft(s) {
-                editor.forget = !editor.forget;
+                editor.forget = false;
                 editor.password = SecretInput::empty();
             }
-        })
+        });
+        let forget = button(
+            format!("{key}-forget"),
+            "Forget saved password",
+            format!(
+                "Clear the bridge password saved for {} when you confirm the edit.",
+                editor.name()
+            ),
+            p,
+        )
+        .checked(editor.forget)
+        .fill(if editor.forget { p.accent } else { p.bg })
+        .on_press(move |s: &mut S| {
+            if let Some(editor) = draft(s) {
+                editor.forget = true;
+                editor.password = SecretInput::empty();
+            }
+        });
+        row().gap(8.0).child(keep).child(forget)
     });
     let address_error = (!editor.address.text.trim().is_empty()
         && normalize_origin(&editor.address.text).is_none())
@@ -346,7 +394,16 @@ pub(super) fn dialog<S: 'static>(
                 .font(XS)
                 .color(p.muted),
         )
-        .children(forget)
+        .children(credentials)
+        .children(editor.invalid_password().then(|| {
+            text("Use up to 1,024 printable ASCII characters for the bridge password.")
+                .key(format!("{key}-password-error"))
+                .role("status")
+                .wrap()
+                .font(XS)
+                .color(p.destructive)
+        }))
+        .children((!matches!(editor.change, Change::Add)).then(revision_note))
         .child(row().gap(8.0).child(cancel_button).child(review))
 }
 
@@ -384,6 +441,7 @@ mod tests {
                         |s, _| s.draft = None,
                         |s, _| s.confirmed.extend(take_confirmed(&mut s.draft)),
                         576.0,
+                        1,
                         &Palette::new(false),
                     )
                 })
@@ -406,6 +464,7 @@ mod tests {
             name: "studio".into(),
             address: "http://127.0.0.1:4100".into(),
             password_saved: true,
+            revision: 1,
         }
     }
 

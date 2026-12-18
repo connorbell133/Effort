@@ -209,6 +209,11 @@ pub enum Update {
         status: Option<ConnectionStatus>,
     },
     ConnectionInventory(connections::Inventory),
+    #[cfg(test)]
+    ConnectionReply {
+        id: u64,
+        outcome: connections::editing::Outcome,
+    },
     /// The local owner added, removed, or changed a peer's exact committed generation.
     PeerTopology {
         host: String,
@@ -305,6 +310,8 @@ struct Link {
     config: HashMap<u64, config::Pending>,
     /// New refreshes supersede earlier local inventory reads.
     connection_inventory: Option<u64>,
+    #[cfg(test)]
+    connection_edit: Option<(u64, connections::editing::Scope)>,
 }
 
 /// The desktop keeps the last 400 lines of a screen.
@@ -371,6 +378,19 @@ impl Reads {
         let Some(link) = self.links.get_mut(host) else {
             return vec![];
         };
+        #[cfg(test)]
+        if host == "local"
+            && link
+                .connection_edit
+                .as_ref()
+                .is_some_and(|(id, _)| frame["id"].as_u64() == Some(*id))
+        {
+            let (id, scope) = link.connection_edit.take().expect("matched request");
+            return vec![Update::ConnectionReply {
+                id,
+                outcome: scope.outcome(&frame["result"]),
+            }];
+        }
         if host == "local"
             && link.connection_inventory.is_some()
             && frame["id"].as_u64() == link.connection_inventory
@@ -526,6 +546,13 @@ impl Reads {
             board.disconnected(Disconnect::Relay);
         }
         let mut updates = link.fail(host, "disconnected", self.generation, |_| true);
+        #[cfg(test)]
+        if let Some((id, _)) = link.connection_edit.take() {
+            updates.push(Update::ConnectionReply {
+                id,
+                outcome: connections::editing::Outcome::Unconfirmed,
+            });
+        }
         link.latest.clear();
         updates.extend(set_status(link, host, HostStatus::Disconnected));
         if self.lose_writes(host, false) {
