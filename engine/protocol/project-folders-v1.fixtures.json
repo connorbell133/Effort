@@ -1,0 +1,264 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 42,
+        "op": "project.folders",
+        "params": {
+          "path": null
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 42,
+        "result": {
+          "path": "/fixture/home",
+          "parent": "/fixture",
+          "home": "/fixture/home",
+          "repo": false,
+          "folders": [
+            {
+              "name": "visible",
+              "path": "/fixture/home/visible",
+              "repo": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 42,
+        "op": "project.folders",
+        "params": {
+          "path": "/fixture/./ :% @studio/"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 42,
+        "result": {
+          "path": "/fixture/ :% @studio",
+          "parent": "/fixture",
+          "home": "/fixture/home",
+          "repo": true,
+          "folders": []
+        }
+      }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 42,
+        "op": "project.folders",
+        "params": {
+          "path": "/"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 42,
+        "result": {
+          "path": "/",
+          "parent": null,
+          "home": "/fixture/home",
+          "repo": false,
+          "folders": []
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 42,
+        "op": "project.folders",
+        "params": {}
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 42,
+        "op": "project.folders",
+        "params": {
+          "path": ""
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 42,
+        "op": "project.folders",
+        "params": {
+          "path": "fixture"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 42,
+        "op": "project.folders",
+        "params": {
+          "path": "/fixture/bad\u0000name"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 42,
+        "op": "project.folders",
+        "params": {
+          "path": 7
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 42,
+        "op": "project.folders",
+        "params": {
+          "path": null,
+          "host": "studio"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 42,
+        "op": "project.folders",
+        "params": {
+          "path": "/fixture",
+          "recursive": true
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "path": "/fixture/home",
+      "parent": "/fixture",
+      "repo": false,
+      "folders": [
+        {
+          "name": "visible",
+          "path": "/fixture/home/visible",
+          "repo": true
+        }
+      ]
+    },
+    {
+      "path": "/fixture/home",
+      "parent": "/fixture",
+      "home": "/fixture/home",
+      "repo": false,
+      "folders": [
+        {
+          "name": "visible",
+          "path": "/fixture/home/visible",
+          "repo": true
+        }
+      ],
+      "host": "studio"
+    },
+    {
+      "path": "/fixture/../home",
+      "parent": "/fixture",
+      "home": "/fixture/home",
+      "repo": false,
+      "folders": [
+        {
+          "name": "visible",
+          "path": "/fixture/home/visible",
+          "repo": true
+        }
+      ]
+    },
+    {
+      "path": "/fixture/home",
+      "parent": "/fixture",
+      "home": "/fixture/home",
+      "repo": "yes",
+      "folders": [
+        {
+          "name": "visible",
+          "path": "/fixture/home/visible",
+          "repo": true
+        }
+      ]
+    },
+    {
+      "path": "/fixture/home",
+      "parent": "/fixture",
+      "home": "/fixture/home",
+      "repo": false,
+      "folders": [
+        {
+          "name": "visible",
+          "path": "/fixture/home/visible",
+          "repo": true
+        },
+        {
+          "name": "visible",
+          "path": "/fixture/home/different",
+          "repo": true
+        }
+      ]
+    },
+    {
+      "path": "/fixture/home",
+      "parent": "/fixture",
+      "home": "/fixture/home",
+      "repo": false,
+      "folders": [
+        {
+          "name": ".hidden",
+          "path": "/fixture/home/visible",
+          "repo": true
+        }
+      ]
+    },
+    {
+      "path": "/fixture/home",
+      "parent": "/fixture",
+      "home": "/fixture/home",
+      "repo": false,
+      "folders": [
+        {
+          "name": "visible",
+          "path": "relative",
+          "repo": true
+        }
+      ]
+    },
+    {
+      "path": "/fixture/home",
+      "parent": "/fixture",
+      "home": "/fixture/home",
+      "repo": false,
+      "folders": [
+        {
+          "name": "visible",
+          "path": "/fixture/home/visible",
+          "repo": true,
+          "contents": "private"
+        }
+      ]
+    }
+  ]
+}

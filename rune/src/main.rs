@@ -3,6 +3,7 @@
 mod archived_chat;
 mod changes;
 mod code_block;
+mod components;
 mod composer;
 mod dashboard;
 mod engine;
@@ -44,6 +45,7 @@ pub struct Shell {
     /// The effort or worker row whose actions menu is open.
     menu: Option<Target>,
     worker_selection: worker_actions::WorkerSelection,
+    open_rex: worker_actions::open_rex::OpenRex,
     /// The sidebar's `surface-grain` texture, decoded once, at 1x and as captured at 2x.
     grain: Pixels,
     grain_2x: Pixels,
@@ -116,6 +118,7 @@ impl Shell {
             scroll: HashMap::new(),
             menu: None,
             worker_selection: Default::default(),
+            open_rex: Default::default(),
             live: None,
             inspector: Default::default(),
             changes: changes::Changes::default(),
@@ -282,7 +285,8 @@ fn shell() -> AppSpec<Shell> {
                 s.global_setup.enable(wake.clone());
                 s.notes.listen(wake.clone());
                 s.listen_for_dictation(wake.clone());
-                let mut hosts = vec![("local".into(), engine::transport::installed_relay())];
+                let owner = engine::transport::installed_relay();
+                let mut hosts = vec![("local".into(), owner.clone())];
                 // A staged proof's host replaces a configured one of the same name: one relay each.
                 let staged =
                     engine::transport::staged_hosts(std::env::var("EFFORT_RUNE_HOSTS").ok());
@@ -305,8 +309,13 @@ fn shell() -> AppSpec<Shell> {
                 s.terminal.core.helper =
                     engine::transport::terminal_helper().map(|argv| terminal::core::Helper {
                         argv,
-                        owner: Some(engine::transport::installed_relay()),
+                        owner: Some(owner.clone()),
                     });
+                s.open_rex.enable(
+                    engine::transport::worker_actions_helper(),
+                    owner,
+                    wake.clone(),
+                );
                 s.connect(hosts, wake);
                 if let Some(live) = &mut s.live {
                     if let Some(launcher) = launcher {
@@ -329,6 +338,7 @@ fn shell() -> AppSpec<Shell> {
                 | s.poll_global_setup(tx)
                 | s.poll_mic(now, tx)
                 | s.poll_terminal(tx)
+                | s.open_rex.poll()
                 | s.poll_code(now)
                 | s.transcript_controls.poll(now)
         }),

@@ -1,4 +1,5 @@
 //! Sidebar selection and local completion marks. A selection belongs to one host-qualified effort.
+pub(crate) mod open_rex;
 use std::collections::HashSet;
 
 use crate::Shell;

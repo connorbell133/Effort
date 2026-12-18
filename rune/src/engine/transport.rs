@@ -45,7 +45,7 @@ enum RelayEvent {
 #[allow(unused_imports)]
 pub use super::installed::{
     HostRelay, RELAY_FLAG, bundled, desktop_folders, host_relay, installed_relay, is_desktop,
-    legacy_host_names, run_relay, staged_hosts, terminal_helper,
+    legacy_host_names, run_relay, staged_hosts, terminal_helper, worker_actions_helper,
 };
 
 pub struct Client {

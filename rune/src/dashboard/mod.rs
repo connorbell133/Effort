@@ -8,6 +8,7 @@ pub mod archive;
 pub(crate) mod burst;
 pub mod home;
 pub mod map;
+mod metrics;
 mod plan;
 mod view;
 

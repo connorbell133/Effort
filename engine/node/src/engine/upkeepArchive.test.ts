@@ -5,9 +5,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { acquireLock, loadState, updateState } from "./core.ts";
-import { closePlanned } from "./upkeep.ts";
+import { archiveCovers, closePlanned, type ArchiveView } from "./upkeep.ts";
 import { applyUpkeep, cleanupWait } from "./upkeepOperation.ts";
-import { UpkeepPlan } from "./upkeepPlan.ts";
+import { UpkeepPlan, upkeepFingerprint } from "./upkeepPlan.ts";
+import { rememberShown } from "./upkeepShown.ts";
 
 /** An offline effort whose finished burst worked in a main checkout the person shares, with their files already in it. */
 function sharedCheckout(t: test.TestContext) {
@@ -182,4 +183,88 @@ test("a preview record that no longer matches its fingerprint is not trusted", a
   }
   f.set([f.lead, f.burst, { id: "block:new", name: "new", role: "agent", cwd: f.cfg.archive }]);
   assert.deepEqual(outcome(await f.confirm(plan)), [["fixture effort", "stale", "it changed since the preview"]]);
+});
+
+test("a gone-effort Archive preview cannot authorize a reopened zero-block session", async (t) => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "effort-archive-rebound-")));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cfg = { name: "fixture", session: "fixture", state: join(dir, "state.json") };
+  writeFileSync(cfg.state, "{}");
+  const gone = { sid: null, blocks: [] };
+  const reopened = { sid: "fixture-reopened-session", blocks: [] };
+  const forbidden = (): never => assert.fail("stale preview must not access an actual Rex session");
+  const shown = new UpkeepPlan(cfg.state);
+  await closePlanned(cfg, gone, shown, forbidden);
+  const fresh = new UpkeepPlan(cfg.state);
+  await closePlanned(cfg, reopened, fresh, forbidden);
+  assert.ok(shown.preview.lines.includes("would mark it archived (its Rex session is already gone)"));
+  assert.ok(fresh.preview.lines.includes("would kill the Rex session fixture"));
+  assert.equal(shown.preview.resources.length, 1);
+  assert.equal(fresh.preview.resources.length, 1);
+  assert.equal(shown.preview.resources[0].id, fresh.preview.resources[0].id);
+  assert.notEqual(shown.preview.resources[0].fingerprint, fresh.preview.resources[0].fingerprint);
+  const previous = readFileSync(cfg.state);
+  const apply = new UpkeepPlan(cfg.state, shown.preview.resources);
+  await closePlanned(cfg, reopened, apply, forbidden);
+  assert.deepEqual(apply.finish().resources.map(r => [r.status, r.reason]), [["stale", "it changed since the preview"]]);
+  assert.deepEqual(readFileSync(cfg.state), previous);
+  assert.equal(loadState(cfg).closed, undefined);
+});
+
+test("archive coverage accepts a shrinking shown session and refuses a replacement or legacy identity", () => {
+  const shown: ArchiveView = { configuredSession: "session-a", session: "session-a", fixed: "fixed", blocks: ["a", "b"], bursts: ["a", "b"], uncommitted: ["file"] };
+  const smaller = { ...shown, blocks: ["a"], bursts: ["a"], uncommitted: [] };
+  assert.ok(archiveCovers(shown, smaller));
+  assert.ok(archiveCovers(shown, { ...smaller, session: null, blocks: [] }));
+  assert.ok(!archiveCovers(shown, { ...smaller, session: "session-b" }));
+  const gone = { ...shown, session: null, blocks: [] };
+  assert.ok(archiveCovers(gone, gone));
+  assert.ok(!archiveCovers(gone, { ...gone, session: "session-b" }));
+  assert.ok(!archiveCovers(gone, { ...gone, configuredSession: "session-b" }));
+  const { session: _session, ...legacy } = gone;
+  assert.ok(!archiveCovers(legacy as unknown as ArchiveView, gone));
+});
+
+test("a legacy saved Archive preview without observed session identity cannot confirm", async (t) => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "effort-archive-legacy-preview-")));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cfg = { name: "fixture", session: "fixture", state: join(dir, "state.json") };
+  writeFileSync(cfg.state, "{}");
+  const gone = { sid: null, blocks: [] };
+  const forbidden = (): never => assert.fail("legacy preview must not access Rex or perform Archive");
+  const current = new UpkeepPlan(cfg.state);
+  await closePlanned(cfg, gone, current, forbidden);
+  const legacy = { fixed: upkeepFingerprint([null, false, []]), blocks: [], bursts: [], uncommitted: [] };
+  const legacyFingerprint = current.fingerprintOf("close", legacy);
+  assert.notEqual(current.preview.resources[0].fingerprint, legacyFingerprint);
+  rememberShown(cfg, legacyFingerprint, legacy);
+  const previous = readFileSync(cfg.state);
+  const apply = new UpkeepPlan(cfg.state, [{ ...current.preview.resources[0], fingerprint: legacyFingerprint }]);
+  await closePlanned(cfg, gone, apply, forbidden);
+  assert.deepEqual(apply.finish().resources.map(r => [r.status, r.reason]), [["stale", "it changed since the preview"]]);
+  assert.deepEqual(readFileSync(cfg.state), previous);
+  assert.equal(loadState(cfg).closed, undefined);
+});
+
+test("a gone-effort Archive preview cannot confirm after the configured session is rebound and gone again", async (t) => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "effort-archive-rebound-gone-")));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cfg = { name: "fixture", session: "fixture", session_id: "session:fixture-old", state: join(dir, "state.json") };
+  const rebound = { ...cfg, session_id: "session:fixture-new" };
+  writeFileSync(cfg.state, "{}");
+  const gone = { sid: null, blocks: [] };
+  const forbidden = (): never => assert.fail("rebound preview must not access Rex or perform Archive");
+  const shown = new UpkeepPlan(cfg.state);
+  await closePlanned(cfg, gone, shown, forbidden);
+  const fresh = new UpkeepPlan(cfg.state);
+  await closePlanned(rebound, gone, fresh, forbidden);
+  assert.deepEqual(shown.preview.lines, fresh.preview.lines);
+  assert.equal(shown.preview.resources[0].id, fresh.preview.resources[0].id);
+  assert.notEqual(shown.preview.resources[0].fingerprint, fresh.preview.resources[0].fingerprint);
+  const previous = readFileSync(cfg.state);
+  const apply = new UpkeepPlan(cfg.state, shown.preview.resources);
+  await closePlanned(rebound, gone, apply, forbidden);
+  assert.deepEqual(apply.finish().resources.map(r => [r.status, r.reason]), [["stale", "it changed since the preview"]]);
+  assert.deepEqual(readFileSync(cfg.state), previous);
+  assert.equal(loadState(cfg).closed, undefined);
 });
