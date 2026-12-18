@@ -195,7 +195,7 @@ fn readiness(state: &State, p: &Palette) -> El {
     section(
         "setup-readiness".into(),
         "Global setup on this Mac",
-        "This setup applies across projects on this Mac. Rex and GitHub are required checks. Harnesses and Linear are optional. Checks never install or sign in. For Terminal setup commands, use Settings → Setup in the Effort desktop app on this Mac.",
+        "This setup applies across projects on this Mac. Rex and GitHub are required checks. Harnesses and Linear are optional. Open setup commands in the Effort desktop app. Checks never install or sign in.",
         Some(action),
         p,
     ).child(card("setup-readiness", results, p))
@@ -250,7 +250,7 @@ fn github_rows(state: &State, found: bool) -> GithubRows<'_> {
             .github_unavailable
             .unwrap_or("Could not verify GitHub. Check again."),
         _ if state.github_stale => "GitHub results are stale. Check again.",
-        _ => "Check again to verify the GitHub CLI version and active account.",
+        _ => "Check again to verify.",
     };
     let prior_version = result.and_then(|v| match &v.cli {
         Cli::Ready(version) => Some(version.as_str()),
@@ -258,9 +258,9 @@ fn github_rows(state: &State, found: bool) -> GithubRows<'_> {
     });
     let prior_account = result.is_some_and(|v| v.authentication == Authentication::Ready);
     let local = if found {
-        "Executable found in this app’s search paths."
+        "Executable found; version unverified."
     } else {
-        "Executable could not be found in this app’s search paths."
+        "Executable could not be found."
     };
     GithubRows {
         cli_evidence: None,
@@ -274,7 +274,7 @@ fn github_rows(state: &State, found: bool) -> GithubRows<'_> {
                 "Active account verified at the last check. {reason} Repository permissions are not checked."
             )
         } else {
-            format!("{reason} Repository permissions are not checked.")
+            format!("Active account unverified. {reason} Repository permissions are not checked.")
         },
     }
 }
