@@ -3,7 +3,7 @@ use rune::{El, LiveRegion, ScrollSpec, Tx, col, icon, row, text};
 
 use super::{ArchiveView, LoadState, ReadFailure, Unavailable};
 use crate::Shell;
-use crate::theme::{self, Palette, SM, SM_MEDIUM, XS};
+use crate::theme::{self, Palette, SM, SM_MEDIUM, XS, XS_MEDIUM};
 
 pub(crate) fn page(s: &Shell, archive: &ArchiveView, inset: f32, p: &Palette) -> El {
     let row_data = &archive.row;
