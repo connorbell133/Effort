@@ -48,8 +48,7 @@ pub fn inset(p: &Palette) -> El {
 }
 
 /// `AppRouteModal` around `_chat.settings.tsx`'s layout, in a window `window` points wide: the
-/// `dialog-backdrop` viewport (`sm:p-6`, `lg:p-10`; Rune's native title bar holds the traffic
-/// lights, so the titlebar inset is the browser's 0) and a `max-w-[80rem] max-h-[60rem]
+/// `dialog-backdrop` viewport (`sm:p-6`, `lg:p-10`) and a `max-w-[80rem] max-h-[60rem]
 /// rounded-2xl border shadow-2xl/40` popup that fills the window below `sm`. The popup takes
 /// focus when Settings opens. Escape, Close and a press on the backdrop close it.
 pub fn modal(s: &Shell, state: &State, window: f32, p: &Palette) -> El {
@@ -93,7 +92,11 @@ pub fn modal(s: &Shell, state: &State, window: f32, p: &Palette) -> El {
         .on_escape(|s: &mut Shell, tx: &mut Tx| s.settings_escape(tx))
         .child(nav(state.section(), window < BP_MD, p))
         .child(main);
-    if !full {
+    // AppRouteModal reserves the Mac titlebar inside a full-screen popup. From sm
+    // to lg the same inset belongs to the backdrop. At lg, p-10 overrides it.
+    if full {
+        popup = popup.pt(theme::TOPBAR_H);
+    } else {
         popup = popup
             .radius(16.0)
             .clip_rounded(16.0)
@@ -119,6 +122,11 @@ pub fn modal(s: &Shell, state: &State, window: f32, p: &Palette) -> El {
         .key("settings-backdrop")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .padding(pad)
+        .pt(if (BP_SM..BP_LG).contains(&window) {
+            theme::TOPBAR_H
+        } else {
+            pad
+        })
         .center()
         // `dialog-backdrop`: --background at 60 % (64 % dark) over a 4 px blur.
         .fill(p.bg.alpha(if p.dark { 0.64 } else { 0.6 }))
