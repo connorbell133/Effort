@@ -31,7 +31,15 @@ fn sent(reads: &mut Reads) -> Vec<(String, Value)> {
     for (_, frame) in &sent {
         let op = frame["op"].as_str().unwrap();
         assert!(
-            op == "ping" || op == "upkeep.preview" || op == "block.diff" || ALL.contains(&op),
+            matches!(
+                op,
+                "ping"
+                    | "upkeep.preview"
+                    | "block.diff"
+                    | "effort.diagnosis"
+                    | "profiles"
+                    | "burst.check"
+            ) || ALL.contains(&op),
             "{op} is not a read this view may send"
         );
     }
@@ -559,7 +567,7 @@ fn archive_preview_is_read_on_its_own_host_with_close_params() {
     connect(&mut reads, "local", &ops);
     connect(&mut reads, "studio", &["portfolio", "board"]);
     sent(&mut reads);
-    assert!(reads.read_preview("local", "Atlas").is_empty());
+    assert!(reads.read_preview("local", "Atlas", "close").is_empty());
     let asked = sent(&mut reads);
     assert_eq!(asked.len(), 1);
     assert_eq!(asked[0].0, "local");
@@ -576,14 +584,14 @@ fn archive_preview_is_read_on_its_own_host_with_close_params() {
         json!({"lines": ["would close Worker A (agent)"], "resources": [{"id": a, "fingerprint": f, "label": "Atlas"}]}),
     );
     assert!(matches!(&updates[..],
-        [Update::Preview { host, session, lines, resources }]
-            if host == "local" && session == "Atlas" && lines.len() == 1 && resources == &[(a.clone(), f.clone())]));
-    let updates = reads.read_preview("studio", "Atlas");
+        [Update::Preview { host, session, action, lines, resources }]
+            if host == "local" && session == "Atlas" && *action == "close" && lines.len() == 1 && resources.len() == 1 && resources[0].id == a && resources[0].fingerprint == f && resources[0].label == "Atlas"));
+    let updates = reads.read_preview("studio", "Atlas", "close");
     assert!(matches!(&updates[..],
         [Update::Failed { read: Read::Preview { .. }, code, .. }] if code == "unsupported_operation"));
     assert!(sent(&mut reads).is_empty(), "studio or local was asked");
     // A reply missing a fingerprint is not a preview.
-    reads.read_preview("local", "Atlas");
+    reads.read_preview("local", "Atlas", "close");
     let id = id_of(&sent(&mut reads), "upkeep.preview");
     let updates = reply(
         &mut reads,
@@ -733,4 +741,107 @@ fn transcript_tool_results_reuse_the_pending_call_id() {
     let tool = messages[4].tool.as_ref().unwrap();
     assert_eq!(tool.result, ResultState::Finished);
     assert!(tool.detail().ends_with("Found one example phrase."));
+}
+
+#[test]
+fn different_upkeep_dry_runs_carry_the_original_action_and_skip_groups() {
+    let mut reads = Reads::new(["local".into()]);
+    connect(
+        &mut reads,
+        "local",
+        &["portfolio", "board", "upkeep.preview"],
+    );
+    sent(&mut reads);
+    reads.read_preview("local", "Atlas", "sweep");
+    let sweep = sent(&mut reads);
+    let sweep_id = id_of(&sweep, "upkeep.preview");
+    reads.read_preview("local", "Atlas", "retire");
+    let retire = sent(&mut reads);
+    let retire_id = id_of(&retire, "upkeep.preview");
+    assert_eq!(
+        sweep[0].1["params"],
+        json!({"effort":"Atlas", "action":"sweep"})
+    );
+    assert_eq!(
+        retire[0].1["params"],
+        json!({"effort":"Atlas", "action":"retire"})
+    );
+    let result = json!({"lines": ["would retire Worker A"], "resources": [{"id": "a".repeat(64), "fingerprint": "f".repeat(64), "label": "Worker A", "skipKey": "Worker A"}]});
+    let updates = reply(&mut reads, "local", retire_id, result.clone());
+    assert!(
+        matches!(&updates[..], [Update::Preview { action, resources, .. }] if *action == "retire" && resources[0].skip_key.as_deref() == Some("Worker A"))
+    );
+    let updates = reply(&mut reads, "local", sweep_id, result);
+    assert!(matches!(&updates[..], [Update::Preview { action, .. }] if *action == "sweep"));
+}
+
+#[test]
+fn doctor_is_read_only_and_sent_to_the_local_owner_only() {
+    let mut reads = Reads::new(["local".into(), "studio".into()]);
+    let offers = ["portfolio", "board", "effort.diagnosis"];
+    connect(&mut reads, "local", &offers);
+    connect(&mut reads, "studio", &offers);
+    sent(&mut reads);
+    let refused = reads.read_preview("studio", "Atlas", "doctor");
+    assert!(
+        matches!(&refused[..], [Update::Failed { host, read: Read::Preview { action, .. }, code }] if host == "studio" && *action == "doctor" && code == "local_only")
+    );
+    assert!(sent(&mut reads).is_empty());
+    reads.read_preview("local", "Atlas", "doctor");
+    let asked = sent(&mut reads);
+    assert_eq!(asked[0].1["params"], json!({"effort":"Atlas"}));
+    let id = id_of(&asked, "effort.diagnosis");
+    let updates = reply(
+        &mut reads,
+        "local",
+        id,
+        json!({"session":"Atlas", "problems":["Fixture warning"]}),
+    );
+    assert!(
+        matches!(&updates[..], [Update::Preview { host, action, lines, resources, .. }] if host == "local" && *action == "doctor" && lines == &["Fixture warning"] && resources.is_empty())
+    );
+}
+
+#[test]
+fn burst_reads_are_owner_scoped_and_refused_plans_cannot_be_ready() {
+    let mut reads = Reads::new(["local".into(), "studio".into()]);
+    let operations = ["portfolio", "board", "profiles", "burst.check"];
+    connect(&mut reads, "local", &operations);
+    connect(&mut reads, "studio", &operations);
+    sent(&mut reads);
+    reads.burst_profiles("studio", "Atlas");
+    let asked = sent(&mut reads);
+    assert_eq!(asked[0].0, "studio");
+    assert_eq!(asked[0].1["params"], json!({"effort":"Atlas"}));
+    let id = id_of(&asked, "profiles");
+    let updates = reply(
+        &mut reads,
+        "studio",
+        id,
+        json!([{"name":"backend","agent":"codex","default":true}]),
+    );
+    assert!(
+        matches!(&updates[..], [Update::BurstProfiles {host, session, profiles}] if host == "studio" && session == "Atlas" && profiles[0].name == "backend")
+    );
+    reads.burst_check("studio", "Atlas", "backend");
+    let asked = sent(&mut reads);
+    assert_eq!(asked[0].0, "studio");
+    assert_eq!(
+        asked[0].1["params"],
+        json!({"effort":"Atlas","profile":"backend"})
+    );
+    let id = id_of(&asked, "burst.check");
+    let updates = reply(
+        &mut reads,
+        "studio",
+        id,
+        json!({
+            "skills": [{"name":"test-skill","available":false}],
+            "unavailable": ["test-skill"],
+            "layout":{"policy":"automatic","checkout":"/fixture","role":"writer","refused":"Owner refusal"}
+        }),
+    );
+    assert!(
+        matches!(&updates[..], [Update::BurstChecked {host, session, profile, checked}] if host == "studio" && session == "Atlas" && profile == "backend" && checked.problems.contains(&"Owner refusal".to_owned()) && checked.problems.contains(&"Unavailable skill: test-skill".to_owned()))
+    );
 }

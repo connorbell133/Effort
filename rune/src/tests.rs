@@ -291,6 +291,7 @@ fn replays_the_navigation_fixture_through_the_window() {
                     "dashboard-block:",
                     "checkouts-scope-",
                     "checkout-fold-toggle:",
+                    "checkout-agent:",
                 ]
                 .iter()
                 .any(|p| k.starts_with(p))
@@ -2479,12 +2480,27 @@ for line in sys.stdin:
     op, params = request["op"], request.get("params", {})
     answer = lambda result: say({"version": 1, "id": request["id"], "result": result})
     if op == "ping":
-        ops = ["portfolio", "board", "upkeep.preview", "upkeep.apply"]
+        ops = ["portfolio", "board", "upkeep.preview", "upkeep.apply", "effort.diagnosis", "profiles", "burst.check", "burst.create", "operation.lookup"]
         say({"id": request["id"], "result": {"runtime": "typescript", "protocol": {"version": 1, "operations": ops, "audiences": ["app"]}}})
     elif op == "portfolio":
         answer([{"name": n, "effort": True, "live": True, "projectKey": "app"} for n in ("atlas", "beacon")])
     elif op == "board":
         answer(home(params["effort"]))
+    elif op == "effort.diagnosis":
+        answer({"session": params["effort"], "problems": ["Fixture warning"]})
+    elif op == "profiles":
+        answer([{"name": "backend", "agent": "codex", "default": True}])
+    elif op == "burst.check":
+        answer({"agent": "codex", "kind": "codex", "model": None, "model_source": "default", "skills": [], "unavailable": [], "discoverable": [], "layout": {"policy": "automatic", "checkout": "/fixture/checkout", "role": "writer", "refused": None}})
+    elif op == "burst.create":
+        with open(log, "a") as out:
+            out.write(json.dumps(params, sort_keys=True) + "\n")
+        answer({"phase": "started", "requestId": params["requestId"], "effort": params["effort"]})
+    elif op == "upkeep.preview" and params["action"] in ("sweep", "retire"):
+        action = params["action"]
+        answer({"lines": ["would retire Worker A", "would retire Worker B"], "resources": [
+            {"id": "d" * 64, "fingerprint": "9" * 64, "label": "Worker A", "skipKey": "Worker A"},
+            {"id": "e" * 64, "fingerprint": "8" * 64, "label": "Worker B", "skipKey": "Worker B"}]})
     elif op == "upkeep.preview" and params["effort"] == "beacon":
         with open(log + ".reads", "a") as out:
             out.write("beacon\n")
@@ -2850,6 +2866,41 @@ fn archive_confirm_sends_only_the_fresh_preview_it_shows() {
 }
 
 #[test]
+fn checkout_agent_opens_its_own_effort_even_when_the_label_matches() {
+    let mut rt = window_sized((1280.0, 800.0));
+    let atlas = Target::session("local", "atlas");
+    let api = Target::worker("local", "beacon", "api");
+    rt.update(|s, _| {
+        let home = s.dashboard.home(&api).unwrap();
+        s.nav.sessions.push(model::Session {
+            host: "local".into(),
+            id: "beacon".into(),
+            name: "Beacon".into(),
+            label: None,
+            kind: model::SessionKind::Effort,
+            workers: home.blocks.clone(),
+            inbox: vec![],
+        });
+        let wrong = s
+            .nav
+            .sessions
+            .iter_mut()
+            .find(|e| e.host == "studio" && e.id == "atlas")
+            .unwrap();
+        wrong.workers.push(model::Worker {
+            id: "api".into(),
+            name: "api".into(),
+            ..Default::default()
+        });
+    });
+    act(&mut rt, &atlas.key("session"), Action::Focus);
+    press(&mut rt, Key::Enter);
+    let dot = model::item_key("checkout-agent", &api, "local:/w/api");
+    act(&mut rt, &dot, Action::Click);
+    assert_eq!(read(&mut rt, |s| s.nav.open_target().cloned()), Some(api));
+}
+
+#[test]
 fn the_dashboard_shows_owners_and_binds_archive_to_its_preview() {
     let mut rt = window_sized((1280.0, 800.0));
     let atlas = Target::session("local", "atlas");
@@ -2898,7 +2949,14 @@ fn the_dashboard_shows_owners_and_binds_archive_to_its_preview() {
             .unwrap()
             .starts_with("api of beacon on host local, writer in api: needs you.")
     );
-    assert!(has_state(&dot, "disabled"));
+    assert!(!has_state(&dot, "disabled"));
+    assert!(
+        dot["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|action| action == "click")
+    );
 
     // Unfold the finished checkout: it is Atlas's closed burst's.
     act(
@@ -3253,4 +3311,139 @@ fn an_open_file_shows_every_line_the_engine_sent() {
     }
     let note = |path| node(&nodes, &model::item_key("changes-truncated", &target, path));
     assert!(note("cut").is_some() && note("whole").is_none());
+}
+
+#[test]
+fn dashboard_doctor_and_sweep_are_previewed_before_any_write() {
+    let log = std::env::temp_dir().join(format!("rune-upkeep-ui-{}", std::process::id()));
+    for path in [
+        &log,
+        &std::path::PathBuf::from(format!("{}.reads", log.display())),
+    ] {
+        let _ = std::fs::remove_file(path);
+    }
+    let relay = [
+        "python3",
+        "-c",
+        ARCHIVE_RELAY,
+        log.to_str().unwrap(),
+        crate::dashboard::FIXTURE,
+    ]
+    .map(String::from);
+    let mut rt = window_sized((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.connect(
+            vec![("local".into(), relay.to_vec())],
+            std::sync::Arc::new(|| {}),
+        )
+    });
+    let atlas = Target::session("local", "atlas");
+    pump(&mut rt, "Atlas Board", |n| {
+        node(n, &atlas.key("session")).is_some()
+    });
+    act(&mut rt, &atlas.key("session"), Action::Focus);
+    press(&mut rt, Key::Enter);
+    pump(&mut rt, "Doctor available", |n| {
+        node(n, &atlas.key("dashboard-doctor")).is_some_and(|x| !has_state(&x, "disabled"))
+    });
+    act(&mut rt, &atlas.key("dashboard-doctor"), Action::Click);
+    pump(&mut rt, "Doctor problem read", |n| {
+        node(n, &model::item_key("doctor-problem", &atlas, "0"))
+            .is_some_and(|x| x["name"] == "Fixture warning")
+    });
+    assert!(node(&tree(&rt), &atlas.key("doctor-confirm")).is_none());
+    assert!(!log.exists(), "Doctor is read-only");
+    act(&mut rt, &atlas.key("doctor-cancel"), Action::Click);
+    act(&mut rt, &atlas.key("dashboard-sweep"), Action::Click);
+    let pick = model::item_key("sweep-pick", &atlas, &"e".repeat(64));
+    pump(&mut rt, "Sweep preview with both options", |n| {
+        node(n, &pick).is_some()
+            && node(n, &atlas.key("sweep-confirm")).is_some_and(|x| !has_state(&x, "disabled"))
+    });
+    assert!(!log.exists(), "the preview did not write anything");
+    act(&mut rt, &pick, Action::Click);
+    assert_eq!(
+        read(&mut rt, |s| s
+            .dashboard
+            .archive_request(&atlas)
+            .unwrap()
+            .unwrap()),
+        serde_json::json!({"effort":"atlas","action":"sweep","skip":["Worker B"],"expected":[{"id":"d".repeat(64),"fingerprint":"9".repeat(64)}]})
+    );
+    act(&mut rt, &atlas.key("sweep-confirm"), Action::Click);
+    pump(&mut rt, "One synthetic Sweep write", |_| {
+        std::fs::read_to_string(&log).is_ok_and(|text| text.lines().count() == 1)
+    });
+    let actual: Value =
+        serde_json::from_str(std::fs::read_to_string(&log).unwrap().trim()).unwrap();
+    assert_eq!(actual["action"], "sweep");
+    assert_eq!(actual["skip"], serde_json::json!(["Worker B"]));
+    assert_eq!(actual["expected"].as_array().unwrap().len(), 1);
+    let _ = std::fs::remove_file(log);
+}
+
+#[test]
+fn dashboard_burst_checks_the_original_effort_and_requires_an_explicit_launch() {
+    let log = std::env::temp_dir().join(format!("rune-burst-ui-{}", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let relay = [
+        "python3",
+        "-c",
+        ARCHIVE_RELAY,
+        log.to_str().unwrap(),
+        crate::dashboard::FIXTURE,
+    ]
+    .map(String::from);
+    let mut rt = window_sized((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.connect(
+            vec![("local".into(), relay.to_vec())],
+            std::sync::Arc::new(|| {}),
+        )
+    });
+    let atlas = Target::session("local", "atlas");
+    pump(&mut rt, "Atlas Board", |n| {
+        node(n, &atlas.key("session")).is_some()
+    });
+    act(&mut rt, &atlas.key("session"), Action::Focus);
+    press(&mut rt, Key::Enter);
+    pump(&mut rt, "Burst available", |n| {
+        node(n, &atlas.key("dashboard-burst")).is_some_and(|x| !has_state(&x, "disabled"))
+    });
+    act(&mut rt, &atlas.key("dashboard-burst"), Action::Click);
+    pump(&mut rt, "Owner plan", |n| {
+        node(n, &atlas.key("burst-plan")).is_some()
+    });
+    assert!(node(&tree(&rt), &atlas.key("burst-start")).is_some_and(|x| has_state(&x, "disabled")));
+    assert!(!log.exists(), "reading the owner plan does not launch");
+    rt.update(|s, _| {
+        s.dashboard
+            .burst_drafts
+            .entry(atlas.clone())
+            .or_default()
+            .text = "Synthetic task only".into();
+    });
+    rt.frame(0.0);
+    assert!(
+        node(&tree(&rt), &atlas.key("burst-start")).is_some_and(|x| !has_state(&x, "disabled"))
+    );
+    act(&mut rt, &atlas.key("burst-start"), Action::Click);
+    pump(&mut rt, "One launch", |_| {
+        std::fs::read_to_string(&log).is_ok_and(|t| t.lines().count() == 1)
+    });
+    let actual: Value =
+        serde_json::from_str(std::fs::read_to_string(&log).unwrap().trim()).unwrap();
+    assert_eq!(actual["effort"], "atlas");
+    assert_eq!(actual["profile"], "backend");
+    assert_eq!(actual["task"], "Synthetic task only");
+    assert!(
+        actual["requestId"]
+            .as_str()
+            .is_some_and(|id| !id.is_empty())
+    );
+    pump(&mut rt, "Settled launch", |n| {
+        node(n, &atlas.key("burst-error")).is_some_and(|x| x["name"] == "Burst started.")
+    });
+    assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
+    let _ = std::fs::remove_file(&log);
 }

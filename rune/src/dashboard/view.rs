@@ -19,51 +19,61 @@ const COLUMN: f32 = 16.0;
 
 fn upkeep_text(u: Upkeep) -> (&'static str, &'static str, &'static Icon) {
     match u {
+        Upkeep::Doctor => ("doctor", "Doctor", &theme::STETHOSCOPE),
         Upkeep::Sweep => ("sweep", "Sweep", &theme::BRUSH_CLEANING),
         Upkeep::Retire => ("retire", "Retire", &theme::POWER),
         Upkeep::Archive => ("archive-effort", "Archive effort", &theme::ARCHIVE),
     }
 }
 
-/// `HeaderActions`: Sweep and Retire, Burst, then More actions with every upkeep. A plain
-/// session has none of them but Burst. Archive effort opens its preview; the rest, and the
-/// preview's confirmation, are unavailable in this build.
+/// `HeaderActions`: supported upkeep operations and their previews, Burst, and More actions.
 pub fn actions(s: &Shell, target: &Target, session: &Session, p: &Palette) -> El {
     // An away host's last Board offers nothing to act on (`HeaderActions` needs a current one).
     if away(s, &session.host) {
         return row();
     }
     let on = format!("{} on host {}", session.name, session.host);
-    let all = upkeeps(session.kind);
+    let all = available_upkeeps(s, session);
     let mut bar = row().gap(4.0).center_y();
     for &u in all.iter().filter(|u| **u != Upkeep::Archive) {
         let (purpose, label, glyph) = upkeep_text(u);
-        bar = bar.child(
-            small_button(
-                target.key(&format!("dashboard-{purpose}")),
-                label,
-                format!(
-                    "Preview {} in the {on} effort before anything changes. {UNAVAILABLE}",
-                    label.to_lowercase()
-                ),
-                Some(glyph),
-                p,
-            )
-            .aria_disabled(true)
-            .opacity(0.64),
-        );
-    }
-    bar = bar.child(
-        small_button(
-            target.key("dashboard-burst"),
-            "Burst",
-            format!("Start a new agent block in {on}. {UNAVAILABLE}"),
-            Some(&theme::ZAP),
+        let key = target.key(&format!("dashboard-{purpose}"));
+        let unavailable = upkeep_unavailable(s, target, u);
+        let button = small_button(
+            key.clone(),
+            label,
+            format!(
+                "Preview {} in the {on} effort before anything changes. {}",
+                label.to_lowercase(),
+                unavailable.unwrap_or_default()
+            ),
+            Some(glyph),
             p,
-        )
-        .aria_disabled(true)
-        .opacity(0.64),
+        );
+        bar = bar.child(if unavailable.is_some() {
+            button.aria_disabled(true).opacity(0.64)
+        } else {
+            let target = target.clone();
+            button.on_press(move |s: &mut Shell, tx: &mut Tx| open_upkeep(s, tx, &target, u, &key))
+        });
+    }
+    let unavailable = s.burst_unavailable(target);
+    let burst = small_button(
+        target.key("dashboard-burst"),
+        "Burst",
+        format!(
+            "Start a new agent block in {on}. {}",
+            unavailable.unwrap_or_default()
+        ),
+        Some(&theme::ZAP),
+        p,
     );
+    let scope = target.clone();
+    bar = bar.child(if unavailable.is_some() {
+        burst.aria_disabled(true).opacity(0.64)
+    } else {
+        burst.on_press(move |s: &mut Shell, tx: &mut Tx| s.open_burst(&scope, tx))
+    });
     if !all.is_empty() {
         let open = s.dashboard.menu.as_ref() == Some(target);
         let toggle = target.clone();
@@ -72,7 +82,7 @@ pub fn actions(s: &Shell, target: &Target, session: &Session, p: &Palette) -> El
                 .key(target.key("dashboard-more"))
                 .role("button")
                 .label("More actions")
-                .description(format!("Opens Sweep, Retire and Archive effort for {on}."))
+                .description(format!("Opens available upkeep actions for {on}."))
                 .expanded(open)
                 .focusable(true)
                 .focus_ring(2.0, -2.0, p.ring)
@@ -98,8 +108,8 @@ pub fn actions(s: &Shell, target: &Target, session: &Session, p: &Palette) -> El
     bar
 }
 
-/// The More actions popup: Sweep and Retire unavailable, Archive effort opens its preview.
-pub fn more_menu(d: &super::Dashboard, target: &Target, session: &Session, p: &Palette) -> El {
+/// More actions opens the exact selected upkeep preview.
+pub fn more_menu(s: &Shell, target: &Target, session: &Session, p: &Palette) -> El {
     let on = format!("{} on host {}", session.name, session.host);
     let close_to = target.key("dashboard-more");
     let mut menu = col()
@@ -126,9 +136,10 @@ pub fn more_menu(d: &super::Dashboard, target: &Target, session: &Session, p: &P
         .border(1.0, p.popover_border)
         .border_layout()
         .box_shadow(popup_shadow(p));
-    for (i, &u) in upkeeps(session.kind).iter().enumerate() {
+    for (i, &u) in available_upkeeps(s, session).iter().enumerate() {
         let (purpose, label, glyph) = upkeep_text(u);
-        let enabled = u == Upkeep::Archive && d.previewable(target);
+        let unavailable = upkeep_unavailable(s, target, u);
+        let enabled = unavailable.is_none();
         let opens = target.clone();
         let tone = if u == Upkeep::Archive {
             p.destructive
@@ -139,16 +150,11 @@ pub fn more_menu(d: &super::Dashboard, target: &Target, session: &Session, p: &P
             .key(target.key(&format!("dashboard-menu-{purpose}")))
             .role("menuitem")
             .label(label)
-            .description(if enabled {
-                format!("Preview archiving the {on} effort and what it leaves on disk.")
-            } else if u == Upkeep::Archive {
-                format!("Preview archiving the {on} effort. Its Board has not been read, so there is nothing to preview yet.")
-            } else {
-                format!(
-                    "Preview {} in the {on} effort. {UNAVAILABLE}",
-                    label.to_lowercase()
-                )
-            })
+            .description(format!(
+                "Preview {} in the {on} effort before anything changes. {}",
+                label.to_lowercase(),
+                unavailable.unwrap_or_default()
+            ))
             .focusable(true)
             .no_focus_ring()
             .focus_fill(p.accent)
@@ -163,10 +169,8 @@ pub fn more_menu(d: &super::Dashboard, target: &Target, session: &Session, p: &P
             .child(text(label).font(SM).color(tone));
         item = if enabled {
             item.on_press(move |s: &mut Shell, tx: &mut Tx| {
-                if s.dashboard.open_archive(&opens) {
-                    s.read_preview(&opens);
-                }
-                tx.focus(opens.key("archive-cancel"), false);
+                let opener = opens.key("dashboard-more");
+                open_upkeep(s, tx, &opens, u, &opener);
             })
         } else {
             item.aria_disabled(true).opacity(0.64)
@@ -177,6 +181,74 @@ pub fn more_menu(d: &super::Dashboard, target: &Target, session: &Session, p: &P
         menu = menu.child(item);
     }
     menu
+}
+
+fn available_upkeeps(s: &Shell, session: &Session) -> Vec<Upkeep> {
+    let mut actions = Vec::new();
+    if session.host == "local"
+        && s.live
+            .as_ref()
+            .is_some_and(|live| live.client.offers("local", "effort.diagnosis"))
+    {
+        actions.push(Upkeep::Doctor);
+    }
+    actions.extend_from_slice(upkeeps(session.kind));
+    actions
+}
+
+fn upkeep_unavailable(s: &Shell, target: &Target, action: Upkeep) -> Option<&'static str> {
+    if let Some(live) = &s.live {
+        if action == Upkeep::Doctor {
+            return if target.host == "local"
+                && live
+                    .client
+                    .usable("local", "effort.diagnosis", false)
+                    .is_ok()
+            {
+                None
+            } else {
+                Some("Diagnosis is unavailable on this host.")
+            };
+        }
+        if !s.dashboard.previewable(target) {
+            return Some("This effort’s Board has not been read.");
+        }
+        live.client
+            .usable(&target.host, "upkeep.preview", false)
+            .err()
+            .or_else(|| live.client.writable(&target.host, "upkeep.apply").err())
+            .map(|code| match code {
+                "unsupported_operation" => {
+                    "This host does not offer the required upkeep operations."
+                }
+                "no_journal" => "The recovery journal is not available.",
+                _ => "This host is unavailable for upkeep.",
+            })
+    } else if action == Upkeep::Archive && s.dashboard.previewable(target) {
+        None
+    } else {
+        Some(UNAVAILABLE)
+    }
+}
+
+fn open_upkeep(s: &mut Shell, tx: &mut Tx, target: &Target, action: Upkeep, opener: &str) {
+    if upkeep_unavailable(s, target, action).is_some() {
+        return;
+    }
+    let read = s.dashboard.open_upkeep(target, action);
+    s.dashboard.upkeep_opener = Some(opener.to_owned());
+    if read {
+        s.read_preview(target);
+    }
+    tx.focus(dialog_key(target, action, "cancel"), false);
+}
+
+fn dialog_key(target: &Target, action: Upkeep, purpose: &str) -> String {
+    target.key(&format!("{}-{purpose}", action.prefix()))
+}
+
+fn dialog_item(target: &Target, action: Upkeep, purpose: &str, id: &str) -> String {
+    item_key(&format!("{}-{purpose}", action.prefix()), target, id)
 }
 
 fn popup_shadow(p: &Palette) -> Shadow {
@@ -948,7 +1020,7 @@ fn checkout_map(s: &Shell, target: &Target, p: &Palette) -> El {
                 count,
                 open,
             } => fold_row(target, r, parent_key, *count, *open, p),
-            RowKind::Lane(l) => lane_row(target, r, l, &lanes, down, p),
+            RowKind::Lane(l) => lane_row(s, target, r, l, &lanes, down, p),
         });
     }
     sec.child(list)
@@ -1097,6 +1169,7 @@ fn owners(l: &Lane) -> String {
 }
 
 fn lane_row(
+    s: &Shell,
     target: &Target,
     r: &map::Row,
     l: &Lane,
@@ -1172,36 +1245,58 @@ fn lane_row(
                 AgentState::Done => (p.success, "✓"),
             };
             let part = if a.writer { "writer" } else { "helper" };
-            dots = dots.child(
-                row()
-                    .key(item_key("checkout-agent", &agent, &id))
-                    .role("button")
-                    .label(a.name.clone())
-                    .description(format!(
-                        "{} of {} on host {}, {part} in {}: {}. Opening its chat is not connected in this build.",
-                        a.name,
-                        a.effort,
-                        a.host,
-                        l.name,
-                        a.state.label()
-                    ))
-                    .aria_disabled(true)
-                    .focusable(true)
-                    .focus_ring(2.0, -2.0, p.ring)
-                    .min_h(24.0)
-                    .px(2.0)
-                    .gap(4.0)
-                    .center_y()
-                    .radius(4.0)
-                    .hover_fill(p.accent)
-                    .child(text(mark).font(XS).color(tone).a11y_hidden())
-                    .child(text(a.name.clone()).font(XS).color(p.fg.alpha(0.85)).truncate().max_w(128.0))
-                    .child(
-                        text(a.state.label())
-                            .font(if a.state == AgentState::NeedsYou { XS_MEDIUM } else { XS })
-                            .color(if a.state == AgentState::NeedsYou { p.warning_fg } else { p.muted }),
-                    ),
-            );
+            let unavailable = away(s, &a.host);
+            let control = row()
+                .key(item_key("checkout-agent", &agent, &id))
+                .role("button")
+                .label(a.name.clone())
+                .description(format!(
+                    "{} of {} on host {}, {part} in {}: {}. {}",
+                    a.name,
+                    a.effort,
+                    a.host,
+                    l.name,
+                    a.state.label(),
+                    if unavailable {
+                        "The host is unavailable."
+                    } else {
+                        "Open this agent’s chat."
+                    }
+                ))
+                .focusable(true)
+                .focus_ring(2.0, -2.0, p.ring)
+                .min_h(24.0)
+                .px(2.0)
+                .gap(4.0)
+                .center_y()
+                .radius(4.0)
+                .hover_fill(p.accent)
+                .child(text(mark).font(XS).color(tone).a11y_hidden())
+                .child(
+                    text(a.name.clone())
+                        .font(XS)
+                        .color(p.fg.alpha(0.85))
+                        .truncate()
+                        .max_w(128.0),
+                )
+                .child(
+                    text(a.state.label())
+                        .font(if a.state == AgentState::NeedsYou {
+                            XS_MEDIUM
+                        } else {
+                            XS
+                        })
+                        .color(if a.state == AgentState::NeedsYou {
+                            p.warning_fg
+                        } else {
+                            p.muted
+                        }),
+                );
+            dots = dots.child(if unavailable {
+                control.aria_disabled(true)
+            } else {
+                control.on_press(move |s: &mut Shell, tx: &mut Tx| s.open(agent.clone(), tx))
+            });
         }
         detail = detail.child(row().grow(1.0)).child(dots);
     }
@@ -1232,19 +1327,26 @@ fn lane_row(
 /// the preview confirms nothing now; what came of it is this dialog's effort's alone.
 pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
     let (target, preview) = s.dashboard.archive.as_ref()?;
+    let action = s.dashboard.upkeep_action;
+    let action_title = action.label();
+    let opener = s
+        .dashboard
+        .upkeep_opener
+        .clone()
+        .unwrap_or_else(|| target.key("dashboard-more"));
     let shown = s
         .nav
         .open_target()
         .cloned()
         .unwrap_or_else(|| target.clone());
-    let close_to = target.key("dashboard-more");
+    let close_to = opener.clone();
     let frame = col()
-        .key(target.key("archive-dialog"))
+        .key(dialog_key(target, action, "dialog"))
         .role("dialog")
-        .label("Archive effort")
+        .label(action_title)
         .description(format!(
-            "Archive the {} effort on host {}.",
-            target.session, target.host
+            "{} for the {} effort on host {}.",
+            action_title, target.session, target.host
         ))
         .modal_tx(true, move |s: &mut Shell, tx: &mut Tx| {
             s.dashboard.archive = None;
@@ -1265,14 +1367,17 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
     let mut panel = col()
         .padding(24.0)
         .gap(16.0)
-        .child(text("Archive effort").role("heading").font(rune::tok::TextStyle::new(18.0, 600.0).lh(28.0)).color(p.fg))
+        .child(text(action_title).role("heading").font(rune::tok::TextStyle::new(18.0, 600.0).lh(28.0)).color(p.fg))
         .child(
-            text("Write the final handoff, keep every block's chat in the archive and kill the Rex session (if it is still there). This ends every block in it and is not undone. The effort moves to Archived in the sidebar, its chats still readable. Its worktrees, branches and config file stay on disk, listed below.")
+            text(match action { Upkeep::Archive => "Write the final handoff, keep every block's chat in the archive and kill the Rex session (if it is still there). This ends every block in it and is not undone. The effort moves to Archived in the sidebar, its chats still readable. Its worktrees, branches and config file stay on disk, listed below.", Upkeep::Sweep => "Clear finished work: retire done blocks, remove merged worktrees and branches, update checkouts.", Upkeep::Retire => "Close blocks that are done.", Upkeep::Doctor => "What is broken in this effort." })
                 .font(SM)
                 .color(p.muted)
                 .wrap(),
         );
-    let request = s.dashboard.archive_request(&shown);
+    let request = s
+        .nav
+        .open_target()
+        .and_then(|t| s.dashboard.archive_request(t));
     let d = &s.dashboard;
     // Only this effort's own Archive: another effort's answer never shows here.
     let none = super::Apply::default();
@@ -1280,7 +1385,7 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
     if let Some(failure) = &a.failure {
         panel = panel.child(
             text(failure.clone())
-                .key(target.key("archive-failure"))
+                .key(dialog_key(target, action, "failure"))
                 .role("alert")
                 .font(SM)
                 .color(p.error_fg)
@@ -1289,14 +1394,14 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
     }
     if !a.outcomes.is_empty() {
         let mut list = col()
-            .key(target.key("archive-outcomes"))
+            .key(dialog_key(target, action, "outcomes"))
             .role("list")
             .label("Cleanup results")
             .gap(4.0);
         for (i, o) in a.outcomes.iter().enumerate() {
             list = list.child(
                 text(o.clone())
-                    .key(item_key("archive-outcome", target, &i.to_string()))
+                    .key(dialog_item(target, action, "outcome", &i.to_string()))
                     .font(SM)
                     .color(if o.ends_with("· Applied") {
                         p.fg
@@ -1309,28 +1414,82 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
         panel = panel.child(list);
     }
     if let Some((steps, kept)) = &a.done {
-        return Some(done_dialog(frame, panel, target, steps, kept, p));
+        return Some(done_dialog(
+            frame,
+            panel,
+            target,
+            action,
+            &opener,
+            (steps, kept),
+            p,
+        ));
     }
     match preview {
         None => {
             panel = panel.child(match &s.dashboard.archive_error {
                 Some(code) => text(format!("The preview could not be read ({code})."))
-                    .key(target.key("archive-error"))
+                    .key(dialog_key(target, action, "error"))
                     .role("alert")
                     .font(SM)
                     .color(p.error_fg)
                     .wrap(),
-                None => text("Looking for what it would do…")
-                    .font(SM)
-                    .color(p.muted),
+                None => text(if action == Upkeep::Doctor {
+                    "Checking…"
+                } else {
+                    "Looking for what it would do…"
+                })
+                .font(SM)
+                .color(p.muted),
             });
         }
         Some(preview) => {
+            if action == Upkeep::Doctor {
+                let mut problems = col()
+                    .key(dialog_key(target, action, "problems"))
+                    .role("list")
+                    .label("Diagnosis problems")
+                    .gap(4.0);
+                if preview.lines.is_empty() {
+                    problems = problems.child(text("Nothing is broken.").font(SM).color(p.muted));
+                }
+                for (i, problem) in preview.lines.iter().enumerate() {
+                    problems = problems.child(
+                        text(problem.clone())
+                            .key(dialog_item(target, action, "problem", &i.to_string()))
+                            .font(XS)
+                            .color(p.fg)
+                            .wrap(),
+                    );
+                }
+                let close_to = opener.clone();
+                let close = move |s: &mut Shell, tx: &mut Tx| {
+                    s.dashboard.archive = None;
+                    tx.focus(close_to.clone(), false);
+                };
+                let buttons = footer(
+                    p,
+                    row().justify_end().child(
+                        small_dialog_button(
+                            dialog_key(target, action, "cancel"),
+                            "Close",
+                            "Close this read-only diagnosis.",
+                            p,
+                        )
+                        .on_press(close.clone()),
+                    ),
+                );
+                let x = close_x(target, action, "Close the diagnosis.", p).on_press(close);
+                return Some(overlay(
+                    frame.child(panel.child(problems)).child(buttons).child(x),
+                    action,
+                    p,
+                ));
+            }
             let (steps, kept) = preview.sentences();
             let mut does = col()
-                .key(target.key("archive-steps"))
+                .key(dialog_key(target, action, "steps"))
                 .role("list")
-                .label("What Archive does")
+                .label(format!("What {action_title} does"))
                 .gap(4.0);
             for (i, step) in steps.iter().enumerate() {
                 // `list-disc pl-5`: the bullet is drawn, not read.
@@ -1341,7 +1500,7 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
                         .child(text("•").font(SM).color(p.fg).a11y_hidden())
                         .child(
                             text(step.clone())
-                                .key(item_key("archive-step", target, &i.to_string()))
+                                .key(dialog_item(target, action, "step", &i.to_string()))
                                 .font(SM)
                                 .color(p.fg)
                                 .wrap(),
@@ -1349,10 +1508,71 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
                 );
             }
             panel = panel.child(does);
+            if action == Upkeep::Sweep {
+                let mut groups = std::collections::HashSet::new();
+                let mut picks = col()
+                    .key(dialog_key(target, action, "picks"))
+                    .role("group")
+                    .label("Changes to apply")
+                    .gap(4.0);
+                for resource in &preview.resources {
+                    let Some(skip_key) = &resource.skip_key else {
+                        continue;
+                    };
+                    if !groups.insert(skip_key) {
+                        continue;
+                    }
+                    let selected = !d.upkeep_skip.contains(skip_key);
+                    let key = skip_key.clone();
+                    let owner = target.clone();
+                    let box_color = if selected { p.fg } else { p.muted };
+                    picks = picks.child(
+                        row()
+                            .key(dialog_item(target, action, "pick", &resource.id))
+                            .role("checkbox")
+                            .label(resource.label.clone())
+                            .description(format!(
+                                "{} for {} on host {}. Uncheck to leave this resource group alone.",
+                                resource.label, target.session, target.host
+                            ))
+                            .checked(selected)
+                            .focusable(true)
+                            .focus_ring(2.0, -2.0, p.ring)
+                            .gap(8.0)
+                            .center_y()
+                            .min_h(24.0)
+                            .on_press(move |s: &mut Shell, _: &mut Tx| {
+                                if s.dashboard.upkeep_action == Upkeep::Sweep
+                                    && s.dashboard
+                                        .archive
+                                        .as_ref()
+                                        .is_some_and(|(t, _)| t == &owner)
+                                    && !s.dashboard.upkeep_skip.remove(&key)
+                                {
+                                    s.dashboard.upkeep_skip.insert(key.clone());
+                                }
+                            })
+                            .child(
+                                row()
+                                    .size(16.0, 16.0)
+                                    .radius(4.0)
+                                    .border(1.0, box_color)
+                                    .center()
+                                    .children(selected.then(|| {
+                                        icon(&theme::CHECK, 12.0).color(box_color).a11y_hidden()
+                                    })),
+                            )
+                            .child(text(resource.label.clone()).font(SM).color(p.fg).wrap()),
+                    );
+                }
+                if !groups.is_empty() {
+                    panel = panel.child(picks);
+                }
+            }
             if !kept.is_empty() {
                 // `Kept on disk N`, its note, then the items in a bordered box.
                 let mut left = col()
-                    .key(target.key("archive-kept"))
+                    .key(dialog_key(target, action, "kept"))
                     .role("list")
                     .label("Kept on disk")
                     .gap(4.0)
@@ -1363,7 +1583,7 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
                 for (i, k) in kept.iter().enumerate() {
                     left = left.child(
                         text(k.clone())
-                            .key(item_key("archive-kept-item", target, &i.to_string()))
+                            .key(dialog_item(target, action, "kept-item", &i.to_string()))
                             .font(XS)
                             .color(p.muted)
                             .wrap(),
@@ -1378,7 +1598,7 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
                                 .child(text("Kept on disk").font(XS_MEDIUM).color(p.muted))
                                 .child(text(kept.len().to_string()).font(XS_MEDIUM).color(p.muted)),
                         )
-                        .child(text("Archive leaves these in place. Sweep first to remove merged worktrees and branches.").font(XS).color(p.muted).wrap())
+                        .children((action == Upkeep::Archive).then(|| text("Archive leaves these in place. Sweep first to remove merged worktrees and branches.").font(XS).color(p.muted).wrap()))
                         .child(left),
                 );
             }
@@ -1388,17 +1608,27 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
     // Fixture mode has no engine: Confirm only says what it would send.
     let suffix = if live { "" } else { UNAVAILABLE };
     let sending = a.id.is_some();
-    let ready = live && !sending && matches!(request, Some(Ok(_)));
+    let ready = live
+        && !sending
+        && upkeep_unavailable(s, target, action).is_none()
+        && matches!(request, Some(Ok(_)));
     let confirm_note = match &request {
         _ if sending && a.failure.is_none() => format!(
-            "Archiving {} on host {}: waiting for the engine. Nothing else is sent.",
-            target.session, target.host
+            "{} {} on host {}: waiting for the engine. Nothing else is sent.",
+            action.busy(),
+            target.session,
+            target.host
         ),
         _ if sending => {
-            "The last Archive's reply was lost. Dismiss it before archiving again.".into()
+            format!("The last {action_title} reply was lost. Dismiss it before confirming again.")
         }
         Some(Ok(params)) if live => format!(
-            "Archives {} on host {}: sends upkeep.apply once, with only the {} resource{} this preview listed.",
+            "{} {} on host {}: sends upkeep.apply once, with only the {} resource{} this preview listed.",
+            if action == Upkeep::Archive {
+                "Archives"
+            } else {
+                action_title
+            },
             params["effort"].as_str().unwrap_or_default(),
             target.host,
             params["expected"].as_array().map_or(0, Vec::len),
@@ -1432,14 +1662,14 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
     {
         panel = panel.child(
             text(refusal.text())
-                .key(target.key("archive-stale"))
+                .key(dialog_key(target, action, "stale"))
                 .role("alert")
                 .font(SM)
                 .color(p.error_fg)
                 .wrap(),
         );
     }
-    let cancel_to = target.key("dashboard-more");
+    let cancel_to = opener.clone();
     let cancel = move |s: &mut Shell, tx: &mut Tx| {
         s.dashboard.archive = None;
         tx.focus(cancel_to.clone(), false);
@@ -1451,9 +1681,13 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
             .gap(8.0)
             .child(
                 row()
-                    .key(target.key("archive-cancel"))
+                    .key(dialog_key(target, action, "cancel"))
                     .role("button")
-                    .label("Cancel")
+                    .label(if action == Upkeep::Doctor {
+                        "Close"
+                    } else {
+                        "Cancel"
+                    })
                     .description("Closes the preview. Nothing changes.")
                     .focusable(true)
                     .focus_ring(2.0, -2.0, p.ring)
@@ -1463,30 +1697,34 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
                     .center_y()
                     .radius(8.0)
                     .hover_fill(p.accent)
-                    .child(text("Cancel").font(SM_MEDIUM).color(p.fg)),
+                    .child(
+                        text(if action == Upkeep::Doctor {
+                            "Close"
+                        } else {
+                            "Cancel"
+                        })
+                        .font(SM_MEDIUM)
+                        .color(p.fg),
+                    ),
             )
             .children((sending && a.failure.is_some()).then(|| {
                 small_dialog_button(
-                    target.key("archive-dismiss"),
+                    dialog_key(target, action, "dismiss"),
                     "Dismiss",
-                    "Forget the lost Archive and read the preview again. Sends nothing.",
+                    "Forget the lost reply and read the preview again. Sends nothing.",
                     p,
                 )
                 .on_press({
                     let own = target.clone();
-                    move |s: &mut Shell, _: &mut Tx| s.dismiss_archive(&own)
+                    move |s: &mut Shell, _: &mut Tx| s.dismiss_upkeep(&own, action)
                 })
             }))
-            .child({
+            .children((action != Upkeep::Doctor).then(|| {
                 let shown = shown.clone();
                 let button = row()
-                    .key(target.key("archive-confirm"))
+                    .key(dialog_key(target, action, "confirm"))
                     .role("button")
-                    .label(if sending {
-                        "Archiving…"
-                    } else {
-                        "Archive effort"
-                    })
+                    .label(if sending { action.busy() } else { action_title })
                     .description(confirm_note)
                     .focusable(true)
                     .focus_ring(2.0, -2.0, p.ring)
@@ -1494,30 +1732,40 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
                     .px(11.0)
                     .center_y()
                     .radius(8.0)
-                    .fill(p.destructive)
+                    .fill(if action == Upkeep::Archive {
+                        p.destructive
+                    } else {
+                        p.fg
+                    })
                     .child(
-                        text(if sending {
-                            "Archiving…"
-                        } else {
-                            "Archive effort"
-                        })
-                        .font(SM_MEDIUM)
-                        .color(rune::Color::WHITE),
+                        text(if sending { action.busy() } else { action_title })
+                            .font(SM_MEDIUM)
+                            .color(if action == Upkeep::Archive {
+                                rune::Color::WHITE
+                            } else {
+                                p.bg
+                            }),
                     );
                 if ready {
-                    button.on_press(move |s: &mut Shell, _: &mut Tx| s.confirm_archive(&shown))
+                    button
+                        .on_press(move |s: &mut Shell, _: &mut Tx| s.confirm_upkeep(&shown, action))
                 } else {
                     button.aria_disabled(true).opacity(0.64)
                 }
-            }),
+            })),
     );
     let close = close_x(
         target,
+        action,
         "Closes the preview, as Cancel does. Nothing changes.",
         p,
     )
     .on_press(cancel);
-    Some(overlay(frame.child(panel).child(footer).child(close), p))
+    Some(overlay(
+        frame.child(panel).child(footer).child(close),
+        action,
+        p,
+    ))
 }
 
 /// `DialogFooter`: `border-t bg-muted/72 px-6 py-4`, its buttons at the end.
@@ -1531,9 +1779,9 @@ fn footer(p: &Palette, buttons: El) -> El {
 
 /// `DialogPopup`'s close button: a ghost `size="icon"` (32 points) `XIcon` at `end-2 top-2`,
 /// last in the focus order as the renderer places it.
-fn close_x(target: &Target, about: &str, p: &Palette) -> El {
+fn close_x(target: &Target, action: Upkeep, about: &str, p: &Palette) -> El {
     row()
-        .key(target.key("archive-dialog-close"))
+        .key(dialog_key(target, action, "dialog-close"))
         .role("button")
         .label("Close")
         .description(about)
@@ -1548,9 +1796,9 @@ fn close_x(target: &Target, about: &str, p: &Palette) -> El {
 }
 
 /// `dialog-backdrop`: --background at 64 % (dark) over blur(4px), the popup centred on it.
-fn overlay(popup: El, p: &Palette) -> El {
+fn overlay(popup: El, action: Upkeep, p: &Palette) -> El {
     col()
-        .key("archive-overlay")
+        .key(format!("{}-overlay", action.prefix()))
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .fill(p.bg.alpha(0.64))
         .backdrop_blur(rune::BackdropBlur::new(4.0))
@@ -1580,36 +1828,37 @@ fn done_dialog(
     frame: El,
     panel: El,
     target: &Target,
-    steps: &[String],
-    kept: &[String],
+    action: Upkeep,
+    opener: &str,
+    done: (&[String], &[String]),
     p: &Palette,
 ) -> El {
     let done_of = target.clone();
     let mut list = col()
-        .key(target.key("archive-done"))
+        .key(dialog_key(target, action, "done"))
         .role("list")
-        .label("Archive effort done")
+        .label(format!("{} done", action.label()))
         .gap(4.0);
-    for (i, line) in steps.iter().chain(kept).enumerate() {
+    for (i, line) in done.0.iter().chain(done.1).enumerate() {
         list = list.child(
             text(line.clone())
-                .key(item_key("archive-done-item", target, &i.to_string()))
+                .key(dialog_item(target, action, "done-item", &i.to_string()))
                 .font(SM)
                 .color(p.fg)
                 .wrap(),
         );
     }
-    let close_to = target.key("dashboard-more");
+    let close_to = opener.to_owned();
     let close = move |s: &mut Shell, tx: &mut Tx| {
         s.dashboard
             .applies
-            .remove(&(done_of.host.clone(), done_of.session.clone()));
+            .remove(&(done_of.host.clone(), done_of.session.clone(), action));
         s.dashboard.archive = None;
         tx.focus(close_to.clone(), false);
     };
     let panel = panel
         .child(
-            text("Archive effort done")
+            text(format!("{} done", action.label()))
                 .role("status")
                 .font(SM_MEDIUM)
                 .color(p.fg),
@@ -1619,7 +1868,7 @@ fn done_dialog(
         p,
         row().justify_end().child(
             small_dialog_button(
-                target.key("archive-close"),
+                dialog_key(target, action, "close"),
                 "Close",
                 "Closes this summary.",
                 p,
@@ -1627,6 +1876,6 @@ fn done_dialog(
             .on_press(close.clone()),
         ),
     );
-    let x = close_x(target, "Closes this summary, as Close does.", p).on_press(close);
-    overlay(frame.child(panel).child(footer).child(x), p)
+    let x = close_x(target, action, "Closes this summary, as Close does.", p).on_press(close);
+    overlay(frame.child(panel).child(footer).child(x), action, p)
 }

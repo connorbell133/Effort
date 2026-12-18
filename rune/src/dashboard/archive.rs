@@ -4,18 +4,16 @@
 //! preview was read for. A preview of another effort, or one the Board has changed under since,
 //! confirms nothing. The engine excludes other efforts' worktrees and refuses stale resources.
 
+use super::Upkeep;
+pub use crate::engine::PreviewResource as Resource;
 use serde_json::{Value, json};
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Resource {
-    pub id: String,
-    pub fingerprint: String,
-}
+use std::collections::HashSet;
 
 /// One `upkeep.preview` answer for `close`, bound to what the page showed when it was read.
 #[derive(Clone, Debug, PartialEq)]
 /// Read-only outside the dashboard: what Confirm sends is bound to exactly what was read.
 pub struct Preview {
+    pub(super) action: Upkeep,
     pub(super) host: String,
     pub(super) effort: String,
     /// The Board's [`super::upkeep_inputs`] when this preview was read.
@@ -28,6 +26,8 @@ pub struct Preview {
 pub enum Refusal {
     /// The page shows another effort or host than the preview was read for.
     OtherEffort,
+    OtherAction,
+    Busy,
     /// The effort's blocks, queue or checkouts changed since: read the preview again.
     Changed,
     /// The preview names nothing to archive.
@@ -41,11 +41,15 @@ pub enum Refusal {
 impl Refusal {
     pub fn text(self) -> &'static str {
         match self {
-            Self::OtherEffort => "This preview is of another effort. Open Archive effort again.",
-            Self::Changed => {
-                "The effort changed since this preview. Preview it again before archiving."
+            Self::OtherEffort => "This preview is of another effort. Open the action again.",
+            Self::OtherAction => {
+                "This preview is for another action. Read the correct preview first."
             }
-            Self::Empty => "Nothing to archive.",
+            Self::Busy => "An upkeep of this effort is still unsettled. Inspect its result first.",
+            Self::Changed => {
+                "The effort changed since this preview. Read it again before confirming."
+            }
+            Self::Empty => "No selected resources to apply.",
             Self::Reading => "The preview is being read again. Confirm it once it shows.",
             Self::NoBoard => "This effort's Board is not read, so the preview cannot be confirmed.",
         }
@@ -55,22 +59,47 @@ impl Refusal {
 impl Preview {
     /// The `upkeep.apply` params confirming this preview on the page now showing `effort` on
     /// `host` with Board `inputs`; never more than the preview listed, never another effort.
-    pub fn confirm(&self, host: &str, effort: &str, inputs: &str) -> Result<Value, Refusal> {
+    pub fn confirm(
+        &self,
+        host: &str,
+        effort: &str,
+        action: Upkeep,
+        inputs: &str,
+        skip: &HashSet<String>,
+    ) -> Result<Value, Refusal> {
         if self.host != host || self.effort != effort {
             return Err(Refusal::OtherEffort);
+        }
+        if self.action != action || action == Upkeep::Doctor {
+            return Err(Refusal::OtherAction);
         }
         if self.inputs != inputs {
             return Err(Refusal::Changed);
         }
-        if self.resources.is_empty() {
-            return Err(Refusal::Empty);
-        }
+        let mut skipped: Vec<_> = self
+            .resources
+            .iter()
+            .filter_map(|r| r.skip_key.as_ref())
+            .filter(|key| action == Upkeep::Sweep && skip.contains(*key))
+            .cloned()
+            .collect();
+        skipped.sort();
+        skipped.dedup();
         let expected: Vec<Value> = self
             .resources
             .iter()
+            .filter(|r| !r.skip_key.as_ref().is_some_and(|key| skipped.contains(key)))
             .map(|r| json!({ "id": r.id, "fingerprint": r.fingerprint }))
             .collect();
-        Ok(json!({ "effort": self.effort, "action": "close", "expected": expected }))
+        if expected.is_empty() {
+            return Err(Refusal::Empty);
+        }
+        let mut params =
+            json!({ "effort": self.effort, "action": action.op(), "expected": expected });
+        if action == Upkeep::Sweep {
+            params["skip"] = json!(skipped);
+        }
+        Ok(params)
     }
 
     /// `archivePreview`: what Archive will do, in the app's words, then what it leaves on disk.
