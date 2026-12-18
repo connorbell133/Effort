@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
-import type { Probe, RunProbe } from "../../../../packages/gateway/src/setupProbes.ts";
+import type { Probe, RunProbe } from "@effort/gateway/node";
 import { ANSWER, createHandler, MAX_LINE, PROTOCOL, READ_TIMEOUT_MS, serve } from "./setupReadHelper.ts";
 
 const host = "github.fixture";

@@ -1,13 +1,13 @@
 //! Private Setup read-helper v1 contract, independent of Rune elements and the engine wire.
-//! Each explicit refresh owns a fresh helper process. The future adapter sends only the
+//! Each explicit refresh owns a fresh helper process. The adapter sends only the
 //! returned request frames, reads marked replies and stops that process on close or timeout.
 
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 const PROTOCOL: u64 = 1;
-const ANSWER: &str = "@effort-setup ";
-const MAX_LINE: usize = 1024;
+pub(super) const ANSWER: &str = "@effort-setup ";
+pub(super) const MAX_LINE: usize = 1024;
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -119,6 +119,10 @@ impl ReadState {
 
     pub fn deadline(&self) -> Option<Instant> {
         self.pending.as_ref().map(|p| p.deadline)
+    }
+
+    pub(super) fn pending_id(&self) -> Option<u64> {
+        self.pending.as_ref().map(|p| p.id)
     }
 
     pub fn expire(&mut self, now: Instant) -> bool {

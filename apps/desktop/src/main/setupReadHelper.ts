@@ -1,7 +1,7 @@
 // Private local stdio helper for the native Setup page. Deliberately independent of the
 // Electron main process, public gateway handlers and credential/Terminal operations.
 import type { Readable, Writable } from "node:stream";
-import { githubItems, loginPath, runProbe, type RunProbe } from "../../../../packages/gateway/src/setupProbes.ts";
+import { githubItems, loginPath, runProbe, type RunProbe } from "@effort/gateway/node";
 
 export const PROTOCOL = 1;
 export const ANSWER = "@effort-setup ";

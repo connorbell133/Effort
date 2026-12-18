@@ -1,5 +1,5 @@
-// Future installed entry: out/main/setup-read-helper.js. Packaging/registration is
-// deliberately deferred until the native Setup page accepts the private contract.
+// The built private entry: out/main/setup-read-helper.js. The native Settings
+// page will invoke it only after its own registration is integrated.
 import { serveLocalSetupReadHelper } from "./setupReadHelper.ts";
 
 serveLocalSetupReadHelper();

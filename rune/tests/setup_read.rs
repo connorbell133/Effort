@@ -1,6 +1,10 @@
 // Compiles the standalone contract while the Setup UI is awaiting integration.
+#[path = "setup_read/process.rs"]
+mod process_tests;
 #[path = "../src/integrations/setup_read.rs"]
 mod setup_read;
+#[path = "../src/integrations/setup_read_process.rs"]
+mod setup_read_process;
 
 use serde_json::{Value, json};
 use setup_read::{Authentication, Cli, GithubReadiness, ReadState, Status};

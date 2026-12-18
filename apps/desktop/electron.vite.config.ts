@@ -11,8 +11,12 @@ export default defineConfig({
   main: {
     build: {
       externalizeDeps: { exclude: ["electron-updater", "@effort/client-ts", "@effort/gateway", "@effort/ui"] },
-      // out/main/dictate-helper.js: the private dictation helper the Rune preview runs (dictateHelper.ts).
-      rollupOptions: { input: { index: resolve("src/main/index.ts"), "dictate-helper": resolve("src/main/dictateHelperMain.ts") } },
+      // Private helpers the native client runs with the installed desktop's runtime.
+      rollupOptions: { input: {
+        index: resolve("src/main/index.ts"),
+        "dictate-helper": resolve("src/main/dictateHelperMain.ts"),
+        "setup-read-helper": resolve("src/main/setupReadHelperMain.ts"),
+      } },
     },
     plugins: [{
       // The installed main process has no workspace link to UI source.
