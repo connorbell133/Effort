@@ -160,6 +160,8 @@ impl Shell {
                 return;
             };
             s.menu = None;
+            s.sidebar.scope_menu = false;
+            s.sidebar.bursts_menu = None;
             if crate::theme::sidebar_is_drawer(window) {
                 if s.sidebar.drawer_open {
                     s.close_drawer(tx);
@@ -188,6 +190,8 @@ impl Shell {
     pub fn close_drawer(&mut self, tx: &mut Tx) {
         if std::mem::take(&mut self.sidebar.drawer_open) {
             self.menu = None;
+            self.sidebar.scope_menu = false;
+            self.sidebar.bursts_menu = None;
             tx.focus("sidebar-toggle", false);
         }
     }

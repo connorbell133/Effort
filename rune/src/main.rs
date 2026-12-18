@@ -205,6 +205,13 @@ impl Shell {
         };
         self.nav.open(target.clone());
         self.history.reveal(&target);
+        if self.live.is_some() || self.sidebar.scope.is_some() {
+            self.sidebar.scope = self
+                .dashboard
+                .listing(&target)
+                .map(|_| self.sidebar_scope_for(&target));
+        }
+        self.sidebar.folded_hosts.remove(&target.host);
         self.read_selection(target);
         if let Some(open) = self
             .nav
