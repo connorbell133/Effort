@@ -1,7 +1,8 @@
 //! Private Setup read-helper v1 contract, independent of Rune elements and the engine wire.
-//! Each explicit refresh owns a fresh helper process. The adapter sends only the
+//! Each read owns a fresh helper process. The adapter sends only the
 //! returned request frames, reads marked replies and stops that process on close or timeout.
 
+use crate::model::SetupHarnessKind;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
@@ -31,6 +32,27 @@ pub struct GithubReadiness {
     pub authentication: Authentication,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HarnessCommands {
+    pub harness: String,
+    pub authentication: Option<String>,
+    pub skills: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HarnessReadiness {
+    pub kind: SetupHarnessKind,
+    pub cli: Cli,
+    pub authentication: Authentication,
+    pub commands: Option<HarnessCommands>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HarnessIdentity {
+    pub kind: Option<SetupHarnessKind>,
+    pub commands: Option<HarnessCommands>,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Status {
     #[default]
@@ -46,6 +68,16 @@ pub enum Status {
 enum Phase {
     Hello,
     Github,
+    Harness(SetupHarnessKind),
+    HarnessIdentity(Option<SetupHarnessKind>),
+}
+
+#[derive(Clone, Copy, Default)]
+enum Probe {
+    #[default]
+    Github,
+    Harness(SetupHarnessKind),
+    HarnessIdentity(Option<SetupHarnessKind>),
 }
 
 struct Pending {
@@ -62,7 +94,10 @@ pub struct ReadState {
     next_id: u64,
     pending: Option<Pending>,
     pub result: Option<GithubReadiness>,
+    pub harness_result: Option<HarnessReadiness>,
+    pub harness_identity: Option<HarnessIdentity>,
     pub status: Status,
+    probe: Probe,
 }
 
 impl ReadState {
@@ -79,9 +114,26 @@ impl ReadState {
 
     /// Explicit Check again. Ignore another click while a request is pending.
     pub fn refresh(&mut self, now: Instant) -> Option<String> {
+        self.refresh_for(Probe::Github, now)
+    }
+
+    pub fn refresh_harness(&mut self, kind: SetupHarnessKind, now: Instant) -> Option<String> {
+        self.refresh_for(Probe::Harness(kind), now)
+    }
+
+    pub fn refresh_harness_identity(
+        &mut self,
+        kind: Option<SetupHarnessKind>,
+        now: Instant,
+    ) -> Option<String> {
+        self.refresh_for(Probe::HarnessIdentity(kind), now)
+    }
+
+    fn refresh_for(&mut self, probe: Probe, now: Instant) -> Option<String> {
         if !self.opened || self.pending.is_some() {
             return None;
         }
+        self.probe = probe;
         self.status = Status::Checking;
         self.request(Phase::Hello, now)
     }
@@ -96,16 +148,23 @@ impl ReadState {
         let (op, budget) = match phase {
             Phase::Hello => ("hello", HELLO_TIMEOUT),
             Phase::Github => ("github", READ_TIMEOUT),
+            Phase::Harness(_) => ("harness", READ_TIMEOUT),
+            Phase::HarnessIdentity(_) => ("harness-identity", HELLO_TIMEOUT),
         };
         self.pending = Some(Pending {
             id: self.next_id,
             phase,
             deadline: now + budget,
         });
-        Some(format!(
-            "{}\n",
-            json!({"id": self.next_id, "op": op, "protocol": PROTOCOL})
-        ))
+        let mut frame = json!({"id": self.next_id, "op": op, "protocol": PROTOCOL});
+        match phase {
+            Phase::Harness(kind) => frame["kind"] = json!(kind.as_str()),
+            Phase::HarnessIdentity(kind) => {
+                frame["kind"] = json!(kind.map_or("custom", SetupHarnessKind::as_str))
+            }
+            _ => {}
+        }
+        Some(format!("{frame}\n"))
     }
 
     /// A missing helper, failed spawn or closed pipe has no successful evidence.
@@ -162,15 +221,23 @@ impl ReadState {
         match phase {
             Phase::Hello => {
                 let ok = &value["ok"];
+                let (op, next) = match self.probe {
+                    Probe::Github => ("github", Phase::Github),
+                    Probe::Harness(kind) => ("harness", Phase::Harness(kind)),
+                    Probe::HarnessIdentity(kind) => {
+                        ("harness-identity", Phase::HarnessIdentity(kind))
+                    }
+                };
                 if ok["protocol"].as_u64() != Some(PROTOCOL)
                     || !ok["ops"].as_array().is_some_and(|ops| {
-                        ops.iter().any(|op| op == "hello") && ops.iter().any(|op| op == "github")
+                        ops.iter().any(|op| op == "hello")
+                            && ops.iter().any(|offered| offered == op)
                     })
                 {
                     self.status = Status::Incompatible;
                     return None;
                 }
-                self.request(Phase::Github, now)
+                self.request(next, now)
             }
             Phase::Github => {
                 if let Some(readiness) = readiness(&value["ok"]) {
@@ -181,8 +248,84 @@ impl ReadState {
                 }
                 None
             }
+            Phase::Harness(kind) => {
+                if let Some(readiness) = harness_readiness(&value["ok"], kind) {
+                    self.harness_result = Some(readiness);
+                    self.status = Status::Checked;
+                } else {
+                    self.status = Status::Unavailable;
+                }
+                None
+            }
+            Phase::HarnessIdentity(kind) => {
+                if let Some(identity) = harness_identity(&value["ok"], kind) {
+                    self.harness_identity = Some(identity);
+                    self.status = Status::Checked;
+                } else {
+                    self.status = Status::Unavailable;
+                }
+                None
+            }
         }
     }
+}
+
+fn harness_identity(value: &Value, kind: Option<SetupHarnessKind>) -> Option<HarnessIdentity> {
+    if value["kind"].as_str()? != kind.map_or("custom", SetupHarnessKind::as_str) {
+        return None;
+    }
+    let commands = value.get("commands")?;
+    Some(HarnessIdentity {
+        kind,
+        commands: if commands.is_null() {
+            None
+        } else {
+            Some(harness_commands(commands, kind.is_some())?)
+        },
+    })
+}
+
+fn harness_readiness(value: &Value, kind: SetupHarnessKind) -> Option<HarnessReadiness> {
+    if value["kind"].as_str()? != kind.as_str() {
+        return None;
+    }
+    let base = readiness(value)?;
+    Some(HarnessReadiness {
+        kind,
+        cli: base.cli,
+        authentication: base.authentication,
+        commands: harness_identity(value, Some(kind))?.commands,
+    })
+}
+
+fn harness_commands(value: &Value, standard: bool) -> Option<HarnessCommands> {
+    // The helper supplies fixed action strings for identity only. Never dispatch them.
+    let object = value.as_object()?;
+    if object.len() != if standard { 3 } else { 1 } {
+        return None;
+    }
+    let read = |key: &str| {
+        let command = object.get(key)?.as_str()?;
+        (!command.is_empty()
+            && command.len() <= MAX_LINE
+            && !command
+                .chars()
+                .any(|ch| ch.is_control() && ch != '\n' && ch != '\t'))
+        .then(|| command.to_owned())
+    };
+    Some(HarnessCommands {
+        harness: read("harness")?,
+        authentication: if standard {
+            Some(read("authentication")?)
+        } else {
+            None
+        },
+        skills: if standard {
+            Some(read("skills")?)
+        } else {
+            None
+        },
+    })
 }
 
 fn readiness(value: &Value) -> Option<GithubReadiness> {

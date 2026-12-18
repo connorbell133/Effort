@@ -14,6 +14,7 @@ type Result =
   | { id: number; ok: { protocol: number; ops: typeof OPERATIONS } | { state: Status; refreshPending?: boolean } | { state: "linear-status"; source: LinearSource; identity: LinearIdentity } }
   | { id: number | null; error: ErrorCode };
 type Action = ReturnType<typeof setupAction>;
+type TerminalContext = { harness: string; root: string; home: string; host: string; identity?: string };
 type Dependencies = {
   identity: typeof fetch;
   store: KeyStore;
@@ -21,7 +22,7 @@ type Dependencies = {
   withCredentialLock: (operation: () => Promise<void>) => Promise<void>;
   owner: { refreshCredential: () => Promise<boolean>; setupChanged: () => void };
   terminal: {
-    context: () => { harness: string; root: string; home: string; host: string } | Promise<{ harness: string; root: string; home: string; host: string }>;
+    context: () => TerminalContext | Promise<TerminalContext>;
     openPreview: (action: Action) => Promise<void>;
   };
 };
@@ -36,7 +37,7 @@ export function createSetupActionAdapter(deps: Dependencies) {
   let refreshPending = false;
   let notifyPending = false;
   let active: { id: number; writing: boolean; cancelled: boolean } | undefined;
-  let preview: { id: number; action: Action } | undefined;
+  let preview: { id: number; action: Action; dynamicContext?: TerminalContext } | undefined;
 
   // An unavailable owner does not undo a verified Keychain change. Retain the
   // refresh and retry explicitly, without revalidating or rewriting the key.
@@ -140,19 +141,30 @@ export function createSetupActionAdapter(deps: Dependencies) {
         const current = { id, writing: false, cancelled: false };
         active = current;
         try {
-          const { harness, root, home, host } = await deps.terminal.context();
+          const context = await deps.terminal.context();
           if (current.cancelled) return { id, error: "cancelled" };
-          preview = { id, action: setupAction(r.action, harness, root, home, host) };
+          const dynamic = r.action === "harness-auth" || r.action === "skills";
+          if (dynamic && (!context.identity || !["codex", "claude"].includes(context.harness))) return { id, error: "unsupported-action" };
+          const { harness, root, home, host } = context;
+          preview = { id, action: setupAction(r.action, harness, root, home, host), ...(dynamic ? { dynamicContext: { ...context } } : {}) };
           return { id, ok: { state: "preview-ready" } };
         } catch { return { id, error: "unsupported-action" }; }
         finally { active = undefined; }
       }
       case "terminal.open": {
         if (!preview || preview.id !== r.preview) return { id, error: "preview-required" };
-        const { action } = preview;
+        const { action, dynamicContext } = preview;
         preview = undefined;
         active = { id, writing: true, cancelled: false };
         try {
+          if (dynamicContext) {
+            // A harness-specific preview must still belong to the same local
+            // owner, profile, agent, and kind. Fixed actions keep their existing contract.
+            const current = await Promise.resolve().then(() => deps.terminal.context()).catch(() => undefined);
+            if (!current || !current.identity || current.identity !== dynamicContext.identity || current.harness !== dynamicContext.harness || current.root !== dynamicContext.root || current.home !== dynamicContext.home || current.host !== dynamicContext.host) {
+              return { id, error: "preview-required" };
+            }
+          }
           await deps.terminal.openPreview(action);
           return { id, ok: { state: "opened" } };
         } catch { return { id, error: "terminal-unavailable" }; }

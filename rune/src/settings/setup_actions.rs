@@ -308,12 +308,9 @@ impl KeyEditor {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Harness {
-    // The installed helper resolves the effective harness in production.
-    #[cfg(test)]
-    #[allow(dead_code)]
+    // The installed helper resolves the effective harness and pins its command;
+    // the UI also admits dynamic actions only for the verified current kind.
     Codex,
-    #[cfg(test)]
-    #[allow(dead_code)]
     Claude,
     Other,
 }
@@ -351,10 +348,12 @@ impl TerminalAction {
         self.id
     }
 
-    #[cfg(test)]
-    #[allow(dead_code)]
     pub fn harness(self) -> Harness {
         self.harness
+    }
+
+    pub fn requires_verified_harness(self) -> bool {
+        matches!(self.id, "harness-auth" | "skills")
     }
 
     pub fn trigger_id(self) -> String {

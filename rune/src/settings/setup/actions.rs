@@ -1,6 +1,7 @@
 //! Local Setup actions. Only explicit controls can submit a mutation or Terminal
 //! intent. Opening the page negotiates with the installed helper without reading a key.
 
+use std::collections::BTreeMap;
 use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
 
@@ -10,14 +11,16 @@ use crate::integrations::setup_read_process::Found;
 use crate::settings::setup_action_client::ActionClient;
 use crate::settings::setup_action_process::{ActionRunner, find};
 use crate::settings::setup_action_receipt::{Failure, Identity, Outcome, Source};
-use crate::settings::setup_actions::{Harness, KeyEditor, SavedKey, TerminalPreview};
+use crate::settings::setup_actions::{KeyEditor, SavedKey, TerminalAction, TerminalPreview};
 
 pub(super) struct Actions {
     pub client: ActionClient,
     runner: ActionRunner,
     pub preview: TerminalPreview,
     pub message: Option<&'static str>,
-    pub terminal_notice: bool,
+    pub terminal_messages: BTreeMap<&'static str, &'static str>,
+    terminal_pending: Option<&'static str>,
+    pub removal_scroll: Option<[f32; 2]>,
     pub linear: Option<(Source, Identity)>,
     linear_checked: Option<Instant>,
     check_requested: bool,
@@ -33,7 +36,9 @@ impl Default for Actions {
             runner: ActionRunner::default(),
             preview: TerminalPreview::default(),
             message: None,
-            terminal_notice: false,
+            terminal_messages: BTreeMap::new(),
+            terminal_pending: None,
+            removal_scroll: None,
             linear: None,
             linear_checked: None,
             check_requested: false,
@@ -77,7 +82,6 @@ impl Actions {
     }
 
     pub(super) fn check(&mut self, tx: &mut Tx) {
-        self.terminal_notice = false;
         self.open(tx);
         self.check_requested = true;
         self.try_check(tx);
@@ -95,7 +99,12 @@ impl Actions {
         self.visible = false;
         self.check_requested = false;
         self.preview.cancel();
+        self.terminal_messages.clear();
+        self.removal_scroll = None;
         self.client.close(&mut self.runner);
+        if self.client.pending_id().is_none() {
+            self.terminal_pending = None;
+        }
         self.stop_if_closed();
     }
 
@@ -120,7 +129,6 @@ impl Actions {
     }
 
     pub(super) fn save(&mut self, tx: &mut Tx) {
-        self.terminal_notice = false;
         self.message = Some(if self.client.save(&mut self.runner) {
             "Validating credential change…"
         } else {
@@ -130,54 +138,71 @@ impl Actions {
     }
 
     pub(super) fn remove(&mut self, tx: &mut Tx) {
-        self.terminal_notice = false;
         if self.client.remove(&mut self.runner) {
             self.message = Some("Validating credential change…");
+            self.restore_removal_scroll(tx);
         }
         self.schedule(tx);
     }
 
+    pub(super) fn restore_removal_scroll(&mut self, tx: &mut Tx) {
+        if let Some([x, y]) = self.removal_scroll.take() {
+            tx.scroll_to_instant("settings-scroll", x, y);
+        }
+    }
+
     pub(super) fn retry_refresh(&mut self, tx: &mut Tx) {
-        self.terminal_notice = false;
         if self.client.retry_refresh(&mut self.runner) {
             self.message = Some("Refreshing the local Effort link…");
         }
         self.schedule(tx);
     }
 
-    pub(super) fn request_terminal(&mut self, id: &str, tx: &mut Tx) {
-        self.terminal_notice = true;
-        // The installed helper resolves the actual current harness and pins the
-        // fixed action. The native UI never constructs shell command text.
-        if let Some(action) = self
-            .preview
-            .request(id, Harness::Other, self.client.can_start())
-        {
-            if self.client.preview(action, &mut self.runner) {
-                self.message = None;
-            } else {
-                self.preview.cancel();
-            }
+    pub(super) fn request_terminal(&mut self, action: TerminalAction, tx: &mut Tx) -> bool {
+        // Only the admitted, fixed action ID reaches the installed helper. The
+        // helper still resolves and pins its actual command, never text from UI.
+        if !self.client.can_start() {
+            return false;
         }
+        let Some(request) = self.preview.request(action.id(), action.harness(), true) else {
+            return false;
+        };
+        if !self.client.preview(request, &mut self.runner) {
+            self.preview.cancel();
+            return false;
+        }
+        self.terminal_pending = Some(request.id());
+        self.terminal_messages.remove(request.id());
         self.schedule(tx);
+        true
     }
 
     pub(super) fn cancel_terminal(&mut self, tx: &mut Tx) {
         let waiting = self.client.pending_id().is_some();
         self.preview.cancel();
         self.client.cancel_preview(&mut self.runner);
+        if self.client.pending_id().is_none() {
+            self.terminal_pending = None;
+        }
         if waiting && self.client.pending_id().is_none() {
             // A cancelled pending preview must not race the next action.
             self.stop();
+            let credential_message = self.message;
             self.open(tx);
+            if self.message.is_none() {
+                self.message = credential_message;
+            }
         }
     }
 
     pub(super) fn open_terminal(&mut self, tx: &mut Tx) {
-        if let Some(intent) = self.preview.confirm()
+        if let Some(action) = self.preview.pending()
+            && let Some(intent) = self.preview.confirm()
             && self.client.open_terminal(intent, &mut self.runner)
         {
-            self.message = Some("Opening the setup command preview…");
+            self.terminal_pending = Some(action.id());
+            self.terminal_messages
+                .insert(action.id(), "Opening the setup command preview…");
         }
         self.schedule(tx);
     }
@@ -203,8 +228,9 @@ impl Actions {
             if self.client.pending_id().is_some() {
                 self.stop();
                 self.preview.cancel();
-                self.message =
-                    Some("The local Setup helper disconnected. Check again before retrying.");
+                self.settle_message(Some(
+                    "The local Setup helper disconnected. Check again before retrying.",
+                ));
                 return true;
             }
             return changed;
@@ -216,9 +242,9 @@ impl Actions {
         {
             self.stop();
             self.preview.cancel();
-            self.message = Some(
+            self.settle_message(Some(
                 "Setup action timed out. The result could not be verified. Check again before retrying.",
-            );
+            ));
             return true;
         }
         for _ in 0..8 {
@@ -236,8 +262,9 @@ impl Actions {
                 Err(TryRecvError::Disconnected) => {
                     self.stop();
                     self.preview.cancel();
-                    self.message =
-                        Some("The local Setup helper disconnected. Check again before retrying.");
+                    self.settle_message(Some(
+                        "The local Setup helper disconnected. Check again before retrying.",
+                    ));
                     return true;
                 }
             }
@@ -251,7 +278,30 @@ impl Actions {
         changed
     }
 
+    // Terminal status belongs to the originating Setup row. A Linear write or
+    // status read must never replace that row's independently verified result.
+    fn settle_message(&mut self, message: Option<&'static str>) {
+        if let Some(row) = self.terminal_pending {
+            if self.visible {
+                match message {
+                    Some(message) => {
+                        self.terminal_messages.insert(row, message);
+                    }
+                    None => {
+                        self.terminal_messages.remove(row);
+                    }
+                }
+            }
+            if self.client.pending_id().is_none() {
+                self.terminal_pending = None;
+            }
+        } else {
+            self.message = message;
+        }
+    }
+
     fn settle(&mut self, outcome: Result<Outcome, Failure>) {
+        let retain_message = matches!(&outcome, Ok(Outcome::Ready | Outcome::LinearStatus { .. }));
         let (message, close_preview) = match outcome {
             Ok(Outcome::Ready) => {
                 self.client.keys().set_available(true);
@@ -311,7 +361,9 @@ impl Actions {
                 true,
             ),
         };
-        self.message = message;
+        if !retain_message || self.terminal_pending.is_some() {
+            self.settle_message(message);
+        }
         if close_preview {
             self.preview.cancel();
         }

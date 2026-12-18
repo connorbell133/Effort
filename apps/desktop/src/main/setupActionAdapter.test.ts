@@ -29,6 +29,7 @@ function fixture() {
     lock: true,
     open: async (_file: string) => "",
     harness: "codex",
+    terminalIdentity: "fixture-profile-one",
     refresh: async () => true,
   };
   const calls: string[] = [];
@@ -80,7 +81,7 @@ function fixture() {
       },
     },
     terminal: {
-      context: () => ({ harness: behavior.harness, root: "/fixture/repo", home: "/fixture/home", host: "github.example" }),
+      context: () => ({ harness: behavior.harness, root: "/fixture/repo", home: "/fixture/home", host: "github.example", identity: behavior.terminalIdentity }),
       openPreview: action => openSetupTerminal(action, async file => {
         calls.push("terminal-open");
         return behavior.open(file);
@@ -203,12 +204,23 @@ test("Terminal resolves once, requires its preview, and cleans up a failed synth
   assert.deepEqual(await adapter.activate({ ...request(4, "terminal.preview"), action: "harness-auth" }), { id: 4, ok: { state: "preview-ready" } });
   const inspected = adapter.terminalPreview(4)!;
   assert.equal(inspected.command, "codex login");
-  behavior.harness = "claude";
   assert.deepEqual(await adapter.activate({ ...request(5, "terminal.open"), preview: 4 }), { id: 5, error: "terminal-unavailable" });
   assert.ok(verifiedCommand);
   await assert.rejects(stat(dirname(commandFile!)), { code: "ENOENT" });
   assert.deepEqual(await adapter.activate({ ...request(6, "terminal.open"), preview: 4 }), { id: 6, error: "preview-required" });
   assert.deepEqual(calls, ["terminal-open"]);
+});
+
+test("auth and skills previews refuse changed harness or same-kind owner identity", async () => {
+  const { adapter, behavior, calls } = fixture();
+  await adapter.receive(request(1, "hello"));
+  assert.deepEqual(await adapter.activate({ ...request(2, "terminal.preview"), action: "harness-auth" }), { id: 2, ok: { state: "preview-ready" } });
+  behavior.harness = "claude";
+  assert.deepEqual(await adapter.activate({ ...request(3, "terminal.open"), preview: 2 }), { id: 3, error: "preview-required" });
+  assert.deepEqual(await adapter.activate({ ...request(4, "terminal.preview"), action: "skills" }), { id: 4, ok: { state: "preview-ready" } });
+  behavior.terminalIdentity = "fixture-profile-two";
+  assert.deepEqual(await adapter.activate({ ...request(5, "terminal.open"), preview: 4 }), { id: 5, error: "preview-required" });
+  assert.deepEqual(calls, []);
 });
 
 test("a successful fake Terminal open writes the canonical Enter-gated script without running it", async () => {

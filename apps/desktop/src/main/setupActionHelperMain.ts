@@ -40,8 +40,29 @@ const adapter = createSetupActionAdapter({
   },
   terminal: {
     context: async () => {
+      const socket = join(STATE_DIR, "serve.sock");
+      // This fingerprint stays inside the private helper, never in a receipt.
+      // Checking it again before opening a dynamic preview disallows owner or
+      // same-kind profile changes even if the client has not processed a change event.
+      const stat = () => {
+        try {
+          const current = lstatSync(socket, { bigint: true });
+          if (!current.isSocket() || current.uid !== BigInt(process.getuid?.() ?? -1) || (current.mode & 0o77n) !== 0n) return undefined;
+          return [current.dev.toString(), current.ino.toString()];
+        } catch { return undefined; }
+      };
+      const before = stat();
       const settings = await owner("settings.global", {}).catch(() => []);
-      return { harness: setupHarnessKind(setupHarnessConfig(settings)), root: effortRoot(), home: effortHome(), host: process.env.GH_HOST || "github.com" };
+      const after = stat();
+      const config = setupHarnessConfig(settings);
+      const harness = setupHarnessKind(config);
+      const profile = config.default ?? "";
+      const agent = config.profiles?.[profile]?.agent || "claude";
+      const keys = ["burst.default", `burst.profiles.${profile}.agent`, `burst.profiles.${profile}.model`, `burst.agents.${agent}.kind`, `burst.agents.${agent}.cmd`];
+      const rows = keys.map(key => settings.filter(row => row.key === key));
+      const identity = before && after && before[0] === after[0] && before[1] === after[1] && (harness === "codex" || harness === "claude") && rows.every(row => row.length <= 1)
+        ? JSON.stringify([before, keys.map((key, i) => [key, rows[i][0]?.value ?? null])]) : undefined;
+      return { harness, root: effortRoot(), home: effortHome(), host: process.env.GH_HOST || "github.com", identity };
     },
     openPreview: action => openSetupTerminal(action, async path => {
       // Same fixed, Enter-gated .command file as the desktop's shell.openPath.
