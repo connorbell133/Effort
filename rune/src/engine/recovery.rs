@@ -50,7 +50,7 @@ pub(super) fn kept(op: &str) -> Option<&'static [&'static str]> {
 
 /// Exact retirement's owner preview always returns one SHA-256 resource and fingerprint.
 /// Retain that selection so the journal can verify the returned outcome after dispatch.
-pub(super) fn exact_upkeep_resource(params: &Map<String, Value>) -> Option<&str> {
+pub(crate) fn exact_upkeep_resource(params: &Map<String, Value>) -> Option<&str> {
     if params.get("action")?.as_str()? != "retire"
         || !params.get("exactBlock")?.as_bool()?
         || !super::valid_block_id(params.get("block")?.as_str()?)

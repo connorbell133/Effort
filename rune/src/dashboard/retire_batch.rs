@@ -4,12 +4,12 @@
 use crate::Shell;
 use crate::engine::{
     Read, Update,
-    recovery::{Rejected, State},
+    recovery::{Rejected, State, Submission, exact_upkeep_resource},
 };
 use crate::model::{Target, item_key};
 use crate::theme::{Palette, SM, SM_MEDIUM, XS};
 use crate::worker_actions::{CloseTarget, close_targets};
-use rune::{El, Tx, col, row, text};
+use rune::{El, ScrollSpec, Tx, col, row, text};
 use serde_json::Value;
 use std::collections::HashSet;
 
@@ -863,4 +863,96 @@ pub(super) fn dialog(s: &Shell, p: &Palette) -> Option<El> {
         Upkeep::Retire,
         p,
     ))
+}
+
+/// A missing final reply is recoverable from the journal even after the worker disappears,
+/// its batch closes, or the client restarts. Other writes and in-flight actions are excluded.
+fn recovery_target(entry: &Submission) -> Option<Target> {
+    if entry.op != "upkeep.apply" || entry.state != State::InspectStatus {
+        return None;
+    }
+    exact_upkeep_resource(entry.params.as_object()?)?;
+    let effort = entry.params["effort"].as_str()?;
+    let block = entry.params["block"].as_str()?;
+    if entry.host.is_empty() || effort.is_empty() {
+        return None;
+    }
+    Some(Target::worker(&entry.host, effort, block))
+}
+
+pub(super) fn recovery_card(s: &Shell, p: &Palette) -> Option<El> {
+    let live = s.live.as_ref()?;
+    let mut rows = Vec::new();
+    for entry in live.client.submissions() {
+        let Some(target) = recovery_target(entry) else {
+            continue;
+        };
+        let scope = format!(
+            "{} in {} on host {}",
+            target.worker.as_deref()?,
+            target.session,
+            target.host
+        );
+        let receipt = entry.clone();
+        let dismiss = view::small_dialog_button(
+            item_key("worker-retire-recovery-dismiss", &target, &entry.id),
+            "Dismiss after inspection",
+            &format!("After checking the original Board and Archived for {scope}, dismiss this exact recorded worker close. Sends nothing and does not repeat the close."),
+            p,
+        ).press_on_return().on_press(move |s: &mut Shell, tx: &mut Tx| {
+            s.dismiss_retire_recovery(&receipt, tx);
+        });
+        rows.push(col()
+            .key(item_key("worker-retire-recovery", &target, &entry.id))
+            .role("group").label(format!("Worker close unconfirmed: {scope}"))
+            .description(format!("The owner did not confirm the close of {scope}. Inspect the original Board and Archived before dismissing."))
+            .gap(4.0)
+            .child(text(scope).font(XS).color(p.muted).wrap())
+            .child(row().justify_end().child(dismiss)));
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    Some(col().key("worker-retire-recovery-card").role("group").label("Unconfirmed worker closes")
+        .gap(8.0).padding(12.0).radius(8.0).fill(p.popover).border(1.0,p.popover_border).border_layout().box_shadow(view::popup_shadow(p))
+        .child(text("Worker close unconfirmed").font(SM_MEDIUM).color(p.fg))
+        .child(text("Check the original Board and Archived. Dismissing a reviewed receipt sends nothing.").font(XS).color(p.muted).wrap())
+        .child(col().gap(8.0).max_h(240.0).scroll(ScrollSpec::default()).children(rows)))
+}
+
+impl Shell {
+    fn dismiss_retire_recovery(&mut self, receipt: &Submission, tx: &mut Tx) {
+        let Some(target) = recovery_target(receipt) else {
+            return;
+        };
+        let Some(live) = &mut self.live else { return };
+        // A deferred activation must still refer to the original exact persisted submission,
+        // and its result must still require inspection. This is a local journal dismissal.
+        let current = live
+            .client
+            .submissions()
+            .iter()
+            .find(|entry| entry.id == receipt.id);
+        if current.is_none_or(|entry| {
+            entry.host != receipt.host
+                || entry.op != receipt.op
+                || entry.params != receipt.params
+                || entry.digest != receipt.digest
+                || recovery_target(entry).as_ref() != Some(&target)
+        }) {
+            return;
+        }
+        if live.client.dismiss(&receipt.id).is_ok() {
+            let key = (target, Upkeep::Retire);
+            if self
+                .dashboard
+                .applies
+                .get(&key)
+                .is_some_and(|entry| entry.id.as_deref() == Some(receipt.id.as_str()))
+            {
+                self.dashboard.applies.remove(&key);
+            }
+            tx.focus("sidebar-toggle", false);
+        }
+    }
 }
