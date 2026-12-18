@@ -11,6 +11,7 @@ mod live;
 mod model;
 mod navigation;
 mod operator;
+mod provision;
 mod route;
 mod settings;
 mod sidebar;
@@ -77,6 +78,7 @@ pub struct Shell {
     settings: Option<settings::State>,
     archived_chat: archived_chat::ArchivedChat,
     global_setup: settings::setup::State,
+    provision: provision::Provision,
     /// This device's appearance (Settings → Appearance), applied to the whole window.
     appearance: settings::appearance::Appearance,
     /// The open worker's live terminal, and which workers show theirs.
@@ -119,6 +121,7 @@ impl Shell {
             settings: None,
             archived_chat: Default::default(),
             global_setup: Default::default(),
+            provision: Default::default(),
             appearance: Default::default(),
             terminal: Default::default(),
             code: Default::default(),
@@ -205,11 +208,21 @@ impl Shell {
         }
         let next = match &to {
             Selection::Open(t) | Selection::Unresolved(t, _) => Some(t),
-            Selection::None => None,
+            Selection::None | Selection::Project(..) | Selection::NewEffort(_) => None,
         };
         // `SidebarControl` closes the drawer on any navigation.
-        if next != self.nav.open_target() {
+        if to != self.nav.selection {
             self.close_drawer(tx);
+            self.sidebar.scope_menu = false;
+            self.sidebar.bursts_menu = None;
+            if let Selection::Project(project, _) | Selection::NewEffort(Some(project)) = &to {
+                self.sidebar.scope = Some(crate::sidebar::Scope::Project {
+                    host: project.host.clone(),
+                    key: project.key.clone(),
+                });
+            }
+            self.clear_worker_selection();
+            self.provision.selection_changed();
             // `MarkdownCodeBlock` keeps wrap and Copied in the component: a worker opens with its
             // blocks wrapped again.
             self.code = Default::default();
@@ -221,6 +234,9 @@ impl Shell {
         // which would paint the previous conversation (or the empty state) under this one, and
         // keep it there in a window that stops drawing frames.
         tx.instant();
+        if let Selection::NewEffort(project) = &to {
+            self.provision.form_for(project.as_ref());
+        }
         let target = match to {
             Selection::Open(target) => target,
             Selection::Unresolved(target, error) if !error.is_final() => target,

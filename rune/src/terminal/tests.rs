@@ -91,6 +91,7 @@ fn live_until(extra: &str, helper: Option<&Path>, down: Option<&Path>) -> Runtim
     let mut rt = window_sized((1280.0, 800.0));
     rt.update(|s, _| {
         s.connect(vec![("local".into(), relay)], std::sync::Arc::new(|| {}));
+        s.sidebar.scope = Some(crate::sidebar::Scope::Other);
         s.terminal.core.wake = Some(std::sync::Arc::new(|| {}));
         s.terminal.core.helper = helper.map(|log| Helper {
             argv: ["python3", "-c", HELPER, &log.to_string_lossy()]

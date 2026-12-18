@@ -204,6 +204,7 @@ fn connected(log: &std::path::Path, modes: [&str; 2]) -> Runtime<Shell> {
             ],
             std::sync::Arc::new(|| {}),
         );
+        s.sidebar.scope = Some(crate::sidebar::Scope::Other);
     });
     pump(&mut rt, "both namesakes", |n| {
         node(n, &Target::session("local", "Atlas").key("session")).is_some()

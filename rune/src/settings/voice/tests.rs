@@ -219,6 +219,7 @@ fn voice_saves_the_global_model_the_mic_dictates_with_in_every_effort() {
             vec![("local".into(), relay.to_vec())],
             std::sync::Arc::new(|| {}),
         );
+        s.sidebar.scope = Some(crate::sidebar::Scope::Other);
         s.mic.found = Some(Found::Helper(helper.to_vec()));
         s.mic.wake = Some(std::sync::Arc::new(|| {}));
         for effort in ["Atlas", "Borealis"] {

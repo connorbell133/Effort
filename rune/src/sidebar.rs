@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::Shell;
 use crate::engine::recovery::write_atomic;
-use crate::model::{Session, Status, Target, Worker};
+use crate::model::{ProjectRef, Session, Status, Target, Worker};
 use crate::theme;
 
 const OPEN: &str = "chat_thread_sidebar_open";
@@ -33,7 +33,7 @@ pub struct Sidebar {
     pub width: Option<f32>,
     /// A drag past the collapse point: drawn out of the row, collapsed on release.
     pub collapsing: bool,
-    /// Sidebar selection is display-only and does not modify the Board or selected worker.
+    /// Explicit sidebar scope, retained when the current route has no project.
     pub scope: Option<Scope>,
     pub search: TextEdit,
     pub scope_menu: bool,
@@ -51,6 +51,22 @@ pub struct Sidebar {
 pub enum Scope {
     Other,
     Project { host: String, key: String },
+}
+
+impl Scope {
+    pub fn project(&self) -> Option<ProjectRef> {
+        match self {
+            Self::Project { host, key } => ProjectRef::from_key(host, key),
+            Self::Other => None,
+        }
+    }
+
+    pub fn matches(&self, other: &Self) -> bool {
+        match (self.project(), other.project()) {
+            (Some(a), Some(b)) => a.host == b.host && a.root == b.root,
+            _ => self == other,
+        }
+    }
 }
 
 /// The project's owner identity is a JSON pair with its location. Legacy identities can be
@@ -119,22 +135,33 @@ impl Shell {
 
     pub fn sidebar_effective_scope(&self) -> Option<Scope> {
         self.sidebar.scope.clone().or_else(|| {
-            self.live
-                .as_ref()
-                .and_then(|_| self.nav.open_target())
-                .map(|t| self.sidebar_scope_for(t))
+            self.shown_project()
+                .map(|project| Scope::Project {
+                    host: project.host.clone(),
+                    key: project.key.clone(),
+                })
+                .or_else(|| {
+                    self.live
+                        .as_ref()
+                        .and_then(|_| self.nav.open_target())
+                        .map(|target| self.sidebar_scope_for(target))
+                })
         })
     }
 
+    pub fn sidebar_project(&self) -> Option<ProjectRef> {
+        self.sidebar_effective_scope()?.project()
+    }
+
     pub fn sidebar_projects(&self) -> Vec<(Scope, String)> {
-        let mut projects = Vec::new();
+        let mut projects: Vec<(Scope, String)> = Vec::new();
         for row in self.dashboard.portfolio.iter().filter(|row| row.live) {
             if let Some(key) = &row.project {
                 let scope = Scope::Project {
                     host: row.host.clone(),
                     key: key.clone(),
                 };
-                if !projects.iter().any(|(old, _)| old == &scope) {
+                if !projects.iter().any(|(old, _)| old.matches(&scope)) {
                     projects.push((
                         scope,
                         row.project_name.clone().unwrap_or_else(|| key.clone()),
@@ -216,7 +243,9 @@ impl Shell {
                 let target = Target::session(&session.host, &session.id);
                 let actual = self.sidebar_scope_for(&target);
                 // Preserve the older all-host fixture until its operator chooses an explicit scope.
-                let scoped = scope.as_ref().is_none_or(|scope| *scope == actual);
+                let scoped = scope
+                    .as_ref()
+                    .map_or(self.live.is_none(), |scope| scope.matches(&actual));
                 scoped
                     && (self.sidebar_session_matches(session, &query)
                         || session

@@ -268,7 +268,7 @@ fn replays_the_navigation_fixture_through_the_window() {
                     );
                 }
                 assert_eq!(
-                    controls.contains(&t.key("dashboard-make-effort")),
+                    node(&nodes, &t.key("dashboard-make-effort")).is_some(),
                     !effort,
                     "step {i}: make-effort"
                 );
@@ -294,7 +294,7 @@ fn replays_the_navigation_fixture_through_the_window() {
             // Only local presentation acts: an effort row's menu trigger, the workspace panel's
             // toggle and its Config disclosure, and burst rows, the dashboard's tabs and Blocks
             // rows (which open a worker), Back and Forward, and
-            // Settings, which reads and writes nothing without an engine.
+            // Settings, Project and New effort, which send nothing without an engine.
             if n["key"].as_str().is_some_and(|k| {
                 [
                     "row-menu:",
@@ -322,6 +322,8 @@ fn replays_the_navigation_fixture_through_the_window() {
                         "history-back",
                         "history-forward",
                         "settings",
+                        "project-scope",
+                        "new-effort",
                     ]
                     .contains(&k)
             }) {
@@ -448,6 +450,8 @@ fn arrow_keys_move_through_the_sidebar_and_return_opens() {
     assert_eq!(focused(&rt), ["project-scope"]);
     press(&mut rt, Key::Tab);
     assert_eq!(focused(&rt), ["sidebar-search"]);
+    press(&mut rt, Key::Tab);
+    assert_eq!(focused(&rt), ["new-effort"]);
     act(&mut rt, "session:local:atlas", Action::Focus);
     assert_eq!(focused(&rt), ["session:local:atlas"]);
     press(&mut rt, Key::Down);
@@ -839,6 +843,7 @@ fn a_late_read_never_reaches_the_window_and_a_restarted_engine_is_read_again() {
             vec![("local".into(), relay.to_vec())],
             std::sync::Arc::new(|| {}),
         );
+        s.sidebar.scope = Some(crate::sidebar::Scope::Other);
     });
 
     assert!(read(&mut rt, |s| s.presentation.is_empty()));
@@ -964,6 +969,22 @@ fn shows_one_live_worker_in_the_window() {
             vec![("local".into(), relay.to_vec())],
             std::sync::Arc::new(|| {}),
         );
+    });
+    act(&mut rt, "project-scope", Action::Click);
+    pump(&mut rt, "the owner's project choices", |n| {
+        n.iter().any(|node| {
+            node["key"].as_str().is_some_and(|key| {
+                key.starts_with("project-open:")
+                    || key.starts_with("sidebar-scope-project:")
+                    || key == "sidebar-scope-other"
+            })
+        })
+    });
+    rt.update(|s, _| {
+        s.sidebar.scope = Some(s.sidebar_scope_for(&target));
+        s.sidebar.scope_menu = false;
+        s.history
+            .set_folder(target.session_target().key("session"), true);
     });
     pump(&mut rt, "the worker's row", |n| {
         node(n, &target.key("worker")).is_some()
@@ -1376,6 +1397,7 @@ fn needs_you_answer_and_a_lost_acknowledgement_agree_everywhere() {
             vec![("local".into(), relay.to_vec())],
             std::sync::Arc::new(|| {}),
         );
+        s.sidebar.scope = Some(crate::sidebar::Scope::Other);
     });
     let a = Target::worker("local", "Atlas", "block:a");
     let b = Target::worker("local", "Atlas", "block:b");
@@ -1742,7 +1764,8 @@ fn attachments_keep_the_draft_and_a_notification_click_opens_its_worker() {
         s.connect(
             vec![("local".into(), relay.to_vec())],
             std::sync::Arc::new(|| {}),
-        )
+        );
+        s.sidebar.scope = Some(crate::sidebar::Scope::Other);
     });
     let a = Target::worker("local", "Atlas", "block:a");
     let b = Target::worker("local", "Atlas", "block:b");
@@ -1970,6 +1993,7 @@ fn dictating(name: &str, protocol: u64) -> (Runtime<Shell>, std::path::PathBuf, 
             vec![("local".into(), relay.to_vec())],
             std::sync::Arc::new(|| {}),
         );
+        s.sidebar.scope = Some(crate::sidebar::Scope::Other);
         s.mic.found = Some(integrations::dictation::Found::Helper(helper.to_vec()));
         s.mic.wake = Some(std::sync::Arc::new(|| {}));
         s.history
@@ -2627,7 +2651,11 @@ fn an_archives_answer_stays_with_the_dialog_that_confirmed_it() {
         s.connect(
             vec![("local".into(), relay.to_vec())],
             std::sync::Arc::new(|| {}),
-        )
+        );
+        s.sidebar.scope = Some(crate::sidebar::Scope::Project {
+            host: "local".into(),
+            key: "app".into(),
+        });
     });
     let atlas = Target::session("local", "atlas");
     let beacon = Target::session("local", "beacon");
@@ -2801,7 +2829,11 @@ fn archive_confirm_sends_only_the_fresh_preview_it_shows() {
         s.connect(
             vec![("local".into(), relay.to_vec())],
             std::sync::Arc::new(|| {}),
-        )
+        );
+        s.sidebar.scope = Some(crate::sidebar::Scope::Project {
+            host: "local".into(),
+            key: "app".into(),
+        });
     });
     let atlas = Target::session("local", "atlas");
     pump(&mut rt, "the Atlas Board", |n| {
@@ -3154,6 +3186,7 @@ fn a_delayed_diff_never_replaces_the_selected_workers() {
             vec![("local".into(), relay.to_vec())],
             std::sync::Arc::new(|| {}),
         );
+        s.sidebar.scope = Some(crate::sidebar::Scope::Other);
         s.history
             .set_folder(Target::session("local", "Atlas").key("session"), true);
     });
@@ -3351,6 +3384,7 @@ for line in sys.stdin:
                 .collect(),
             std::sync::Arc::new(|| {}),
         );
+        s.sidebar.scope = Some(crate::sidebar::Scope::Other);
         for target in [&a, &b] {
             s.history.set_folder(target.key("session"), true);
         }

@@ -318,10 +318,45 @@ impl fmt::Display for LinkError {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectRef {
+    pub host: String,
+    pub key: String,
+    pub root: String,
+}
+
+impl ProjectRef {
+    pub fn parse(route_key: &str) -> Option<Self> {
+        let [host, key] = serde_json::from_str::<[String; 2]>(route_key).ok()?;
+        Self::from_key(&host, &key)
+    }
+
+    pub(crate) fn from_key(host: &str, key: &str) -> Option<Self> {
+        let root = serde_json::from_str::<[String; 2]>(key)
+            .map(|[_, root]| root)
+            .unwrap_or_else(|_| key.to_owned());
+        (root.starts_with('/') && !root.contains('\0')).then(|| Self {
+            host: host.into(),
+            key: key.into(),
+            root: if root.trim_end_matches('/').is_empty() {
+                "/".into()
+            } else {
+                root.trim_end_matches('/').into()
+            },
+        })
+    }
+
+    pub(crate) fn key(&self) -> String {
+        serde_json::json!([self.host, self.key]).to_string()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Selection {
     None,
     Open(Target),
+    Project(ProjectRef, bool),
+    NewEffort(Option<ProjectRef>),
     /// A link that named something the window cannot show. Nothing on any host is selected.
     Unresolved(Target, LinkError),
 }
@@ -396,7 +431,7 @@ impl Navigator {
     /// status (Needs you and the rest) shows on the worker's rows, as in the renderer.
     pub fn status(&self) -> Option<&str> {
         match &self.selection {
-            Selection::None => None,
+            Selection::None | Selection::Project(..) | Selection::NewEffort(_) => None,
             Selection::Open(target) => self.worker(target).map(|w| w.state.as_str()),
             Selection::Unresolved(_, error) => Some(error.code()),
         }

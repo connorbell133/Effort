@@ -142,6 +142,21 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     if let Some(dialog) = crate::dashboard::archive_dialog(s, &p) {
         shell = shell.child(dialog);
     }
+    if !matches!(
+        s.nav.selection,
+        Selection::Project(..) | Selection::NewEffort(_)
+    ) && let Some(status) = crate::provision::status(s, &p)
+    {
+        shell = shell.child(
+            status
+                .absolute((window - 408.0).max(8.0), 60.0)
+                .max_w(400.0)
+                .padding(12.0)
+                .fill(p.bg)
+                .radius(8.0)
+                .border(1.0, p.border),
+        );
+    }
     if let (Some(n), true, Some(_)) = (
         s.operator.filter_menu,
         shown_panel(s) == Panel::Inbox,
@@ -512,11 +527,11 @@ fn scope_and_search(s: &Shell, p: &Palette) -> El {
     let label = s
         .sidebar_projects()
         .into_iter()
-        .find(|(scope, _)| Some(scope) == chosen)
+        .find(|(scope, _)| chosen.is_some_and(|chosen| scope.matches(chosen)))
         .map(|(_, label)| label)
         .unwrap_or_else(|| {
             if s.live.is_some() && chosen.is_none() {
-                "All sessions".into()
+                "Choose project".into()
             } else {
                 "Other sessions".into()
             }
@@ -618,14 +633,35 @@ fn scope_and_search(s: &Shell, p: &Palette) -> El {
         .key("sidebar-scope")
         .padding(8.0)
         .gap(4.0)
-        .child(select)
-        .child(row().gap(4.0).center_y().child(search).child(icon_button(
-            chrome("new-effort", "New effort", "Starts a new effort."),
-            &theme::PLUS,
-            28.0,
-            16.0,
-            p.sidebar_icon,
-        )))
+        .child(col().key("project-scope-stack").child(select))
+        .child(
+            row()
+                .key("sidebar-search-actions")
+                .gap(4.0)
+                .center_y()
+                .child(search)
+                .child(icon_button(
+                    row()
+                        .key("new-effort")
+                        .role("button")
+                        .label("New effort")
+                        .description(
+                            "Open the new effort form. Starting the effort is a separate action.",
+                        )
+                        .focusable(true)
+                        .press_on_return()
+                        .hover_fill(p.accent)
+                        .focus_ring(2.0, -2.0, p.ring)
+                        .on_press(|s: &mut Shell, tx: &mut Tx| {
+                            let project = s.sidebar_project();
+                            s.open_provision_page(Selection::NewEffort(project), tx);
+                        }),
+                    &theme::PLUS,
+                    28.0,
+                    16.0,
+                    p.sidebar_icon,
+                )),
+        )
 }
 
 fn sidebar_host_connected(s: &Shell, host: &str) -> bool {
@@ -750,7 +786,15 @@ fn sidebar_popup(s: &Shell, width: f32, p: &Palette) -> El {
                 s.sidebar.search = TextEdit::default();
                 s.clear_worker_selection();
                 s.sidebar.scope_menu = false;
-                tx.focus("project-scope", false);
+                if let Some(project) = scope.project() {
+                    let drawer_open = s.sidebar.drawer_open;
+                    s.open_provision_page(Selection::Project(project, false), tx);
+                    if !drawer_open {
+                        tx.focus("project-scope", false);
+                    }
+                } else {
+                    tx.focus("project-scope", false);
+                }
             })
         };
         for (scope, label) in &projects {
@@ -767,10 +811,19 @@ fn sidebar_popup(s: &Shell, width: f32, p: &Palette) -> El {
                 label.clone()
             };
             let option = item(
-                Target::session(host, key).key("sidebar-scope-project"),
+                scope.project().map_or_else(
+                    || Target::session(host, key).key("sidebar-scope-project"),
+                    |project| format!("project-open:{}", project.key()),
+                ),
                 name,
-                format!("Shows project {label} on host {host}. Project location: {location}."),
-                selected_scope.as_ref() == Some(scope),
+                if scope.project().is_some() {
+                    format!("Open the dashboard for {label} at {location} on host {host}.")
+                } else {
+                    format!("Shows project {label} on host {host}. Project location: {location}.")
+                },
+                selected_scope
+                    .as_ref()
+                    .is_some_and(|selected| selected.matches(scope)),
             )
             .h(if disambiguate { 44.0 } else { 28.0 })
             .child(
@@ -1148,6 +1201,7 @@ fn session_row(
     }
     let fold_key = target.key("session");
     let mut trailing = row()
+        .key(target.key("session-row-actions"))
         .pin(None, Some(4.0), Some(6.0), None) // absolute inset-y-0 end-1.5, items-center
         .child(icon_button(
             row()
@@ -1207,6 +1261,7 @@ fn session_row(
         );
     }
     row()
+        .key(target.key("session-row"))
         .mt(8.0) // mt-2
         .hover_group_pointer()
         .child(option)
@@ -1521,8 +1576,8 @@ fn session_children(
     p: &Palette,
 ) -> El {
     let target = Target::session(&session.host, &session.id);
-    let make_effort =
-        (session.kind == SessionKind::Plain).then(|| make_effort(&target, session, p));
+    let make_effort = (session.kind == SessionKind::Plain)
+        .then(|| crate::provision::adopt_controls(s, &target, session, p));
     if session.workers.is_empty() {
         list = list.child(
             row()
@@ -1664,25 +1719,6 @@ fn worker_selection_bar(target: &Target, session: &Session, count: usize, p: &Pa
 
 /// `Make this an effort`: a text button under the plain session (`px-2.5 ps-9 py-1`, `min-h-6`).
 /// The inline button sits on a 24 pt line box, which makes the item 34 pt tall in the renderer.
-fn make_effort(target: &Target, session: &Session, p: &Palette) -> El {
-    let on = format!("{} on host {}", session.name, session.host);
-    row()
-        .key(target.key("make-effort"))
-        .role("button")
-        .label("Make this an effort")
-        .description(format!(
-            "Turn the plain Rex session {on} into an effort with a lead. {UNAVAILABLE}"
-        ))
-        .aria_disabled(true)
-        .h(34.0)
-        .pl(36.0)
-        .pr(10.0)
-        .pt(4.0)
-        .pb(6.0)
-        .center_y()
-        .child(text("Make this an effort").font(XS).color(p.muted))
-}
-
 /// `SidebarSectionHeader` for Bursts (`ps-7 h-8`): label, count before the quick action and the
 /// Show / Sort menu (`end-6`, two `icon-xs`), and the chevron.
 fn bursts_header(s: &Shell, target: &Target, session: &Session, count: usize, p: &Palette) -> El {
@@ -2044,6 +2080,9 @@ fn conversation(s: &Shell, docked: bool, inset: f32, window: f32, p: &Palette) -
         .min_h(0.0)
         .fill(p.bg);
     match &s.nav.selection {
+        Selection::Project(..) | Selection::NewEffort(_) => {
+            crate::provision::page(s, pane, inset, p)
+        }
         Selection::None => pane.child(header(None, docked, inset)).child(
             col().grow(1.0).center().child(
                 text("Select a session or worker in the sidebar.")
