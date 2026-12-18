@@ -698,6 +698,7 @@ fn transcript_tool_results_reuse_the_pending_call_id() {
         Update::Transcript {
             target: observed,
             messages,
+            ..
         },
     ] = first.as_slice()
     else {
@@ -724,6 +725,7 @@ fn transcript_tool_results_reuse_the_pending_call_id() {
         Update::Transcript {
             target: observed,
             messages,
+            ..
         },
     ] = result.as_slice()
     else {
@@ -838,9 +840,42 @@ fn archived_transcript_is_scoped_and_independent_of_live_selection() {
     assert_eq!(texts(&updates), ["live transcript"]);
     reads.read_archive_transcript(&studio, 2);
     let second = id_of(&sent(&mut reads), "transcript.slice");
-    let updates = reply(&mut reads, "studio", second, slice("studio archive"));
+    let markdown = "Studio archive\n\n```text\nsynthetic example\n```";
+    let updates = reply(
+        &mut reads,
+        "studio",
+        second,
+        json!({
+            "start": 0,
+            "messages": [
+                {"id": "archived-prose", "role": "assistant", "text": markdown},
+                {"id": "archived-tool", "role": "tool", "text": "Read",
+                 "tool": {"name": "Read", "input": {"path": "example.txt"},
+                          "done": true, "output": "Synthetic archived result"}},
+            ],
+        }),
+    );
+    let [
+        Update::ArchiveTranscript {
+            target,
+            generation: 2,
+            messages,
+        },
+    ] = updates.as_slice()
+    else {
+        panic!("expected the current archive reply, got {updates:?}");
+    };
+    assert_eq!(*target, studio);
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[0].text, markdown);
+    assert_eq!(messages[1].id, "archived-tool");
     assert!(
-        matches!(&updates[..], [Update::ArchiveTranscript { target, generation: 2, messages }] if *target == studio && messages[0].text == "studio archive")
+        messages[1]
+            .tool
+            .as_ref()
+            .unwrap()
+            .detail()
+            .ends_with("Synthetic archived result")
     );
     assert!(sent(&mut reads).is_empty());
 }
