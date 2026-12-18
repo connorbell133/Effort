@@ -120,35 +120,58 @@ pub(super) fn refine(
         }
         ("powershell", "variable" | "variable.special" | "boolean" | "constant.builtin") => {
             let Some(color) = color else { return false };
-            let value = text.trim_ascii_end();
-            if capture == "variable.special"
-                && let Some(name) = value.strip_prefix('$')
-            {
-                // The lexer distinguishes automatic variables. Named automatic variables use
-                // name ink; single-character automatic symbols use the ordinary foreground.
-                if name.starts_with(|ch: char| ch.is_ascii_alphabetic())
-                    && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-                {
-                    paint.push(offset..offset + 1, PUNCTUATION);
-                    paint.push(offset + 1..offset + value.len(), NAME);
-                    return true;
-                }
-                if matches!(name, "_" | "?" | "$" | "^") {
-                    paint.push(offset..offset + 1, PUNCTUATION);
-                    return true;
-                }
+            return powershell_variable(paint, capture, text, offset, color);
+        }
+        // The locked TextMate grammar distinguishes array/hashtable introducers from splats and
+        // here-string markers. The native punctuation capture and opening bracket must adjoin.
+        ("powershell", "punctuation.special")
+            if text == "@"
+                && neighbors.after.as_ref().is_some_and(|n| {
+                    n.gap.is_empty()
+                        && n.name == "punctuation.bracket"
+                        && matches!(n.text.trim_ascii_end(), "(" | "{")
+                }) =>
+        {
+            paint.push(offset..offset + 1, KEYWORD);
+        }
+        // TextMate includes the dot in a variable-member scope. Require the native variable or
+        // property capture on its left and the property capture on its right.
+        ("powershell", "punctuation.delimiter")
+            if text == "."
+                && neighbors.before.as_ref().is_some_and(|n| {
+                    n.gap.is_empty()
+                        && matches!(n.name, "variable" | "variable.special" | "property")
+                })
+                && neighbors
+                    .after
+                    .as_ref()
+                    .is_some_and(|n| n.gap.is_empty() && n.name == "property") =>
+        {
+            paint.push(offset..offset + 1, (0xd47628, 0xffa359));
+        }
+        ("csharp", "keyword.declaration") => {
+            let Some(color) = color else { return false };
+            return csharp_declaration(paint, text, offset, color);
+        }
+        // WGSL's TextMate attribute rule distinguishes the at-sign from its unstyled name.
+        ("wgsl", "attribute") => {
+            let Some(name) = text.trim_ascii_end().strip_prefix('@') else {
+                return false;
+            };
+            if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphabetic() || b == b'_') {
+                return false;
             }
-            if capture == "variable"
-                && value.starts_with("${")
-                && value.ends_with('}')
-                && value.len() > 3
-            {
-                paint.push(offset..offset + 2, PUNCTUATION);
-                paint.push(offset + 2..offset + value.len() - 1, color);
-                paint.push(offset + value.len() - 1..offset + value.len(), PUNCTUATION);
-                return true;
-            }
-            return leading_marker(paint, text, offset, b'$', color);
+            paint.push(offset..offset + 1, PUNCTUATION);
+        }
+        // Terraform's named-value reference scopes are ordinary read/write variables in
+        // the locked grammar, even though the native lexer assigns them a special capture.
+        ("terraform", "variable.special")
+            if matches!(
+                text.trim_ascii_end(),
+                "var" | "local" | "module" | "data" | "path" | "terraform"
+            ) =>
+        {
+            paint.push(offset..offset + text.len(), (0xd47628, 0xffa359));
         }
         ("toml", "property") => return toml_key(paint, text, offset, &neighbors),
         ("toml", "punctuation.delimiter")
@@ -188,6 +211,160 @@ pub(super) fn refine(
             paint.push(offset + closing..offset + end, PUNCTUATION);
         }
         _ => return false,
+    }
+    true
+}
+
+// The locked PowerShell TextMate grammar assigns these names to support.variable.automatic
+// (ordinary foreground in both Pierre themes), distinct from its constant and language scopes.
+const POWERSHELL_AUTOMATIC: &[&str] = &[
+    "_",
+    "?",
+    "$",
+    "^",
+    "args",
+    "consolefilename",
+    "event",
+    "eventargs",
+    "eventsubscriber",
+    "foreach",
+    "input",
+    "lastexitcode",
+    "matches",
+    "myinvocation",
+    "nestedpromptlevel",
+    "profile",
+    "psboundparameters",
+    "pscmdlet",
+    "psculture",
+    "psdebugcontext",
+    "psitem",
+    "pscommandpath",
+    "psscriptroot",
+    "psuiculture",
+    "pwd",
+    "sender",
+    "sourceargs",
+    "sourceeventargs",
+    "stacktrace",
+    "switch",
+    "this",
+];
+
+fn powershell_variable(
+    paint: &mut Paint,
+    capture: &str,
+    text: &str,
+    offset: usize,
+    color: (u32, u32),
+) -> bool {
+    let value = text.trim_ascii_end();
+    if capture == "variable.special"
+        && let Some(name) = value.strip_prefix('$')
+    {
+        if POWERSHELL_AUTOMATIC
+            .iter()
+            .any(|word| name.eq_ignore_ascii_case(word))
+        {
+            paint.push(offset..offset + 1, PUNCTUATION);
+            return true;
+        }
+        // Named constant and language variables have the separate name ink. Retain the
+        // previous conservative treatment for special names outside the automatic category.
+        if name.starts_with(|ch: char| ch.is_ascii_alphabetic())
+            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            paint.push(offset..offset + 1, PUNCTUATION);
+            paint.push(offset + 1..offset + value.len(), NAME);
+            return true;
+        }
+    }
+    if capture == "variable" {
+        if let Some(name) = value.strip_prefix("${").and_then(|s| s.strip_suffix('}'))
+            && !name.is_empty()
+        {
+            paint.push(offset..offset + 2, PUNCTUATION);
+            powershell_variable_name(paint, name, offset + 2, color);
+            paint.push(offset + value.len() - 1..offset + value.len(), PUNCTUATION);
+            return true;
+        }
+        if let Some(name) = value.strip_prefix(['$', '@'])
+            && powershell_scope(name).is_some()
+        {
+            paint.push(offset..offset + 1, PUNCTUATION);
+            powershell_variable_name(paint, name, offset + 1, color);
+            return true;
+        }
+        if let Some(name) = value.strip_prefix('@')
+            && !name.is_empty()
+            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            return leading_marker(paint, text, offset, b'@', color);
+        }
+    }
+    leading_marker(paint, text, offset, b'$', color)
+}
+
+// Only the explicit scope modifiers in the reference grammar use keyword ink. Other drives
+// such as env: retain the ordinary variable capture color.
+fn powershell_scope(name: &str) -> Option<usize> {
+    let (scope, rest) = name.split_once(':')?;
+    let modifiers = ["global", "local", "private", "script", "using", "workflow"];
+    (modifiers
+        .iter()
+        .any(|word| scope.eq_ignore_ascii_case(word))
+        && !rest.is_empty())
+    .then_some(scope.len())
+}
+
+fn powershell_variable_name(paint: &mut Paint, name: &str, offset: usize, color: (u32, u32)) {
+    let scope = powershell_scope(name).unwrap_or(0);
+    paint.push(offset..offset + scope, KEYWORD);
+    paint.push(offset + scope..offset + name.len(), color);
+}
+
+// TextMate's C# storage-modifier rule. Native can coalesce several declaration keywords into a
+// single capture (e.g. a modifier and a record declaration); paint their individual word ranges.
+const CSHARP_MODIFIERS: &[&str] = &[
+    "new",
+    "public",
+    "protected",
+    "internal",
+    "private",
+    "abstract",
+    "virtual",
+    "override",
+    "sealed",
+    "static",
+    "partial",
+    "readonly",
+    "volatile",
+    "const",
+    "extern",
+    "async",
+    "unsafe",
+    "ref",
+    "required",
+    "file",
+];
+
+fn csharp_declaration(paint: &mut Paint, text: &str, offset: usize, color: (u32, u32)) -> bool {
+    if !text
+        .split_ascii_whitespace()
+        .any(|word| CSHARP_MODIFIERS.contains(&word))
+    {
+        return false;
+    }
+    let mut start = offset;
+    for piece in text.split_inclusive(|ch: char| ch.is_ascii_whitespace()) {
+        let word = piece.trim_ascii_end();
+        let ink = if CSHARP_MODIFIERS.contains(&word) {
+            KEYWORD
+        } else {
+            color
+        };
+        paint.push(start..start + word.len(), ink);
+        start += piece.len();
     }
     true
 }

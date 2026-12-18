@@ -740,11 +740,11 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 58,
+          "matching": 65,
           "exactRanges": 9
         },
         "dark": {
-          "matching": 58,
+          "matching": 65,
           "exactRanges": 9
         }
       }
@@ -1014,12 +1014,12 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 56,
-          "exactRanges": 2
+          "matching": 68,
+          "exactRanges": 4
         },
         "dark": {
-          "matching": 56,
-          "exactRanges": 2
+          "matching": 68,
+          "exactRanges": 4
         }
       }
     },
@@ -1032,14 +1032,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 71,
+          "matching": 74,
           "exactRanges": 7
         },
         "dark": {
-          "matching": 71,
+          "matching": 74,
           "exactRanges": 7
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "graphql-mutation",
@@ -1086,14 +1087,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 60,
+          "matching": 64,
           "exactRanges": 0
         },
         "dark": {
-          "matching": 60,
+          "matching": 64,
           "exactRanges": 0
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "jsonl-records",
@@ -1104,14 +1106,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 57,
+          "matching": 61,
           "exactRanges": 7
         },
         "dark": {
-          "matching": 57,
+          "matching": 61,
           "exactRanges": 7
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "terraform-object",
@@ -1122,11 +1125,11 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 71,
+          "matching": 76,
           "exactRanges": 4
         },
         "dark": {
-          "matching": 71,
+          "matching": 76,
           "exactRanges": 4
         }
       }
@@ -1188,14 +1191,15 @@
       ],
       "expectMetrics": {
         "light": {
-          "matching": 91,
-          "exactRanges": 11
+          "matching": 104,
+          "exactRanges": 15
         },
         "dark": {
-          "matching": 91,
-          "exactRanges": 11
+          "matching": 104,
+          "exactRanges": 15
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "toml-key-context",
@@ -1605,12 +1609,12 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 95,
-          "exactRanges": 11
+          "matching": 110,
+          "exactRanges": 12
         },
         "dark": {
-          "matching": 95,
-          "exactRanges": 11
+          "matching": 110,
+          "exactRanges": 12
         }
       }
     },
@@ -1628,14 +1632,15 @@
       ],
       "expectMetrics": {
         "light": {
-          "matching": 92,
-          "exactRanges": 12
+          "matching": 99,
+          "exactRanges": 14
         },
         "dark": {
-          "matching": 92,
-          "exactRanges": 12
+          "matching": 99,
+          "exactRanges": 14
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "toml-table-paths",
@@ -1688,14 +1693,88 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 59,
+          "matching": 71,
           "exactRanges": 10
         },
         "dark": {
-          "matching": 59,
+          "matching": 71,
           "exactRanges": 10
         }
-      }
+      },
+      "expectInkParity": true
+    },
+    {
+      "id": "powershell-scope-and-members",
+      "language": "pwsh",
+      "code": "# scope and member forms\n$Global:label = 'demo'\n${Script:display name} = 'sample'\n$local:count = $global:label.Length\n$private:item = $using:value\n$env:HOME\n${env:HOME}\n$map = @{ key = 'value' }\n$values = @($local:count, $map.key.Length)\nWrite-Output @values\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [
+        "$Global:label",
+        "$local:count",
+        "$private:item",
+        "$using:value",
+        "$env:HOME",
+        "${env:HOME}"
+      ]
+    },
+    {
+      "id": "powershell-automatic-categories",
+      "language": "powershell",
+      "code": "$ordinary = @($ARGS, $PSItem, $Input, $Matches, $MyInvocation, $PSCommandPath)\n$constants = @($Error, $PID, $HOME, $PSVersionTable, $ExecutionContext)\n$preferences = @($ErrorActionPreference, $VerbosePreference, $ConfirmPreference)\n$symbols = @($_, $?, $$, $^)\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [
+        "$Error,",
+        "$PID,",
+        "$HOME,",
+        "$PSVersionTable,"
+      ]
+    },
+    {
+      "id": "csharp-storage-modifiers",
+      "language": "csharp",
+      "code": "public sealed record Item(string Name);\ninternal readonly record struct Count(int Value);\npublic abstract class Base {\n    protected static readonly int Limit = 2;\n    public virtual int Read() => Limit;\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [
+        "public",
+        "sealed",
+        "record",
+        "internal",
+        "readonly",
+        "abstract",
+        "protected",
+        "static"
+      ]
+    },
+    {
+      "id": "wgsl-attribute-roles",
+      "language": "wgsl",
+      "code": "@group(0) @binding(1) var<uniform> gain: f32;\n@compute @workgroup_size(8, 8, 1)\nfn main(@builtin(global_invocation_id) id: vec3<u32>) {\n    let value = gain;\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": []
+    },
+    {
+      "id": "json5-language-constants",
+      "language": "json5",
+      "code": "{ absent: null, enabled: true, disabled: false, unlimited: Infinity, undefinedNumber: NaN }\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": [
+        "null",
+        "true",
+        "false"
+      ]
+    },
+    {
+      "id": "terraform-named-references",
+      "language": "terraform",
+      "code": "locals {\n  value = var.label\n  directory = path.module\n  detail = local.value\n  result = module.example.output\n  workspace = terraform.workspace\n  item = data.example.result\n}\n",
+      "expectDistinctStyles": true,
+      "expectNative": true,
+      "matchInk": []
     }
   ]
 }

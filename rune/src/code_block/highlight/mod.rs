@@ -327,7 +327,9 @@ fn pierre_color(language: Lang, token: &str) -> Option<(u32, u32)> {
         "punctuation.delimiter" if matches!(language, "kotlin" | "swift") => return None,
         "property.json_key" if language == "json5" => (0x199f43, 0x5ecc71),
         "number" if language == "json5" => (0xd5a910, 0xffd452),
-        "constant.builtin" if language == "powershell" => (0x1ca1c7, 0x68cdf2),
+        "constant.builtin" if matches!(language, "powershell" | "json5" | "jsonl") => {
+            (0x1ca1c7, 0x68cdf2)
+        }
         "string.special" if language == "toml" => (0xd5a910, 0xffd452),
         "function" if language == "cmake" => (0xd32a61, 0xff678d),
         "constant" | "number" | "punctuation.bracket" if language == "cmake" => return None,
