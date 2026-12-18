@@ -262,7 +262,7 @@ fn shell() -> AppSpec<Shell> {
                         .into_iter()
                         .filter(|name| staged.iter().all(|(s, _)| s != name))
                     {
-                        hosts.push((host.clone(), launcher.argv(&host, None)));
+                        hosts.push((host.clone(), launcher.legacy_argv(&host)));
                         connection_status.insert(host, engine::ConnectionStatus::default());
                     }
                 }
@@ -276,10 +276,7 @@ fn shell() -> AppSpec<Shell> {
                     });
                 s.connect(hosts, wake);
                 if let Some(live) = &mut s.live {
-                    // Enable this alongside the committed-aware subprocess entry. Earlier scripts
-                    // ignore the suffix and enter the legacy credential path.
-                    const COMMITTED_ENTRY: bool = false;
-                    if COMMITTED_ENTRY && let Some(launcher) = launcher {
+                    if let Some(launcher) = launcher {
                         live.client.manage_peers(
                             launcher,
                             connection_status.keys().cloned(),

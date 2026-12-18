@@ -38,6 +38,7 @@ pub enum ConnectionState {
     Down,
     Locked,
     Invalid,
+    GatewayUnavailable,
 }
 
 impl ConnectionStatus {

@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use super::connections::{Inventory, Selector};
 use super::recovery::{self, Rejected, Store, Submission};
-use super::{ConnectionStatus, HostStatus, Reads, Update};
+use super::{ConnectionState, ConnectionStatus, HostStatus, Reads, Update};
 use crate::model::Target;
 
 const RECONNECT: Duration = Duration::from_millis(500);
@@ -139,6 +139,10 @@ impl Client {
         });
     }
 
+    pub fn uses_committed_connections(&self) -> bool {
+        self.peers.as_ref().is_some_and(|peers| peers.committed)
+    }
+
     /// Refresh after a confirmation's known receipt or a local config event.
     pub fn refresh_connections(&mut self) {
         if self.peers.is_some() {
@@ -206,33 +210,39 @@ impl Client {
             }
             same
         });
-        let additions: Vec<_> = desired
+        let additions: BTreeMap<_, _> = desired
             .into_iter()
             .filter(|(name, _)| !peers.active.contains_key(name))
             .map(|(name, (selector, url))| {
-                let argv = peers.launcher.argv(&name, Some(&selector));
-                (name, selector, url, argv)
+                let argv = peers.launcher.committed_argv(&name, &selector);
+                (name, (selector, url, argv))
             })
             .collect();
         peers.active.extend(
             additions
                 .iter()
-                .map(|(name, selector, _, _)| (name.clone(), Some(selector.clone()))),
+                .map(|(name, (selector, _, _))| (name.clone(), Some(selector.clone()))),
         );
 
         let mut updates = Vec::new();
         for host in retired {
             updates.extend(self.retire_peer(&host));
-            if !additions.iter().any(|(name, _, _, _)| *name == host) {
+            if !additions.contains_key(&host) {
                 updates.push(Update::PeerTopology { host, status: None });
             }
         }
-        for (host, _, url, argv) in additions {
-            self.reads.links.insert(host.clone(), Default::default());
-            self.start_relay(host.clone(), argv);
+        for (host, (_, url, argv)) in additions {
+            let state = if let Some(argv) = argv {
+                self.reads.links.insert(host.clone(), Default::default());
+                self.start_relay(host.clone(), argv);
+                ConnectionState::Connecting
+            } else {
+                ConnectionState::GatewayUnavailable
+            };
             updates.push(Update::PeerTopology {
                 host,
                 status: Some(ConnectionStatus {
+                    state,
                     url: Some(url.clone()),
                     ..Default::default()
                 }),
@@ -553,8 +563,8 @@ mod tests {
 
     #[test]
     fn changes_only_the_selected_peer_and_ignores_events_from_retired_children() {
-        let launcher = HostRelay::fixture();
-        let fixture = |name: &str| (name.to_owned(), launcher.argv(name, None));
+        let launcher = HostRelay::fixture(true);
+        let fixture = |name: &str| (name.to_owned(), launcher.legacy_argv(name));
         let mut client = Client::connect(
             vec![fixture("studio"), fixture("staged"), fixture("local")],
             || {},
@@ -615,6 +625,39 @@ mod tests {
     }
 
     #[test]
+    fn provisioned_owner_with_an_older_gateway_retires_legacy_and_starts_nothing() {
+        let launcher = HostRelay::fixture(false);
+        let mut client = Client::connect(
+            vec![("studio".into(), launcher.legacy_argv("studio"))],
+            || {},
+        );
+        let legacy = client.connections["studio"].clone();
+        running(&mut client, "studio");
+        client.manage_peers(launcher, ["studio".to_owned()], []);
+        let updates = client.reconcile_peers(&snapshot(OWNER, 1, false));
+        assert!(legacy.lock().child.is_none());
+        assert!(client.connections.is_empty());
+        assert_eq!(
+            updates
+                .iter()
+                .filter(|update| matches!(
+                    update,
+                    Update::PeerTopology {
+                        status: Some(ConnectionStatus {
+                            state: ConnectionState::GatewayUnavailable,
+                            ..
+                        }),
+                        ..
+                    }
+                ))
+                .count(),
+            3
+        );
+        client.reconcile_peers(&Inventory::Disabled);
+        assert!(client.connections.is_empty());
+    }
+
+    #[test]
     fn local_config_events_refresh_the_inventory_and_supersede_earlier_reads() {
         let local = Arc::new(Connection::default());
         let remote = Arc::new(Connection::default());
@@ -628,7 +671,7 @@ mod tests {
             connection: local.clone(),
             event: RelayEvent::Opened(writer),
         });
-        client.manage_peers(HostRelay::fixture(), [], []);
+        client.manage_peers(HostRelay::fixture(true), [], []);
         let line = |host: &str, connection: &Arc<Connection>, frame: Value| Incoming::Relay {
             host: host.into(),
             connection: connection.clone(),

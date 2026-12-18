@@ -42,7 +42,7 @@ fn peer_status(old: &ConnectionStatus, next: Option<&ConnectionStatus>) -> Conne
     use ConnectionState::*;
     let Some(next) = next else {
         let state = match old.state {
-            Locked | Invalid => old.state,
+            Locked | Invalid | GatewayUnavailable => old.state,
             _ => Down,
         };
         return ConnectionStatus {

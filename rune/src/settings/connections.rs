@@ -9,13 +9,13 @@ use crate::theme::{self, Palette, SM, SM_MEDIUM, XS, XS_MEDIUM};
 
 const PAGE: &str = "connections-local";
 const CHECK: &str = "connections-local-check";
-const ABOUT: &str = "Other machines that run Rex and Effort. Their projects join the sidebar; agents, files and settings stay on the host. Manage connections in the Effort desktop app on this Mac. Reopen Rune to load changes to the list.";
+const ABOUT: &str = "Other machines that run Rex and Effort. Their projects join the sidebar; agents, files and settings stay on the host. Manage connections in the Effort desktop app on this Mac.";
 
 pub(super) fn page(shell: &Shell, compact: bool, p: &Palette) -> El {
-    let Some(peers) = shell
+    let Some((live, peers)) = shell
         .live
         .as_ref()
-        .and_then(|live| live.connections.as_ref())
+        .and_then(|live| live.connections.as_ref().map(|peers| (live, peers)))
     else {
         return group(PAGE, "Connections", "", vec![
             text("Connection status is unavailable. Open the Effort desktop app on this Mac to see its connections.")
@@ -23,6 +23,11 @@ pub(super) fn page(shell: &Shell, compact: bool, p: &Palette) -> El {
                 .role("status")
                 .padding(16.0).font(SM).wrap().color(p.fg),
         ], p);
+    };
+    let about = if live.client.uses_committed_connections() {
+        ABOUT.into()
+    } else {
+        format!("{ABOUT} Reopen Rune to load changes to the list.")
     };
     let check = row()
         .key(CHECK)
@@ -41,7 +46,8 @@ pub(super) fn page(shell: &Shell, compact: bool, p: &Palette) -> El {
         .child(icon(&theme::REFRESH_CW, 12.0).color(p.muted).a11y_hidden())
         .child(text("Check again").font(XS_MEDIUM).color(p.muted).a11y_hidden())
         .on_press(|s: &mut Shell| {
-            if let Some(live) = &s.live && let Some(peers) = &live.connections {
+            if let Some(live) = &mut s.live && let Some(peers) = &live.connections {
+                live.client.refresh_connections();
                 for host in peers.keys() {
                     live.client.check_connection(host);
                 }
@@ -55,7 +61,7 @@ pub(super) fn page(shell: &Shell, compact: bool, p: &Palette) -> El {
             .map(|(host, status)| environment(host, status, compact, p))
             .collect()
     };
-    section(PAGE.into(), "Connections", ABOUT, Some(check), p).child(card(PAGE, rows, p))
+    section(PAGE.into(), "Connections", &about, Some(check), p).child(card(PAGE, rows, p))
 }
 
 /// The renderer's EnvironmentRow, as used by HostRow in its read-only mode.
@@ -71,13 +77,18 @@ fn environment(host: &str, status: &ConnectionStatus, compact: bool, p: &Palette
             p.warning_fg,
             Some("Set the host’s current bridge password in the Effort desktop app on this Mac."),
         ),
+        GatewayUnavailable => (
+            "Update Effort to connect",
+            p.destructive,
+            Some("This Mac’s Effort desktop app cannot open the saved connection."),
+        ),
         Invalid => (
             "Address unavailable",
             p.destructive,
             Some("Check the saved address in the Effort desktop app on this Mac."),
         ),
     };
-    let dim = if matches!(status.state, Down | Locked | Invalid) {
+    let dim = if matches!(status.state, Down | Locked | Invalid | GatewayUnavailable) {
         0.6
     } else {
         1.0

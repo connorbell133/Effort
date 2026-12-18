@@ -136,6 +136,7 @@ pub fn host_relay() -> Option<HostRelay> {
 pub struct HostRelay {
     prefix: Vec<String>,
     version: String,
+    committed_helper: bool,
 }
 
 impl HostRelay {
@@ -147,11 +148,12 @@ impl HostRelay {
         Some(Self {
             prefix: node,
             version: version.into(),
+            committed_helper: gateway.join("dist/committedConnections.js").is_file(),
         })
     }
 
     #[cfg(test)]
-    pub(super) fn fixture() -> Self {
+    pub(super) fn fixture(committed_helper: bool) -> Self {
         Self {
             prefix: vec![
                 "/bin/sh".into(),
@@ -162,24 +164,31 @@ impl HostRelay {
                 "test-peer".into(),
             ],
             version: "fixture".into(),
+            committed_helper,
         }
     }
 
-    pub fn argv(
-        &self,
-        name: &str,
-        committed: Option<&super::connections::Selector>,
-    ) -> Vec<String> {
+    pub fn legacy_argv(&self, name: &str) -> Vec<String> {
         let mut argv = self.prefix.clone();
         argv.extend([name.to_owned(), self.version.clone()]);
-        if let Some(selector) = committed {
-            argv.extend([
-                "--committed".into(),
-                selector.owner_id.clone(),
-                selector.revision.to_string(),
-            ]);
-        }
         argv
+    }
+
+    pub fn committed_argv(
+        &self,
+        name: &str,
+        selector: &super::connections::Selector,
+    ) -> Option<Vec<String>> {
+        if !self.committed_helper || selector.revision == 0 {
+            return None;
+        }
+        let mut argv = self.legacy_argv(name);
+        argv.extend([
+            "--committed".into(),
+            selector.owner_id.clone(),
+            selector.revision.to_string(),
+        ]);
+        Some(argv)
     }
 }
 
@@ -527,7 +536,7 @@ mod tests {
         assert!(launcher().is_none(), "an app from before the gateway");
         std::fs::create_dir_all(gateway.join("dist")).unwrap();
         std::fs::write(gateway.join("dist/peers.js"), "").unwrap();
-        let launcher = launcher().unwrap();
+        let legacy = launcher().unwrap();
         let argv = [
             "node".into(),
             script.to_string_lossy().into_owned(),
@@ -535,12 +544,17 @@ mod tests {
             "studio".into(),
             "0.1.4".into(),
         ];
-        assert_eq!(launcher.argv("studio", None), argv);
+        assert_eq!(legacy.legacy_argv("studio"), argv);
         let selector = super::super::connections::Selector {
             owner_id: "11111111-1111-4111-8111-111111111111".into(),
             revision: 7,
         };
-        let committed = launcher.argv("studio", Some(&selector));
+        assert!(legacy.committed_argv("studio", &selector).is_none());
+        std::fs::write(gateway.join("dist/committedConnections.js"), "").unwrap();
+        let committed = launcher()
+            .unwrap()
+            .committed_argv("studio", &selector)
+            .unwrap();
         assert_eq!(committed[..5], argv);
         assert_eq!(committed[5..], ["--committed", &selector.owner_id, "7"]);
         std::fs::remove_dir_all(root).unwrap();

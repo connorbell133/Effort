@@ -104,7 +104,6 @@ impl Pending {
         let size = reply.as_object()?.len();
         match (reply["status"].as_str()?, size) {
             ("disabled" | "wrong_owner", 1) => Some(Outcome::OwnerUnavailable),
-            ("request_id_reused", 1) => Some(Outcome::Unconfirmed),
             ("known", 2) => {
                 let receipt = &reply["receipt"];
                 if receipt.as_object()?.len() != 6
@@ -236,35 +235,39 @@ mod tests {
             json!([{ "name": "studio", "revision": 9, "url": null, "passwordPresent": false }]),
         );
         assert!(snapshot.saved_host("studio").is_none());
-        let secret = SecretInput::new("synthetic-fixture-password").take_secret();
-        let result = snapshot.submit(
-            add(Password::Replace(secret)),
-            REQUEST.into(),
-            &mut |op, params| {
-                assert_eq!(op, EDIT);
-                assert_eq!(params["expectedRevision"], 9);
-                assert_eq!(params["action"]["credential"]["kind"], "change");
-                assert!(params["action"]["credential"]["value"] == "synthetic-fixture-password");
-                Some(json!({ "status": "ambiguous" }))
-            },
-        );
-        let EditResult::Lookup(pending) = result else {
-            panic!("expected a lookup");
-        };
-        for (status, expected) in [
-            ("unknown", Outcome::Unconfirmed),
-            ("wrong_owner", Outcome::OwnerUnavailable),
-        ] {
-            assert_eq!(
-                pending.lookup(&mut |op, params| {
-                    assert_eq!(
-                        (op, params),
-                        (LOOKUP, json!({ "ownerId": OWNER, "requestId": REQUEST }))
+        for edit_status in ["ambiguous", "request_id_reused"] {
+            let secret = SecretInput::new("synthetic-fixture-password").take_secret();
+            let result = snapshot.submit(
+                add(Password::Replace(secret)),
+                REQUEST.into(),
+                &mut |op, params| {
+                    assert_eq!(op, EDIT);
+                    assert_eq!(params["expectedRevision"], 9);
+                    assert_eq!(params["action"]["credential"]["kind"], "change");
+                    assert!(
+                        params["action"]["credential"]["value"] == "synthetic-fixture-password"
                     );
-                    Some(json!({ "status": status }))
-                }),
-                expected
+                    Some(json!({ "status": edit_status }))
+                },
             );
+            let EditResult::Lookup(pending) = result else {
+                panic!("expected a lookup");
+            };
+            for (status, expected) in [
+                ("unknown", Outcome::Unconfirmed),
+                ("wrong_owner", Outcome::OwnerUnavailable),
+            ] {
+                assert_eq!(
+                    pending.lookup(&mut |op, params| {
+                        assert_eq!(
+                            (op, params),
+                            (LOOKUP, json!({ "ownerId": OWNER, "requestId": REQUEST }))
+                        );
+                        Some(json!({ "status": status }))
+                    }),
+                    expected
+                );
+            }
         }
     }
 
