@@ -10,11 +10,14 @@ mod tests;
 pub use view::{page_hunk, surface};
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 
-use rune::TextEdit;
+use rune::{TextEdit, Tx};
 use serde_json::Value;
 
-use crate::model::Target;
+use crate::Shell;
+use crate::local_snapshot::SnapshotWriter;
+use crate::model::{ProjectRef, Selection, Target};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
@@ -45,6 +48,8 @@ pub struct File {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Jj {
+    /// Only an explicit disabled response with a project key can offer setup.
+    setup_project: Option<String>,
     pub enabled: bool,
     pub colocated: bool,
 }
@@ -101,10 +106,40 @@ impl Diff {
             note: text(&value["note"]),
             files,
             jj: value["jj"].as_object().map(|jj| Jj {
+                setup_project: match jj.get("enabled") {
+                    Some(Value::Bool(false)) => jj.get("projectKey").and_then(text),
+                    _ => None,
+                },
                 enabled: jj.get("enabled") == Some(&Value::Bool(true)),
                 colocated: jj.get("colocated") == Some(&Value::Bool(true)),
             }),
         })
+    }
+}
+
+impl Shell {
+    /// The diff's project must match its exact worker effort on that host. A relay's raw owner
+    /// project key can match a namesake on another host; never infer that host from the key.
+    fn jj_setup_project(&self, target: &Target) -> Option<ProjectRef> {
+        if self.nav.open_target() != Some(target) || self.nav.worker(target).is_none() {
+            return None;
+        }
+        // Failed refreshes keep the last diff visible for reading.
+        let (Some(diff), None) = self.changes.of(target) else {
+            return None;
+        };
+        let key = diff.jj.as_ref()?.setup_project.as_deref()?;
+        let owner = self.dashboard.listing(target)?;
+        if !owner.live || !owner.effort || owner.project.as_deref() != Some(key) {
+            return None;
+        }
+        ProjectRef::from_key(&owner.host, key)
+    }
+
+    fn open_jj_setup(&mut self, target: &Target, shown: &ProjectRef, tx: &mut Tx) {
+        if self.jj_setup_project(target).as_ref() == Some(shown) {
+            self.open_provision_page(Selection::Project(shown.clone(), false), tx);
+        }
     }
 }
 
@@ -122,20 +157,58 @@ pub struct Changes {
     pub open: HashSet<String>,
     pub split: bool,
     pub wrap: bool,
-    filter_shown: Option<bool>,
-    // shortcut: the filter lasts as long as the window (the renderer also keeps it over reloads).
-    pub include: TextEdit,
-    pub exclude: TextEdit,
+    filter_shown: bool,
+    filter: FileFilter,
+}
+
+/// Like ChangesSurface's savedFilter, only the two patterns persist across blocks and launches.
+#[derive(Default)]
+struct FileFilter {
+    include: TextEdit,
+    exclude: TextEdit,
+    writer: Option<SnapshotWriter>,
+}
+
+impl FileFilter {
+    fn active(&self) -> bool {
+        !self.include.text.is_empty() || !self.exclude.text.is_empty()
+    }
+
+    fn save(&self) {
+        if let Some(writer) = &self.writer {
+            writer.save(
+                serde_json::json!({
+                    "include": self.include.text,
+                    "exclude": self.exclude.text,
+                })
+                .to_string(),
+            );
+        }
+    }
 }
 
 impl Changes {
+    pub fn use_filter(&mut self, path: PathBuf) {
+        let saved: Value = std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        let field = |key: &str| TextEdit::new(saved[key].as_str().unwrap_or_default());
+        self.filter = FileFilter {
+            include: field("include"),
+            exclude: field("exclude"),
+            writer: Some(SnapshotWriter::new(path, "Changes filter")),
+        };
+        self.filter_shown = self.filter.active();
+    }
+
     /// `target` is now open: nothing read for another worker may be shown for it.
     pub fn follow(&mut self, target: &Target) {
         if self.target.as_ref() != Some(target) {
             *self = Self {
                 target: Some(target.clone()),
-                include: std::mem::take(&mut self.include),
-                exclude: std::mem::take(&mut self.exclude),
+                filter_shown: self.filter.active(),
+                filter: std::mem::take(&mut self.filter),
                 ..Self::default()
             };
         }
@@ -197,17 +270,16 @@ impl Changes {
 
     pub fn filter_shown(&self) -> bool {
         self.filter_shown
-            .unwrap_or(!self.include.text.is_empty() || !self.exclude.text.is_empty())
     }
 
     pub fn toggle_filter(&mut self) {
-        self.filter_shown = Some(!self.filter_shown());
+        self.filter_shown = !self.filter_shown;
     }
 
     /// The files the filter leaves.
     pub fn files<'a>(&self, diff: &'a Diff) -> Vec<&'a File> {
-        let include = split_patterns(&self.include.text);
-        let exclude = split_patterns(&self.exclude.text);
+        let include = split_patterns(&self.filter.include.text);
+        let exclude = split_patterns(&self.filter.exclude.text);
         let hit = |f: &File, patterns: &[String]| {
             patterns.iter().any(|p| {
                 matches_pattern(&f.path, p)

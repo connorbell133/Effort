@@ -13,6 +13,7 @@ mod inspector;
 mod integrations;
 mod live;
 mod live_file;
+mod local_snapshot;
 mod model;
 mod navigation;
 mod operator;
