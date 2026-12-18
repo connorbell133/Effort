@@ -751,7 +751,7 @@ fn settings_focus_stays_in_the_modal_and_returns_after_a_keyboard_close() {
     );
     assert!(node(&nodes, HEADING).is_some());
     assert!(has_state(
-        &node(&nodes, "settings-section-voice").unwrap(),
+        &node(&nodes, "settings-section-connections").unwrap(),
         "disabled"
     ));
     assert!(!has_state(
