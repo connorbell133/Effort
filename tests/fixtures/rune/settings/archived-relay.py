@@ -1,14 +1,16 @@
 # A stand-in engine relay for Rune's Settings → Archived test: one host's portfolio and the blocks
 # each effort closed, answered as the engine answers `archived` (engine/protocol/reads-archived-v1).
 #
-#   python3 archived-relay.py LOG HOST full|empty|none
+#   python3 archived-relay.py LOG HOST full|held|empty|none
 #
 # Both hosts list a live `Atlas`, so the two are namesakes, and their archives share a block ID.
 # `full` gives local's Atlas two closed blocks (one with a report and PRs) and a closed `Beacon` one;
+# `held` waits for LOG.release before answering an archive read, to test the loading state.
 # `empty` lists the same efforts with nothing archived; `none` does not offer `archived` at all.
 # A plain session, `scratch`, is never an effort and must never be asked. Every request is appended
 # to LOG as "HOST OP PARAMS-JSON".
-import json, sys
+import json, sys, time
+from pathlib import Path
 
 log, host, mode = sys.argv[1], sys.argv[2], sys.argv[3]
 
@@ -58,6 +60,13 @@ for line in sys.stdin:
         revision = {"host": host, "epoch": "e", "sequence": 1, "observedAt": "2026-12-16T10:00:00Z"}
         say({"version": 1, "id": request["id"], "result": {"name": params["effort"], "host": host, "revision": revision, "blocks": []}})
     elif op == "archived" and mode != "none":
+        if mode == "held":
+            release = Path(log).with_suffix(".release")
+            deadline = time.monotonic() + 20
+            while not release.exists():
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("archive test did not release the reply")
+                time.sleep(0.01)
         blocks = [] if mode == "empty" else ARCHIVES.get((host, params["effort"]), [])
         say({"version": 1, "id": request["id"], "result": blocks})
     else:

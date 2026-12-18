@@ -224,7 +224,9 @@ fn description(nodes: &[Value], key: &str) -> String {
 #[test]
 fn every_effort_archive_is_read_from_its_own_host_and_grouped() {
     let log = log("full");
-    let mut rt = connected(&log, ["full", "full"]);
+    let release = log.with_extension("release");
+    let _ = std::fs::remove_file(&release);
+    let mut rt = connected(&log, ["held", "full"]);
     let selected = read(&mut rt, |s| s.nav.selection.clone());
     act(&mut rt, "settings", Action::Click);
     act(&mut rt, "settings-section-archived", Action::Click);
@@ -236,6 +238,7 @@ fn every_effort_archive_is_read_from_its_own_host_and_grouped() {
     let loading = node(&nodes, "archived-loading").expect("the loading row");
     assert_eq!(loading["role"], "status");
     assert_eq!(loading["name"], "Loading archived blocks");
+    std::fs::write(&release, "release").unwrap();
 
     let atlas = Target::session("local", "Atlas");
     let beacon = Target::session("local", "Beacon");
@@ -421,6 +424,7 @@ fn every_effort_archive_is_read_from_its_own_host_and_grouped() {
     );
     assert_eq!(read(&mut rt, |s| s.nav.selection.clone()), selected);
     assert!(!matches!(selected, Selection::Unresolved(..)));
+    let _ = std::fs::remove_file(&release);
     let _ = std::fs::remove_file(&log);
 }
 
