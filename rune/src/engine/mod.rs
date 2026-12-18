@@ -23,6 +23,8 @@ use composer::Scope;
 
 use board::{Board, Disconnect, Patch};
 
+const ARCHIVE_REPORT_OP: &str = "archived.report";
+
 /// The desktop-only relay's display data. The relay deliberately leaves credentials and
 /// untrusted error strings on its side of the pipe.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -91,6 +93,12 @@ pub enum Read {
         target: Target,
         generation: u64,
     },
+    /// A private peer-relay read for one admitted archived report.
+    ArchiveReport {
+        target: Target,
+        path: String,
+        generation: u64,
+    },
     Session {
         session: String,
         block: String,
@@ -150,6 +158,7 @@ impl Read {
             | Self::Diff { session, .. }
             | Self::Archived { session } => Some(session),
             Self::ArchiveTranscript { target, .. }
+            | Self::ArchiveReport { target, .. }
             | Self::FileLookup { target, .. }
             | Self::LiveFile { target, .. } => Some(&target.session),
             Self::ComposerCommands(scope) | Self::ComposerModels(scope) => {
@@ -177,6 +186,7 @@ impl Read {
             Self::BurstCheck { .. } => "burst.check",
             Self::Diff { .. } => "block.diff",
             Self::Archived { .. } => "archived",
+            Self::ArchiveReport { .. } => ARCHIVE_REPORT_OP,
         }
     }
 }
@@ -285,6 +295,13 @@ pub struct ArchivedBlock {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArchivedReport {
+    pub path: String,
+    pub text: String,
+    pub truncated: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArchivedPr {
     /// `owner/name`: two repositories' PRs can share a number.
     pub repo: String,
@@ -346,6 +363,13 @@ pub enum Update {
         target: Target,
         generation: u64,
         messages: Vec<Message>,
+    },
+    ArchiveReport {
+        target: Target,
+        path: String,
+        generation: u64,
+        /// The report preview supports text. A well-formed image answer has no text preview.
+        report: Option<ArchivedReport>,
     },
     Session {
         target: Target,
@@ -618,10 +642,13 @@ impl Reads {
         if !link.current(&read, id, generation, self.generation) {
             return vec![];
         }
-        if matches!(read, Read::ArchiveTranscript { .. }) {
-            link.latest.remove(&read);
-        }
-        if matches!(read, Read::FileLookup { .. } | Read::LiveFile { .. }) {
+        if matches!(
+            read,
+            Read::ArchiveTranscript { .. }
+                | Read::ArchiveReport { .. }
+                | Read::FileLookup { .. }
+                | Read::LiveFile { .. }
+        ) {
             link.latest.remove(&read);
         }
         if let Read::Board { session } = &read {
@@ -730,6 +757,36 @@ impl Reads {
                     target: target.clone(),
                     generation: *generation,
                     messages,
+                })
+            }
+            Read::ArchiveReport {
+                target,
+                path,
+                generation,
+            } => {
+                let canonical = result["path"]
+                    .as_str()
+                    .filter(|p| p.starts_with('/') && !p.contains('\0'));
+                let report = match (result["kind"].as_str(), canonical) {
+                    (Some("image"), Some(_)) => Some(None),
+                    (Some("text"), Some(canonical)) => result["text"]
+                        .as_str()
+                        .filter(|text| text.len() <= 3 * (1 << 20))
+                        .zip(result["truncated"].as_bool())
+                        .map(|(text, truncated)| {
+                            Some(ArchivedReport {
+                                path: canonical.to_owned(),
+                                text: text.to_owned(),
+                                truncated,
+                            })
+                        }),
+                    _ => None,
+                };
+                report.map(|report| Update::ArchiveReport {
+                    target: target.clone(),
+                    path: path.clone(),
+                    generation: *generation,
+                    report,
                 })
             }
             Read::Session { .. } => frame
@@ -961,6 +1018,7 @@ impl Reads {
                         read,
                         Read::Transcript { .. }
                             | Read::ArchiveTranscript { .. }
+                            | Read::ArchiveReport { .. }
                             | Read::Session { .. }
                             | Read::Diff { .. }
                     )
@@ -1327,6 +1385,48 @@ impl Reads {
         }
     }
 
+    /// Local must negotiate the app capability on its existing owner socket. Configured peers
+    /// advertise it through their own relay, which checks the named desktop methods.
+    pub fn archive_report_support(&self, host: &str) -> Option<(HostStatus, Option<u64>)> {
+        let link = self.links.get(host)?;
+        let epoch = ((host != "local" || link.app_audience)
+            && link.operations.iter().any(|op| op == ARCHIVE_REPORT_OP))
+        .then_some(link.epoch);
+        Some((link.status, epoch))
+    }
+
+    pub fn read_archive_report(
+        &mut self,
+        target: &Target,
+        path: &str,
+        generation: u64,
+    ) -> Vec<Update> {
+        let read = Read::ArchiveReport {
+            target: target.clone(),
+            path: path.to_owned(),
+            generation,
+        };
+        let host = &target.host;
+        match self.archive_report_support(host) {
+            Some((HostStatus::Ready | HostStatus::RexDown, Some(_))) if target.worker.is_some() => {
+                self.request(host, read).into_iter().collect()
+            }
+            Some((HostStatus::Ready | HostStatus::RexDown | HostStatus::Unsupported, _)) => {
+                vec![failed(host, read, "unsupported_operation")]
+            }
+            _ => vec![failed(host, read, "unavailable")],
+        }
+    }
+
+    pub fn cancel_archive_report(&mut self) {
+        for link in self.links.values_mut() {
+            link.pending
+                .retain(|_, (read, _)| !matches!(read, Read::ArchiveReport { .. }));
+            link.latest
+                .retain(|read, _| !matches!(read, Read::ArchiveReport { .. }));
+        }
+    }
+
     /// File discovery and content come from the same authorized configured desktop owner.
     pub fn live_file_owner(&self, target: &Target) -> (HostStatus, Option<u64>) {
         let Some(link) = self.links.get(&target.host) else {
@@ -1369,11 +1469,12 @@ impl Reads {
     /// Queues a read if the host can answer it. A missing capability is reported with no frame.
     fn request(&mut self, host: &str, read: Read) -> Option<Update> {
         let link = self.links.get_mut(host)?;
-        // Neither needs Rex (`operations-v1.json`, `needsRex`).
+        // The owner can serve these saved reads without Rex.
         let without_rex = matches!(
             read,
             Read::Transcript { .. }
                 | Read::ArchiveTranscript { .. }
+                | Read::ArchiveReport { .. }
                 | Read::Session { .. }
                 | Read::Diff { .. }
         );
@@ -1441,6 +1542,9 @@ impl Reads {
                 recorded,
             } => json!({"effort": session, "block": block, "recorded": recorded}),
             Read::Archived { session } => json!({"effort": session}),
+            Read::ArchiveReport { target, path, .. } => {
+                json!({"effort": target.session, "block": target.worker.as_ref()?, "path": path})
+            }
         };
         let mut frame = if link.version == 0 {
             let mut frame = params;

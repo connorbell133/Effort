@@ -187,7 +187,6 @@ pub fn region<S: 'static>(
                     )
                 }
             };
-            let mode = if rendered { "rendered" } else { "source" };
             col()
                 .key(target.key("file-content"))
                 .role("group")
@@ -197,15 +196,16 @@ pub fn region<S: 'static>(
                 .w_full()
                 .child(
                     col()
-                        .key(format!(
-                            "{}:{}:{mode}",
-                            target.key("file-scroll"),
-                            file.view
-                        ))
+                        // Both views occupy React's same ScrollArea. A new file
+                        // selection has a fresh identity, while its view toggle
+                        // retains the current vertical offset.
+                        .key(format!("{}:{}", target.key("file-scroll"), file.view))
                         .grow(1.0)
                         .min_h(0.0)
                         .w_full()
                         .scroll(ScrollSpec::default())
+                        .scroll_edge_fade(24.0)
+                        .scroll_margin(24.0)
                         .child(inner),
                 )
         }
@@ -254,7 +254,14 @@ fn header<S: 'static>(
                 .min_w(0.0)
                 .gap(8.0)
                 .items_baseline()
-                .child(text(name).font(XS_MEDIUM).color(p.fg).truncate().min_w(0.0))
+                .child(
+                    text(name)
+                        .font(XS_MEDIUM)
+                        .color(p.fg)
+                        .truncate()
+                        .shrink_by(0.0)
+                        .max_w_frac(0.65),
+                )
                 .child(
                     text(dir)
                         .font(DIRECTORY)

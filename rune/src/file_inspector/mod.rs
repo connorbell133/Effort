@@ -10,7 +10,6 @@ use rune::Pixels;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Origin {
     Live,
-    #[allow(dead_code)] // Linked by the separately shipped archive route.
     ArchivedReport(String),
 }
 

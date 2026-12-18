@@ -87,6 +87,7 @@ pub struct Shell {
     /// Settings, while open ([`Shell::open_settings`]).
     settings: Option<settings::State>,
     archived_chat: archived_chat::ArchivedChat,
+    archived_report: file_inspector::Inspector,
     global_setup: settings::setup::State,
     provision: provision::Provision,
     /// This device's appearance (Settings → Appearance), applied to the whole window.
@@ -147,6 +148,7 @@ impl Shell {
             dashboard: dashboard::Dashboard::from_fixture(),
             settings: None,
             archived_chat: Default::default(),
+            archived_report: Default::default(),
             global_setup: Default::default(),
             provision: Default::default(),
             appearance: Default::default(),

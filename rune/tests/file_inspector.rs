@@ -137,21 +137,21 @@ fn render(s: &Harness, _: &mut Cx<Harness>) -> El {
             .children(file_inspector::view::region(
                 &s.inspector,
                 &theme::Palette::new(false),
-                |markdown, _view| {
+                |markdown, _| {
                     let (heading, rest) = markdown.split_once('\n').unwrap_or((markdown, ""));
                     col()
                         .child(text(heading.trim_start_matches("# ")).font(theme::SM_MEDIUM))
                         .child(text(rest).font(theme::MESSAGE).wrap())
                 },
-                |_language, source, _view| {
+                |_, source, _| {
                     text(source)
-                        .w_full()
+                        .wrap_anywhere()
                         .font(
                             rune::tok::TextStyle::new(13.0, 400.0)
                                 .lh(13.0 * 1.375)
                                 .family(rune::tok::Family::Mono),
                         )
-                        .wrap_anywhere()
+                        .color(theme::Palette::new(false).fg)
                         .selectable(true)
                 },
                 |s: &mut Harness, view, action, tx: &mut Tx| {
@@ -479,6 +479,65 @@ fn bounded_preview_scrolls_beneath_a_fixed_header_at_both_panel_widths() {
         assert_eq!(rect(&rt, &studio.key("file-header")), header);
         assert_eq!(rect(&rt, &studio.key("file-content")), body);
     }
+}
+
+#[test]
+fn markdown_source_and_rendered_share_the_current_files_scroll_offset() {
+    let studio = target("studio");
+    let mut rt = runtime((1280.0, 800.0), 380.0);
+    let source = format!(
+        "{TEXT}\n{}",
+        "A long synthetic report paragraph for both views.\n\n".repeat(160)
+    );
+    let open = |rt: &mut Runtime<Harness>| {
+        update(rt, |s| {
+            let read = s
+                .inspector
+                .open(
+                    selection("studio", Origin::Live, REPORT),
+                    owner("studio", 1),
+                )
+                .unwrap();
+            assert!(s.inspector.complete(&read, Ok(report(&source, false))));
+        });
+    };
+    let scroll = |rt: &Runtime<Harness>| {
+        rt.elements()
+            .iter()
+            .find_map(|el| {
+                el.key
+                    .as_ref()
+                    .filter(|key| key.starts_with(&studio.key("file-scroll")))
+                    .cloned()
+            })
+            .unwrap()
+    };
+    let seek = |rt: &mut Runtime<Harness>, y: f32| {
+        let key = scroll(rt);
+        assert!(rt.scroll_max_f64(&key).unwrap().1 > f64::from(y));
+        rt.update(|_, tx| tx.scroll_to_instant(&key, 0.0, y));
+        rt.settle_all();
+        rt.frame(0.0);
+    };
+    let offset = |rt: &Runtime<Harness>| rt.scroll_offset_f64(&scroll(rt)).unwrap().1;
+    open(&mut rt);
+    seek(&mut rt, 520.0);
+    click(&mut rt, &studio, "file-source");
+    assert!(
+        (offset(&rt) - 520.0).abs() < 1.0,
+        "Source reset the File scroll"
+    );
+    seek(&mut rt, 650.0);
+    click(&mut rt, &studio, "file-rendered");
+    assert!(
+        (offset(&rt) - 650.0).abs() < 1.0,
+        "Rendered reset the File scroll"
+    );
+    open(&mut rt);
+    assert!(
+        offset(&rt).abs() < 1.0,
+        "A different File lifetime inherited scroll"
+    );
 }
 
 #[test]
