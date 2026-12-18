@@ -197,6 +197,11 @@ impl Client {
         self.reads.submissions()
     }
 
+    pub fn refresh_local_portfolio(&mut self) {
+        self.reads.refresh_local_portfolio();
+        self.flush();
+    }
+
     pub fn usable(&self, host: &str, op: &str, needs_rex: bool) -> Result<(), &'static str> {
         self.reads.usable(host, op, needs_rex)
     }

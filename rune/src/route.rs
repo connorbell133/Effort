@@ -129,11 +129,14 @@ impl Shell {
     /// selects nothing and reads nothing on any host: the engine's selection is left as it was,
     /// and no view shows it.
     pub fn follow(&mut self, path: &str, tx: &mut rune::Tx) {
-        match parse(path, &self.nav.hosts) {
-            Ok(target) => self.open(target, tx),
-            Err((target, error)) => {
+        match selection(path, &self.nav.hosts) {
+            Selection::Open(target) => self.open(target, tx),
+            page @ (Selection::Project(..) | Selection::NewEffort(_)) => {
+                self.open_provision_page(page, tx);
+            }
+            page => {
                 self.remember(tx);
-                self.go(Selection::Unresolved(target, error), tx);
+                self.go(page, tx);
             }
         }
     }
@@ -147,14 +150,45 @@ impl Shell {
         let Some(link) = link else {
             return false;
         };
-        self.go(
-            match parse(&link, &self.nav.hosts) {
-                Ok(target) => Selection::Open(target),
-                Err((target, error)) => Selection::Unresolved(target, error),
-            },
-            tx,
-        );
+        self.go(selection(&link, &self.nav.hosts), tx);
         true
+    }
+}
+
+fn selection(link: &str, hosts: &[(String, HostState)]) -> Selection {
+    use crate::model::ProjectRef;
+    let (path, query) = link.split_once('?').unwrap_or((link, ""));
+    let query = |name| {
+        query.split('&').find_map(|field| {
+            let (key, value) = field.split_once('=')?;
+            (key == name)
+                .then(|| decode(&value.replace('+', " ")))
+                .flatten()
+        })
+    };
+    if path == "/new" {
+        let project = query("project").as_deref().and_then(ProjectRef::parse);
+        return Selection::NewEffort(project);
+    }
+    if let Some(segment) = path.strip_prefix("/projects/") {
+        let key = (!segment.contains('/')).then(|| decode(segment)).flatten();
+        if let Some(project) = key.as_deref().and_then(ProjectRef::parse) {
+            if hosts.iter().any(|(host, _)| *host == project.host) {
+                return Selection::Project(project, query("lead").as_deref() == Some("true"));
+            }
+            return Selection::Unresolved(
+                Target::session(&project.host, &project.key),
+                LinkError::HostNotFound,
+            );
+        }
+        return Selection::Unresolved(
+            Target::session("projects", key.as_deref().unwrap_or(segment)),
+            LinkError::PageNotFound,
+        );
+    }
+    match parse(path, hosts) {
+        Ok(target) => Selection::Open(target),
+        Err((target, error)) => Selection::Unresolved(target, error),
     }
 }
 

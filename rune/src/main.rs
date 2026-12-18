@@ -10,6 +10,7 @@ mod live;
 mod model;
 mod navigation;
 mod operator;
+mod provision;
 mod route;
 mod settings;
 mod sidebar;
@@ -70,6 +71,7 @@ pub struct Shell {
     /// Settings, while open ([`Shell::open_settings`]).
     settings: Option<settings::State>,
     global_setup: settings::setup::State,
+    provision: provision::Provision,
     /// This device's appearance (Settings → Appearance), applied to the whole window.
     appearance: settings::appearance::Appearance,
     /// The open worker's live terminal, and which workers show theirs.
@@ -109,6 +111,7 @@ impl Shell {
             dashboard: dashboard::Dashboard::from_fixture(),
             settings: None,
             global_setup: Default::default(),
+            provision: Default::default(),
             appearance: Default::default(),
             terminal: Default::default(),
             code: Default::default(),
@@ -180,11 +183,12 @@ impl Shell {
     fn go(&mut self, to: Selection, tx: &mut Tx) {
         let next = match &to {
             Selection::Open(t) | Selection::Unresolved(t, _) => Some(t),
-            Selection::None => None,
+            Selection::None | Selection::Project(..) | Selection::NewEffort(_) => None,
         };
         // `SidebarControl` closes the drawer on any navigation.
-        if next != self.nav.open_target() {
+        if to != self.nav.selection {
             self.close_drawer(tx);
+            self.provision.selection_changed();
             // `MarkdownCodeBlock` keeps wrap and Copied in the component: a worker opens with its
             // blocks wrapped again.
             self.code = Default::default();
@@ -195,6 +199,9 @@ impl Shell {
         // which would paint the previous conversation (or the empty state) under this one, and
         // keep it there in a window that stops drawing frames.
         tx.instant();
+        if let Selection::NewEffort(project) = &to {
+            self.provision.form_for(project.as_ref());
+        }
         let target = match to {
             Selection::Open(target) => target,
             Selection::Unresolved(target, error) if !error.is_final() => target,
