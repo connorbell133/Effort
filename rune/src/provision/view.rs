@@ -7,7 +7,7 @@ use crate::model::{Selection, Session, Target};
 use crate::settings::view::{BASE_SEMIBOLD, group};
 use crate::theme::{self, Palette, SM, SM_MEDIUM, XS};
 
-pub(super) fn action_surface(
+fn action_surface(
     key: impl Into<String>,
     label: &str,
     help: impl Into<String>,
