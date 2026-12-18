@@ -34,7 +34,7 @@ const confirmingSends = get => async (url, init) => {
 };
 
 export function relay({ config, password, version = "", HostConnection, bare, input, output, exit, log = () => {}, options = {},
-  connect = (route, peer) => new HostConnection(route, peer) }) {
+  connect = (route, peer) => new HostConnection(route, peer), committed = false }) {
   const write = frame => output.write(JSON.stringify(frame) + "\n");
   if (!config) {
     write({ connectionStatus: { state: "invalid" } });
@@ -111,13 +111,43 @@ export function relay({ config, password, version = "", HostConnection, bare, in
     },
   });
 
+  // The existing owner read is private to the exact committed peer subprocess.
+  const setupSupported = () => committed && connection.methods?.has("setupStatus") === true;
+  function setupRows(snapshot) {
+    const items = snapshot?.items;
+    if (!Array.isArray(items) || items.length > 64) throw Error("invalid setup rows");
+    const seen = new Set();
+    return { items: items.map(item => {
+      const bounded = (value, limit) => typeof value === "string" && value.length > 0 && value.length <= limit;
+      if (!item || !bounded(item.id, 64) || !/^[a-z0-9-]+$/.test(item.id) || seen.has(item.id)
+          || !bounded(item.label, 256) || !bounded(item.detail, 2048) || typeof item.required !== "boolean"
+          || !["ready", "missing", "attention", "unknown", "optional"].includes(item.state)
+          || (item.evidence !== undefined && !bounded(item.evidence, 512))) throw Error("invalid setup row");
+      seen.add(item.id);
+      const { id, label, state, detail, required, evidence } = item;
+      return { id, label, state, detail, required, ...(evidence === undefined ? {} : { evidence }) };
+    }) };
+  }
+
   async function answer({ id, op, params = {}, archiveTranscript = false }) {
     if (op === "ping") {
       // Only what this host's bridge lists, as the desktop checks before a call. A bridge too old to list is not limited.
       const offered = Object.keys(OPERATIONS).filter(name => connection.methods?.has(OPERATIONS[name][0]) ?? true);
-      return write({ id, result: { runtime: "typescript", archiveTranscriptScope: true, protocol: { version: 1, operations: offered } } });
+      return write({ id, result: { runtime: "typescript", archiveTranscriptScope: true, peerSetupStatus: setupSupported(), protocol: { version: 1, operations: offered } } });
     }
     const refuse = (code, error) => write({ version: 1, id, code, error });
+    if (op === "peer.setup.read") {
+      if (!setupSupported()) return refuse("unsupported_operation", "Setup checks are unavailable for this connection.");
+      if (!params || typeof params !== "object" || Array.isArray(params) || Object.keys(params).length !== 0)
+        return refuse("invalid_request", "Only the saved host's read-only Setup check is available.");
+      try {
+        const result = await connection.call("setupStatus", [false]);
+        if (!done) write({ version: 1, id, result: setupRows(result) });
+      } catch {
+        if (!done) refuse("host_failed", "Could not check setup for this connection.");
+      }
+      return;
+    }
     if (!Object.hasOwn(OPERATIONS, op)) return refuse("unsupported_operation", `${config.name} is not asked for ${op}.`);
     const [method, args] = OPERATIONS[op];
     // Archive selection has no live watch and uses the existing exact owner overload.
@@ -186,6 +216,7 @@ async function main([gateway, name, version, ...committed]) {
       relay({
         ...io,
         config: { name },
+        committed: true,
         connect: (_route, options) => openCommittedConnection({ ownerId, name, revision }, options),
       });
     } catch {

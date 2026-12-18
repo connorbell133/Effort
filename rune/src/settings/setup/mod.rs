@@ -2,7 +2,7 @@
 //! again also reads GitHub readiness through the installed desktop's private helper.
 
 mod actions;
-pub(super) mod view;
+pub(crate) mod view;
 pub(crate) use view::{guide, guide_popup};
 
 use std::os::unix::fs::PermissionsExt;

@@ -67,7 +67,15 @@ pub(super) fn page(shell: &Shell, compact: bool, p: &Palette) -> El {
             .iter()
             .map(|(host, status)| {
                 let actions = editing::row_actions(shell, host, compact, p);
-                environment(host, status, actions, compact, p)
+                environment(
+                    host,
+                    status,
+                    actions,
+                    editing::setup_detail(shell, host, p),
+                    editing,
+                    compact,
+                    p,
+                )
             })
             .collect()
     };
@@ -87,11 +95,12 @@ fn environment(
     host: &str,
     status: &ConnectionStatus,
     actions: Option<El>,
+    setup: Option<El>,
+    editable: bool,
     compact: bool,
     p: &Palette,
 ) -> El {
     use ConnectionState::*;
-    let editable = actions.is_some();
     let (label, color, detail) = match status.state {
         Up => ("Connected", p.muted, None),
         Outdated => ("Connected, another version", p.warning_fg, None),
@@ -212,7 +221,8 @@ fn environment(
                         .wrap()
                         .font(XS)
                         .color(p.muted.alpha(dim))
-                })),
+                }))
+                .children(setup),
         )
         .children(actions)
 }

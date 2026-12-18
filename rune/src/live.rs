@@ -457,7 +457,7 @@ impl Shell {
                 .as_ref()
                 .is_none_or(|state| state.section() != crate::settings::Section::Connections)
             {
-                editor.discard_hidden();
+                editor.discard_hidden(&mut live.client);
             }
             editor.poll(&mut live.client, tx) | changed
         } else {
@@ -747,6 +747,11 @@ impl Live {
         for update in updates {
             match update {
                 Update::Connection { host, status } => {
+                    if status.is_none()
+                        && let Some(editor) = &mut self.connection_editor
+                    {
+                        editor.peer_setup_disconnected(&host, &mut self.client);
+                    }
                     if let Some(row) = self
                         .connections
                         .as_mut()
@@ -756,6 +761,9 @@ impl Live {
                     }
                 }
                 Update::PeerTopology { host, status } => {
+                    if let Some(editor) = &mut self.connection_editor {
+                        editor.peer_setup_disconnected(&host, &mut self.client);
+                    }
                     nav.sessions.retain(|session| session.host != host);
                     self.transcripts.retain(|target, _| target.host != host);
                     self.transcript_pages
@@ -786,7 +794,17 @@ impl Live {
                 }
                 Update::ConnectionInventory(inventory) => {
                     if let Some(editor) = &mut self.connection_editor {
-                        editor.inventory(inventory);
+                        editor.inventory(inventory, &mut self.client);
+                    }
+                }
+                Update::PeerSetupReply {
+                    host,
+                    selector,
+                    id,
+                    rows,
+                } => {
+                    if let Some(editor) = &mut self.connection_editor {
+                        editor.peer_setup_reply(&host, &selector, id, rows);
                     }
                 }
                 Update::ConnectionReply { id, outcome } => {
@@ -799,7 +817,7 @@ impl Live {
                         && matches!(status, HostStatus::Disconnected | HostStatus::Unsupported)
                         && let Some(editor) = &mut self.connection_editor
                     {
-                        editor.disconnected();
+                        editor.disconnected(&mut self.client);
                     }
                     let state = match status {
                         HostStatus::Ready | HostStatus::RexDown => HostState::Available,

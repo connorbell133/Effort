@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 pub mod editing;
+pub mod setup;
 
 pub const READ: &str = "hosts.connections.read";
 

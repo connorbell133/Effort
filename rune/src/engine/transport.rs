@@ -173,6 +173,15 @@ impl Client {
             .map(Child::id)
     }
 
+    #[cfg(test)]
+    pub fn fixture_peer_setup_capability(&mut self, host: &str, supported: bool) {
+        self.reads
+            .links
+            .get_mut(host)
+            .expect("fixture peer link")
+            .peer_setup = Some(supported);
+    }
+
     pub fn connection_editing_available(&self) -> bool {
         self.peers
             .as_ref()
@@ -181,6 +190,46 @@ impl Client {
             && [connections::READ, editing::EDIT, editing::LOOKUP]
                 .iter()
                 .all(|op| self.reads.offers("local", op))
+    }
+
+    /// Only a committed selector can ask the desktop-peer subprocess for its own Setup check.
+    /// Unknown capability (e.g. a host initially offline) is distinguished from an explicit refusal.
+    pub fn peer_setup_capability(&self, host: &str, selector: &Selector) -> Option<Option<bool>> {
+        let peers = self.peers.as_ref()?;
+        if peers.owner_id.as_deref() != Some(selector.owner_id.as_str())
+            || !peers.launcher.supports_committed()
+            || peers.active.get(host)?.as_ref() != Some(selector)
+        {
+            return None;
+        }
+        Some(self.reads.links.get(host)?.peer_setup)
+    }
+
+    pub fn peer_setup_read(&mut self, host: &str, selector: &Selector) -> Option<u64> {
+        if self.peer_setup_capability(host, selector) != Some(Some(true)) {
+            return None;
+        }
+        let link = self.reads.links.get_mut(host)?;
+        if link.status != HostStatus::Ready || link.peer_setup_read.is_some() {
+            return None;
+        }
+        link.last_id += 1;
+        let id = link.last_id;
+        let frame = link.frame(id, "peer.setup.read", &serde_json::json!({}));
+        self.writers.get(host)?.send(frame.to_string()).ok()?;
+        link.peer_setup_read = Some((id, selector.clone()));
+        Some(id)
+    }
+
+    pub fn end_peer_setup_read(&mut self, host: &str, selector: &Selector, id: u64) {
+        if let Some(link) = self.reads.links.get_mut(host)
+            && link
+                .peer_setup_read
+                .as_ref()
+                .is_some_and(|(current, selected)| *current == id && selected == selector)
+        {
+            link.peer_setup_read = None;
+        }
     }
 
     pub fn connection_edit(&mut self, scope: Scope, action: Value) -> Option<u64> {

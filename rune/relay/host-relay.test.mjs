@@ -172,11 +172,14 @@ test("private Setup reads A-B-A on exact committed peers, reject stale selectors
   const a = committed("studio", studio);
   const b = committed("attic", attic);
   const c = committed("old", old);
-  t.after(() => (a.end(), b.end(), c.end()));
-  await Promise.all([a.greeted(), b.greeted(), c.greeted()]);
+  const legacy = start("studio", studio);
+  t.after(() => (a.end(), b.end(), c.end(), legacy.end()));
+  await Promise.all([a.greeted(), b.greeted(), c.greeted(), legacy.greeted()]);
   for (const link of [a, b]) assert.equal((await link.ask("ping")).result.peerSetupStatus, true);
   assert.equal((await c.ask("ping")).result.peerSetupStatus, false);
   assert.equal((await c.ask("peer.setup.read", {})).code, "unsupported_operation");
+  assert.equal((await legacy.ask("ping")).result.peerSetupStatus, false);
+  assert.equal((await legacy.ask("peer.setup.read", {})).code, "unsupported_operation");
   const read = async (link, label, evidence) => {
     const { result } = await link.ask("peer.setup.read", {});
     assert.deepEqual(result, { items: [{ id: "rex", label: label + " Rex", state: "ready",
@@ -189,10 +192,25 @@ test("private Setup reads A-B-A on exact committed peers, reject stale selectors
   assert.deepEqual(attic.calls.filter(c => c[0] === "setupStatus"), [["setupStatus", false]]);
   assert.equal(old.calls.some(c => c[0] === "setupStatus"), false);
   assert.equal((await a.ask("peer.setup.read", { explicit: true })).code, "invalid_request");
+  // A response from the old revision can arrive after the owner replaces it.
+  const setup = studio.handlers.setupStatus;
+  let started, finish;
+  const dispatched = new Promise(resolve => { started = resolve; });
+  const held = new Promise(resolve => { finish = resolve; });
+  studio.handlers.setupStatus = async (...args) => {
+    const answer = await setup(...args);
+    started();
+    await held;
+    return answer;
+  };
+  const late = a.ask("peer.setup.read", {});
+  await dispatched;
   rows[0].revision = 2;
   save();
+  finish();
+  assert.equal((await late).code, "host_failed");
   assert.equal((await a.ask("peer.setup.read", {})).code, "host_failed");
-  assert.equal(studio.calls.filter(c => c[0] === "setupStatus").length, 2);
+  assert.equal(studio.calls.filter(c => c[0] === "setupStatus").length, 3);
   assert.ok(!JSON.stringify([a.frames, b.frames, c.frames, a.logs]).includes(studio.password));
 });
 

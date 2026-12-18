@@ -260,6 +260,12 @@ pub enum Update {
         status: Option<ConnectionStatus>,
     },
     ConnectionInventory(connections::Inventory),
+    PeerSetupReply {
+        host: String,
+        selector: connections::Selector,
+        id: u64,
+        rows: Option<Vec<connections::setup::Item>>,
+    },
     ConnectionReply {
         id: u64,
         outcome: connections::editing::Outcome,
@@ -373,6 +379,8 @@ struct Link {
     operations: Vec<String>,
     app_audience: bool,
     archive_transcript_scope: bool,
+    peer_setup: Option<bool>,
+    peer_setup_read: Option<(u64, connections::Selector)>,
     rex_up: bool,
     /// Never reset, so a reply from an earlier connection matches nothing.
     last_id: u64,
@@ -556,6 +564,23 @@ impl Reads {
                 connections::Inventory::parse(&frame["result"])
                     .unwrap_or(connections::Inventory::Unavailable),
             )];
+        }
+        if host != "local"
+            && link
+                .peer_setup_read
+                .as_ref()
+                .is_some_and(|(id, _)| frame["id"].as_u64() == Some(*id))
+        {
+            let (id, selector) = link
+                .peer_setup_read
+                .take()
+                .expect("matched private setup read");
+            return vec![Update::PeerSetupReply {
+                host: host.into(),
+                selector,
+                id,
+                rows: connections::setup::rows(&frame["result"]),
+            }];
         }
         if host != "local"
             && let Some(status) = frame.get("connectionStatus")
@@ -835,6 +860,7 @@ impl Reads {
         link.connection_inventory = None;
         link.operations.clear();
         link.archive_transcript_scope = false;
+        let setup = link.peer_setup_read.take();
         for board in link.boards.values_mut() {
             board.disconnected(Disconnect::Relay);
         }
@@ -843,6 +869,14 @@ impl Reads {
             updates.push(Update::ConnectionReply {
                 id,
                 outcome: connections::editing::Outcome::Unconfirmed,
+            });
+        }
+        if let Some((id, selector)) = setup {
+            updates.push(Update::PeerSetupReply {
+                host: host.into(),
+                selector,
+                id,
+                rows: None,
             });
         }
         link.latest.clear();
@@ -921,17 +955,20 @@ impl Reads {
                 link.operations = ["portfolio", "board"].map(str::to_owned).to_vec();
                 link.app_audience = false;
                 link.archive_transcript_scope = false;
+                link.peer_setup = Some(false);
             }
             (true, false) if protocol["version"] == 1 && operations.is_some() => {
                 link.version = 1;
                 link.archive_transcript_scope =
                     host == "local" || result["archiveTranscriptScope"] == true;
                 link.operations = operations.unwrap_or_default();
+                link.peer_setup = Some(host != "local" && result["peerSetupStatus"] == true);
                 link.app_audience = protocol["audiences"]
                     .as_array()
                     .is_some_and(|a| a.iter().any(|v| v == "app"));
             }
             _ => {
+                link.peer_setup = Some(false);
                 return set_status(link, host, HostStatus::Unsupported)
                     .into_iter()
                     .collect();

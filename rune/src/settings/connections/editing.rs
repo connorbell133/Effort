@@ -1,5 +1,6 @@
 //! Connections page state, confirmation, and private receipt recovery.
 
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use rune::{BackdropBlur, El, Shadow, Tx, col, el, icon, row, text};
@@ -9,6 +10,7 @@ use crate::Shell;
 use crate::engine::connections::{
     Inventory, Selector, Snapshot,
     editing::{Outcome, Scope},
+    setup::Item as SetupItem,
 };
 use crate::engine::recovery::connection_request_id;
 use crate::engine::transport::Client;
@@ -27,12 +29,24 @@ pub(crate) struct EditorState {
     state: Status,
     refreshing: bool,
     menu: Option<RowMenu>,
+    setup: BTreeMap<String, SetupView>,
 }
 
 /// The owner and revision presented when the menu opened. Never act on a replacement row.
 struct RowMenu {
     name: String,
     selector: Selector,
+}
+
+struct SetupView {
+    selector: Selector,
+    result: SetupResult,
+}
+
+enum SetupResult {
+    Checking { id: u64, deadline: Instant },
+    Ready(Vec<SetupItem>),
+    Failed,
 }
 
 #[derive(Default)]
@@ -58,11 +72,23 @@ enum Status {
 }
 
 impl EditorState {
-    pub(crate) fn inventory(&mut self, inventory: Inventory) {
+    pub(crate) fn inventory(&mut self, inventory: Inventory, client: &mut Client) {
         self.snapshot = match inventory {
             Inventory::Ready(snapshot) => Some(snapshot),
             Inventory::Disabled | Inventory::Unavailable => None,
         };
+        self.setup.retain(|host, view| {
+            let current = self.snapshot.as_ref().is_some_and(|snapshot| {
+                snapshot.owner_id == view.selector.owner_id
+                    && snapshot
+                        .saved_host(host)
+                        .is_some_and(|row| row.revision == view.selector.revision)
+            });
+            if !current && let SetupResult::Checking { id, .. } = view.result {
+                client.end_peer_setup_read(host, &view.selector, id);
+            }
+            current
+        });
         if self.refreshing
             && let Status::Recovery { inspected, .. } = &mut self.state
         {
@@ -71,15 +97,25 @@ impl EditorState {
         self.refreshing = false;
     }
 
-    pub(crate) fn discard_hidden(&mut self) {
+    pub(crate) fn discard_hidden(&mut self, client: &mut Client) {
         self.draft = None;
         self.source = None;
         self.menu = None;
+        self.cancel_setups(client);
     }
 
-    pub(crate) fn disconnected(&mut self) {
+    fn cancel_setups(&mut self, client: &mut Client) {
+        for (host, view) in std::mem::take(&mut self.setup) {
+            if let SetupResult::Checking { id, .. } = view.result {
+                client.end_peer_setup_read(&host, &view.selector, id);
+            }
+        }
+    }
+
+    pub(crate) fn disconnected(&mut self, client: &mut Client) {
         self.snapshot = None;
         self.refreshing = false;
+        self.cancel_setups(client);
     }
 
     pub(crate) fn reply(&mut self, client: &mut Client, id: u64, outcome: Outcome) {
@@ -118,19 +154,92 @@ impl EditorState {
         }
     }
 
+    pub(crate) fn peer_setup_reply(
+        &mut self,
+        host: &str,
+        selector: &Selector,
+        id: u64,
+        rows: Option<Vec<SetupItem>>,
+    ) {
+        let Some(view) = self.setup.get_mut(host) else {
+            return;
+        };
+        if view.selector == *selector
+            && matches!(view.result, SetupResult::Checking { id: waiting, .. } if waiting == id)
+        {
+            view.result = rows.map_or(SetupResult::Failed, SetupResult::Ready);
+        }
+    }
+
+    pub(crate) fn peer_setup_disconnected(&mut self, host: &str, client: &mut Client) {
+        if let Some(view) = self.setup.remove(host)
+            && let SetupResult::Checking { id, .. } = view.result
+        {
+            client.end_peer_setup_read(host, &view.selector, id);
+        }
+    }
+
+    fn toggle_setup(&mut self, host: &str, selector: &Selector, client: &mut Client, tx: &mut Tx) {
+        if self
+            .menu
+            .as_ref()
+            .is_none_or(|menu| menu.name != host || menu.selector != *selector)
+            || self.menu_host(client).is_none()
+            || client.peer_setup_capability(host, selector) != Some(Some(true))
+        {
+            return;
+        }
+        self.close_menu(tx);
+        if self.setup.contains_key(host) {
+            self.peer_setup_disconnected(host, client);
+            return;
+        }
+        let result = client
+            .peer_setup_read(host, selector)
+            .map_or(SetupResult::Failed, |id| {
+                let timeout = Duration::from_secs(22);
+                tx.wake_after(timeout);
+                SetupResult::Checking {
+                    id,
+                    deadline: Instant::now() + timeout,
+                }
+            });
+        self.setup.insert(
+            host.to_owned(),
+            SetupView {
+                selector: selector.clone(),
+                result,
+            },
+        );
+    }
+
     pub(crate) fn poll(&mut self, client: &mut Client, tx: &mut Tx) -> bool {
+        let mut setup_changed = false;
+        let now = Instant::now();
+        for (host, view) in &mut self.setup {
+            if let SetupResult::Checking { id, deadline } = view.result {
+                let remaining = deadline.saturating_duration_since(now);
+                if remaining.is_zero() {
+                    client.end_peer_setup_read(host, &view.selector, id);
+                    view.result = SetupResult::Failed;
+                    setup_changed = true;
+                } else {
+                    tx.wake_after(remaining);
+                }
+            }
+        }
         let stale_menu = self.menu.is_some() && self.menu_host(client).is_none();
         if stale_menu {
             self.menu = None;
             tx.focus(super::CHECK, false);
         }
         let Status::Waiting { id, deadline, .. } = &self.state else {
-            return stale_menu;
+            return stale_menu | setup_changed;
         };
         let remaining = deadline.saturating_duration_since(Instant::now());
         if !remaining.is_zero() {
             tx.wake_after(remaining);
-            return stale_menu;
+            return stale_menu | setup_changed;
         }
         let id = *id;
         client.end_connection_wait(id);
@@ -148,20 +257,34 @@ impl EditorState {
             && matches!(self.state, Status::Idle | Status::Notice { .. })
     }
 
+    fn row_menu_available(&self) -> bool {
+        self.snapshot.is_some()
+            && !self.refreshing
+            && self.draft.is_none()
+            && matches!(self.state, Status::Idle | Status::Notice { .. })
+    }
+
     fn menu_host(&self, client: &Client) -> Option<editor::SavedHost> {
-        if !self.available(client) || self.draft.is_some() {
+        if !self.row_menu_available() {
             return None;
         }
         let selected = self.menu.as_ref()?;
         let snapshot = self.snapshot.as_ref()?;
         let host = snapshot.saved_host(&selected.name)?;
         (snapshot.owner_id == selected.selector.owner_id
-            && host.revision == selected.selector.revision)
-            .then_some(host)
+            && host.revision == selected.selector.revision
+            && (client.connection_editing_available()
+                || client
+                    .peer_setup_capability(&host.name, &selected.selector)
+                    .is_some()))
+        .then_some(host)
     }
 
     fn toggle_menu(&mut self, name: &str, selector: &Selector, client: &Client, tx: &mut Tx) {
-        if !self.available(client) || self.draft.is_some() {
+        if !self.row_menu_available()
+            || (!client.connection_editing_available()
+                && client.peer_setup_capability(name, selector).is_none())
+        {
             return;
         }
         let Some(snapshot) = self.snapshot.as_ref() else {
@@ -208,7 +331,7 @@ impl EditorState {
         {
             return;
         }
-        let host = self.menu_host(client);
+        let host = self.menu_host(client).filter(|_| self.available(client));
         self.menu = None;
         if let Some(host) = host {
             self.open(
@@ -387,15 +510,16 @@ fn revision_text(host: &editor::SavedHost) -> String {
 pub(super) fn row_actions(s: &Shell, name: &str, compact: bool, p: &Palette) -> Option<El> {
     let live = s.live.as_ref()?;
     let state = live.connection_editor.as_ref()?;
-    if !live.client.connection_editing_available() {
-        return None;
-    }
     let snapshot = state.snapshot.as_ref()?;
     let host = snapshot.saved_host(name)?;
     let selector = Selector {
         owner_id: snapshot.owner_id.clone(),
         revision: host.revision,
     };
+    let setup = setup_action(s, name, &selector);
+    if !live.client.connection_editing_available() && setup.is_none() {
+        return None;
+    }
     let saved = revision_text(&host);
     let open = state
         .menu_host(&live.client)
@@ -445,7 +569,7 @@ pub(super) fn row_actions(s: &Shell, name: &str, compact: bool, p: &Palette) -> 
                             .color(if open { p.fg } else { p.muted })
                             .a11y_hidden(),
                     )
-                    .disabled(!state.available(&live.client))
+                    .disabled(!state.row_menu_available())
                     .on_press(move |s: &mut Shell, tx: &mut Tx| {
                         if let Some(live) = &mut s.live
                             && let Some(state) = &mut live.connection_editor
@@ -457,12 +581,84 @@ pub(super) fn row_actions(s: &Shell, name: &str, compact: bool, p: &Palette) -> 
     )
 }
 
+/// A negotiated owner method is available only on the exact selected committed peer.
+fn setup_action(s: &Shell, name: &str, selector: &Selector) -> Option<bool> {
+    let live = s.live.as_ref()?;
+    let status = live.connections.as_ref()?.get(name)?;
+    let reachable = matches!(
+        status.state,
+        crate::engine::ConnectionState::Up | crate::engine::ConnectionState::Outdated
+    );
+    match live.client.peer_setup_capability(name, selector)? {
+        Some(true) => Some(reachable),
+        Some(false) => None,
+        None if !reachable => Some(false),
+        None => None,
+    }
+}
+
+pub(super) fn setup_detail(s: &Shell, name: &str, p: &Palette) -> Option<El> {
+    let state = s.live.as_ref()?.connection_editor.as_ref()?;
+    let view = state.setup.get(name)?;
+    if setup_action(s, name, &view.selector) != Some(true) {
+        return None;
+    }
+    let key = format!("connections-local-host-{name}-setup");
+    let mut detail = col()
+        .key(format!("{key}-details"))
+        .mt(8.0)
+        .pt(4.0)
+        .child(el().h(1.0).fill(p.border));
+    detail = match &view.result {
+        SetupResult::Checking { .. } => detail.child(
+            text(format!("Checking setup on {name}…"))
+                .key(format!("{key}-status"))
+                .role("status")
+                .font(XS)
+                .color(p.muted)
+                .py(4.0),
+        ),
+        SetupResult::Failed => detail.child(
+            text(format!("Could not check setup on {name}."))
+                .key(format!("{key}-status"))
+                .role("alert")
+                .font(XS)
+                .color(p.destructive)
+                .py(4.0),
+        ),
+        SetupResult::Ready(items) => {
+            let mut list = col()
+                .key(format!("{key}-list"))
+                .role("list")
+                .label(format!("Setup checks on {name}"));
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    list = list.child(el().h(1.0).fill(p.border));
+                }
+                list = list.child(crate::settings::setup::view::status_row(
+                    &format!("{key}-{}", item.id),
+                    &item.label,
+                    item.required,
+                    item.evidence.as_deref(),
+                    &item.detail,
+                    p,
+                ));
+            }
+            detail.child(list)
+        }
+    };
+    Some(detail)
+}
+
 fn actions_menu(s: &Shell, window: f32, p: &Palette) -> Option<El> {
     let live = s.live.as_ref()?;
     let state = live.connection_editor.as_ref()?;
     let host = state.menu_host(&live.client)?;
     let name = &host.name;
     let key = format!("connections-local-host-{name}");
+    let selector = &state.menu.as_ref()?.selector;
+    let setup = setup_action(s, name, selector);
+    let edit_available = live.client.connection_editing_available();
     let compact = window < 640.0;
     let text_style = if compact {
         rune::tok::TextStyle::new(16.0, 400.0).lh(24.0)
@@ -529,8 +725,55 @@ fn actions_menu(s: &Shell, window: f32, p: &Palette) -> Option<El> {
                     state.open_menu_action(&target, &selector, remove, &live.client, tx);
                 }
             });
-        if remove { item } else { item.autofocus() }
+        if !remove && setup != Some(true) {
+            item.autofocus()
+        } else {
+            item
+        }
     };
+    let setup_item = setup.map(|enabled| {
+        let target = name.to_owned();
+        let selector = selector.clone();
+        let show = state.setup.contains_key(name);
+        let label = if show { "Hide setup" } else { "Setup" };
+        let item = row()
+            .key(format!("{key}-setup"))
+            .role("menuitem")
+            .label(format!("{label} for {name}"))
+            .description(format!("Read the setup checks on {name}."))
+            .focusable(true)
+            .press_on_return()
+            .no_focus_ring()
+            .focus_fill(p.accent)
+            .hover_fill(p.accent)
+            .min_h(if compact { 32.0 } else { 28.0 })
+            .px(8.0)
+            .py(4.0)
+            .gap(8.0)
+            .center_y()
+            .radius(4.0)
+            .disabled(!enabled)
+            .child(
+                icon(&theme::LIST_CHECKS, if compact { 18.0 } else { 16.0 })
+                    .color(p.muted.alpha(0.8))
+                    .mx(-2.0)
+                    .a11y_hidden(),
+            )
+            .child(
+                text(label)
+                    .font(text_style)
+                    .color(p.fg.alpha(if enabled { 1.0 } else { 0.64 }))
+                    .a11y_hidden(),
+            )
+            .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                if let Some(live) = &mut s.live
+                    && let Some(state) = &mut live.connection_editor
+                {
+                    state.toggle_setup(&target, &selector, &mut live.client, tx);
+                }
+            });
+        if enabled { item.autofocus() } else { item }
+    });
     Some(
         col()
             .key(format!("{key}-menu"))
@@ -564,9 +807,12 @@ fn actions_menu(s: &Shell, window: f32, p: &Palette) -> Option<El> {
                 color: rune::Color::BLACK.alpha(if p.dark { 0.8 } else { 0.55 }),
                 inset: false,
             })
-            .child(action(false))
-            .child(el().h(1.0).mx(8.0).my(4.0).fill(p.border).a11y_hidden())
-            .child(action(true)),
+            .children(setup_item)
+            .children(edit_available.then(|| action(false)))
+            .children(
+                edit_available.then(|| el().h(1.0).mx(8.0).my(4.0).fill(p.border).a11y_hidden()),
+            )
+            .children(edit_available.then(|| action(true))),
     )
 }
 
@@ -965,6 +1211,111 @@ mod tests {
         });
         rt.frame(0.0);
         assert!(node(&tree(&rt), &format!("{edit}-dialog")).is_none());
+    }
+
+    #[test]
+    #[ignore = "requires Node 24 or later for the isolated owner fixture"]
+    fn committed_peer_setup_menu_is_conditional_and_details_are_selector_bound() {
+        use crate::tests::press;
+        use rune::Key;
+
+        let stage = Stage::new();
+        let mut rt = stage.window(&[]);
+        let trigger = format!("{STUDIO}-more");
+        let setup = format!("{STUDIO}-setup");
+        let edit = format!("{STUDIO}-edit");
+        rt.update(|s, _| {
+            let live = s.live.as_mut().unwrap();
+            live.client.fixture_peer_setup_capability("studio", true);
+            live.client.fixture_peer_setup_capability("spare", false);
+        });
+        rt.frame(0.0);
+        assert!(node(&tree(&rt), &setup).is_none());
+        act(&mut rt, &trigger, Action::Focus);
+        press(&mut rt, Key::Enter);
+        rt.settle_all();
+        rt.frame(0.0);
+        let first = node(&tree(&rt), &setup).expect("negotiated Setup is the first menu item");
+        assert!(has_state(&first, "focused"));
+        assert!(!has_state(&first, "disabled"));
+        assert!(node(&tree(&rt), &format!("{SPARE}-setup")).is_none());
+        press(&mut rt, Key::Down);
+        assert!(has_state(&node(&tree(&rt), &edit).unwrap(), "focused"));
+        press(&mut rt, Key::Escape);
+        rt.settle_all();
+        rt.frame(0.0);
+        assert!(has_state(&node(&tree(&rt), &trigger).unwrap(), "focused"));
+
+        // Reply correlation is scoped to both the original owner/revision and the exact request.
+        rt.update(|s, _| {
+            let live = s.live.as_mut().unwrap();
+            let state = live.connection_editor.as_mut().unwrap();
+            let snapshot = state.snapshot.as_ref().unwrap();
+            let selector = Selector {
+                owner_id: snapshot.owner_id.clone(),
+                revision: 1,
+            };
+            state.setup.insert(
+                "studio".into(),
+                SetupView {
+                    selector: selector.clone(),
+                    result: SetupResult::Checking {
+                        id: 77,
+                        deadline: Instant::now() + WAIT,
+                    },
+                },
+            );
+            let rows = vec![SetupItem {
+                id: "rex".into(),
+                label: "Studio Rex".into(),
+                required: true,
+                detail: "Studio checked".into(),
+                evidence: Some("Studio verified".into()),
+            }];
+            let mut old = selector.clone();
+            old.revision += 1;
+            state.peer_setup_reply("studio", &old, 77, Some(rows.clone()));
+            state.peer_setup_reply("studio", &selector, 76, Some(rows.clone()));
+            state.peer_setup_reply("spare", &selector, 77, Some(rows.clone()));
+            assert!(matches!(
+                state.setup["studio"].result,
+                SetupResult::Checking { .. }
+            ));
+            assert!(!state.setup.contains_key("spare"));
+            state.peer_setup_reply("studio", &selector, 77, Some(rows));
+        });
+        rt.frame(0.0);
+        assert_eq!(
+            node(&tree(&rt), &format!("{setup}-rex")).unwrap()["name"],
+            "Studio Rex"
+        );
+        assert!(node(&tree(&rt), &format!("{SPARE}-setup-rex")).is_none());
+
+        act(&mut rt, &format!("{SPARE}-more"), Action::Click);
+        rt.settle_all();
+        rt.frame(0.0);
+        assert!(node(&tree(&rt), &format!("{SPARE}-setup")).is_none());
+        assert!(node(&tree(&rt), &format!("{SPARE}-edit")).is_some());
+        press(&mut rt, Key::Escape);
+        rt.settle_all();
+        rt.frame(0.0);
+
+        rt.update(|s, _| {
+            let live = s.live.as_mut().unwrap();
+            live.connections
+                .as_mut()
+                .unwrap()
+                .get_mut("studio")
+                .unwrap()
+                .state = crate::engine::ConnectionState::Down;
+        });
+        rt.frame(0.0);
+        act(&mut rt, &trigger, Action::Click);
+        rt.settle_all();
+        rt.frame(0.0);
+        assert!(has_state(&node(&tree(&rt), &setup).unwrap(), "disabled"));
+        assert!(has_state(&node(&tree(&rt), &edit).unwrap(), "focused"));
+        assert!(node(&tree(&rt), &format!("{setup}-rex")).is_none());
     }
 
     #[test]

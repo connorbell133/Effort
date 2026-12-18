@@ -556,7 +556,7 @@ fn readiness(state: &State, p: &Palette) -> El {
         let count = items.len();
         for (index, item) in items.into_iter().enumerate() {
             let mut entry = status_row(
-                item.id,
+                &format!("setup-status-{}", item.id),
                 item.label,
                 item.required,
                 item.evidence.as_deref(),
@@ -832,8 +832,8 @@ fn checks(state: &State, snapshot: &super::Snapshot) -> Vec<Check> {
     items
 }
 
-fn status_row(
-    id: &str,
+pub(crate) fn status_row(
+    key: &str,
     label: &str,
     required: bool,
     evidence: Option<&str>,
@@ -850,7 +850,7 @@ fn status_row(
         None => el().size(13.0, 13.0).radius(7.0).border(1.4, color),
     };
     row()
-        .key(format!("setup-status-{id}"))
+        .key(key.to_owned())
         .role("listitem")
         .label(label.to_owned())
         .description(format!("{status}. {detail}"))
