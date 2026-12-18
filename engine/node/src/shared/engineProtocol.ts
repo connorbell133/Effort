@@ -209,8 +209,7 @@ export function rexEvent(value: unknown): value is RexEvent {
 
 const validEffort = (value: unknown) => typeof value === "string" && /^[^/\\\-\0][^/\\\0]*$/.test(value);
 export const validHandoffEffort = (value: unknown): value is string =>
-  typeof value === "string" && value !== "." && value !== ".." && value === value.trim()
-  && /^[^/\\:@\u0000-\u001f\u007f]{1,128}$/.test(value);
+  typeof value === "string" && value.length > 0 && value !== "." && value !== ".." && !/[/\\\0]/.test(value);
 const optionalText = (value: unknown) => value === undefined || (typeof value === "string" && !value.includes("\0"));
 const flagValue = (value: unknown) => optionalText(value) && (typeof value !== "string" || !/^--?[^0-9\s]\S*$/.test(value));
 export const validSkillList = (value: unknown): value is string[] | undefined => value === undefined ||

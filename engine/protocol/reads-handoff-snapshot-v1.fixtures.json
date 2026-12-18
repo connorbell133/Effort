@@ -18,6 +18,25 @@
           "final": true
         }
       }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "handoff.snapshot",
+        "params": {
+          "effort": "Night Shift @ Ops: 🌙"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 1,
+        "result": {
+          "text": "# Saved handoff\n",
+          "at": "2026-12-17T06:59:59.000Z",
+          "final": true
+        }
+      }
     }
   ],
   "rejected": [
@@ -50,28 +69,6 @@
         "id": 1,
         "op": "handoff.snapshot",
         "params": {
-          "effort": "Exact Effort@other"
-        }
-      },
-      "code": "invalid_request"
-    },
-    {
-      "request": {
-        "version": 1,
-        "id": 1,
-        "op": "handoff.snapshot",
-        "params": {
-          "effort": "session:fixture"
-        }
-      },
-      "code": "invalid_request"
-    },
-    {
-      "request": {
-        "version": 1,
-        "id": 1,
-        "op": "handoff.snapshot",
-        "params": {
           "effort": "."
         }
       },
@@ -83,7 +80,7 @@
         "id": 1,
         "op": "handoff.snapshot",
         "params": {
-          "effort": "Exact Effort\n"
+          "effort": ".."
         }
       },
       "code": "invalid_request"
@@ -94,7 +91,18 @@
         "id": 1,
         "op": "handoff.snapshot",
         "params": {
-          "effort": " Exact Effort"
+          "effort": "/Exact Effort"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 1,
+        "op": "handoff.snapshot",
+        "params": {
+          "effort": "Exact\\Effort"
         }
       },
       "code": "invalid_request"

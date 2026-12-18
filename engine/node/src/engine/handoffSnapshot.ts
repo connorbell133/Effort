@@ -1,6 +1,6 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, type BigIntStats } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { configFiles, effortHome, effortSession, loadConfig, loadState, stateDir, type Bag } from "./core.ts";
+import { configFiles, effortHome, effortSession, loadConfig, loadState, sessionRef, stateDir, type Bag } from "./core.ts";
 import { validHandoffEffort, type HandoffSnapshot } from "../shared/engineProtocol.ts";
 
 const MAX_HANDOFF_BYTES = 256 * 1024;
@@ -43,11 +43,18 @@ export async function handoffSnapshot(effort: string, observeSessions: () => Pro
   // Use the actual registered spelling even on a case-insensitive volume. Never fall back to a Rex label.
   if (!configFiles().includes(config)) throw unavailable();
   const configBefore = regular(config);
-  const cfg = loadConfig(effort, { allowPath: false });
-  if (cfg._path !== config || cfg.name !== effort || typeof cfg.state !== "string") throw unavailable();
+  const cfg = loadConfig(effort, { allowPath: false, exactName: true });
+  const session: unknown = sessionRef(cfg);
+  if (cfg._path !== config || cfg.name !== effort || typeof cfg.state !== "string"
+    || typeof session !== "string" || !session.length) throw unavailable();
 
   if (resolve(cfg.state) !== resolve(stateDir, effort, "state.json")) throw unavailable();
   const directory = dirname(cfg.state);
+  // Reopen's existing lock file persists after its owner releases it. It can be reused by an old engine,
+  // and reopening does not clear state.closed. Its presence cannot prove which operation came last.
+  const reopenLock = cfg.state + ".reopen.lock";
+  const reopenPossible = () => lstatSync(reopenLock, { throwIfNoEntry: false }) !== undefined;
+  if (reopenPossible()) throw unavailable();
   const stateBefore = regular(cfg.state);
   const canonical = join(realpathSync(stateDir), effort);
   if (realpathSync(directory) !== canonical) throw unavailable();
@@ -57,11 +64,15 @@ export async function handoffSnapshot(effort: string, observeSessions: () => Pro
   const path = join(directory, "handoff.md");
   const handoffBefore = regular(path);
   // The close operation saves the handoff before recording closed. A later rewrite is ambiguous.
-  if (handoffBefore.nlink !== 1n || handoffBefore.mtimeNs / 1_000_000n > BigInt(closedAt)) throw unavailable();
+  const closureBoundary = BigInt(closedAt) * 1_000_000n;
+  // A later config rewrite can be a session rebind, even if Rex is now offline.
+  if (configBefore.mtimeNs >= closureBoundary || handoffBefore.nlink !== 1n
+    || handoffBefore.mtimeNs >= closureBoundary) throw unavailable();
   const text = readFinal(path, handoffBefore);
-  if (effortSession(cfg, await observeSessions())) throw unavailable();
+  const sessions = await observeSessions();
+  if (effortSession(cfg, sessions) || sessions.some(row => row.label === cfg.session)) throw unavailable();
   if (realpathSync(directory) !== canonical || !sameFile(configBefore, regular(config)) || !sameFile(stateBefore, regular(cfg.state))
-    || !sameFile(handoffBefore, regular(path))) throw changed();
+    || !sameFile(handoffBefore, regular(path)) || reopenPossible()) throw changed();
 
   return { text, at: handoffBefore.mtime.toISOString(), final: true };
 }

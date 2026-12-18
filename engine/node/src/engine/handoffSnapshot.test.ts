@@ -24,6 +24,7 @@ test("the private snapshot reads only the existing final handoff of the exact cl
   const stateFile = join(state, "state.json");
   const handoffFile = join(state, "handoff.md");
   writeFileSync(configFile, JSON.stringify({ session: "Other label", session_id: "session:fixture" }));
+  utimesSync(configFile, new Date(saved), new Date(saved));
   writeFileSync(stateFile, JSON.stringify({ closed: closure }));
   writeFileSync(handoffFile, "# Final fixture\n");
   utimesSync(handoffFile, new Date(saved), new Date(saved));
@@ -34,6 +35,16 @@ test("the private snapshot reads only the existing final handoff of the exact cl
   }));
   const original = observation();
   const offline = async () => [];
+  const standing = "Night Shift @ Ops: 🌙";
+  const standingConfig = join(configs, standing + ".json");
+  const standingDir = join(root, "state", standing);
+  mkdirSync(standingDir);
+  writeFileSync(standingConfig, JSON.stringify({ session: standing }));
+  utimesSync(standingConfig, new Date(saved), new Date(saved));
+  writeFileSync(join(standingDir, "state.json"), JSON.stringify({ closed: closure }));
+  writeFileSync(join(standingDir, "handoff.md"), "# Standing fixture\n");
+  utimesSync(join(standingDir, "handoff.md"), new Date(saved), new Date(saved));
+  assert.equal((await handoffSnapshot(standing, offline)).text, "# Standing fixture\n");
   assert.deepEqual(await handoffSnapshot("Exact Effort", offline), {
     text: "# Final fixture\n", at: saved, final: true,
   });
@@ -45,8 +56,22 @@ test("the private snapshot reads only the existing final handoff of the exact cl
   await assert.rejects(handoffSnapshot("Exact Effort", async () => [
     { label: "Other label", session_id: "session:fixture" },
   ]), /closed/i);
+  await assert.rejects(handoffSnapshot("Exact Effort", async () => [
+    { label: "Other label", session_id: "session:replacement" },
+  ]), /closed/i);
   assert.deepEqual(observation(), original);
   assert.deepEqual(readdirSync(state).sort(), ["handoff.md", "state.json"]);
+
+  // Legacy reopen can take its lock before rebinding the session or modifying the state.
+  await assert.rejects(handoffSnapshot("Exact Effort", async () => {
+    writeFileSync(stateFile + ".reopen.lock", "");
+    return [];
+  }), /changed/i);
+  await assert.rejects(handoffSnapshot("Exact Effort", offline), /closed/i);
+  unlinkSync(stateFile + ".reopen.lock");
+  utimesSync(configFile, new Date(closure), new Date(closure));
+  await assert.rejects(handoffSnapshot("Exact Effort", offline), /closed/i);
+  utimesSync(configFile, new Date(saved), new Date(saved));
 
   // Observe a concurrent writer exactly after the handoff read and before final verification.
   await assert.rejects(handoffSnapshot("Exact Effort", async () => {
@@ -91,7 +116,9 @@ test("a versioned private owner serves the snapshot with Rex offline and refuses
   const handoff = join(state, "handoff.md");
   mkdirSync(configs);
   mkdirSync(state, { recursive: true });
-  writeFileSync(join(configs, "Wire.json"), JSON.stringify({ session: "Fixture wire" }));
+  const config = join(configs, "Wire.json");
+  writeFileSync(config, JSON.stringify({ session: "Fixture wire" }));
+  utimesSync(config, new Date(saved), new Date(saved));
   const stateFile = join(state, "state.json");
   writeFileSync(stateFile, JSON.stringify({ closed: closure }));
   const originalState = statSync(stateFile);

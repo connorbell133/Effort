@@ -395,8 +395,10 @@ Clients can supply a `requestId` to `recorder.request` and `recorder.answer` whe
 
 A private app connection to the Effort owner can negotiate `handoff.snapshot`.
 The request has one field, `effort`, using the exact registered bare name on
-that owner. The app chooses the owner through the connection and supplies no
-host or path in the request. The operation has no legacy or browser route and
+that owner. A registered name can contain spaces, Unicode, or punctuation such
+as `@` or `:`. The owner matches the name literally, with no alias, host suffix,
+or Rex ID interpretation. The app chooses the owner through the connection and
+supplies no host or path in the request. The operation has no legacy or browser route and
 requires no active Rex session.
 
 Success returns `{text, at, final: true}`. The owner reads at most 256 KiB from
@@ -404,7 +406,12 @@ the existing regular `handoff.md` in that effort's canonical state directory.
 `at` is the file's modification time in UTC. The result schema permits null
 for an unknown timestamp. This owner requires a readable file and returns its
 timestamp. Missing, open, ambiguous, or concurrently changed records fail the
-read. The owner checks the recorded close, recognizes an observed live session,
-and verifies that the config, state and handoff file identities stayed stable
-across the read. It never calls the live handoff generator. A retry uses the same
+read. The owner checks the recorded close, recognizes an observed live session
+or a reused label, and verifies that the config, state and handoff file identities
+stayed stable across the read. The config and saved handoff must predate the
+recorded close. A later config rewrite can be a session rebind. The existing
+reopen lock file persists after use and the older reopen path leaves the close
+marker intact, so the owner also refuses a record with that file. Those records
+can still appear as archived in other views. The operation never calls the live
+handoff generator or creates a lock. A retry uses the same
 owner and exact effort and reads the then-current saved snapshot.
