@@ -415,6 +415,7 @@ impl Shell {
     /// (`AppRouteModal`'s `initialFocus`). `opener` is the key of the control that opened it,
     /// focused again by [`Shell::close_settings`].
     pub fn open_settings(&mut self, opener: &str, tx: &mut Tx) {
+        self.dismiss_archived_chat();
         let open = self
             .nav
             .open_target()
@@ -430,6 +431,7 @@ impl Shell {
         // under the modal in a window that stops drawing frames.
         tx.instant();
         let page = Page::Appearance(Box::new(appearance::Page::new(&self.appearance.prefs)));
+        self.global_setup.close_page();
         self.settings = Some(State::new(opener.into(), None, page));
         if let Some(target) = target {
             self.pick_settings(target);
@@ -441,11 +443,12 @@ impl Shell {
     /// conversation's selection and scroll as they were. An unsaved project setup edit asks first
     /// ([`Shell::ask_leave`]); an unsent cap edit is dropped.
     pub fn close_settings(&mut self, tx: &mut Tx) {
+        self.dismiss_archived_chat();
         if self.ask_leave(Leave::Close, tx) {
             return;
         }
         if let Some(state) = self.settings.take() {
-            self.global_setup.close_history();
+            self.global_setup.close_page();
             // Gone at once, as the route it stands for, not left fading in a still window.
             tx.instant();
             // `AppRouteModal`'s `finalFocus`: the opener with its ring after a keyboard (or
@@ -540,7 +543,7 @@ impl Shell {
         if section == Section::Setup {
             self.open_global_setup(tx);
         } else {
-            self.global_setup.close_history();
+            self.global_setup.close_page();
         }
         self.read_archive();
     }

@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod archived_chat;
 mod changes;
 mod code_block;
 mod dashboard;
@@ -72,6 +73,7 @@ pub struct Shell {
     zoom_level: f32,
     /// Settings, while open ([`Shell::open_settings`]).
     settings: Option<settings::State>,
+    archived_chat: archived_chat::ArchivedChat,
     global_setup: settings::setup::State,
     /// This device's appearance (Settings → Appearance), applied to the whole window.
     appearance: settings::appearance::Appearance,
@@ -112,6 +114,7 @@ impl Shell {
             mic: Default::default(),
             dashboard: dashboard::Dashboard::from_fixture(),
             settings: None,
+            archived_chat: Default::default(),
             global_setup: Default::default(),
             appearance: Default::default(),
             terminal: Default::default(),
@@ -173,6 +176,8 @@ impl Shell {
         if self.ask_leave(settings::Leave::Open(target.clone()), tx) {
             return;
         }
+        self.global_setup.close_page();
+        self.dismiss_archived_chat();
         self.settings = None;
         if self.nav.open_target() != Some(&target) {
             self.remember(tx);
@@ -183,6 +188,7 @@ impl Shell {
     /// Shows `to`, first saving where the open transcript is scrolled to. A target is resolved
     /// against the board again; a link the route refused stays refused and reads nothing.
     fn go(&mut self, to: Selection, tx: &mut Tx) {
+        self.dismiss_archived_chat();
         let next = match &to {
             Selection::Open(t) | Selection::Unresolved(t, _) => Some(t),
             Selection::None => None,
@@ -245,7 +251,7 @@ fn shell() -> AppSpec<Shell> {
             let installed = std::env::var("EFFORT_RUNE_ENGINE")
                 .map_or(engine::transport::bundled(), |v| v == "installed");
             if installed && s.live.is_none() {
-                s.global_setup.probe = Some(settings::setup::probe_tools);
+                s.global_setup.enable(wake.clone());
                 s.notes.listen(wake.clone());
                 s.listen_for_dictation(wake.clone());
                 let mut hosts = vec![("local".into(), engine::transport::installed_relay())];

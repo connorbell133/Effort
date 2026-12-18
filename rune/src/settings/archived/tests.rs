@@ -36,6 +36,8 @@ fn block(id: &str) -> ArchivedBlock {
         report: None,
         prs: vec![],
         closed_at: "2026-12-13T10:00:00Z".into(),
+        transcript: false,
+        screen: false,
     }
 }
 
@@ -383,19 +385,15 @@ fn every_effort_archive_is_read_from_its_own_host_and_grouped() {
             (open["role"].as_str(), open["name"].as_str()),
             (Some("button"), Some("Open"))
         );
-        assert!(has_state(&open, "disabled"), "{key}");
+        assert!(!has_state(&open, "disabled"), "{key}");
         assert_eq!(
             description(&nodes, &key),
             format!(
-                "Opens {name}'s chat, read-only, from host {}. This build has no archived chat yet, so it does not open.",
-                b.host
+                "Opens {name}'s archived chat in effort {} on host {}, read-only.",
+                b.session, b.host
             )
         );
     }
-    // Pressing what cannot open changes nothing.
-    rt.accessibility_action(&helper.key("archived-open"), Action::Click, None);
-    rt.frame(0.0);
-    assert!(node(&tree(&rt), "settings-page").is_some());
 
     // `SettingsPageContainer` (`max-w-4xl px-6`) in the `lg:p-10` modal at 1280 × 800, as the
     // Agents page: the card spans the column, `SettingsRow` is `py-3 px-4` inside its border,
@@ -415,6 +413,108 @@ fn every_effort_archive_is_read_from_its_own_host_and_grouped() {
     assert_eq!(oh, 28.0);
     assert_eq!(ox + ow, rx + rw - 16.0);
 
+    let draft_target = Target::worker("local", "Atlas", "block:live");
+    rt.update(|s, _| {
+        s.drafts.entry(draft_target.clone()).or_default().text = "unsent draft".into();
+    });
+    for (target, text) in [
+        (&helper, "local archived message"),
+        (&twin, "studio archived message"),
+    ] {
+        act(&mut rt, &target.key("archived-open"), Action::Focus);
+        assert!(
+            has_state(
+                &node(&tree(&rt), &target.key("archived-open")).unwrap(),
+                "focused"
+            ),
+            "focus failed"
+        );
+        crate::tests::press(&mut rt, rune::Key::Enter);
+        assert!(
+            read(&mut rt, |s| s.archived_chat.current().is_some()),
+            "keyboard Open did not activate: {}; settings={:?}; focused={:?}",
+            target.key("archived-open"),
+            read(&mut rt, |s| s.settings.is_some()),
+            tree(&rt)
+                .iter()
+                .filter(|n| has_state(n, "focused"))
+                .map(|n| n["key"].clone())
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            matches!(
+                read(&mut rt, |s| s
+                    .archived_chat
+                    .current()
+                    .unwrap()
+                    .state
+                    .clone()),
+                crate::archived_chat::LoadState::Loading
+                    | crate::archived_chat::LoadState::Ready(_)
+            ),
+            "archive did not read: {:?}",
+            read(&mut rt, |s| s
+                .archived_chat
+                .current()
+                .unwrap()
+                .state
+                .clone())
+        );
+        pump(&mut rt, "archive transcript from the exact host", |n| {
+            node(n, &target.key("archived-transcript")).is_some()
+        });
+        let nodes = tree(&rt);
+        assert!(node(&nodes, &target.key("archived-back")).is_some());
+        assert!(nodes.iter().any(|n| n["name"] == text));
+        assert!(node(&nodes, "settings-page").is_none());
+        assert!(
+            !nodes
+                .iter()
+                .any(|n| n["name"] == "Send" || n["name"] == "Terminal")
+        );
+        assert_eq!(read(&mut rt, |s| s.nav.selection.clone()), selected);
+        assert_eq!(
+            read(&mut rt, |s| s.drafts[&draft_target].text.clone()),
+            "unsent draft"
+        );
+        crate::tests::press(&mut rt, rune::Key::Escape);
+        assert!(node(&tree(&rt), "settings-page").is_some());
+        assert!(has_state(
+            &node(&tree(&rt), &target.key("archived-open")).unwrap(),
+            "focused"
+        ));
+    }
+    let transcript_reads: Vec<_> = requests(&log)
+        .into_iter()
+        .filter(|(_, op, _)| op == "transcript.slice")
+        .collect();
+    assert_eq!(transcript_reads.len(), 2);
+    assert_eq!(transcript_reads[0].0, "local");
+    assert_eq!(transcript_reads[1].0, "studio");
+    for (_, _, params) in &transcript_reads {
+        assert_eq!(
+            params,
+            &serde_json::json!({"effort":"Atlas","block":"block:helper","query":{"limit":100}})
+        );
+    }
+    act(&mut rt, &shell.key("archived-open"), Action::Click);
+    assert!(
+        node(&tree(&rt), &shell.key("archived-chat-status")).unwrap()["name"]
+            .as_str()
+            .unwrap()
+            .contains("Saved terminal screen only")
+    );
+    assert_eq!(
+        requests(&log)
+            .iter()
+            .filter(|(_, op, _)| op == "transcript.slice")
+            .count(),
+        2
+    );
+    assert!(requests(&log).iter().all(|(_, op, _)| {
+        ["ping", "portfolio", "board", "archived", "transcript.slice"].contains(&op.as_str())
+    }));
+    crate::tests::press(&mut rt, rune::Key::Escape);
     assert_eq!(read(&mut rt, |s| s.nav.selection.clone()), selected);
     crate::tests::press(&mut rt, rune::Key::Escape);
     let nodes = tree(&rt);
@@ -465,4 +565,46 @@ fn the_fixture_window_reads_no_archive() {
     act(&mut rt, "settings", Action::Click);
     act(&mut rt, "settings-section-archived", Action::Click);
     assert!(node(&tree(&rt), "archived-offline").is_some());
+}
+
+#[test]
+fn archive_history_empty_unsupported_and_absent_are_distinct_read_only_states() {
+    let log = log("history-states");
+    let mut rt = connected(&log, ["history-empty", "unsupported"]);
+    act(&mut rt, "settings", Action::Click);
+    act(&mut rt, "settings-section-archived", Action::Click);
+    let local = Target::worker("local", "Atlas", "block:helper");
+    let studio = Target::worker("studio", "Atlas", "block:helper");
+    let missing = Target::worker("local", "Atlas", "block:missing");
+    pump(&mut rt, "both archive groups", |n| {
+        node(n, &studio.key("archived-open")).is_some()
+    });
+    for (target, expected) in [
+        (&local, "No messages were recorded in this chat."),
+        (
+            &studio,
+            "This host does not support reading this effort's archived chat.",
+        ),
+        (&missing, "No chat history was recorded for this block."),
+    ] {
+        act(&mut rt, &target.key("archived-open"), Action::Click);
+        pump(&mut rt, expected, |nodes| {
+            node(nodes, &target.key("archived-chat-status")).is_some_and(|n| n["name"] == expected)
+        });
+        let nodes = tree(&rt);
+        assert!(node(&nodes, &target.key("archived-transcript")).is_none());
+        assert!(
+            !nodes
+                .iter()
+                .any(|n| n["name"] == "Send" || n["name"] == "Terminal")
+        );
+        act(&mut rt, &target.key("archived-back"), Action::Click);
+    }
+    let reads: Vec<_> = requests(&log)
+        .into_iter()
+        .filter(|(_, op, _)| op == "transcript.slice")
+        .collect();
+    assert_eq!(reads.len(), 1);
+    assert_eq!(reads[0].0, "local");
+    let _ = std::fs::remove_file(&log);
 }

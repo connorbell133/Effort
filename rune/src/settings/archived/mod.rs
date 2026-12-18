@@ -56,6 +56,33 @@ impl Page {
         Some(groups)
     }
 
+    pub(crate) fn rows(&self, efforts: &[Listing]) -> Vec<crate::archived_chat::ArchiveRow> {
+        let mut rows = vec![];
+        for effort in efforts.iter().filter(|e| e.effort) {
+            let Some(blocks) = self.read.get(&(effort.host.clone(), effort.name.clone())) else {
+                continue;
+            };
+            for block in blocks {
+                use crate::archived_chat::{ArchiveRow, ArchivedContent};
+                rows.push(ArchiveRow {
+                    target: crate::model::Target::worker(&effort.host, &effort.name, &block.id),
+                    effort_label: effort.label.clone(),
+                    block_name: block.name.clone(),
+                    closed_at: block.closed_at.clone(),
+                    effort_live: effort.live,
+                    content: if block.transcript {
+                        ArchivedContent::Transcript
+                    } else if block.screen {
+                        ArchivedContent::SavedScreenOnly
+                    } else {
+                        ArchivedContent::MissingTranscript
+                    },
+                });
+            }
+        }
+        rows
+    }
+
     /// `host` came back: its archives are read again, as the renderer reloads on focus.
     fn forget(&mut self, host: &str) {
         self.asked.retain(|(h, _)| h != host);
