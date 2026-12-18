@@ -481,7 +481,9 @@ fn model_favorites_use_only_local_global_preferences_and_keep_worker_drafts() {
                 ("studio".into(), argv("studio", &peer_log)),
             ],
             std::sync::Arc::new(|| {}),
-        )
+        );
+        // Neither synthetic host's effort has a project; choose their common unassigned scope.
+        s.sidebar.scope = Some(crate::sidebar::Scope::Other);
     });
     let local = Target::worker("local", "Atlas", "block:a");
     let peer = Target::worker("studio", "Atlas", "block:a");
