@@ -341,8 +341,9 @@ fn kotlin(sequence: &Sequence<'_>, output: &mut [Option<Ink>]) {
             output[first] = Some(Ink::Whole(KEYWORD));
             output[index] = Some(Ink::Whole(KEYWORD));
             for (i, ink) in output.iter_mut().enumerate().take(index).skip(first + 1) {
-                if matches!(sequence.name(i), "variable" | "property")
-                    && !sequence.text(i).trim_ascii().starts_with('$')
+                if (matches!(sequence.name(i), "variable" | "property")
+                    && !sequence.text(i).trim_ascii().starts_with('$'))
+                    || sequence.is(i, "punctuation.delimiter", ".")
                 {
                     *ink = Some(Ink::Whole(PUNCTUATION));
                 }
