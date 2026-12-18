@@ -16,6 +16,7 @@ import {
   rex,
   run,
   sessions,
+  sessionRef,
   stateDir,
   updateState,
   workLockPath,
@@ -272,6 +273,7 @@ function fileIdentity(path: string): string[] | null {
 }
 /** What Archive acts on (see closePlanned): sorted ids and fingerprints, so a record of it reads back unchanged. */
 export interface ArchiveView {
+  configuredSession: string;
   session: string | null;
   fixed: string;
   blocks: string[];
@@ -283,11 +285,12 @@ function validArchiveSession(value: unknown): value is string | null {
   return value === null || (typeof value === "string" && value.length > 0);
 }
 
-/** Whether archiving now does nothing the person was not shown: the same session (or one since gone),
- * the same guards and queue, and no new block, burst or file change. Missing legacy session identity
- * cannot prove which session the person saw. */
+/** Whether archiving now does nothing the person was not shown: the same configured binding and
+ * session (or one since gone), the same guards and queue, and no new block, burst or file change.
+ * Missing legacy identity cannot prove which session the person saw. */
 export function archiveCovers(shown: ArchiveView, now: ArchiveView): boolean {
-  if (!validArchiveSession(shown.session) || !validArchiveSession(now.session)) return false;
+  if (typeof shown.configuredSession !== "string" || !shown.configuredSession || shown.configuredSession !== now.configuredSession
+    || !validArchiveSession(shown.session) || !validArchiveSession(now.session)) return false;
   const sameSessionOrGone = shown.session === now.session || now.session === null;
   const within = (a: string[], b: string[]) => a.every(item => b.includes(item));
   return sameSessionOrGone && shown.fixed === now.fixed && within(now.blocks, shown.blocks)
@@ -326,7 +329,9 @@ function closePreviewLines(cfg: Bag, d: Bag): string[] {
 export async function closePlanned(
   cfg: Bag, d: Bag, plan: UpkeepPlan, readSession = currentUpkeepSession,
 ): Promise<void> {
-  if (!validArchiveSession(d.sid)) throw new StaleUpkeep("its Rex session identity could not be read");
+  const configuredSession = sessionRef(cfg);
+  if (typeof configuredSession !== "string" || !configuredSession || !validArchiveSession(d.sid))
+    throw new StaleUpkeep("its Rex session identity could not be read");
   const st = loadState(cfg);
   const guardRoot = join(dirname(cfg.state), "guards");
   const guards = () => (existsSync(guardRoot) ? readdirSync(guardRoot).sort() : []).flatMap(entry => {
@@ -345,6 +350,7 @@ export async function closePlanned(
   // back and whether a queue launch is running. A block's state, a burst's verdict and what Archive leaves on disk are
   // not in it: none of them changes what Archive does.
   const observe = (state: Bag, blocks: Bag[]): ArchiveView => ({
+    configuredSession,
     session: d.sid,
     fixed: upkeepFingerprint([state.checkout_policy ?? null, pending(state), guards()]),
     blocks: blocks.map(b => String(b.id)).sort(),
