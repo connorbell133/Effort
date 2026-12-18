@@ -84,7 +84,13 @@ As in Effort, a Changes pick belongs to that worker: opening another worker retu
 
 It draws the renderer's source row (**Live files** / **Recorded @**), file count and totals, expand or collapse all, the include / exclude file filter, unified or split layout, line wrapping, and each file's hunks. Tab enters each diff column, the arrows move by line and Page Up and Page Down by hunk. Every line the engine sends is drawn; `truncated` is the engine's (3,000 lines of whole hunks a file).
 
-Not as in Effort: no syntax or word highlighting; the filter is not kept across launches; **Jujutsu setup** is drawn and not connected; a deleted file's name is not struck through; the tab is not re-read when the window regains focus; rows are not windowed, so a full-size file is slow to draw.
+**Jujutsu setup** opens the owning project dashboard by click or Return. The link requires a current diff that identifies the same project as the worker's effort on that host. Back returns to the worker and its draft.
+
+Rune saves only the include and exclude patterns in `changes-filter.json` in the app’s local state folder. A saved pattern opens the filter for each worker and on relaunch. Fixture windows keep the patterns in memory.
+
+Return activates focused toolbar controls and file headers. The single-line filter fields accept comma-separated text and glob patterns. Clearing the last pattern leaves both fields open until you hide the filter or change workers.
+
+Remaining gaps include syntax and word highlighting, struck-through deleted filenames, refresh on window focus and windowing for large files.
 
 ## Answer a worker
 
@@ -273,8 +279,9 @@ Run `cargo run --locked -- --tree /tmp/effort-rune-tree.json` to export the head
 | `inspector-tab:{session,inbox,work,blocks,bursts}` | `tab` | The panel's tabs, in a `tablist` (`inspector-tabs`) that Left, Right, Home and End move through and Return or Space opens; `inspector-{tab}` is the open `tab-panel` and `inspector-tab-count:{tab}` a tab's count, amber on Inbox while a question waits |
 | `burst:HOST:SESSION:WORKER`, `burst-config:HOST:SESSION:WORKER` | `button` | Under Bursts: a running burst (opens its conversation; the open one is `current`) and the open burst's Config disclosure |
 | `changes:HOST:SESSION:WORKER`, `changes-state:…`, `changes-note:…`, `changes-comparison:…` | — , `status` | The Changes tab, its reading, empty or failure line, the engine's note and what is compared |
-| `changes-source-{live,recorded}:…`, `changes-read-recorded:…`, `changes-jj-setup:…`, `changes-pr:…` (`HOST:SESSION:WORKER`) | `button`, `link` | The comparison choice; setup is disabled, the link opens the pull request |
-| `changes-expand-all:…`, `changes-filter-toggle:…`, `changes-include:…`, `changes-exclude:…`, `changes-layout-{unified,split}:…`, `changes-wrap:…` | `button`, text inputs | The tab's toolbar and file filter for that worker |
+| `changes-source-{live,recorded}:…`, `changes-read-recorded:…`, `changes-jj-setup:…`, `changes-pr:…` (`HOST:SESSION:WORKER`) | `button`, `link` | Choose a comparison or open the verified project dashboard or pull request |
+| `changes-comparison-source:…`, `changes-layout:…` | `group` | Comparison and layout choices for this worker |
+| `changes-expand-all:…`, `changes-filter-toggle:…`, `changes-include:…`, `changes-exclude:…`, `changes-layout-{unified,split}:…`, `changes-wrap:…` | `button`, `text-input` | The tab's toolbar and single-line file filters for that worker |
 | `changes-file:HOST:SESSION:WORKER:PATH`, `changes-patch:…:PATH`, `diff-line:…:PATH:HUNK:SIDE:N` | `button`, `group`, `listitem` | A file row (expanded or not), its patch, and one line of it |
 | `inspector-tab:changes` | `tab` | Changes, with the file count |
 | `conversation-status` | `status` | The worker's state, or a link error: `host-not-found`, `host-unavailable`, `host-mismatch`, `page-not-found`, `session-not-found`, `worker-not-found` |
