@@ -64,6 +64,9 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         .children(shown.map(|width| sidebar(s, grain, width, false, window, &p)))
         .on_window_focus(|s: &mut Shell, focused, tx| {
             s.terminal.core.window_focused = focused;
+            if focused {
+                s.refresh_burst_profiles();
+            }
             tx.request_poll();
         });
     let inset = titlebar_inset(side.is_some(), window);
@@ -126,8 +129,17 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     if let Some(toasts) = crate::dashboard::success_toasts(s, &p) {
         shell = shell.child(toasts);
     }
-    if let Some(dialog) = crate::dashboard::burst::view(s, &p) {
+    if let Some(menu) = crate::dashboard::checkout_actions::menu(s, &p) {
+        shell = shell.child(menu);
+    }
+    if let Some(dialog) = crate::dashboard::checkout_actions::dialog(s, &p) {
         shell = shell.child(dialog);
+    }
+    if let Some(dialog) = crate::dashboard::burst::view(s, &p, cx) {
+        shell = shell.child(dialog);
+    }
+    if let Some(options) = crate::dashboard::burst::options(s, &p) {
+        shell = shell.child(options);
     }
     if let Some(dialog) = crate::dashboard::archive_dialog(s, &p) {
         shell = shell.child(dialog);
@@ -174,7 +186,7 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         .mic
         .notice
         .as_ref()
-        .filter(|n| s.nav.open_target() == Some(&n.target))
+        .filter(|n| s.nav.open_target() == Some(&n.target) && n.target.worker.is_some())
     {
         shell = shell.child(toast(
             &notice.target,
@@ -2600,7 +2612,7 @@ fn toast(
 /// model answer. Before the model is ready it offers the model's action (download, try again,
 /// check again); then it starts and stops a recording into this worker's draft, a toggle that
 /// shows its timer and level while on, and a spinner while text is still coming.
-fn mic_button(
+pub(crate) fn mic_button(
     s: &Shell,
     target: &Target,
     to: &str,
@@ -2611,7 +2623,11 @@ fn mic_button(
     let recording = s.mic.recording(target);
     let asking = s.mic.asking(target);
     let mut el = row()
-        .key(target.key("dictate"))
+        .key(target.key(if target.worker.is_some() {
+            "dictate"
+        } else {
+            "burst-task-dictate"
+        }))
         .role("button")
         .focusable(true)
         .focus_ring(2.0, -2.0, p.ring)
@@ -2752,7 +2768,12 @@ fn mic_button(
             .on_press(move |s: &mut Shell, tx: &mut Tx| {
                 // Some only for a mouse press's release; the keyboard and accessibility toggle.
                 s.click_mic(&target, tx.press_activation().is_some());
-                tx.focus(target.key("composer"), false);
+                let purpose = if target.worker.is_some() {
+                    "composer"
+                } else {
+                    "burst-task"
+                };
+                tx.focus(target.key(purpose), false);
             })
     })
 }

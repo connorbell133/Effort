@@ -298,7 +298,7 @@ fn select_text(compact: bool) -> rune::tok::TextStyle {
 
 /// `SelectTrigger size="sm"` (`min-h-8 sm:min-h-7 px-2.5 gap-1.5 rounded-lg border-input`); the caller
 /// gives its width and press.
-pub(in crate::settings) fn select_trigger(
+pub(crate) fn select_trigger(
     key: &str,
     open: bool,
     label: &str,
@@ -416,7 +416,7 @@ pub fn options(s: &Shell, menu: Menu, p: &Palette) -> El {
 
 /// `SelectPopup align="end"` under the trigger keyed `anchor` (`sideOffset` 4, at least the
 /// actual anchor width, `p-1 rounded-lg dropdown-glass`). The caller gives its close.
-pub(in crate::settings) fn listbox(anchor: &str, label: &str, fallback_w: f32, p: &Palette) -> El {
+pub(crate) fn listbox(anchor: &str, label: &str, fallback_w: f32, p: &Palette) -> El {
     let min_w = rune::memo::layout_with(anchor, |rect| rect[2]).unwrap_or(fallback_w);
     col()
         .key(format!("{anchor}-options"))
@@ -442,7 +442,7 @@ pub(in crate::settings) fn listbox(anchor: &str, label: &str, fallback_w: f32, p
 }
 
 /// A `SelectItem` (`min-h-7 px-2 py-1 rounded-sm`) keyed `key`; the caller gives its press.
-pub(in crate::settings) fn option(key: &str, title: String, chosen: bool, p: &Palette) -> El {
+pub(crate) fn option(key: &str, title: String, chosen: bool, p: &Palette) -> El {
     let compact = compact_viewport();
     let option = row()
         .key(key.to_owned())

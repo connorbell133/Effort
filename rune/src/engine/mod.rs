@@ -4,6 +4,8 @@
 //! first ([`recovery`]).
 
 mod board;
+pub mod burst;
+pub use burst::{BurstCheck, BurstSpec};
 pub mod composer;
 pub mod config;
 mod installed;
@@ -110,7 +112,7 @@ pub enum Read {
     },
     BurstCheck {
         session: String,
-        profile: String,
+        spec: BurstSpec,
     },
     /// `block.diff`: the selected worker's changes, live files or the recorded jj `@`.
     Diff {
@@ -362,7 +364,7 @@ pub enum Update {
     BurstChecked {
         host: String,
         session: String,
-        profile: String,
+        spec: BurstSpec,
         checked: BurstCheck,
     },
     /// The engine's `BlockDiff` for the selected worker, asked with `recorded`.
@@ -677,11 +679,11 @@ impl Reads {
                     profiles,
                 })
             }
-            Read::BurstCheck { session, profile } => {
-                burst_check(result).map(|checked| Update::BurstChecked {
+            Read::BurstCheck { session, spec } => {
+                burst::parse(result).map(|checked| Update::BurstChecked {
                     host: host.into(),
                     session: session.clone(),
-                    profile: profile.clone(),
+                    spec: spec.clone(),
                     checked,
                 })
             }
@@ -1168,12 +1170,12 @@ impl Reads {
         )
     }
 
-    pub fn burst_check(&mut self, host: &str, session: &str, profile: &str) -> Vec<Update> {
+    pub fn burst_check(&mut self, host: &str, session: &str, spec: BurstSpec) -> Vec<Update> {
         self.request_burst_read(
             host,
             Read::BurstCheck {
                 session: session.into(),
-                profile: profile.into(),
+                spec,
             },
         )
     }
@@ -1304,7 +1306,7 @@ impl Reads {
                 params
             }
             Read::Profiles { session } => json!({"effort": session}),
-            Read::BurstCheck { session, profile } => json!({"effort": session, "profile": profile}),
+            Read::BurstCheck { session, spec } => spec.params(session),
             Read::Diff {
                 session,
                 block,
@@ -1477,13 +1479,11 @@ pub struct BurstProfile {
     pub name: String,
     pub agent: String,
     pub default: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BurstCheck {
-    pub checkout: Option<String>,
-    pub role: Option<String>,
-    pub problems: Vec<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub until: Option<String>,
+    pub place: Option<String>,
+    pub model_warning: Option<String>,
 }
 
 fn burst_profiles(result: &Value) -> Option<Vec<BurstProfile>> {
@@ -1495,6 +1495,11 @@ fn burst_profiles(result: &Value) -> Option<Vec<BurstProfile>> {
                 name: string(&row["name"])?,
                 agent: string(&row["agent"])?,
                 default: row["default"].as_bool()?,
+                model: string(&row["model"]),
+                effort: string(&row["effort"]),
+                until: string(&row["until"]),
+                place: string(&row["place"]),
+                model_warning: string(&row["model_warning"]),
             })
         })
         .collect::<Option<_>>()?;
@@ -1503,51 +1508,6 @@ fn burst_profiles(result: &Value) -> Option<Vec<BurstProfile>> {
         .iter()
         .all(|p| !p.name.is_empty() && names.insert(&p.name))
         .then_some(profiles)
-}
-
-fn burst_check(result: &Value) -> Option<BurstCheck> {
-    let mut problems = Vec::new();
-    for skill in result["skills"].as_array()? {
-        if !skill["available"].as_bool()? {
-            problems.push(format!("Unavailable skill: {}", string(&skill["name"])?));
-        }
-    }
-    for item in result["unavailable"].as_array()? {
-        let name = string(item)?;
-        if !problems
-            .iter()
-            .any(|p| p == &format!("Unavailable skill: {name}"))
-        {
-            problems.push(format!("Unavailable skill: {name}"));
-        }
-    }
-    let layout = result["layout"].as_object()?;
-    if !layout.get("refused")?.is_null() && !layout["refused"].is_string() {
-        return None;
-    }
-    if layout.get("policy").and_then(Value::as_str) != Some("automatic") {
-        problems.push("The owner does not permit automatic checkout placement.".into());
-    }
-    if result["pr_without_remote"] == true {
-        problems.push(
-            "The selected profile requires a pull request but no remote is available.".into(),
-        );
-    }
-    for field in ["refused", "error"] {
-        if let Some(reason) = layout.get(field).and_then(string) {
-            problems.push(reason);
-        }
-    }
-    let checkout = layout.get("checkout").and_then(string);
-    let role = layout.get("role").and_then(string);
-    if checkout.is_none() || !matches!(role.as_deref(), Some("writer" | "helper")) {
-        problems.push("The owner did not return a complete checkout plan.".into());
-    }
-    Some(BurstCheck {
-        checkout,
-        role,
-        problems,
-    })
 }
 
 /// The resources and exact skip groups the owner returned for an upkeep dry run.
