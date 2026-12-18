@@ -3,7 +3,7 @@
 use rune::{El, LiveRegion, Tx, row, text};
 use std::collections::HashSet;
 
-use super::run::{Fence, normalize};
+use super::run::{Fence, normalize, worker_help};
 use super::{Part, parts, view::icon_button};
 use crate::Shell;
 use crate::engine::recovery::{Rejected, State, Submission};
@@ -100,7 +100,7 @@ pub(crate) fn recoveries(s: &Shell, target: &Target, p: &Palette) -> Vec<El> {
     entries
         .into_iter()
         .filter(|(key, _)| !placed.contains(*key))
-        .filter_map(|(key, entry)| status(s, target, key, Some(entry), p))
+        .filter_map(|(key, entry)| status(s, target, key, Some(entry), None, p))
         .collect()
 }
 
@@ -139,7 +139,7 @@ pub(super) fn draw(
         None
     };
     let generation = s.transcript_controls.generation();
-    let status = status(s, &fence.source, &key, entry, p);
+    let status = status(s, &fence.source, &key, entry, Some(language), p);
     let button = icon_button(
         control.id,
         control.name,
@@ -241,19 +241,20 @@ fn status(
     target: &Target,
     key: &str,
     entry: Option<&Submission>,
+    language: Option<&str>,
     p: &Palette,
 ) -> Option<El> {
     let mut action = None;
-    let message = match entry.map(|entry| (&entry.state, &entry.id)) {
+    let message = match entry.map(|entry| (&entry.state, entry)) {
         Some((State::Sending, _)) => "Opening a new shell block…",
         Some((State::Checking, _)) => "Checking the Run receipt…",
-        Some((State::Settled(_), id)) => {
-            action = Some(receipt_action(s, target, key, id, true, p));
+        Some((State::Settled(_), entry)) => {
+            action = Some(receipt_action(s, target, key, entry, true, language, p));
             "Running in a new block"
         }
         Some((State::Refused(_), _)) => "Run was refused before dispatch.",
-        Some((state, id)) => {
-            action = Some(receipt_action(s, target, key, id, false, p));
+        Some((state, entry)) => {
+            action = Some(receipt_action(s, target, key, entry, false, language, p));
             match state {
                 State::Pending => "The owner recorded the Run, and its outcome is still pending.",
                 State::Missing => {
@@ -280,20 +281,45 @@ fn status(
     Some(line)
 }
 
-fn receipt_action(s: &Shell, target: &Target, key: &str, id: &str, open: bool, p: &Palette) -> El {
+fn receipt_action(
+    s: &Shell,
+    target: &Target,
+    key: &str,
+    entry: &Submission,
+    open: bool,
+    language: Option<&str>,
+    p: &Palette,
+) -> El {
     let suffix = if open { "open" } else { "receipt" };
+    let name = s.nav.worker(target).map(|worker| worker.name.as_str());
+    let source_help = Fence::from_key(target, key).map_or_else(
+        || format!("the saved code block from {}", worker_help(target, name)),
+        |fence| fence.source_help(name, language),
+    );
     let button = small_button(
         format!("{key}:run-{suffix}"),
         if open { "Open" } else { "Check receipt" },
         if open {
-            "Open the shell block verified by this Run, in the original effort.".into()
+            let block = match &entry.state {
+                State::Settled(result) => output_block(result),
+                _ => None,
+            };
+            let destination = block.map_or_else(
+                || "the verified shell block".into(),
+                |block| format!("verified shell block {block:?}"),
+            );
+            format!(
+                "Open {destination} in the original effort. It was returned by the Run of {source_help}."
+            )
         } else {
-            "Read the Run receipt from the original local owner. Sends no command.".into()
+            format!(
+                "Read the Run receipt from the original local owner for {source_help}. Sends no command."
+            )
         },
         None,
         p,
     );
-    let (target, key, id) = (target.clone(), key.to_owned(), id.to_owned());
+    let (target, key, id) = (target.clone(), key.to_owned(), entry.id.clone());
     let generation = s.transcript_controls.generation();
     if !open
         && !s

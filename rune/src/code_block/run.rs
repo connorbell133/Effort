@@ -81,11 +81,23 @@ impl Fence {
             id: format!("{}:run", self.key()),
             name: "Run in a new shell block",
             help: format!(
-                "Runs this code in a new shell block for {worker_name} in {} on host {}, using the source worker's working directory when available.",
-                self.source.session, self.source.host,
+                "Runs {} in a new shell block, using the source worker's working directory when available.",
+                self.source_help(Some(worker_name), Some(language)),
             ),
         })
     }
+}
+
+pub(super) fn worker_help(source: &Target, name: Option<&str>) -> String {
+    format!(
+        "{} in {} on host {} (worker {:?})",
+        name.filter(|name| !name.is_empty())
+            .unwrap_or("Worker")
+            .escape_debug(),
+        source.session.escape_debug(),
+        source.host.escape_debug(),
+        source.worker.as_deref().unwrap_or_default(),
+    )
 }
 
 impl Fence {
@@ -95,5 +107,29 @@ impl Fence {
             [&self.message],
         );
         format!("{base}:{}", self.ordinal)
+    }
+
+    /// Recover display metadata from a journal key when its transcript message is unavailable.
+    pub(super) fn from_key(source: &Target, key: &str) -> Option<Self> {
+        let prefix = format!("{}:message:", source.key("code-block"));
+        let (message, ordinal) = key.strip_prefix(&prefix)?.rsplit_once(':')?;
+        let fence = Self {
+            source: source.clone(),
+            message: message
+                .replace("%3A", ":")
+                .replace("%2F", "/")
+                .replace("%25", "%"),
+            ordinal: ordinal.parse().ok()?,
+        };
+        (fence.key() == key && fence.ordinal < usize::MAX).then_some(fence)
+    }
+
+    pub(super) fn source_help(&self, name: Option<&str>, language: Option<&str>) -> String {
+        format!(
+            "{} in message {:?} from {}",
+            super::view::display_name(self.ordinal, language),
+            self.message,
+            worker_help(&self.source, name),
+        )
     }
 }

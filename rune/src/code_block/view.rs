@@ -151,24 +151,11 @@ fn prose(body: &str, key: String, p: &Palette) -> El {
         .color(p.fg)
 }
 
-/// `.chat-markdown-codeblock`: `rounded-lg border border-border/70 bg-secondary`, dark
-/// `border-transparent bg-input/32`; its header (`pt-1.5 pr-1.5 pl-3`, the language in
-/// `--contrast-foreground` at 72 %), then the code with `pre`'s `0.8rem 0.9rem` padding,
-/// wrapped (`pre-wrap`, `overflow-wrap: anywhere`) or scrolling sideways.
-#[allow(clippy::too_many_arguments)]
-fn block(
-    s: &Shell,
-    key: String,
-    ordinal: usize,
-    language: &str,
-    code: &str,
-    settled: bool,
-    fence: Option<Fence>,
-    to: &str,
-    p: &Palette,
-) -> El {
-    let wrapped = s.code.wrapped(&key);
-    let copied = s.code.copied(&key);
+/// Names an occurrence without quoting the fence's contents or unknown info strings.
+pub(super) fn display_name(ordinal: usize, language: Option<&str>) -> String {
+    let Some(language) = language else {
+        return format!("code block {}", ordinal + 1);
+    };
     // A fence's info string is untrusted message text. Include only known language labels
     // in help; even an unknown label is distinguished by its one-based fence number.
     let language_label = language.to_ascii_lowercase();
@@ -220,11 +207,32 @@ fn block(
     );
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     let known = known || super::highlight::supported_language(&language_label).is_some();
-    let name = if known {
+    if known {
         format!("code block {} ({language_label})", ordinal + 1)
     } else {
         format!("code block {}", ordinal + 1)
-    };
+    }
+}
+
+/// `.chat-markdown-codeblock`: `rounded-lg border border-border/70 bg-secondary`, dark
+/// `border-transparent bg-input/32`; its header (`pt-1.5 pr-1.5 pl-3`, the language in
+/// `--contrast-foreground` at 72 %), then the code with `pre`'s `0.8rem 0.9rem` padding,
+/// wrapped (`pre-wrap`, `overflow-wrap: anywhere`) or scrolling sideways.
+#[allow(clippy::too_many_arguments)]
+fn block(
+    s: &Shell,
+    key: String,
+    ordinal: usize,
+    language: &str,
+    code: &str,
+    settled: bool,
+    fence: Option<Fence>,
+    to: &str,
+    p: &Palette,
+) -> El {
+    let wrapped = s.code.wrapped(&key);
+    let copied = s.code.copied(&key);
+    let name = display_name(ordinal, Some(language));
     let wrap = icon_button(
         format!("{key}:wrap"),
         if wrapped { "Disable line wrap" } else { "Wrap lines" },

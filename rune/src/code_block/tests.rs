@@ -718,6 +718,58 @@ fn run_controls_reuse_the_exact_electron_fence_oracle() {
 }
 
 #[test]
+fn run_help_disambiguates_same_language_fences_and_recovers_saved_metadata() {
+    use super::run::Fence;
+
+    let source = Target::worker("local", "Fixture effort", "block:fixture");
+    let first = Fence {
+        source: source.clone(),
+        message: "message:%3A/雪".into(),
+        ordinal: 0,
+    };
+    let second = Fence {
+        ordinal: 1,
+        ..first.clone()
+    };
+    let body = "$ fixture payload";
+    for (number, fence) in [(1, first), (2, second)] {
+        let control = fence.control("Fixture worker", true, body, "SH").unwrap();
+        let scope = "in message \"message:%3A/雪\" from Fixture worker in Fixture effort on host local (worker \"block:fixture\")";
+        assert!(
+            control
+                .help
+                .contains(&format!("code block {number} (sh) {scope}"))
+        );
+        assert!(!control.help.contains(body));
+        assert_eq!(control.id, format!("{}:run", fence.key()));
+
+        let unknown = fence
+            .control("Fixture worker", true, body, "private-fence-tag")
+            .unwrap();
+        assert!(
+            unknown
+                .help
+                .contains(&format!("code block {number} {scope}"))
+        );
+        assert!(!unknown.help.contains("private-fence-tag"));
+
+        let recovered = Fence::from_key(&source, &fence.key()).unwrap();
+        assert_eq!(recovered, fence);
+        assert_eq!(
+            recovered.source_help(Some("Fixture worker"), None),
+            format!("code block {number} {scope}")
+        );
+        assert!(
+            Fence::from_key(
+                &Target::worker("local", "Other effort", "block:fixture"),
+                &fence.key()
+            )
+            .is_none()
+        );
+    }
+}
+
+#[test]
 fn explicit_run_and_receipt_use_the_same_worker_in_the_real_window() {
     use crate::tests::{labelled, open_by_keyboard, press, pump, read};
     use rune::Key;
@@ -758,12 +810,24 @@ fn explicit_run_and_receipt_use_the_same_worker_in_the_real_window() {
     pump(&mut rt, "Run button", |nodes| {
         node(nodes, &button).is_some()
     });
+    let assert_control = |action: &Value, name: &str, effect: &str| {
+        assert_eq!(action["role"], "button");
+        assert_eq!(action["name"], name);
+        let help = action["description"].as_str().unwrap();
+        assert!(help.contains(effect), "{help}");
+        assert!(
+            help.contains(
+                "code block 1 (sh) in message \"fixture:message/1\" from Synthetic worker in Run fixture on host local (worker \"block:source\")"
+            ),
+            "{help}"
+        );
+        assert!(!help.contains("fixture only"));
+        let actions = action["actions"].as_array().unwrap();
+        assert!(actions.iter().any(|kind| kind == "click"));
+        assert!(actions.iter().any(|kind| kind == "focus"));
+    };
     let action = node(&tree(&rt), &button).unwrap();
-    assert_eq!(action["role"], "button");
-    assert_eq!(action["name"], "Run in a new shell block");
-    let help = action["description"].as_str().unwrap();
-    assert!(help.contains("Synthetic worker in Run fixture on host local"));
-    assert!(!help.contains("fixture only"));
+    assert_control(&action, "Run in a new shell block", "working directory");
     assert!(!has_state(&action, "disabled"));
     act(&mut rt, &button, Action::Focus);
     assert!(!saved.exists(), "render and focus cannot dispatch Run");
@@ -783,7 +847,14 @@ fn explicit_run_and_receipt_use_the_same_worker_in_the_real_window() {
     let rejected = node(&tree(&rt), &button).unwrap();
     assert!(has_state(&rejected, "disabled"));
     let before = std::fs::read(&saved).unwrap();
-    act(&mut rt, &check, Action::Click);
+    assert_control(
+        &node(&tree(&rt), &check).unwrap(),
+        "Check receipt",
+        "Sends no command.",
+    );
+    act(&mut rt, &check, Action::Focus);
+    assert!(has_state(&node(&tree(&rt), &check).unwrap(), "focused"));
+    press(&mut rt, Key::Enter);
     let open = format!("{key}:run-open");
     pump(&mut rt, "correlated synthetic Run receipt", |nodes| {
         labelled(nodes, &open, "Open")
@@ -793,7 +864,13 @@ fn explicit_run_and_receipt_use_the_same_worker_in_the_real_window() {
         Some(target)
     );
     assert_eq!(std::fs::read(&saved).unwrap(), before);
+    assert_control(
+        &node(&tree(&rt), &open).unwrap(),
+        "Open",
+        "verified shell block \"block:opened\" in the original effort.",
+    );
     act(&mut rt, &open, Action::Focus);
+    assert!(has_state(&node(&tree(&rt), &open).unwrap(), "focused"));
     press(&mut rt, Key::Enter);
     assert_eq!(
         read(&mut rt, |s| s.nav.open_target().cloned()),
