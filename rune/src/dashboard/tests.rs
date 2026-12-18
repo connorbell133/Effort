@@ -751,3 +751,82 @@ fn blocks_nest_bursts_under_their_parent_after_the_orchestrator() {
     assert_eq!(view::grid_columns(1279.0), 4);
     assert_eq!(view::grid_columns(767.0), 3);
 }
+
+#[test]
+fn upkeep_confirms_only_the_original_action_board_and_selected_resources() {
+    let mut d = fixture();
+    d.live = true;
+    d.previews.clear();
+    let atlas = Target::session("local", "atlas");
+    let resources = || {
+        vec![
+            Resource {
+                id: "a".repeat(64),
+                fingerprint: "1".repeat(64),
+                label: "First checkout".into(),
+                skip_key: Some("/w/a".into()),
+            },
+            Resource {
+                id: "b".repeat(64),
+                fingerprint: "2".repeat(64),
+                label: "Second checkout".into(),
+                skip_key: Some("/w/b".into()),
+            },
+            Resource {
+                id: "c".repeat(64),
+                fingerprint: "3".repeat(64),
+                label: "Second checkout branch".into(),
+                skip_key: Some("/w/b".into()),
+            },
+        ]
+    };
+    assert!(d.open_upkeep(&atlas, Upkeep::Sweep));
+    d.previewed_upkeep("local", "atlas", "retire", vec![], resources());
+    d.previewed_upkeep("studio", "atlas", "sweep", vec![], resources());
+    assert!(d.reading);
+    assert!(d.archive_request(&atlas).is_none());
+    // Board changed while this preview was in flight, before the response arrived.
+    d.homes
+        .get_mut(&("local".into(), "atlas".into()))
+        .unwrap()
+        .checkouts
+        .as_mut()
+        .unwrap()
+        .pop();
+    d.previewed_upkeep("local", "atlas", "sweep", vec![], resources());
+    assert_eq!(d.archive_request(&atlas), Some(Err(Refusal::Changed)));
+    assert_eq!(d.stale_preview(), Some(atlas.clone()));
+    d.begin_preview(&atlas);
+    d.previewed_upkeep("local", "atlas", "sweep", vec![], resources());
+    d.upkeep_skip.insert("/w/b".into());
+    d.upkeep_skip.insert("not-in-preview".into());
+    assert_eq!(
+        d.archive_request(&atlas).unwrap().unwrap(),
+        json!({
+            "effort": "atlas", "action": "sweep", "skip": ["/w/b"],
+            "expected": [{"id": "a".repeat(64), "fingerprint": "1".repeat(64)}],
+        })
+    );
+    d.upkeep_skip.insert("/w/a".into());
+    assert_eq!(d.archive_request(&atlas), Some(Err(Refusal::Empty)));
+
+    assert!(d.open_upkeep(&atlas, Upkeep::Retire));
+    d.previewed_upkeep("local", "atlas", "sweep", vec![], resources());
+    assert!(d.reading);
+    d.previewed_upkeep("local", "atlas", "retire", vec![], resources());
+    assert!(d.upkeep_skip.is_empty());
+    assert_eq!(
+        d.archive_request(&atlas).unwrap().unwrap()["action"],
+        "retire"
+    );
+    d.applies.insert(
+        ("local".into(), "atlas".into(), Upkeep::Sweep),
+        Apply {
+            id: Some("uncertain-write".into()),
+            ..Default::default()
+        },
+    );
+    assert_eq!(d.archive_request(&atlas), Some(Err(Refusal::Busy)));
+    d.host_left("local");
+    assert!(d.archive_request(&atlas).is_none());
+}
