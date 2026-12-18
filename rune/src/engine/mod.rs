@@ -84,6 +84,10 @@ pub enum Read {
         target: Target,
         generation: u64,
     },
+    Session {
+        session: String,
+        block: String,
+    },
     /// `screen`: the selected worker's terminal text, which the renderer's `BlockScreen` shows
     /// in place of a conversation that has none. Read-only.
     Screen {
@@ -120,6 +124,7 @@ impl Read {
             Self::Portfolio => None,
             Self::Board { session }
             | Self::Transcript { session, .. }
+            | Self::Session { session, .. }
             | Self::Screen { session, .. }
             | Self::Preview { session, .. }
             | Self::Profiles { session }
@@ -135,6 +140,7 @@ impl Read {
             Self::Portfolio => "portfolio",
             Self::Board { .. } => "board",
             Self::Transcript { .. } | Self::ArchiveTranscript { .. } => "transcript.slice",
+            Self::Session { .. } => "transcript.session",
             Self::Screen { .. } => "screen",
             Self::Preview {
                 action: "doctor", ..
@@ -263,6 +269,10 @@ pub enum Update {
         generation: u64,
         messages: Vec<Message>,
     },
+    Session {
+        target: Target,
+        details: Value,
+    },
     /// The last [`SCREEN_LINES`] lines of the selected worker's terminal.
     Screen {
         target: Target,
@@ -355,6 +365,7 @@ pub const SCREEN_LINES: usize = 400;
 pub struct Reads {
     links: HashMap<String, Link>,
     selection: Option<Target>,
+    inspected: Option<(Target, Read)>,
     /// Bumped on every selection, and captured by each request as it starts.
     generation: u64,
     outgoing: Vec<(String, String)>,
@@ -377,9 +388,63 @@ impl Reads {
 
     /// An unknown host, or one that cannot answer, is sent nothing: never another host's namesake.
     pub fn select(&mut self, target: Target) -> Vec<Update> {
+        if self.selection.as_ref() != Some(&target) {
+            self.inspect_session(None, false);
+        }
         self.generation += 1;
         self.selection = Some(target);
-        self.load_selection()
+        let mut updates = self.load_selection();
+        updates.extend(self.read_inspected());
+        updates
+    }
+
+    /// Only the visible Session surface owns this read. Dropping it retires its pending ID,
+    /// even if the same worker's inspector is reopened before the reply.
+    pub fn inspect_session(&mut self, target: Option<&Target>, refresh: bool) -> Vec<Update> {
+        let target = target.filter(|target| Some(*target) == self.selection.as_ref());
+        if self.inspected.as_ref().map(|(target, _)| target) != target {
+            if let Some((target, read)) = self.inspected.take()
+                && let Some(link) = self.links.get_mut(&target.host)
+                && let Some(id) = link.latest.remove(&read)
+            {
+                link.pending.remove(&id);
+            }
+            let Some(target) = target else { return vec![] };
+            let Some(block) = target.worker.clone() else {
+                return vec![];
+            };
+            self.inspected = Some((
+                target.clone(),
+                Read::Session {
+                    session: target.session.clone(),
+                    block,
+                },
+            ));
+        } else if !refresh {
+            return vec![];
+        }
+        self.read_inspected()
+    }
+
+    fn read_inspected(&mut self) -> Vec<Update> {
+        let Some((target, read)) = self.inspected.clone() else {
+            return vec![];
+        };
+        self.request(&target.host, read).into_iter().collect()
+    }
+
+    pub fn refresh_board(&mut self, target: &Target) -> Vec<Update> {
+        let read = Read::Board {
+            session: target.session.clone(),
+        };
+        if !self
+            .links
+            .get(&target.host)
+            .is_some_and(|link| link.status == HostStatus::Ready)
+        {
+            return vec![failed(&target.host, read, "unavailable")];
+        }
+        self.request(&target.host, read).into_iter().collect()
     }
 
     pub fn line(&mut self, host: &str, line: &str) -> Vec<Update> {
@@ -450,6 +515,7 @@ impl Reads {
         }
         let target = match &read {
             Read::Transcript { session, block }
+            | Read::Session { session, block }
             | Read::Screen { session, block }
             | Read::Diff { session, block, .. } => Some(Target::worker(host, session, block)),
             _ => None,
@@ -517,6 +583,22 @@ impl Reads {
                     messages,
                 })
             }
+            Read::Session { .. } => frame
+                .get("result")
+                .filter(|result| {
+                    result.is_null()
+                        || (matches!(
+                            result["harness"].as_str(),
+                            Some("claude" | "codex" | "opencode")
+                        ) && ["tokens", "compactions", "subagents"]
+                            .into_iter()
+                            .all(|key| result[key].is_array()))
+                })
+                .zip(target)
+                .map(|(details, target)| Update::Session {
+                    target,
+                    details: details.clone(),
+                }),
             Read::Diff { recorded, .. } => {
                 diff(result).zip(target).map(|(diff, target)| Update::Diff {
                     target,
@@ -674,6 +756,7 @@ impl Reads {
                         read,
                         Read::Transcript { .. }
                             | Read::ArchiveTranscript { .. }
+                            | Read::Session { .. }
                             | Read::Diff { .. }
                     )
                 });
@@ -791,12 +874,22 @@ impl Reads {
             session: open.session.clone(),
             block: open.worker.clone().unwrap_or_default(),
         };
-        self.request(host, read).into_iter().collect()
+        let refresh = self
+            .inspected
+            .as_ref()
+            .is_some_and(|(target, _)| target == open);
+        let mut updates: Vec<_> = self.request(host, read).into_iter().collect();
+        if refresh {
+            updates.extend(self.read_inspected());
+        }
+        updates
     }
 
     fn load_selection_on(&mut self, host: &str) -> Vec<Update> {
         if self.selection.as_ref().is_some_and(|t| t.host == host) {
-            self.load_selection()
+            let mut updates = self.load_selection();
+            updates.extend(self.read_inspected());
+            updates
         } else {
             vec![]
         }
@@ -979,7 +1072,10 @@ impl Reads {
         // Neither needs Rex (`operations-v1.json`, `needsRex`).
         let without_rex = matches!(
             read,
-            Read::Transcript { .. } | Read::ArchiveTranscript { .. } | Read::Diff { .. }
+            Read::Transcript { .. }
+                | Read::ArchiveTranscript { .. }
+                | Read::Session { .. }
+                | Read::Diff { .. }
         );
         match link.status {
             HostStatus::Ready => {}
@@ -1008,6 +1104,7 @@ impl Reads {
             Read::ArchiveTranscript { target, .. } => {
                 json!({"effort": target.session, "block": target.worker, "query": {"limit": 100}})
             }
+            Read::Session { session, block } => json!({"effort": session, "block": block}),
             // The desktop's `screenTail`: 64 KiB of the block's screen.
             Read::Screen { block, .. } => json!({"block": block, "bytes": 65536}),
             Read::Preview {
@@ -1065,7 +1162,10 @@ impl Link {
         self.latest.get(read) == Some(&id)
             && (!matches!(
                 read,
-                Read::Transcript { .. } | Read::Screen { .. } | Read::Diff { .. }
+                Read::Transcript { .. }
+                    | Read::Session { .. }
+                    | Read::Screen { .. }
+                    | Read::Diff { .. }
             ) || generation == selected)
     }
 

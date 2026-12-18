@@ -356,6 +356,12 @@ impl Shell {
             return false;
         };
         let mut updates = live.client.poll();
+        if self.inspector.elapsed(now) {
+            updates.extend(live.client.inspect_session(self.inspector.target(), true));
+        }
+        if self.inspector.target().is_some() {
+            tx.wake_after(std::time::Duration::from_secs(30));
+        }
         self.notes.visible = tx.window_visible();
         // A host that cannot read screens says so once; asking again would only repeat it.
         if screen && !live.screen_unsupported() {
@@ -392,6 +398,21 @@ impl Shell {
         }
     }
 
+    pub fn inspect_session(&mut self, target: Option<&Target>) {
+        let Some(live) = &mut self.live else { return };
+        if self.inspector.follow(target) {
+            let updates = live.client.inspect_session(target, false);
+            self.apply(updates);
+        }
+    }
+
+    pub fn refresh_inspector_work(&mut self, target: &Target) {
+        let Some(live) = &mut self.live else { return };
+        self.inspector.refreshing_work(target.clone());
+        let updates = live.client.refresh_board(target);
+        self.apply(updates);
+    }
+
     /// Reads Archive's dry run for the dashboard dialog open on `target`.
     pub fn read_preview(&mut self, target: &Target) {
         self.dashboard.begin_preview(target);
@@ -411,6 +432,7 @@ impl Shell {
         // Each effort's dashboard reads its own Board on its own host, as the rows do.
         for update in &updates {
             self.archived_chat_update(update);
+            self.inspector.receive(update);
             match update {
                 Update::Workers {
                     host,
@@ -739,6 +761,7 @@ impl Live {
                 // Settings applies the config ones ([`Shell::apply`]); the dashboard reads previews.
                 Update::Submissions
                 | Update::ArchiveTranscript { .. }
+                | Update::Session { .. }
                 | Update::Archived { .. }
                 | Update::Preview { .. }
                 | Update::BurstProfiles { .. }
@@ -759,6 +782,9 @@ impl Live {
                     {
                         self.transcripts
                             .retain(|t, _| t.host != host || t.session != *session);
+                        self.transcript_pages
+                            .retain(|t, _| t.host != host || t.session != *session);
+                        self.action_boards.remove(&Target::session(&host, session));
                         if self
                             .screen
                             .as_ref()
