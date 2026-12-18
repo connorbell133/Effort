@@ -1,7 +1,7 @@
 //! A host-scoped checked burst launch. The owner chooses and checks the checkout before
 //! the explicit launch, and its durable receipt resolves uncertain results.
 
-use rune::{El, ScrollSpec, TextEdit, Tx, col, icon, row, text, text_input};
+use rune::{Cx, El, ScrollSpec, TextEdit, Tx, col, icon, row, text, text_input};
 
 use super::burst_choices::{self, CheckoutChoice, Choices};
 use crate::Shell;
@@ -358,7 +358,7 @@ impl Shell {
     }
 }
 
-pub(crate) fn view(s: &Shell, p: &Palette, viewport: (f32, f32)) -> Option<El> {
+pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
     let burst = s.dashboard.burst.as_ref()?;
     let target = &burst.target;
     let close_to = target.key("dashboard-burst");
@@ -942,6 +942,19 @@ pub(crate) fn view(s: &Shell, p: &Palette, viewport: (f32, f32)) -> Option<El> {
         } else {
             start.aria_disabled(true).opacity(0.64)
         });
+    // Scroll containers have no natural main-axis height; size the dialog from its measured
+    // content, then cap it to the fixed desktop viewport insets. The panel keeps its natural
+    // height inside the scroll viewport, so layout-size reads settle after a content change.
+    let viewport = cx.window_size();
+    let max_height = (viewport.1 - 32.0).max(0.0);
+    let measured = ["burst-header", "burst-panel", "burst-footer"]
+        .iter()
+        .map(|purpose| cx.layout_size(&target.key(purpose)).map(|size| size[1]))
+        .collect::<Option<Vec<_>>>();
+    let dialog_height = measured
+        .map(|heights| 2.0 + heights.iter().sum::<f32>())
+        .unwrap_or(max_height)
+        .min(max_height);
     Some(
         col()
             .key("burst-overlay")
@@ -961,7 +974,8 @@ pub(crate) fn view(s: &Shell, p: &Palette, viewport: (f32, f32)) -> Option<El> {
                     .modal_tx(true, close.clone())
                     .w(512.0)
                     .max_w((viewport.0 - 32.0).max(0.0))
-                    .max_h((viewport.1 - 32.0).max(0.0))
+                    .h(dialog_height)
+                    .max_h(max_height)
                     .radius(16.0)
                     .clip_rounded(16.0)
                     .border(1.0, p.popover_border)

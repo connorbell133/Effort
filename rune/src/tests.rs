@@ -293,7 +293,7 @@ fn replays_the_navigation_fixture_through_the_window() {
             }
             // Only local presentation acts: an effort row's menu trigger, the workspace panel's
             // toggle and its Config disclosure, and burst rows, the dashboard's tabs and Blocks
-            // rows (which open a worker), Back and Forward, and
+            // rows and checkout menus (local navigation and copying), Back and Forward, and
             // Settings, which reads and writes nothing without an engine.
             if n["key"].as_str().is_some_and(|k| {
                 [
@@ -307,6 +307,7 @@ fn replays_the_navigation_fixture_through_the_window() {
                     "checkouts-scope-",
                     "checkout-fold-toggle:",
                     "checkout-agent:",
+                    "checkout-menu:",
                 ]
                 .iter()
                 .any(|p| k.starts_with(p))

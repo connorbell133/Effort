@@ -130,7 +130,7 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     if let Some(dialog) = crate::dashboard::checkout_actions::dialog(s, &p) {
         shell = shell.child(dialog);
     }
-    if let Some(dialog) = crate::dashboard::burst::view(s, &p, cx.window_size()) {
+    if let Some(dialog) = crate::dashboard::burst::view(s, &p, cx) {
         shell = shell.child(dialog);
     }
     if let Some(options) = crate::dashboard::burst::options(s, &p) {
