@@ -6,6 +6,8 @@ root, mode = sys.argv[1:]
 key = json.dumps(["local", root], separators=(",", ":"))
 ops = ["portfolio", "board", "call", "project.inspect", "effort.create", "effort.init",
        "project.lead.open", "provisioning.lookup", "settings.global", "harness.catalog"]
+if mode == "add-no-lookup":
+    ops.remove("provisioning.lookup")
 rows = [
     {"name": "Atlas", "session": "Atlas", "effort": True, "live": True,
      "projectKey": key, "projectName": "Fixture project"},
@@ -35,6 +37,7 @@ for line in sys.stdin:
             "host": "local", "epoch": "fixture", "sequence": 1, "observedAt": "2026-12-17T00:00:00Z"
         }, "blocks": [{"id": "block:fixture-lead", "name": "Team Lead", "state": "idle", "role": "orchestrator", "transcript": "/fixture/transcript"}] if adding and params["effort"] == "Atlas lead" else []}
     elif op == "project.inspect":
+        assert mode != "add-no-lookup", "Add inspection without recovery"
         assert params == {"host": "local", "checkout": checkout}, params
         result = {"host": "local", "key": key, "name": "Fixture project", "root": root, "selected": checkout, "known": None}
         if mode == "add-ambiguous":

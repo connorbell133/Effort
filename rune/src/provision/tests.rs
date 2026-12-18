@@ -617,6 +617,33 @@ fn local_add_project_confirms_the_owner_root_then_recovers_one_exact_lead() {
 }
 
 #[test]
+fn local_add_project_requires_receipt_lookup_from_the_same_owner() {
+    let (mut rt, root) = window("add-no-lookup");
+    let path = format!("{root}/nested");
+    let confirm = crate::model::encode_key("add-project-confirm", ["local", path.as_str()]);
+    rt.update(|s, tx| s.follow("/projects/add", tx));
+    pump(&mut rt, "local folder picker", |nodes| {
+        node(nodes, "add-project-native-choose").is_some()
+    });
+    act(&mut rt, "add-project-native-choose", Action::Click);
+    rt.resolve_file_dialog(Some(path.clone().into())).unwrap();
+    rt.frame(0.0);
+    assert!(read(&mut rt, |s| {
+        let client = &s.live.as_ref().unwrap().client;
+        client.writable("local", "project.lead.open").is_ok()
+            && client.offers("local", "project.inspect")
+            && !client.offers("local", "provisioning.lookup")
+    }));
+    let action = node(&tree(&rt), &confirm).unwrap();
+    assert!(crate::tests::has_state(&action, "disabled"));
+    assert_eq!(
+        action["description"],
+        format!("Selected {path} on This Mac. Adding projects is unavailable here.")
+    );
+    assert!(read(&mut rt, |s| !s.provision.busy()));
+}
+
+#[test]
 fn local_add_project_rejects_an_ambiguous_owner_without_a_launch() {
     let (mut rt, root) = window("add-ambiguous");
     let path = format!("{root}/nested");
