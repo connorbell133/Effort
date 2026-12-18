@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use crate::model::{Target, item_key};
 use crate::transcript_rows::{Kind, Message, Timeline, Width};
 
-use super::{act, open_by_keyboard, rect, window_sized};
+use super::{act, rect, window_sized};
 
 fn output_fixture() -> Vec<Value> {
     serde_json::from_str::<Value>(include_str!(
@@ -20,7 +20,8 @@ fn output_fixture() -> Vec<Value> {
 fn recorded_user_keeps_the_44_point_metadata_tail_in_the_shell() {
     let target = Target::worker("local", "atlas", "b");
     let mut rt = window_sized((1280.0, 820.0));
-    rt.update(|s, _| {
+    rt.update(|s, tx| {
+        s.open(target.clone(), tx);
         s.fixture_transcript(
             target.clone(),
             vec![
@@ -30,7 +31,6 @@ fn recorded_user_keeps_the_44_point_metadata_tail_in_the_shell() {
         )
     });
     rt.frame(0.0);
-    open_by_keyboard(&mut rt, &target);
     let [_, y, _, h] = rect(&rt, &format!("{}:0", target.key("message")));
     let next = rect(&rt, &format!("{}:1", target.key("message")))[1];
     assert_eq!(next - y - h, 12.0 + 44.0 + 2.0);
@@ -59,9 +59,11 @@ fn projected_output_and_copy_act_on_the_current_worker_and_exact_source() {
         json!({"id":"synthetic:user","role":"user","text":raw,"at":"2026-12-17T18:00:08Z"}),
     );
     let mut rt = window_sized((1280.0, 900.0));
-    rt.update(|s, _| s.fixture_transcript(target.clone(), records));
+    rt.update(|s, tx| {
+        s.open(target.clone(), tx);
+        s.fixture_transcript(target.clone(), records);
+    });
     rt.frame(0.0);
-    open_by_keyboard(&mut rt, &target);
     let copy = format!("{}:copy", item_key("message", &target, "synthetic:user"));
     let output = format!("{}:output", item_key("message", &target, "output:1"));
     assert!(rt.take_copy_request().is_none());
