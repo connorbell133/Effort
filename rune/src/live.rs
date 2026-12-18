@@ -95,12 +95,14 @@ pub(crate) fn line(message: Message, session: Option<&Session>) -> Line {
                 .unwrap_or("another agent");
             Author::Sent(format!("Message from {name}"))
         }
+        ("assistant", _) => Author::Assistant,
         _ => Author::Worker,
     };
     Line {
         text: message.text,
         author,
         id: Some(message.id),
+        tool: message.tool,
     }
 }
 

@@ -14,7 +14,7 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
-use crate::model::{InboxItem, Target};
+use crate::model::{InboxItem, Target, Tool};
 
 use board::{Board, Disconnect, Patch};
 
@@ -117,6 +117,7 @@ pub struct Message {
     pub text: String,
     /// `ChatMessage.sender`: who typed a user turn when it was not the person. Null when absent.
     pub sender: Value,
+    pub tool: Option<Tool>,
 }
 
 /// What the view applies, in order. Stale replies never become one.
@@ -775,10 +776,13 @@ fn messages(result: &Value) -> Option<Vec<Message>> {
         .as_array()?
         .iter()
         .map(|m| {
+            let role = string(&m["role"])?;
+            let text = string(&m["text"])?;
             Some(Message {
                 id: string(&m["id"])?,
-                role: string(&m["role"])?,
-                text: string(&m["text"])?,
+                tool: Tool::from_message(&role, &text, &m["tool"], &m["at"]),
+                role,
+                text,
                 sender: m["sender"].clone(),
             })
         })

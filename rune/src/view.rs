@@ -1620,14 +1620,38 @@ fn transcript(s: &Shell, target: &Target, session: &Session, worker: &Worker, p:
         .w_full()
         .max_w(s.appearance.prefs.chat_width.max_w())
         .self_center();
-    let last = worker.output.len().saturating_sub(1);
-    for (i, line) in worker.output.iter().enumerate() {
-        // `px-1 py-0.5`; a row grouped with the next takes `pb-1`, the last keeps its hover
-        // meta row's room (`mt-1.5`, 24) and `pb-2`.
-        let bottom = if i == last {
-            2.0 + 6.0 + 24.0 + 8.0
+    let rows = crate::tool_rows::timeline(
+        worker
+            .output
+            .iter()
+            .map(|line| line.id.as_deref().zip(line.tool.as_ref())),
+    );
+    for row in rows {
+        let i = match row {
+            crate::tool_rows::Row::Work(group) => {
+                lane = lane.child(crate::tool_rows::view::group(
+                    s,
+                    target,
+                    &worker.name,
+                    &group,
+                    p,
+                ));
+                continue;
+            }
+            crate::tool_rows::Row::Message(i) => i,
+        };
+        let line = &worker.output[i];
+        let next = worker.output.get(i + 1);
+        // TimelineAssistantRows reserves the hover metadata even when it is invisible.
+        // A work group breaks the run of consecutive assistant replies.
+        let ends_run = match line.author {
+            Author::Assistant => !next.is_some_and(|line| line.author == Author::Assistant),
+            _ => next.is_none(),
+        };
+        let bottom = if ends_run {
+            2.0 + 6.0 + 24.0 + 8.0 // py-0.5, mt-1.5, Copy message button, pb-2
         } else {
-            2.0 + 4.0
+            2.0 + 4.0 // py-0.5, pb-1
         };
         let to = format!(
             "{} in {} on host {}",
@@ -1645,7 +1669,7 @@ fn transcript(s: &Shell, target: &Target, session: &Session, worker: &Worker, p:
         );
         let author = format!("{}:{i}", target.key("message-author"));
         let row = match &line.author {
-            Author::Worker => col().child(body),
+            Author::Assistant | Author::Worker => col().child(body),
             Author::You => you_bubble(author, body, p),
             Author::Sent(label) => sent_card(author, label, body, p),
         };
