@@ -827,7 +827,8 @@ impl Shell {
             }
             // The host's global settings are the mic's and Voice's (`crate::settings::voice`).
             Reply::Settings(_) | Reply::Written(_) | Reply::Global(_) => {}
-            Reply::Incidents { .. } => {}
+            Reply::Incidents { .. } | Reply::HarnessSettings { .. } | Reply::SetupSkills { .. } => {
+            }
             Reply::Project(project) => {
                 if id >= state.project_id {
                     state.project_id = id;
@@ -845,7 +846,9 @@ impl Shell {
             Reply::Refused { call, message } => match call {
                 Call::Settings => state.rows = Some(Err(message)),
                 Call::Global => {}
-                Call::Incidents { .. } => {}
+                Call::Incidents { .. }
+                | Call::HarnessSettings { .. }
+                | Call::SetupSkills { .. } => {}
                 Call::Project => state.project_error = Some(message),
                 Call::Set { .. } | Call::Unset { .. } => {
                     state.cap_refused = Some(format!("Could not change {CAP_TITLE}: {message}"));
@@ -865,7 +868,12 @@ impl Shell {
                         state.setup.busy = false;
                         state.setup.error = Some(lost.into());
                     }
-                    Call::Settings | Call::Global | Call::Project | Call::Incidents { .. } => {}
+                    Call::Settings
+                    | Call::Global
+                    | Call::Project
+                    | Call::Incidents { .. }
+                    | Call::HarnessSettings { .. }
+                    | Call::SetupSkills { .. } => {}
                 }
                 // The host is gone; it is read again when it comes back.
             }

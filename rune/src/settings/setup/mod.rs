@@ -3,6 +3,7 @@
 
 pub(super) mod view;
 pub(crate) use view::{guide, guide_popup};
+mod harness;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -77,6 +78,7 @@ enum History {
 pub struct State {
     pub probe: Option<fn() -> Tools>,
     pub guide_open: bool,
+    harness: harness::State,
     link: HostStatus,
     snapshot: Option<Snapshot>,
     load: Option<(Receiver<Tools>, Instant)>,
@@ -102,7 +104,9 @@ impl State {
     }
 
     fn checking(&self) -> bool {
-        self.load.is_some() || self.github.state().status == Status::Checking
+        self.load.is_some()
+            || self.github.state().status == Status::Checking
+            || self.harness.pending()
     }
 
     fn github_failed(&self) -> bool {
@@ -154,7 +158,7 @@ impl State {
     }
 
     fn poll(&mut self, now: Instant, tx: &mut Tx) -> bool {
-        let mut changed = false;
+        let mut changed = self.harness.poll(now, tx);
         if self.github.poll(now) {
             self.settle_github(now);
             changed = true;
@@ -235,6 +239,9 @@ impl Shell {
         {
             self.check_setup_tools(tx);
         }
+        if self.global_setup.harness.needs_read(Instant::now()) {
+            self.read_harness(false, false);
+        }
     }
 
     pub(super) fn check_global_setup(&mut self, tx: &mut Tx) {
@@ -262,6 +269,7 @@ impl Shell {
                 }
             }
         }
+        self.read_harness(true, false);
     }
 
     fn check_setup_tools(&mut self, tx: &mut Tx) {
@@ -289,7 +297,7 @@ impl Shell {
         // Credential verification remains an explicit Check again action.
         if self.global_setup.probe.is_some()
             && self.global_setup.snapshot.is_none()
-            && !self.global_setup.checking()
+            && self.global_setup.load.is_none()
             && !self.global_setup.failed
         {
             self.check_setup_tools(tx);
@@ -298,6 +306,7 @@ impl Shell {
         (self.settings.as_ref().map(Settings::section) == Some(Section::Setup)
             || self.global_setup.guide_open
             || self.global_setup.load.is_some()
+            || self.global_setup.harness.pending()
             || self.global_setup.snapshot.is_some())
             && self.global_setup.poll(Instant::now(), tx)
     }
@@ -324,6 +333,9 @@ impl Shell {
     }
 
     pub(super) fn global_setup_update(&mut self, update: &Update) -> bool {
+        if self.update_harness(update) {
+            return true;
+        }
         match update {
             Update::Host { host, status } if host == "local" => self.global_setup.link = *status,
             Update::Config { host, reply, .. } if host == "local" => match reply {
@@ -339,6 +351,87 @@ impl Shell {
                     call: Call::Incidents { request },
                 } => {
                     self.global_setup.history_answer(*request, None);
+                    return true;
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+        false
+    }
+
+    fn read_harness(&mut self, explicit: bool, invalidated: bool) {
+        let Some(live) = &mut self.live else {
+            return;
+        };
+        let request = self
+            .global_setup
+            .harness
+            .begin(Instant::now(), explicit, invalidated);
+        if let Some(update) = live
+            .client
+            .config(|reads| reads.setup_harness_settings(request))
+        {
+            self.global_setup_update(&update);
+        }
+    }
+
+    fn update_harness(&mut self, update: &Update) -> bool {
+        let now = Instant::now();
+        match update {
+            Update::Host { host, status }
+                if host == "local" && *status != self.global_setup.link =>
+            {
+                if matches!(status, HostStatus::Ready | HostStatus::RexDown) {
+                    self.read_harness(false, true);
+                } else {
+                    self.global_setup.harness.clear();
+                }
+            }
+            Update::ConfigChanged { host } if host == "local" => self.read_harness(false, true),
+            Update::Config { host, reply, .. } if host == "local" => match reply {
+                Reply::HarnessSettings { request, rows } => {
+                    if let Some(kind) =
+                        self.global_setup
+                            .harness
+                            .settings(*request, Some(rows), now)
+                        && let Some(live) = &mut self.live
+                        && let Some(update) = live
+                            .client
+                            .config(|reads| reads.setup_skills(*request, kind))
+                    {
+                        self.global_setup_update(&update);
+                    }
+                    return true;
+                }
+                Reply::SetupSkills {
+                    request,
+                    kind,
+                    available,
+                } => {
+                    self.global_setup
+                        .harness
+                        .skills(*request, *kind, Some(*available), now);
+                    return true;
+                }
+                Reply::Refused {
+                    call: Call::HarnessSettings { request },
+                    ..
+                }
+                | Reply::Lost {
+                    call: Call::HarnessSettings { request },
+                } => {
+                    self.global_setup.harness.settings(*request, None, now);
+                    return true;
+                }
+                Reply::Refused {
+                    call: Call::SetupSkills { request, kind },
+                    ..
+                }
+                | Reply::Lost {
+                    call: Call::SetupSkills { request, kind },
+                } => {
+                    self.global_setup.harness.skills(*request, *kind, None, now);
                     return true;
                 }
                 _ => {}

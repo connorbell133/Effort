@@ -157,6 +157,116 @@ fn sidebar_setup_guide_shares_required_status_and_opens_setup() {
     );
 }
 
+#[test]
+fn sidebar_setup_harness_rows_use_owner_profile_and_skill_evidence_without_guessing_auth() {
+    use crate::engine::config::{SettingRow, SetupHarnessKind};
+    let mut rt = window_sized((960.0, 600.0));
+    let row = |key: &str, value: &str| SettingRow {
+        key: key.into(),
+        value: json!(value),
+        source: "global".into(),
+        problem: String::new(),
+        area: "Burst".into(),
+    };
+    let rows = |command: &str, model: &str| {
+        vec![
+            row("burst.default", "primary"),
+            row("burst.profiles.primary.agent", "fixture-codex"),
+            row("burst.profiles.primary.model", model),
+            row("burst.agents.fixture-codex.kind", "codex"),
+            row("burst.agents.fixture-codex.cmd", command),
+        ]
+    };
+    rt.update(|s, _| {
+        let now = Instant::now();
+        s.global_setup.link = HostStatus::Ready;
+        s.global_setup.settle(
+            now,
+            Some(Tools {
+                rex: true,
+                github: false,
+            }),
+        );
+        let request = s.global_setup.harness.begin(now, false, true);
+        s.global_setup
+            .harness
+            .settings(request, Some(&rows("codex", "model-one")), now);
+        s.global_setup
+            .harness
+            .skills(request, SetupHarnessKind::Codex, Some(true), now);
+    });
+    rt.frame(0.0);
+    assert_eq!(
+        node(&tree(&rt), "setup-guide-progress").unwrap()["description"],
+        "3/7"
+    );
+    act(&mut rt, "setup-guide", Action::Click);
+    let nodes = tree(&rt);
+    assert_eq!(
+        node(&nodes, "setup-guide-issue-harness").unwrap()["name"],
+        "Default harness (fixture-codex)"
+    );
+    assert!(
+        node(&nodes, "setup-guide-issue-harness").unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .contains("model model-one")
+    );
+    assert_eq!(
+        node(&nodes, "setup-guide-issue-harness-auth").unwrap()["name"],
+        "codex authentication"
+    );
+    assert!(node(&nodes, "setup-guide-issue-skills").is_none());
+
+    rt.update(|s, _| {
+        let now = Instant::now();
+        let next = s.global_setup.harness.begin(now, true, false);
+        s.global_setup
+            .harness
+            .settings(next, Some(&rows("codex", "model-two")), now);
+        s.global_setup
+            .harness
+            .skills(next - 1, SetupHarnessKind::Codex, Some(true), now);
+        s.global_setup
+            .harness
+            .skills(next, SetupHarnessKind::Codex, Some(false), now);
+    });
+    rt.frame(0.0);
+    let nodes = tree(&rt);
+    assert!(
+        node(&nodes, "setup-guide-issue-skills").unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .contains("Optional. Not found")
+    );
+    assert!(
+        node(&nodes, "setup-guide-issue-harness").unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .contains("model model-two")
+    );
+    rt.update(|s, _| {
+        let now = Instant::now();
+        let next = s.global_setup.harness.begin(now, true, true);
+        assert_eq!(
+            s.global_setup.harness.settings(
+                next,
+                Some(&rows("custom-wrapper codex", "model-two")),
+                now
+            ),
+            None
+        );
+    });
+    rt.frame(0.0);
+    let nodes = tree(&rt);
+    assert_eq!(
+        node(&nodes, "setup-guide-issue-harness").unwrap()["name"],
+        "Default harness"
+    );
+    assert!(node(&nodes, "setup-guide-issue-harness-auth").is_none());
+    assert!(node(&nodes, "setup-guide-issue-skills").is_none());
+}
+
 fn local_incident_reply(history: Value) -> Vec<Update> {
     let mut reads = Reads::new(["local".into(), "studio".into()]);
     assert!(reads.setup_incidents(1).is_some());

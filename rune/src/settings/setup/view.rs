@@ -53,7 +53,9 @@ fn guide_checks(state: &State) -> Vec<Check> {
         // without a known configured key; it does not contribute an invented issue.
         checks(state, snapshot)
             .into_iter()
-            .filter(|item| item.required || item.id == "harness")
+            .filter(|item| {
+                item.required || matches!(item.id, "harness" | "harness-auth" | "skills")
+            })
             .collect()
     })
 }
@@ -202,6 +204,8 @@ pub(crate) fn guide_popup(state: &State, width: f32, p: &Palette) -> El {
     for (index, item) in issues_to_show.into_iter().enumerate() {
         let detail = if item.required {
             format!("Needs setup. {}", item.detail)
+        } else if item.known_missing {
+            format!("Optional. Not found. {}", item.detail)
         } else {
             format!(
                 "Optional. Not checked by this native build. {}",
@@ -216,7 +220,7 @@ pub(crate) fn guide_popup(state: &State, width: f32, p: &Palette) -> El {
         let mut entry = row()
             .key(format!("setup-guide-issue-{}", item.id))
             .role("listitem")
-            .label(item.label)
+            .label(item.label.clone())
             .description(detail.clone())
             .help(detail)
             .gap(8.0)
@@ -238,7 +242,15 @@ pub(crate) fn guide_popup(state: &State, width: f32, p: &Palette) -> El {
                     .grow(1.0)
                     .truncate(),
             )
-            .children((!item.required).then(|| text("Not checked").font(XS).color(p.muted)));
+            .children((!item.required).then(|| {
+                text(if item.known_missing {
+                    "Not found"
+                } else {
+                    "Not checked"
+                })
+                .font(XS)
+                .color(p.muted)
+            }));
         if index + 1 != count {
             entry = entry
                 .border_sides([0.0, 0.0, 1.0, 0.0], p.border)
@@ -382,7 +394,7 @@ fn readiness(state: &State, p: &Palette) -> El {
         for (index, item) in items.into_iter().enumerate() {
             let entry = status_row(
                 item.id,
-                item.label,
+                &item.label,
                 item.required,
                 item.evidence.as_deref(),
                 &item.detail,
@@ -503,26 +515,28 @@ fn github_rows(state: &State, found: bool) -> GithubRows<'_> {
 
 struct Check {
     id: &'static str,
-    label: &'static str,
+    label: String,
     required: bool,
     evidence: Option<String>,
     detail: String,
+    known_missing: bool,
 }
 
 impl Check {
     fn new(
         id: &'static str,
-        label: &'static str,
+        label: &str,
         required: bool,
         evidence: Option<&str>,
         detail: &str,
     ) -> Self {
         Self {
             id,
-            label,
+            label: label.into(),
             required,
             evidence: evidence.map(str::to_owned),
             detail: detail.into(),
+            known_missing: false,
         }
     }
 }
@@ -572,13 +586,6 @@ fn checks(state: &State, snapshot: &super::Snapshot) -> Vec<Check> {
             &github.auth_detail,
         ),
         Check::new(
-            "harness",
-            "Default harness",
-            false,
-            None,
-            "Check the default harness and its Effort skills in the Effort desktop app.",
-        ),
-        Check::new(
             "linear",
             "Linear",
             false,
@@ -586,14 +593,85 @@ fn checks(state: &State, snapshot: &super::Snapshot) -> Vec<Check> {
             "Optional for local briefs and non-Linear work. Check the key in the Effort desktop app.",
         ),
     ];
+    let index = items.len() - 1;
+    items.splice(index..index, harness_checks(state));
     if state.failed || state.stale {
         for item in &mut items {
-            if !matches!(item.id, "github" | "github-auth") {
+            if matches!(item.id, "rex" | "rex-link") {
                 item.evidence = None;
             }
         }
     }
     items
+}
+
+fn harness_checks(state: &State) -> Vec<Check> {
+    use crate::engine::config::SetupHarnessKind;
+    let Some(choice) = state.harness.choice.as_ref() else {
+        return vec![Check::new(
+            "harness",
+            "Default harness",
+            false,
+            None,
+            "Check the default harness and its Effort skills in the Effort desktop app.",
+        )];
+    };
+    let Some(kind) = choice.kind else {
+        return vec![Check::new(
+            "harness",
+            "Default harness",
+            false,
+            None,
+            "Custom command: verify installation, authentication and Effort skills in Settings → Agents.",
+        )];
+    };
+    let skill_name = if kind == SetupHarnessKind::Claude {
+        "Effort plugin"
+    } else {
+        "Effort skill"
+    };
+    let missing = if kind == SetupHarnessKind::Claude {
+        "Install and enable re@rex-effort in Claude Code (see README)."
+    } else {
+        "Link the rex-effort skill into ~/.agents/skills (see README)."
+    };
+    let mut skills = Check::new(
+        "skills",
+        skill_name,
+        false,
+        (state.harness.skills == Some(true)).then_some("Effort commands discovered"),
+        match state.harness.skills {
+            Some(true) => "Effort commands discovered; hook execution was not tested.",
+            Some(false) => missing,
+            None => "Owner skill discovery has not verified this harness. Check again.",
+        },
+    );
+    skills.known_missing = state.harness.skills == Some(false);
+    let tool_detail = format!(
+        "Default profile {}{}: version has not been checked.",
+        choice.profile,
+        choice
+            .model
+            .as_ref()
+            .map_or_else(String::new, |model| format!(", model {model}"))
+    );
+    vec![
+        Check::new(
+            "harness",
+            &format!("Default harness ({})", choice.agent),
+            false,
+            None,
+            &tool_detail,
+        ),
+        Check::new(
+            "harness-auth",
+            &format!("{} authentication", kind.as_str()),
+            false,
+            None,
+            "Harness sign-in has not been checked by this native build.",
+        ),
+        skills,
+    ]
 }
 
 fn status_row(
