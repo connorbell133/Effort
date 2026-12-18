@@ -37,7 +37,7 @@ export function relay({ config, password, version = "", HostConnection, bare, in
     write({ connectionStatus: { state: "invalid" } });
     return setTimeout(exit, REREAD_MS);
   }
-  const watched = new Map(); // block → effort, for the conversations asked for
+  const watched = new Map(); // block → effort, for live conversations asked for
   let greeted = false;
   let logged = "";
   let locked;
@@ -107,18 +107,23 @@ export function relay({ config, password, version = "", HostConnection, bare, in
     },
   });
 
-  async function answer({ id, op, params = {} }) {
+  async function answer({ id, op, params = {}, archiveTranscript = false }) {
     if (op === "ping") {
       // Only what this host's bridge lists, as the desktop checks before a call. A bridge too old to list is not limited.
       const offered = Object.keys(OPERATIONS).filter(name => connection.methods?.has(OPERATIONS[name][0]) ?? true);
-      return write({ id, result: { runtime: "typescript", protocol: { version: 1, operations: offered } } });
+      return write({ id, result: { runtime: "typescript", archiveTranscriptScope: true, protocol: { version: 1, operations: offered } } });
     }
     const refuse = (code, error) => write({ version: 1, id, code, error });
     if (!Object.hasOwn(OPERATIONS, op)) return refuse("unsupported_operation", `${config.name} is not asked for ${op}.`);
     const [method, args] = OPERATIONS[op];
-    if (op === "transcript.slice") watched.set(params.block, params.effort);
+    // Archive selection has no live watch and uses the existing exact owner overload.
+    // This flag and its ping capability belong only to Rune's private peer relay frames.
+    const archived = op === "transcript.slice" && archiveTranscript === true;
+    if (op === "transcript.slice" && !archived) watched.set(params.block, params.effort);
     try {
-      const result = await connection.call(method, args(params));
+      const result = await connection.call(method, archived
+        ? [{ effort: params.effort, block: params.block }, params.query ?? {}]
+        : args(params));
       if (op === "block.send") return write({ version: 1, id, result: { status: "delivered" } });
       if (result === null) return refuse("unavailable", `${config.name} is still starting.`);
       // The bridge answers the renderer's BlockDiff; the engine's operation wraps it.

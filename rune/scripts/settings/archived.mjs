@@ -3,7 +3,7 @@
 // its inspector), each recorded. First with nothing archived (`empty`); then the stage is seeded with synthetic
 // archives: the stage effort's `helper` (profile, task, a report, PRs: #12 in two repositories, one listed twice, and a
 // non-web address) and `shell` (a saved screen), and a closed effort's `old`. Then `populated`, and `open`: Open on
-// `helper`, which in Electron shows its archived chat read-only and in Rune is unavailable and changes nothing. Each step
+// `helper`, which shows its recorded chat read-only in both clients. Each step
 // logs the sections', rows' and controls' rects and text from both, and the seed is removed at the end, also after a
 // failure (ARCHIVED_UNSEED=1 only removes it). Both draw ARCHIVED_THEME, else the Mac's appearance. Nothing outside the
 // stage is read or written.
@@ -256,12 +256,14 @@ async function openRune(tag, size) {
       execFileSync("sips", ["-s", "format", "png", "-Z", "1280", raw, "--out", join(out, `rune-${tag}-${name}.png`)], { stdio: "ignore" });
       rmSync(raw, { force: true });
     },
-    // Open is unavailable in Rune: the press is refused or does nothing, and Settings stays.
+    // Open displays the recorded chat from its exact archive owner.
     open: async () => {
       const key = (await tree()).nodes.find(n => n.key?.startsWith("archived-open:") && n.key.endsWith(":block%3Aseed-helper"))?.key;
       assert.ok(key, "helper's Open");
-      const refused = await click(key).then(() => null, e => e.message);
-      log("rune-open", { key, refused });
+      await click(key);
+      const transcript = key.replace("archived-open:", "archived-transcript:");
+      await until("the archived transcript", async () => (await tree()).nodes.some(n => n.key === transcript));
+      log("rune-open", { key, transcript });
     },
   };
 }

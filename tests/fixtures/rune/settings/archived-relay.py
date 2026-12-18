@@ -41,7 +41,7 @@ ARCHIVES = {
 def say(frame):
     print(json.dumps(frame), flush=True)
 
-reads = ["portfolio", "board"] + ([] if mode == "none" else ["archived"])
+reads = ["portfolio", "board"] + ([] if mode == "none" else ["archived"]) + ([] if mode == "unsupported" else ["transcript.slice"])
 say({"version": 1, "engine": "typescript", "link": "up"})
 for line in sys.stdin:
     request = json.loads(line)
@@ -49,7 +49,7 @@ for line in sys.stdin:
     with open(log, "a") as out:
         out.write(f"{host} {op} {json.dumps(params, sort_keys=True)}\n")
     if op == "ping":
-        say({"id": request["id"], "result": {"runtime": "typescript", "protocol": {"version": 1, "operations": reads}}})
+        say({"id": request["id"], "result": {"runtime": "typescript", "archiveTranscriptScope": True, "protocol": {"version": 1, "operations": reads}}})
     elif op == "portfolio":
         rows = [{"name": "Atlas", "session": "Atlas lead", "effort": True, "live": True},
                 {"name": "scratch", "session": "scratch", "effort": False, "live": True}]
@@ -68,6 +68,13 @@ for line in sys.stdin:
                     raise TimeoutError("archive test did not release the reply")
                 time.sleep(0.01)
         blocks = [] if mode == "empty" else ARCHIVES.get((host, params["effort"]), [])
+        if mode == "history-empty" and params["effort"] == "Atlas":
+            blocks = [*blocks, dict(SHELL, id="block:missing", name="missing", screen=None)]
         say({"version": 1, "id": request["id"], "result": blocks})
+    elif op == "transcript.slice" and mode != "unsupported":
+        assert params["effort"] == "Atlas" and params["block"] == "block:helper"
+        assert params["query"] == {"limit": 100}
+        messages = [] if mode == "history-empty" else [{"id": "m", "role": "assistant", "text": f"{host} archived message"}]
+        say({"version": 1, "id": request["id"], "result": {"messages": messages}})
     else:
         say({"version": 1, "id": request["id"], "code": "unsupported_operation", "error": f"{op} is not offered"})

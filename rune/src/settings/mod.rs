@@ -415,6 +415,7 @@ impl Shell {
     /// (`AppRouteModal`'s `initialFocus`). `opener` is the key of the control that opened it,
     /// focused again by [`Shell::close_settings`].
     pub fn open_settings(&mut self, opener: &str, tx: &mut Tx) {
+        self.dismiss_archived_chat();
         let open = self
             .nav
             .open_target()
@@ -442,6 +443,7 @@ impl Shell {
     /// conversation's selection and scroll as they were. An unsaved project setup edit asks first
     /// ([`Shell::ask_leave`]); an unsent cap edit is dropped.
     pub fn close_settings(&mut self, tx: &mut Tx) {
+        self.dismiss_archived_chat();
         if self.ask_leave(Leave::Close, tx) {
             return;
         }

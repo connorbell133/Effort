@@ -55,6 +55,7 @@ fn read_worker(client: &mut Client, block: &str) -> Value {
                 | Update::Screen { .. }
                 | Update::Preview { .. }
                 | Update::Archived { .. }
+                | Update::ArchiveTranscript { .. }
                 | Update::Diff { .. }
                 | Update::Submissions
                 | Update::Config { .. }
