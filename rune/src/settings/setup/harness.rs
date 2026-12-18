@@ -11,6 +11,7 @@ use crate::integrations::setup_read_process::{Adapter, Found};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 const FRESH_ON_OPEN: Duration = Duration::from_secs(10);
+const ACTION_FRESHNESS: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Choice {
@@ -18,6 +19,21 @@ pub struct Choice {
     pub agent: String,
     pub model: Option<String>,
     pub kind: Option<SetupHarnessKind>,
+}
+
+/// Identity of an admitted harness-specific action. It is retained only until
+/// the local preview is confirmed or cancelled; any re-read retires it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ActionIdentity {
+    generation: u64,
+    choice: Choice,
+    command: String,
+}
+
+impl ActionIdentity {
+    pub(super) fn kind(&self) -> SetupHarnessKind {
+        self.choice.kind.expect("verified harness action")
+    }
 }
 
 fn bounded_name(value: &str) -> bool {
@@ -139,6 +155,37 @@ impl State {
         self.pending.is_some() || self.helper.state().status == Status::Checking
     }
 
+    pub(super) fn terminal_identity(&self, id: &str, now: Instant) -> Option<ActionIdentity> {
+        if self.pending()
+            || matches!(
+                self.helper_outcome,
+                Status::Unavailable | Status::Incompatible | Status::TimedOut
+            )
+            || self
+                .checked
+                .is_none_or(|at| now.saturating_duration_since(at) >= ACTION_FRESHNESS)
+        {
+            return None;
+        }
+        let choice = self.choice.as_ref()?;
+        let kind = choice.kind?;
+        let identity = self
+            .identity
+            .as_ref()
+            .filter(|identity| identity.kind == Some(kind))?;
+        let commands = identity.commands.as_ref()?;
+        let command = match id {
+            "harness-auth" => commands.authentication.as_ref()?,
+            "skills" => commands.skills.as_ref()?,
+            _ => return None,
+        };
+        Some(ActionIdentity {
+            generation: self.generation,
+            choice: choice.clone(),
+            command: command.clone(),
+        })
+    }
+
     pub fn needs_read(&self, now: Instant) -> bool {
         !self.pending()
             && self
@@ -242,12 +289,21 @@ impl State {
     }
 
     pub fn poll(&mut self, now: Instant, tx: &mut Tx) -> bool {
-        let changed = self.helper.poll(now);
+        let mut changed = self.helper.poll(now);
         if changed {
             self.settle_helper();
         }
         if let Some(deadline) = self.helper.state().deadline() {
             tx.wake_after(deadline.saturating_duration_since(now));
+        }
+        if let Some(checked) = self.checked {
+            let remaining = ACTION_FRESHNESS.saturating_sub(now.saturating_duration_since(checked));
+            if remaining.is_zero() {
+                self.checked = None;
+                changed = true;
+            } else {
+                tx.wake_after(remaining);
+            }
         }
         let Some((pending, deadline)) = self.pending else {
             return changed;

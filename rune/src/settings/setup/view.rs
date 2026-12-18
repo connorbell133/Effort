@@ -363,6 +363,12 @@ pub(crate) fn guide_popup(state: &State, width: f32, p: &Palette) -> El {
                     item.reminder
                         .as_ref()
                         .map(|_| reminder_button(&item, true, p)),
+                )
+                .children(
+                    state
+                        .terminal_action(item.id)
+                        .filter(|action| action.requires_verified_harness())
+                        .map(|action| compact_terminal_trigger(action, p)),
                 );
         if index + 1 != count {
             entry = entry
@@ -568,24 +574,44 @@ fn linear_key(state: &State, p: &Palette) -> El {
     body
 }
 
-fn terminal_title(id: &str) -> &'static str {
-    match id {
+fn terminal_title(action: TerminalAction) -> &'static str {
+    match action.id() {
         "rex" => "Set up Rex",
         "rex-link" => "Connect Rex",
         "github" => "Set up GitHub CLI",
         "github-auth" => "Sign in to GitHub",
         "harness" => "Set up default harness",
+        "harness-auth" if action.harness() == Harness::Codex => "Sign in to Codex",
+        "harness-auth" if action.harness() == Harness::Claude => "Sign in to Claude",
+        "skills" if action.harness() == Harness::Codex => "Set up Effort skill",
+        "skills" if action.harness() == Harness::Claude => "Set up Effort plugin",
         "linear" => "Set up Linear",
         _ => "Review setup command",
     }
 }
 
-fn terminal_trigger(id: &'static str, enabled: bool, p: &Palette) -> El {
-    let action = TerminalAction::for_row(id, Harness::Other).expect("fixed Setup row");
+fn compact_terminal_trigger(action: TerminalAction, p: &Palette) -> El {
+    row()
+        .key(format!("setup-guide-terminal-preview-{}",action.id()))
+        .role("button")
+        .label(format!("Review setup command: {}", terminal_title(action)))
+        .description("Review the fixed command in Settings, Setup. Terminal opens only after explicit confirmation.")
+        .focusable(true).press_on_return().focus_ring(2.0,-2.0,p.ring)
+        .size(28.0,28.0).center().radius(8.0).hover_fill(p.accent)
+        .child(icon(&theme::TERMINAL,14.0).color(p.muted).a11y_hidden())
+        .on_press(move |s: &mut Shell, tx: &mut Tx| {
+            if s.global_setup.terminal_action(action.id()) == Some(action) {
+                s.open_setup_from_guide(tx);
+                tx.focus_when_shown(action.trigger_id(),true);
+            }
+        })
+}
+
+fn terminal_trigger(action: TerminalAction, enabled: bool, p: &Palette) -> El {
     let button = row()
         .key(action.trigger_id())
         .role("button")
-        .label(format!("Open Terminal: {}", terminal_title(id)))
+        .label(format!("Open Terminal: {}", terminal_title(action)))
         .description(TERMINAL_PREVIEW_HELP)
         .focusable(true)
         .focus_ring(2.0, -2.0, p.ring)
@@ -598,7 +624,7 @@ fn terminal_trigger(id: &'static str, enabled: bool, p: &Palette) -> El {
             .press_on_return()
             .hover_fill(p.accent)
             .on_press(move |s: &mut Shell, tx: &mut Tx| {
-                s.global_setup.actions.request_terminal(id, tx);
+                s.global_setup.request_terminal(action, tx);
                 if s.global_setup.actions.preview.pending().is_some() {
                     tx.scroll_into_view_in("settings-scroll", TERMINAL_CONFIRMATION);
                     tx.focus(CANCEL_TERMINAL.id, true);
@@ -609,20 +635,20 @@ fn terminal_trigger(id: &'static str, enabled: bool, p: &Palette) -> El {
     }
 }
 
-fn terminal_confirmation(state: &State, id: &str, p: &Palette) -> El {
+fn terminal_confirmation(state: &State, action: TerminalAction, p: &Palette) -> El {
     let actions = &state.actions;
     let ready = actions
         .preview
         .pending()
         .is_some_and(|action| actions.client.preview_ready(action));
     col().key(TERMINAL_CONFIRMATION).px(16.0).py(8.0).gap(8.0)
-        .child(text(terminal_title(id)).font(SM_MEDIUM).color(p.fg))
+        .child(text(terminal_title(action)).font(SM_MEDIUM).color(p.fg))
         .child(text("Terminal will display the fixed setup commands. Press Enter there to run, or Ctrl-C to cancel.").font(XS).color(p.muted).wrap())
         .child(row().gap(8.0)
-            .child(action_button(CONFIRM_TERMINAL, ready && actions.client.can_start(), p, |s, tx| s.global_setup.actions.open_terminal(tx)))
+            .child(action_button(CONFIRM_TERMINAL, ready && actions.client.can_start(), p, |s, tx| s.global_setup.confirm_terminal(tx)))
             .child(action_button(CANCEL_TERMINAL, true, p, |s, tx| {
                 let trigger = s.global_setup.actions.preview.pending().map(TerminalAction::trigger_id);
-                s.global_setup.actions.cancel_terminal(tx);
+                s.global_setup.cancel_terminal(tx);
                 if let Some(trigger) = trigger {
                     tx.scroll_into_view_in("settings-scroll", trigger.clone());
                     if s.global_setup.actions.client.can_start() {
@@ -722,13 +748,13 @@ fn readiness(state: &State, p: &Palette) -> El {
             if dismissed(state, &item) {
                 controls.push(reminder_button(&item, false, p));
             }
-            // New auth and skills rows retain the known readiness and reminder
-            // capability until their explicit Terminal route is available.
+            // Dynamic auth and skills commands are offered only for the
+            // current, verified local harness; fixed actions are unchanged.
             if state.actions.client.ready()
-                && TerminalAction::for_row(item.id, Harness::Other).is_some()
+                && let Some(action) = state.terminal_action(item.id)
             {
                 controls.push(terminal_trigger(
-                    item.id,
+                    action,
                     state.actions.client.can_start(),
                     p,
                 ));
@@ -748,8 +774,10 @@ fn readiness(state: &State, p: &Palette) -> El {
             });
         }
         results.push(rows);
-        if let Some(action) = state.actions.preview.pending() {
-            results.push(terminal_confirmation(state, action.id(), p));
+        if let Some(action) = state.actions.preview.pending()
+            && state.terminal_preview_valid()
+        {
+            results.push(terminal_confirmation(state, action, p));
         }
         results.push(
             text(if state.stale {

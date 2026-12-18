@@ -11,7 +11,7 @@ use crate::integrations::setup_read_process::Found;
 use crate::settings::setup_action_client::ActionClient;
 use crate::settings::setup_action_process::{ActionRunner, find};
 use crate::settings::setup_action_receipt::{Failure, Identity, Outcome, Source};
-use crate::settings::setup_actions::{Harness, KeyEditor, SavedKey, TerminalPreview};
+use crate::settings::setup_actions::{KeyEditor, SavedKey, TerminalAction, TerminalPreview};
 
 pub(super) struct Actions {
     pub client: ActionClient,
@@ -158,21 +158,23 @@ impl Actions {
         self.schedule(tx);
     }
 
-    pub(super) fn request_terminal(&mut self, id: &str, tx: &mut Tx) {
-        // The installed helper resolves the actual current harness and pins the
-        // fixed action. The native UI never constructs shell command text.
-        if let Some(action) = self
-            .preview
-            .request(id, Harness::Other, self.client.can_start())
-        {
-            if self.client.preview(action, &mut self.runner) {
-                self.terminal_pending = Some(action.id());
-                self.terminal_messages.remove(action.id());
-            } else {
-                self.preview.cancel();
-            }
+    pub(super) fn request_terminal(&mut self, action: TerminalAction, tx: &mut Tx) -> bool {
+        // Only the admitted, fixed action ID reaches the installed helper. The
+        // helper still resolves and pins its actual command, never text from UI.
+        if !self.client.can_start() {
+            return false;
         }
+        let Some(request) = self.preview.request(action.id(), action.harness(), true) else {
+            return false;
+        };
+        if !self.client.preview(request, &mut self.runner) {
+            self.preview.cancel();
+            return false;
+        }
+        self.terminal_pending = Some(request.id());
+        self.terminal_messages.remove(request.id());
         self.schedule(tx);
+        true
     }
 
     pub(super) fn cancel_terminal(&mut self, tx: &mut Tx) {

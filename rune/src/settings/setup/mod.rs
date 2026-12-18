@@ -98,6 +98,7 @@ pub struct State {
     github_stale: bool,
     github_unavailable: Option<&'static str>,
     actions: actions::Actions,
+    terminal_identity: Option<harness::ActionIdentity>,
 }
 
 impl State {
@@ -140,8 +141,83 @@ impl State {
         )
     }
 
+    fn current_terminal_identity(&self, id: &str) -> Option<harness::ActionIdentity> {
+        if !matches!(self.link, HostStatus::Ready | HostStatus::RexDown) {
+            return None;
+        }
+        self.harness.terminal_identity(id, Instant::now())
+    }
+
+    fn terminal_action(&self, id: &str) -> Option<crate::settings::setup_actions::TerminalAction> {
+        use crate::engine::config::SetupHarnessKind;
+        use crate::settings::setup_actions::{Harness, TerminalAction};
+        let harness = if matches!(id, "harness-auth" | "skills") {
+            match self.current_terminal_identity(id)?.kind() {
+                SetupHarnessKind::Codex => Harness::Codex,
+                SetupHarnessKind::Claude => Harness::Claude,
+            }
+        } else {
+            Harness::Other
+        };
+        TerminalAction::for_row(id, harness)
+    }
+
+    fn request_terminal(
+        &mut self,
+        action: crate::settings::setup_actions::TerminalAction,
+        tx: &mut Tx,
+    ) {
+        if self.terminal_action(action.id()) != Some(action) {
+            return;
+        }
+        if self.actions.request_terminal(action, tx) {
+            self.terminal_identity = self.current_terminal_identity(action.id());
+        }
+    }
+
+    fn terminal_preview_valid(&self) -> bool {
+        self.actions.preview.pending().is_some_and(|action| {
+            !action.requires_verified_harness()
+                || self.terminal_identity.as_ref().is_some_and(|identity| {
+                    self.current_terminal_identity(action.id()).as_ref() == Some(identity)
+                })
+        })
+    }
+
+    fn cancel_terminal(&mut self, tx: &mut Tx) {
+        self.terminal_identity = None;
+        self.actions.cancel_terminal(tx);
+    }
+
+    fn confirm_terminal(&mut self, tx: &mut Tx) {
+        if self.terminal_preview_valid() {
+            if self
+                .actions
+                .preview
+                .pending()
+                .is_some_and(|action| self.actions.client.preview_ready(action))
+                && self.actions.client.can_start()
+            {
+                self.terminal_identity = None;
+                self.actions.open_terminal(tx);
+            }
+        } else {
+            self.cancel_terminal(tx);
+        }
+    }
+
+    fn reconcile_terminal_preview(&mut self, tx: &mut Tx) -> bool {
+        if self.actions.preview.pending().is_some() && !self.terminal_preview_valid() {
+            self.cancel_terminal(tx);
+            tx.focus("settings-section-setup", false);
+            return true;
+        }
+        false
+    }
+
     pub fn close_page(&mut self) {
         self.guide_open = false;
+        self.terminal_identity = None;
         self.close_history();
         self.github.close();
         self.actions.close();
@@ -362,7 +438,8 @@ impl Shell {
         let now = Instant::now();
         // Settle owned local actions even after Settings closes, so a dispatched
         // credential write cannot leave its action slot locked or lose a receipt.
-        let actions = self.global_setup.actions.poll(now, tx);
+        let mut actions = self.global_setup.reconcile_terminal_preview(tx);
+        actions |= self.global_setup.actions.poll(now, tx);
         // The sidebar shows the same local metadata as Setup, including during startup.
         // Credential verification remains an explicit Check again action.
         if self.global_setup.probe.is_some()
@@ -378,7 +455,8 @@ impl Shell {
             || self.global_setup.load.is_some()
             || self.global_setup.harness.pending()
             || self.global_setup.snapshot.is_some();
-        actions | (visible && self.global_setup.poll(now, tx))
+        let changed = visible && self.global_setup.poll(now, tx);
+        actions | changed | self.global_setup.reconcile_terminal_preview(tx)
     }
 
     fn toggle_local_incidents(&mut self, tx: &mut Tx) {
@@ -431,7 +509,17 @@ impl Shell {
     }
 
     fn read_harness(&mut self, explicit: bool, invalidated: bool) {
+        if invalidated {
+            self.global_setup
+                .actions
+                .terminal_messages
+                .remove("harness-auth");
+            self.global_setup.actions.terminal_messages.remove("skills");
+        }
         let Some(live) = &mut self.live else {
+            if invalidated {
+                self.global_setup.harness.clear();
+            }
             return;
         };
         let request = self
@@ -456,6 +544,11 @@ impl Shell {
                     self.read_harness(false, true);
                 } else {
                     self.global_setup.harness.clear();
+                    self.global_setup
+                        .actions
+                        .terminal_messages
+                        .remove("harness-auth");
+                    self.global_setup.actions.terminal_messages.remove("skills");
                 }
             }
             Update::ConfigChanged { host } if host == "local" => self.read_harness(false, true),
