@@ -306,19 +306,20 @@ fn shell() -> AppSpec<Shell> {
                 // A staged proof's host replaces a configured one of the same name: one relay each.
                 let staged =
                     engine::transport::staged_hosts(std::env::var("EFFORT_RUNE_HOSTS").ok());
-                let connections = engine::transport::host_relays().map(|configured| {
-                    configured
+                let launcher = engine::transport::host_relay();
+                let configured = engine::transport::legacy_host_names();
+                let readable = launcher.is_some() || configured.is_empty();
+                let mut connection_status = std::collections::BTreeMap::new();
+                if let Some(launcher) = &launcher {
+                    for host in configured
                         .into_iter()
-                        .filter(|(name, _)| staged.iter().all(|(s, _)| s != name))
-                });
-                let connection_status = connections.map(|configured| {
-                    let mut status = std::collections::BTreeMap::new();
-                    for (host, argv) in configured {
-                        status.insert(host.clone(), engine::ConnectionStatus::default());
-                        hosts.push((host, argv));
+                        .filter(|name| staged.iter().all(|(s, _)| s != name))
+                    {
+                        hosts.push((host.clone(), launcher.legacy_argv(&host)));
+                        connection_status.insert(host, engine::ConnectionStatus::default());
                     }
-                    status
-                });
+                }
+                let staged_names: Vec<_> = staged.iter().map(|(host, _)| host.clone()).collect();
                 hosts.extend(staged);
                 s.terminal.core.wake = Some(wake.clone());
                 s.terminal.core.helper =
@@ -333,7 +334,15 @@ fn shell() -> AppSpec<Shell> {
                 );
                 s.connect(hosts, wake);
                 if let Some(live) = &mut s.live {
-                    live.connections = connection_status;
+                    if let Some(launcher) = launcher {
+                        live.connection_editor = Some(Default::default());
+                        live.client.manage_peers(
+                            launcher,
+                            connection_status.keys().cloned(),
+                            staged_names,
+                        );
+                    }
+                    live.connections = readable.then_some(connection_status);
                 }
             }
         }),

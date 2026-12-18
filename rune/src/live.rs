@@ -18,6 +18,7 @@ use crate::{Panel, Shell};
 
 pub struct Live {
     pub client: Client,
+    pub(crate) connection_editor: Option<crate::settings::connection_editor::EditorState>,
     /// Only this device's configured peer relays. Staged overrides have no saved route here.
     pub connections: Option<BTreeMap<String, ConnectionStatus>>,
     /// The last conversation read per worker, which may arrive before its board row.
@@ -44,7 +45,7 @@ fn peer_status(old: &ConnectionStatus, next: Option<&ConnectionStatus>) -> Conne
     use ConnectionState::*;
     let Some(next) = next else {
         let state = match old.state {
-            Locked | Invalid => old.state,
+            Locked | Invalid | GatewayUnavailable => old.state,
             _ => Down,
         };
         return ConnectionStatus {
@@ -190,6 +191,7 @@ impl Shell {
         let live = self.live.get_or_insert_with(|| Live {
             client: Client::connect(Vec::new(), || {}),
             connections: None,
+            connection_editor: None,
             transcripts: HashMap::new(),
             transcript_pages: HashMap::new(),
             action_boards: HashMap::new(),
@@ -213,6 +215,26 @@ impl Shell {
     /// Replaces the fixture with what each `(host, relay argv)` reports, and opens the write
     /// journal and Inbox marks. Without the journal every write is refused.
     pub fn connect(&mut self, hosts: Vec<(String, Vec<String>)>, wake: Waker) {
+        self.connect_in(hosts, wake, state_dir());
+    }
+
+    #[cfg(test)]
+    pub(crate) fn connect_editor_fixture(&mut self, argv: Vec<String>, state: PathBuf) {
+        self.connect_in(
+            vec![("local".into(), argv)],
+            std::sync::Arc::new(|| {}),
+            state,
+        );
+        let live = self
+            .live
+            .as_mut()
+            .expect("connected to the synthetic owner");
+        live.connection_editor = Some(Default::default());
+        live.connections = Some(BTreeMap::new());
+        live.client.enable_fixture_editor();
+    }
+
+    fn connect_in(&mut self, hosts: Vec<(String, Vec<String>)>, wake: Waker, dir: PathBuf) {
         let inventory = hosts
             .iter()
             .map(|(host, _)| (host.clone(), HostState::Unavailable))
@@ -222,7 +244,6 @@ impl Shell {
         self.composer.leave();
         self.dashboard = crate::dashboard::Dashboard::default();
         self.dashboard.live = true;
-        let dir = state_dir();
         let mut client = Client::connect(hosts, move || wake());
         let journal = client.use_journal(dir.join("requests.json"));
         if let Err(e) = &journal {
@@ -238,6 +259,7 @@ impl Shell {
         self.live = Some(Live {
             client,
             connections: None,
+            connection_editor: None,
             transcripts: HashMap::new(),
             transcript_pages: HashMap::new(),
             action_boards: HashMap::new(),
@@ -429,6 +451,20 @@ impl Shell {
         // The same screen again, or the same failure, changes nothing to draw.
         let changed = updates.iter().any(|u| live.news(u));
         self.apply(updates);
+        let changed = if let Some(live) = &mut self.live
+            && let Some(editor) = &mut live.connection_editor
+        {
+            if self
+                .settings
+                .as_ref()
+                .is_none_or(|state| state.section() != crate::settings::Section::Connections)
+            {
+                editor.discard_hidden(&mut live.client);
+            }
+            editor.poll(&mut live.client, tx) | changed
+        } else {
+            changed
+        };
         let changed = self.composer_tick(now, tx) || changed;
         if self.notes.deliver(now, &self.nav) {
             tx.wake_after(std::time::Duration::from_secs(1));
@@ -500,6 +536,19 @@ impl Shell {
                     };
                 }
                 Update::Sessions { host, sessions } => self.dashboard.listed(host, sessions),
+                Update::PeerTopology { host, .. } => {
+                    self.dashboard.listed(host, &[]);
+                    self.dashboard.homes.retain(|(owner, _), _| owner != host);
+                    self.dashboard.host_left(host);
+                    self.worker_selection.forget_host(host);
+                    if self
+                        .menu
+                        .as_ref()
+                        .is_some_and(|target| target.host == *host)
+                    {
+                        self.menu = None;
+                    }
+                }
                 Update::Failed {
                     host,
                     read: Read::Board { session },
@@ -713,6 +762,11 @@ impl Live {
         for update in updates {
             match update {
                 Update::Connection { host, status } => {
+                    if status.is_none()
+                        && let Some(editor) = &mut self.connection_editor
+                    {
+                        editor.peer_setup_disconnected(&host, &mut self.client);
+                    }
                     if let Some(row) = self
                         .connections
                         .as_mut()
@@ -721,7 +775,65 @@ impl Live {
                         *row = peer_status(row, status.as_ref());
                     }
                 }
+                Update::PeerTopology { host, status } => {
+                    if let Some(editor) = &mut self.connection_editor {
+                        editor.peer_setup_disconnected(&host, &mut self.client);
+                    }
+                    nav.sessions.retain(|session| session.host != host);
+                    self.transcripts.retain(|target, _| target.host != host);
+                    self.transcript_pages
+                        .retain(|target, _| target.host != host);
+                    self.action_boards.retain(|target, _| target.host != host);
+                    if self
+                        .screen
+                        .as_ref()
+                        .is_some_and(|screen| screen.target.host == host)
+                    {
+                        self.screen = None;
+                        self.screen_at = None;
+                    }
+                    let peers = self.connections.get_or_insert_with(BTreeMap::new);
+                    if let Some(status) = status {
+                        if let Some((_, state)) =
+                            nav.hosts.iter_mut().find(|(name, _)| name == &host)
+                        {
+                            *state = HostState::Unavailable;
+                        } else {
+                            nav.hosts.push((host.clone(), HostState::Unavailable));
+                        }
+                        peers.insert(host, status);
+                    } else {
+                        nav.hosts.retain(|(name, _)| name != &host);
+                        peers.remove(&host);
+                    }
+                }
+                Update::ConnectionInventory(inventory) => {
+                    if let Some(editor) = &mut self.connection_editor {
+                        editor.inventory(inventory, &mut self.client);
+                    }
+                }
+                Update::PeerSetupReply {
+                    host,
+                    selector,
+                    id,
+                    rows,
+                } => {
+                    if let Some(editor) = &mut self.connection_editor {
+                        editor.peer_setup_reply(&host, &selector, id, rows);
+                    }
+                }
+                Update::ConnectionReply { id, outcome } => {
+                    if let Some(editor) = &mut self.connection_editor {
+                        editor.reply(&mut self.client, id, outcome);
+                    }
+                }
                 Update::Host { host, status } => {
+                    if host == "local"
+                        && matches!(status, HostStatus::Disconnected | HostStatus::Unsupported)
+                        && let Some(editor) = &mut self.connection_editor
+                    {
+                        editor.disconnected(&mut self.client);
+                    }
                     let state = match status {
                         HostStatus::Ready | HostStatus::RexDown => HostState::Available,
                         HostStatus::Disconnected | HostStatus::Unsupported => {

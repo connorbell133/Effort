@@ -109,16 +109,9 @@ fn bundled_node_helper(entry: &Path, apps: &[PathBuf]) -> Option<Vec<String>> {
     Some(runtime)
 }
 
-/// One relay per connection in `burst.json` `hosts`, as `(name, argv)`: `host-relay.mjs` over the
-/// installed Effort app's gateway, run by that app's runtime. An app without that gateway, or a
-/// preview without the script, gets This Mac only. The packaged app reads no checkout.
-// shortcut: the connections are read once at launch; watch burst.json if adding one should not need a restart.
-pub fn host_relays() -> Option<Vec<(String, Vec<String>)>> {
+/// Find the script and matching gateway used for peer relays.
+pub fn host_relay() -> Option<HostRelay> {
     let home = var("HOME").unwrap_or_default();
-    let names = host_names(&effort_home(var("REX_EFFORT_HOME"), &home));
-    if names.is_empty() {
-        return Some(vec![]);
-    }
     let launcher = std::env::current_exe().ok()?;
     let relay = if bundled() {
         launcher
@@ -158,36 +151,76 @@ pub fn host_relays() -> Option<Vec<(String, Vec<String>)>> {
             String::new(),
         ))
     };
-    if relay.is_none() {
-        eprintln!("This Effort install cannot reach other hosts; showing This Mac only.");
-    }
     let (node, script, gateway, version) = relay?;
-    remote_relays(names, node, &script, &gateway, &version)
+    HostRelay::new(node, &script, &gateway, &version)
 }
 
-fn remote_relays(
-    names: Vec<String>,
-    node: Vec<String>,
-    script: &Path,
-    gateway: &Path,
-    version: &str,
-) -> Option<Vec<(String, Vec<String>)>> {
-    if !script.is_file() || !gateway.join("dist/peers.js").is_file() {
-        eprintln!("This Effort install cannot reach other hosts; showing This Mac only.");
-        return None;
+pub struct HostRelay {
+    prefix: Vec<String>,
+    version: String,
+    committed_helper: bool,
+}
+
+impl HostRelay {
+    fn new(mut node: Vec<String>, script: &Path, gateway: &Path, version: &str) -> Option<Self> {
+        if !script.is_file() || !gateway.join("dist/peers.js").is_file() {
+            return None;
+        }
+        node.extend([script, gateway].map(|path| path.to_string_lossy().into_owned()));
+        Some(Self {
+            prefix: node,
+            version: version.into(),
+            committed_helper: gateway.join("dist/committedConnections.js").is_file(),
+        })
     }
-    Some(
-        names
-            .into_iter()
-            .map(|name| {
-                let mut argv = node.clone();
-                argv.extend([script, gateway].map(|p| p.to_string_lossy().into_owned()));
-                argv.push(name.clone());
-                argv.push(version.to_owned());
-                (name, argv)
-            })
-            .collect(),
-    )
+
+    #[cfg(test)]
+    pub(super) fn fixture(committed_helper: bool) -> Self {
+        Self {
+            prefix: vec![
+                "/bin/sh".into(),
+                "-c".into(),
+                r#"printf '{"connectionStatus":{"state":"up"}}
+'; exec /bin/cat"#
+                    .into(),
+                "test-peer".into(),
+            ],
+            version: "fixture".into(),
+            committed_helper,
+        }
+    }
+
+    pub(super) fn supports_committed(&self) -> bool {
+        self.committed_helper
+    }
+
+    pub fn legacy_argv(&self, name: &str) -> Vec<String> {
+        let mut argv = self.prefix.clone();
+        argv.extend([name.to_owned(), self.version.clone()]);
+        argv
+    }
+
+    pub fn committed_argv(
+        &self,
+        name: &str,
+        selector: &super::connections::Selector,
+    ) -> Option<Vec<String>> {
+        if !self.committed_helper || selector.revision == 0 {
+            return None;
+        }
+        let mut argv = self.legacy_argv(name);
+        argv.extend([
+            "--committed".into(),
+            selector.owner_id.clone(),
+            selector.revision.to_string(),
+        ]);
+        Some(argv)
+    }
+}
+
+pub fn legacy_host_names() -> Vec<String> {
+    let home = var("HOME").unwrap_or_default();
+    host_names(&effort_home(var("REX_EFFORT_HOME"), &home))
 }
 
 /// The first Effort whose bundled gateway can forward ids and replies as they are, which the relay
@@ -230,16 +263,13 @@ fn host_names(effort_home: &Path) -> Vec<String> {
         eprintln!("burst.json is not JSON; showing This Mac only.");
         return vec![];
     };
-    let valid = |name: &&String| {
-        let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
-        name.as_str() != "local"
-            && name.len() <= 32
-            && name.starts_with(plain)
-            && name.chars().all(|c| plain(c) || c == '-')
-    };
     let hosts = settings["hosts"].as_object();
     hosts.map_or(vec![], |hosts| {
-        hosts.keys().filter(valid).cloned().collect()
+        hosts
+            .keys()
+            .filter(|name| super::connections::valid_name(name))
+            .cloned()
+            .collect()
     })
 }
 
@@ -552,18 +582,11 @@ mod tests {
 
         let (script, gateway) = (root.join("relay.mjs"), root.join("gateway"));
         std::fs::write(&script, "").unwrap();
-        let relays = || {
-            remote_relays(
-                host_names(&home),
-                vec!["node".into()],
-                &script,
-                &gateway,
-                "0.1.4",
-            )
-        };
-        assert!(relays().is_none(), "an app from before the gateway");
+        let launcher = || HostRelay::new(vec!["node".into()], &script, &gateway, "0.1.4");
+        assert!(launcher().is_none(), "an app from before the gateway");
         std::fs::create_dir_all(gateway.join("dist")).unwrap();
         std::fs::write(gateway.join("dist/peers.js"), "").unwrap();
+        let legacy = launcher().unwrap();
         let argv = [
             "node".into(),
             script.to_string_lossy().into_owned(),
@@ -571,7 +594,19 @@ mod tests {
             "studio".into(),
             "0.1.4".into(),
         ];
-        assert_eq!(relays().unwrap(), [("studio".to_owned(), argv.to_vec())]);
+        assert_eq!(legacy.legacy_argv("studio"), argv);
+        let selector = super::super::connections::Selector {
+            owner_id: "11111111-1111-4111-8111-111111111111".into(),
+            revision: 7,
+        };
+        assert!(legacy.committed_argv("studio", &selector).is_none());
+        std::fs::write(gateway.join("dist/committedConnections.js"), "").unwrap();
+        let committed = launcher()
+            .unwrap()
+            .committed_argv("studio", &selector)
+            .unwrap();
+        assert_eq!(committed[..5], argv);
+        assert_eq!(committed[5..], ["--committed", &selector.owner_id, "7"]);
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -13,6 +13,7 @@ import { PassThrough } from "node:stream";
 import { createInterface } from "node:readline";
 import test from "node:test";
 import { HostConnection } from "../../packages/gateway/src/peers.ts";
+import { openCommittedConnection } from "../../packages/gateway/src/committedConnections.ts";
 import { bare } from "../../packages/gateway/src/hostIds.ts";
 import { serveBridge } from "../../packages/gateway/src/http.ts";
 import { PENDING } from "../../packages/gateway/src/bridgePolicy.ts";
@@ -72,7 +73,7 @@ async function owner(label) {
   };
 }
 
-function start(name, host, password = host.password) {
+function start(name, host, password = host.password, committedOptions = {}) {
   const input = new PassThrough();
   const output = new PassThrough();
   const frames = [];
@@ -87,6 +88,7 @@ function start(name, host, password = host.password) {
   relay({
     config: { name, url: host.url }, password, version: "0.1.4", HostConnection, bare, input, output,
     exit: () => exited(), log: message => logs.push(message), options: { retryMs: [10] },
+    ...committedOptions,
   });
   const until = async match => {
     for (;;) {
@@ -137,6 +139,79 @@ test("namesakes stay on their own owner, with ids and text as the owner wrote th
   assert.deepEqual((await b.until(f => f.patch)).patch, { effort: "Atlas" });
   assert.deepEqual((await b.until(f => f.event)).event, { event: "transcript.changed", effort: "Atlas", block: "block:a" });
   assert.equal(a.frames.some(f => f.patch || f.event), false);
+});
+
+test("private Setup reads A-B-A on exact committed peers, reject stale selectors, and omit remote actions", { timeout: 5000 }, async t => {
+  const [studio, attic, old] = [await owner("studio"), await owner("attic"), await owner("old")];
+  const home = mkdtempSync(join(tmpdir(), "rune setup peer "));
+  t.after(() => (studio.close(), attic.close(), old.close(), rmSync(home, { recursive: true, force: true })));
+  const ownerId = randomUUID();
+  const rows = [
+    { name: "studio", revision: 1, url: studio.url, password: studio.password },
+    { name: "attic", revision: 1, url: attic.url, password: attic.password },
+    { name: "old", revision: 1, url: old.url, password: old.password },
+  ];
+  const save = () => writeFileSync(join(home, "host-connections.v1.json"),
+    JSON.stringify({ version: 1, ownerId, rows }), { mode: 0o600 });
+  save();
+  let serial = 0;
+  for (const [label, host] of [["studio", studio], ["attic", attic]]) {
+    host.handlers.setupStatus = async (...args) => {
+      host.calls.push(["setupStatus", ...args]);
+      return { checkedAt: "2026-12-13T10:00:00.000Z", items: [{
+        id: "rex", label: label + " Rex", state: "ready", detail: label + " checked",
+        evidence: label + " " + ++serial, required: true,
+        action: { label: "Copy", command: "synthetic command" },
+      }], canManageLinearKey: true, canOpenSetupTerminal: true, linearSource: "none", engineRefreshPending: false };
+    };
+  }
+  const committed = (name, host) => start(name, host, undefined, {
+    committed: true,
+    connect: (_route, options) => openCommittedConnection({ ownerId, name, revision: 1 }, options, home),
+  });
+  const a = committed("studio", studio);
+  const b = committed("attic", attic);
+  const c = committed("old", old);
+  const legacy = start("studio", studio);
+  t.after(() => (a.end(), b.end(), c.end(), legacy.end()));
+  await Promise.all([a.greeted(), b.greeted(), c.greeted(), legacy.greeted()]);
+  for (const link of [a, b]) assert.equal((await link.ask("ping")).result.peerSetupStatus, true);
+  assert.equal((await c.ask("ping")).result.peerSetupStatus, false);
+  assert.equal((await c.ask("peer.setup.read", {})).code, "unsupported_operation");
+  assert.equal((await legacy.ask("ping")).result.peerSetupStatus, false);
+  assert.equal((await legacy.ask("peer.setup.read", {})).code, "unsupported_operation");
+  const read = async (link, label, evidence) => {
+    const { result } = await link.ask("peer.setup.read", {});
+    assert.deepEqual(result, { items: [{ id: "rex", label: label + " Rex", state: "ready",
+      detail: label + " checked", evidence, required: true }] });
+  };
+  await read(a, "studio", "studio 1");
+  await read(b, "attic", "attic 2");
+  await read(a, "studio", "studio 3");
+  assert.deepEqual(studio.calls.filter(c => c[0] === "setupStatus"), [["setupStatus", false], ["setupStatus", false]]);
+  assert.deepEqual(attic.calls.filter(c => c[0] === "setupStatus"), [["setupStatus", false]]);
+  assert.equal(old.calls.some(c => c[0] === "setupStatus"), false);
+  assert.equal((await a.ask("peer.setup.read", { explicit: true })).code, "invalid_request");
+  // A response from the old revision can arrive after the owner replaces it.
+  const setup = studio.handlers.setupStatus;
+  let started, finish;
+  const dispatched = new Promise(resolve => { started = resolve; });
+  const held = new Promise(resolve => { finish = resolve; });
+  studio.handlers.setupStatus = async (...args) => {
+    const answer = await setup(...args);
+    started();
+    await held;
+    return answer;
+  };
+  const late = a.ask("peer.setup.read", {});
+  await dispatched;
+  rows[0].revision = 2;
+  save();
+  finish();
+  assert.equal((await late).code, "host_failed");
+  assert.equal((await a.ask("peer.setup.read", {})).code, "host_failed");
+  assert.equal(studio.calls.filter(c => c[0] === "setupStatus").length, 3);
+  assert.ok(!JSON.stringify([a.frames, b.frames, c.frames, a.logs]).includes(studio.password));
 });
 
 test("changes are read from the named host's bridge and wrapped as the engine answers them", { timeout: 5000 }, async t => {

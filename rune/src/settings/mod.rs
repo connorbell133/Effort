@@ -8,6 +8,7 @@ pub mod appearance;
 pub mod archived;
 mod components;
 mod connections;
+pub(crate) use connections::editing as connection_editor;
 pub mod effort;
 pub mod notifications;
 pub mod setup;
