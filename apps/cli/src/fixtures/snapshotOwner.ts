@@ -52,7 +52,6 @@ export async function assertSnapshotsThroughOwner(t: TestContext, entry: string,
   const server = createServer(socket => {
     sockets.add(socket);
     socket.once("close", () => sockets.delete(socket));
-    socket.on("error", () => {});
     const write = (message: object) => socket.write(JSON.stringify(message) + "\n");
     write({ engine: "typescript", link: "up", version: 1 });
     ownerLines(socket).on("line", line => {

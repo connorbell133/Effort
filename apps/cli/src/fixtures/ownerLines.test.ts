@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { connect, createServer } from "node:net";
+import { connect, createServer, Socket } from "node:net";
 import { ownerLines } from "./ownerLines.ts";
 import test from "node:test";
 
@@ -36,4 +36,14 @@ test("a fixture owner treats a client reset as disconnect after observed complet
   await disconnected;
   assert.deepEqual(errors, ["ECONNRESET"]);
   assert.deepEqual(seen, ['{"op":"board"}']);
+});
+
+test("fixture reader does not suppress unexpected transport or request errors", () => {
+  const socket = new Socket();
+  const lines = ownerLines(socket);
+  const unexpected = Object.assign(new Error("unexpected transport failure"), { code: "EIO" });
+  assert.throws(() => socket.emit("error", unexpected), error => error === unexpected);
+  lines.on("line", line => JSON.parse(line));
+  assert.throws(() => lines.emit("line", "incomplete"), SyntaxError);
+  socket.destroy();
 });
