@@ -19,13 +19,29 @@ const CODE: Icon = Icon {
 
 pub type Dispatch<S> = fn(&mut S, u64, Action, &mut Tx);
 
+fn source_language(path: &str) -> String {
+    let name = path.rsplit('/').next().unwrap_or("").to_ascii_lowercase();
+    let language = match name.as_str() {
+        "dockerfile" | "makefile" => name.as_str(),
+        _ => name
+            .rsplit_once('.')
+            .filter(|(stem, _)| !stem.is_empty())
+            .map_or("text", |(_, ext)| ext),
+    };
+    match language {
+        "mdx" | "mdown" | "mkd" => "markdown".into(),
+        other => other.to_owned(),
+    }
+}
+
 /// The inspector shell owns the File tab and close, focus, and split layout. This renders only
-/// the File body. Use the shared read-only Markdown renderer for `markdown`.
+/// the File body. Both callers use read-only Markdown and source rendering. The first
+/// argument to the source callback is the language of the owner-resolved path.
 pub fn region<S: 'static>(
     inspector: &Inspector,
     p: &Palette,
-    code_font_px: f32,
-    markdown: impl FnOnce(&str) -> El,
+    markdown: impl FnOnce(&str, u64) -> El,
+    source_view: impl FnOnce(&str, &str, u64) -> El,
     dispatch: Dispatch<S>,
 ) -> Option<El> {
     let file = inspector.open.as_ref()?;
@@ -148,20 +164,13 @@ pub fn region<S: 'static>(
         Body::Ready(file_data) => {
             let rendered = file.markdown() && !file.source;
             let inner = match &file_data.content {
-                Content::Text { text: source, .. } if rendered => {
-                    col().w_full().px(16.0).py(12.0).child(markdown(source))
-                }
+                Content::Text { text: source, .. } if rendered => col()
+                    .w_full()
+                    .px(16.0)
+                    .py(12.0)
+                    .child(markdown(source, file.view)),
                 Content::Text { text: source, .. } => col().w_full().px(12.0).py(4.0).child(
-                    text(source)
-                        .w_full()
-                        .font(
-                            TextStyle::new(code_font_px, 400.0)
-                                .lh(code_font_px * 1.375)
-                                .family(Family::Mono),
-                        )
-                        .color(p.fg)
-                        .wrap_anywhere()
-                        .selectable(true),
+                    source_view(&source_language(file.display_path()), source, file.view).w_full(),
                 ),
                 #[cfg(test)]
                 Content::Image(pixels) => {
@@ -270,7 +279,11 @@ fn header<S: 'static>(
             .size(32.0, 24.0)
             .checked(active)
             .fill(if active {
-                if p.dark { p.input.alpha(0.72) } else { p.bg }
+                if p.dark {
+                    p.input.alpha(p.input.a * 0.72)
+                } else {
+                    p.bg
+                }
             } else {
                 p.input.alpha(0.0)
             })
@@ -289,7 +302,7 @@ fn header<S: 'static>(
                 .padding(2.0)
                 .gap(2.0)
                 .radius(8.0)
-                .fill(p.input.alpha(0.4))
+                .fill(p.input.alpha(p.input.a * 0.4))
                 .child(toggle(
                     "file-rendered",
                     "Rendered",

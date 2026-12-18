@@ -137,12 +137,22 @@ fn render(s: &Harness, _: &mut Cx<Harness>) -> El {
             .children(file_inspector::view::region(
                 &s.inspector,
                 &theme::Palette::new(false),
-                13.0,
-                |markdown| {
+                |markdown, _view| {
                     let (heading, rest) = markdown.split_once('\n').unwrap_or((markdown, ""));
                     col()
                         .child(text(heading.trim_start_matches("# ")).font(theme::SM_MEDIUM))
                         .child(text(rest).font(theme::MESSAGE).wrap())
+                },
+                |_language, source, _view| {
+                    text(source)
+                        .w_full()
+                        .font(
+                            rune::tok::TextStyle::new(13.0, 400.0)
+                                .lh(13.0 * 1.375)
+                                .family(rune::tok::Family::Mono),
+                        )
+                        .wrap_anywhere()
+                        .selectable(true)
                 },
                 |s: &mut Harness, view, action, tx: &mut Tx| {
                     tx.instant();

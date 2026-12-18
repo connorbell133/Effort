@@ -72,6 +72,7 @@ pub fn message(
                 block(
                     s,
                     format!("{base}:{ordinal}"),
+                    Surface::Transcript,
                     ordinal,
                     language,
                     code,
@@ -108,6 +109,7 @@ pub fn message(
                 block(
                     s,
                     format!("{base}:{}", fences - 1),
+                    Surface::Transcript,
                     fences - 1,
                     language,
                     &code,
@@ -141,14 +143,21 @@ fn prose(body: &str, key: String, p: &Palette) -> El {
         .color(p.fg)
 }
 
+/// File source uses the same readable code frame, with its own scoped source identity.
+pub(crate) enum Surface {
+    Transcript,
+    File { source_key: Option<String> },
+}
+
 /// `.chat-markdown-codeblock`: `rounded-lg border border-border/70 bg-secondary`, dark
 /// `border-transparent bg-input/32`; its header (`pt-1.5 pr-1.5 pl-3`, the language in
 /// `--contrast-foreground` at 72 %), then the code with `pre`'s `0.8rem 0.9rem` padding,
 /// wrapped (`pre-wrap`, `overflow-wrap: anywhere`) or scrolling sideways.
 #[allow(clippy::too_many_arguments)]
-fn block(
+pub(crate) fn block(
     s: &Shell,
     key: String,
+    surface: Surface,
     ordinal: usize,
     language: &str,
     code: &str,
@@ -156,6 +165,10 @@ fn block(
     to: &str,
     p: &Palette,
 ) -> El {
+    let (surface, source_key) = match surface {
+        Surface::Transcript => ("transcript", None),
+        Surface::File { source_key } => ("File pane", source_key),
+    };
     let wrapped = s.code.wrapped(&key);
     let copied = s.code.copied(&key);
     // A fence's info string is untrusted message text. Include only known language labels
@@ -218,7 +231,7 @@ fn block(
         format!("{key}:wrap"),
         if wrapped { "Disable line wrap" } else { "Wrap lines" },
         format!(
-            "Wraps the long lines of {name} from {to} to the transcript's width; off, the block scrolls sideways. Changes only this window's view."
+            "Wraps the long lines of {name} from {to} to the {surface}'s width; off, the block scrolls sideways. Changes only this window's view."
         ),
         &theme::TEXT_WRAP,
         wrapped,
@@ -265,7 +278,7 @@ fn block(
                 .child(copy),
         );
     let ink = text(code.to_owned())
-        .key(format!("{key}:code"))
+        .key(source_key.unwrap_or_else(|| format!("{key}:code")))
         .font(code_font(s))
         .selectable(true)
         .color(p.fg);

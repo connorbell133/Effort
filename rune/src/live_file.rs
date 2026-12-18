@@ -452,8 +452,7 @@ pub(crate) fn region(s: &Shell, target: &Target, p: &Palette) -> Option<El> {
     crate::file_inspector::view::region(
         &s.live_files.file,
         p,
-        size,
-        |body| {
+        |body, _view| {
             crate::transcript_markdown::view::render::<Shell>(
                 body,
                 target,
@@ -479,6 +478,21 @@ pub(crate) fn region(s: &Shell, target: &Target, p: &Palette) -> Option<El> {
                 },
             )
             .unwrap_or_else(|| prose(body))
+        },
+        |language, body, view| {
+            crate::code_block::view::block(
+                s,
+                format!("{}:{view}", target.key("live-file-source-frame")),
+                crate::code_block::view::Surface::File {
+                    source_key: Some(target.key("file-source-code")),
+                },
+                0,
+                language,
+                body,
+                true,
+                &context,
+                p,
+            )
         },
         Shell::live_file_action,
     )
