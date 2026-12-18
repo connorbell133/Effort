@@ -268,7 +268,7 @@ fn replays_the_navigation_fixture_through_the_window() {
                     );
                 }
                 assert_eq!(
-                    controls.contains(&t.key("dashboard-make-effort")),
+                    node(&nodes, &t.key("dashboard-make-effort")).is_some(),
                     !effort,
                     "step {i}: make-effort"
                 );
@@ -294,7 +294,7 @@ fn replays_the_navigation_fixture_through_the_window() {
             // Only local presentation acts: an effort row's menu trigger, the workspace panel's
             // toggle and its Config disclosure, and burst rows, the dashboard's tabs and Blocks
             // rows (which open a worker), Back and Forward, and
-            // Settings, which reads and writes nothing without an engine.
+            // Settings, Project and New effort, which send nothing without an engine.
             if n["key"].as_str().is_some_and(|k| {
                 [
                     "row-menu:",
@@ -315,6 +315,8 @@ fn replays_the_navigation_fixture_through_the_window() {
                         "history-back",
                         "history-forward",
                         "settings",
+                        "project-scope",
+                        "new-effort",
                     ]
                     .contains(&k)
             }) {
@@ -437,6 +439,8 @@ fn arrow_keys_move_through_the_sidebar_and_return_opens() {
             .map(|n| n["key"].as_str().unwrap_or("").to_owned())
             .collect()
     };
+    assert_eq!(focused(&rt), ["new-effort"]);
+    press(&mut rt, Key::Tab);
     assert_eq!(focused(&rt), ["session:local:atlas"]);
     press(&mut rt, Key::Down);
     press(&mut rt, Key::Down);
@@ -3343,9 +3347,19 @@ for line in sys.stdin:
     let draft = "Private synthetic draft";
     rt.update(|s, _| s.drafts.entry(bw.clone()).or_default().text = draft.into());
     assert_eq!(read(&mut rt, |s| s.send_blocked(&bw)), None);
-    // Apply exactly the invalidation emitted by the owner protocol test: the old selection and
-    // draft cannot activate actions after this selector was removed on the studio connection.
+    // Both namesake hosts hold projected transcript records and action snapshots before the
+    // owner reports ambiguity. Only the now-unaddressable studio selector may be revoked.
     rt.update(|s, _| {
+        let live = s.live.as_mut().unwrap();
+        for (worker, effort) in [(&aw, &a), (&bw, &b)] {
+            live.transcript_pages.insert(worker.clone(), engine::TranscriptPage {
+                records: vec![serde_json::json!({"id":"fixture","role":"assistant","text":"Private fixture"})],
+                whole: true,
+            });
+            live.action_boards.insert(effort.clone(),serde_json::json!({"actions":[]}));
+        }
+        // Apply exactly the invalidation emitted by the owner protocol test: the old selection
+        // and draft cannot activate actions after this selector was removed on the studio connection.
         s.apply(vec![
             engine::Update::Sessions {
                 host: "studio".into(),
@@ -3358,7 +3372,12 @@ for line in sys.stdin:
                 },
                 code: "ambiguous_session".into(),
             },
-        ])
+        ]);
+        let live = s.live.as_ref().unwrap();
+        assert!(!live.transcript_pages.contains_key(&bw));
+        assert!(!live.action_boards.contains_key(&b));
+        assert!(live.transcript_pages.contains_key(&aw));
+        assert!(live.action_boards.contains_key(&a));
     });
     rt.frame(0.0);
     assert!(node(&tree(&rt), &bw.key("worker")).is_none());
@@ -3389,7 +3408,7 @@ for line in sys.stdin:
             id:"Alias".into(),label:Some("Shared label".into()),effort:true,live:true,project:None,project_name:None,last_activity:None,project_lead:false,
         }]},
         engine::Update::Workers { host:"studio".into(),session:"Alias".into(),rows:engine::Rows {
-            workers:vec![engine::WorkerRow { id:"block:worker".into(),name:"Worker A".into(),state:"idle".into(),accepted:false,unfinished:false,since:None,role:Some("agent".into()),transcript:false,cwd:None }],
+            workers:vec![engine::WorkerRow { id:"block:worker".into(),name:"Worker A".into(),state:"idle".into(),accepted:false,unfinished:false,since:None,role:Some("agent".into()),harness:None,transcript:false,cwd:None }],
             inbox:vec![],board:serde_json::json!({"name":"Alias","host":"local","blocks":[{"id":"block:worker","name":"Worker A","role":"agent","state":"idle"}]}),
         }}
     ]));

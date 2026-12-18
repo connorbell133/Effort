@@ -65,7 +65,9 @@ fn read_worker(client: &mut Client, block: &str) -> Value {
                 | Update::ConnectionInventory(_)
                 | Update::ConnectionReply { .. }
                 | Update::Connection { .. }
-                | Update::PeerTopology { .. } => {}
+                | Update::PeerTopology { .. }
+                | Update::ComposerCommands { .. }
+                | Update::ComposerModels { .. } => {}
             }
         }
         if let (true, Some(w), Some(m)) = (ready, &worker, &messages) {
