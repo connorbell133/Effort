@@ -22,10 +22,9 @@ use crate::theme::{self, Palette, SM, SM_MEDIUM, XS, XS_MEDIUM};
 
 // Preserve existing page and provisioning component imports while the presentation implementation
 // lives in its own Settings module. The consumers still attach their own state and actions.
-pub(crate) use super::components::{BASE_SEMIBOLD, group};
+pub(crate) use super::components::{BASE_SEMIBOLD, group, section, setting_row_with};
 pub(super) use super::components::{
-    alert, button, card, input, line, note, section, section_with, setting_row, setting_row_with,
-    switch,
+    alert, button, card, input, line, note, section_with, setting_row, switch,
 };
 
 /// `max-w-4xl`.
@@ -349,6 +348,7 @@ fn nav_item(
             }
         })
         .focusable(true)
+        .press_on_return()
         .focus_ring(2.0, -2.0, p.ring)
         .on_press(move |s: &mut Shell, tx: &mut Tx| s.choose_section(section, tx));
     if current {

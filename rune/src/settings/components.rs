@@ -11,7 +11,7 @@ use crate::theme::{Palette, SM, SM_MEDIUM, XS, XS_MEDIUM};
 pub(crate) const BASE_SEMIBOLD: rune::tok::TextStyle =
     rune::tok::TextStyle::new(16.0, 600.0).lh(24.0);
 /// `SettingsSection`: the title with its action, then the description.
-pub(super) fn section(
+pub(crate) fn section(
     key: String,
     title: &str,
     description: &str,
@@ -190,7 +190,7 @@ pub(super) fn setting_row(
 }
 
 /// [`setting_row`] with a description of its own making.
-pub(super) fn setting_row_with(
+pub(crate) fn setting_row_with(
     key: String,
     title: &str,
     description: Option<El>,

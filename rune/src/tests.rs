@@ -3188,6 +3188,7 @@ fn the_dashboard_shows_owners_and_binds_archive_to_its_preview() {
     }));
 }
 
+mod control_operability;
 mod navigation;
 mod sidebar;
 
@@ -3817,7 +3818,7 @@ for line in sys.stdin:
     // the original draft remains available for the human to send explicitly.
     rt.update(|s, _| s.apply(vec![
         engine::Update::Sessions {host:"studio".into(),sessions:vec![engine::SessionRow {
-            id:"Alias".into(),label:Some("Shared label".into()),effort:true,live:true,project:None,project_name:None,last_activity:None,project_lead:false,
+            id:"Alias".into(),label:Some("Shared label".into()),effort:true,live:true,project:None,project_name:None,last_activity:None,project_lead:false,signals:Default::default(),
         }]},
         engine::Update::Workers { host:"studio".into(),session:"Alias".into(),rows:engine::Rows {
             workers:vec![engine::WorkerRow { id:"block:worker".into(),name:"Worker A".into(),state:"idle".into(),accepted:false,unfinished:false,since:None,role:Some("agent".into()),harness:None,transcript:false,cwd:None }],
