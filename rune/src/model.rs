@@ -65,11 +65,11 @@ pub fn item_key(purpose: &str, target: &Target, item: &str) -> String {
     encode_key(purpose, &ids)
 }
 
-pub(crate) fn encode_key<'a>(purpose: &str, ids: impl IntoIterator<Item = &'a String>) -> String {
+pub(crate) fn encode_key(purpose: &str, ids: impl IntoIterator<Item = impl AsRef<str>>) -> String {
     let mut key = purpose.to_owned();
     for id in ids {
         key.push(':');
-        for c in id.chars() {
+        for c in id.as_ref().chars() {
             match c {
                 '%' => key.push_str("%25"),
                 ':' => key.push_str("%3A"),

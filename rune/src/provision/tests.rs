@@ -289,7 +289,8 @@ fn recent_directories_follow_live_local_boards_and_can_be_picked_without_launchi
     assert_eq!(picked["value"], "/fixture/atlas/primary");
     assert!(node(&tree(&rt), "new-effort-recent-options").is_none());
 
-    act(&mut rt, "new-effort-recent-folders", Action::Click);
+    act(&mut rt, "new-effort-dir", Action::Click);
+    assert!(node(&tree(&rt), "new-effort-recent-options").is_some());
     crate::tests::press(&mut rt, rune::Key::Escape);
     assert!(node(&tree(&rt), "new-effort-recent-options").is_none());
     assert_eq!(
@@ -303,8 +304,22 @@ fn recent_directories_follow_live_local_boards_and_can_be_picked_without_launchi
     });
     rt.frame(0.0);
     let nodes = tree(&rt);
-    assert!(node(&nodes, "new-effort-recent:/fixture/atlas/tools").is_some());
-    assert!(node(&nodes, "new-effort-recent:/fixture/atlas/primary").is_none());
+    assert!(node(&nodes, "new-effort-recent:local:%2Ffixture%2Fatlas%2Ftools").is_some());
+    assert!(
+        node(
+            &nodes,
+            "new-effort-recent:local:%2Ffixture%2Fatlas%2Fprimary"
+        )
+        .is_none()
+    );
+    assert_eq!(
+        node(
+            &nodes,
+            "new-effort-recent:local:%2Ffixture%2Fatlas%2Ftools%3A100%25"
+        )
+        .unwrap()["description"],
+        "Use /fixture/atlas/tools:100% on This Mac as the working directory."
+    );
     assert!(read(&mut rt, |s| s
         .recent_folders()
         .iter()

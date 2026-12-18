@@ -237,7 +237,7 @@ fn field_input(
 }
 
 fn folder_option_key(path: &str) -> String {
-    format!("new-effort-recent:{path}")
+    crate::model::encode_key("new-effort-recent", ["local", path])
 }
 
 fn working_directory(s: &Shell, p: &Palette) -> El {
@@ -285,50 +285,19 @@ fn working_directory(s: &Shell, p: &Palette) -> El {
             true
         })
         .child(
-            row()
-                .key("new-effort-dir-control")
-                .child(
-                    input
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .pr(30.0)
-                        .placeholder("Type a path, or pick a recent folder", p.muted)
-                        .on_press(|s: &mut Shell| s.provision.recent_menu = true)
-                        .on_key_preview(move |s: &mut Shell, event, tx: &mut Tx| {
-                            if event.key != Key::Down || event.mods != Mods::default() {
-                                return false;
-                            }
-                            let Some(first) = &first else { return false };
-                            s.provision.recent_menu = true;
-                            tx.focus_when_shown(first.clone(), true);
-                            true
-                        }),
-                )
-                .child(
-                    action_surface(
-                        "new-effort-recent-folders",
-                        "Recent working directories",
-                        "Show matching folders from live efforts on this Mac.",
-                        !options.is_empty(),
-                        p,
-                    )
-                    .expanded(expanded)
-                    .pin(Some(2.0), Some(2.0), None, None)
-                    .size(24.0, 24.0)
-                    .center()
-                    .px(0.0)
-                    .child(
-                        icon(&theme::CHEVRON_DOWN, 14.0)
-                            .color(p.muted)
-                            .a11y_hidden(),
-                    )
-                    .on_press(|s: &mut Shell, tx: &mut Tx| {
-                        s.provision.recent_menu = !s.provision.recent_menu;
-                        if s.provision.recent_menu {
-                            tx.focus_when_shown("new-effort-dir", false);
-                        }
-                    }),
-                ),
+            input
+                .placeholder("Type a path, or pick a recent folder", p.muted)
+                .expanded(expanded)
+                .on_press(|s: &mut Shell| s.provision.recent_menu = true)
+                .on_key_preview(move |s: &mut Shell, event, tx: &mut Tx| {
+                    if event.key != Key::Down || event.mods != Mods::default() {
+                        return false;
+                    }
+                    let Some(first) = &first else { return false };
+                    s.provision.recent_menu = true;
+                    tx.focus_when_shown(first.clone(), true);
+                    true
+                }),
         )
         .children(expanded.then(|| {
             col()
@@ -337,7 +306,7 @@ fn working_directory(s: &Shell, p: &Palette) -> El {
                 .label("Recent working directories")
                 .focus_group()
                 .focus_group_wrap(false)
-                .anchored_fit("new-effort-dir-control", Side::Bottom, Align::Start, 4.0)
+                .anchored_fit("new-effort-dir", Side::Bottom, Align::Start, 4.0)
                 .anchored_round()
                 .w_full()
                 .max_h(208.0)
@@ -352,7 +321,7 @@ fn working_directory(s: &Shell, p: &Palette) -> El {
                     action_surface(
                         folder_option_key(path),
                         path,
-                        "Use this recent working directory.",
+                        format!("Use {path} on This Mac as the working directory."),
                         true,
                         p,
                     )
@@ -361,7 +330,7 @@ fn working_directory(s: &Shell, p: &Palette) -> El {
                     .h(28.0)
                     .child(
                         text(path.to_owned())
-                            .font(XS)
+                            .font(XS.mono())
                             .color(p.fg)
                             .truncate()
                             .a11y_hidden(),

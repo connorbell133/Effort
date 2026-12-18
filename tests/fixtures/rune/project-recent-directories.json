@@ -7,6 +7,7 @@
         { "id": "block:lead", "name": "Lead", "role": "orchestrator", "state": "idle", "cwd": "/fixture/atlas/primary/", "since": "2026-12-01T00:00:00Z" },
         { "id": "block:shell", "name": "Shell", "role": "shell", "state": "idle", "cwd": "/fixture/atlas/tools", "since": "2026-12-15T00:00:00Z" },
         { "id": "block:service", "name": "Service", "role": "service", "state": "idle", "cwd": "/fixture/atlas/primary", "since": "2026-12-14T00:00:00Z" },
+        { "id": "block:special", "name": "Special", "role": "shell", "state": "idle", "cwd": "/fixture/atlas/tools:100%", "since": "2026-12-12T00:00:00Z" },
         { "id": "block:burst", "name": "Burst", "role": "agent", "state": "idle", "cwd": "/fixture/atlas/burst", "since": "2026-12-17T00:00:00Z" }
       ]
     },
@@ -30,5 +31,5 @@
       ]
     }
   ],
-  "expected": ["/fixture/atlas", "/fixture/atlas/primary", "/fixture/atlas/tools", "/fixture/other/primary", "/fixture/other/service"]
+  "expected": ["/fixture/atlas", "/fixture/atlas/primary", "/fixture/atlas/tools", "/fixture/atlas/tools:100%", "/fixture/other/primary", "/fixture/other/service"]
 }
