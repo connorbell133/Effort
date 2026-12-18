@@ -66,7 +66,7 @@ pub(super) fn page(shell: &Shell, compact: bool, p: &Palette) -> El {
         peers
             .iter()
             .map(|(host, status)| {
-                let actions = editing::row_actions(shell, host, p);
+                let actions = editing::row_actions(shell, host, compact, p);
                 environment(host, status, actions, compact, p)
             })
             .collect()

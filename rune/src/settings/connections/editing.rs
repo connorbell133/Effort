@@ -2,18 +2,18 @@
 
 use std::time::{Duration, Instant};
 
-use rune::{El, Tx, col, row, text};
+use rune::{BackdropBlur, El, Shadow, Tx, col, el, icon, row, text};
 
 use super::editor::{self, Change, Editor};
 use crate::Shell;
 use crate::engine::connections::{
-    Inventory, Snapshot,
+    Inventory, Selector, Snapshot,
     editing::{Outcome, Scope},
 };
 use crate::engine::recovery::connection_request_id;
 use crate::engine::transport::Client;
 use crate::settings::view::button;
-use crate::theme::{Palette, XS};
+use crate::theme::{self, Palette, SM, XS};
 
 const WAIT: Duration = Duration::from_secs(12);
 const ADD: &str = "connections-local-add";
@@ -26,6 +26,13 @@ pub(crate) struct EditorState {
     source: Option<Snapshot>,
     state: Status,
     refreshing: bool,
+    menu: Option<RowMenu>,
+}
+
+/// The owner and revision presented when the menu opened. Never act on a replacement row.
+struct RowMenu {
+    name: String,
+    selector: Selector,
 }
 
 #[derive(Default)]
@@ -67,6 +74,7 @@ impl EditorState {
     pub(crate) fn discard_hidden(&mut self) {
         self.draft = None;
         self.source = None;
+        self.menu = None;
     }
 
     pub(crate) fn disconnected(&mut self) {
@@ -111,13 +119,18 @@ impl EditorState {
     }
 
     pub(crate) fn poll(&mut self, client: &mut Client, tx: &mut Tx) -> bool {
+        let stale_menu = self.menu.is_some() && self.menu_host(client).is_none();
+        if stale_menu {
+            self.menu = None;
+            tx.focus(super::CHECK, false);
+        }
         let Status::Waiting { id, deadline, .. } = &self.state else {
-            return false;
+            return stale_menu;
         };
         let remaining = deadline.saturating_duration_since(Instant::now());
         if !remaining.is_zero() {
             tx.wake_after(remaining);
-            return false;
+            return stale_menu;
         }
         let id = *id;
         client.end_connection_wait(id);
@@ -135,10 +148,88 @@ impl EditorState {
             && matches!(self.state, Status::Idle | Status::Notice { .. })
     }
 
+    fn menu_host(&self, client: &Client) -> Option<editor::SavedHost> {
+        if !self.available(client) || self.draft.is_some() {
+            return None;
+        }
+        let selected = self.menu.as_ref()?;
+        let snapshot = self.snapshot.as_ref()?;
+        let host = snapshot.saved_host(&selected.name)?;
+        (snapshot.owner_id == selected.selector.owner_id
+            && host.revision == selected.selector.revision)
+            .then_some(host)
+    }
+
+    fn toggle_menu(&mut self, name: &str, selector: &Selector, client: &Client, tx: &mut Tx) {
+        if !self.available(client) || self.draft.is_some() {
+            return;
+        }
+        let Some(snapshot) = self.snapshot.as_ref() else {
+            return;
+        };
+        let Some(host) = snapshot.saved_host(name) else {
+            return;
+        };
+        if snapshot.owner_id != selector.owner_id || host.revision != selector.revision {
+            return;
+        }
+        if self
+            .menu
+            .as_ref()
+            .is_some_and(|menu| menu.name == name && menu.selector == *selector)
+        {
+            self.close_menu(tx);
+        } else {
+            self.menu = Some(RowMenu {
+                name: name.to_owned(),
+                selector: selector.clone(),
+            });
+        }
+    }
+
+    fn close_menu(&mut self, tx: &mut Tx) {
+        if let Some(menu) = self.menu.take() {
+            tx.focus(more_key(&menu.name), true);
+        }
+    }
+
+    fn open_menu_action(
+        &mut self,
+        name: &str,
+        selector: &Selector,
+        remove: bool,
+        client: &Client,
+        tx: &mut Tx,
+    ) {
+        if self
+            .menu
+            .as_ref()
+            .is_none_or(|menu| menu.name != name || menu.selector != *selector)
+        {
+            return;
+        }
+        let host = self.menu_host(client);
+        self.menu = None;
+        if let Some(host) = host {
+            self.open(
+                if remove {
+                    Change::Remove(host)
+                } else {
+                    Change::Edit(host)
+                },
+                client,
+                tx,
+            );
+        } else {
+            tx.focus(super::CHECK, false);
+        }
+    }
+
     fn open(&mut self, change: Change, client: &Client, tx: &mut Tx) {
         if !self.available(client) || self.draft.is_some() {
             return;
         }
+        self.menu = None;
         self.source = self.snapshot.clone();
         let draft = Editor::new(change);
         tx.focus(format!("{}-dialog", draft.scope()), false);
@@ -148,7 +239,20 @@ impl EditorState {
 
     fn cancel(&mut self, tx: &mut Tx) {
         if let Some(draft) = self.draft.take() {
-            tx.focus(draft.scope(), true);
+            let opener = if draft.scope() == ADD {
+                ADD.to_owned()
+            } else if self.snapshot.as_ref().is_some_and(|snapshot| {
+                snapshot.saved_host(&draft.confirmed_name()).is_some()
+                    && self
+                        .source
+                        .as_ref()
+                        .is_some_and(|source| source.owner_id == snapshot.owner_id)
+            }) {
+                more_key(&draft.confirmed_name())
+            } else {
+                super::CHECK.to_owned()
+            };
+            tx.focus(opener, true);
         }
         self.source = None;
     }
@@ -267,67 +371,202 @@ pub(super) fn add(s: &Shell, p: &Palette) -> Option<El> {
         }))
 }
 
-pub(super) fn row_actions(s: &Shell, name: &str, p: &Palette) -> Option<El> {
-    let live = s.live.as_ref()?;
-    let state = live.connection_editor.as_ref()?;
-    if !live.client.connection_editing_available() {
-        return None;
-    }
-    let host = state.snapshot.as_ref()?.saved_host(name)?;
-    let key = format!("connections-local-host-{name}");
-    let revision = host.revision;
-    let action = |remove: bool| {
-        let action_name = if remove { "remove" } else { "edit" };
-        let label = if remove { "Remove" } else { "Edit" };
-        let host = name.to_owned();
-        let help = if remove {
-            format!(
-                "Review removal of {host} from this Mac and deletion of its saved bridge password."
-            )
-        } else {
-            format!(
-                "Review changes to {host}’s address and saved bridge password, based on revision {revision}."
-            )
-        };
-        button(format!("{key}-{action_name}"), label, help, p)
-            .label(format!("{label} {host}"))
-            .disabled(!state.available(&live.client))
-            .on_press(move |s: &mut Shell, tx: &mut Tx| {
-                if let Some(live) = &mut s.live
-                    && let Some(state) = &mut live.connection_editor
-                    && let Some(host) = state
-                        .snapshot
-                        .as_ref()
-                        .and_then(|snap| snap.saved_host(&host))
-                {
-                    state.open(
-                        if remove {
-                            Change::Remove(host)
-                        } else {
-                            Change::Edit(host)
-                        },
-                        &live.client,
-                        tx,
-                    );
-                }
-            })
-    };
+fn more_key(host: &str) -> String {
+    format!("connections-local-host-{host}-more")
+}
+
+fn revision_text(host: &editor::SavedHost) -> String {
     let saved = if host.password_saved {
         "Bridge password saved"
     } else {
         "No bridge password saved"
     };
+    format!("Revision {} · {saved}", host.revision)
+}
+
+pub(super) fn row_actions(s: &Shell, name: &str, compact: bool, p: &Palette) -> Option<El> {
+    let live = s.live.as_ref()?;
+    let state = live.connection_editor.as_ref()?;
+    if !live.client.connection_editing_available() {
+        return None;
+    }
+    let snapshot = state.snapshot.as_ref()?;
+    let host = snapshot.saved_host(name)?;
+    let selector = Selector {
+        owner_id: snapshot.owner_id.clone(),
+        revision: host.revision,
+    };
+    let saved = revision_text(&host);
+    let open = state
+        .menu_host(&live.client)
+        .is_some_and(|host| host.name == name);
+    let more = more_key(name);
+    let name = name.to_owned();
+    let target = name.clone();
+    let size = if compact { 28.0 } else { 24.0 };
+    Some(
+        row()
+            .size(size, size)
+            // The noninteractive saved state keeps its original AX identity. The same information
+            // appears on the overflow tooltip and in the edit dialog, without widening the row.
+            .child(
+                text(saved.clone())
+                    .key(format!("connections-local-host-{name}-revision"))
+                    .description(format!("Saved state for {name} on this Mac."))
+                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .truncate()
+                    .font(XS)
+                    .color(rune::Color::TRANSPARENT),
+            )
+            .child(
+                row()
+                    .key(more)
+                    .role("button")
+                    .label(format!("More actions for {name}"))
+                    .description(format!(
+                        "Opens available actions for {name} on this Mac. {saved}."
+                    ))
+                    .help(saved)
+                    .expanded(open)
+                    .focusable(true)
+                    .press_on_return()
+                    .focus_ring(2.0, -2.0, p.ring)
+                    .size(size, size)
+                    .center()
+                    .radius(8.0)
+                    .fill(if open {
+                        p.accent
+                    } else {
+                        rune::Color::TRANSPARENT
+                    })
+                    .hover_fill(p.accent)
+                    .child(
+                        icon(&theme::ELLIPSIS, 14.0)
+                            .color(if open { p.fg } else { p.muted })
+                            .a11y_hidden(),
+                    )
+                    .disabled(!state.available(&live.client))
+                    .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                        if let Some(live) = &mut s.live
+                            && let Some(state) = &mut live.connection_editor
+                        {
+                            state.toggle_menu(&target, &selector, &live.client, tx);
+                        }
+                    }),
+            ),
+    )
+}
+
+fn actions_menu(s: &Shell, window: f32, p: &Palette) -> Option<El> {
+    let live = s.live.as_ref()?;
+    let state = live.connection_editor.as_ref()?;
+    let host = state.menu_host(&live.client)?;
+    let name = &host.name;
+    let key = format!("connections-local-host-{name}");
+    let compact = window < 640.0;
+    let text_style = if compact {
+        rune::tok::TextStyle::new(16.0, 400.0).lh(24.0)
+    } else {
+        SM
+    };
+    let action = |remove: bool| {
+        let target = name.to_owned();
+        let selector = state
+            .menu
+            .as_ref()
+            .expect("validated menu")
+            .selector
+            .clone();
+        let (kind, label, caption, help, tone) = if remove {
+            (
+                "remove",
+                format!("Remove {name}"),
+                "Remove from this Effort",
+                format!(
+                    "Review removal of {name} from this Mac and deletion of its saved bridge password."
+                ),
+                p.destructive,
+            )
+        } else {
+            (
+                "edit",
+                format!("Edit {name}"),
+                "Edit connection…",
+                format!(
+                    "Review changes to {name}’s address and saved bridge password, based on revision {}.",
+                    host.revision
+                ),
+                p.fg,
+            )
+        };
+        let item = row()
+            .key(format!("{key}-{kind}"))
+            .role("menuitem")
+            .label(label)
+            .description(help)
+            .focusable(true)
+            .press_on_return()
+            .no_focus_ring()
+            .focus_fill(p.accent)
+            .hover_fill(p.accent)
+            .min_h(if compact { 32.0 } else { 28.0 })
+            .px(8.0)
+            .py(4.0)
+            .gap(8.0)
+            .center_y()
+            .radius(4.0)
+            .children((!remove).then(|| {
+                icon(&theme::PENCIL, if compact { 18.0 } else { 16.0 })
+                    .color(p.muted.alpha(0.8))
+                    .mx(-2.0)
+                    .a11y_hidden()
+            }))
+            .child(text(caption).font(text_style).color(tone).a11y_hidden())
+            .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                if let Some(live) = &mut s.live
+                    && let Some(state) = &mut live.connection_editor
+                {
+                    state.open_menu_action(&target, &selector, remove, &live.client, tx);
+                }
+            });
+        if remove { item } else { item.autofocus() }
+    };
     Some(
         col()
-            .gap(4.0)
-            .child(row().gap(6.0).child(action(false)).child(action(true)))
-            .child(
-                text(format!("Revision {revision} · {saved}"))
-                    .key(format!("{key}-revision"))
-                    .description(format!("Saved state for {name} on this Mac."))
-                    .font(XS)
-                    .color(p.muted),
-            ),
+            .key(format!("{key}-menu"))
+            .role("menu")
+            .label(format!("More actions for {name}"))
+            .focus_group()
+            .anchored(more_key(name), rune::Side::Bottom, rune::Align::End, 4.0)
+            .anchored_round()
+            .modal_tx(true, |s: &mut Shell, tx: &mut Tx| {
+                if let Some(state) = s
+                    .live
+                    .as_mut()
+                    .and_then(|live| live.connection_editor.as_mut())
+                {
+                    state.close_menu(tx);
+                }
+            })
+            .min_w(160.0_f32.min((window - 32.0).max(0.0)))
+            .max_w((window - 32.0).max(0.0))
+            .padding(4.0)
+            .radius(8.0)
+            .backdrop_blur(BackdropBlur::new(12.0).saturate(1.14))
+            .fill(p.popover)
+            .border(1.0, p.popover_border)
+            .border_layout()
+            .box_shadow(Shadow {
+                x: 0.0,
+                y: if p.dark { 18.0 } else { 16.0 },
+                blur: if p.dark { 44.0 } else { 40.0 },
+                spread: -18.0,
+                color: rune::Color::BLACK.alpha(if p.dark { 0.8 } else { 0.55 }),
+                inset: false,
+            })
+            .child(action(false))
+            .child(el().h(1.0).mx(8.0).my(4.0).fill(p.border).a11y_hidden())
+            .child(action(true)),
     )
 }
 
@@ -472,7 +711,9 @@ pub(crate) fn overlay(s: &Shell, width: f32, p: &Palette) -> Option<El> {
         return None;
     }
     let state = s.live.as_ref()?.connection_editor.as_ref()?;
-    let draft = state.draft.as_ref()?;
+    let Some(draft) = state.draft.as_ref() else {
+        return actions_menu(s, width, p);
+    };
     let expected = state
         .source
         .as_ref()
@@ -573,6 +814,11 @@ mod tests {
         act(rt, key, Action::Click);
     }
 
+    fn row_action(rt: &mut Runtime<Shell>, host: &str, action: &str) {
+        click(rt, &format!("{host}-more"));
+        click(rt, &format!("{host}-{action}"));
+    }
+
     fn type_value(rt: &mut Runtime<Shell>, key: &str, value: &str) {
         assert!(
             rt.accessibility_action(key, Action::SetValue, Some(ActionData::Value(value.into()))),
@@ -618,8 +864,25 @@ mod tests {
         let more = node(&nodes, &trigger).expect("the row has one More actions button");
         assert_eq!(more["name"], "More actions for studio");
         assert!(more["description"].as_str().unwrap().contains("Revision 1"));
-        assert!(more["description"].as_str().unwrap().contains("Bridge password saved"));
+        assert!(
+            more["description"]
+                .as_str()
+                .unwrap()
+                .contains("Bridge password saved")
+        );
         assert!(has_state(&more, "collapsed"));
+        let revision =
+            node(&nodes, &format!("{STUDIO}-revision")).expect("saved state stays accessible");
+        assert_eq!(revision["name"], "Revision 1 · Bridge password saved");
+        assert_eq!(
+            revision["description"],
+            "Saved state for studio on this Mac."
+        );
+        assert!(
+            !revision["actions"]
+                .as_array()
+                .is_some_and(|actions| actions.iter().any(|action| action == "click"))
+        );
         assert_eq!(rect(&rt, &trigger)[2..], [24.0, 24.0]);
         assert!(node(&nodes, &edit).is_none() && node(&nodes, &remove).is_none());
 
@@ -635,8 +898,18 @@ mod tests {
         assert_eq!(remove_node["role"], "menu-item");
         assert_eq!(edit_node["name"], "Edit studio");
         assert_eq!(remove_node["name"], "Remove studio");
-        assert!(edit_node["description"].as_str().unwrap().contains("revision 1"));
-        assert!(remove_node["description"].as_str().unwrap().contains("studio"));
+        assert!(
+            edit_node["description"]
+                .as_str()
+                .unwrap()
+                .contains("revision 1")
+        );
+        assert!(
+            remove_node["description"]
+                .as_str()
+                .unwrap()
+                .contains("studio")
+        );
         assert!(has_state(&edit_node, "focused"));
         assert_eq!(rect(&rt, &edit)[3], 28.0);
         assert_eq!(rect(&rt, &remove)[3], 28.0);
@@ -663,6 +936,35 @@ mod tests {
         assert!(node(&nodes, &format!("{edit}-confirm")).is_none());
         click(&mut rt, &format!("{edit}-cancel"));
         assert!(has_state(&node(&tree(&rt), &trigger).unwrap(), "focused"));
+
+        rt.update(|s, _| {
+            let state = s.live.as_mut().unwrap().connection_editor.as_mut().unwrap();
+            state.state = Status::Notice {
+                host: "studio".into(),
+                expected: 1,
+                outcome: Outcome::Committed(2),
+            };
+        });
+        rt.frame(0.0);
+        press(&mut rt, Key::Enter);
+        press(&mut rt, Key::Escape);
+        rt.settle_all();
+        rt.frame(0.0);
+        assert!(node(&tree(&rt), &format!("{STUDIO}-result-status")).is_some());
+
+        // Replacing the owner while its menu is open must not send a stale row action to the replacement.
+        click(&mut rt, &trigger);
+        rt.update(|s, tx| {
+            let live = s.live.as_mut().unwrap();
+            let state = live.connection_editor.as_mut().unwrap();
+            let original = state.menu.as_ref().expect("studio menu").selector.clone();
+            state.snapshot.as_mut().unwrap().owner_id = connection_request_id().unwrap();
+            state.open_menu_action("studio", &original, false, &live.client, tx);
+            assert!(state.draft.is_none() && state.menu.is_none());
+            assert!(matches!(state.state, Status::Notice { .. }));
+        });
+        rt.frame(0.0);
+        assert!(node(&tree(&rt), &format!("{edit}-dialog")).is_none());
     }
 
     #[test]
@@ -671,7 +973,7 @@ mod tests {
         let stage = Stage::new();
         let mut rt = stage.window(&["--ambiguous", "--unknown-lookup"]);
         let old_pid = pid(&mut rt, "studio");
-        click(&mut rt, &format!("{STUDIO}-edit"));
+        row_action(&mut rt, STUDIO, "edit");
         let address = format!("{STUDIO}-edit-address");
         type_value(&mut rt, &address, "http://outside.example");
         assert!(node(&tree(&rt), &format!("{STUDIO}-edit-address-error")).is_some());
@@ -732,7 +1034,7 @@ mod tests {
         let spare_pid = pid(&mut rt, "spare");
 
         let edit = format!("{STUDIO}-edit");
-        click(&mut rt, &edit);
+        row_action(&mut rt, STUDIO, "edit");
         click(&mut rt, &format!("{edit}-forget"));
         click(&mut rt, &format!("{edit}-review"));
         click(&mut rt, &format!("{edit}-confirm"));
@@ -740,22 +1042,22 @@ mod tests {
         assert!(node(&tree(&rt), &format!("{STUDIO}-conflict-status")).is_some());
         assert_eq!(pid(&mut rt, "spare"), spare_pid);
 
-        click(&mut rt, &edit);
+        row_action(&mut rt, STUDIO, "edit");
         click(&mut rt, &format!("{edit}-forget"));
         click(&mut rt, &format!("{edit}-keep"));
         click(&mut rt, &format!("{edit}-review"));
         click(&mut rt, &format!("{edit}-confirm"));
         revision(&mut rt, STUDIO, 3, true);
-        click(&mut rt, &edit);
+        row_action(&mut rt, STUDIO, "edit");
         click(&mut rt, &format!("{edit}-forget"));
         click(&mut rt, &format!("{edit}-review"));
         click(&mut rt, &format!("{edit}-confirm"));
         revision(&mut rt, STUDIO, 4, false);
 
-        click(&mut rt, &format!("{STUDIO}-remove"));
+        row_action(&mut rt, STUDIO, "remove");
         click(&mut rt, &format!("{STUDIO}-remove-cancel"));
         assert!(node(&tree(&rt), STUDIO).is_some());
-        click(&mut rt, &format!("{STUDIO}-remove"));
+        row_action(&mut rt, STUDIO, "remove");
         click(&mut rt, &format!("{STUDIO}-remove-confirm"));
         pump(&mut rt, "only studio was removed", |nodes| {
             node(nodes, STUDIO).is_none()
