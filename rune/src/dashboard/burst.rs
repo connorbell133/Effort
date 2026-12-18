@@ -128,6 +128,19 @@ impl Shell {
                     burst.error = Some(format!("The owner could not check the burst ({code})."));
                     burst.check = None;
                 }
+                Update::Failed {
+                    host,
+                    read: Read::Board { session },
+                    code,
+                } if &target.host == host
+                    && &target.session == session
+                    && code == "ambiguous_session" =>
+                {
+                    burst.profiles.clear();
+                    burst.profile = None;
+                    burst.check = None;
+                    burst.error = Some("The owner no longer has a unique effort selector. Reopen Burst after the effort is available again.".into());
+                }
                 Update::Host { host, status }
                     if &target.host == host && *status != crate::engine::HostStatus::Ready =>
                 {

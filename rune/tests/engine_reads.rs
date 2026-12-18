@@ -974,3 +974,54 @@ fn burst_reads_are_owner_scoped_and_refused_plans_cannot_be_ready() {
         matches!(&updates[..], [Update::BurstChecked {host, session, profile, checked}] if host == "studio" && session == "Atlas" && profile == "backend" && checked.problems.contains(&"Owner refusal".to_owned()) && checked.problems.contains(&"Unavailable skill: test-skill".to_owned()))
     );
 }
+
+#[test]
+fn ambiguous_owner_rejects_dashboard_reads_and_drops_their_late_answers() {
+    let mut reads = Reads::new(["local".into(), "studio".into()]);
+    let ops = [
+        "portfolio",
+        "board",
+        "upkeep.preview",
+        "effort.diagnosis",
+        "profiles",
+        "burst.check",
+    ];
+    let local = connect(&mut reads, "local", &ops);
+    let studio = connect(&mut reads, "studio", &ops);
+    assert!(reads.read_preview("local", "Same", "sweep").is_empty());
+    assert!(reads.read_preview("local", "Same", "doctor").is_empty());
+    assert!(reads.burst_profiles("local", "Same").is_empty());
+    assert!(reads.burst_check("local", "Same", "backend").is_empty());
+    let pending = sent(&mut reads);
+    assert_eq!(pending.len(), 4);
+    let ambiguous = json!([{"name":"Same","effort":true,"live":true},{"name":"Same","effort":true,"live":true}]);
+    let updates = reply(&mut reads, "local", id_of(&local, "portfolio"), ambiguous);
+    assert!(updates.iter().any(|u|matches!(u,Update::Failed{read:Read::Board{session},code,..} if session=="Same"&&code=="ambiguous_session")));
+    for (host, frame) in pending {
+        assert_eq!(host, "local");
+        assert!(reply(&mut reads, &host, frame["id"].as_u64().unwrap(), json!({})).is_empty());
+    }
+    for updates in [
+        reads.read_preview("local", "Same", "sweep"),
+        reads.read_preview("local", "Same", "doctor"),
+        reads.burst_profiles("local", "Same"),
+        reads.burst_check("local", "Same", "backend"),
+    ] {
+        assert!(
+            matches!(updates.as_slice(),[Update::Failed{host,code,..}] if host=="local"&&code=="ambiguous_session")
+        );
+    }
+    assert!(sent(&mut reads).is_empty());
+    reply(
+        &mut reads,
+        "studio",
+        id_of(&studio, "portfolio"),
+        json!([{"name":"Same","effort":true,"live":true}]),
+    );
+    sent(&mut reads);
+    assert!(reads.burst_profiles("studio", "Same").is_empty());
+    assert!(reads.burst_check("studio", "Same", "backend").is_empty());
+    let independent = sent(&mut reads);
+    assert_eq!(independent.len(), 2);
+    assert!(independent.iter().all(|(h, _)| h == "studio"));
+}

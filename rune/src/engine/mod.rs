@@ -122,6 +122,8 @@ impl Read {
             | Self::Transcript { session, .. }
             | Self::Screen { session, .. }
             | Self::Preview { session, .. }
+            | Self::Profiles { session }
+            | Self::BurstCheck { session, .. }
             | Self::Diff { session, .. }
             | Self::Archived { session } => Some(session),
             Self::ArchiveTranscript { target, .. } => Some(&target.session),
