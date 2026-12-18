@@ -32,6 +32,7 @@ import { finishWorkerEnvironment } from "./workflowEnvironment.ts";
 import { startStandaloneQueue, type QueueScheduler } from "./queue.ts";
 import { checkBurstInWorker } from "./burstCheckWorker.ts";
 import { authorizeTerminalAttach } from "./terminalAttach.ts";
+import { lookupRunWindow } from "./runWindow.ts";
 import { callerBurstCheckInput, callerBurstCreateInput, callerBurstResolveInput, callerBurstSelection } from "./callerBurst.ts";
 import { traceOperation } from "../node/telemetry.ts";
 import { openEngineConnection, socketAccepts, type EngineConnection } from "../node/engineLifecycle.ts";
@@ -1201,6 +1202,7 @@ export async function serveCommand(args: string[]) {
                 timeoutMs: request.op === "terminal.reopen" ? 120_000 : 30_000,
               });
             case "operation.lookup": return lookupOperation(request.params.effort, request.params.requestId);
+            case "window.run.lookup": return lookupRunWindow(request.params);
             case "window.run":
               return runWorkflowInWorker(new URL("./runWindow.ts", import.meta.url), request.op, request.params, {
                 signal: disconnected.signal,

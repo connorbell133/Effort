@@ -64,6 +64,7 @@
             "port.lease",
             "service.start",
             "window.run",
+            "window.run.lookup",
             "portfolio",
             "board",
             "board.details",
