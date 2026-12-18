@@ -63,7 +63,9 @@ fn read_worker(client: &mut Client, block: &str) -> Value {
                 | Update::Submissions
                 | Update::Config { .. }
                 | Update::ConfigChanged { .. }
-                | Update::Connection { .. } => {}
+                | Update::Connection { .. }
+                | Update::ComposerCommands { .. }
+                | Update::ComposerModels { .. } => {}
             }
         }
         if let (true, Some(w), Some(m)) = (ready, &worker, &messages) {

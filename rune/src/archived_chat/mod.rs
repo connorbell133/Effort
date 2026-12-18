@@ -73,6 +73,7 @@ pub enum ReadFailure {
     Unavailable,
     Unsupported,
     InvalidResponse,
+    AmbiguousOwner,
     ReadFailed,
 }
 
@@ -235,6 +236,18 @@ impl ArchivedChat {
         };
         if current.row.target.host == host && matches!(current.state, LoadState::Loading) {
             current.state = LoadState::Unavailable(Unavailable::Disconnected);
+            self.invalidate();
+        }
+    }
+
+    /// An ambiguous selector is no longer an exact archive identity. Revoke even a cached
+    /// conversation and retire its read token, without disturbing a namesake on another host.
+    pub fn owner_ambiguous(&mut self, host: &str, session: &str) {
+        if let Some(view) = self.current.as_mut()
+            && view.row.target.host == host
+            && view.row.target.session == session
+        {
+            view.state = LoadState::Failed(ReadFailure::AmbiguousOwner);
             self.invalidate();
         }
     }
@@ -448,6 +461,7 @@ impl crate::Shell {
                     "disconnected" | "unavailable" => ReadFailure::Unavailable,
                     "unsupported_operation" => ReadFailure::Unsupported,
                     "invalid_result" => ReadFailure::InvalidResponse,
+                    "ambiguous_session" => ReadFailure::AmbiguousOwner,
                     _ => ReadFailure::ReadFailed,
                 };
                 let request = TranscriptRequest {
@@ -456,6 +470,11 @@ impl crate::Shell {
                 };
                 self.archived_chat.finish(&request, host, Err(reason));
             }
+            Update::Failed {
+                host,
+                read: Read::Board { session },
+                code,
+            } if code == "ambiguous_session" => self.archived_chat.owner_ambiguous(host, session),
             Update::Host {
                 host,
                 status: HostStatus::Disconnected | HostStatus::Unsupported,

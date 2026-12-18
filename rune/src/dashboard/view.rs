@@ -235,17 +235,25 @@ pub fn page(s: &Shell, target: &Target, session: &Session, window: f32, p: &Pale
         p,
     );
     if session.kind == SessionKind::Plain {
+        let enabled = s.can_adopt_session(target);
+        let selected = target.clone();
         head = head.child(
             row().px(16.0).child(
                 small_button(
                     target.key("dashboard-make-effort"),
                     "Make this an effort",
-                    format!("Turn the plain Rex session {} on host {} into an effort with a lead. {UNAVAILABLE}", session.name, session.host),
+                    format!(
+                        "Register the exact Rex session {} on host {} as an effort.",
+                        session.name, session.host
+                    ),
                     None,
                     p,
                 )
-                .aria_disabled(true)
-                .opacity(0.64),
+                .aria_disabled(!enabled)
+                .focusable(enabled)
+                .press_on_return()
+                .opacity(if enabled { 1.0 } else { 0.64 })
+                .on_press(move |s: &mut Shell| s.adopt_session(selected.clone())),
             ),
         );
     }

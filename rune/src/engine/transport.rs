@@ -139,6 +139,17 @@ impl Client {
         read
     }
 
+    pub fn read_composer(
+        &mut self,
+        scope: &super::composer::Scope,
+        commands: bool,
+        models: bool,
+    ) -> Vec<Update> {
+        let updates = self.reads.read_composer(scope, commands, models);
+        self.flush();
+        updates
+    }
+
     /// See [`Reads::read_preview`].
     pub fn read_preview(&mut self, host: &str, session: &str) -> Vec<Update> {
         let updates = self.reads.read_preview(host, session);
@@ -240,6 +251,11 @@ impl Client {
 
     pub fn submissions(&self) -> &[Submission] {
         self.reads.submissions()
+    }
+
+    pub fn refresh_local_portfolio(&mut self) {
+        self.reads.refresh_local_portfolio();
+        self.flush();
     }
 
     pub fn usable(&self, host: &str, op: &str, needs_rex: bool) -> Result<(), &'static str> {

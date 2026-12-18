@@ -98,6 +98,9 @@ pub(crate) fn page(s: &Shell, archive: &ArchiveView, inset: f32, p: &Palette) ->
         }
         LoadState::Unavailable(Unavailable::UnknownHost | Unavailable::Disconnected)
         | LoadState::Failed(ReadFailure::Unavailable) => Some("The archive's host is unavailable."),
+        LoadState::Failed(ReadFailure::AmbiguousOwner) => {
+            Some("The archive’s effort selector is ambiguous on its host.")
+        }
         LoadState::Failed(ReadFailure::InvalidResponse | ReadFailure::ReadFailed) => {
             Some("Could not read the archived chat.")
         }
