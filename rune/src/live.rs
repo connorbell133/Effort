@@ -520,9 +520,8 @@ impl Shell {
                 Update::Config { host, reply, .. } => {
                     if host == "local" {
                         self.provision.read_reply(reply);
-                    } else {
-                        self.add_project_reply(host, reply);
                     }
+                    self.add_project_reply(host, reply);
                 }
                 Update::Connection { host, status: None } => self.add_project_peer_left(host),
                 Update::Diff {

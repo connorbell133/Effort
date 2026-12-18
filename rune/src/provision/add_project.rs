@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use super::view::{action, action_surface};
 use crate::Shell;
-use crate::engine::config::{Call, DESKTOP_FOLDERS, Reply};
+use crate::engine::config::{Call, DESKTOP_FOLDERS, PROJECT_FOLDERS, Reply};
 use crate::model::{HostState, Selection, encode_key, host_key};
 use crate::theme::{self, Palette, SM, XS, XS_MEDIUM};
 
@@ -19,6 +19,32 @@ struct FolderRequest {
     id: u64,
     host: String,
     path: Option<String>,
+    from: Option<FolderBinding>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct FolderBinding {
+    operation: &'static str,
+    epoch: u64,
+}
+
+fn folder_binding(
+    host: &str,
+    multiple_hosts: bool,
+    epoch: impl Fn(&str) -> Option<u64>,
+) -> Option<FolderBinding> {
+    // Like the React picker, a Mac by itself uses its native chooser.
+    if host == "local" && !multiple_hosts {
+        return None;
+    }
+    [PROJECT_FOLDERS, DESKTOP_FOLDERS]
+        .into_iter()
+        .find_map(|operation| {
+            if host == "local" && operation == DESKTOP_FOLDERS {
+                return None;
+            }
+            epoch(operation).map(|epoch| FolderBinding { operation, epoch })
+        })
 }
 
 #[derive(Debug)]
@@ -39,10 +65,16 @@ struct Listing {
 
 impl Listing {
     fn parse(value: &Value) -> Option<Self> {
+        if value.as_object()?.len() != 5 {
+            return None;
+        }
         let folders = value["folders"]
             .as_array()?
             .iter()
             .map(|folder| {
+                if folder.as_object()?.len() != 3 {
+                    return None;
+                }
                 Some(Folder {
                     path: folder["path"].as_str()?.to_owned(),
                     name: folder["name"].as_str()?.to_owned(),
@@ -123,7 +155,7 @@ pub(super) struct Browser {
     request: Option<FolderRequest>,
     state: FolderState,
     host_menu: bool,
-    reading_peer: bool,
+    binding: Option<FolderBinding>,
     native_dialog: Option<u64>,
     return_focus: Option<&'static str>,
     fixture: Option<Value>,
@@ -139,13 +171,14 @@ impl Browser {
             Some(path) => Some(normalize(&path)?),
             None => None,
         };
-        self.reading_peer = false;
+        self.binding = None;
         self.native_dialog = None;
         self.sequence = self.sequence.checked_add(1)?;
         let request = FolderRequest {
             id: self.sequence,
             host: host.to_owned(),
             path,
+            from: None,
         };
         self.request = Some(request.clone());
         self.state = FolderState::Loading;
@@ -167,7 +200,7 @@ impl Browser {
         self.request = None;
         self.state = FolderState::Closed;
         self.host_menu = false;
-        self.reading_peer = false;
+        self.binding = None;
         self.native_dialog = None;
         self.return_focus = None;
         self.confirmed = None;
@@ -177,10 +210,18 @@ impl Browser {
         self.return_focus = Some(trigger);
     }
 
-    fn navigate(&mut self, host: &str, path: Option<String>, tx: &mut Tx) {
+    fn navigate(
+        &mut self,
+        host: &str,
+        path: Option<String>,
+        from: Option<FolderBinding>,
+        tx: &mut Tx,
+    ) {
         self.host_menu = false;
         self.confirmed = None;
-        if self.begin(host, path).is_some() {
+        if let Some(mut request) = self.begin(host, path) {
+            request.from = from;
+            self.request = Some(request);
             tx.request_poll();
         }
     }
@@ -202,6 +243,7 @@ impl Browser {
     fn pick_local(s: &mut Shell, tx: &mut Tx) {
         let browser = &mut s.provision.add_project;
         if s.nav.selection != Selection::AddProject
+            || browser.binding.is_some()
             || browser.native_dialog.is_some()
             || !browser
                 .request
@@ -264,75 +306,114 @@ impl Browser {
             browser.complete(&request, reply);
             return true;
         }
-        if request.host == "local" {
-            browser.state = FolderState::Local(None);
-            return true;
-        }
-        if browser.reading_peer {
+        if browser.binding.is_some() {
             return false;
         }
-        let Some(live) = s
-            .live
-            .as_mut()
-            .filter(|live| live.client.offers(&request.host, DESKTOP_FOLDERS))
-        else {
-            browser.complete(
-                &request,
-                Err(format!(
-                    "Folder browsing is unavailable on {}.",
-                    request.host
-                )),
-            );
+        let multiple_hosts = s.nav.hosts.iter().any(|(host, _)| host != "local");
+        let selected = s.live.as_mut().and_then(|live| {
+            let binding = folder_binding(&request.host, multiple_hosts, |op| {
+                live.client.config_epoch(&request.host, op)
+            })?;
+            Some((live, binding))
+        });
+        if let Some(from) = request.from
+            && selected.as_ref().map(|(_, binding)| *binding) != Some(from)
+        {
+            browser.binding = Some(from);
+            browser.peer_left(&request.host);
+            return true;
+        }
+        let Some((live, binding)) = selected else {
+            if request.host == "local" {
+                browser.state = FolderState::Local(None);
+            } else {
+                browser.complete(
+                    &request,
+                    Err(format!(
+                        "Folder browsing is unavailable on {}.",
+                        request.host
+                    )),
+                );
+            }
             return true;
         };
-        browser.reading_peer = true;
+
+        browser.binding = Some(binding);
         if let Some(crate::engine::Update::Config { reply, .. }) = live.client.config(|reads| {
-            reads.desktop_folders(&request.host, request.id, request.path.as_deref())
+            let path = request.path.as_deref();
+            if binding.operation == PROJECT_FOLDERS {
+                reads.project_folders(&request.host, request.id, path)
+            } else {
+                reads.desktop_folders(&request.host, request.id, path)
+            }
         }) {
-            browser.read_reply(&request.host, &reply);
+            browser.read_reply(&request.host, &reply, |op| {
+                live.client.config_epoch(&request.host, op)
+            });
         }
         true
     }
 
-    pub(super) fn read_reply(&mut self, host: &str, reply: &Reply) {
-        let Some(request) = self
-            .request
-            .clone()
-            .filter(|request| request.host == host && self.reading_peer)
-        else {
+    pub(super) fn read_reply(
+        &mut self,
+        host: &str,
+        reply: &Reply,
+        current_epoch: impl FnOnce(&str) -> Option<u64>,
+    ) {
+        let Some(binding) = self.binding else { return };
+        let Some(request) = self.request.clone().filter(|request| request.host == host) else {
             return;
         };
+        let refused = || Err(format!("Could not read folders on {}.", host_label(host)));
         let result = match reply {
+            Reply::ProjectFolders {
+                request: id,
+                listing,
+            } if *id == request.id && binding.operation == PROJECT_FOLDERS => {
+                Listing::parse(listing)
+                    .ok_or_else(|| "The host returned an invalid folder listing.".into())
+            }
             Reply::DesktopFolders {
                 request: id,
                 listing,
-            } if *id == request.id => Listing::parse(listing)
-                .ok_or_else(|| "The host returned an invalid folder listing.".into()),
-            Reply::Refused {
-                call: Call::DesktopFolders { request: id },
-                ..
+            } if *id == request.id && binding.operation == DESKTOP_FOLDERS => {
+                Listing::parse(listing)
+                    .ok_or_else(|| "The host returned an invalid folder listing.".into())
             }
-            | Reply::Lost {
-                call: Call::DesktopFolders { request: id },
-            } if *id == request.id => Err(format!("Could not read folders on {host}.")),
+            Reply::Refused { call, .. } | Reply::Lost { call } => match call {
+                Call::ProjectFolders { request: id }
+                    if *id == request.id && binding.operation == PROJECT_FOLDERS =>
+                {
+                    refused()
+                }
+                Call::DesktopFolders { request: id }
+                    if *id == request.id && binding.operation == DESKTOP_FOLDERS =>
+                {
+                    refused()
+                }
+                _ => return,
+            },
             _ => return,
         };
-        self.reading_peer = false;
+        if current_epoch(binding.operation) != Some(binding.epoch) {
+            self.peer_left(host);
+            return;
+        }
         self.complete(&request, result);
     }
 
     pub(super) fn peer_left(&mut self, host: &str) {
         if self.fixture.is_none()
-            && host != "local"
+            && (host != "local" || self.binding.is_some())
             && self
                 .request
                 .as_ref()
                 .is_some_and(|request| request.host == host)
         {
-            self.reading_peer = false;
             self.host_menu = false;
             self.state = FolderState::Failed(format!(
-                "The connection to {host} changed. Choose the host again."
+                "The connection to {} changed. Choose the host again.",
+                host_label(host)
             ));
         }
     }
@@ -343,9 +424,18 @@ impl Browser {
         }
     }
 
-    fn browse_from(&mut self, host: &str, opened: &str, path: Option<String>, tx: &mut Tx) {
-        if self.current_folder() == Some((host, opened)) {
-            self.navigate(host, path, tx);
+    fn browse_from(
+        &mut self,
+        host: &str,
+        opened: &str,
+        generation: Option<u64>,
+        path: Option<String>,
+        tx: &mut Tx,
+    ) {
+        if self.current_folder() == Some((host, opened))
+            && self.request.as_ref().map(|request| request.id) == generation
+        {
+            self.navigate(host, path, self.binding, tx);
         }
     }
 
@@ -378,9 +468,9 @@ fn can_browse(s: &Shell, name: &str, state: HostState) -> bool {
     name == "local"
         || (state == HostState::Available
             && (s.provision.add_project.fixture.is_some()
-                || s.live
-                    .as_ref()
-                    .is_some_and(|live| live.client.offers(name, DESKTOP_FOLDERS))))
+                || s.live.as_ref().is_some_and(|live| {
+                    folder_binding(name, true, |op| live.client.config_epoch(name, op)).is_some()
+                })))
 }
 
 fn host_picker(s: &Shell, host: &str, p: &Palette) -> El {
@@ -453,8 +543,14 @@ fn host_picker(s: &Shell, host: &str, p: &Palette) -> El {
             let help = if *state != HostState::Available && name != "local" {
                 format!("The connection to {label} is unavailable.")
             } else if !ready {
-                format!("{label} does not advertise desktop folder browsing.")
-            } else if name == "local" && browser.fixture.is_none() {
+                format!("{label} does not offer folder browsing.")
+            } else if name == "local"
+                && browser.fixture.is_none()
+                && !s.live.as_ref().is_some_and(|live| {
+                    s.nav.hosts.iter().any(|(host, _)| host != "local")
+                        && live.client.offers(name, PROJECT_FOLDERS)
+                })
+            {
                 "Use the native folder picker on This Mac.".into()
             } else {
                 format!("Read the home folder on {label}.")
@@ -481,7 +577,7 @@ fn host_picker(s: &Shell, host: &str, p: &Palette) -> El {
                         .as_ref()
                         .is_some_and(|request| request.host == name);
                     if !current || matches!(browser.state, FolderState::Failed(_)) {
-                        browser.navigate(&name, None, tx);
+                        browser.navigate(&name, None, None, tx);
                     } else {
                         browser.host_menu = false;
                     }
@@ -520,6 +616,7 @@ fn folder_browser(browser: &Browser, host: &str, p: &Palette) -> El {
         FolderState::Ready(listing) => Some(listing),
         _ => None,
     };
+    let generation = browser.request.as_ref().map(|request| request.id);
     let current_path = listing.map(|listing| listing.path.as_str());
     let opened_for_parent = current_path.map(str::to_owned);
     let opened_for_home = opened_for_parent.clone();
@@ -594,9 +691,13 @@ fn folder_browser(browser: &Browser, host: &str, p: &Palette) -> El {
             )
             .on_press(move |s: &mut Shell, tx: &mut Tx| {
                 if let (Some(path), Some(opened)) = (&parent, &opened_for_parent) {
-                    s.provision
-                        .add_project
-                        .browse_from(&on_host, opened, Some(path.clone()), tx);
+                    s.provision.add_project.browse_from(
+                        &on_host,
+                        opened,
+                        generation,
+                        Some(path.clone()),
+                        tx,
+                    );
                 }
             }),
         )
@@ -616,7 +717,7 @@ fn folder_browser(browser: &Browser, host: &str, p: &Palette) -> El {
                 if let Some(opened) = opened_for_home.as_ref().filter(|_| can_go_home) {
                     s.provision
                         .add_project
-                        .browse_from(&home_host, opened, None, tx);
+                        .browse_from(&home_host, opened, generation, None, tx);
                 }
             }),
         )
@@ -703,9 +804,13 @@ fn folder_browser(browser: &Browser, host: &str, p: &Palette) -> El {
                         .a11y_hidden(),
                 )
                 .on_press(move |s: &mut Shell, tx: &mut Tx| {
-                    s.provision
-                        .add_project
-                        .browse_from(&owner, &opened, Some(path.clone()), tx);
+                    s.provision.add_project.browse_from(
+                        &owner,
+                        &opened,
+                        generation,
+                        Some(path.clone()),
+                        tx,
+                    );
                 }),
             );
         }
@@ -779,7 +884,12 @@ pub(super) fn view(s: &Shell, height: f32, p: &Palette) -> El {
         .pb(24.0)
         .gap(16.0)
         .child(host_picker(s, host, p));
-    if host == "local" && browser.fixture.is_none() {
+    if matches!(browser.state, FolderState::Local(_))
+        || (host == "local"
+            && browser.fixture.is_none()
+            && browser.binding.is_none()
+            && matches!(browser.state, FolderState::Failed(_)))
+    {
         let chooser = action(
             "add-project-native-choose",
             "Open existing folder",
@@ -833,7 +943,8 @@ pub(super) fn view(s: &Shell, height: f32, p: &Palette) -> El {
                         p,
                     )
                     .on_press(move |s: &mut Shell, tx: &mut Tx| {
-                        s.provision.add_project.navigate(&owner, None, tx)
+                        let browser = &mut s.provision.add_project;
+                        browser.navigate(&owner, None, browser.binding, tx)
                     })
                 })),
         );
@@ -1036,9 +1147,15 @@ mod tests {
         let mut browser = Browser::default();
         let same_path = "/Users/fixture/Atlas:100%@studio";
         let studio = browser.begin("studio", Some(same_path.into())).unwrap();
-        browser.reading_peer = true;
+        browser.binding = Some(FolderBinding {
+            operation: DESKTOP_FOLDERS,
+            epoch: 2,
+        });
         let attic = browser.begin("attic", Some(same_path.into())).unwrap();
-        browser.reading_peer = true;
+        browser.binding = Some(FolderBinding {
+            operation: DESKTOP_FOLDERS,
+            epoch: 2,
+        });
         let listing = serde_json::json!({
             "path": same_path, "home": "/Users/fixture", "parent": "/Users/fixture",
             "repo": false, "folders": []
@@ -1051,14 +1168,97 @@ mod tests {
             request: attic.id,
             listing,
         };
-        browser.read_reply("studio", &old);
-        browser.read_reply("studio", &current);
+        browser.read_reply("studio", &old, |_| Some(2));
+        browser.read_reply("studio", &current, |_| Some(2));
         assert!(matches!(browser.state, FolderState::Loading));
         browser.peer_left("attic");
-        browser.read_reply("attic", &current);
+        browser.read_reply("attic", &current, |_| Some(2));
         assert!(matches!(browser.state, FolderState::Failed(_)));
         assert_eq!(browser.request.as_ref().unwrap().host, "attic");
         assert_eq!(browser.current_folder(), None);
+    }
+
+    #[test]
+    fn private_folder_source_prefers_negotiation_and_preserves_native_and_desktop_choices() {
+        let both = |_: &str| Some(12);
+        assert!(folder_binding("local", false, both).is_none());
+        assert_eq!(
+            folder_binding("local", true, both).unwrap().operation,
+            PROJECT_FOLDERS
+        );
+        assert_eq!(
+            folder_binding("studio", true, both).unwrap().operation,
+            PROJECT_FOLDERS
+        );
+        let legacy = |op: &str| (op == DESKTOP_FOLDERS).then_some(13);
+        assert_eq!(
+            folder_binding("studio", true, legacy).unwrap().operation,
+            DESKTOP_FOLDERS
+        );
+        assert!(folder_binding("local", true, legacy).is_none());
+        assert!(folder_binding("studio", true, |_| None).is_none());
+    }
+
+    #[test]
+    fn private_folder_results_check_current_epoch_source_and_strict_shape() {
+        let mut browser = Browser::default();
+        let path = "/Users/fixture/Atlas:100%@studio";
+        let bind = FolderBinding {
+            operation: PROJECT_FOLDERS,
+            epoch: 2,
+        };
+        let listing = serde_json::json!({
+            "path": path, "home": "/Users/fixture", "parent": "/Users/fixture",
+            "repo": true, "folders": []
+        });
+        let request = browser.begin("studio", Some(path.into())).unwrap();
+        browser.binding = Some(bind);
+        browser.read_reply(
+            "studio",
+            &Reply::DesktopFolders {
+                request: request.id,
+                listing: listing.clone(),
+            },
+            |_| Some(2),
+        );
+        assert!(matches!(browser.state, FolderState::Loading));
+        let late = Reply::ProjectFolders {
+            request: request.id,
+            listing: listing.clone(),
+        };
+        browser.read_reply("studio", &late, |_| Some(3));
+        assert!(matches!(browser.state, FolderState::Failed(_)));
+        assert!(browser.current_folder().is_none());
+
+        let request = browser.begin("studio", Some(path.into())).unwrap();
+        browser.binding = Some(FolderBinding { epoch: 3, ..bind });
+        browser.read_reply("studio", &late, |_| Some(3));
+        assert!(matches!(browser.state, FolderState::Loading));
+        let mut malformed = listing.clone();
+        malformed["host"] = "studio".into();
+        browser.read_reply(
+            "studio",
+            &Reply::ProjectFolders {
+                request: request.id,
+                listing: malformed,
+            },
+            |_| Some(3),
+        );
+        assert!(matches!(browser.state, FolderState::Failed(_)));
+
+        let request = browser.begin("studio", Some(path.into())).unwrap();
+        browser.binding = Some(FolderBinding { epoch: 3, ..bind });
+        browser.read_reply(
+            "studio",
+            &Reply::ProjectFolders {
+                request: request.id,
+                listing,
+            },
+            |_| Some(3),
+        );
+        assert_eq!(browser.current_folder(), Some(("studio", path)));
+        browser.peer_left("studio");
+        assert!(browser.current_folder().is_none());
     }
 
     #[test]

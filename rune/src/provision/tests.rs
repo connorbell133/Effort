@@ -371,6 +371,7 @@ fn add_project_sidebar_opens_both_existing_pickers_with_no_projects_or_writes() 
         ("local", "add-project-local"),
         ("studio", "add-project-desktop"),
         ("node", "add-project-node"),
+        ("old", "add-project-unadvertised"),
     ];
     let relay = include_str!("../../../tests/fixtures/rune/add-project-relay.py");
     let folders = include_str!("../../../tests/fixtures/rune/add-project-folders.json");
@@ -420,17 +421,18 @@ fn add_project_sidebar_opens_both_existing_pickers_with_no_projects_or_writes() 
     act(&mut rt, "add-project-host", Action::Click);
     pump(&mut rt, "known desktop and Node-only peers", |nodes| {
         crate::tests::labelled(nodes, "add-project-host:studio", "studio")
+            && crate::tests::labelled(nodes, "add-project-host:node", "node")
             && crate::tests::labelled(
                 nodes,
-                "add-project-host:node",
-                "node (folder browsing unavailable)",
+                "add-project-host:old",
+                "old (folder browsing unavailable)",
             )
     });
-    let unavailable = node(&tree(&rt), "add-project-host:node").unwrap();
+    let unavailable = node(&tree(&rt), "add-project-host:old").unwrap();
     assert!(crate::tests::has_state(&unavailable, "disabled"));
     assert_eq!(
         unavailable["description"],
-        "node does not advertise desktop folder browsing."
+        "old does not offer folder browsing."
     );
     act(&mut rt, "add-project-host:studio", Action::Click);
     let namesake = "add-project-folder:studio:%2FUsers%2Ffixture%2FAtlas";
@@ -454,6 +456,39 @@ fn add_project_sidebar_opens_both_existing_pickers_with_no_projects_or_writes() 
         "Selected /Users/fixture/Atlas:100% on studio. Adding projects is unavailable here."
     );
     assert!(crate::tests::has_state(&selected, "disabled"));
+
+    act(&mut rt, "add-project-host", Action::Click);
+    act(&mut rt, "add-project-host:node", Action::Click);
+    let private_namesake = "add-project-folder:node:%2FUsers%2Ffixture%2FAtlas";
+    pump(
+        &mut rt,
+        "private owner folder list with Rex down",
+        |nodes| node(nodes, private_namesake).is_some(),
+    );
+    let nodes = tree(&rt);
+    assert!(node(&nodes, namesake).is_none());
+    assert_eq!(
+        node(&nodes, private_namesake).unwrap()["description"],
+        "Browse /Users/fixture/Atlas on node. This folder is a checkout."
+    );
+    act(
+        &mut rt,
+        "add-project-folder:node:%2FUsers%2Ffixture%2FUnavailable",
+        Action::Click,
+    );
+    pump(&mut rt, "same owner denied the selected child", |nodes| {
+        node(nodes, "add-project-error").is_some()
+    });
+    let nodes = tree(&rt);
+    assert!(
+        node(
+            &nodes,
+            "add-project-confirm:node:%2FUsers%2Ffixture%2FUnavailable"
+        )
+        .is_none()
+    );
+    assert!(node(&nodes, "add-project-recover-home").is_some());
+    assert!(read(&mut rt, |s| s.provision.submission.is_none()));
 
     crate::tests::press(&mut rt, rune::Key::Escape);
     assert!(node(&tree(&rt), "add-project").is_none());

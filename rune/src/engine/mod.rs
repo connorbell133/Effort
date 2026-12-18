@@ -354,6 +354,8 @@ struct Link {
     status: HostStatus,
     /// The id of the unanswered discovery ping.
     ping: Option<u64>,
+    /// The discovery reply id identifies this connection for owner-bound folder reads.
+    config_epoch: Option<u64>,
     /// 0 is the legacy flat dialect.
     version: u8,
     operations: Vec<String>,
@@ -756,6 +758,7 @@ impl Reads {
             return vec![];
         };
         link.ping = None;
+        link.config_epoch = None;
         link.operations.clear();
         link.archive_transcript_scope = false;
         for board in link.boards.values_mut() {
@@ -814,7 +817,8 @@ impl Reads {
 
     fn negotiate(&mut self, host: &str, result: &Value) -> Vec<Update> {
         let link = self.links.get_mut(host).expect("caller found the host");
-        link.ping = None;
+        let ping = link.ping.take();
+        link.config_epoch = None;
         let protocol = &result["protocol"];
         let operations = protocol["operations"].as_array().and_then(|ops| {
             ops.iter()
@@ -843,6 +847,7 @@ impl Reads {
                     .collect();
             }
         }
+        link.config_epoch = ping;
         if link.rex_up {
             self.ready(host)
         } else {

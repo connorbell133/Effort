@@ -836,6 +836,7 @@ impl Shell {
             Reply::Settings(_) | Reply::Written(_) | Reply::Global(_) => {}
             Reply::Incidents { .. }
             | Reply::DesktopFolders { .. }
+            | Reply::ProjectFolders { .. }
             | Reply::Inspected { .. }
             | Reply::SessionList { .. }
             | Reply::LaunchAgents(_)
@@ -861,6 +862,7 @@ impl Shell {
                 Call::Incidents { .. }
                 | Call::Inspect { .. }
                 | Call::DesktopFolders { .. }
+                | Call::ProjectFolders { .. }
                 | Call::SessionList { .. }
                 | Call::LaunchAgents
                 | Call::LaunchCatalog { .. }
@@ -890,6 +892,7 @@ impl Shell {
                     | Call::Incidents { .. }
                     | Call::Inspect { .. }
                     | Call::DesktopFolders { .. }
+                    | Call::ProjectFolders { .. }
                     | Call::SessionList { .. }
                     | Call::LaunchAgents
                     | Call::LaunchCatalog { .. }

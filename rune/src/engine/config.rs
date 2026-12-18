@@ -55,6 +55,9 @@ pub enum Call {
     DesktopFolders {
         request: u64,
     },
+    ProjectFolders {
+        request: u64,
+    },
     SessionList {
         request: u64,
     },
@@ -79,6 +82,7 @@ impl Call {
             Self::Incidents { .. } => "diagnostics.incidents.read",
             Self::Inspect { .. } => "project.inspect",
             Self::DesktopFolders { .. } => DESKTOP_FOLDERS,
+            Self::ProjectFolders { .. } => PROJECT_FOLDERS,
             Self::SessionList { .. } => "call",
             Self::ClosedHandoffSnapshot { .. } => "handoff.snapshot",
             Self::LaunchAgents => "settings.global",
@@ -107,6 +111,10 @@ pub enum Reply {
         key: String,
     },
     DesktopFolders {
+        request: u64,
+        listing: Value,
+    },
+    ProjectFolders {
         request: u64,
         listing: Value,
     },
@@ -168,6 +176,7 @@ pub const SETTING_WRITES: [&str; 2] = ["settings.set", "settings.unset"];
 pub const SETUP_WRITE: &str = "project.config.update";
 /// Rune peer relay only. The local engine registry has no such operation.
 pub const DESKTOP_FOLDERS: &str = "desktop.folders";
+pub const PROJECT_FOLDERS: &str = "project.folders";
 /// Answered for the client's own host only, as the gateway's `browserLocalOnly` answers
 /// `projectConfig` and `projectConfigUpdate`: no client offers project setup on a connection (EFT-326).
 const OWN_HOST_ONLY: [&str; 4] = [
@@ -203,6 +212,34 @@ impl Reads {
             Call::DesktopFolders { request },
             json!({"path": path}),
         )
+    }
+
+    pub fn project_folders(
+        &mut self,
+        host: &str,
+        request: u64,
+        path: Option<&str>,
+    ) -> Option<Update> {
+        let call = Call::ProjectFolders { request };
+        if path.is_some_and(|path| !path.starts_with('/') || path.contains('\0')) {
+            return Some(config_update(
+                host,
+                "",
+                0,
+                Reply::Refused {
+                    call,
+                    message: "Choose an absolute folder on this owner.".into(),
+                },
+            ));
+        }
+        self.config_call(host, "", call, json!({"path": path}))
+    }
+
+    pub fn config_epoch(&self, host: &str, op: &str) -> Option<u64> {
+        if !self.offers(host, op) {
+            return None;
+        }
+        self.links[host].config_epoch
     }
 
     pub fn inspect_launch_folder(&mut self, request: u64, folder: &str) -> Option<Update> {
@@ -437,6 +474,13 @@ impl Reads {
                     request,
                     listing: result.clone(),
                 }),
+                Call::ProjectFolders { request } if frame["version"] == 1 => {
+                    Some(Reply::ProjectFolders {
+                        request,
+                        listing: result.clone(),
+                    })
+                }
+                Call::ProjectFolders { .. } => None,
                 Call::SessionList { request } => result["sessions"].as_array().and_then(|rows| {
                     let sessions = rows
                         .iter()

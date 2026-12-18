@@ -231,7 +231,10 @@ impl Shell {
     }
 
     pub fn add_project_reply(&mut self, host: &str, reply: &Reply) {
-        self.provision.add_project.read_reply(host, reply);
+        let live = self.live.as_ref();
+        self.provision.add_project.read_reply(host, reply, |op| {
+            live.and_then(|live| live.client.config_epoch(host, op))
+        });
     }
 
     pub fn add_project_peer_left(&mut self, host: &str) {

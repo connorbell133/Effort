@@ -259,6 +259,10 @@ impl Client {
         self.reads.offers(host, op)
     }
 
+    pub fn config_epoch(&self, host: &str, op: &str) -> Option<u64> {
+        self.reads.config_epoch(host, op)
+    }
+
     /// Makes one settings or project setup call ([`super::config`]) and sends it at once.
     pub fn config(&mut self, call: impl FnOnce(&mut Reads) -> Option<Update>) -> Option<Update> {
         let refused = call(&mut self.reads);
