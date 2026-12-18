@@ -5,6 +5,7 @@
 //! write is sent and what the page says about it.
 
 pub mod appearance;
+pub mod archived;
 mod connections;
 pub mod effort;
 pub mod notifications;
@@ -277,6 +278,8 @@ pub enum Section {
     Voice,
     /// The shown effort's own settings, read-only.
     Effort,
+    /// The blocks every effort closed, read-only.
+    Archived,
 }
 
 impl Section {
@@ -288,6 +291,7 @@ impl Section {
         Section::Connections,
         Section::Agents,
         Section::Effort,
+        Section::Archived,
     ];
 
     pub fn id(self) -> &'static str {
@@ -299,6 +303,7 @@ impl Section {
             Section::Agents => "agents",
             Section::Voice => "voice",
             Section::Effort => "effort",
+            Section::Archived => "archived",
         }
     }
 
@@ -311,6 +316,7 @@ impl Section {
             Section::Agents => "Agents",
             Section::Voice => "Voice",
             Section::Effort => "Effort",
+            Section::Archived => "Archived",
         }
     }
 }
@@ -325,6 +331,7 @@ pub enum Page {
     Agents,
     Voice(voice::Page),
     Effort(effort::Page),
+    Archived(archived::Page),
 }
 
 /// The discard dialog's two buttons, `Keep editing` first as the renderer focuses it.
@@ -377,6 +384,7 @@ impl State {
             Page::Agents => Section::Agents,
             Page::Voice(_) => Section::Voice,
             Page::Effort(_) => Section::Effort,
+            Page::Archived(_) => Section::Archived,
         }
     }
 
@@ -520,6 +528,7 @@ impl Shell {
             Section::Voice => Page::Voice(voice::Page::new()),
             Section::Setup => Page::Setup,
             Section::Effort => Page::Effort(effort::Page::default()),
+            Section::Archived => Page::Archived(archived::Page::default()),
         };
         let Some(state) = &mut self.settings else {
             return;
@@ -533,6 +542,7 @@ impl Shell {
         } else {
             self.global_setup.close_history();
         }
+        self.read_archive();
     }
 
     /// Escape in Settings: an open select closes, then a field's edit is discarded, and only
@@ -751,6 +761,16 @@ impl Shell {
         if self.global_setup_update(&update) {
             return;
         }
+        // The archive is every effort's, read whichever effort the page shows.
+        match &update {
+            Update::Host {
+                host,
+                status: HostStatus::Ready,
+            } => self.reread_archive(host),
+            Update::Sessions { .. } => self.read_archive(),
+            u if archived::is_archived(u) => return self.archived_update(update),
+            _ => {}
+        }
         let Some(state) = &mut self.settings else {
             return;
         };
@@ -859,6 +879,7 @@ impl Shell {
 /// Whether `update` is for Settings alone, so the rest of the window need not see it.
 pub fn only_settings(update: &Update) -> bool {
     matches!(update, Update::Config { .. } | Update::ConfigChanged { .. })
+        || archived::is_archived(update)
 }
 
 #[cfg(test)]

@@ -427,14 +427,14 @@ impl Shell {
         for update in &updates {
             self.mic_update(update);
         }
-        // Settings hears its own replies, and a host coming back.
+        // Settings hears its own replies, a host coming back, and the efforts each host lists.
         let (config, updates): (Vec<_>, Vec<_>) = updates
             .into_iter()
             .partition(crate::settings::only_settings);
         for update in config.into_iter().chain(
             updates
                 .iter()
-                .filter(|u| matches!(u, Update::Host { .. }))
+                .filter(|u| matches!(u, Update::Host { .. } | Update::Sessions { .. }))
                 .cloned(),
         ) {
             self.settings_update(update);
@@ -652,6 +652,7 @@ impl Live {
                 }
                 // Settings applies the config ones ([`Shell::apply`]); the dashboard reads previews.
                 Update::Submissions
+                | Update::Archived { .. }
                 | Update::Preview { .. }
                 | Update::Diff { .. }
                 | Update::Config { .. }
