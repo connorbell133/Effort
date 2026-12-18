@@ -4371,7 +4371,8 @@ fn sidebar_quick_mark_and_selection_actions_are_keyboard_operable_without_peer_m
     // A completed filtered row is excluded from Arrow results until its fold is opened.
     rt.update(|s, _| {
         s.sidebar.show = Some(crate::sidebar::Show::Active);
-        s.nav
+        let worker = s
+            .nav
             .sessions
             .iter_mut()
             .find(|session| session.host == "local" && session.id == "atlas")
@@ -4379,10 +4380,20 @@ fn sidebar_quick_mark_and_selection_actions_are_keyboard_operable_without_peer_m
             .workers
             .iter_mut()
             .find(|worker| worker.id == "b")
-            .unwrap()
-            .accepted = true;
+            .unwrap();
+        worker.state = "idle".into();
+        worker.accepted = true;
     });
     rt.frame(0.);
+    assert!(read(&mut rt, |s| {
+        let session = s.nav.session("local", "atlas").unwrap();
+        let worker = session
+            .workers
+            .iter()
+            .find(|worker| worker.id == "b")
+            .unwrap();
+        session.status_of(worker) == model::Status::Accepted
+    }));
     let rest = local.key("bursts-rest");
     assert!(node(&tree(&rt), "worker:local:atlas:b").is_none());
     act(&mut rt, &rest, Action::Focus);
