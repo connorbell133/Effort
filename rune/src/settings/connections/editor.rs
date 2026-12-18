@@ -493,17 +493,21 @@ mod tests {
                 confirmed: Vec::new(),
             },
             |state: &Harness, _: &mut Cx<Harness>| {
-                state.draft.as_ref().map_or_else(col, |editor| {
-                    dialog::<Harness>(
-                        editor,
-                        |s| s.draft.as_mut(),
-                        |s, _| s.draft = None,
-                        |s, _| s.confirmed.extend(take_confirmed(&mut s.draft)),
-                        576.0,
-                        1,
-                        &Palette::new(false),
-                    )
-                })
+                col()
+                    .w_full()
+                    .h_full()
+                    .center()
+                    .children(state.draft.as_ref().map(|editor| {
+                        dialog::<Harness>(
+                            editor,
+                            |s| s.draft.as_mut(),
+                            |s, _| s.draft = None,
+                            |s, _| s.confirmed.extend(take_confirmed(&mut s.draft)),
+                            576.0,
+                            1,
+                            &Palette::new(false),
+                        )
+                    }))
             },
             (800.0, 600.0),
             Env::new(false, 1.0),
