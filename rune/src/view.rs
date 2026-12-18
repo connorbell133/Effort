@@ -3669,8 +3669,9 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
             .any(|i| i.kind == InboxKind::Ask && !s.operator.is_archived(x, i))
     });
     let shown = s.panel;
+    let active_file = s.live_files.active(target);
     let tab = |panel: Panel, id: &str, title: &'static str, glyph: &'static Icon, count: usize| {
-        let active = shown == panel;
+        let active = !active_file && shown == panel;
         let mut el = row()
             .key(format!("inspector-tab:{id}"))
             .role("tab")
@@ -3688,6 +3689,7 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
             .on_press(move |s: &mut Shell, tx: &mut Tx| {
                 // Tabs swap their panel at once; a fading one would paint over the new surface.
                 tx.instant();
+                s.leave_live_file_tab();
                 s.panel = panel;
                 // Recorded @ lasts while the tab is open; opening it reads afresh.
                 if panel == Panel::Changes {
@@ -3730,6 +3732,53 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
         }
         el
     };
+    let file_tab = s.live_files.filename(target).map(|name| {
+        let context = s.nav.worker(target).map_or("worker", |worker| worker.name.as_str());
+        let select = target.clone();
+        let close = target.clone();
+        let mut tab = row()
+            .key(target.key("live-file-tab"))
+            .role("tab")
+            .label(format!("File: {name}"))
+            .description(format!("Shows the File preview for {context} in effort {} on host {}.", target.session, target.host))
+            .controls(target.key("file-region"))
+            .checked(active_file)
+            .focusable(true)
+            .focus_selected(active_file)
+            .press_on_return()
+            .focus_ring(2.0, -2.0, p.ring)
+            .radius(6.0)
+            .h(24.0)
+            .px(6.0)
+            .gap(4.0)
+            .center_y()
+            .hover_fill(p.accent)
+            .child(icon(&theme::FILE_TEXT, 12.0).color(p.fg).a11y_hidden())
+            .child(text(name.to_owned()).font(XS).truncate())
+            .on_press(move |s: &mut Shell, tx: &mut Tx| s.select_live_file(&select, tx));
+        if active_file {
+            tab = tab.fill(p.accent);
+            if sheet {
+                tab = tab.autofocus();
+            }
+        }
+        row().min_w(0.0).center_y().child(tab).child(
+            row()
+                .key(target.key("live-file-close"))
+                .role("button")
+                .label("Close File")
+                .description(format!("Closes {name} and leaves the conversation with {context} in effort {} on host {} open.", target.session, target.host))
+                .focusable(true)
+                .press_on_return()
+                .focus_ring(2.0, -2.0, p.ring)
+                .hover_fill(p.accent)
+                .size(24.0, 24.0)
+                .center()
+                .radius(6.0)
+                .child(icon(&theme::X, 12.0).color(p.muted).a11y_hidden())
+                .on_press(move |s: &mut Shell, tx: &mut Tx| s.close_live_file(&close, tx)),
+        )
+    });
     let (title, surface) = match shown {
         Panel::Session => ("Session", crate::inspector::session(s, target, p)),
         Panel::Inbox => ("Inbox", inbox_surface(s, target, width, p)),
@@ -3737,6 +3786,25 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
         Panel::Blocks => ("Blocks", crate::inspector::blocks(s, target, p)),
         Panel::Bursts => ("Bursts", bursts_surface(s, target, p)),
         Panel::Changes => ("Changes", crate::changes::surface(s, target, p)),
+    };
+    let (title, body) = if let Some(file) = active_file
+        .then(|| crate::live_file::region(s, target, p))
+        .flatten()
+    {
+        ("File", file)
+    } else {
+        (
+            title,
+            col()
+                .key(format!("inspector-{}", title.to_lowercase()))
+                .role("tabpanel")
+                .label(title)
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .pb(16.0)
+                .child(surface),
+        )
     };
     let panel = col()
         .key(target.key("inspector"))
@@ -3757,6 +3825,7 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
                 .pr(40.0)
                 .gap(4.0)
                 .center_y()
+                .children(file_tab)
                 .child(tab(
                     Panel::Session,
                     "session",
@@ -3793,17 +3862,7 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
                     }),
                 ),
         )
-        .child(
-            col()
-                .key(format!("inspector-{}", title.to_lowercase()))
-                .role("tabpanel")
-                .label(title)
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(ScrollSpec::default())
-                .pb(16.0)
-                .child(surface),
-        );
+        .child(body);
     if !sheet {
         return panel
             .role("complementary")

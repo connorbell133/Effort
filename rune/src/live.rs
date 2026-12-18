@@ -523,6 +523,7 @@ impl Shell {
             self.archived_chat_update(update);
             self.archived_report_update(update);
             self.inspector.receive(update);
+            self.live_file_update(update);
             match update {
                 Update::Workers {
                     host,
@@ -960,6 +961,8 @@ impl Live {
                     ..
                 }
                 | Update::Session { .. }
+                | Update::FileLookup { .. }
+                | Update::LiveFile { .. }
                 | Update::Archived { .. }
                 | Update::Preview { .. }
                 | Update::BurstProfiles { .. }

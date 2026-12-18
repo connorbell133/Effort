@@ -9,8 +9,6 @@ use rune::Pixels;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Origin {
-    #[cfg(test)]
-    #[allow(dead_code)] // The separate File harness also exercises live selections.
     Live,
     ArchivedReport(String),
 }
@@ -117,7 +115,6 @@ impl Inspector {
     pub fn open(&mut self, selection: Selection, owner: Owner) -> Option<Read> {
         self.close();
         let allowed = match &selection.origin {
-            #[cfg(test)]
             Origin::Live => true,
             Origin::ArchivedReport(report) => report == &selection.path,
         };

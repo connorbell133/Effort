@@ -70,6 +70,8 @@ fn read_worker(client: &mut Client, block: &str) -> Value {
                 | Update::ConnectionReply { .. }
                 | Update::Connection { .. }
                 | Update::PeerTopology { .. }
+                | Update::FileLookup { .. }
+                | Update::LiveFile { .. }
                 | Update::ComposerCommands { .. }
                 | Update::ComposerModels { .. } => {}
             }

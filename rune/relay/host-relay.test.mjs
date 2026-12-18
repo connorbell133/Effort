@@ -530,6 +530,50 @@ test("archive history uses the scoped overload, without changing the live watch"
   assert.ok(studio.calls.every(([method]) => ["portfolio", "transcriptSlice"].includes(method)));
 });
 
+test("live File lookup and preview use only the explicit desktop owner methods", { timeout: 5000 }, async t => {
+  const [studio, attic, older] = await Promise.all(["studio", "attic", "older"].map(owner));
+  t.after(() => [studio, attic, older].forEach(host => host.close()));
+  for (const host of [studio, attic, older]) {
+    const label = host.password.slice("secret-".length);
+    const canonical = `/synthetic/${label}/example.md`;
+    host.handlers.findFiles = (effort, block, paths) => {
+      host.calls.push(["findFiles", effort, block, paths]);
+      return paths.map(path => path === "./example.md" ? canonical : null);
+    };
+    if (host === older) continue;
+    host.handlers.readFile = (effort, block, path) => {
+      host.calls.push(["readFile", effort, block, path]);
+      if (path !== canonical) throw Error("Private fixture path must not escape");
+      return { kind: "text", path, text: `# ${label} sample`, truncated: false };
+    };
+  }
+  const [a, b, c] = [start("studio", studio), start("attic", attic), start("older", older)];
+  t.after(() => [a, b, c].forEach(client => client.end()));
+  await Promise.all([a.greeted(), b.greeted(), c.greeted()]);
+  const scope = { effort: "Atlas", block: "block:namesake" };
+  const candidates = { ...scope, paths: ["./example.md", "./missing.md"] };
+  const advertised = (await a.ask("ping")).result.protocol.operations;
+  assert.ok(advertised.includes("file.find") && advertised.includes("file.read"));
+  assert.deepEqual((await a.ask("file.find", candidates)).result, ["/synthetic/studio/example.md", null]);
+  assert.equal((await a.ask("file.read", { ...scope, path: "/synthetic/studio/example.md" })).result.text, "# studio sample");
+  assert.deepEqual(attic.calls.filter(([method]) => method === "findFiles" || method === "readFile"), []);
+  assert.deepEqual((await b.ask("file.find", candidates)).result, ["/synthetic/attic/example.md", null]);
+  assert.equal((await b.ask("file.read", { ...scope, path: "/synthetic/attic/example.md" })).result.text, "# attic sample");
+  const refused = await a.ask("file.read", { ...scope, path: "/synthetic/attic/example.md" });
+  assert.equal(refused.code, "unavailable");
+  assert.equal(refused.error, "The file is unavailable.");
+  assert.equal((await a.ask("file.find", { ...candidates, effort: "Atlas@attic" })).code, "invalid_request");
+  assert.equal((await a.ask("file.read", { ...scope, block: "block:namesake@attic", path: "./example.md" })).code, "invalid_request");
+  assert.equal((await c.ask("file.find", candidates)).code, "unsupported_operation");
+  assert.equal((await c.ask("file.read", { ...scope, path: "./example.md" })).code, "unsupported_operation");
+  assert.deepEqual(older.calls.filter(([method]) => method === "findFiles" || method === "readFile"), []);
+  assert.deepEqual(studio.calls.filter(([method]) => method === "findFiles" || method === "readFile"), [
+    ["findFiles", "Atlas", "block:namesake", candidates.paths],
+    ["readFile", "Atlas", "block:namesake", "/synthetic/studio/example.md"],
+    ["readFile", "Atlas", "block:namesake", "/synthetic/attic/example.md"],
+  ]);
+});
+
 test("the archived report is read only through the explicitly capable owner of the exact row and path", { timeout: 5000 }, async t => {
   const [studio, attic] = [await owner("studio"), await owner("attic")];
   t.after(() => (studio.close(), attic.close()));

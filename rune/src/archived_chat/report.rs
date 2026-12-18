@@ -249,19 +249,7 @@ pub(crate) fn panel(
         &s.archived_report,
         p,
         |body, view| report_markdown(s, body, target, &context, view, p),
-        |path, body, view| {
-            let name = path.rsplit('/').next().unwrap_or("").to_ascii_lowercase();
-            let language = match name.as_str() {
-                "dockerfile" | "makefile" => name.as_str(),
-                _ => name
-                    .rsplit_once('.')
-                    .filter(|(stem, _)| !stem.is_empty())
-                    .map_or("text", |(_, ext)| ext),
-            };
-            let language = match language {
-                "mdx" | "mdown" | "mkd" => "markdown",
-                other => other,
-            };
+        |language, body, view| {
             crate::code_block::view::block(
                 s,
                 format!("{}:{view}", target.key("file-source-frame")),
