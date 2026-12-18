@@ -74,6 +74,7 @@ const recoveryClasses = {
   "effort.create": "receipted-write",
   "effort.init": "receipted-write",
   "project.inspect": "read",
+  "project.folders": "read",
   "project.lead.open": "receipted-write",
   "provisioning.lookup": "read",
   "provisioning.resume": "receipted-write",

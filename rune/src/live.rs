@@ -68,21 +68,19 @@ fn peer_status(old: &ConnectionStatus, next: Option<&ConnectionStatus>) -> Conne
 }
 
 /// Where the write journal and the Inbox marks are kept: the preview's bundle identifier when
-/// installed, `Effort Rune` from a checkout. `EFFORT_RUNE_STATE` wins, so a check
-/// can use a private folder; tests get a fresh one per window, as the journal admits one owner.
+/// installed, `Effort Rune` from a checkout. Production uses `EFFORT_RUNE_STATE` directly;
+/// unit windows use it as a private parent and always get separate journals.
 fn state_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("EFFORT_RUNE_STATE").filter(|d| !d.is_empty()) {
-        return dir.into();
-    }
+    let override_dir = std::env::var_os("EFFORT_RUNE_STATE").filter(|d| !d.is_empty());
     #[cfg(test)]
     {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static WINDOW: AtomicU64 = AtomicU64::new(0);
-        let n = WINDOW.fetch_add(1, Ordering::Relaxed);
-        std::env::temp_dir().join(format!("rune-state-{}-{n}", std::process::id()))
+        test_state_dir(override_dir.map(PathBuf::from))
     }
     #[cfg(not(test))]
     {
+        if let Some(dir) = override_dir {
+            return dir.into();
+        }
         // The installed preview keeps its state under its own bundle identifier.
         let folder = if crate::engine::transport::bundled() {
             "com.connorbell133.effort.rune-preview"
@@ -93,6 +91,49 @@ fn state_dir() -> PathBuf {
         PathBuf::from(home)
             .join("Library/Application Support")
             .join(folder)
+    }
+}
+
+#[cfg(test)]
+fn test_state_dir(parent: Option<PathBuf>) -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static WINDOW: AtomicU64 = AtomicU64::new(0);
+    let n = WINDOW.fetch_add(1, Ordering::Relaxed);
+    parent
+        .unwrap_or_else(std::env::temp_dir)
+        .join(format!("rune-state-{}-{n}", std::process::id()))
+}
+
+#[cfg(test)]
+#[test]
+fn test_state_paths_are_unique_with_or_without_a_private_parent() {
+    let base = std::env::temp_dir().join("synthetic-private-runner");
+    // Inject the parent directly. Setting a process env var would race all other unit tests.
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let first = std::thread::spawn({
+        let base = base.clone();
+        let barrier = barrier.clone();
+        move || {
+            barrier.wait();
+            test_state_dir(Some(base))
+        }
+    });
+    barrier.wait();
+    let second = test_state_dir(Some(base.clone()));
+    let first = first.join().unwrap();
+    assert_ne!(first, second);
+    assert_eq!(first.parent(), Some(base.as_path()));
+    assert_eq!(second.parent(), Some(base.as_path()));
+    let default = test_state_dir(None);
+    assert_eq!(default.parent(), Some(std::env::temp_dir().as_path()));
+    assert_ne!(default, test_state_dir(None));
+    // Exercise the real test entry point with whatever environment the runner supplied.
+    let a = state_dir();
+    let b = state_dir();
+    assert_ne!(a, b);
+    assert_eq!(a.parent(), b.parent());
+    if let Some(parent) = std::env::var_os("EFFORT_RUNE_STATE").filter(|d| !d.is_empty()) {
+        assert_eq!(a.parent(), Some(PathBuf::from(parent).as_path()));
     }
 }
 
@@ -423,11 +464,9 @@ impl Shell {
     pub fn read_preview(&mut self, target: &Target) {
         self.dashboard.begin_preview(target);
         let Some(live) = &mut self.live else { return };
-        let updates = live.client.read_preview(
-            &target.host,
-            &target.session,
-            self.dashboard.upkeep_action.op(),
-        );
+        let updates = live
+            .client
+            .read_preview(target, self.dashboard.upkeep_action.op());
         self.apply(updates);
     }
 
@@ -503,23 +542,34 @@ impl Shell {
                 Update::Preview {
                     host,
                     session,
+                    block,
                     action,
                     lines,
                     resources,
                 } => self.dashboard.previewed_upkeep(
                     host,
                     session,
+                    block.as_deref(),
                     action,
                     lines.clone(),
                     resources.clone(),
                 ),
                 Update::Failed {
                     host,
-                    read: Read::Preview { session, action },
+                    read:
+                        Read::Preview {
+                            session,
+                            block,
+                            action,
+                        },
                     code,
-                } => self
-                    .dashboard
-                    .preview_failed_upkeep(host, session, action, code),
+                } => self.dashboard.preview_failed_upkeep(
+                    host,
+                    session,
+                    block.as_deref(),
+                    action,
+                    code,
+                ),
                 _ => {}
             }
         }

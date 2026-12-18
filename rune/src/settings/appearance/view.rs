@@ -13,6 +13,7 @@ use super::{
     default_label, device_probes,
 };
 use crate::Shell;
+use crate::settings::components::{compact_viewport, setting_row_responsive};
 use crate::settings::view::{group, input, setting_row, switch};
 use crate::theme::{self, Palette, SM, XS, XS_MEDIUM};
 
@@ -280,14 +281,22 @@ fn reset(key: &str, label: &str, effect: &str, p: &Palette) -> El {
         .child(icon(&theme::UNDO_2, 12.0).color(p.muted).a11y_hidden())
 }
 
-/// A [`select_trigger`] as wide as the row's `min-w-40` gives it.
+/// A [`select_trigger`] taking its width from the SettingsRow control's own CSS rules.
 fn trigger(menu: Menu, open: bool, label: &str, shown: String, help: String, p: &Palette) -> El {
     select_trigger(menu.key(), open, label, shown, help, p)
+        .press_on_return()
         .on_press(move |s: &mut Shell, _: &mut Tx| s.toggle_menu_of(menu))
-        .w(160.0)
 }
 
-/// `SelectTrigger size="sm"` (`min-h-7 px-2.5 gap-1.5 rounded-lg border-input`); the caller
+fn select_text(compact: bool) -> rune::tok::TextStyle {
+    if compact {
+        rune::tok::TextStyle::new(16.0, 400.0).lh(24.0)
+    } else {
+        SM
+    }
+}
+
+/// `SelectTrigger size="sm"` (`min-h-8 sm:min-h-7 px-2.5 gap-1.5 rounded-lg border-input`); the caller
 /// gives its width and press.
 pub(in crate::settings) fn select_trigger(
     key: &str,
@@ -297,6 +306,7 @@ pub(in crate::settings) fn select_trigger(
     help: String,
     p: &Palette,
 ) -> El {
+    let compact = compact_viewport();
     row()
         .key(key.to_owned())
         .role("button")
@@ -304,9 +314,10 @@ pub(in crate::settings) fn select_trigger(
         .description(help)
         .expanded(open)
         .focusable(true)
+        .press_on_return()
         .no_focus_ring()
         .focus_ring(3.0, 0.0, p.ring.alpha(0.24))
-        .h(28.0)
+        .h(if compact { 32.0 } else { 28.0 })
         .px(9.0)
         .gap(6.0)
         .center_y()
@@ -320,7 +331,7 @@ pub(in crate::settings) fn select_trigger(
         })
         .child(
             text(shown)
-                .font(SM)
+                .font(select_text(compact))
                 .color(p.fg)
                 .grow(1.0)
                 .min_w(0.0)
@@ -403,9 +414,10 @@ pub fn options(s: &Shell, menu: Menu, p: &Palette) -> El {
     list
 }
 
-/// `SelectPopup align="end"` under the trigger keyed `anchor` (`sideOffset` 4, at least `min_w`
-/// wide, `p-1 rounded-lg dropdown-glass`). The caller gives its close.
-pub(in crate::settings) fn listbox(anchor: &str, label: &str, min_w: f32, p: &Palette) -> El {
+/// `SelectPopup align="end"` under the trigger keyed `anchor` (`sideOffset` 4, at least the
+/// actual anchor width, `p-1 rounded-lg dropdown-glass`). The caller gives its close.
+pub(in crate::settings) fn listbox(anchor: &str, label: &str, fallback_w: f32, p: &Palette) -> El {
+    let min_w = rune::memo::layout_with(anchor, |rect| rect[2]).unwrap_or(fallback_w);
     col()
         .key(format!("{anchor}-options"))
         .role("listbox")
@@ -431,6 +443,7 @@ pub(in crate::settings) fn listbox(anchor: &str, label: &str, min_w: f32, p: &Pa
 
 /// A `SelectItem` (`min-h-7 px-2 py-1 rounded-sm`) keyed `key`; the caller gives its press.
 pub(in crate::settings) fn option(key: &str, title: String, chosen: bool, p: &Palette) -> El {
+    let compact = compact_viewport();
     let option = row()
         .key(key.to_owned())
         .role("option")
@@ -440,12 +453,12 @@ pub(in crate::settings) fn option(key: &str, title: String, chosen: bool, p: &Pa
         .no_focus_ring()
         .focus_fill(p.accent)
         .hover_fill(p.accent)
-        .min_h(28.0)
+        .min_h(if compact { 32.0 } else { 28.0 })
         .px(8.0)
         .py(4.0)
         .center_y()
         .radius(4.0)
-        .child(text(title).font(SM).color(p.fg).grow(1.0));
+        .child(text(title).font(select_text(compact)).color(p.fg).grow(1.0));
     if chosen {
         // `data-selected:bg-foreground/[0.08]`.
         option.fill(p.fg.alpha(0.08)).autofocus()
@@ -484,12 +497,19 @@ fn interface(page: &Page, prefs: &Prefs, p: &Palette) -> El {
         "appearance-interface",
         "Interface",
         "",
-        vec![setting_row(
+        vec![setting_row_responsive(
             "appearance-chat-width-row".into(),
             "Chat width",
             "Set how wide messages and the composer can grow on large screens.",
             None,
-            control,
+            // The renderer's wrapper is `w-full sm:w-40`.
+            |layout| {
+                if layout.compact {
+                    control.w_full().min_w(0.0)
+                } else {
+                    control.w(160.0)
+                }
+            },
             reset,
             p,
         )],
@@ -520,6 +540,7 @@ fn advanced(open: bool, p: &Palette) -> El {
         .description("Shows or hides the advanced typography settings: font smoothing.")
         .expanded(open)
         .focusable(true)
+        .press_on_return()
         .focus_ring(2.0, -2.0, p.ring)
         .on_press(|s: &mut Shell, _: &mut Tx| {
             if let Some(crate::settings::State {
@@ -620,28 +641,32 @@ fn font_row(page: &Page, prefs: &Prefs, font: Font, p: &Palette) -> El {
         Font::Sans => "The interface font: a family installed on this Mac, or a list of them separated by commas. Applied 400 ms after typing stops; Return or leaving the field applies it, and an empty field uses the default.".to_owned(),
         Font::Code => "The monospace font for code: a monospaced family installed on this Mac, or a list of them separated by commas. Applied 400 ms after typing stops; Return or leaving the field applies it, and an empty field uses the default.".to_owned(),
     };
-    // `sm:leading-6.5`: one 26-point line fills the `sm:h-6.5` input, so the text is centred.
-    let family = text_input(&field.edit, SM.lh(26.0))
-        .key(family_key(font))
-        .label(format!("{title} family"))
-        .description(format!("{help} Now: {current}."))
-        .placeholder(fallback, p.muted)
-        .max_len(FONT_FAMILY_MAX)
-        .on_edit(
-            move |s: &mut Shell| match s.settings.as_mut().map(|st| &mut st.page) {
-                Some(crate::settings::Page::Appearance(page)) => match font {
-                    Font::Sans => &mut page.sans.edit,
-                    Font::Code => &mut page.code.edit,
-                },
-                _ => unreachable!("the field shows only on the Appearance page"),
+    // `leading-7.5 sm:leading-6.5`: the line fills the input inside its 1pt border.
+    let compact = compact_viewport();
+    let family = text_input(
+        &field.edit,
+        select_text(compact).lh(if compact { 30.0 } else { 26.0 }),
+    )
+    .key(family_key(font))
+    .label(format!("{title} family"))
+    .description(format!("{help} Now: {current}."))
+    .placeholder(fallback, p.muted)
+    .max_len(FONT_FAMILY_MAX)
+    .on_edit(
+        move |s: &mut Shell| match s.settings.as_mut().map(|st| &mut st.page) {
+            Some(crate::settings::Page::Appearance(page)) => match font {
+                Font::Sans => &mut page.sans.edit,
+                Font::Code => &mut page.code.edit,
             },
-        )
-        .on_focus_change(move |s: &mut Shell, on: bool, _: &mut Tx| {
-            if !on {
-                s.flush_font(font);
-            }
-        })
-        .on_submit(move |s: &mut Shell, _: &mut Tx| s.flush_font(font));
+            _ => unreachable!("the field shows only on the Appearance page"),
+        },
+    )
+    .on_focus_change(move |s: &mut Shell, on: bool, _: &mut Tx| {
+        if !on {
+            s.flush_font(font);
+        }
+    })
+    .on_submit(move |s: &mut Shell, _: &mut Tx| s.flush_font(font));
     let menu = Menu::Size(font);
     let size_help = match font {
         Font::Sans => format!(
@@ -651,18 +676,15 @@ fn font_row(page: &Page, prefs: &Prefs, font: Font, p: &Palette) -> El {
             "The text size of code blocks and tool output, {size} px now. Opens its options."
         ),
     };
-    let control = row()
-        .gap(8.0)
-        .center_y()
-        .child(input(family, 176.0, 28.0, refusal.is_some(), p))
-        .child(trigger(
-            menu,
-            page.menu == Some(menu),
-            size_label,
-            format!("{size} px"),
-            size_help,
-            p,
-        ));
+    let size_select = trigger(
+        menu,
+        page.menu == Some(menu),
+        size_label,
+        format!("{size} px"),
+        size_help,
+        p,
+    );
+    let invalid = refusal.is_some();
     let reset = (!value.is_empty() || size != default_size).then(|| {
         reset(
             &format!("appearance-{id}-reset"),
@@ -684,12 +706,25 @@ fn font_row(page: &Page, prefs: &Prefs, font: Font, p: &Palette) -> El {
             .font(XS)
             .color(p.error_fg)
     });
-    setting_row(
+    setting_row_responsive(
         format!("appearance-{id}-row"),
         title,
         description,
         status,
-        control,
+        |layout| {
+            // `min-w-36` is the select's default (144pt); the row container overrides it
+            // to `min-w-40` only at the horizontal breakpoint. Below `sm`, the family
+            // input grows within the entire control row and the pair may wrap.
+            let select_w = if layout.stacked { 144.0 } else { 160.0 };
+            let height = if layout.compact { 32.0 } else { 28.0 };
+            let mut fields = row().gap(8.0).center_y();
+            let mut family = input(family, 176.0, height, invalid, p);
+            if layout.compact {
+                fields = fields.w_full().min_w(0.0).flex_wrap();
+                family = family.w(144.0).min_w(144.0).grow(1.0);
+            }
+            fields.child(family).child(size_select.w(select_w))
+        },
         reset,
         p,
     )

@@ -572,7 +572,11 @@ fn archive_preview_is_read_on_its_own_host_with_close_params() {
     connect(&mut reads, "local", &ops);
     connect(&mut reads, "studio", &["portfolio", "board"]);
     sent(&mut reads);
-    assert!(reads.read_preview("local", "Atlas", "close").is_empty());
+    assert!(
+        reads
+            .read_preview(&Target::session("local", "Atlas"), "close")
+            .is_empty()
+    );
     let asked = sent(&mut reads);
     assert_eq!(asked.len(), 1);
     assert_eq!(asked[0].0, "local");
@@ -589,14 +593,14 @@ fn archive_preview_is_read_on_its_own_host_with_close_params() {
         json!({"lines": ["would close Worker A (agent)"], "resources": [{"id": a, "fingerprint": f, "label": "Atlas"}]}),
     );
     assert!(matches!(&updates[..],
-        [Update::Preview { host, session, action, lines, resources }]
+        [Update::Preview { host, session, action, lines, resources, block: None }]
             if host == "local" && session == "Atlas" && *action == "close" && lines.len() == 1 && resources.len() == 1 && resources[0].id == a && resources[0].fingerprint == f && resources[0].label == "Atlas"));
-    let updates = reads.read_preview("studio", "Atlas", "close");
+    let updates = reads.read_preview(&Target::session("studio", "Atlas"), "close");
     assert!(matches!(&updates[..],
         [Update::Failed { read: Read::Preview { .. }, code, .. }] if code == "unsupported_operation"));
     assert!(sent(&mut reads).is_empty(), "studio or local was asked");
     // A reply missing a fingerprint is not a preview.
-    reads.read_preview("local", "Atlas", "close");
+    reads.read_preview(&Target::session("local", "Atlas"), "close");
     let id = id_of(&sent(&mut reads), "upkeep.preview");
     let updates = reply(
         &mut reads,
@@ -980,10 +984,10 @@ fn different_upkeep_dry_runs_carry_the_original_action_and_skip_groups() {
         &["portfolio", "board", "upkeep.preview"],
     );
     sent(&mut reads);
-    reads.read_preview("local", "Atlas", "sweep");
+    reads.read_preview(&Target::session("local", "Atlas"), "sweep");
     let sweep = sent(&mut reads);
     let sweep_id = id_of(&sweep, "upkeep.preview");
-    reads.read_preview("local", "Atlas", "retire");
+    reads.read_preview(&Target::session("local", "Atlas"), "retire");
     let retire = sent(&mut reads);
     let retire_id = id_of(&retire, "upkeep.preview");
     assert_eq!(
@@ -1010,12 +1014,12 @@ fn doctor_is_read_only_and_sent_to_the_local_owner_only() {
     connect(&mut reads, "local", &offers);
     connect(&mut reads, "studio", &offers);
     sent(&mut reads);
-    let refused = reads.read_preview("studio", "Atlas", "doctor");
+    let refused = reads.read_preview(&Target::session("studio", "Atlas"), "doctor");
     assert!(
         matches!(&refused[..], [Update::Failed { host, read: Read::Preview { action, .. }, code }] if host == "studio" && *action == "doctor" && code == "local_only")
     );
     assert!(sent(&mut reads).is_empty());
-    reads.read_preview("local", "Atlas", "doctor");
+    reads.read_preview(&Target::session("local", "Atlas"), "doctor");
     let asked = sent(&mut reads);
     assert_eq!(asked[0].1["params"], json!({"effort":"Atlas"}));
     let id = id_of(&asked, "effort.diagnosis");
@@ -1087,8 +1091,16 @@ fn ambiguous_owner_rejects_dashboard_reads_and_drops_their_late_answers() {
     ];
     let local = connect(&mut reads, "local", &ops);
     let studio = connect(&mut reads, "studio", &ops);
-    assert!(reads.read_preview("local", "Same", "sweep").is_empty());
-    assert!(reads.read_preview("local", "Same", "doctor").is_empty());
+    assert!(
+        reads
+            .read_preview(&Target::session("local", "Same"), "sweep")
+            .is_empty()
+    );
+    assert!(
+        reads
+            .read_preview(&Target::session("local", "Same"), "doctor")
+            .is_empty()
+    );
     assert!(reads.burst_profiles("local", "Same").is_empty());
     assert!(reads.burst_check("local", "Same", "backend").is_empty());
     let pending = sent(&mut reads);
@@ -1101,8 +1113,8 @@ fn ambiguous_owner_rejects_dashboard_reads_and_drops_their_late_answers() {
         assert!(reply(&mut reads, &host, frame["id"].as_u64().unwrap(), json!({})).is_empty());
     }
     for updates in [
-        reads.read_preview("local", "Same", "sweep"),
-        reads.read_preview("local", "Same", "doctor"),
+        reads.read_preview(&Target::session("local", "Same"), "sweep"),
+        reads.read_preview(&Target::session("local", "Same"), "doctor"),
         reads.burst_profiles("local", "Same"),
         reads.burst_check("local", "Same", "backend"),
     ] {
@@ -1123,6 +1135,47 @@ fn ambiguous_owner_rejects_dashboard_reads_and_drops_their_late_answers() {
     let independent = sent(&mut reads);
     assert_eq!(independent.len(), 2);
     assert!(independent.iter().all(|(h, _)| h == "studio"));
+}
+
+#[test]
+fn exact_retire_previews_keep_block_and_host_identity_even_when_replies_arrive_out_of_order() {
+    let mut reads = Reads::new(["local".into(), "studio".into(), "limited".into()]);
+    for host in ["local", "studio"] {
+        connect(&mut reads, host, &["portfolio", "board", "upkeep.preview"]);
+    }
+    connect(&mut reads, "limited", &["portfolio", "board"]);
+    let a = Target::worker("local", "Atlas", "block:a");
+    let b = Target::worker("local", "Atlas", "block:b");
+    let namesake = Target::worker("studio", "Atlas", "block:a");
+    let mut requests = vec![];
+    for target in [&a, &b, &namesake] {
+        reads.read_preview(target, "retire");
+        let frame = sent(&mut reads);
+        assert_eq!(frame.len(), 1);
+        assert_eq!(frame[0].0, target.host);
+        assert_eq!(
+            frame[0].1["params"],
+            json!({"effort":"Atlas", "action":"retire", "block":target.worker, "exactBlock":true})
+        );
+        requests.push((target, id_of(&frame, "upkeep.preview")));
+    }
+    for (target, id) in requests.into_iter().rev() {
+        let result = json!({"lines":["would retire Worker"], "resources":[{"id":"a".repeat(64), "fingerprint":"f".repeat(64), "label":"Worker"}]});
+        let update = reply(&mut reads, &target.host, id, result);
+        assert!(
+            matches!(&update[..], [Update::Preview { host, session, block, action, .. }]
+            if host == &target.host && session == &target.session && block == &target.worker && *action == "retire")
+        );
+    }
+    let invalid = reads.read_preview(&a, "close");
+    assert!(matches!(&invalid[..], [Update::Failed { code, .. }] if code == "invalid_params"));
+    let invalid = reads.read_preview(&Target::worker("local", "Atlas", "Worker A"), "retire");
+    assert!(matches!(&invalid[..], [Update::Failed { code, .. }] if code == "invalid_params"));
+    let limited = reads.read_preview(&Target::worker("limited", "Atlas", "block:a"), "retire");
+    assert!(
+        matches!(&limited[..], [Update::Failed { host, code, .. }] if host == "limited" && code == "unsupported_operation")
+    );
+    assert!(sent(&mut reads).is_empty());
 }
 
 #[test]

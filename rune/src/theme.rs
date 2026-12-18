@@ -594,6 +594,21 @@ pub static CLAUDE: Icon = Icon {
         r#""/>"#
     ),
 };
+/// `HarnessIcon`'s Codex and OpenCode marks for the Session model row.
+pub static CODEX: Icon = Icon {
+    name: "harness-codex",
+    view: 411.0,
+    body: concat!(
+        r#"<path fill="currentColor" fill-rule="evenodd" transform="translate(-100 -100)" d=""#,
+        include_str!("../assets/codex-mark.d"),
+        r#""/>"#
+    ),
+};
+pub static OPENCODE: Icon = Icon {
+    name: "harness-opencode",
+    view: 30.0,
+    body: r#"<g fill="currentColor" transform="translate(3 0)"><path fill-rule="evenodd" d="M0 0h24v30H0V0Zm6 6v18h12V6H6Z"/><path d="M6 15h12v9H6z" opacity="0.4"/></g>"#,
+};
 pub fn claude_color() -> Color {
     hex("#d97757").expect("claude colour")
 }
@@ -726,3 +741,33 @@ lucide!(
     r#"<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>"#
 );
 lucide!(CHECK, "check", "2", r#"<path d="M20 6 9 17l-5-5"/>"#);
+
+lucide!(
+    VIDEO,
+    "video",
+    "2",
+    r#"<path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/>"#
+);
+
+lucide!(
+    LAYOUT_DASHBOARD,
+    "layout-dashboard",
+    "2",
+    r#"<rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/>"#
+);
+
+lucide!(
+    TICKET,
+    "ticket",
+    "2",
+    r#"<path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M13 5v2"/><path d="M13 17v2"/><path d="M13 11v2"/>"#
+);
+
+lucide!(
+    CIRCLE_X,
+    "circle-x",
+    "2",
+    r#"<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/>"#
+);
+
+lucide!(CIRCLE, "circle", "2", r#"<circle cx="12" cy="12" r="10"/>"#);
