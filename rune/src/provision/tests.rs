@@ -230,3 +230,290 @@ fn project_picker_keeps_stable_siblings_and_selects_the_remote_namesake() {
     assert!(node(&nodes, "project-member:studio:Atlas").is_some());
     assert!(node(&nodes, "project-member:local:Atlas").is_none());
 }
+
+#[test]
+fn add_project_fixture_scopes_equal_paths_to_the_selected_host() {
+    let mut rt = window_sized((1280.0, 900.0));
+    rt.update(|s, _| s.stage_add_project());
+    let local_home_confirm = "add-project-confirm:local:%2FUsers%2Ffixture";
+    let local_home = "add-project-home:local:%2FUsers%2Ffixture";
+    pump(&mut rt, "local home folders", |nodes| {
+        node(nodes, local_home_confirm).is_some()
+    });
+    let popup = rect(&rt, "add-project");
+    let host = rect(&rt, "add-project-host");
+    let toolbar = rect(&rt, "add-project-folder-toolbar");
+    let folders = rect(&rt, "add-project-folders");
+    assert_eq!(popup, [352.0, 145.75, 576.0, 608.5]);
+    assert_eq!(host, [377.0, 284.25, 526.0, 32.0]);
+    assert_eq!(toolbar, [378.0, 355.25, 524.0, 37.0]);
+    assert_eq!(folders, [378.0, 392.25, 524.0, 256.0]);
+    assert_eq!(rect(&rt, local_home_confirm), [377.0, 665.25, 526.0, 32.0]);
+    let root_home = node(&tree(&rt), local_home).unwrap();
+    assert_eq!(
+        root_home["description"],
+        "You are already browsing /Users/fixture, the home folder on This Mac."
+    );
+    assert!(
+        root_home["actions"]
+            .as_array()
+            .is_none_or(|actions| !actions.iter().any(|a| a == "click"))
+    );
+
+    act(&mut rt, "add-project-host", Action::Focus);
+    crate::tests::press(&mut rt, rune::Key::Down);
+    let picker_nodes = tree(&rt);
+    let offline = node(&picker_nodes, "add-project-host:offline").unwrap();
+    assert_eq!(offline["name"], "offline (not reachable)");
+    assert!(
+        offline["actions"]
+            .as_array()
+            .is_none_or(|actions| !actions.iter().any(|a| a == "click"))
+    );
+    crate::tests::press(&mut rt, rune::Key::Down);
+    crate::tests::press(&mut rt, rune::Key::Down);
+    crate::tests::press(&mut rt, rune::Key::Enter);
+
+    let peer_atlas = "add-project-folder:studio:%2FUsers%2Ffixture%2FAtlas";
+    let peer_home_confirm = "add-project-confirm:studio:%2FUsers%2Ffixture";
+    pump(&mut rt, peer_atlas, |nodes| {
+        node(nodes, peer_atlas).is_some()
+    });
+    let peer_home_nodes = tree(&rt);
+    assert!(node(&peer_home_nodes, local_home_confirm).is_none());
+    assert!(
+        node(
+            &peer_home_nodes,
+            "add-project-folder:local:%2FUsers%2Ffixture%2FAtlas"
+        )
+        .is_none()
+    );
+    assert_eq!(
+        node(&peer_home_nodes, peer_home_confirm).unwrap()["description"],
+        "Add /Users/fixture on studio as a project."
+    );
+    let row = node(&peer_home_nodes, peer_atlas).unwrap();
+    assert_eq!(row["name"], "Atlas");
+    assert_eq!(row["description"], "Browse /Users/fixture/Atlas on studio.");
+    act(&mut rt, peer_atlas, Action::Click);
+    pump(&mut rt, "studio Atlas", |nodes| {
+        node(nodes, "add-project-empty").is_some()
+    });
+
+    let peer = tree(&rt);
+    let parent = "add-project-parent:studio:%2FUsers%2Ffixture%2FAtlas";
+    let home = "add-project-home:studio:%2FUsers%2Ffixture%2FAtlas";
+    assert_eq!(
+        node(&peer, parent).unwrap()["description"],
+        "Browse /Users/fixture, the parent of /Users/fixture/Atlas on studio."
+    );
+    assert_eq!(
+        node(&peer, home).unwrap()["description"],
+        "Browse /Users/fixture, the home folder on studio."
+    );
+    assert!(node(&peer, "add-project-fixture-confirmed").is_none());
+    act(
+        &mut rt,
+        "add-project-confirm:studio:%2FUsers%2Ffixture%2FAtlas",
+        Action::Focus,
+    );
+    crate::tests::press(&mut rt, rune::Key::Enter);
+    assert_eq!(
+        node(&tree(&rt), "add-project-fixture-confirmed").unwrap()["name"],
+        "Selected /Users/fixture/Atlas on studio (fixture)."
+    );
+
+    act(&mut rt, home, Action::Click);
+    let special = "add-project-folder:studio:%2FUsers%2Ffixture%2FAtlas%3A100%25";
+    pump(&mut rt, "studio home", |nodes| {
+        node(nodes, special).is_some()
+    });
+    assert!(node(&tree(&rt), "add-project-fixture-confirmed").is_none());
+    act(&mut rt, special, Action::Click);
+    let special_confirm = "add-project-confirm:studio:%2FUsers%2Ffixture%2FAtlas%3A100%25";
+    pump(&mut rt, "separator path", |nodes| {
+        node(nodes, special_confirm).is_some()
+    });
+    assert_eq!(
+        node(&tree(&rt), special_confirm).unwrap()["description"],
+        "Add /Users/fixture/Atlas:100% on studio as a project."
+    );
+
+    act(&mut rt, "add-project-host", Action::Click);
+    act(&mut rt, "add-project-host:local", Action::Click);
+    let unreadable = "add-project-folder:local:%2FUsers%2Ffixture%2FUnavailable";
+    pump(&mut rt, unreadable, |nodes| {
+        node(nodes, unreadable).is_some()
+    });
+    act(&mut rt, unreadable, Action::Click);
+    pump(&mut rt, "folder error", |nodes| {
+        node(nodes, "add-project-error").is_some()
+    });
+    let confirm = node(&tree(&rt), "add-project-confirm:local").unwrap();
+    assert!(
+        confirm["actions"]
+            .as_array()
+            .is_none_or(|actions| !actions.iter().any(|a| a == "click"))
+    );
+    act(&mut rt, "add-project-recover-home", Action::Click);
+    pump(&mut rt, "local home recovered", |nodes| {
+        node(nodes, unreadable).is_some()
+    });
+    act(&mut rt, "add-project-close", Action::Click);
+    assert!(node(&tree(&rt), "add-project").is_none());
+    assert!(read(&mut rt, |s| s.live.is_none()));
+}
+
+#[test]
+fn add_project_sidebar_opens_both_existing_pickers_with_no_projects_or_writes() {
+    let mut rt = window_sized((1280.0, 900.0));
+    let roster = [
+        ("local", "add-project-local"),
+        ("studio", "add-project-desktop"),
+        ("node", "add-project-node"),
+    ];
+    let relay = include_str!("../../../tests/fixtures/rune/add-project-relay.py");
+    let folders = include_str!("../../../tests/fixtures/rune/add-project-folders.json");
+    rt.update(|s, _| {
+        s.connect(
+            roster
+                .map(|(host, mode)| {
+                    (
+                        host.into(),
+                        ["python3", "-c", relay, mode, folders]
+                            .map(str::to_owned)
+                            .to_vec(),
+                    )
+                })
+                .to_vec(),
+            Arc::new(|| {}),
+        );
+        s.sidebar.closed = false;
+    });
+    rt.frame(0.0);
+    act(&mut rt, "project-scope", Action::Focus);
+    crate::tests::press(&mut rt, rune::Key::Enter);
+    let add = node(&tree(&rt), "project-add").unwrap();
+    assert_eq!(
+        add["description"],
+        "Open the project folder picker for This Mac or a connected desktop host."
+    );
+    act(&mut rt, "project-add", Action::Focus);
+    crate::tests::press(&mut rt, rune::Key::Enter);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|element| { element.focused && element.key.as_deref() == Some("add-project") })
+    );
+    act(&mut rt, "add-project-native-choose", Action::Click);
+    rt.resolve_file_dialog(Some(std::path::PathBuf::from("/Users/fixture/Atlas")))
+        .unwrap();
+    rt.frame(0.0);
+    let local = "add-project-confirm:local:%2FUsers%2Ffixture%2FAtlas";
+    let selected = node(&tree(&rt), local).unwrap();
+    assert_eq!(
+        selected["description"],
+        "Selected /Users/fixture/Atlas on This Mac. Adding projects is unavailable here."
+    );
+    assert!(crate::tests::has_state(&selected, "disabled"));
+
+    act(&mut rt, "add-project-host", Action::Click);
+    pump(&mut rt, "known desktop and Node-only peers", |nodes| {
+        crate::tests::labelled(nodes, "add-project-host:studio", "studio")
+            && crate::tests::labelled(
+                nodes,
+                "add-project-host:node",
+                "node (folder browsing unavailable)",
+            )
+    });
+    let unavailable = node(&tree(&rt), "add-project-host:node").unwrap();
+    assert!(crate::tests::has_state(&unavailable, "disabled"));
+    assert_eq!(
+        unavailable["description"],
+        "node does not advertise desktop folder browsing."
+    );
+    act(&mut rt, "add-project-host:studio", Action::Click);
+    let namesake = "add-project-folder:studio:%2FUsers%2Ffixture%2FAtlas";
+    pump(&mut rt, "desktop owner folder list", |nodes| {
+        node(nodes, namesake).is_some()
+    });
+    assert!(node(&tree(&rt), local).is_none());
+    assert_eq!(
+        node(&tree(&rt), namesake).unwrap()["description"],
+        "Browse /Users/fixture/Atlas on studio."
+    );
+    let special = "add-project-folder:studio:%2FUsers%2Ffixture%2FAtlas%3A100%25";
+    act(&mut rt, special, Action::Click);
+    let peer = "add-project-confirm:studio:%2FUsers%2Ffixture%2FAtlas%3A100%25";
+    pump(&mut rt, "exact peer folder selection", |nodes| {
+        node(nodes, peer).is_some()
+    });
+    let selected = node(&tree(&rt), peer).unwrap();
+    assert_eq!(
+        selected["description"],
+        "Selected /Users/fixture/Atlas:100% on studio. Adding projects is unavailable here."
+    );
+    assert!(crate::tests::has_state(&selected, "disabled"));
+
+    crate::tests::press(&mut rt, rune::Key::Escape);
+    assert!(node(&tree(&rt), "add-project").is_none());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|element| { element.focused && element.key.as_deref() == Some("project-scope") })
+    );
+    assert!(read(&mut rt, |s| {
+        s.nav.selection == Selection::None
+            && s.provision.inspection.is_none()
+            && s.provision.submission.is_none()
+    }));
+}
+
+#[test]
+fn add_project_native_picker_cancels_preserves_local_path_and_cannot_add() {
+    let mut rt = window_sized((1280.0, 900.0));
+    rt.update(|s, tx| s.follow("/projects/add", tx));
+    pump(&mut rt, "local chooser", |nodes| {
+        node(nodes, "add-project-native-choose").is_some()
+    });
+    act(&mut rt, "add-project-native-choose", Action::Click);
+    assert!(rt.file_dialog().is_some());
+    rt.resolve_file_dialog(None).unwrap();
+    rt.frame(0.0);
+    let selected = "add-project-native-selection:local:%2FUsers%2Ffixture%2FAtlas%3A100%25@studio";
+    assert!(node(&tree(&rt), selected).is_none());
+
+    act(&mut rt, "add-project-native-choose", Action::Click);
+    rt.resolve_file_dialog(Some(std::path::PathBuf::from(
+        "/Users/fixture/Atlas:100%@studio",
+    )))
+    .unwrap();
+    rt.frame(0.0);
+    let nodes = tree(&rt);
+    assert_eq!(
+        node(&nodes, selected).unwrap()["name"],
+        "/Users/fixture/Atlas:100%@studio"
+    );
+    let confirm = node(
+        &nodes,
+        "add-project-confirm:local:%2FUsers%2Ffixture%2FAtlas%3A100%25@studio",
+    )
+    .unwrap();
+    assert!(
+        confirm["actions"]
+            .as_array()
+            .is_none_or(|actions| !actions.iter().any(|a| a == "click"))
+    );
+
+    act(&mut rt, "add-project-native-choose", Action::Click);
+    rt.update(|s, tx| {
+        s.back(tx);
+    });
+    if rt.file_dialog().is_some() {
+        rt.resolve_file_dialog(Some(std::path::PathBuf::from("/late")))
+            .unwrap();
+    }
+    rt.frame(0.0);
+    assert!(node(&tree(&rt), "add-project").is_none());
+    assert!(read(&mut rt, |s| s.provision.submission.is_none()));
+}

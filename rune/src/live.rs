@@ -476,9 +476,14 @@ impl Shell {
                         self.menu = None;
                     }
                 }
-                Update::Config { host, reply, .. } if host == "local" => {
-                    self.provision.read_reply(reply)
+                Update::Config { host, reply, .. } => {
+                    if host == "local" {
+                        self.provision.read_reply(reply);
+                    } else {
+                        self.add_project_reply(host, reply);
+                    }
                 }
+                Update::Connection { host, status: None } => self.add_project_peer_left(host),
                 Update::Diff {
                     target,
                     recorded,
@@ -497,7 +502,10 @@ impl Shell {
                     .changes
                     .failed(&Target::worker(host, session, block), *recorded, code),
                 Update::Host { host, status } if *status != HostStatus::Ready => {
-                    self.dashboard.host_left(host)
+                    self.dashboard.host_left(host);
+                    if *status != HostStatus::RexDown {
+                        self.add_project_peer_left(host);
+                    }
                 }
                 Update::Preview {
                     host,

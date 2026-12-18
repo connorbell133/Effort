@@ -7,7 +7,7 @@ use crate::model::{Selection, Session, Target};
 use crate::settings::view::{BASE_SEMIBOLD, group};
 use crate::theme::{self, Palette, SM, SM_MEDIUM, XS};
 
-fn action_surface(
+pub(super) fn action_surface(
     key: impl Into<String>,
     label: &str,
     help: impl Into<String>,
@@ -31,7 +31,7 @@ fn action_surface(
         .center_y()
 }
 
-fn action(
+pub(super) fn action(
     key: impl Into<String>,
     label: &str,
     help: impl Into<String>,
@@ -75,11 +75,16 @@ pub fn project_picker(s: &Shell, p: &Palette) -> El {
                 .find(|(project, _)| project.same_project(selected))
         })
         .map_or("Other sessions", |(_, name)| name);
+    let picker_available = s.live.is_some();
     let button = action(
         "project-scope",
         label,
-        "Choose a project dashboard by project and host.",
-        !projects.is_empty(),
+        if picker_available {
+            "Choose a project dashboard by project and host, or open Add project."
+        } else {
+            "Choose a project dashboard by project and host."
+        },
+        !projects.is_empty() || picker_available,
         p,
     )
     .w_full()
@@ -127,6 +132,34 @@ pub fn project_picker(s: &Shell, p: &Palette) -> El {
             )
             .on_press(move |s: &mut Shell, tx: &mut Tx| {
                 s.open_provision_page(Selection::Project(project.clone(), false), tx);
+            })
+        }))
+        .children(picker_available.then(|| {
+            action_surface(
+                "project-add",
+                "Add project…",
+                "Open the project folder picker for This Mac or a connected desktop host.",
+                true,
+                p,
+            )
+            .gap(6.0)
+            .child(icon(&theme::PLUS, 14.0).color(p.muted).a11y_hidden())
+            .child(
+                text("Add project…")
+                    .font(SM_MEDIUM)
+                    .color(p.fg)
+                    .a11y_hidden(),
+            )
+            .on_press(|s: &mut Shell, tx: &mut Tx| {
+                let trigger = if s.sidebar.drawer_open {
+                    "sidebar-toggle"
+                } else {
+                    "project-scope"
+                };
+                s.open_provision_page(Selection::AddProject, tx);
+                if s.nav.selection == Selection::AddProject {
+                    s.provision.add_project.return_focus_to(trigger);
+                }
             })
         }));
     stack.child(menu)

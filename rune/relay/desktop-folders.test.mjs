@@ -1,0 +1,247 @@
+// The desktop bridge's own handlers answer through the real authenticated HostConnection.
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
+import { tmpdir } from "node:os";
+import { join, posix } from "node:path";
+import { createInterface } from "node:readline";
+import { PassThrough } from "node:stream";
+import test from "node:test";
+import { openCommittedConnection } from "../../packages/gateway/src/committedConnections.ts";
+import { bare } from "../../packages/gateway/src/hostIds.ts";
+import { serveBridge } from "../../packages/gateway/src/http.ts";
+import { HostConnection } from "../../packages/gateway/src/peers.ts";
+import { relay } from "./host-relay.mjs";
+
+const READ = "desktop.folders";
+const portfolio = async () => [{ name: "Atlas", effort: true, live: true }];
+
+function listing(label, request) {
+  const home = `/Users/${label}`;
+  const path = request ?? home;
+  return {
+    path,
+    parent: path === "/" ? null : posix.dirname(path),
+    home,
+    repo: label === "studio",
+    folders: [{ path: posix.join(path, label), name: label, repo: false }],
+  };
+}
+
+async function owner(t, name, hasFolders = true) {
+  const password = `private-fixture-password-${name}`;
+  const calls = [];
+  const listeners = () => () => {};
+  const state = { answer: path => listing(name, path), publicCalls: 0 };
+  const handlers = {
+    portfolio,
+    ...(hasFolders ? { async folders(...args) {
+      calls.push(args);
+      return state.answer(args[0]);
+    } } : {}),
+  };
+  const server = serveBridge({
+    portfolio,
+    async folders() {
+      state.publicCalls++;
+      throw Error("Request escaped the bound owner's surface.");
+    },
+  }, listeners, undefined, undefined, {
+    own: { handlers, subscribe: listeners },
+    auth: () => ({ password, names: [] }),
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  return { name, password, url: `http://127.0.0.1:${server.address().port}`, calls, state };
+}
+
+function reader(t, owner, overrides = {}) {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const lines = createInterface({ input: output });
+  const frames = [];
+  const waiters = new Set();
+  const logs = [];
+  lines.on("line", line => {
+    frames.push(JSON.parse(line));
+    for (const wake of waiters) wake();
+    waiters.clear();
+  });
+  const until = async match => {
+    for (;;) {
+      const frame = frames.find(match);
+      if (frame) return frame;
+      await new Promise(wake => waiters.add(wake));
+    }
+  };
+  relay({
+    config: { name: owner.name, url: owner.url }, password: owner.password, version: "",
+    HostConnection, bare, input, output, exit: () => {}, log: message => logs.push(message),
+    ...overrides,
+  });
+  t.after(() => { input.end(); lines.close(); output.end(); });
+  let next = 0;
+  return {
+    frames, logs, until,
+    greeted: () => until(frame => frame.link === "up"),
+    ask(op, params) {
+      const id = ++next;
+      input.write(JSON.stringify({ version: 1, id, op, params }) + "\n");
+      return until(frame => frame.id === id);
+    },
+  };
+}
+
+test("the advertised desktop read sends the untouched normalized path to its bound owner", { timeout: 5000 }, async t => {
+  const studio = await owner(t, "studio");
+  const attic = await owner(t, "attic");
+  const a = reader(t, studio);
+  const b = reader(t, attic);
+  await Promise.all([a.greeted(), b.greeted()]);
+  const { result: { protocol } } = await a.ask("ping", {});
+  assert.ok(protocol.operations.includes(READ));
+  assert.ok(!protocol.operations.includes("project.folders"));
+  const special = "/Users/fixture/Atlas:100%/leaf@studio";
+  assert.deepEqual((await a.ask(READ, { path: special + "/../leaf@studio/" })).result, listing("studio", special));
+  assert.deepEqual((await b.ask(READ, { path: special })).result, listing("attic", special));
+  assert.deepEqual((await b.ask(READ, { path: null })).result, listing("attic", null));
+  assert.deepEqual((await a.ask(READ, { path: "/" })).result, listing("studio", "/"));
+  assert.deepEqual(studio.calls, [[special], ["/"]]);
+  assert.deepEqual(attic.calls, [[special], [null]]);
+  assert.equal(studio.state.publicCalls + attic.state.publicCalls, 0);
+});
+
+test("missing or redirected capability discovery refuses a folder read before dispatch", { timeout: 5000 }, async t => {
+  const headless = await owner(t, "headless", false);
+  const node = reader(t, headless);
+  await node.greeted();
+  assert.ok(!(await node.ask("ping", {})).result.protocol.operations.includes(READ));
+  assert.equal((await node.ask(READ, { path: null })).code, "unsupported_operation");
+  const legacy = await owner(t, "legacy");
+  const proxy = reader(t, legacy, { options: { fetch: async (url, init) => {
+    const response = await fetch(url, init);
+    if (String(url).endsWith("/bridge/info")) Object.defineProperty(response, "redirected", { value: true });
+    return response;
+  } } });
+  await proxy.greeted();
+  assert.equal((await proxy.ask(READ, { path: null })).code, "unsupported_operation");
+  assert.deepEqual([...headless.calls, ...legacy.calls], []);
+});
+
+test("the relay validates exact parameters and listing shape and does not disclose auth data", { timeout: 5000 }, async t => {
+  const studio = await owner(t, "studio");
+  const denied = reader(t, studio, { password: "wrong-fixture-password" });
+  await denied.until(frame => frame.connectionStatus?.state === "locked");
+  assert.equal((await denied.ask(READ, { path: null })).code, "unsupported_operation");
+  const client = reader(t, studio);
+  await client.greeted();
+  for (const params of [{}, { path: "relative" }, { path: "" }, { path: "/nul\0" },
+    { path: 42 }, { path: null, host: "attic" }, { path: null, command: "pwd" }]) {
+    assert.equal((await client.ask(READ, params)).code, "invalid_request");
+  }
+  assert.deepEqual(studio.calls, []);
+  for (const corrupt of [
+    result => ({ ...result, path: "/different" }),
+    result => ({ ...result, parent: "/different" }),
+    result => ({ ...result, repo: "true" }),
+    result => ({ ...result, folders: [...result.folders, ...result.folders] }),
+    result => ({ ...result, folders: [{ name: "nested", path: result.path + "/dir/nested", repo: false }] }),
+    result => ({ ...result, folders: [{ name: studio.password, path: result.path + "/" + studio.password, repo: false }] }),
+    result => ({ ...result, extra: studio.password }),
+  ]) {
+    studio.state.answer = path => corrupt(listing("studio", path));
+    assert.equal((await client.ask(READ, { path: null })).code, "invalid_reply");
+  }
+  studio.state.answer = () => { throw Error(studio.password); };
+  assert.equal((await client.ask(READ, { path: null })).code, "host_failed");
+  assert.equal(JSON.stringify([client.frames, client.logs, denied.frames, denied.logs]).includes(studio.password), false);
+});
+
+test("the folder request refuses redirects and discards an answer from a retired route", { timeout: 5000 }, async t => {
+  const studio = await owner(t, "studio");
+  let redirectsRejected = false;
+  const redirect = reader(t, studio, { options: { fetch: (url, init) => {
+    if (String(url).endsWith("/bridge/folders")) {
+      redirectsRejected = init.redirect === "error";
+      throw Error("Fixture redirect");
+    }
+    return fetch(url, init);
+  } } });
+  await redirect.greeted();
+  assert.equal((await redirect.ask(READ, { path: null })).code, "host_failed");
+  assert.equal(redirectsRejected, true);
+  let revisionMatches = true;
+  const client = reader(t, studio, { folderRouteCurrent: () => revisionMatches });
+  await client.greeted();
+  let entered, finish;
+  const enteredRead = new Promise(resolve => { entered = resolve; });
+  studio.state.answer = () => {
+    entered();
+    return new Promise(resolve => { finish = resolve; });
+  };
+  const pending = client.ask(READ, { path: null });
+  await enteredRead;
+  revisionMatches = false;
+  finish(listing("studio", null));
+  assert.equal((await pending).code, "unavailable");
+  assert.equal((await client.ask(READ, { path: null })).code, "unavailable");
+  assert.deepEqual(studio.calls, [[null]]);
+});
+
+test("the committed owner retires a folder read on revision change", { timeout: 5000 }, async t => {
+  const studio = await owner(t, "studio");
+  const home = mkdtempSync(join(tmpdir(), "effort-folders-owner-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const ownerId = "00000000-0000-4000-8000-000000000001";
+  const store = revision => writeFileSync(join(home, "host-connections.v1.json"), JSON.stringify({
+    version: 1,
+    ownerId,
+    rows: [{ name: "studio", revision, url: studio.url, password: studio.password }],
+  }), { mode: 0o600 });
+  store(1);
+  const client = reader(t, studio, {
+    config: { name: "studio" },
+    password: undefined,
+    connect: (_route, options) => openCommittedConnection({ name: "studio", ownerId, revision: 1 }, options, home),
+  });
+  await client.greeted();
+  let entered, finish;
+  const enteredRead = new Promise(resolve => { entered = resolve; });
+  studio.state.answer = () => {
+    entered();
+    return new Promise(resolve => { finish = resolve; });
+  };
+  const pending = client.ask(READ, { path: null });
+  await enteredRead;
+  store(2);
+  finish(listing("studio", null));
+  const retired = await pending;
+  assert.equal(retired.code, "host_failed");
+  assert.equal(retired.result, undefined);
+  assert.equal((await client.ask(READ, { path: null })).result, undefined);
+  assert.deepEqual(studio.calls, [[null]]);
+  assert.ok(!JSON.stringify([client.frames, client.logs]).includes(studio.password));
+});
+
+test("the owner surface still requires authorized Host, Origin and bridge credentials", { timeout: 5000 }, async t => {
+  const studio = await owner(t, "studio");
+  const ask = headers => new Promise((resolve, reject) => {
+    // fetch may replace a supplied Host header. Exercise the actual bytes on loopback.
+    const call = request(`${studio.url}/bridge/folders`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-effort-via": "1", ...headers },
+    }, response => {
+      response.resume();
+      resolve(response.statusCode);
+    });
+    call.on("error", reject);
+    call.end("[null]");
+  });
+  assert.equal(await ask({}), 401);
+  const authorization = `Bearer ${studio.password}`;
+  assert.equal(await ask({ authorization, origin: "https://outside.invalid" }), 403);
+  assert.equal(await ask({ authorization, host: "outside.invalid" }), 403);
+  assert.deepEqual(studio.calls, []);
+});

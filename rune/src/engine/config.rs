@@ -52,6 +52,9 @@ pub enum Call {
     Inspect {
         request: u64,
     },
+    DesktopFolders {
+        request: u64,
+    },
     SessionList {
         request: u64,
     },
@@ -72,6 +75,7 @@ impl Call {
             Self::Setup => "project.config.update",
             Self::Incidents { .. } => "diagnostics.incidents.read",
             Self::Inspect { .. } => "project.inspect",
+            Self::DesktopFolders { .. } => DESKTOP_FOLDERS,
             Self::SessionList { .. } => "call",
             Self::LaunchAgents => "settings.global",
             Self::LaunchCatalog { .. } => "harness.catalog",
@@ -97,6 +101,10 @@ pub enum Reply {
     Inspected {
         request: u64,
         key: String,
+    },
+    DesktopFolders {
+        request: u64,
+        listing: Value,
     },
     SessionList {
         request: u64,
@@ -143,6 +151,8 @@ pub struct IncidentGroup {
 pub const READS: [&str; 2] = ["settings", "project.config"];
 pub const SETTING_WRITES: [&str; 2] = ["settings.set", "settings.unset"];
 pub const SETUP_WRITE: &str = "project.config.update";
+/// Rune peer relay only. The local engine registry has no such operation.
+pub const DESKTOP_FOLDERS: &str = "desktop.folders";
 /// Answered for the client's own host only, as the gateway's `browserLocalOnly` answers
 /// `projectConfig` and `projectConfigUpdate`: no client offers project setup on a connection (EFT-326).
 const OWN_HOST_ONLY: [&str; 4] = [
@@ -163,6 +173,20 @@ impl Reads {
             "",
             Call::LaunchCatalog { kind: kind.into() },
             json!({"kind": kind}),
+        )
+    }
+
+    pub fn desktop_folders(
+        &mut self,
+        host: &str,
+        request: u64,
+        path: Option<&str>,
+    ) -> Option<Update> {
+        self.config_call(
+            host,
+            "",
+            Call::DesktopFolders { request },
+            json!({"path": path}),
         )
     }
 
@@ -210,7 +234,8 @@ impl Reads {
     /// Whether `host` answers `op` now: connected, negotiated, and advertising it. Settings never
     /// needs Rex, so a host whose Rex is down still answers.
     pub fn offers(&self, host: &str, op: &str) -> bool {
-        (host == "local" || !OWN_HOST_ONLY.contains(&op))
+        (host != "local" || op != DESKTOP_FOLDERS)
+            && (host == "local" || !OWN_HOST_ONLY.contains(&op))
             && self.links.get(host).is_some_and(|link| {
                 matches!(link.status, HostStatus::Ready | HostStatus::RexDown)
                     && link.version == 1
@@ -367,6 +392,10 @@ impl Reads {
                         key: key.into(),
                     }),
                 Call::Inspect { .. } => None,
+                Call::DesktopFolders { request } => Some(Reply::DesktopFolders {
+                    request,
+                    listing: result.clone(),
+                }),
                 Call::SessionList { request } => result["sessions"].as_array().and_then(|rows| {
                     let sessions = rows
                         .iter()

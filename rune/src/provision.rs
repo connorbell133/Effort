@@ -1,10 +1,11 @@
 //! Native project routes and owner-validated effort provisioning.
 
+mod add_project;
 #[cfg(test)]
 mod tests;
 mod view;
 
-use rune::{TextEdit, Tx};
+use rune::{El, TextEdit, Tx};
 use serde_json::{Value, json};
 
 use crate::Shell;
@@ -55,6 +56,7 @@ struct Catalog {
 #[derive(Default)]
 pub struct Provision {
     form: Form,
+    add_project: add_project::Browser,
     project_menu: bool,
     sequence: u64,
     inspection: Option<(u64, Intent)>,
@@ -95,8 +97,13 @@ impl Provision {
         };
     }
 
+    pub fn open_add_project(&mut self) {
+        self.add_project.open();
+    }
+
     pub fn selection_changed(&mut self) {
         self.project_menu = false;
+        self.add_project.close();
         self.inspection = None;
     }
 
@@ -209,6 +216,32 @@ impl Provision {
 }
 
 impl Shell {
+    pub fn stage_add_project(&mut self) {
+        self.nav.hosts = vec![
+            ("local".into(), crate::model::HostState::Available),
+            ("studio".into(), crate::model::HostState::Available),
+            ("offline".into(), crate::model::HostState::Unavailable),
+        ];
+        self.nav.selection = Selection::AddProject;
+        self.provision.add_project.load_fixture();
+    }
+
+    pub fn poll_add_project(&mut self) -> bool {
+        add_project::Browser::poll(self)
+    }
+
+    pub fn add_project_reply(&mut self, host: &str, reply: &Reply) {
+        self.provision.add_project.read_reply(host, reply);
+    }
+
+    pub fn add_project_peer_left(&mut self, host: &str) {
+        self.provision.add_project.peer_left(host);
+    }
+
+    pub fn add_project_dialog(&self, height: f32, p: &crate::theme::Palette) -> El {
+        add_project::view(self, height, p)
+    }
+
     pub fn shown_project(&self) -> Option<&ProjectRef> {
         match &self.nav.selection {
             Selection::Project(project, _) | Selection::NewEffort(Some(project)) => Some(project),
