@@ -5,6 +5,8 @@
 mod view;
 
 #[cfg(test)]
+mod presentation_tests;
+#[cfg(test)]
 mod tests;
 
 pub use view::{page_hunk, surface};
