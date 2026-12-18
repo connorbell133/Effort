@@ -3620,6 +3620,22 @@ fn advanced_dashboard_burst_binds_launch_to_checked_dependency_and_run_only_skil
     pump(&mut rt, "Initial plan", |n| {
         node(n, &skill_picker).is_some()
     });
+    rt.update(|s, _| s.zoom_level = 1.0);
+    rt.frame(0.0);
+    let scaled_trigger = atlas.key("burst-profiles");
+    let scaled_width = rect(&rt, &scaled_trigger)[2];
+    act(&mut rt, &scaled_trigger, Action::Click);
+    let scaled_popup = format!("{scaled_trigger}-options");
+    pump(&mut rt, "Scaled listbox", |n| {
+        node(n, &scaled_popup).is_some()
+    });
+    assert!(
+        (rect(&rt, &scaled_popup)[2] - scaled_width).abs() < 1.0,
+        "anchored select matches its trigger at application zoom"
+    );
+    press(&mut rt, Key::Escape);
+    rt.update(|s, _| s.zoom_level = 0.0);
+    rt.frame(0.0);
     for (trigger, expected_count) in [
         ("burst-profiles", 1),
         ("burst-checkout", 8),

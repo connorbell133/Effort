@@ -1060,8 +1060,13 @@ fn picker_trigger(burst: &Burst, field: Picker, shown: String, disabled: bool, p
         let scope = scope.clone();
         tx.read_layout(field.key(&scope), move |s: &mut Shell, rect, tx| {
             if let Some(burst) = s.dashboard.burst.as_mut().filter(|b| b.target == scope) {
-                if let Some([_, _, width, _]) = rect {
-                    burst.popup = Some(PickerPopup { field, width });
+                if let Some([_, _, width, height]) = rect.filter(|r| r[3] > 0.0) {
+                    // Layout reads are in window points; anchored menus inherit the trigger's
+                    // scale. Convert its measured width back to the 28pt trigger's layout units.
+                    burst.popup = Some(PickerPopup {
+                        field,
+                        width: width * 28.0 / height,
+                    });
                     tx.instant();
                 }
             }
