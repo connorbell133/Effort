@@ -178,6 +178,7 @@ impl Shell {
             .collect();
         self.nav = Navigator::new(inventory, vec![]);
         self.presentation.clear();
+        self.composer.leave();
         self.dashboard = crate::dashboard::Dashboard::default();
         self.dashboard.live = true;
         let dir = state_dir();
@@ -241,6 +242,9 @@ impl Shell {
     /// Sends the trimmed draft to exactly this worker on its own host, through the journal. The
     /// draft clears once the send is journaled and dispatched; a refusal before dispatch keeps it.
     pub fn send(&mut self, target: &Target) {
+        if self.composer_bare(target) {
+            return;
+        }
         if self.send_blocked(target).is_some() {
             return;
         }
@@ -324,6 +328,7 @@ impl Shell {
 
     /// Tells the engine what is now selected, so it reads that and retires earlier reads.
     pub fn read_selection(&mut self, target: Target) {
+        self.composer.leave();
         if let Some(live) = &mut self.live {
             // The next poll reads the new selection's screen at once, from nothing.
             live.screen_at = None;
@@ -381,10 +386,12 @@ impl Shell {
         // The same screen again, or the same failure, changes nothing to draw.
         let changed = updates.iter().any(|u| live.news(u));
         self.apply(updates);
+        let changed = self.composer_tick(now, tx) || changed;
         if self.notes.deliver(now, &self.nav) {
             tx.wake_after(std::time::Duration::from_secs(1));
         }
-        changed
+        self.poll_provision(tx)
+            | changed
             | self.poll_burst_profiles()
             | self.poll_upkeep_success(now, tx)
             | self.poll_checkout_success(now, tx)
@@ -435,6 +442,7 @@ impl Shell {
         }
         // Each effort's dashboard reads its own Board on its own host, as the rows do.
         for update in &updates {
+            self.composer.update(update);
             self.archived_chat_update(update);
             self.inspector.receive(update);
             match update {
@@ -460,6 +468,11 @@ impl Shell {
                         .remove(&(host.clone(), session.clone()));
                     let target = Target::session(host, session);
                     self.worker_selection.forget_scope(&target);
+                    if self.nav.open_target().is_some_and(|selection| {
+                        selection.host == *host && selection.session == *session
+                    }) {
+                        self.transcript_controls.leave();
+                    }
                     if self
                         .menu
                         .as_ref()
@@ -467,6 +480,9 @@ impl Shell {
                     {
                         self.menu = None;
                     }
+                }
+                Update::Config { host, reply, .. } if host == "local" => {
+                    self.provision.read_reply(reply)
                 }
                 Update::Diff {
                     target,
@@ -731,6 +747,7 @@ impl Live {
                                 unfinished: row.unfinished,
                                 since: row.since,
                                 role: row.role,
+                                harness: row.harness,
                                 transcript: row.transcript,
                                 cwd: row.cwd,
                             }
@@ -772,7 +789,9 @@ impl Live {
                 | Update::BurstChecked { .. }
                 | Update::Diff { .. }
                 | Update::Config { .. }
-                | Update::ConfigChanged { .. } => {}
+                | Update::ConfigChanged { .. }
+                | Update::ComposerCommands { .. }
+                | Update::ComposerModels { .. } => {}
                 Update::Failed { host, read, code } => {
                     if self.news(&Update::Failed {
                         host: host.clone(),
@@ -786,9 +805,12 @@ impl Live {
                     {
                         self.transcripts
                             .retain(|t, _| t.host != host || t.session != *session);
+                        // The projected transcript and action snapshots added by the row renderer
+                        // must not outlive the same canonical selector's legacy transcript cache.
                         self.transcript_pages
                             .retain(|t, _| t.host != host || t.session != *session);
-                        self.action_boards.remove(&Target::session(&host, session));
+                        self.action_boards
+                            .retain(|t, _| t.host != host || t.session != *session);
                         if self
                             .screen
                             .as_ref()

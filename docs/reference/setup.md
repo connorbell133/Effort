@@ -73,8 +73,16 @@ uses the shared desktop GitHub probes: CLI version, active account status withou
 a read-only API identity check when the account reports success. Rune receives only the version and readiness
 states. It retains previous evidence during a refresh, marks stale or failed checks unverified, and stops the
 owned helper on completion, timeout, or leaving Setup. An unavailable or older helper leaves the local
-metadata available and account status unverified. Harness, Terminal actions and Linear key management still
-use Electron.
+metadata available and account status unverified. Harness readiness still uses the full desktop check.
+Rune negotiates separately with the installed desktop's private `out/main/setup-action-helper.js`.
+Opening only negotiates capabilities; **Check again** checks Linear identity and source using the same
+desktop projection. Explicit Save uses a secure input and a separate owned pipe for the one-use candidate.
+The helper reuses the desktop's scoped credential lock, identity verification and Keychain readback.
+Verified changes refresh the local owner using its existing zero-payload credential notification.
+A failed refresh leaves the verified result visible with a retry. Removal requires confirmation.
+The Terminal button pins a fixed allowlisted action; confirmation opens the existing Enter-gated
+command preview. Leaving Setup clears drafts and abandoned previews, and a dispatched change stays
+serialized until it settles or its owned process stops.
 
 Setup rows have a compact terminal action. The sidebar shows only failing or unverified checks; Settings shows all
 checks and their proof. Setup guide progress keeps the last successful result unchanged during refresh or a failed request, without refresh
