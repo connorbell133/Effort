@@ -17,13 +17,22 @@ TOOLS = {
     # Only an archive (-c) needs its target to exist: package.sh removes it afterwards.
     "ditto": '[[ $1 != -c ]] || touch "${@: -1}"',
     "sleep": "",
-    # The terminal helper's bundler (rune/scripts/terminal/bundle.mjs): records how it was run and
-    # writes the files it ships, or fails when $BUNDLE_FAILS is set.
+    # The private helper bundlers: require their exact source and destination, record how each
+    # was run, and create its own files or fail before any disk image is made.
     "node": """
 echo "$PWD $*" >> "$BUNDLER"
-[[ $# == 2 && $1 == scripts/terminal/bundle.mjs && -f $1 && -z ${BUNDLE_FAILS:-} ]] || exit 1
+[[ $# == 2 && -f $1 ]] || exit 1
+case "$1" in
+  scripts/terminal/bundle.mjs)
+    [[ $2 == 'dist/Effort Rune Preview.app/Contents/Resources/terminal' && -z ${BUNDLE_FAILS:-} ]] || exit 1
+    files=(bridge.mjs ghostty-vt.wasm ghostty-callbacks.wasm gespenst-LICENSE gespenst-THIRD_PARTY_NOTICES.md) ;;
+  scripts/worker-actions/bundle.mjs)
+    [[ $2 == 'dist/Effort Rune Preview.app/Contents/Resources/worker-actions' && -z ${WORKER_BUNDLE_FAILS:-} ]] || exit 1
+    files=(bridge.mjs) ;;
+  *) exit 1 ;;
+esac
 mkdir -p "$2"
-for file in bridge.mjs ghostty-vt.wasm ghostty-callbacks.wasm gespenst-LICENSE gespenst-THIRD_PARTY_NOTICES.md; do
+for file in "${files[@]}"; do
   echo "$file" > "$2/$file"
 done
 """,
@@ -54,12 +63,15 @@ echo complete > "$image"
 
 
 class RunePreviewDiskImage(unittest.TestCase):
-    def package(self, failures=0, relay=True, bundle_fails=False, **signing):
+    def package(self, failures=0, relay=True, bundle_fails=False, worker_helper=True, worker_bundle_fails=False, **signing):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
             shutil.copytree(ROOT / "rune/scripts/preview", repo / "rune/scripts/preview")
             (repo / "rune/scripts/terminal").mkdir()
             shutil.copy(ROOT / "rune/scripts/terminal/bundle.mjs", repo / "rune/scripts/terminal/bundle.mjs")
+            if worker_helper:
+                (repo / "rune/scripts/worker-actions").mkdir()
+                shutil.copy(ROOT / "rune/scripts/worker-actions/bundle.mjs", repo / "rune/scripts/worker-actions/bundle.mjs")
             (repo / "rune/target/release").mkdir(parents=True)
             (repo / "rune/target/release/effort-rune").touch()
             (repo / "LICENSE").touch()
@@ -76,6 +88,8 @@ class RunePreviewDiskImage(unittest.TestCase):
                    "XCRUN": str(repo / "xcrun.log"), "BUNDLER": str(repo / "bundler.log"), **signing}
             if bundle_fails:
                 env["BUNDLE_FAILS"] = "1"
+            if worker_bundle_fails:
+                env["WORKER_BUNDLE_FAILS"] = "1"
             result = subprocess.run(
                 ["bash", str(repo / "rune/scripts/preview/package.sh")],
                 env=env, capture_output=True, text=True, timeout=60,
@@ -89,6 +103,8 @@ class RunePreviewDiskImage(unittest.TestCase):
             self.bundler = [line.replace(str(repo), "REPO") for line in self.bundler]
             terminal = repo / "rune/dist/Effort Rune Preview.app/Contents/Resources/terminal"
             self.terminal = sorted(p.name for p in terminal.iterdir()) if terminal.exists() else []
+            worker_actions = repo / "rune/dist/Effort Rune Preview.app/Contents/Resources/worker-actions"
+            self.worker_actions = sorted(p.name for p in worker_actions.iterdir()) if worker_actions.exists() else []
             return result, len(tries.read_text().splitlines()) if tries.exists() else 0
 
     def test_retries_a_momentary_failure(self):
@@ -107,17 +123,27 @@ class RunePreviewDiskImage(unittest.TestCase):
         self.assertEqual(tries, 0)
         self.assertIn("host-relay.mjs", result.stderr)
 
-    def test_bundles_the_terminal_helper_and_stops_without_it(self):
+    def test_bundles_both_helpers_and_stops_without_either(self):
         result, _ = self.package()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.bundler, [
-            "REPO/rune scripts/terminal/bundle.mjs dist/Effort Rune Preview.app/Contents/Resources/terminal"])
+            "REPO/rune scripts/terminal/bundle.mjs dist/Effort Rune Preview.app/Contents/Resources/terminal",
+            "REPO/rune scripts/worker-actions/bundle.mjs dist/Effort Rune Preview.app/Contents/Resources/worker-actions",
+        ])
         self.assertEqual(self.terminal, ["bridge.mjs", "gespenst-LICENSE", "gespenst-THIRD_PARTY_NOTICES.md",
                                          "ghostty-callbacks.wasm", "ghostty-vt.wasm"])
+        self.assertEqual(self.worker_actions, ["bridge.mjs"])
         result, tries = self.package(bundle_fails=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(tries, 0, "a disk image was made without the terminal helper")
         self.assertEqual(result.stdout, "")
+        for args in ({"worker_helper": False}, {"worker_bundle_fails": True}):
+            with self.subTest(args):
+                result, tries = self.package(**args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(tries, 0, "a disk image was made without the worker action helper")
+                self.assertEqual(result.stdout, "")
+                self.assertIn("scripts/worker-actions/bundle.mjs", result.stderr)
 
     def test_gives_up_after_three_tries_and_says_why(self):
         result, tries = self.package(failures=9)
