@@ -70,6 +70,396 @@
         "routes"
       ],
       "additionalProperties": false
+    },
+    "connectionId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+    },
+    "connectionName": {
+      "type": "string",
+      "pattern": "^(?!local$)[a-z0-9][a-z0-9-]{0,31}$"
+    },
+    "connectionRevision": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "connectionUrl": {
+      "type": "string",
+      "pattern": "^(?=.{1,2048}$)https?://[^/?#@\\s]+$"
+    },
+    "connectionCredential": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "keep",
+                "forget"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "change"
+              ]
+            },
+            "value": {
+              "type": "string",
+              "pattern": "^[!-~](?:[ -~]{0,1022}[!-~])?$"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "connectionAction": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "remove"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "add",
+                "edit"
+              ]
+            },
+            "url": {
+              "$ref": "#/$defs/connectionUrl"
+            },
+            "credential": {
+              "$ref": "#/$defs/connectionCredential"
+            }
+          },
+          "required": [
+            "kind",
+            "url",
+            "credential"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "connectionLookup": {
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "$ref": "#/$defs/connectionId"
+        },
+        "requestId": {
+          "$ref": "#/$defs/connectionId"
+        }
+      },
+      "required": [
+        "ownerId",
+        "requestId"
+      ],
+      "additionalProperties": false
+    },
+    "connectionEdit": {
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "$ref": "#/$defs/connectionId"
+        },
+        "requestId": {
+          "$ref": "#/$defs/connectionId"
+        },
+        "name": {
+          "$ref": "#/$defs/connectionName"
+        },
+        "expectedRevision": {
+          "$ref": "#/$defs/connectionRevision"
+        },
+        "action": {
+          "$ref": "#/$defs/connectionAction"
+        }
+      },
+      "required": [
+        "ownerId",
+        "requestId",
+        "name",
+        "expectedRevision",
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "connectionRow": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/connectionName"
+        },
+        "revision": {
+          "$ref": "#/$defs/connectionRevision"
+        },
+        "url": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/connectionUrl"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "passwordPresent": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "revision",
+        "url",
+        "passwordPresent"
+      ],
+      "additionalProperties": false
+    },
+    "connectionReceipt": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "enum": [
+            1
+          ]
+        },
+        "ownerId": {
+          "$ref": "#/$defs/connectionId"
+        },
+        "requestId": {
+          "$ref": "#/$defs/connectionId"
+        },
+        "name": {
+          "$ref": "#/$defs/connectionName"
+        },
+        "revision": {
+          "$ref": "#/$defs/connectionRevision"
+        },
+        "outcome": {
+          "enum": [
+            "committed",
+            "conflict",
+            "password_rejected",
+            "limit_reached"
+          ]
+        }
+      },
+      "required": [
+        "version",
+        "ownerId",
+        "requestId",
+        "name",
+        "revision",
+        "outcome"
+      ],
+      "additionalProperties": false
+    },
+    "connectionKnown": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "enum": [
+            "known"
+          ]
+        },
+        "receipt": {
+          "$ref": "#/$defs/connectionReceipt"
+        }
+      },
+      "required": [
+        "status",
+        "receipt"
+      ],
+      "additionalProperties": false
+    },
+    "connectionRead": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "connectionReadResult": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "disabled"
+              ]
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "ready"
+              ]
+            },
+            "ownerId": {
+              "$ref": "#/$defs/connectionId"
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/connectionRow"
+              },
+              "maxItems": 4160
+            }
+          },
+          "required": [
+            "status",
+            "ownerId",
+            "rows"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "connectionLookupResult": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "disabled"
+              ]
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "wrong_owner"
+              ]
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "unknown"
+              ]
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "$ref": "#/$defs/connectionKnown"
+        }
+      ]
+    },
+    "connectionEditResult": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "disabled"
+              ]
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "wrong_owner"
+              ]
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "ambiguous"
+              ]
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "request_id_reused"
+              ]
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "$ref": "#/$defs/connectionKnown"
+        }
+      ]
     }
   }
 }
