@@ -317,7 +317,10 @@ impl<'a> Timeline<'a> {
             expanded: open.contains(&id),
             id,
             name: "command output",
-            help: format!("Expands or collapses recorded command output in {context}."),
+            help: format!(
+                "Expands or collapses recorded command output from {context}, message {} in the displayed transcript.",
+                index + 1
+            ),
         })
     }
 

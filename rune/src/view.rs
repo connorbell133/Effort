@@ -1940,6 +1940,7 @@ fn transcript(
         ));
     lane = deliveries(s, target, worker, lane, p);
     lane = lane.child(status(s, p));
+    let lane = crate::transcript_view::watch_scrollbar(lane, target);
     let mut log = col()
         .key(target.key("transcript"))
         .role("log")
@@ -1949,7 +1950,8 @@ fn transcript(
         ))
         .grow(1.0)
         .min_h(0.0)
-        .px(theme::CHAT_LANE_INSET)
+        .pl(theme::CHAT_LANE_INSET)
+        .pr(theme::CHAT_LANE_INSET + crate::transcript_view::scrollbar_gutter(s))
         .scroll(ScrollSpec {
             stick_bottom: !s.scroll.contains_key(target),
         })
@@ -1961,7 +1963,7 @@ fn transcript(
         log = log
             .on_mount(move |_: &mut Shell, tx: &mut Tx| tx.scroll_to_instant(key.clone(), 0.0, y));
     }
-    log
+    crate::transcript_view::watch_scrollbar(log, target)
 }
 
 /// `BlockScreen`, which `ChatView` shows for a worker with no conversation: its state, role and
