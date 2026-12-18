@@ -368,3 +368,42 @@ fn actual_composer_controls_scope_draft_and_intents() {
     drop(rt);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn owner_ambiguity_invalidates_only_the_exact_cached_composer() {
+    let scope = Scope::new(Target::worker("local", "Atlas", "block:a"), Some("codex"));
+    let mut composer = Composer::default();
+    composer.reset(Some(scope.clone()));
+    composer.update(&Update::ComposerModels {
+        scope: scope.clone(),
+        models: models(&catalog()).unwrap(),
+    });
+    composer.update(&Update::ComposerCommands {
+        scope: scope.clone(),
+        commands: vec![],
+    });
+    composer.picker = true;
+    let failed = |host: &str, session: &str| Update::Failed {
+        host: host.into(),
+        read: Read::Board {
+            session: session.into(),
+        },
+        code: "ambiguous_session".into(),
+    };
+    composer.update(&failed("studio", "Atlas"));
+    composer.update(&failed("local", "Other"));
+    assert!(composer.available_models(&scope.target).is_some());
+    assert!(composer.picker);
+    composer.update(&failed("local", "Atlas"));
+    assert!(composer.available_models(&scope.target).is_none());
+    assert!(composer.commands.is_none());
+    assert!(!composer.picker);
+    composer.update(&Update::ComposerModels {
+        scope: scope.clone(),
+        models: models(&catalog()).unwrap(),
+    });
+    assert!(
+        composer.available_models(&scope.target).is_none(),
+        "retired scope cannot accept a late reply"
+    );
+}

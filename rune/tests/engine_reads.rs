@@ -799,6 +799,81 @@ fn harness_discovery_is_exact_and_stale_a_b_a_is_discarded() {
 }
 
 #[test]
+fn owner_inventory_never_aliases_two_same_host_selectors() {
+    let mut reads = Reads::new(["local".into(), "studio".into()]);
+    for host in ["local", "studio"] {
+        let asked = connect(&mut reads, host, &["portfolio", "board"]);
+        let portfolio = id_of(&asked, "portfolio");
+        // A configured effort takes precedence over a plain Rex label when name is equal.
+        // Neither of two plain rows with an identical selector can be addressed independently.
+        let updates = reply(
+            &mut reads,
+            host,
+            portfolio,
+            json!([
+                {"name":"Atlas", "effort":false,"live":true,"session":"Alias"},
+                {"name":"Atlas", "effort":true,"live":true,"session":"Atlas", "projectKey":"project"},
+                {"name":"Separate", "effort":false,"live":true,"session":"Separate"},
+                {"name":"Ambiguous", "effort":false,"live":true},
+                {"name":"Ambiguous", "effort":false,"live":true},
+                {"name":"Duplicate", "effort":true,"live":true},
+                {"name":"Duplicate", "effort":true,"live":true}
+            ]),
+        );
+        let [
+            Update::Sessions {
+                host: result_host,
+                sessions,
+            },
+            Update::Failed {
+                host: error_host,
+                read: Read::Portfolio,
+                code,
+            },
+            Update::Failed {
+                read: Read::Board { session: ambiguous },
+                code: ambiguous_code,
+                ..
+            },
+            Update::Failed {
+                read: Read::Board { session: duplicate },
+                code: duplicate_code,
+                ..
+            },
+        ] = updates.as_slice()
+        else {
+            panic!("{updates:?}")
+        };
+        assert_eq!(result_host, host);
+        assert_eq!(error_host, host);
+        assert_eq!(code, "ambiguous_session");
+        assert_eq!(
+            (ambiguous.as_str(), ambiguous_code.as_str()),
+            ("Ambiguous", "ambiguous_session")
+        );
+        assert_eq!(
+            (duplicate.as_str(), duplicate_code.as_str()),
+            ("Duplicate", "ambiguous_session")
+        );
+        assert_eq!(sessions.len(), 2);
+        assert_eq!(sessions[0].id, "Atlas");
+        assert!(sessions[0].effort);
+        assert_eq!(sessions[0].label.as_deref(), Some("Atlas"));
+        assert_eq!(sessions[1].id, "Separate");
+        assert!(!sessions[1].effort);
+        let frames = sent(&mut reads);
+        assert_eq!(frames.len(), 2);
+        assert!(
+            frames
+                .iter()
+                .all(|(on, frame)| on == host && frame["op"] == "board")
+        );
+        assert_eq!(frames[0].1["params"], json!({"effort":"Atlas"}));
+        assert_eq!(frames[1].1["params"], json!({"effort":"Separate"}));
+    }
+}
+
+#[test]
 fn archived_transcript_is_scoped_and_independent_of_live_selection() {
     let mut reads = Reads::new(["local".into(), "studio".into()]);
     connect(&mut reads, "local", &ALL);
@@ -949,4 +1024,98 @@ fn archived_and_live_composer_reads_survive_only_their_own_generations() {
     let live = reply(&mut reads, "local", final_live_a, slice("final live A"));
     assert_eq!(texts(&live), ["final live A"]);
     assert!(sent(&mut reads).is_empty());
+}
+
+#[test]
+fn ambiguous_owner_revokes_composer_and_archive_reads_without_affecting_namesake_host() {
+    use engine::composer::Scope;
+    let mut reads = Reads::new(["local".into(), "studio".into()]);
+    let ops = [
+        "portfolio",
+        "board",
+        "transcript.slice",
+        "harness.commands",
+        "harness.models",
+    ];
+    let local_inventory = id_of(&connect(&mut reads, "local", &ops), "portfolio");
+    connect(&mut reads, "studio", &ops);
+    let a = Scope::new(Target::worker("local", "Atlas", "block:a"), Some("codex"));
+    let b = Scope::new(Target::worker("studio", "Atlas", "block:a"), Some("codex"));
+    reads.select(a.target.clone());
+    let live = id_of(&sent(&mut reads), "transcript.slice");
+    reads.read_composer(&a, true, true);
+    let composer = sent(&mut reads);
+    reads.read_archive_transcript(&a.target, 1);
+    let archive = id_of(&sent(&mut reads), "transcript.slice");
+    reads.read_archive_transcript(&b.target, 2);
+    let peer_archive = id_of(&sent(&mut reads), "transcript.slice");
+    // Also abandon a read queued for this owner but not yet handed to its transport.
+    reads.read_archive_transcript(&a.target, 3);
+    let valid = json!([{"name":"Atlas","effort":true,"live":true}]);
+    let ambiguous = json!([valid[0].clone(), valid[0].clone()]);
+    let updates = reply(&mut reads, "local", local_inventory, ambiguous);
+    assert!(matches!(&updates[0], Update::Sessions { sessions, .. } if sessions.is_empty()));
+    assert!(updates.iter().any(|update| matches!(update, Update::Failed { read: Read::Board { session }, code, .. } if session=="Atlas" && code=="ambiguous_session")));
+    assert!(
+        sent(&mut reads).is_empty(),
+        "ambiguous queued archive must not leave the client"
+    );
+    let catalog = json!({"harness":"codex","models":[],"efforts":[],"fast":false,"current":{"model":null,"effort":null,"fast":null}});
+    assert!(
+        reply(
+            &mut reads,
+            "local",
+            id_of(&composer, "harness.models"),
+            catalog.clone()
+        )
+        .is_empty()
+    );
+    assert!(
+        reply(
+            &mut reads,
+            "local",
+            id_of(&composer, "harness.commands"),
+            json!([])
+        )
+        .is_empty()
+    );
+    assert!(reply(&mut reads, "local", live, slice("ambiguous live")).is_empty());
+    assert!(reply(&mut reads, "local", archive, slice("ambiguous archive")).is_empty());
+    let refused = reads.read_composer(&a, true, true);
+    assert_eq!(refused.len(), 2);
+    assert!(
+        refused
+            .iter()
+            .all(|update| matches!(update,Update::Failed{code,..} if code=="ambiguous_session"))
+    );
+    assert!(
+        matches!(&reads.read_archive_transcript(&a.target,4)[..],[Update::Failed{code,..}] if code=="ambiguous_session")
+    );
+    assert!(sent(&mut reads).is_empty());
+    assert!(
+        matches!(&reply(&mut reads,"studio",peer_archive,slice("peer archive"))[..],[Update::ArchiveTranscript{target,generation:2,messages}] if *target==b.target && messages[0].text=="peer archive")
+    );
+    reads.select(b.target.clone());
+    sent(&mut reads);
+    reads.read_composer(&b, true, true);
+    let peer = sent(&mut reads);
+    assert!(peer.iter().all(|(host, _)| host == "studio"));
+    assert!(
+        matches!(&reply(&mut reads,"studio",id_of(&peer,"harness.models"),catalog.clone())[..],[Update::ComposerModels{scope,..}] if *scope==b)
+    );
+    // A later unique owner inventory is required to admit the local selector again.
+    reads.line("local", DOWN);
+    reads.line("local", UP);
+    let inventory = id_of(&sent(&mut reads), "portfolio");
+    reply(&mut reads, "local", inventory, valid);
+    sent(&mut reads);
+    reads.select(a.target.clone());
+    sent(&mut reads);
+    assert!(reads.read_composer(&a, true, true).is_empty());
+    let recovered = sent(&mut reads);
+    assert_eq!(recovered.len(), 2);
+    assert!(recovered.iter().all(|(host, _)| host == "local"));
+    assert!(
+        matches!(&reply(&mut reads,"local",id_of(&recovered,"harness.models"),catalog)[..],[Update::ComposerModels{scope,..}] if *scope==a)
+    );
 }

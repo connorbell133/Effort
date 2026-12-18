@@ -193,6 +193,19 @@ impl Composer {
             {
                 self.leave()
             }
+            Update::Failed {
+                host,
+                read: Read::Board { session },
+                code,
+            } if code == "ambiguous_session"
+                && self.scope.as_ref().is_some_and(|scope| {
+                    scope.target.host == *host && scope.target.session == *session
+                }) =>
+            {
+                // The owner no longer identifies this effort uniquely. Drop its projected
+                // catalog and controls, retaining drafts and journaled delivery state.
+                self.leave()
+            }
             Update::ComposerCommands { scope, commands } if self.scope.as_ref() == Some(scope) => {
                 self.commands = Some(Ok(commands.clone()))
             }
