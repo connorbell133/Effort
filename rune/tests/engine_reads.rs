@@ -37,11 +37,11 @@ fn sent(reads: &mut Reads) -> Vec<(String, Value)> {
                     | "upkeep.preview"
                     | "block.diff"
                     | "transcript.session"
+                    | "harness.commands"
+                    | "harness.models"
                     | "effort.diagnosis"
                     | "profiles"
                     | "burst.check"
-                    | "harness.commands"
-                    | "harness.models"
             ) || ALL.contains(&op),
             "{op} is not a read this view may send"
         );

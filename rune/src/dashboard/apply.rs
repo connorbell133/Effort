@@ -11,7 +11,7 @@ use crate::model::{Selection, Target};
 fn selected_identity(s: &Shell) -> Option<&Target> {
     match &s.nav.selection {
         Selection::Open(target) | Selection::Unresolved(target, _) => Some(target),
-        Selection::None => None,
+        Selection::None | Selection::Project(..) | Selection::NewEffort(_) => None,
     }
 }
 

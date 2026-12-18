@@ -16,7 +16,7 @@ const BUDGET: usize = 1024 * 1024;
 /// The only writes Rune may make this way, each with the fields kept to inspect it. Every other
 /// input is private: the journal holds its digest alone. Anything not listed is refused, which
 /// keeps terminal input on its attachment and settings payloads off disk.
-const JOURNALED: [(&str, &[&str]); 5] = [
+const JOURNALED: [(&str, &[&str]); 8] = [
     ("block.send", &["effort", "block"]),
     ("burst.create", &["effort", "name"]),
     ("notes.append", &["effort"]),
@@ -25,7 +25,14 @@ const JOURNALED: [(&str, &[&str]); 5] = [
         "upkeep.apply",
         &["effort", "action", "block", "exactBlock", "expected"],
     ),
+    ("effort.create", &["name"]),
+    ("effort.init", &["session"]),
+    ("project.lead.open", &[]),
 ];
+
+pub fn provisioning(op: &str) -> bool {
+    matches!(op, "effort.create" | "effort.init" | "project.lead.open")
+}
 
 pub(super) fn kept(op: &str) -> Option<&'static [&'static str]> {
     JOURNALED
@@ -182,6 +189,9 @@ pub enum Rejected {
 
 /// The lookup that reads an operation's receipt, where the engine keeps one.
 pub(super) fn receipt_query(submission: &Submission) -> Option<(&'static str, Value)> {
+    if provisioning(&submission.op) {
+        return Some(("provisioning.lookup", json!({"requestId": submission.id})));
+    }
     let effort = &submission.params["effort"];
     (submission.op == "burst.create" && effort.is_string()).then(|| {
         (
@@ -203,6 +213,9 @@ pub(super) fn lost(submission: &Submission) -> State {
 
 /// What the write's own reply says happened.
 pub(super) fn answered(submission: &Submission, result: &Value) -> State {
+    if provisioning(&submission.op) {
+        return provisioning_receipt(submission, result);
+    }
     let done = match submission.op.as_str() {
         "burst.create" => return receipt_phase(submission, result, result),
         "block.send" => result["status"] == "delivered",
@@ -253,11 +266,34 @@ pub(super) fn looked_up(submission: &Submission, receipt: &Value) -> State {
     if receipt.is_null() {
         return State::Missing;
     }
+    if provisioning(&submission.op) {
+        return provisioning_receipt(submission, receipt);
+    }
     let result = &receipt["result"];
     if receipt["operation"] != "burst.create" || result["requestId"] != submission.id.as_str() {
         return State::InspectTarget;
     }
     receipt_phase(submission, result, receipt)
+}
+
+fn provisioning_receipt(submission: &Submission, receipt: &Value) -> State {
+    if receipt["requestId"] != submission.id || receipt["operation"] != submission.op {
+        return State::InspectTarget;
+    }
+    match receipt["phase"].as_str() {
+        Some("in_progress") => State::Pending,
+        Some("failed") if receipt["message"].is_string() => State::Settled(receipt.clone()),
+        Some("complete")
+            if receipt["effort"]["host"] == submission.host
+                && receipt["effort"]["name"]
+                    .as_str()
+                    .is_some_and(|name| !name.is_empty()) =>
+        {
+            State::Settled(receipt.clone())
+        }
+        Some("uncertain") => State::CheckReceipt,
+        _ => State::InspectTarget,
+    }
 }
 
 fn receipt_phase(submission: &Submission, result: &Value, receipt: &Value) -> State {
