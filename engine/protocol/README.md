@@ -94,6 +94,12 @@ The link push can report Rex as down while the engine is reachable. Some operati
 
 The transport ID correlates a reply on one connection. A durable `params.requestId` identifies a mutation on its owning host across reconnects. A timeout, disconnect or local cancellation after dispatch can leave the outcome uncertain. Version 1 has no cancellation frame. Disconnecting ends the client's wait and does not confirm that work stopped or that effects were rolled back.
 
+The app-only `archived.report` read runs on the private Local owner socket. It takes the bare effort name, the
+archived Rex block ID, and the expected recorded path as an equality guard. The owner looks up the saved row and
+chooses the recorded cwd and path, applies the file policy, and returns at most 1 MiB of UTF-8 text. A saved report
+can be read with Rex down. An unavailable row or file yields a sanitized refusal. Desktop peers keep their
+existing scoped `readFile` method. No browser or general filesystem route is added.
+
 Each operation in the [v1 manifest](operations-v1.json) has one `recovery` class. This field is contract metadata for callers and implementers. The v1 envelopes and capability negotiation carry no recovery fields. After reconnecting, negotiate again on the original host and follow the operation's class.
 
 | Recovery class | Caller behavior after a lost reply |

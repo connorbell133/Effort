@@ -101,6 +101,7 @@ const recoveryClasses = {
   "board.details": "read",
   "portfolio.programs": "read",
   "archived.inventory": "read",
+  "archived.report": "read",
   "board.prDetails": "read",
   "board.recordingHistory": "read",
   "burst.cli.resolve": "read",

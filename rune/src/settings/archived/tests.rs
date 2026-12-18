@@ -710,3 +710,53 @@ fn archived_report_opens_the_exact_owner_file_and_closes_independently_of_chat()
     let _ = std::fs::remove_file(&release);
     let _ = std::fs::remove_file(&log);
 }
+
+#[test]
+fn archived_report_distinguishes_local_and_studio_namesakes_when_both_owners_offer_it() {
+    let log = log("two-report-owners");
+    let release = log.with_extension("report-release");
+    std::fs::write(&release, "").unwrap();
+    let mut rt = connected(&log, ["report", "report"]);
+    act(&mut rt, "settings", Action::Click);
+    act(&mut rt, "settings-section-archived", Action::Click);
+    let local = Target::worker("local", "Atlas", "block:helper");
+    let studio = Target::worker("studio", "Atlas", "block:helper");
+    pump(&mut rt, "both owners list their report", |nodes| {
+        [&local, &studio]
+            .into_iter()
+            .all(|target| node(nodes, &target.key("archived-report")).is_some())
+    });
+    for (selected, other) in [(&local, &studio), (&studio, &local)] {
+        act(&mut rt, &selected.key("archived-report"), Action::Click);
+        let heading = format!("{} synthetic report", selected.host);
+        pump(&mut rt, "only the selected owner's report", |nodes| {
+            nodes.iter().any(|node| node["name"] == heading)
+        });
+        let nodes = tree(&rt);
+        assert!(node(&nodes, &selected.key("file-region")).is_some());
+        assert!(node(&nodes, &other.key("file-region")).is_none());
+        assert!(
+            !nodes
+                .iter()
+                .any(|node| node["name"] == format!("{} synthetic report", other.host))
+        );
+        act(&mut rt, &selected.key("archived-back"), Action::Click);
+    }
+    let reads: Vec<_> = requests(&log)
+        .into_iter()
+        .filter(|(_, op, _)| op == "archived.report")
+        .collect();
+    assert_eq!(
+        reads
+            .iter()
+            .map(|(host, _, _)| host.as_str())
+            .collect::<Vec<_>>(),
+        ["local", "studio"]
+    );
+    assert_eq!(
+        reads[0].2, reads[1].2,
+        "only the exact owner connection differs"
+    );
+    let _ = std::fs::remove_file(&release);
+    let _ = std::fs::remove_file(&log);
+}

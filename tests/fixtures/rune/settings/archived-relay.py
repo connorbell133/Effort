@@ -51,7 +51,7 @@ for line in sys.stdin:
     with open(log, "a") as out:
         out.write(f"{host} {op} {json.dumps(params, sort_keys=True)}\n")
     if op == "ping":
-        say({"id": request["id"], "result": {"runtime": "typescript", "archiveTranscriptScope": True, "protocol": {"version": 1, "operations": reads}}})
+        say({"id": request["id"], "result": {"runtime": "typescript", "archiveTranscriptScope": True, "protocol": {"version": 1, "operations": reads, "audiences": ["app"]}}})
     elif op == "portfolio":
         rows = [{"name": "Atlas", "session": "Atlas lead", "effort": True, "live": True},
                 {"name": "scratch", "session": "scratch", "effort": False, "live": True}]

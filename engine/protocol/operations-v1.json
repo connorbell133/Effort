@@ -974,6 +974,16 @@
     "recovery": "read",
     "fixtures": "archived-inventory-v1.fixtures.json"
   },
+  "archived.report": {
+    "version": 1,
+    "advertise": "archived.report",
+    "legacy": false,
+    "needsRex": false,
+    "params": "reads-v1.schema.json#/$defs/archivedReportParams",
+    "result": "reads-v1.schema.json#/$defs/archivedReportText",
+    "recovery": "read",
+    "fixtures": "archived-report-v1.fixtures.json"
+  },
   "block.diff": {
     "version": 1,
     "advertise": "block.diff",

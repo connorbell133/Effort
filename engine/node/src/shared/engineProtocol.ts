@@ -22,7 +22,7 @@ export const BURST_WORKER_TIMEOUT_MS = 120_000;
 
 export function engineOperationNeedsRex(operation: string): boolean {
   return ![
-    "harness.profileModels", "harness.catalog", "operation.lookup", "archived.screen", "caller.resolve", "terminal.capture", "terminal.history", "terminal.live", "terminal.approve", "upkeep.preview", "upkeep.apply", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched", "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.answer", "recorder.lookup",
+    "harness.profileModels", "harness.catalog", "operation.lookup", "archived.screen", "archived.report", "caller.resolve", "terminal.capture", "terminal.history", "terminal.live", "terminal.approve", "upkeep.preview", "upkeep.apply", "profiles", "settings", "settings.global", "project.config", "notes", "checkout.touched", "pr.open", "pr.checks", "pr.status", "proof.post", "proof.scope", "recorder.answer", "recorder.lookup",
     "kickoff.read", "verdict.select", "verdict.accept", "queue.list", "queue.cancel", "queue.move", "project.inspect", "project.provider", "project.git", "provisioning.lookup", "provisioning.resume",
     "settings.set", "settings.patch", "settings.unset", "project.config.update", "prompt.read", "prompt.write", "notes.append", "block.diff",
     "transcript.slice", "transcript.image", "transcript.session", "diagnostics.incidents.read", "diagnostics.incidents.record", "diagnostics.burst.confirmation", "diagnostics.trace.begin", "diagnostics.trace.end", "transcript.resolve",
@@ -33,6 +33,7 @@ export function engineOperationNeedsRex(operation: string): boolean {
 export const ENGINE_PROTOCOL_VERSION = 1;
 type Empty = Record<string, never>;
 type Effort = { effort: string };
+type ArchivedReportText = { path: string; kind: "text"; text: string; truncated: boolean; mtime: string };
 export type TerminalAttachParams = { host: "local"; effort: string; block: string; session?: string };
 export type TerminalAttachment = {
   host: "local"; effort: string; block: string; session: string; rexHost: string; socketPath: string; apiRevision: number;
@@ -80,6 +81,7 @@ type Operations = DiagnosticsRequests & TranscriptRequests & FinishOperations & 
   "board.recordingHistory": [Effort, string[][]];
   "portfolio.programs": [Empty, PortfolioPrograms[]];
   "archived.inventory": [Effort, ArchivedInventory];
+  "archived.report": [Effort & { block: string; path: string }, ArchivedReportText];
   archived: [Effort, ArchivedBlock[]];
   handoff: [Effort, Handoff];
   profiles: [Effort, Profile[]];
@@ -379,6 +381,11 @@ const validators: Validators = {
   "board.recordingHistory": { effort: validEffort },
   "portfolio.programs": {},
   "archived.inventory": { effort: validEffort },
+  "archived.report": {
+    effort: value => typeof value === "string" && /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(value),
+    block: validBlock,
+    path: value => typeof value === "string" && value.length > 0 && value.length <= 4096 && !value.includes("\0"),
+  },
   archived: { effort: validEffort },
   handoff: { effort: validEffort },
   profiles: { effort: validEffort },

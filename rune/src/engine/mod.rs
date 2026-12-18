@@ -842,12 +842,13 @@ impl Reads {
         }
     }
 
-    /// Report reads are offered by the configured desktop relay only after it verifies the
-    /// owner advertises both the archive inventory and the existing readFile method.
+    /// Local must negotiate the app capability on its existing owner socket. Configured peers
+    /// advertise it through their own relay, which checks the named desktop methods.
     pub fn archive_report_support(&self, host: &str) -> Option<(HostStatus, Option<u64>)> {
         let link = self.links.get(host)?;
-        let epoch = (host != "local" && link.operations.iter().any(|op| op == ARCHIVE_REPORT_OP))
-            .then_some(link.epoch);
+        let epoch = ((host != "local" || link.app_audience)
+            && link.operations.iter().any(|op| op == ARCHIVE_REPORT_OP))
+        .then_some(link.epoch);
         Some((link.status, epoch))
     }
 

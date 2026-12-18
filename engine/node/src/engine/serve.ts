@@ -9,6 +9,7 @@ import {
   rexEvent, validateEngineRequest, type EngineReply, type EnginePush, type EngineRequest, type EngineUpdate, type RexEvent,
 } from "../shared/engineProtocol.ts";
 import { archivedScreen } from "../adapters/transcriptHistory.ts";
+import { readArchivedReport } from "./archivedReport.ts";
 import { lookupBurstOperation } from "./burstReceipts.ts";
 import { hostBurstWorkers } from "./burstCreateWorker.ts";
 import { runWorkflowInWorker, stopWorkflowWorkers } from "./workflowWorker.ts";
@@ -1219,6 +1220,10 @@ export async function serveCommand(args: string[]) {
                 discoverHarness(request, block => model.query({ op: "block", block, method: "process" })));
             case "block.diff": return blockDiff(request.params, disconnected.signal);
             case "archived.screen": return archivedScreen(stateDir, request.params.block);
+            case "archived.report":
+              if (!socket || request.audience !== "app")
+                throw new EngineError("unsupported_operation", "Archived report reads require the private app connection");
+              return readArchivedReport(request.params, disconnected.signal);
             case "setup.skills":
             case "effort.diagnosis":
               return runWorkflowInWorker(new URL("./localOperations.ts", import.meta.url), request.op, request.params);

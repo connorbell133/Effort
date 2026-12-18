@@ -791,7 +791,7 @@ fn an_old_peer_relay_cannot_downgrade_an_archive_to_a_block_only_read() {
 }
 
 #[test]
-fn archived_report_uses_only_the_explicit_peer_and_discards_retired_reads() {
+fn archived_report_uses_only_its_explicit_owner_and_discards_retired_reads() {
     let mut reads = Reads::new(["local".into(), "studio".into(), "attic".into()]);
     let capable = ["portfolio", "board", "archived.report"];
     connect(&mut reads, "local", &capable);
@@ -801,13 +801,28 @@ fn archived_report_uses_only_the_explicit_peer_and_discards_retired_reads() {
     let path = "/fixture/report #%.md";
     let payload = json!({"kind":"text","path":path,"text":"# Fixture","truncated":false});
     assert!(reads.archive_report_support("studio").unwrap().1.is_some());
-    for host in ["local", "attic"] {
-        let target = Target::worker(host, "Atlas", "block:helper");
-        assert!(matches!(
-            reads.read_archive_report(&target, path, 1).as_slice(),
-            [Update::Failed { host: failed_host, code, .. }] if failed_host == host && code == "unsupported_operation"
-        ));
-    }
+    // The same namesake under Local travels only over the existing owner link, even with Rex down.
+    let local = Target::worker("local", "Atlas", "block:helper");
+    reads.line("local", DOWN);
+    assert!(reads.read_archive_report(&local, path, 1).is_empty());
+    let outgoing = sent(&mut reads);
+    let local_id = id_of(&outgoing, "archived.report");
+    assert_eq!(outgoing[0].0, "local");
+    assert_eq!(outgoing[0].1["audience"], "app");
+    assert_eq!(
+        outgoing[0].1["params"],
+        json!({"effort":"Atlas","block":"block:helper","path":path})
+    );
+    let local_reply = reply(&mut reads, "local", local_id, payload.clone());
+    assert!(
+        matches!(&local_reply[..], [Update::ArchiveReport { target, generation:1, .. }] if target == &local)
+    );
+
+    let attic = Target::worker("attic", "Atlas", "block:helper");
+    assert!(matches!(
+        reads.read_archive_report(&attic, path, 1).as_slice(),
+        [Update::Failed { host, code, .. }] if host == "attic" && code == "unsupported_operation"
+    ));
     assert!(sent(&mut reads).is_empty());
     reads.read_archive_report(&studio, path, 2);
     let old = sent(&mut reads);
@@ -839,4 +854,26 @@ fn archived_report_uses_only_the_explicit_peer_and_discards_retired_reads() {
     let closed = id_of(&sent(&mut reads), "archived.report");
     reads.cancel_archive_report();
     assert!(reply(&mut reads, "studio", closed, payload).is_empty());
+}
+
+#[test]
+fn local_archive_report_requires_a_negotiated_app_link() {
+    let mut reads = Reads::new(["local".into()]);
+    reads.line("local", UP);
+    let ping = id_of(&sent(&mut reads), "ping");
+    reply(
+        &mut reads,
+        "local",
+        ping,
+        json!({
+            "runtime":"typescript", "protocol":{"version":1,"operations":["archived.report"]}
+        }),
+    );
+    sent(&mut reads);
+    let target = Target::worker("local", "Atlas", "block:helper");
+    assert!(
+        matches!(reads.read_archive_report(&target, "/fixture/report.md", 1).as_slice(),
+        [Update::Failed { code, .. }] if code == "unsupported_operation")
+    );
+    assert!(sent(&mut reads).is_empty());
 }
