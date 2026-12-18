@@ -283,7 +283,7 @@ impl Reads {
         if !self.offers(host, op) {
             return None;
         }
-        self.links[host].config_epoch
+        Some(self.links[host].epoch)
     }
 
     pub fn inspect_launch_folder(&mut self, request: u64, folder: &str) -> Option<Update> {

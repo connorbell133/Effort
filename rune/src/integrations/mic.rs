@@ -82,7 +82,11 @@ pub struct Mic {
     pub level: f32,
     /// The microphone was asked for this worker; the answer comes from another thread.
     asking: Option<Target>,
-    answer: Arc<Mutex<Option<MicPermission>>>,
+    /// Permission callbacks belong to the specific ask, even if another modal opens before it returns.
+    permission_generation: u64,
+    answer: Arc<Mutex<Option<(u64, MicPermission)>>>,
+    /// The session-scoped Burst Task destination and its exact modal generation.
+    burst_scope: Option<(Target, u64)>,
     /// The mouse press on the mic, for the desktop's hold to talk: when, and whether it started
     /// the recording.
     hold: Option<(Instant, bool)>,
@@ -143,6 +147,17 @@ impl Mic {
         self.fence.pending() > 0
     }
 
+    pub(crate) fn burst_busy(&self, target: &Target) -> bool {
+        self.burst_scope
+            .as_ref()
+            .is_some_and(|(scope, _)| scope == target)
+            && (self.recording(target) || self.asking(target) || self.transcribing())
+    }
+
+    pub(crate) fn burst_scope_current(&self, scope: &(Target, u64)) -> bool {
+        self.burst_scope.as_ref() == Some(scope)
+    }
+
     /// Whether the installed app's helper speaks this build's protocol, so it can be asked.
     pub fn ready(&self) -> bool {
         self.helper.is_some() && self.compatible
@@ -182,6 +197,7 @@ impl Mic {
         }
         self.fence.cancel();
         self.fence.unsent();
+        self.permission_generation = self.permission_generation.wrapping_add(1);
     }
 
     fn stop_stream(&mut self) -> Option<Vec<f32>> {
@@ -212,6 +228,7 @@ impl Mic {
     /// it cancels: the answer then starts nothing.
     pub fn stop(&mut self) {
         if self.asking.take().is_some() {
+            self.permission_generation = self.permission_generation.wrapping_add(1);
             return;
         }
         let last = self.stop_stream();
@@ -224,10 +241,27 @@ impl Mic {
     /// every answer still to come is dropped.
     pub fn cancel(&mut self) {
         self.asking = None;
+        self.permission_generation = self.permission_generation.wrapping_add(1);
+        if self.burst_scope.take().is_some_and(|(target, _)| {
+            self.notice
+                .as_ref()
+                .is_some_and(|notice| notice.target == target)
+        }) {
+            self.notice = None;
+        }
         self.hold = None;
         self.stop_stream();
         self.seg = Segmenter::default();
         self.fence.cancel();
+    }
+
+    fn take_permission_answer(&self) -> Option<MicPermission> {
+        let (generation, answer) = self
+            .answer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()?;
+        (generation == self.permission_generation).then_some(answer)
     }
 
     /// The microphone's answer: record for the worker it was asked for, or say why not.
@@ -331,9 +365,56 @@ impl Shell {
         self.mic.wake = Some(wake);
     }
 
+    /// Bind a session task without opening a device. Both real presses and synthetic tests use
+    /// this scope check; an old Burst's permission or transcribed segment cannot revive its draft.
+    pub(crate) fn bind_burst_mic(&mut self, target: &Target) -> bool {
+        if self.nav.open_target() != Some(target) {
+            return false;
+        }
+        if target.worker.is_some() {
+            if self.mic.burst_scope.is_some() {
+                self.mic.cancel();
+            }
+            return true;
+        }
+        let Some(scope) = self.burst_task_scope().filter(|(open, _)| open == target) else {
+            return false;
+        };
+        if self
+            .mic
+            .burst_scope
+            .as_ref()
+            .is_some_and(|previous| previous != &scope)
+        {
+            self.mic.cancel();
+        }
+        // Let earlier stopped worker segments finish before sharing the transcriber with a task.
+        if self.mic.burst_scope.is_none() && self.mic.transcribing() {
+            return false;
+        }
+        self.mic.burst_scope = Some(scope);
+        true
+    }
+
+    pub(crate) fn stop_burst_mic(&mut self, target: &Target) {
+        if self.burst_task_scope() == self.mic.burst_scope
+            && self
+                .mic
+                .burst_scope
+                .as_ref()
+                .is_some_and(|(open, _)| open == target)
+            && self.mic.recording(target)
+        {
+            self.mic.stop();
+        }
+    }
+
     /// A press on the mic: the model's action when it is not ready (download, or check again),
     /// else start or stop recording into `target`'s draft.
     pub fn press_mic(&mut self, target: &Target) {
+        if !self.bind_burst_mic(target) {
+            return;
+        }
         let mic = &mut self.mic;
         if mic.recording(target) || mic.asking(target) {
             return mic.stop();
@@ -362,12 +443,21 @@ impl Shell {
             return;
         }
         mic.notice = None;
+        mic.permission_generation = mic.permission_generation.wrapping_add(1);
+        let generation = mic.permission_generation;
         mic.asking = Some(target.clone());
         match Recorder::permission() {
             MicPermission::Undetermined => {
                 let (answer, wake) = (mic.answer.clone(), mic.wake.clone());
                 Recorder::request_permission(move |p| {
-                    *answer.lock().unwrap_or_else(PoisonError::into_inner) = Some(p);
+                    let mut slot = answer.lock().unwrap_or_else(PoisonError::into_inner);
+                    if slot
+                        .as_ref()
+                        .is_none_or(|(previous, _)| *previous <= generation)
+                    {
+                        *slot = Some((generation, p));
+                    }
+                    drop(slot);
                     if let Some(wake) = wake {
                         wake();
                     }
@@ -415,17 +505,25 @@ impl Shell {
     /// What the helper, the microphone and the engine's settings brought. True when the mic's
     /// look changed. `open` is the worker whose composer shows.
     pub(crate) fn poll_mic(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let burst_scope = self.burst_task_scope();
         let open = self
             .nav
             .open_target()
             .filter(|t| t.worker.is_some())
-            .cloned();
+            .cloned()
+            .or_else(|| burst_scope.as_ref().map(|(target, _)| target.clone()));
         let mic = &mut self.mic;
         mic.now = now;
         let Some(Found::Helper(argv)) = mic.found.clone() else {
             return false;
         };
         let mut changed = false;
+        // A stopped Burst may still have queued text. Cancel on modal identity changes before
+        // reading any helper or permission replies, including reopening the same effort.
+        if mic.burst_scope.is_some() && mic.burst_scope != burst_scope {
+            mic.cancel();
+            changed = true;
+        }
         // Another worker opened: as the renderer's mic unmounts, the recording is let go.
         let held = mic
             .fence
@@ -463,12 +561,7 @@ impl Shell {
         }
         changed |= self.mic_answers();
         let mic = &mut self.mic;
-        let answer = mic
-            .answer
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        if let Some(answer) = answer {
+        if let Some(answer) = mic.take_permission_answer() {
             mic.permitted(answer);
             changed = true;
         }
@@ -600,6 +693,7 @@ impl Shell {
 
     /// The helper's answers: hello, the model's state, and text for a draft.
     fn mic_answers(&mut self) -> bool {
+        let active_burst = self.burst_task_scope();
         let mut changed = false;
         loop {
             let Some(helper) = &self.mic.helper else {
@@ -635,9 +729,16 @@ impl Shell {
                 // A download that fails says so, as the renderer's toast does.
                 let failed = matches!(mic.model, Some((_, Model::Downloading { .. }, _)));
                 mic.model = state.map(|s| (model, s, mic.now));
-                if let (true, Some((_, Model::Error(why), _)), Some(target)) =
-                    (failed, &mic.model, self.nav.open_target())
-                {
+                if let (true, Some((_, Model::Error(why), _)), Some(target)) = (
+                    failed,
+                    &mic.model,
+                    self.nav.open_target().filter(|target| {
+                        target.worker.is_some()
+                            || active_burst
+                                .as_ref()
+                                .is_some_and(|(scope, _)| scope == *target)
+                    }),
+                ) {
                     mic.notice = Some(Notice {
                         target: target.clone(),
                         title: "Speech model",
@@ -653,7 +754,22 @@ impl Shell {
             let text = result.map(|ok| ok["text"].as_str().unwrap_or_default().to_owned());
             match mic.fence.answer(id, text) {
                 Some((target, Ok(text))) => {
-                    let draft = self.drafts.entry(target).or_default();
+                    let draft = if target.worker.is_none() {
+                        if mic.burst_scope.as_ref() != active_burst.as_ref()
+                            || mic
+                                .burst_scope
+                                .as_ref()
+                                .is_none_or(|(scope, _)| scope != &target)
+                        {
+                            continue;
+                        }
+                        let Some(draft) = self.dashboard.burst_drafts.get_mut(&target) else {
+                            continue;
+                        };
+                        draft
+                    } else {
+                        self.drafts.entry(target).or_default()
+                    };
                     let (a, b) = draft.range();
                     let (value, caret) = insert_dictated(&draft.text, a, b, &text);
                     if value != draft.text {
@@ -663,6 +779,15 @@ impl Shell {
                     }
                 }
                 Some((target, Err(why))) => {
+                    if target.worker.is_none()
+                        && (mic.burst_scope.as_ref() != active_burst.as_ref()
+                            || mic
+                                .burst_scope
+                                .as_ref()
+                                .is_none_or(|(scope, _)| scope != &target))
+                    {
+                        continue;
+                    }
                     mic.notice = Some(Notice {
                         target,
                         title: "Dictation failed",
@@ -751,5 +876,25 @@ impl Shell {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn permission_answer_belongs_to_the_current_ask() {
+        let mut mic = Mic {
+            permission_generation: 7,
+            ..Mic::default()
+        };
+        *mic.answer.lock().unwrap() = Some((6, MicPermission::Denied));
+        assert_eq!(mic.take_permission_answer(), None);
+        *mic.answer.lock().unwrap() = Some((7, MicPermission::Denied));
+        assert_eq!(mic.take_permission_answer(), Some(MicPermission::Denied));
+        mic.cancel();
+        *mic.answer.lock().unwrap() = Some((7, MicPermission::Granted));
+        assert_eq!(mic.take_permission_answer(), None);
     }
 }

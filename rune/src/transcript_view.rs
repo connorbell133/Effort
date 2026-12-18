@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::Shell;
 use crate::model::{Author, HostState, Line, Session, Target, Worker};
-use crate::theme::Palette;
+use crate::theme::{APP_SCROLLBAR_W, Palette};
 use crate::transcript_rows::{
     ControlTarget, Kind, Message, Timeline, Width, placement,
     presentation::{self, Press, Prose},
@@ -22,6 +22,7 @@ pub struct Controls {
     generation: u64,
     open: HashSet<String>,
     copied_until: HashMap<String, f64>,
+    overflowing: bool,
 }
 
 impl Controls {
@@ -33,6 +34,7 @@ impl Controls {
         self.generation = self.generation.wrapping_add(1);
         self.open.clear();
         self.copied_until.clear();
+        self.overflowing = false;
     }
 
     pub fn poll(&mut self, now: f64) -> bool {
@@ -40,6 +42,33 @@ impl Controls {
         self.copied_until.retain(|_, until| *until > now);
         self.copied_until.len() != before
     }
+}
+
+pub fn scrollbar_gutter(s: &Shell) -> f32 {
+    if s.transcript_controls.overflowing {
+        APP_SCROLLBAR_W
+    } else {
+        0.0
+    }
+}
+
+/// The desktop timeline reserves its classic scrollbar only when content overflows.
+/// Rune's bar overlays the viewport, so reserve the same inline space in the live transcript.
+pub fn watch_scrollbar(el: El, target: &Target) -> El {
+    let target = target.clone();
+    el.on_layout_tx(move |_: &mut Shell, _, tx| {
+        let target = target.clone();
+        tx.read_scroll_offset(target.key("transcript"), move |s: &mut Shell, pos, tx| {
+            let overflowing = pos.is_some_and(|at| at.max[1] > 0.5);
+            if s.nav.open_target() == Some(&target)
+                && s.transcript_controls.overflowing != overflowing
+            {
+                s.transcript_controls.overflowing = overflowing;
+            } else {
+                tx.live_only();
+            }
+        });
+    })
 }
 
 fn records<'a>(s: &'a Shell, target: &Target) -> Option<Cow<'a, [Value]>> {
@@ -206,6 +235,7 @@ pub fn rows(
         "{} in {} on host {}",
         worker.name, session.name, session.host
     );
+    let tool_scope = crate::tool_rows::view::transcript_scope(target, &worker.name);
     let available = available_targets(s);
     let open = &s.transcript_controls.open;
     let press: Press<Shell> = Rc::new({
@@ -258,9 +288,52 @@ pub fn rows(
                         .zip(line.tool.as_ref())
                         .filter(|_| model.action_work_entry)
                         .map(|(id, tool)| {
-                            crate::tool_rows::view::attached(s, target, id, tool, &context, p)
+                            crate::tool_rows::view::attached(
+                                s,
+                                target,
+                                id,
+                                index,
+                                tool,
+                                &tool_scope,
+                                p,
+                            )
                         });
-                    presentation::cards(&cards, attached, &context, open, &press, p)
+                    let endpoint_worker = |sender: &Target| {
+                        let worker = s.nav.worker(sender)?;
+                        let name = if worker.role.as_deref() == Some("orchestrator") {
+                            if s.dashboard
+                                .listing(sender)
+                                .is_some_and(|listing| listing.project_lead)
+                            {
+                                "Team Lead"
+                            } else {
+                                "Orchestrator"
+                            }
+                        } else {
+                            &worker.name
+                        };
+                        Some(presentation::EndpointWorker {
+                            name: name.to_owned(),
+                            state: worker.state.clone(),
+                        })
+                    };
+                    let lane = presentation::cards(
+                        &cards,
+                        &endpoint_worker,
+                        attached,
+                        &context,
+                        open,
+                        &press,
+                        p,
+                    );
+                    if let Some(id) = id {
+                        lane.key(format!(
+                            "{}:row",
+                            crate::model::item_key("message", target, id)
+                        ))
+                    } else {
+                        lane
+                    }
                 }
                 Kind::User | Kind::Assistant => {
                     let copy = layout.control(index, &worker.name, &session.name);
@@ -290,7 +363,7 @@ pub fn rows(
                         muted.info = p.muted;
                         markdown(&model.body, &muted)
                     });
-                    let disclosure = layout.output_disclosure(index, &context, open);
+                    let disclosure = layout.output_disclosure(index, &tool_scope, open);
                     presentation::special(model, muted, disclosure.as_ref(), &press, p)
                         .expect("the transcript row has a special renderer")
                 }

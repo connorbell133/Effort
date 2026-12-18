@@ -64,6 +64,9 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         .children(shown.map(|width| sidebar(s, grain, width, false, window, &p)))
         .on_window_focus(|s: &mut Shell, focused, tx| {
             s.terminal.core.window_focused = focused;
+            if focused {
+                s.refresh_burst_profiles();
+            }
             tx.request_poll();
         });
     let inset = titlebar_inset(side.is_some(), window);
@@ -74,8 +77,20 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         })
     };
     if let Some(archive) = s.archived_chat.current() {
+        shell = shell.child(crate::archived_chat::page(s, archive, inset, &p).paint_order(-1));
+        if let Some(report) = crate::archived_chat::report::panel(
+            s,
+            archive,
+            dock.unwrap_or_else(|| sheet_width(window)),
+            dock.is_none(),
+            &p,
+        ) {
+            if dock.is_none() {
+                shell = shell.child(sheet_backdrop(&p));
+            }
+            shell = shell.child(report);
+        }
         return shell
-            .child(crate::archived_chat::page(s, archive, inset, &p).paint_order(-1))
             .children(sidebar_overlay(s, grain, side.is_some(), window, &p))
             .children(guide());
     }
@@ -126,8 +141,17 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     if let Some(toasts) = crate::dashboard::success_toasts(s, &p) {
         shell = shell.child(toasts);
     }
-    if let Some(dialog) = crate::dashboard::burst::view(s, &p) {
+    if let Some(menu) = crate::dashboard::checkout_actions::menu(s, &p) {
+        shell = shell.child(menu);
+    }
+    if let Some(dialog) = crate::dashboard::checkout_actions::dialog(s, &p) {
         shell = shell.child(dialog);
+    }
+    if let Some(dialog) = crate::dashboard::burst::view(s, &p, cx) {
+        shell = shell.child(dialog);
+    }
+    if let Some(options) = crate::dashboard::burst::options(s, &p) {
+        shell = shell.child(options);
     }
     if let Some(dialog) = crate::dashboard::archive_dialog(s, &p) {
         shell = shell.child(dialog);
@@ -174,7 +198,7 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         .mic
         .notice
         .as_ref()
-        .filter(|n| s.nav.open_target() == Some(&n.target))
+        .filter(|n| s.nav.open_target() == Some(&n.target) && n.target.worker.is_some())
     {
         shell = shell.child(toast(
             &notice.target,
@@ -2012,7 +2036,12 @@ fn transcript(
             s, target, session, worker, width, p,
         ));
     lane = deliveries(s, target, worker, lane, p);
-    lane = lane.child(status(s, p));
+    // An unreported worker state has no status line in the renderer. Even an empty
+    // padded row would move all bottom-aligned transcript content above the composer.
+    if !worker.state.is_empty() {
+        lane = lane.child(status(s, p));
+    }
+    let lane = crate::transcript_view::watch_scrollbar(lane, target);
     let mut log = col()
         .key(target.key("transcript"))
         .role("log")
@@ -2022,19 +2051,23 @@ fn transcript(
         ))
         .grow(1.0)
         .min_h(0.0)
-        .px(theme::CHAT_LANE_INSET)
+        .pl(theme::CHAT_LANE_INSET)
+        .pr(theme::CHAT_LANE_INSET + crate::transcript_view::scrollbar_gutter(s))
         .scroll(ScrollSpec {
             stick_bottom: !s.scroll.contains_key(target),
         })
         .child(row().h(24.0)) // --workspace-titlebar-scroll-fade-height
         .child(lane)
-        .child(row().h(16.0));
+        // ChatView's composer overlay adds pt-1.5 sm:pt-2 (6/8 pt), and
+        // MessagesTimeline's footer adds h-3 sm:h-4 (12/16 pt). The native
+        // composer already occupies its own height outside this scroller.
+        .child(row().h(if window < 640.0 { 18.0 } else { 24.0 }));
     if let Some(&y) = s.scroll.get(target) {
         let key = target.key("transcript");
         log = log
             .on_mount(move |_: &mut Shell, tx: &mut Tx| tx.scroll_to_instant(key.clone(), 0.0, y));
     }
-    log
+    crate::transcript_view::watch_scrollbar(log, target)
 }
 
 /// `BlockScreen`, which `ChatView` shows for a worker with no conversation: its state, role and
@@ -2047,14 +2080,6 @@ fn screen(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &Pa
         "idle"
     } else {
         worker.state.as_str()
-    };
-    // `StateDot`.
-    let dot = match state {
-        "working" => p.info,
-        "blocked" | "asking" => p.warning,
-        "done" => p.success,
-        "exited" => p.destructive,
-        _ => p.muted.alpha(p.muted.a * 0.4),
     };
     let said = match &worker.role {
         Some(role) => format!("{state} · {role}"),
@@ -2074,7 +2099,7 @@ fn screen(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &Pa
                 .live_region(LiveRegion::Polite)
                 .gap(6.0)
                 .center_y()
-                .child(row().size(6.0, 6.0).radius(3.0).fill(dot).a11y_hidden())
+                .child(state_dot(state, p))
                 .child(text(said).font(XS).color(p.muted)),
         );
     if let Some(cwd) = &worker.cwd {
@@ -2603,7 +2628,7 @@ fn toast(
 /// model answer. Before the model is ready it offers the model's action (download, try again,
 /// check again); then it starts and stops a recording into this worker's draft, a toggle that
 /// shows its timer and level while on, and a spinner while text is still coming.
-fn mic_button(
+pub(crate) fn mic_button(
     s: &Shell,
     target: &Target,
     to: &str,
@@ -2614,7 +2639,11 @@ fn mic_button(
     let recording = s.mic.recording(target);
     let asking = s.mic.asking(target);
     let mut el = row()
-        .key(target.key("dictate"))
+        .key(target.key(if target.worker.is_some() {
+            "dictate"
+        } else {
+            "burst-task-dictate"
+        }))
         .role("button")
         .focusable(true)
         .focus_ring(2.0, -2.0, p.ring)
@@ -2755,7 +2784,12 @@ fn mic_button(
             .on_press(move |s: &mut Shell, tx: &mut Tx| {
                 // Some only for a mouse press's release; the keyboard and accessibility toggle.
                 s.click_mic(&target, tx.press_activation().is_some());
-                tx.focus(target.key("composer"), false);
+                let purpose = if target.worker.is_some() {
+                    "composer"
+                } else {
+                    "burst-task"
+                };
+                tx.focus(target.key(purpose), false);
             })
     })
 }
@@ -3400,6 +3434,19 @@ pub(crate) fn panel_section(key: String, title: &str, p: &Palette) -> El {
                 .truncate(),
         ),
     )
+}
+
+/// `StateDot` for the Rex block's raw state (as used by the conversation's
+/// terminal header and action-card endpoint).
+pub(crate) fn state_dot(state: &str, p: &Palette) -> El {
+    let tone = match state {
+        "working" => p.info,
+        "blocked" | "asking" => p.warning,
+        "done" => p.success,
+        "exited" => p.destructive,
+        _ => p.muted.alpha(p.muted.a * 0.4),
+    };
+    row().size(6.0, 6.0).radius(3.0).fill(tone).a11y_hidden()
 }
 
 /// `StatusDot` (`size-1.5 rounded-full`, `STATUS_TONE`) for a worker's shared status.

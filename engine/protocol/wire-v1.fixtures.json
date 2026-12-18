@@ -21,6 +21,7 @@
             "board.recordingHistory",
             "portfolio.programs",
             "archived.inventory",
+            "archived.report",
             "burst.create",
             "operation.lookup",
             "effort.create",

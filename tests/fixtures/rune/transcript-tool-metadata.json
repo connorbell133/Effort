@@ -1,0 +1,28 @@
+{
+  "workerName": "Namesake Worker",
+  "effortName": "Namesake Effort",
+  "targets": [
+    { "host": "local", "effort": "atlas", "worker": "block:first" },
+    { "host": "local", "effort": "atlas", "worker": "block:second" },
+    { "host": "studio", "effort": "atlas", "worker": "block:first" },
+    { "host": "local", "effort": "beacon", "worker": "block:first" }
+  ],
+  "at": "2026-12-17T18:01:00Z",
+  "tool": {
+    "name": "Bash",
+    "input": "{\"command\":\"synthetic-input-marker\"}",
+    "output": "synthetic-result-marker",
+    "done": "2026-12-17T18:01:01Z"
+  },
+  "output": "synthetic-summary-output-marker",
+  "rows": [
+    ["tool", "alpha-1"],
+    ["tool", "alpha-2"],
+    ["output", "summary-1"],
+    ["tool", "beta-1"],
+    ["tool", "beta-2"],
+    ["output", "summary-2"],
+    ["tool", "latest"],
+    ["attached", "attached"]
+  ]
+}

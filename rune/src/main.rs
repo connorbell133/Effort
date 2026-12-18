@@ -7,6 +7,7 @@ mod components;
 mod composer;
 mod dashboard;
 mod engine;
+mod file_inspector;
 mod fixture;
 mod inspector;
 mod integrations;
@@ -84,6 +85,7 @@ pub struct Shell {
     /// Settings, while open ([`Shell::open_settings`]).
     settings: Option<settings::State>,
     archived_chat: archived_chat::ArchivedChat,
+    archived_report: file_inspector::Inspector,
     global_setup: settings::setup::State,
     provision: provision::Provision,
     /// This device's appearance (Settings → Appearance), applied to the whole window.
@@ -130,6 +132,7 @@ impl Shell {
             dashboard: dashboard::Dashboard::from_fixture(),
             settings: None,
             archived_chat: Default::default(),
+            archived_report: Default::default(),
             global_setup: Default::default(),
             provision: Default::default(),
             appearance: Default::default(),
@@ -227,6 +230,7 @@ impl Shell {
         if to != self.nav.selection {
             self.dashboard.dismiss_worker_close();
             self.close_drawer(tx);
+            self.dashboard.close_operator_popups();
             self.provision.selection_changed();
             // `MarkdownCodeBlock` keeps wrap and Copied in the component: a worker opens with its
             // blocks wrapped again.
@@ -338,6 +342,7 @@ fn shell() -> AppSpec<Shell> {
                 | s.follow_launch_link(tx)
                 | s.open_clicked(tx)
                 | s.poll(now, tx)
+                | s.poll_burst_choices(now, tx)
                 | s.poll_global_setup(tx)
                 | s.poll_add_project()
                 | s.poll_mic(now, tx)

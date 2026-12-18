@@ -93,8 +93,7 @@ impl Reads {
             let usable = self.links.get(&held.host).map(|link| {
                 link.can_write(&held.op, held.flight.needs_rex)?;
                 if let Some((epoch, owner)) = &held.project_scope
-                    && (link.config_epoch != Some(*epoch)
-                        || link.project_owner.as_ref() != Some(owner))
+                    && (link.epoch != *epoch || link.project_owner.as_ref() != Some(owner))
                 {
                     return Err("owner_changed");
                 }
@@ -215,7 +214,7 @@ impl Reads {
                 return Err(not_sent("invalid_params"));
             }
             Some((
-                link.config_epoch.ok_or(not_sent("owner_unknown"))?,
+                link.epoch,
                 link.project_owner
                     .clone()
                     .ok_or(not_sent("owner_unknown"))?,

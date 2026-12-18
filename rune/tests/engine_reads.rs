@@ -43,6 +43,7 @@ fn sent(reads: &mut Reads) -> Vec<(String, Value)> {
                     | "project.folders"
                     | "profiles"
                     | "burst.check"
+                    | "archived.report"
             ) || ALL.contains(&op),
             "{op} is not a read this view may send"
         );
@@ -975,6 +976,94 @@ fn an_old_peer_relay_cannot_downgrade_an_archive_to_a_block_only_read() {
 }
 
 #[test]
+fn archived_report_uses_only_its_explicit_owner_and_discards_retired_reads() {
+    let mut reads = Reads::new(["local".into(), "studio".into(), "attic".into()]);
+    let capable = ["portfolio", "board", "archived.report"];
+    connect(&mut reads, "local", &capable);
+    connect(&mut reads, "attic", &["portfolio", "board"]);
+    connect(&mut reads, "studio", &capable);
+    let studio = Target::worker("studio", "Atlas", "block:helper");
+    let path = "/fixture/report #%.md";
+    let payload = json!({"kind":"text","path":path,"text":"# Fixture","truncated":false});
+    assert!(reads.archive_report_support("studio").unwrap().1.is_some());
+    // The same namesake under Local travels only over the existing owner link, even with Rex down.
+    let local = Target::worker("local", "Atlas", "block:helper");
+    reads.line("local", DOWN);
+    assert!(reads.read_archive_report(&local, path, 1).is_empty());
+    let outgoing = sent(&mut reads);
+    let local_id = id_of(&outgoing, "archived.report");
+    assert_eq!(outgoing[0].0, "local");
+    assert_eq!(outgoing[0].1["audience"], "app");
+    assert_eq!(
+        outgoing[0].1["params"],
+        json!({"effort":"Atlas","block":"block:helper","path":path})
+    );
+    let local_reply = reply(&mut reads, "local", local_id, payload.clone());
+    assert!(
+        matches!(&local_reply[..], [Update::ArchiveReport { target, generation:1, .. }] if target == &local)
+    );
+
+    let attic = Target::worker("attic", "Atlas", "block:helper");
+    assert!(matches!(
+        reads.read_archive_report(&attic, path, 1).as_slice(),
+        [Update::Failed { host, code, .. }] if host == "attic" && code == "unsupported_operation"
+    ));
+    assert!(sent(&mut reads).is_empty());
+    reads.read_archive_report(&studio, path, 2);
+    let old = sent(&mut reads);
+    let old_id = id_of(&old, "archived.report");
+    assert_eq!(old[0].0, studio.host);
+    assert_eq!(
+        old[0].1["params"],
+        json!({"effort":"Atlas","block":"block:helper","path":path})
+    );
+    assert!(reply(&mut reads, "attic", old_id, payload.clone()).is_empty());
+
+    let first_epoch = reads.archive_report_support("studio").unwrap().1.unwrap();
+    reads.closed("studio");
+    connect(&mut reads, "studio", &capable);
+    assert_ne!(
+        reads.archive_report_support("studio").unwrap().1,
+        Some(first_epoch)
+    );
+    reads.read_archive_report(&studio, path, 3);
+    let new_id = id_of(&sent(&mut reads), "archived.report");
+    assert_ne!(old_id, new_id);
+    assert!(reply(&mut reads, "studio", old_id, payload.clone()).is_empty());
+    let updates = reply(&mut reads, "studio", new_id, payload.clone());
+    assert!(
+        matches!(&updates[..], [Update::ArchiveReport { target, generation: 3, report: Some(report), .. }]
+        if target == &studio && report.path == path && report.text == "# Fixture")
+    );
+    reads.read_archive_report(&studio, path, 4);
+    let closed = id_of(&sent(&mut reads), "archived.report");
+    reads.cancel_archive_report();
+    assert!(reply(&mut reads, "studio", closed, payload).is_empty());
+}
+
+#[test]
+fn local_archive_report_requires_a_negotiated_app_link() {
+    let mut reads = Reads::new(["local".into()]);
+    reads.line("local", UP);
+    let ping = id_of(&sent(&mut reads), "ping");
+    reply(
+        &mut reads,
+        "local",
+        ping,
+        json!({
+            "runtime":"typescript", "protocol":{"version":1,"operations":["archived.report"]}
+        }),
+    );
+    sent(&mut reads);
+    let target = Target::worker("local", "Atlas", "block:helper");
+    assert!(
+        matches!(reads.read_archive_report(&target, "/fixture/report.md", 1).as_slice(),
+        [Update::Failed { code, .. }] if code == "unsupported_operation")
+    );
+    assert!(sent(&mut reads).is_empty());
+}
+
+#[test]
 fn different_upkeep_dry_runs_carry_the_original_action_and_skip_groups() {
     let mut reads = Reads::new(["local".into()]);
     connect(
@@ -1054,7 +1143,7 @@ fn burst_reads_are_owner_scoped_and_refused_plans_cannot_be_ready() {
     assert!(
         matches!(&updates[..], [Update::BurstProfiles {host, session, profiles}] if host == "studio" && session == "Atlas" && profiles[0].name == "backend")
     );
-    reads.burst_check("studio", "Atlas", "backend");
+    reads.burst_check("studio", "Atlas", engine::BurstSpec::automatic("backend"));
     let asked = sent(&mut reads);
     assert_eq!(asked[0].0, "studio");
     assert_eq!(
@@ -1067,13 +1156,14 @@ fn burst_reads_are_owner_scoped_and_refused_plans_cannot_be_ready() {
         "studio",
         id,
         json!({
-            "skills": [{"name":"test-skill","available":false}],
+            "skills": [{"name":"test-skill","available":false,"path":"/skill","source":"/skill","reason":"Unavailable"}],
             "unavailable": ["test-skill"],
+            "discoverable": [],
             "layout":{"policy":"automatic","checkout":"/fixture","role":"writer","refused":"Owner refusal"}
         }),
     );
     assert!(
-        matches!(&updates[..], [Update::BurstChecked {host, session, profile, checked}] if host == "studio" && session == "Atlas" && profile == "backend" && checked.problems.contains(&"Owner refusal".to_owned()) && checked.problems.contains(&"Unavailable skill: test-skill".to_owned()))
+        matches!(&updates[..], [Update::BurstChecked {host, session, spec, checked}] if host == "studio" && session == "Atlas" && spec.profile == "backend" && checked.problems.contains(&"Owner refusal".to_owned()) && !checked.ready(&[]))
     );
 }
 
@@ -1101,7 +1191,11 @@ fn ambiguous_owner_rejects_dashboard_reads_and_drops_their_late_answers() {
             .is_empty()
     );
     assert!(reads.burst_profiles("local", "Same").is_empty());
-    assert!(reads.burst_check("local", "Same", "backend").is_empty());
+    assert!(
+        reads
+            .burst_check("local", "Same", engine::BurstSpec::automatic("backend"))
+            .is_empty()
+    );
     let pending = sent(&mut reads);
     assert_eq!(pending.len(), 4);
     let ambiguous = json!([{"name":"Same","effort":true,"live":true},{"name":"Same","effort":true,"live":true}]);
@@ -1115,7 +1209,7 @@ fn ambiguous_owner_rejects_dashboard_reads_and_drops_their_late_answers() {
         reads.read_preview(&Target::session("local", "Same"), "sweep"),
         reads.read_preview(&Target::session("local", "Same"), "doctor"),
         reads.burst_profiles("local", "Same"),
-        reads.burst_check("local", "Same", "backend"),
+        reads.burst_check("local", "Same", engine::BurstSpec::automatic("backend")),
     ] {
         assert!(
             matches!(updates.as_slice(),[Update::Failed{host,code,..}] if host=="local"&&code=="ambiguous_session")
@@ -1130,7 +1224,11 @@ fn ambiguous_owner_rejects_dashboard_reads_and_drops_their_late_answers() {
     );
     sent(&mut reads);
     assert!(reads.burst_profiles("studio", "Same").is_empty());
-    assert!(reads.burst_check("studio", "Same", "backend").is_empty());
+    assert!(
+        reads
+            .burst_check("studio", "Same", engine::BurstSpec::automatic("backend"))
+            .is_empty()
+    );
     let independent = sent(&mut reads);
     assert_eq!(independent.len(), 2);
     assert!(independent.iter().all(|(h, _)| h == "studio"));
@@ -1448,6 +1546,40 @@ fn harness_session_reads_retire_by_inspector_and_selection() {
 }
 
 #[test]
+fn an_ambiguous_owner_inventory_retires_the_local_report_and_blocks_new_reads() {
+    let mut reads = Reads::new(["local".into(), "studio".into()]);
+    let operations = ["portfolio", "board", "archived.report"];
+    let requests = connect(&mut reads, "local", &operations);
+    let portfolio = id_of(&requests, "portfolio");
+    connect(&mut reads, "studio", &operations);
+    let local = Target::worker("local", "Atlas", "block:helper");
+    let studio = Target::worker("studio", "Atlas", "block:helper");
+    let path = "/fixture/report.md";
+    assert!(reads.read_archive_report(&local, path, 1).is_empty());
+    let pending = id_of(&sent(&mut reads), "archived.report");
+    let duplicate = json!({"name":"Atlas", "effort":true, "live":true});
+    let updates = reply(
+        &mut reads,
+        "local",
+        portfolio,
+        json!([duplicate, duplicate]),
+    );
+    assert!(updates.iter().any(|update| matches!(update,
+        Update::Failed { host, read: Read::Board { session }, code }
+        if host == "local" && session == "Atlas" && code == "ambiguous_session"
+    )));
+    let late = json!({"kind":"text","path":path,"text":"retired fixture","truncated":false});
+    assert!(reply(&mut reads, "local", pending, late).is_empty());
+    assert!(
+        matches!(reads.read_archive_report(&local, path, 2).as_slice(),
+        [Update::Failed { code, .. }] if code == "ambiguous_session")
+    );
+    assert!(sent(&mut reads).is_empty());
+    assert!(reads.read_archive_report(&studio, path, 3).is_empty());
+    assert_eq!(sent(&mut reads)[0].0, "studio");
+}
+
+#[test]
 fn archive_and_inspector_reads_retire_independently() {
     let mut reads = Reads::new(["local".into(), "studio".into()]);
     connect(
@@ -1460,10 +1592,13 @@ fn archive_and_inspector_reads_retire_independently() {
             "transcript.session",
         ],
     );
-    connect(&mut reads, "studio", &ALL);
+    let studio_ops: Vec<_> = ALL.into_iter().chain(["archived.report"]).collect();
+    connect(&mut reads, "studio", &studio_ops);
     let live_a = Target::worker("local", "Atlas", "block:a");
     let live_b = Target::worker("local", "Atlas", "block:b");
     let archive = Target::worker("studio", "Atlas", "block:a");
+    let path = "/fixture/report.md";
+    let report = json!({"kind":"text","path":path,"text":"# Fixture","truncated":false});
 
     reads.select(live_a.clone());
     sent(&mut reads);
@@ -1471,6 +1606,8 @@ fn archive_and_inspector_reads_retire_independently() {
     let old_session = id_of(&sent(&mut reads), "transcript.session");
     reads.read_archive_transcript(&archive, 1);
     let archive_id = id_of(&sent(&mut reads), "transcript.slice");
+    assert!(reads.read_archive_report(&archive, path, 1).is_empty());
+    let report_id = id_of(&sent(&mut reads), "archived.report");
 
     reads.select(live_b.clone());
     sent(&mut reads);
@@ -1480,6 +1617,11 @@ fn archive_and_inspector_reads_retire_independently() {
     assert!(matches!(
         &reply(&mut reads, "studio", archive_id, slice("Archive survives live navigation"))[..],
         [Update::ArchiveTranscript { target, generation: 1, .. }] if *target == archive
+    ));
+
+    assert!(matches!(
+        &reply(&mut reads, "studio", report_id, report.clone())[..],
+        [Update::ArchiveReport { target, generation: 1, .. }] if *target == archive
     ));
 
     reads.read_archive_transcript(&archive, 2);
@@ -1494,6 +1636,10 @@ fn archive_and_inspector_reads_retire_independently() {
         )
         .is_empty()
     );
+    assert!(reads.read_archive_report(&archive, path, 2).is_empty());
+    let retired_report = id_of(&sent(&mut reads), "archived.report");
+    reads.cancel_archive_report();
+    assert!(reply(&mut reads, "studio", retired_report, report).is_empty());
     assert_eq!(
         reply(&mut reads, "local", new_session, Value::Null),
         [Update::Session {

@@ -4,6 +4,8 @@
 //! first ([`recovery`]).
 
 mod board;
+pub mod burst;
+pub use burst::{BurstCheck, BurstSpec};
 pub mod composer;
 pub mod config;
 mod installed;
@@ -20,6 +22,8 @@ use crate::model::{InboxItem, Target, Tool};
 use composer::Scope;
 
 use board::{Board, Disconnect, Patch};
+
+const ARCHIVE_REPORT_OP: &str = "archived.report";
 
 /// The desktop-only relay's display data. The relay deliberately leaves credentials and
 /// untrusted error strings on its side of the pipe.
@@ -89,6 +93,12 @@ pub enum Read {
         target: Target,
         generation: u64,
     },
+    /// A private peer-relay read for one admitted archived report.
+    ArchiveReport {
+        target: Target,
+        path: String,
+        generation: u64,
+    },
     Session {
         session: String,
         block: String,
@@ -110,7 +120,7 @@ pub enum Read {
     },
     BurstCheck {
         session: String,
-        profile: String,
+        spec: BurstSpec,
     },
     /// `block.diff`: the selected worker's changes, live files or the recorded jj `@`.
     Diff {
@@ -137,7 +147,9 @@ impl Read {
             | Self::BurstCheck { session, .. }
             | Self::Diff { session, .. }
             | Self::Archived { session } => Some(session),
-            Self::ArchiveTranscript { target, .. } => Some(&target.session),
+            Self::ArchiveTranscript { target, .. } | Self::ArchiveReport { target, .. } => {
+                Some(&target.session)
+            }
             Self::ComposerCommands(scope) | Self::ComposerModels(scope) => {
                 Some(&scope.target.session)
             }
@@ -161,6 +173,7 @@ impl Read {
             Self::BurstCheck { .. } => "burst.check",
             Self::Diff { .. } => "block.diff",
             Self::Archived { .. } => "archived",
+            Self::ArchiveReport { .. } => ARCHIVE_REPORT_OP,
         }
     }
 }
@@ -269,6 +282,13 @@ pub struct ArchivedBlock {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArchivedReport {
+    pub path: String,
+    pub text: String,
+    pub truncated: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArchivedPr {
     /// `owner/name`: two repositories' PRs can share a number.
     pub repo: String,
@@ -331,6 +351,13 @@ pub enum Update {
         generation: u64,
         messages: Vec<Message>,
     },
+    ArchiveReport {
+        target: Target,
+        path: String,
+        generation: u64,
+        /// The report preview supports text. A well-formed image answer has no text preview.
+        report: Option<ArchivedReport>,
+    },
     Session {
         target: Target,
         details: Value,
@@ -362,7 +389,7 @@ pub enum Update {
     BurstChecked {
         host: String,
         session: String,
-        profile: String,
+        spec: BurstSpec,
         checked: BurstCheck,
     },
     /// The engine's `BlockDiff` for the selected worker, asked with `recorded`.
@@ -399,8 +426,6 @@ struct Link {
     status: HostStatus,
     /// The id of the unanswered discovery ping.
     ping: Option<u64>,
-    /// The discovery reply id identifies this connection for owner-bound folder reads.
-    config_epoch: Option<u64>,
     /// Digest of the authenticated peer route. Only receipt reads may outlive its epoch.
     project_owner: Option<String>,
     /// 0 is the legacy flat dialect.
@@ -408,6 +433,8 @@ struct Link {
     operations: Vec<String>,
     app_audience: bool,
     archive_transcript_scope: bool,
+    /// The discovery ping identifies the live peer for report, folder and project requests.
+    epoch: u64,
     rex_up: bool,
     /// Invalidates a Run still waiting for its durable receipt when this link goes away.
     run_epoch: u64,
@@ -594,7 +621,10 @@ impl Reads {
         if !link.current(&read, id, generation, self.generation) {
             return vec![];
         }
-        if matches!(read, Read::ArchiveTranscript { .. }) {
+        if matches!(
+            read,
+            Read::ArchiveTranscript { .. } | Read::ArchiveReport { .. }
+        ) {
             link.latest.remove(&read);
         }
         if let Read::Board { session } = &read {
@@ -681,11 +711,11 @@ impl Reads {
                     profiles,
                 })
             }
-            Read::BurstCheck { session, profile } => {
-                burst_check(result).map(|checked| Update::BurstChecked {
+            Read::BurstCheck { session, spec } => {
+                burst::parse(result).map(|checked| Update::BurstChecked {
                     host: host.into(),
                     session: session.clone(),
-                    profile: profile.clone(),
+                    spec: spec.clone(),
                     checked,
                 })
             }
@@ -703,6 +733,36 @@ impl Reads {
                     target: target.clone(),
                     generation: *generation,
                     messages,
+                })
+            }
+            Read::ArchiveReport {
+                target,
+                path,
+                generation,
+            } => {
+                let canonical = result["path"]
+                    .as_str()
+                    .filter(|p| p.starts_with('/') && !p.contains('\0'));
+                let report = match (result["kind"].as_str(), canonical) {
+                    (Some("image"), Some(_)) => Some(None),
+                    (Some("text"), Some(canonical)) => result["text"]
+                        .as_str()
+                        .filter(|text| text.len() <= 3 * (1 << 20))
+                        .zip(result["truncated"].as_bool())
+                        .map(|(text, truncated)| {
+                            Some(ArchivedReport {
+                                path: canonical.to_owned(),
+                                text: text.to_owned(),
+                                truncated,
+                            })
+                        }),
+                    _ => None,
+                };
+                report.map(|report| Update::ArchiveReport {
+                    target: target.clone(),
+                    path: path.clone(),
+                    generation: *generation,
+                    report,
                 })
             }
             Read::Session { .. } => frame
@@ -838,7 +898,6 @@ impl Reads {
         };
         link.ping = None;
         link.run_epoch = link.run_epoch.wrapping_add(1);
-        link.config_epoch = None;
         link.project_owner = None;
         link.operations.clear();
         link.archive_transcript_scope = false;
@@ -882,6 +941,7 @@ impl Reads {
                         read,
                         Read::Transcript { .. }
                             | Read::ArchiveTranscript { .. }
+                            | Read::ArchiveReport { .. }
                             | Read::Session { .. }
                             | Read::Diff { .. }
                     )
@@ -899,9 +959,8 @@ impl Reads {
 
     fn negotiate(&mut self, host: &str, result: &Value) -> Vec<Update> {
         let link = self.links.get_mut(host).expect("caller found the host");
-        let ping = link.ping.take();
-        link.config_epoch = None;
         link.project_owner = None;
+        link.epoch = link.ping.take().expect("only a discovery ping negotiates");
         let protocol = &result["protocol"];
         let operations = protocol["operations"].as_array().and_then(|ops| {
             ops.iter()
@@ -957,7 +1016,6 @@ impl Reads {
                 link.operations.retain(|op| !PROJECT.contains(&op.as_str()));
             }
         }
-        link.config_epoch = ping;
         if link.rex_up {
             self.ready(host)
         } else {
@@ -1204,12 +1262,12 @@ impl Reads {
         )
     }
 
-    pub fn burst_check(&mut self, host: &str, session: &str, profile: &str) -> Vec<Update> {
+    pub fn burst_check(&mut self, host: &str, session: &str, spec: BurstSpec) -> Vec<Update> {
         self.request_burst_read(
             host,
             Read::BurstCheck {
                 session: session.into(),
-                profile: profile.into(),
+                spec,
             },
         )
     }
@@ -1278,14 +1336,57 @@ impl Reads {
         }
     }
 
+    /// Local must negotiate the app capability on its existing owner socket. Configured peers
+    /// advertise it through their own relay, which checks the named desktop methods.
+    pub fn archive_report_support(&self, host: &str) -> Option<(HostStatus, Option<u64>)> {
+        let link = self.links.get(host)?;
+        let epoch = ((host != "local" || link.app_audience)
+            && link.operations.iter().any(|op| op == ARCHIVE_REPORT_OP))
+        .then_some(link.epoch);
+        Some((link.status, epoch))
+    }
+
+    pub fn read_archive_report(
+        &mut self,
+        target: &Target,
+        path: &str,
+        generation: u64,
+    ) -> Vec<Update> {
+        let read = Read::ArchiveReport {
+            target: target.clone(),
+            path: path.to_owned(),
+            generation,
+        };
+        let host = &target.host;
+        match self.archive_report_support(host) {
+            Some((HostStatus::Ready | HostStatus::RexDown, Some(_))) if target.worker.is_some() => {
+                self.request(host, read).into_iter().collect()
+            }
+            Some((HostStatus::Ready | HostStatus::RexDown | HostStatus::Unsupported, _)) => {
+                vec![failed(host, read, "unsupported_operation")]
+            }
+            _ => vec![failed(host, read, "unavailable")],
+        }
+    }
+
+    pub fn cancel_archive_report(&mut self) {
+        for link in self.links.values_mut() {
+            link.pending
+                .retain(|_, (read, _)| !matches!(read, Read::ArchiveReport { .. }));
+            link.latest
+                .retain(|read, _| !matches!(read, Read::ArchiveReport { .. }));
+        }
+    }
+
     /// Queues a read if the host can answer it. A missing capability is reported with no frame.
     fn request(&mut self, host: &str, read: Read) -> Option<Update> {
         let link = self.links.get_mut(host)?;
-        // Neither needs Rex (`operations-v1.json`, `needsRex`).
+        // The owner can serve these saved reads without Rex.
         let without_rex = matches!(
             read,
             Read::Transcript { .. }
                 | Read::ArchiveTranscript { .. }
+                | Read::ArchiveReport { .. }
                 | Read::Session { .. }
                 | Read::Diff { .. }
         );
@@ -1340,13 +1441,16 @@ impl Reads {
                 params
             }
             Read::Profiles { session } => json!({"effort": session}),
-            Read::BurstCheck { session, profile } => json!({"effort": session, "profile": profile}),
+            Read::BurstCheck { session, spec } => spec.params(session),
             Read::Diff {
                 session,
                 block,
                 recorded,
             } => json!({"effort": session, "block": block, "recorded": recorded}),
             Read::Archived { session } => json!({"effort": session}),
+            Read::ArchiveReport { target, path, .. } => {
+                json!({"effort": target.session, "block": target.worker.as_ref()?, "path": path})
+            }
         };
         let mut frame = if link.version == 0 {
             let mut frame = params;
@@ -1513,13 +1617,11 @@ pub struct BurstProfile {
     pub name: String,
     pub agent: String,
     pub default: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BurstCheck {
-    pub checkout: Option<String>,
-    pub role: Option<String>,
-    pub problems: Vec<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub until: Option<String>,
+    pub place: Option<String>,
+    pub model_warning: Option<String>,
 }
 
 fn burst_profiles(result: &Value) -> Option<Vec<BurstProfile>> {
@@ -1531,6 +1633,11 @@ fn burst_profiles(result: &Value) -> Option<Vec<BurstProfile>> {
                 name: string(&row["name"])?,
                 agent: string(&row["agent"])?,
                 default: row["default"].as_bool()?,
+                model: string(&row["model"]),
+                effort: string(&row["effort"]),
+                until: string(&row["until"]),
+                place: string(&row["place"]),
+                model_warning: string(&row["model_warning"]),
             })
         })
         .collect::<Option<_>>()?;
@@ -1539,51 +1646,6 @@ fn burst_profiles(result: &Value) -> Option<Vec<BurstProfile>> {
         .iter()
         .all(|p| !p.name.is_empty() && names.insert(&p.name))
         .then_some(profiles)
-}
-
-fn burst_check(result: &Value) -> Option<BurstCheck> {
-    let mut problems = Vec::new();
-    for skill in result["skills"].as_array()? {
-        if !skill["available"].as_bool()? {
-            problems.push(format!("Unavailable skill: {}", string(&skill["name"])?));
-        }
-    }
-    for item in result["unavailable"].as_array()? {
-        let name = string(item)?;
-        if !problems
-            .iter()
-            .any(|p| p == &format!("Unavailable skill: {name}"))
-        {
-            problems.push(format!("Unavailable skill: {name}"));
-        }
-    }
-    let layout = result["layout"].as_object()?;
-    if !layout.get("refused")?.is_null() && !layout["refused"].is_string() {
-        return None;
-    }
-    if layout.get("policy").and_then(Value::as_str) != Some("automatic") {
-        problems.push("The owner does not permit automatic checkout placement.".into());
-    }
-    if result["pr_without_remote"] == true {
-        problems.push(
-            "The selected profile requires a pull request but no remote is available.".into(),
-        );
-    }
-    for field in ["refused", "error"] {
-        if let Some(reason) = layout.get(field).and_then(string) {
-            problems.push(reason);
-        }
-    }
-    let checkout = layout.get("checkout").and_then(string);
-    let role = layout.get("role").and_then(string);
-    if checkout.is_none() || !matches!(role.as_deref(), Some("writer" | "helper")) {
-        problems.push("The owner did not return a complete checkout plan.".into());
-    }
-    Some(BurstCheck {
-        checkout,
-        role,
-        problems,
-    })
 }
 
 /// The resources and exact skip groups the owner returned for an upkeep dry run.

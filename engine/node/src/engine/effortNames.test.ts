@@ -3,7 +3,7 @@
 // config then can't be written is closed, not left running.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -58,7 +58,7 @@ test("a new effort named like an existing one but for case, spaces or punctuatio
     if (name !== "qa-s3-a") assert.match(err, new RegExp(`\\(${name} differs from it only in case, spaces or punctuation`), name);
     assert.equal(calls(dir).some((c) => c[2] === "session.create"), false, name + ": no session was made");
   }
-  assert.equal(existsSync(join(dir, "efforts", "QA-S3-A.json")), false);
+  assert.deepEqual(readdirSync(join(dir, "efforts")), ["qa-s3-a.json"]);
 });
 
 test("a session made for a new effort whose config can't be written is killed, not left with a running orchestrator", (t) => {
