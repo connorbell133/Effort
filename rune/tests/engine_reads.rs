@@ -877,7 +877,7 @@ fn burst_reads_are_owner_scoped_and_refused_plans_cannot_be_ready() {
     assert!(
         matches!(&updates[..], [Update::BurstProfiles {host, session, profiles}] if host == "studio" && session == "Atlas" && profiles[0].name == "backend")
     );
-    reads.burst_check("studio", "Atlas", "backend");
+    reads.burst_check("studio", "Atlas", engine::BurstSpec::automatic("backend"));
     let asked = sent(&mut reads);
     assert_eq!(asked[0].0, "studio");
     assert_eq!(
@@ -890,12 +890,13 @@ fn burst_reads_are_owner_scoped_and_refused_plans_cannot_be_ready() {
         "studio",
         id,
         json!({
-            "skills": [{"name":"test-skill","available":false}],
+            "skills": [{"name":"test-skill","available":false,"path":"/skill","source":"/skill","reason":"Unavailable"}],
             "unavailable": ["test-skill"],
+            "discoverable": [],
             "layout":{"policy":"automatic","checkout":"/fixture","role":"writer","refused":"Owner refusal"}
         }),
     );
     assert!(
-        matches!(&updates[..], [Update::BurstChecked {host, session, profile, checked}] if host == "studio" && session == "Atlas" && profile == "backend" && checked.problems.contains(&"Owner refusal".to_owned()) && checked.problems.contains(&"Unavailable skill: test-skill".to_owned()))
+        matches!(&updates[..], [Update::BurstChecked {host, session, spec, checked}] if host == "studio" && session == "Atlas" && spec.profile == "backend" && checked.problems.contains(&"Owner refusal".to_owned()) && !checked.ready(&[]))
     );
 }

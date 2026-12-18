@@ -2491,11 +2491,18 @@ for line in sys.stdin:
     elif op == "profiles":
         answer([{"name": "backend", "agent": "codex", "default": True}])
     elif op == "burst.check":
-        answer({"agent": "codex", "kind": "codex", "model": None, "model_source": "default", "skills": [], "unavailable": [], "discoverable": [], "layout": {"policy": "automatic", "checkout": "/fixture/checkout", "role": "writer", "refused": None}})
+        advanced = "advanced" in log
+        skills = [{"name":"base-skill","path":"/fixture/base","source":"/fixture/base","available":False,"reason":"Fixture unavailable"}] if advanced else []
+        if "/fixture/extra" in params.get("skills", []):
+            skills += [{"name":"extra-skill","path":"/fixture/extra","source":"/fixture/extra","available":True,"reason":""}]
+        offers = [{"name":"extra-skill","path":"/fixture/extra","source":"/fixture/extra"}] if advanced else []
+        answer({"agent": "codex", "kind": "codex", "model": None, "model_source": "default", "skills": skills, "unavailable": ["base-skill"] if advanced else [], "discoverable": offers, "layout": {"policy": "ask" if advanced else "automatic", "checkout": params.get("dir", params.get("repo", "/fixture/checkout")), "role": "writer", "refused": None}})
     elif op == "burst.create":
         with open(log, "a") as out:
             out.write(json.dumps(params, sort_keys=True) + "\n")
-        answer({"phase": "started", "requestId": params["requestId"], "effort": params["effort"]})
+        answer({"phase": "queued" if params.get("after") else "started", "requestId": params["requestId"], "effort": params["effort"]})
+    elif op == "operation.lookup":
+        answer({"operation":"burst.create", "result":{"phase":"started","requestId": params["requestId"], "effort": params["effort"]}})
     elif op == "upkeep.preview" and params["action"] in ("sweep", "retire"):
         action = params["action"]
         lines = ["would retire Worker A", "would retire Worker B"]
@@ -3567,4 +3574,84 @@ fn grouped_upkeep_dialog_geometry_matches_the_recorded_reference_fixture() {
     eprintln!("upkeep geometry relative to actual Electron recording: {measured:?}");
     assert!(!log.exists(), "Geometry only read fake owner previews");
     let _ = std::fs::remove_file(format!("{}.reads", log.display()));
+}
+
+#[test]
+fn advanced_dashboard_burst_binds_launch_to_checked_dependency_and_run_only_skills() {
+    let log = std::env::temp_dir().join(format!("rune-burst-advanced-ui-{}", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let relay = [
+        "python3",
+        "-c",
+        ARCHIVE_RELAY,
+        log.to_str().unwrap(),
+        crate::dashboard::FIXTURE,
+    ]
+    .map(String::from);
+    let mut rt = window_sized((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.connect(
+            vec![("local".into(), relay.to_vec())],
+            std::sync::Arc::new(|| {}),
+        )
+    });
+    let atlas = Target::session("local", "atlas");
+    pump(&mut rt, "Atlas Board", |n| {
+        node(n, &atlas.key("session")).is_some()
+    });
+    act(&mut rt, &atlas.key("session"), Action::Focus);
+    press(&mut rt, Key::Enter);
+    pump(&mut rt, "Burst available", |n| {
+        node(n, &atlas.key("dashboard-burst")).is_some_and(|x| !has_state(&x, "disabled"))
+    });
+    act(&mut rt, &atlas.key("dashboard-burst"), Action::Click);
+    let extra = model::item_key("burst-add-skill", &atlas, "/fixture/extra");
+    let base = model::item_key("burst-skill", &atlas, "/fixture/base");
+    pump(&mut rt, "Initial plan", |n| node(n, &extra).is_some());
+    act(&mut rt, &atlas.key("burst-task"), Action::Focus);
+    press(&mut rt, Key::Text("Synthetic advanced task".into()));
+    act(&mut rt, &atlas.key("burst-name"), Action::Focus);
+    press(&mut rt, Key::Text("EFT-123".into()));
+    let nodes = tree(&rt);
+    assert!(node(&nodes, &atlas.key("burst-start")).is_some_and(|x| has_state(&x, "disabled")));
+    assert!(node(&nodes, &atlas.key("burst-stale-plan")).is_some());
+    act(
+        &mut rt,
+        &model::item_key("burst-after", &atlas, "a"),
+        Action::Click,
+    );
+    pump(&mut rt, "Checked predecessor", |n| {
+        node(n, &extra).is_some()
+    });
+    act(&mut rt, &extra, Action::Click);
+    pump(&mut rt, "Added checked skill", |n| {
+        node(n, &model::item_key("burst-skill", &atlas, "/fixture/extra")).is_some()
+    });
+    assert!(node(&tree(&rt), &atlas.key("burst-start")).is_some_and(|x| has_state(&x, "disabled")));
+    act(&mut rt, &base, Action::Click);
+    let nodes = tree(&rt);
+    assert!(node(&nodes, &atlas.key("burst-start")).is_some_and(
+        |x| !has_state(&x, "disabled") && x["name"] == "Approve and queue without base-skill"
+    ));
+    assert!(!log.exists());
+    act(&mut rt, &atlas.key("burst-start"), Action::Click);
+    pump(&mut rt, "Synthetic queued write", |_| {
+        std::fs::read_to_string(&log).is_ok_and(|x| x.lines().count() == 1)
+    });
+    let actual: Value =
+        serde_json::from_str(std::fs::read_to_string(&log).unwrap().trim()).unwrap();
+    assert_eq!(actual["after"], "a");
+    assert_eq!(actual["name"], "EFT-123");
+    assert_eq!(actual["skills"], serde_json::json!(["/fixture/extra"]));
+    assert_eq!(actual["without"], serde_json::json!(["base-skill"]));
+    assert!(actual.get("repo").is_none() && actual.get("dir").is_none());
+    pump(&mut rt, "Queued receipt", |n| {
+        node(n, &atlas.key("burst-check-receipt")).is_some()
+    });
+    act(&mut rt, &atlas.key("burst-check-receipt"), Action::Click);
+    pump(&mut rt, "Read existing receipt", |n| {
+        node(n, &atlas.key("burst-error")).is_some_and(|x| x["name"] == "Burst started.")
+    });
+    assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
+    let _ = std::fs::remove_file(log);
 }

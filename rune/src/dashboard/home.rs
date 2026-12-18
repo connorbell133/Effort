@@ -28,6 +28,8 @@ pub struct Home {
     pub needs_you: usize,
     /// Queued bursts as (name, status): a cleanup preview reads them.
     pub queue: Vec<(String, String)>,
+    /// Checkout paths of queued bursts, so dependencies remain owner-scoped.
+    pub queued_checkouts: BTreeMap<String, String>,
     /// `home.orchestrator`: the lead's block ID.
     pub orchestrator: Option<String>,
     /// `home.at`, the Board's last activity when the portfolio does not say.
@@ -219,6 +221,17 @@ impl Home {
                 .into_iter()
                 .flatten()
                 .filter_map(|q| Some((string(&q["name"])?, string(&q["status"])?)))
+                .collect(),
+            queued_checkouts: board["queue"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|q| {
+                    Some((
+                        string(&q["name"])?,
+                        string(&q["checkout"]).filter(|p| !p.is_empty())?,
+                    ))
+                })
                 .collect(),
             orchestrator: string(&board["orchestrator"]),
             at: string(&board["at"]),

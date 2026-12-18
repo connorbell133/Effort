@@ -6,6 +6,7 @@
 mod apply;
 pub mod archive;
 pub(crate) mod burst;
+mod burst_choices;
 pub mod home;
 pub mod map;
 mod plan;
