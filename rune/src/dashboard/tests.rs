@@ -781,8 +781,8 @@ fn upkeep_confirms_only_the_original_action_board_and_selected_resources() {
         ]
     };
     assert!(d.open_upkeep(&atlas, Upkeep::Sweep));
-    d.previewed_upkeep("local", "atlas", "retire", vec![], resources());
-    d.previewed_upkeep("studio", "atlas", "sweep", vec![], resources());
+    d.previewed_upkeep("local", "atlas", None, "retire", vec![], resources());
+    d.previewed_upkeep("studio", "atlas", None, "sweep", vec![], resources());
     assert!(d.reading);
     assert!(d.archive_request(&atlas).is_none());
     // Board changed while this preview was in flight, before the response arrived.
@@ -793,11 +793,11 @@ fn upkeep_confirms_only_the_original_action_board_and_selected_resources() {
         .as_mut()
         .unwrap()
         .pop();
-    d.previewed_upkeep("local", "atlas", "sweep", vec![], resources());
+    d.previewed_upkeep("local", "atlas", None, "sweep", vec![], resources());
     assert_eq!(d.archive_request(&atlas), Some(Err(Refusal::Changed)));
     assert_eq!(d.stale_preview(), Some(atlas.clone()));
     d.begin_preview(&atlas);
-    d.previewed_upkeep("local", "atlas", "sweep", vec![], resources());
+    d.previewed_upkeep("local", "atlas", None, "sweep", vec![], resources());
     d.upkeep_skip.insert("/w/b".into());
     d.upkeep_skip.insert("not-in-preview".into());
     assert_eq!(
@@ -811,16 +811,16 @@ fn upkeep_confirms_only_the_original_action_board_and_selected_resources() {
     assert_eq!(d.archive_request(&atlas), Some(Err(Refusal::Empty)));
 
     assert!(d.open_upkeep(&atlas, Upkeep::Retire));
-    d.previewed_upkeep("local", "atlas", "sweep", vec![], resources());
+    d.previewed_upkeep("local", "atlas", None, "sweep", vec![], resources());
     assert!(d.reading);
-    d.previewed_upkeep("local", "atlas", "retire", vec![], resources());
+    d.previewed_upkeep("local", "atlas", None, "retire", vec![], resources());
     assert!(d.upkeep_skip.is_empty());
     assert_eq!(
         d.archive_request(&atlas).unwrap().unwrap()["action"],
         "retire"
     );
     d.applies.insert(
-        ("local".into(), "atlas".into(), Upkeep::Sweep),
+        (Target::session("local", "atlas"), Upkeep::Sweep),
         Apply {
             id: Some("uncertain-write".into()),
             ..Default::default()
@@ -829,4 +829,176 @@ fn upkeep_confirms_only_the_original_action_board_and_selected_resources() {
     assert_eq!(d.archive_request(&atlas), Some(Err(Refusal::Busy)));
     d.host_left("local");
     assert!(d.archive_request(&atlas).is_none());
+}
+
+#[test]
+fn exact_retire_confirm_is_bound_to_one_worker_and_owner_preview() {
+    let mut d = Dashboard {
+        live: true,
+        ..Default::default()
+    };
+    let owner = home(
+        "fixture",
+        vec![],
+        vec![
+            block("block:a", "Worker", "agent", "working"),
+            block("block:b", "Worker", "shell", "idle"),
+            block("block:lead", "Lead", "orchestrator", "working"),
+            block("block:cockpit", "Cockpit", "cockpit", "idle"),
+            block("block:other", "Other", "unknown", "idle"),
+        ],
+        json!([]),
+        &[],
+    );
+    d.homes
+        .insert(("local".into(), "fixture".into()), owner.clone());
+    // Both persisted owner Boards identify themselves as local, while the outer relay key
+    // distinguishes the hosts (Board::snapshot requires this owner-local payload).
+    d.homes.insert(("studio".into(), "fixture".into()), owner);
+    let a = Target::worker("local", "fixture", "block:a");
+    let b = Target::worker("local", "fixture", "block:b");
+    let namesake = Target::worker("studio", "fixture", "block:a");
+    let bulk = Target::session("local", "fixture");
+    for bad in [
+        "block:lead",
+        "block:cockpit",
+        "block:other",
+        "block:replaced",
+    ] {
+        assert!(!d.open_upkeep(&Target::worker("local", "fixture", bad), Upkeep::Retire));
+    }
+    assert!(!d.open_upkeep(&a, Upkeep::Archive));
+    assert!(d.open_upkeep(&a, Upkeep::Retire));
+    let resource = Resource {
+        id: "a".repeat(64),
+        fingerprint: "b".repeat(64),
+        label: "Worker".into(),
+        skip_key: Some("Worker".into()),
+    };
+    for (host, block) in [
+        ("studio", Some("block:a")),
+        ("local", Some("block:b")),
+        ("local", None),
+    ] {
+        d.previewed_upkeep(
+            host,
+            "fixture",
+            block,
+            "retire",
+            vec![],
+            vec![resource.clone()],
+        );
+        d.preview_failed_upkeep(host, "fixture", block, "retire", "wrong answer");
+    }
+    assert!(d.reading);
+    assert!(d.archive_request(&a).is_none());
+    d.previewed_upkeep(
+        "local",
+        "fixture",
+        Some("block:a"),
+        "retire",
+        vec![],
+        vec![resource.clone()],
+    );
+    assert_eq!(d.archive_request(&b), Some(Err(Refusal::OtherBlock)));
+    assert_eq!(d.archive_request(&bulk), Some(Err(Refusal::OtherBlock)));
+    assert_eq!(
+        d.archive_request(&namesake),
+        Some(Err(Refusal::OtherEffort))
+    );
+    assert_eq!(
+        d.archive_request(&a),
+        Some(Ok(
+            json!({"effort":"fixture", "action":"retire", "block":"block:a", "exactBlock":true, "expected":[{"id":resource.id,"fingerprint":resource.fingerprint}]})
+        ))
+    );
+    d.applies.insert(
+        (b.clone(), Upkeep::Retire),
+        Apply {
+            id: Some("previous-b".into()),
+            ..Default::default()
+        },
+    );
+    assert_eq!(d.archive_request(&a), Some(Err(Refusal::Busy)));
+    d.applies.clear();
+    d.applies.insert(
+        (namesake.clone(), Upkeep::Retire),
+        Apply {
+            id: Some("remote-a".into()),
+            ..Default::default()
+        },
+    );
+    assert!(d.archive_request(&a).unwrap().is_ok());
+    for resources in [
+        vec![],
+        vec![resource.clone(), resource.clone()],
+        vec![Resource {
+            id: "wrong".into(),
+            ..resource.clone()
+        }],
+    ] {
+        d.begin_preview(&a);
+        d.previewed_upkeep(
+            "local",
+            "fixture",
+            Some("block:a"),
+            "retire",
+            vec![],
+            resources,
+        );
+        assert!(matches!(
+            d.archive_request(&a),
+            Some(Err(Refusal::Empty | Refusal::InvalidResource))
+        ));
+    }
+    d.begin_preview(&a);
+    d.previewed_upkeep(
+        "local",
+        "fixture",
+        Some("block:a"),
+        "retire",
+        vec![],
+        vec![resource],
+    );
+    d.homes
+        .get_mut(&("local".into(), "fixture".into()))
+        .unwrap()
+        .blocks[0]
+        .id = "block:successor".into();
+    assert_eq!(d.archive_request(&a), Some(Err(Refusal::OtherBlock)));
+    d.applies.clear();
+    assert!(d.exact_block_available(&namesake));
+    assert!(d.open_upkeep(&namesake, Upkeep::Retire));
+    let resource = Resource {
+        id: "c".repeat(64),
+        fingerprint: "d".repeat(64),
+        label: "Worker".into(),
+        skip_key: None,
+    };
+    d.previewed_upkeep(
+        "local",
+        "fixture",
+        Some("block:a"),
+        "retire",
+        vec![],
+        vec![resource.clone()],
+    );
+    assert!(
+        d.reading,
+        "same raw owner identity over the wrong relay is still rejected"
+    );
+    d.previewed_upkeep(
+        "studio",
+        "fixture",
+        Some("block:a"),
+        "retire",
+        vec![],
+        vec![resource.clone()],
+    );
+    assert_eq!(
+        d.archive_request(&namesake),
+        Some(Ok(
+            json!({"effort":"fixture", "action":"retire", "block":"block:a", "exactBlock":true, "expected":[{"id":resource.id,"fingerprint":resource.fingerprint}]})
+        ))
+    );
 }

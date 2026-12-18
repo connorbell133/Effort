@@ -860,3 +860,138 @@ fn ambiguity_refuses_a_write_still_waiting_for_its_durable_journal() {
         State::Refused("ambiguous_session".into())
     );
 }
+
+#[test]
+fn exact_retire_journal_guards_scope_and_rejects_wrong_or_empty_resource_outcomes() {
+    let journal = Journal::new("exact-retire");
+    let mut reads = client(&journal);
+    let params = json!({"effort":"Atlas", "action":"retire", "block":"block:a", "exactBlock":true,
+        "expected":[{"id":"a".repeat(64),"fingerprint":"f".repeat(64)}]});
+    for invalid in [
+        json!({"effort":"Atlas", "action":"retire", "block":"block:a"}),
+        json!({"effort":"Atlas", "action":"retire", "block":"Worker A", "exactBlock":true, "expected":params["expected"]}),
+        json!({"effort":"Atlas", "action":"close", "block":"block:a", "exactBlock":true, "expected":params["expected"]}),
+        json!({"effort":"Atlas", "action":"retire", "block":"block:a", "exactBlock":true, "expected":[]}),
+    ] {
+        assert_eq!(
+            reads.submit("local", "upkeep.apply", invalid),
+            Err(Rejected::NotSent("invalid_params"))
+        );
+    }
+    assert!(sent(&mut reads).is_empty());
+    let id = reads
+        .submit("local", "upkeep.apply", params.clone())
+        .unwrap();
+    let (host, frame) = one(&mut reads);
+    assert_eq!(host, "local");
+    assert_eq!(frame["params"], params);
+    let mut other = params.clone();
+    other["block"] = json!("block:b");
+    assert_eq!(
+        reads.submit("local", "upkeep.apply", other),
+        Err(Rejected::Unconfirmed(id.clone()))
+    );
+    assert_eq!(
+        reads.submit(
+            "local",
+            "upkeep.apply",
+            json!({"effort":"Atlas","action":"retire","expected":[]})
+        ),
+        Err(Rejected::Unconfirmed(id.clone()))
+    );
+    assert!(sent(&mut reads).is_empty());
+    let outcome =
+        |resource: &str, status: &str| json!({"id":resource, "label":"Worker", "status":status});
+    let result = |resources: Vec<Value>| json!({"lines":["fixture outcome"],"resources":resources});
+    let correct = result(vec![outcome(&"a".repeat(64), "applied")]);
+    reply(&mut reads, "studio", &frame, correct.clone());
+    assert_eq!(state(&reads, &id), State::Sending);
+    let remote = reads
+        .submit("studio", "upkeep.apply", params.clone())
+        .unwrap();
+    let (host, remote_frame) = one(&mut reads);
+    assert_eq!(host, "studio");
+    reply(&mut reads, "studio", &remote_frame, correct.clone());
+    assert_eq!(state(&reads, &remote), State::Settled(correct.clone()));
+    assert_eq!(state(&reads, &id), State::Sending);
+    reply(
+        &mut reads,
+        "local",
+        &frame,
+        result(vec![outcome(&"b".repeat(64), "applied")]),
+    );
+    assert_eq!(state(&reads, &id), State::InspectStatus);
+    drop(reads);
+    let mut reads = client(&journal);
+    assert_eq!(state(&reads, &id), State::InspectStatus);
+    assert_eq!(
+        reads
+            .submissions()
+            .iter()
+            .find(|e| e.id == id)
+            .unwrap()
+            .params,
+        params
+    );
+    assert!(sent(&mut reads).is_empty());
+    assert_eq!(
+        reads.confirm_repeat(&id, params.clone()),
+        Err("not_repeatable")
+    );
+    assert_eq!(
+        reads.submit("local", "upkeep.apply", params.clone()),
+        Err(Rejected::Unconfirmed(id.clone()))
+    );
+    reads.dismiss(&id).unwrap();
+    for invalid in [
+        result(vec![]),
+        result(vec![
+            outcome(&"a".repeat(64), "applied"),
+            outcome(&"b".repeat(64), "applied"),
+        ]),
+        result(vec![outcome(&"a".repeat(64), "unknown")]),
+    ] {
+        let id = reads
+            .submit("local", "upkeep.apply", params.clone())
+            .unwrap();
+        let frame = one(&mut reads).1;
+        reply(&mut reads, "local", &frame, invalid);
+        assert_eq!(state(&reads, &id), State::InspectStatus);
+        reads.dismiss(&id).unwrap();
+    }
+    for status in ["stale", "kept", "failed", "applied"] {
+        let id = reads
+            .submit("local", "upkeep.apply", params.clone())
+            .unwrap();
+        let frame = one(&mut reads).1;
+        let observed = result(vec![outcome(&"a".repeat(64), status)]);
+        reply(&mut reads, "local", &frame, observed.clone());
+        assert_eq!(state(&reads, &id), State::Settled(observed));
+    }
+    assert!(sent(&mut reads).is_empty(), "no automatic retry");
+}
+
+#[test]
+fn exact_retire_without_remote_apply_capability_never_falls_back_to_this_mac() {
+    let journal = Journal::new("exact-retire-unsupported");
+    let mut reads = Reads::new(["local".into(), "studio".into()]);
+    reads.use_journal(journal.0.clone()).unwrap();
+    connect(&mut reads, "local");
+    reads.line("studio", UP);
+    let ping = one(&mut reads).1;
+    reply(
+        &mut reads,
+        "studio",
+        &ping,
+        json!({"runtime":"typescript", "protocol":{"version":1,"operations":["portfolio","upkeep.preview"]}}),
+    );
+    sent(&mut reads);
+    let exact = json!({"effort":"Atlas", "action":"retire", "block":"block:a", "exactBlock":true,
+        "expected":[{"id":"a".repeat(64), "fingerprint":"f".repeat(64)}]});
+    assert_eq!(
+        reads.submit("studio", "upkeep.apply", exact),
+        Err(Rejected::NotSent("unsupported_operation"))
+    );
+    assert!(reads.submissions().is_empty());
+    assert!(sent(&mut reads).is_empty());
+}
