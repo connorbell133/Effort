@@ -140,7 +140,10 @@ fn actual_composer_controls_scope_draft_and_intents() {
                 ("old".into(), argv("old", &paths[2])),
             ],
             std::sync::Arc::new(|| {}),
-        )
+        );
+        // All three synthetic owners have no project. The desktop's initial chooser
+        // intentionally waits for a scope, so show the unassigned sessions explicitly.
+        s.sidebar.scope = Some(crate::sidebar::Scope::Other);
     });
     let a = Target::worker("local", "Atlas", "block:a");
     let b = Target::worker("studio", "Atlas", "block:a");
