@@ -165,12 +165,12 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
             },
             &p,
         ));
-    } else if let Some(notice) = s
-        .mic
-        .notice
-        .as_ref()
-        .filter(|n| s.nav.open_target() == Some(&n.target))
-    {
+    } else if let Some(notice) = s.mic.notice.as_ref().filter(|n| {
+        s.nav.open_target() == Some(&n.target)
+            && (n.target.worker.is_some()
+                || s.burst_task_scope()
+                    .is_some_and(|(target, _)| target == n.target))
+    }) {
         shell = shell.child(toast(
             &notice.target,
             "dictate-error",
@@ -2479,7 +2479,11 @@ fn toast(
     dismiss: impl Fn(&mut Shell) + 'static,
     p: &Palette,
 ) -> El {
-    let close_to = target.key("composer");
+    let close_to = target.key(if target.worker.is_some() {
+        "composer"
+    } else {
+        "burst-task"
+    });
     col()
         .key(target.key(name))
         .role("alert")
@@ -2534,7 +2538,7 @@ fn toast(
 /// model answer. Before the model is ready it offers the model's action (download, try again,
 /// check again); then it starts and stops a recording into this worker's draft, a toggle that
 /// shows its timer and level while on, and a spinner while text is still coming.
-fn mic_button(
+pub(crate) fn mic_button(
     s: &Shell,
     target: &Target,
     to: &str,
@@ -2545,7 +2549,11 @@ fn mic_button(
     let recording = s.mic.recording(target);
     let asking = s.mic.asking(target);
     let mut el = row()
-        .key(target.key("dictate"))
+        .key(target.key(if target.worker.is_some() {
+            "dictate"
+        } else {
+            "burst-task-dictate"
+        }))
         .role("button")
         .focusable(true)
         .focus_ring(2.0, -2.0, p.ring)
@@ -2686,7 +2694,12 @@ fn mic_button(
             .on_press(move |s: &mut Shell, tx: &mut Tx| {
                 // Some only for a mouse press's release; the keyboard and accessibility toggle.
                 s.click_mic(&target, tx.press_activation().is_some());
-                tx.focus(target.key("composer"), false);
+                let purpose = if target.worker.is_some() {
+                    "composer"
+                } else {
+                    "burst-task"
+                };
+                tx.focus(target.key(purpose), false);
             })
     })
 }

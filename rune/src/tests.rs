@@ -2061,6 +2061,122 @@ fn dictation_types_into_its_own_draft_and_drops_an_answer_from_before_a_switch()
     assert_eq!(draft(&mut rt, &b), "", "B's draft never takes A's words");
 }
 
+/// The shared mic's task destination is the mounted Burst generation, never the session's
+/// worker composer. Cancel/reopen drops a late transcript even while the same effort stays open.
+#[test]
+fn burst_task_dictation_keeps_drafts_separate_and_drops_a_closed_generation() {
+    let dir = std::env::temp_dir().join(format!("rune-burst-dictate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let owner_log = dir.join("owner");
+    let helper_log = dir.join("helper");
+    let relay = [
+        "python3",
+        "-c",
+        ARCHIVE_RELAY,
+        owner_log.to_str().unwrap(),
+        crate::dashboard::FIXTURE,
+    ]
+    .map(String::from);
+    let helper = [
+        "python3",
+        "-c",
+        DICTATE_HELPER,
+        helper_log.to_str().unwrap(),
+        &integrations::dictation::PROTOCOL.to_string(),
+    ]
+    .map(String::from);
+    let mut rt = window_sized((1280.0, 800.0));
+    let atlas = Target::session("local", "atlas");
+    let worker = Target::worker("local", "atlas", "a");
+    rt.update(|s, _| {
+        s.connect(
+            vec![("local".into(), relay.to_vec())],
+            std::sync::Arc::new(|| {}),
+        );
+        s.mic.found = Some(integrations::dictation::Found::Helper(helper.to_vec()));
+        s.mic.wake = Some(std::sync::Arc::new(|| {}));
+        s.drafts
+            .insert(worker.clone(), rune::TextEdit::new("Worker unchanged"));
+    });
+    pump(&mut rt, "Atlas", |n| {
+        node(n, &atlas.key("session")).is_some()
+    });
+    rt.update(|s, tx| s.open(atlas.clone(), tx));
+    rt.frame(0.0);
+    pump(&mut rt, "Burst available", |n| {
+        node(n, &atlas.key("dashboard-burst")).is_some_and(|x| !has_state(&x, "disabled"))
+    });
+    act(&mut rt, &atlas.key("dashboard-burst"), Action::Click);
+    pump_mic(&mut rt, "the Burst task mic", |_, n| {
+        node(n, &atlas.key("burst-task-dictate"))
+            .is_some_and(|x| x["name"] == "Dictate (hold to talk)")
+    });
+    let mic = node(&tree(&rt), &atlas.key("burst-task-dictate")).unwrap();
+    assert_eq!(mic["role"], "button");
+    let description = mic["description"].as_str().unwrap();
+    assert!(
+        description.contains("Burst task in atlas on host local"),
+        "{description}"
+    );
+    let first_scope = read(&mut rt, |s| s.burst_task_scope().unwrap());
+
+    act(&mut rt, &atlas.key("burst-task"), Action::Focus);
+    press(&mut rt, Key::Text("Task:".into()));
+    rt.update(|s, _| assert!(s.bind_burst_mic(&atlas)));
+    let _first = speak(&mut rt, &atlas);
+    pump_mic(&mut rt, "the first task transcript", |s, _| {
+        s.dashboard
+            .burst_drafts
+            .get(&atlas)
+            .is_some_and(|d| d.text == "Task: heard 1")
+    });
+    let launch = node(&tree(&rt), &atlas.key("burst-start")).unwrap();
+    assert!(
+        has_state(&launch, "disabled"),
+        "cannot launch while recording"
+    );
+    act(&mut rt, &atlas.key("burst-task"), Action::Focus);
+    press(&mut rt, Key::Enter);
+    assert!(!read(&mut rt, |s| s.mic.recording(&atlas)));
+
+    let hold = dir.join("helper.hold");
+    std::fs::write(&hold, "").unwrap();
+    rt.update(|s, _| assert!(s.bind_burst_mic(&atlas)));
+    let _second = speak(&mut rt, &atlas);
+    pump_mic(&mut rt, "the second segment out", |_, _| {
+        transcribed(&helper_log) == 2
+    });
+    act(&mut rt, &atlas.key("burst-cancel"), Action::Click);
+    assert!(read(&mut rt, |s| s.burst_task_scope().is_none()));
+    act(&mut rt, &atlas.key("dashboard-burst"), Action::Click);
+    assert_ne!(
+        read(&mut rt, |s| s.burst_task_scope().unwrap()),
+        first_scope
+    );
+    pump_mic(
+        &mut rt,
+        "the reopened task and canceled recording",
+        |s, _| !s.mic.burst_busy(&atlas) && s.dashboard.burst_drafts[&atlas].text.is_empty(),
+    );
+    std::fs::remove_file(&hold).unwrap();
+    rt.update(|s, _| assert!(s.bind_burst_mic(&atlas)));
+    let _third = speak(&mut rt, &atlas);
+    pump_mic(&mut rt, "the third transcript", |s, _| {
+        s.dashboard.burst_drafts[&atlas].text == "heard 3"
+    });
+    assert_eq!(draft(&mut rt, &worker), "Worker unchanged");
+    assert_eq!(
+        draft(&mut rt, &atlas),
+        "",
+        "the task must not become a composer draft"
+    );
+    assert!(!owner_log.exists(), "dictating never launches a burst");
+    rt.update(|s, _| s.stop_burst_mic(&atlas));
+    drop(rt);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// EFT-375: a microphone the system refuses (a preview without the audio-input entitlement
 /// reads as Denied) says why, as `DictateButton` does, keeps the draft and records nothing;
 /// Dismiss closes the notice and the caret goes back to the draft.
