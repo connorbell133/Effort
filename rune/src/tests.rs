@@ -4202,7 +4202,10 @@ fn live_file_opens_only_discovered_text_for_the_selected_conversation() {
         assert!(node(&nodes, &format!("{frame_key}:run")).is_none());
         act(&mut rt, &format!("{frame_key}:wrap"), Action::Click);
         assert!(!element(&rt, &studio.key("file-source-code")).wrap);
+        assert!(node(&tree(&rt), &studio.key("file-source-code")).is_some());
         act(&mut rt, &format!("{frame_key}:wrap"), Action::Click);
+        assert!(element(&rt, &studio.key("file-source-code")).wrap);
+        assert!(node(&tree(&rt), &studio.key("file-source-code")).is_some());
         act(&mut rt, &studio.key("live-file-close"), Action::Click);
         assert!(node(&tree(&rt), &studio.key("file-region")).is_none());
         assert_eq!(
