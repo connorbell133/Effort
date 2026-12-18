@@ -1241,7 +1241,8 @@ export async function serveCommand(args: string[]) {
               return runWorkflowInWorker(new URL("./localOperations.ts", import.meta.url), request.op, request.params, {
                 pool: "configuration", lane: "connection-edits",
               }).then(result => {
-                if (result.status === "known" && result.receipt.outcome === "committed")
+                // A failed acknowledgement can follow an already visible rename.
+                if (result.status === "ambiguous" || (result.status === "known" && result.receipt.outcome === "committed"))
                   broadcast({ event: { event: "effort.config_changed" } });
                 return result;
               });

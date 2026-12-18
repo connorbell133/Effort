@@ -11,6 +11,8 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { createClient } from "../../../packages/client-ts/dist/index.js";
 import { socketTransport } from "../../../packages/client-ts/dist/node.js";
+import { committedConnections, openCommittedConnection } from "../../../packages/gateway/src/committedConnections.ts";
+import { routeHosts } from "../../../packages/gateway/src/router.ts";
 
 const execute = promisify(execFile);
 const engine = fileURLToPath(new URL("../../../engine/node/bin/rex-effort-engine", import.meta.url));
@@ -192,7 +194,10 @@ test("an interrupted offline export keeps legacy paths gated and can be retried"
 
 test("two SDK clients get explicit revision conflicts and recover a lost credential edit without replay or disclosure", short, async t => {
   const replacement = randomUUID();
+  const otherPassword = randomUUID();
+  let probes = 0;
   const server = createServer((req, res) => {
+    probes++;
     if (req.url !== "/bridge/info" || req.headers.authorization !== `Bearer ${replacement}`) {
       res.writeHead(403).end();
       return;
@@ -219,9 +224,13 @@ test("two SDK clients get explicit revision conflicts and recover a lost credent
   const original = await lookup(electron.owner, credential);
   assert.equal(original.receipt.revision, 2);
   assert.equal(original.receipt.outcome, "committed");
+  const beforeDuplicate = probes;
+  assert.deepEqual(await edit(electron.owner, credential), { status: "request_id_reused" });
   assert.deepEqual(await edit(electron.owner, {
-    ...credential, action: { ...credential.action, credential: { kind: "change", value: randomUUID() } },
-  }), original);
+    ...credential, action: { ...credential.action, credential: { kind: "change", value: otherPassword } },
+  }), { status: "request_id_reused" });
+  assert.equal(probes, beforeDuplicate);
+  assert.deepEqual(await lookup(electron.owner, credential), original);
   assert.deepEqual(await edit(electron.owner, { ...credential, name: "spare" }), { status: "request_id_reused" });
   assert.deepEqual(await lookup(electron.owner, { ...credential, ownerId: randomUUID() }), { status: "wrong_owner" });
   assert.deepEqual(await edit(electron.owner, { ...credential, ownerId: randomUUID() }), { status: "wrong_owner" });
@@ -234,7 +243,7 @@ test("two SDK clients get explicit revision conflicts and recover a lost credent
   assert.equal(electron.replies.some(frame => frame.event?.event === "effort.config_changed"), true);
   const persisted = JSON.parse(await readFile(join(f.home, store), "utf8"));
   assert.equal(persisted.rows.find(row => row.name === "studio").password === replacement, true);
-  for (const secret of [f.secret, replacement])
+  for (const secret of [f.secret, replacement, otherPassword])
     reportsNoSecret(secret, original, stale, persisted.receipts, electron.replies, rune.replies, electron.diagnostics, rune.diagnostics,
       lost.reason.originalParams, service.logs(), logs);
 });
@@ -268,6 +277,141 @@ test("the owner compares the revision again after an asynchronous credential pro
     assert.equal(first.read().rows[0].url, null);
   `);
   reportsNoSecret(f.secret, result.stdout, result.stderr);
+});
+
+test("two private homes bind only their exact committed peers and reconcile only the changed host", short, async t => {
+  async function bridge() {
+    let expected;
+    let echo;
+    let calls = 0;
+    let authenticated = 0;
+    const server = createServer((request, response) => {
+      calls++;
+      const authorized = expected === undefined ? !request.headers.authorization
+        : request.headers.authorization === `Bearer ${expected}`;
+      if (!authorized) {
+        response.writeHead(403).end();
+        return;
+      }
+      authenticated++;
+      if (request.url === "/bridge/events") {
+        response.writeHead(200, { "content-type": "text/event-stream" }).flushHeaders();
+        return;
+      }
+      response.setHeader("content-type", "application/json");
+      if (request.url === "/bridge/info") {
+        response.end(JSON.stringify({ auth: expected !== undefined, methods: ["portfolio", "board"], version: "fixture" }));
+      } else if (request.url === "/bridge/board") {
+        response.end(JSON.stringify(echo ? { value: echo } : { status: "fixture-ready" }));
+      } else {
+        response.end("[]");
+      }
+    });
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    t.after(() => { server.closeAllConnections(); server.close(); });
+    return {
+      url: `http://127.0.0.1:${server.address().port}`,
+      change(value) { expected = value; },
+      reflect(value) { echo = value; },
+      calls: () => calls, authenticated: () => authenticated,
+    };
+  }
+
+  const [primary, spare, foreign] = await Promise.all([bridge(), bridge(), bridge()]);
+  const [a, b] = await Promise.all([fixture(t, primary.url), fixture(t, foreign.url)]);
+  primary.change(a.secret);
+  foreign.change(b.secret);
+  await Promise.all([a.convert("import"), b.convert("import")]);
+  const owners = a.start();
+  const foreignOwner = b.start();
+  const [left, right] = await Promise.all([owners.connect(), foreignOwner.connect()]);
+  const { ownerId } = await read(left.owner);
+  const second = action(ownerId, { name: "spare", expectedRevision: 0,
+    action: { kind: "add", url: spare.url, credential: { kind: "keep" } } });
+  assert.equal((await edit(left.owner, second)).receipt.outcome, "committed");
+
+  const [studioSelector, spareSelector] = committedConnections(a.home);
+  const [foreignSelector] = committedConnections(b.home);
+  assert.notEqual(foreignSelector.ownerId, studioSelector.ownerId);
+  assert.equal((await read(right.owner)).ownerId, foreignSelector.ownerId);
+  assert.throws(() => openCommittedConnection(studioSelector, { emit() {}, version: "" }, b.home), /committed connection is unavailable/);
+  assert.throws(() => openCommittedConnection({ ...studioSelector, revision: 0 }, { emit() {}, version: "" }, a.home), /committed connection is unavailable/);
+
+  let publish;
+  const starts = [];
+  const stops = [];
+  const frames = [];
+  const peersByHost = new Map();
+  const router = routeHosts({ board: async () => ({}) }, {
+    hosts: () => { throw Error("Provisioned paths must not read legacy routes"); },
+    subscribe(callback) { publish = callback; return () => {}; },
+    committed: {
+      list: () => committedConnections(a.home),
+      connect(selector, emit) {
+        starts.push(selector);
+        const peer = openCommittedConnection(selector, { emit, version: "fixture" }, a.home);
+        peersByHost.set(selector.name, peer);
+        const stop = peer.stop;
+        peer.stop = () => { stops.push(selector); stop(); };
+        return peer;
+      },
+    },
+  });
+  t.after(router.stop);
+  router.subscribe(event => frames.push(event));
+  assert.deepEqual(starts, [studioSelector, spareSelector]);
+  const old = peersByHost.get("studio");
+  const sparePeer = peersByHost.get("spare");
+  assert.equal((await old.call("board", ["fixture"])).status, "fixture-ready");
+  assert.equal(primary.authenticated() > 0, true);
+  assert.equal(Object.hasOwn(old, "password"), false);
+  primary.reflect(a.secret);
+  await assert.rejects(old.call("board", ["fixture"]), { message: "The committed connection is unavailable. Refresh its saved revision." });
+  primary.reflect(undefined);
+
+  const keep = action(ownerId, { name: "studio", expectedRevision: 1,
+    action: { kind: "edit", url: primary.url, credential: { kind: "keep" } } });
+  assert.equal((await edit(left.owner, keep)).receipt.revision, 2);
+  const beforeStale = primary.calls();
+  await assert.rejects(old.call("board", ["fixture"]), /committed connection is unavailable/);
+  assert.equal(primary.calls(), beforeStale);
+  publish({ config: true });
+  const kept = peersByHost.get("studio");
+  assert.notEqual(kept, old);
+  assert.equal(peersByHost.get("spare"), sparePeer);
+  assert.deepEqual(stops, [studioSelector]);
+  assert.equal((await kept.call("board", ["fixture"])).status, "fixture-ready");
+
+  primary.change(undefined);
+  const forget = action(ownerId, { name: "studio", expectedRevision: 2,
+    action: { kind: "edit", url: primary.url, credential: { kind: "forget" } } });
+  assert.equal((await edit(left.owner, forget)).receipt.revision, 3);
+  publish({ config: true });
+  assert.equal((await peersByHost.get("studio").call("board", ["fixture"])).status, "fixture-ready");
+  assert.equal((await read(left.owner)).rows[0].passwordPresent, false);
+  assert.equal(peersByHost.get("spare"), sparePeer);
+
+  const remove = action(ownerId, { name: "studio", expectedRevision: 3, action: { kind: "remove" } });
+  assert.equal((await edit(left.owner, remove)).receipt.outcome, "committed");
+  publish({ config: true });
+  assert.deepEqual(starts.map(row => row.name), ["studio", "spare", "studio", "studio"]);
+  assert.deepEqual(stops.map(row => row.name), ["studio", "studio", "studio"]);
+  assert.deepEqual((await router.handlers.hosts()).map(row => row.name), ["spare"]);
+
+  const remote = openCommittedConnection(foreignSelector, { emit: frame => frames.push(frame), version: "fixture" }, b.home);
+  t.after(remote.stop);
+  assert.equal((await remote.call("board", ["fixture"])).status, "fixture-ready");
+  assert.equal(foreign.authenticated() > 0, true);
+  reportsNoSecret(a.secret, frames, await router.handlers.hosts(), kept.status);
+  reportsNoSecret(b.secret, frames, remote.status);
+  router.stop();
+  remote.stop();
+  await Promise.all([owners.stop(), foreignOwner.stop()]);
+  await Promise.all([a.convert("export"), b.convert("export")]);
+  assert.equal(committedConnections(a.home), null);
+  assert.equal(committedConnections(b.home), null);
+  assert.deepEqual(JSON.parse(await readFile(join(a.home, "burst.json"), "utf8")).hosts, { spare: spare.url });
+  assert.equal(JSON.parse(await readFile(join(b.home, "host-passwords.json"), "utf8")).studio === b.secret, true);
 });
 
 for (const phase of ["before", "after"]) {

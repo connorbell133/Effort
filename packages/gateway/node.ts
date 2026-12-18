@@ -14,3 +14,4 @@ export {
   ENGINE_START_GRACE_MS, HostUnavailable, isHostUnavailable, namedUnavailable, watchEngine,
   type EngineAvailability, type EngineLink, type EngineWatch, type HostUnavailableCode,
 } from "./src/engineAvailability.ts";
+export { committedConnections, openCommittedConnection, type CommittedConnection } from "./src/committedConnections.ts";

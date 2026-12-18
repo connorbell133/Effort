@@ -149,6 +149,9 @@ export class HostConnection {
     return { name: this.name, url: this.url, state: this.state, version: this.version, error: this.error, efforts: this.rows?.length ?? 0, at: this.at, password: this.opts.password !== undefined,
       ...(this.settingsWrites ? { settingsWrites: this.settingsWrites } : {}) };
   }
+  get advertisedMethods(): ReadonlySet<string> | null {
+    return this.methods;
+  }
   get password() {
     return this.opts.password;
   }
