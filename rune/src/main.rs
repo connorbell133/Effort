@@ -221,6 +221,7 @@ impl Shell {
         };
         // `SidebarControl` closes the drawer on any navigation.
         if to != self.nav.selection {
+            self.dashboard.dismiss_worker_close();
             self.close_drawer(tx);
             self.dashboard.close_operator_popups();
             self.provision.selection_changed();
