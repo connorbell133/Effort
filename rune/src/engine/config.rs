@@ -7,6 +7,7 @@
 use serde_json::{Value, json};
 
 use super::{HostStatus, Reads, Update};
+pub use crate::model::SetupHarnessKind;
 
 /// One row of `rex-effort settings` as the effort resolves it (`SettingRow`).
 #[derive(Clone, Debug, PartialEq)]
@@ -49,6 +50,13 @@ pub enum Call {
     Incidents {
         request: u64,
     },
+    HarnessSettings {
+        request: u64,
+    },
+    SetupSkills {
+        request: u64,
+        kind: SetupHarnessKind,
+    },
     Inspect {
         request: u64,
     },
@@ -80,6 +88,8 @@ impl Call {
             Self::Unset { .. } => "settings.unset",
             Self::Setup => "project.config.update",
             Self::Incidents { .. } => "diagnostics.incidents.read",
+            Self::HarnessSettings { .. } => "settings.global",
+            Self::SetupSkills { .. } => "setup.skills",
             Self::Inspect { .. } => "project.inspect",
             Self::DesktopFolders { .. } => DESKTOP_FOLDERS,
             Self::ProjectFolders { .. } => PROJECT_FOLDERS,
@@ -105,6 +115,15 @@ pub enum Reply {
     Incidents {
         request: u64,
         summary: Option<IncidentSummary>,
+    },
+    HarnessSettings {
+        request: u64,
+        rows: Vec<SettingRow>,
+    },
+    SetupSkills {
+        request: u64,
+        kind: SetupHarnessKind,
+        available: bool,
     },
     Inspected {
         request: u64,
@@ -181,14 +200,38 @@ pub const DESKTOP_FOLDERS: &str = "desktop.folders";
 pub const PROJECT_FOLDERS: &str = "project.folders";
 /// Answered for the client's own host only, as the gateway's `browserLocalOnly` answers
 /// `projectConfig` and `projectConfigUpdate`: no client offers project setup on a connection (EFT-326).
-const OWN_HOST_ONLY: [&str; 4] = [
+const OWN_HOST_ONLY: [&str; 5] = [
     "project.config",
     SETUP_WRITE,
     "diagnostics.incidents.read",
+    "setup.skills",
     "project.inspect",
 ];
 
 impl Reads {
+    /// Use the owner's existing global settings operation with an independent Setup generation.
+    pub fn setup_harness_settings(&mut self, request: u64) -> Option<Update> {
+        if let Some(link) = self.links.get_mut("local") {
+            link.config
+                .retain(|_, pending| !matches!(pending.call, Call::HarnessSettings { .. }));
+        }
+        self.config_call("local", "", Call::HarnessSettings { request }, json!({}))
+    }
+
+    /// The existing owner-side skill discovery accepts a fixed known harness kind only.
+    pub fn setup_skills(&mut self, request: u64, kind: SetupHarnessKind) -> Option<Update> {
+        if let Some(link) = self.links.get_mut("local") {
+            link.config
+                .retain(|_, pending| !matches!(pending.call, Call::SetupSkills { .. }));
+        }
+        self.config_call(
+            "local",
+            "",
+            Call::SetupSkills { request, kind },
+            json!({"kind":kind.as_str()}),
+        )
+    }
+
     pub fn launch_agents(&mut self) -> Option<Update> {
         self.config_call("local", "", Call::LaunchAgents, json!({}))
     }
@@ -464,6 +507,16 @@ impl Reads {
                     request,
                     summary: incident_summary(result),
                 }),
+                Call::HarnessSettings { request } => {
+                    setting_rows(result).map(|rows| Reply::HarnessSettings { request, rows })
+                }
+                Call::SetupSkills { request, kind } => {
+                    result.as_bool().map(|available| Reply::SetupSkills {
+                        request,
+                        kind,
+                        available,
+                    })
+                }
                 Call::Inspect { request } if result["host"] == "local" => result["key"]
                     .as_str()
                     .filter(|key| !key.trim().is_empty())

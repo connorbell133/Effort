@@ -837,6 +837,8 @@ impl Shell {
             Reply::Incidents { .. }
             | Reply::DesktopFolders { .. }
             | Reply::ProjectFolders { .. }
+            | Reply::HarnessSettings { .. }
+            | Reply::SetupSkills { .. }
             | Reply::Inspected { .. }
             | Reply::SessionList { .. }
             | Reply::LaunchAgents(_)
@@ -860,6 +862,8 @@ impl Shell {
                 Call::Settings => state.rows = Some(Err(message)),
                 Call::Global => {}
                 Call::Incidents { .. }
+                | Call::HarnessSettings { .. }
+                | Call::SetupSkills { .. }
                 | Call::Inspect { .. }
                 | Call::DesktopFolders { .. }
                 | Call::ProjectFolders { .. }
@@ -890,6 +894,8 @@ impl Shell {
                     | Call::Global
                     | Call::Project
                     | Call::Incidents { .. }
+                    | Call::HarnessSettings { .. }
+                    | Call::SetupSkills { .. }
                     | Call::Inspect { .. }
                     | Call::DesktopFolders { .. }
                     | Call::ProjectFolders { .. }

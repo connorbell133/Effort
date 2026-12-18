@@ -41,7 +41,9 @@ for line in sys.stdin:
         saved = False
         reply(id, ok={"state": "removed", "refreshPending": False})
     elif op == "terminal.preview":
-        if frame["action"] != "github-auth":
+        with (root / "terminal-actions.txt").open("a") as log:
+            log.write(frame["action"] + "\n")
+        if frame["action"] not in ("github-auth", "harness-auth", "skills"):
             reply(id, error="unsupported-action")
         else:
             preview = id
