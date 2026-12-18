@@ -113,9 +113,12 @@ pub fn region<S: 'static>(
                 .color(p.muted)
                 .wrap(),
         ),
-        Body::Loading(_) => {
-            status("status", "Loading file").child(text("Loading file…").font(XS).color(p.muted))
-        }
+        Body::Loading(_) => status("status", "Loading file").child(
+            icon(&theme::LOADER_CIRCLE, 20.0)
+                .color(p.muted)
+                .looping(LoopSpec::rotation(1.0))
+                .a11y_hidden(),
+        ),
         Body::Unavailable(error) => {
             let message = match error {
                 Failure::Unavailable => "This file is unavailable.",
@@ -220,7 +223,7 @@ fn header<S: 'static>(
         p,
     )
     .size(24.0, 24.0)
-    .child(icon(&theme::COPY, 12.0).color(p.muted));
+    .child(icon(&theme::COPY, 12.0).color(p.muted).a11y_hidden());
     let copy = if file.path_to_copy().is_some() {
         copy.on_press(move |s: &mut S, tx: &mut Tx| dispatch(s, view, Action::CopyPath, tx))
     } else {
@@ -270,7 +273,11 @@ fn header<S: 'static>(
             } else {
                 p.input.alpha(0.0)
             })
-            .child(icon(glyph, 14.0).color(if active { p.fg } else { p.muted }))
+            .child(
+                icon(glyph, 14.0)
+                    .color(if active { p.fg } else { p.muted })
+                    .a11y_hidden(),
+            )
             .on_press(move |s: &mut S, tx: &mut Tx| dispatch(s, view, action, tx))
         };
         header = header.child(
@@ -308,6 +315,7 @@ fn control(key: String, label: &str, description: String, p: &Palette) -> El {
         .label(label)
         .description(description)
         .focusable(true)
+        .press_on_return()
         .focus_ring(2.0, -2.0, p.ring)
         .hover_fill(p.accent)
         .center()
