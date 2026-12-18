@@ -58,6 +58,8 @@ jobs:
         with: { node-version: 24 }
       - name: Replay Connections against a disposable owner
         run: cargo test --locked settings::connections::editing::tests -- --ignored
+      - name: Headless smoke runner contract
+        run: python3 -B -m unittest discover -s scripts -p test_headless_smoke_runner.py
       - name: Scripted headless smoke
         run: bash scripts/headless-smoke.sh
 
