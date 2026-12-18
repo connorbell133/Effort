@@ -293,7 +293,7 @@ pub fn rows(
                                 p,
                             )
                         });
-                    let sender_name = |sender: &Target| {
+                    let endpoint_worker = |sender: &Target| {
                         let worker = s.nav.worker(sender)?;
                         let name = if worker.role.as_deref() == Some("orchestrator") {
                             if s.dashboard
@@ -307,11 +307,14 @@ pub fn rows(
                         } else {
                             &worker.name
                         };
-                        Some(name.to_owned())
+                        Some(presentation::EndpointWorker {
+                            name: name.to_owned(),
+                            state: worker.state.clone(),
+                        })
                     };
                     let lane = presentation::cards(
                         &cards,
-                        &sender_name,
+                        &endpoint_worker,
                         attached,
                         &context,
                         open,

@@ -299,9 +299,14 @@ pub fn special<S: 'static>(
     Some(col().pb(8.0).child(content))
 }
 
+pub struct EndpointWorker {
+    pub name: String,
+    pub state: String,
+}
+
 pub fn cards<S: 'static>(
     cards: &[Card<'_>],
-    sender_name: &impl Fn(&Target) -> Option<String>,
+    endpoint_worker: &impl Fn(&Target) -> Option<EndpointWorker>,
     attached_work: Option<El>,
     context: &str,
     open: &HashSet<String>,
@@ -335,7 +340,7 @@ pub fn cards<S: 'static>(
             ActionKind::Send => {
                 lane = lane.child(
                     section
-                        .child(send_destination(card, sender_name, press, p))
+                        .child(send_destination(card, endpoint_worker, press, p))
                         .child(send_text(card, context, open, press, p)),
                 );
                 continue;
@@ -484,13 +489,21 @@ fn note_destination<S: 'static>(card: &Card<'_>, press: &Press<S>, p: &Palette) 
 
 fn send_destination<S: 'static>(
     card: &Card<'_>,
-    sender_name: &impl Fn(&Target) -> Option<String>,
+    endpoint_worker: &impl Fn(&Target) -> Option<EndpointWorker>,
     press: &Press<S>,
     p: &Palette,
 ) -> El {
     let fields = card.action.fields;
-    let endpoint = if let Some(sender) = &card.sender {
-        sender_name(sender).unwrap_or_else(|| "Sender".into())
+    let worker = card
+        .sender
+        .as_ref()
+        .or(card.route.as_ref())
+        .and_then(endpoint_worker);
+    let endpoint = if card.sender.is_some() {
+        worker
+            .as_ref()
+            .map(|worker| worker.name.clone())
+            .unwrap_or_else(|| "Sender".into())
     } else if card.received {
         match fields["by"].as_str() {
             Some("app") => "Effort app",
@@ -524,6 +537,15 @@ fn send_destination<S: 'static>(
                 .child(text(caption).font(theme::XS).color(p.muted).truncate()),
         );
     if let Some(link) = card.link() {
+        // The reference displays a raw Rex StateDot only for a live endpoint.
+        // The independently scoped destination link retains its existing semantics.
+        if let Some(worker) = worker {
+            row = row.child(
+                crate::view::state_dot(&worker.state, p)
+                    .key(format!("{}:state-dot", link.id))
+                    .mt(6.0),
+            );
+        }
         row = row.child(
             icon(&theme::CHEVRON_RIGHT, 14.0)
                 .color(p.muted)

@@ -1984,14 +1984,6 @@ fn screen(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &Pa
     } else {
         worker.state.as_str()
     };
-    // `StateDot`.
-    let dot = match state {
-        "working" => p.info,
-        "blocked" | "asking" => p.warning,
-        "done" => p.success,
-        "exited" => p.destructive,
-        _ => p.muted.alpha(p.muted.a * 0.4),
-    };
     let said = match &worker.role {
         Some(role) => format!("{state} · {role}"),
         None => state.to_owned(),
@@ -2010,7 +2002,7 @@ fn screen(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &Pa
                 .live_region(LiveRegion::Polite)
                 .gap(6.0)
                 .center_y()
-                .child(row().size(6.0, 6.0).radius(3.0).fill(dot).a11y_hidden())
+                .child(state_dot(state, p))
                 .child(text(said).font(XS).color(p.muted)),
         );
     if let Some(cwd) = &worker.cwd {
@@ -3351,6 +3343,19 @@ pub(crate) fn panel_section(key: String, title: &str, p: &Palette) -> El {
                 .truncate(),
         ),
     )
+}
+
+/// `StateDot` for the Rex block's raw state (as used by the conversation's
+/// terminal header and action-card endpoint).
+pub(crate) fn state_dot(state: &str, p: &Palette) -> El {
+    let tone = match state {
+        "working" => p.info,
+        "blocked" | "asking" => p.warning,
+        "done" => p.success,
+        "exited" => p.destructive,
+        _ => p.muted.alpha(p.muted.a * 0.4),
+    };
+    row().size(6.0, 6.0).radius(3.0).fill(tone).a11y_hidden()
 }
 
 /// `StatusDot` (`size-1.5 rounded-full`, `STATUS_TONE`) for a worker's shared status.
