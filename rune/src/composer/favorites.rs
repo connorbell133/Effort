@@ -263,9 +263,6 @@ impl Shell {
             && self.composer.favorites.generation == intent.generation
             && self.composer.scope.as_ref() == Some(&intent.scope)
             && self.composer_target(&intent.scope.target)
-            && self.nav.worker(&intent.scope.target).is_some_and(|worker| {
-                Scope::new(intent.scope.target.clone(), worker.harness.as_deref()) == intent.scope
-            })
             && self
                 .composer
                 .available_models(&intent.scope.target)

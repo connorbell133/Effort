@@ -355,8 +355,10 @@ impl Shell {
 
     fn composer_target(&self, target: &Target) -> bool {
         self.nav.open_target() == Some(target)
-            && self.nav.worker(target).is_some()
-            && self.composer.is_for(target)
+            && self.nav.worker(target).is_some_and(|worker| {
+                self.composer.scope.as_ref()
+                    == Some(&Scope::new(target.clone(), worker.harness.as_deref()))
+            })
     }
 
     pub fn composer_bare(&mut self, target: &Target) -> bool {
@@ -433,6 +435,18 @@ impl Shell {
         let pick = Pick::Model(model.id.clone());
         self.choose(target, pick);
         true
+    }
+
+    // A row's callback belongs to the harness whose catalog was rendered. The same bare model
+    // ID on another harness must not turn an obsolete row into a choice for the new harness.
+    fn choose_offered(&mut self, target: &Target, harness: &str, pick: Pick) {
+        if self
+            .composer
+            .available_models(target)
+            .is_some_and(|models| models.harness == harness)
+        {
+            self.choose(target, pick);
+        }
     }
 
     fn choose(&mut self, target: &Target, pick: Pick) {

@@ -519,6 +519,9 @@ fn model_favorites_use_only_local_global_preferences_and_keep_worker_drafts() {
         ],
     );
     evidence(&rt, "favorites-local");
+    // A model ID shared by the peer's harness cannot activate a stale row from that harness.
+    rt.update(|s, _| s.choose_offered(&local, "claude", Pick::Model("shared-two".into())));
+
     // The favorite controls are separate siblings: neither clicking nor Return on the star
     // may choose a model. Queue both writes before the first readback completes.
     act(&mut rt, &two, Action::Click);

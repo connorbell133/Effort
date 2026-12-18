@@ -300,7 +300,7 @@ fn picker(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
     let model_search_effort = effort_key.clone();
     let filter = text_input(&s.composer.filter, SM).key(search.clone()).label("Search models")
         .description(format!("Filter the models offered for {to}. Down moves to model options; Right moves to effort options."))
-        .placeholder("Search models…", p.muted).single_line().on_edit(|s: &mut Shell| &mut s.composer.filter).autofocus().w_full().h(26.0).pl(20.0).pr(4.0).color(p.fg)
+        .placeholder("Search models...", p.muted).single_line().on_edit(|s: &mut Shell| &mut s.composer.filter).autofocus().w_full().h(26.0).pl(20.0).pr(4.0).color(p.fg)
         .on_key_preview(move |_: &mut Shell, ev: &KeyEvent, tx: &mut Tx| {
             if ev.mods != Mods::default() { return false; }
             match ev.key { Key::Down => { let Some(key)=&first_model else {return false;}; tx.focus(key.clone(),true); }, Key::Right => tx.focus_next_in(&model_search_effort, true), _ => return false }
@@ -376,11 +376,12 @@ fn picker(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
             target,
             "composer-model-option",
             &model.id,
-            &model.label,
+            &format!("{} · {}", harness_name(&models.harness), model.label),
             &help,
             selected,
             reason,
             pick,
+            &models.harness,
             p,
         )
         .child(
@@ -409,12 +410,33 @@ fn picker(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
         }) {
             // A sibling button is intentional: keyboard preview on the model option must
             // never interpret Return on a favorite control as a model-selection command.
-            let mut star = row().key(item_key("composer-model-favorite",target,&favorite_key))
+            let verb = if on { "Remove" } else { "Add" };
+            let label = format!(
+                "{verb} {} · {} {} favorites",
+                harness_name(&models.harness),
+                model.label,
+                if on { "from" } else { "to" }
+            );
+            let help = format!(
+                "{} the global favorite for {} ({}) in This Mac's settings. Does not select a model or send the draft to {to}.",
+                if on { "Remove" } else { "Save" },
+                model.label,
+                model.id
+            );
+            let mut star = row()
+                .key(item_key("composer-model-favorite", target, &favorite_key))
                 .role("button")
-                .label(format!("{} {} · {} {} favorites", if on {"Remove"} else {"Add"}, harness_name(&models.harness),model.label,if on {"from"} else {"to"}))
-                .description(format!("{} the global favorite for {} ({}) in This Mac's settings. Does not select a model or send the draft to {to}.",if on {"Remove"} else {"Save"},model.label,model.id))
-                .checked(on).size(24.0,24.0).center().radius(4.0)
-                .child(icon(if on {&STAR_FILLED} else {&STAR},14.0).color(if on {p.warning} else {p.muted.alpha(0.45)}).a11y_hidden());
+                .label(label)
+                .description(help)
+                .checked(on)
+                .size(24.0, 24.0)
+                .center()
+                .radius(4.0)
+                .child(
+                    icon(if on { &STAR_FILLED } else { &STAR }, 14.0)
+                        .color(if on { p.warning } else { p.muted.alpha(0.45) })
+                        .a11y_hidden(),
+                );
             if s.favorite_writable() {
                 let target = target.clone();
                 let harness = models.harness.clone();
@@ -555,6 +577,7 @@ fn picker(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
             models.current_effort.as_ref() == Some(level),
             reason,
             pick,
+            &models.harness,
             p,
         ));
     }
@@ -627,6 +650,7 @@ fn picker(s: &Shell, target: &Target, to: &str, p: &Palette) -> El {
                 selected,
                 blocked.as_deref(),
                 Pick::Fast(fast),
+                &models.harness,
                 p,
             )
             .h(24.0)
@@ -692,9 +716,13 @@ fn option(
     selected: bool,
     blocked: Option<&str>,
     pick: Pick,
+    harness: &str,
     p: &Palette,
 ) -> El {
-    let mut row = option_base(target, purpose, id, title, help, selected, blocked, pick, p).child(
+    let mut row = option_base(
+        target, purpose, id, title, help, selected, blocked, pick, harness, p,
+    )
+    .child(
         text(title.to_owned())
             .font(SM)
             .color(p.fg)
@@ -718,6 +746,7 @@ fn option_base(
     selected: bool,
     blocked: Option<&str>,
     pick: Pick,
+    harness: &str,
     p: &Palette,
 ) -> El {
     let row = row()
@@ -746,18 +775,22 @@ fn option_base(
         let target = target.clone();
         let keyboard_target = target.clone();
         let keyboard_pick = pick.clone();
+        let harness = harness.to_owned();
+        let keyboard_harness = harness.clone();
         row.focusable(true)
             .hover_fill(p.fg.alpha(0.09))
             .focus_fill(p.fg.alpha(0.09))
             // Native radio buttons accept Space. Electron also activates its option on Return.
             .on_key_preview(move |s: &mut Shell, event: &KeyEvent, _: &mut Tx| {
                 if event.mods == Mods::default() && event.key == Key::Enter {
-                    s.choose(&keyboard_target, keyboard_pick.clone());
+                    s.choose_offered(&keyboard_target, &keyboard_harness, keyboard_pick.clone());
                     true
                 } else {
                     false
                 }
             })
-            .on_press(move |s: &mut Shell, _: &mut Tx| s.choose(&target, pick.clone()))
+            .on_press(move |s: &mut Shell, _: &mut Tx| {
+                s.choose_offered(&target, &harness, pick.clone())
+            })
     }
 }
