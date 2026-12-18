@@ -16,6 +16,7 @@ use rune_highlights::{Highlighter, Lang, Token};
 mod boundaries;
 mod contexts;
 mod declarations;
+mod references;
 mod relex;
 #[cfg(test)]
 mod tests;
@@ -238,6 +239,7 @@ fn paint_colors(
     }
     let declaration_colors = declarations::colors(language.name(), source, tokens);
     let context_colors = contexts::colors(language.name(), source, tokens);
+    let reference_colors = references::colors(language.name(), source, tokens);
     let mut relexer = relex::Relexer::new(lexer);
     let mut toml_table_end = 0;
     for (index, (range, token)) in tokens.iter().enumerate() {
@@ -272,6 +274,13 @@ fn paint_colors(
             if let Some(pair) = ink.color() {
                 paint.push(range.clone(), pair);
             }
+            if paint.full() {
+                break;
+            }
+            continue;
+        }
+        if let Some(ink) = reference_colors.get(index).and_then(Option::as_ref) {
+            ink.paint(&mut paint, range);
             if paint.full() {
                 break;
             }

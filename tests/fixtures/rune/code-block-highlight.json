@@ -675,14 +675,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 63,
-          "exactRanges": 8
+          "matching": 67,
+          "exactRanges": 9
         },
         "dark": {
-          "matching": 63,
-          "exactRanges": 8
+          "matching": 67,
+          "exactRanges": 9
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "java",
@@ -693,14 +694,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 76,
+          "matching": 80,
           "exactRanges": 4
         },
         "dark": {
-          "matching": 76,
+          "matching": 80,
           "exactRanges": 4
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "kotlin",
@@ -956,14 +958,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 81,
+          "matching": 90,
           "exactRanges": 9
         },
         "dark": {
-          "matching": 81,
+          "matching": 90,
           "exactRanges": 9
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "java-method",
@@ -974,14 +977,15 @@
       "matchInk": [],
       "expectMetrics": {
         "light": {
-          "matching": 64,
+          "matching": 69,
           "exactRanges": 3
         },
         "dark": {
-          "matching": 64,
+          "matching": 69,
           "exactRanges": 3
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "kotlin-data",
@@ -2019,14 +2023,15 @@
       "expectNative": true,
       "expectMetrics": {
         "light": {
-          "matching": 58,
+          "matching": 62,
           "exactRanges": 3
         },
         "dark": {
-          "matching": 58,
+          "matching": 62,
           "exactRanges": 3
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "cpp-access-specifier-context",
@@ -2068,7 +2073,18 @@
       "matchInk": [
         "prefix",
         "quantity"
-      ]
+      ],
+      "expectMetrics": {
+        "light": {
+          "matching": 76,
+          "exactRanges": 3
+        },
+        "dark": {
+          "matching": 76,
+          "exactRanges": 3
+        }
+      },
+      "expectInkParity": true
     },
     {
       "id": "ruby-flat-method-parameters",
@@ -2086,14 +2102,15 @@
       ],
       "expectMetrics": {
         "light": {
-          "matching": 100,
+          "matching": 115,
           "exactRanges": 8
         },
         "dark": {
-          "matching": 100,
+          "matching": 115,
           "exactRanges": 8
         }
-      }
+      },
+      "expectInkParity": true
     },
     {
       "id": "csharp-field-record-parameter-scope",
@@ -2335,7 +2352,18 @@
         "camelCase:",
         ":sample",
         ":\"foo\""
-      ]
+      ],
+      "expectMetrics": {
+        "light": {
+          "matching": 118,
+          "exactRanges": 14
+        },
+        "dark": {
+          "matching": 118,
+          "exactRanges": 14
+        }
+      },
+      "expectInkParity": true
     },
     {
       "id": "zig-discard-reference-boundaries",
