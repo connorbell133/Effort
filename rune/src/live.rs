@@ -380,6 +380,7 @@ impl Shell {
         // Each effort's dashboard reads its own Board on its own host, as the rows do.
         for update in &updates {
             self.composer.update(update);
+            self.archived_chat_update(update);
             match update {
                 Update::Workers {
                     host,
@@ -660,6 +661,7 @@ impl Live {
                 }
                 // Settings applies the config ones ([`Shell::apply`]); the dashboard reads previews.
                 Update::Submissions
+                | Update::ArchiveTranscript { .. }
                 | Update::Archived { .. }
                 | Update::Preview { .. }
                 | Update::Diff { .. }

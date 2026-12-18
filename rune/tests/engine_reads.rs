@@ -65,7 +65,7 @@ fn connect(reads: &mut Reads, host: &str, operations: &[&str]) -> Vec<(String, V
         reads,
         host,
         ping,
-        json!({"runtime": "typescript", "protocol": protocol}),
+        json!({"runtime": "typescript", "protocol": protocol, "archiveTranscriptScope": true}),
     );
     sent(reads)
 }
@@ -796,4 +796,157 @@ fn harness_discovery_is_exact_and_stale_a_b_a_is_discarded() {
     sent(&mut old);
     assert_eq!(old.read_composer(&b, true, true).len(), 2);
     assert!(sent(&mut old).is_empty());
+}
+
+#[test]
+fn archived_transcript_is_scoped_and_independent_of_live_selection() {
+    let mut reads = Reads::new(["local".into(), "studio".into()]);
+    connect(&mut reads, "local", &ALL);
+    connect(&mut reads, "studio", &ALL);
+    let local = Target::worker("local", "Atlas", "block:a");
+    let studio = Target::worker("studio", "Atlas", "block:a");
+    reads.select(local.clone());
+    let live = id_of(&sent(&mut reads), "transcript.slice");
+    assert!(reads.read_archive_transcript(&studio, 1).is_empty());
+    let requests = reads.take_outgoing();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].0, "studio");
+    let frame: Value = serde_json::from_str(&requests[0].1).unwrap();
+    assert_eq!(frame["op"], "transcript.slice");
+    assert_eq!(frame["archiveTranscript"], true);
+    assert_eq!(
+        frame["params"],
+        json!({"effort":"Atlas", "block":"block:a", "query":{"limit":100}})
+    );
+    let first = frame["id"].as_u64().unwrap();
+    reads.cancel_archive_transcript();
+    assert!(reply(&mut reads, "studio", first, slice("old archive")).is_empty());
+    let updates = reply(&mut reads, "local", live, slice("live transcript"));
+    assert_eq!(texts(&updates), ["live transcript"]);
+    reads.read_archive_transcript(&studio, 2);
+    let second = id_of(&sent(&mut reads), "transcript.slice");
+    let updates = reply(&mut reads, "studio", second, slice("studio archive"));
+    assert!(
+        matches!(&updates[..], [Update::ArchiveTranscript { target, generation: 2, messages }] if *target == studio && messages[0].text == "studio archive")
+    );
+    assert!(sent(&mut reads).is_empty());
+}
+
+#[test]
+fn an_old_peer_relay_cannot_downgrade_an_archive_to_a_block_only_read() {
+    let mut reads = Reads::new(["studio".into()]);
+    reads.line("studio", UP);
+    let ping = id_of(&sent(&mut reads), "ping");
+    reply(
+        &mut reads,
+        "studio",
+        ping,
+        json!({"runtime":"typescript", "protocol":{"version":1,"operations":ALL}}),
+    );
+    sent(&mut reads);
+    let target = Target::worker("studio", "Atlas", "block:a");
+    let updates = reads.read_archive_transcript(&target, 1);
+    assert!(
+        matches!(&updates[..], [Update::Failed { host, read: Read::ArchiveTranscript { target: refused, generation: 1 }, code }] if host == "studio" && *refused == target && code == "unsupported_operation")
+    );
+    assert!(sent(&mut reads).is_empty());
+}
+
+#[test]
+fn archived_and_live_composer_reads_survive_only_their_own_generations() {
+    use engine::composer::Scope;
+    let mut reads = Reads::new(["local".into(), "studio".into()]);
+    let ops = [
+        "portfolio",
+        "board",
+        "transcript.slice",
+        "harness.commands",
+        "harness.models",
+    ];
+    connect(&mut reads, "local", &ops);
+    connect(&mut reads, "studio", &ops);
+    let a = Scope::new(Target::worker("local", "Atlas", "block:a"), Some("codex"));
+    let b = Scope::new(Target::worker("studio", "Atlas", "block:a"), Some("codex"));
+    // Archive and live chat may contain the same bare block ID on a namesake host. Their
+    // read keys must remain distinct even when opening the archive while composer reads wait.
+    reads.select(a.target.clone());
+    let live_a = id_of(&sent(&mut reads), "transcript.slice");
+    assert!(reads.read_composer(&a, true, true).is_empty());
+    let first_a = sent(&mut reads);
+    assert!(reads.read_archive_transcript(&b.target, 1).is_empty());
+    let archive_b = sent(&mut reads);
+    assert_eq!(archive_b.len(), 1);
+    assert_eq!(archive_b[0].0, "studio");
+    assert_eq!(archive_b[0].1["archiveTranscript"], true);
+    assert_eq!(
+        archive_b[0].1["params"],
+        json!({"effort":"Atlas","block":"block:a","query":{"limit":100}})
+    );
+    let archive_b_id = id_of(&archive_b, "transcript.slice");
+    reads.select(b.target.clone());
+    let live_b = id_of(&sent(&mut reads), "transcript.slice");
+    reads.read_composer(&b, true, true);
+    let held_b = sent(&mut reads);
+    assert_ne!(archive_b_id, live_b);
+    // Moving live selection must not retire an independently admitted archive read.
+    assert!(
+        matches!(&reply(&mut reads,"studio",archive_b_id,slice("archived studio"))[..], [Update::ArchiveTranscript { target,generation:1,messages }] if *target==b.target && messages[0].text=="archived studio")
+    );
+    // Cancel and replace the archive while a live model/commands reply is still pending.
+    reads.read_archive_transcript(&b.target, 2);
+    let retired_archive = id_of(&sent(&mut reads), "transcript.slice");
+    reads.cancel_archive_transcript();
+    reads.read_archive_transcript(&a.target, 3);
+    let archive_a = sent(&mut reads);
+    assert_eq!(archive_a[0].0, "local");
+    assert_eq!(archive_a[0].1["params"]["block"], "block:a");
+    let archive_a_id = id_of(&archive_a, "transcript.slice");
+    reads.select(a.target.clone());
+    let final_live_a = id_of(&sent(&mut reads), "transcript.slice");
+    reads.read_composer(&a, true, true);
+    let final_a = sent(&mut reads);
+    let catalog = |model: &str| json!({"harness":"codex","models":[{"id":model,"label":model,"description":"fixture"}],"efforts":[],"fast":false,"current":{"model":model,"effort":null,"fast":null}});
+    assert!(
+        matches!(&reply(&mut reads,"local",id_of(&final_a,"harness.models"),catalog("final-a"))[..], [Update::ComposerModels{scope,models:Some(m)}] if *scope==a && m.current_model.as_deref()==Some("final-a"))
+    );
+    assert!(
+        matches!(&reply(&mut reads,"local",id_of(&final_a,"harness.commands"),json!([]))[..], [Update::ComposerCommands{scope,commands}] if *scope==a && commands.is_empty())
+    );
+    assert!(
+        reply(
+            &mut reads,
+            "studio",
+            retired_archive,
+            slice("retired archive")
+        )
+        .is_empty()
+    );
+    assert!(reply(&mut reads, "local", live_a, slice("retired live A")).is_empty());
+    assert!(reply(&mut reads, "studio", live_b, slice("retired live B")).is_empty());
+    for (scope, requests) in [(&a, first_a), (&b, held_b)] {
+        assert!(
+            reply(
+                &mut reads,
+                &scope.target.host,
+                id_of(&requests, "harness.models"),
+                catalog("retired")
+            )
+            .is_empty()
+        );
+        assert!(
+            reply(
+                &mut reads,
+                &scope.target.host,
+                id_of(&requests, "harness.commands"),
+                json!([])
+            )
+            .is_empty()
+        );
+    }
+    assert!(
+        matches!(&reply(&mut reads,"local",archive_a_id,slice("archived local"))[..], [Update::ArchiveTranscript{target,generation:3,messages}] if *target==a.target && messages[0].text=="archived local")
+    );
+    let live = reply(&mut reads, "local", final_live_a, slice("final live A"));
+    assert_eq!(texts(&live), ["final live A"]);
+    assert!(sent(&mut reads).is_empty());
 }

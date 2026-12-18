@@ -83,6 +83,11 @@ pub enum Read {
         session: String,
         block: String,
     },
+    /// One archived conversation, correlated separately from the live selection.
+    ArchiveTranscript {
+        target: Target,
+        generation: u64,
+    },
     /// `screen`: the selected worker's terminal text, which the renderer's `BlockScreen` shows
     /// in place of a conversation that has none. Read-only.
     Screen {
@@ -112,7 +117,7 @@ impl Read {
             Self::ComposerCommands(_) => "harness.commands",
             Self::ComposerModels(_) => "harness.models",
             Self::Board { .. } => "board",
-            Self::Transcript { .. } => "transcript.slice",
+            Self::Transcript { .. } | Self::ArchiveTranscript { .. } => "transcript.slice",
             Self::Screen { .. } => "screen",
             Self::Preview { .. } => "upkeep.preview",
             Self::Diff { .. } => "block.diff",
@@ -177,6 +182,9 @@ pub struct ArchivedBlock {
     pub prs: Vec<ArchivedPr>,
     /// When it closed, as the engine's ISO string.
     pub closed_at: String,
+    /// Whether the inventory records a transcript or saved scrollback. Paths stay on the owner.
+    pub transcript: bool,
+    pub screen: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -228,6 +236,11 @@ pub enum Update {
     },
     Transcript {
         target: Target,
+        messages: Vec<Message>,
+    },
+    ArchiveTranscript {
+        target: Target,
+        generation: u64,
         messages: Vec<Message>,
     },
     /// The last [`SCREEN_LINES`] lines of the selected worker's terminal.
@@ -285,6 +298,7 @@ struct Link {
     version: u8,
     operations: Vec<String>,
     app_audience: bool,
+    archive_transcript_scope: bool,
     rex_up: bool,
     /// Never reset, so a reply from an earlier connection matches nothing.
     last_id: u64,
@@ -382,6 +396,9 @@ impl Reads {
         if !link.current(&read, id, generation, self.generation) {
             return vec![];
         }
+        if matches!(read, Read::ArchiveTranscript { .. }) {
+            link.latest.remove(&read);
+        }
         if let Read::Board { session } = &read {
             let board = link.boards.get_mut(session).expect("a Board was requested");
             let update = if let Some(code) = frame["code"].as_str() {
@@ -446,6 +463,13 @@ impl Reads {
             Read::Transcript { .. } => messages(result)
                 .zip(target)
                 .map(|(messages, target)| Update::Transcript { target, messages }),
+            Read::ArchiveTranscript { target, generation } => {
+                messages(result).map(|messages| Update::ArchiveTranscript {
+                    target: target.clone(),
+                    generation: *generation,
+                    messages,
+                })
+            }
             Read::Diff { recorded, .. } => {
                 diff(result).zip(target).map(|(diff, target)| Update::Diff {
                     target,
@@ -496,6 +520,7 @@ impl Reads {
         };
         link.ping = None;
         link.operations.clear();
+        link.archive_transcript_scope = false;
         for board in link.boards.values_mut() {
             board.disconnected(Disconnect::Relay);
         }
@@ -531,7 +556,12 @@ impl Reads {
                     board.disconnected(Disconnect::Rex);
                 }
                 let mut updates = link.fail(host, "unavailable", self.generation, |read| {
-                    !matches!(read, Read::Transcript { .. } | Read::Diff { .. })
+                    !matches!(
+                        read,
+                        Read::Transcript { .. }
+                            | Read::ArchiveTranscript { .. }
+                            | Read::Diff { .. }
+                    )
                 });
                 updates.extend(set_status(link, host, HostStatus::RexDown));
                 if self.lose_writes(host, true) {
@@ -558,9 +588,12 @@ impl Reads {
                 link.version = 0;
                 link.operations = ["portfolio", "board"].map(str::to_owned).to_vec();
                 link.app_audience = false;
+                link.archive_transcript_scope = false;
             }
             (true, false) if protocol["version"] == 1 && operations.is_some() => {
                 link.version = 1;
+                link.archive_transcript_scope =
+                    host == "local" || result["archiveTranscriptScope"] == true;
                 link.operations = operations.unwrap_or_default();
                 link.app_audience = protocol["audiences"]
                     .as_array()
@@ -795,11 +828,51 @@ impl Reads {
         self.request(host, read).into_iter().collect()
     }
 
+    /// The named link has negotiated the versioned effort-scoped transcript operation.
+    pub fn archive_transcript_support(&self, host: &str) -> Option<(HostStatus, bool)> {
+        let link = self.links.get(host)?;
+        Some((
+            link.status,
+            link.archive_transcript_scope
+                && link.operations.iter().any(|op| op == "transcript.slice"),
+        ))
+    }
+
+    pub fn read_archive_transcript(&mut self, target: &Target, generation: u64) -> Vec<Update> {
+        let read = Read::ArchiveTranscript {
+            target: target.clone(),
+            generation,
+        };
+        let host = &target.host;
+        match self.archive_transcript_support(host) {
+            Some((HostStatus::Ready | HostStatus::RexDown, true)) => {
+                self.request(host, read).into_iter().collect()
+            }
+            Some((HostStatus::Ready | HostStatus::RexDown | HostStatus::Unsupported, _)) => {
+                vec![failed(host, read, "unsupported_operation")]
+            }
+            _ => vec![failed(host, read, "unavailable")],
+        }
+    }
+
+    /// The archive view ended; discard its pending tokens without changing live reads.
+    pub fn cancel_archive_transcript(&mut self) {
+        for link in self.links.values_mut() {
+            link.pending
+                .retain(|_, (read, _)| !matches!(read, Read::ArchiveTranscript { .. }));
+            link.latest
+                .retain(|read, _| !matches!(read, Read::ArchiveTranscript { .. }));
+        }
+    }
+
     /// Queues a read if the host can answer it. A missing capability is reported with no frame.
     fn request(&mut self, host: &str, read: Read) -> Option<Update> {
         let link = self.links.get_mut(host)?;
         // Neither needs Rex (`operations-v1.json`, `needsRex`).
-        let without_rex = matches!(read, Read::Transcript { .. } | Read::Diff { .. });
+        let without_rex = matches!(
+            read,
+            Read::Transcript { .. } | Read::ArchiveTranscript { .. } | Read::Diff { .. }
+        );
         match link.status {
             HostStatus::Ready => {}
             HostStatus::RexDown if without_rex => {}
@@ -822,6 +895,9 @@ impl Reads {
             Read::Transcript { session, block } => {
                 json!({"effort": session, "block": block, "query": {"limit": 100}})
             }
+            Read::ArchiveTranscript { target, .. } => {
+                json!({"effort": target.session, "block": target.worker, "query": {"limit": 100}})
+            }
             // The desktop's `screenTail`: 64 KiB of the block's screen.
             Read::Screen { block, .. } => json!({"block": block, "bytes": 65536}),
             Read::Preview { session } => json!({"effort": session, "action": "close"}),
@@ -832,7 +908,7 @@ impl Reads {
             } => json!({"effort": session, "block": block, "recorded": recorded}),
             Read::Archived { session } => json!({"effort": session}),
         };
-        let frame = if link.version == 0 {
+        let mut frame = if link.version == 0 {
             let mut frame = params;
             frame["id"] = id.into();
             frame["op"] = read.op().into();
@@ -840,6 +916,9 @@ impl Reads {
         } else {
             link.frame(id, read.op(), &params)
         };
+        if host != "local" && matches!(read, Read::ArchiveTranscript { .. }) {
+            frame["archiveTranscript"] = true.into();
+        }
         link.pending.insert(id, (read.clone(), self.generation));
         link.latest.insert(read, id);
         self.outgoing.push((host.into(), frame.to_string()));
@@ -1001,6 +1080,8 @@ fn archived(result: &Value) -> Option<Vec<ArchivedBlock>> {
                 report: string(&b["report"]),
                 prs,
                 closed_at: string(&b["closed_at"])?,
+                transcript: string(&b["transcript"]).is_some_and(|p| !p.is_empty()),
+                screen: string(&b["screen"]).is_some_and(|p| !p.is_empty()),
             })
         })
         .collect()
