@@ -1,3 +1,4 @@
+import { connectionOwner } from "./connectionOwner.ts";
 import { withAudience } from "./audience.ts";
 import { itemAction, jump, sendKickoff } from "./boardActions.ts";
 import type { BoardDetails } from "../shared/projectionProtocol.ts";
@@ -108,6 +109,16 @@ import { fetchPrs } from "./gitinfo.ts";
 import { leadProblems } from "./leadHealth.ts";
 import { autoAct, autoNotify, detachMemo, holdEngine, startDue } from "./acting.ts";
 import { WorkTimingRecorder } from "./workTiming.ts";
+
+function connectionCapabilities() {
+  try {
+    if (connectionOwner().read().status === "ready") return engineCapabilities;
+  } catch { /* Corrupt or unreadable state cannot enable edits. */ }
+  return {
+    ...engineCapabilities,
+    operations: engineCapabilities.operations.filter(op => op !== "hosts.connections.edit" && op !== "hosts.connections.lookup"),
+  };
+}
 
 const log = (e: unknown) => console.error("rex-effort serve: " + String(e).slice(-350));
 
@@ -868,7 +879,7 @@ export class ServiceModel {
             .sort(),
           runtime: "typescript",
           implementation: "effort-node",
-          protocol: engineCapabilities,
+          protocol: connectionCapabilities(),
           pid: process.pid,
         };
       case "call":
@@ -1224,6 +1235,19 @@ export async function serveCommand(args: string[]) {
             case "setup.skills":
             case "effort.diagnosis":
               return runWorkflowInWorker(new URL("./localOperations.ts", import.meta.url), request.op, request.params);
+            case "hosts.connections.read":
+              return Promise.resolve(connectionOwner().read());
+            case "hosts.connections.lookup":
+              return Promise.resolve(connectionOwner().lookup(request.params));
+            case "hosts.connections.edit":
+              return runWorkflowInWorker(new URL("./localOperations.ts", import.meta.url), request.op, request.params, {
+                pool: "configuration", lane: "connection-edits",
+              }).then(result => {
+                // A failed acknowledgement can follow an already visible rename.
+                if (result.status === "ambiguous" || (result.status === "known" && result.receipt.outcome === "committed"))
+                  broadcast({ event: { event: "effort.config_changed" } });
+                return result;
+              });
             case "hosts.routes.set":
               // Once dispatched, a lost transport must not cancel a committed change.
               return runWorkflowInWorker(new URL("./localOperations.ts", import.meta.url), request.op, request.params, {
