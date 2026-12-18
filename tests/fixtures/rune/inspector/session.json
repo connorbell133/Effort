@@ -1,0 +1,14 @@
+{
+  "harness": "codex",
+  "session": "fixture-session",
+  "model": "Fixture model",
+  "updatedAt": null,
+  "tokens": [{"label":"Input","value":45000,"part":{"label":"cached","value":10000}}],
+  "context": {"used":45000,"window":100000,"at":null},
+  "compactions": [{"at":null,"trigger":"auto","before":55000,"after":45000}],
+  "limits": null,
+  "limitNote": null,
+  "subagents": [
+    {"id":"proof-sub","name":"Fixture subagent","type":null,"model":null,"state":"completed","background":false,"startedAt":null,"updatedAt":null}
+  ]
+}
