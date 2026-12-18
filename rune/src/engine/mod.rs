@@ -498,6 +498,9 @@ pub const SCREEN_LINES: usize = 400;
 #[derive(Default)]
 pub struct Reads {
     links: HashMap<String, Link>,
+    /// A replaced peer can have the same name. Its discovery ping must identify a
+    /// new owner even if removal and reconnection happen within one UI poll.
+    retired_request_id: u64,
     selection: Option<Target>,
     composer_scope: Option<Scope>,
     inspected: Option<(Target, Read)>,
@@ -1005,7 +1008,9 @@ impl Reads {
     /// Retire the entire host link, including calls that are still waiting for the journal.
     fn retire_peer(&mut self, host: &str) -> Vec<Update> {
         let mut updates = self.closed(host);
-        self.links.remove(host);
+        if let Some(link) = self.links.remove(host) {
+            self.retired_request_id = self.retired_request_id.max(link.last_id);
+        }
         self.outgoing.retain(|(owner, _)| owner != host);
         if self.refuse_undispatched(host) {
             updates.push(Update::Submissions);

@@ -370,7 +370,13 @@ impl Client {
         }
         for (host, (_, url, argv)) in additions {
             let state = if let Some(argv) = argv {
-                self.reads.links.insert(host.clone(), Default::default());
+                self.reads.links.insert(
+                    host.clone(),
+                    super::Link {
+                        last_id: self.reads.retired_request_id,
+                        ..Default::default()
+                    },
+                );
                 self.start_relay(host.clone(), argv);
                 ConnectionState::Connecting
             } else {
@@ -786,6 +792,40 @@ mod tests {
             assert!(std::time::Instant::now() < stop, "did not start {host}");
             let _ = client.wait(Duration::from_millis(20));
         }
+    }
+
+    #[test]
+    fn replacing_or_readding_a_peer_never_reuses_its_reader_epoch() {
+        let mut client = Client::connect(vec![], || {});
+        client.manage_peers(HostRelay::fixture(true), [], []);
+        let discover = |client: &mut Client| {
+            let reads = &mut client.reads;
+            reads.line(
+                "studio",
+                r#"{"link":"down","engine":"typescript","version":1}"#,
+            );
+            let requests = reads.take_outgoing();
+            let ping: Value = serde_json::from_str(&requests[0].1).unwrap();
+            assert_eq!(ping["op"], "ping");
+            reads.line(
+                "studio",
+                &json!({"id":ping["id"], "result":{"runtime":"typescript",
+                    "protocol":{"version":1, "operations":["archived.report"]}}})
+                .to_string(),
+            );
+            reads.archive_report_support("studio").unwrap().1.unwrap()
+        };
+        client.reconcile_peers(&snapshot(OWNER, 1, false));
+        let first = discover(&mut client);
+        client.reconcile_peers(&snapshot(OWNER, 2, false));
+        let edited = discover(&mut client);
+        assert_ne!(first, edited);
+        client.reconcile_peers(&snapshot(OWNER, 3, true));
+        assert!(client.reads.archive_report_support("studio").is_none());
+        client.reconcile_peers(&snapshot(OTHER, 1, false));
+        let replaced = discover(&mut client);
+        assert_ne!(replaced, first);
+        assert_ne!(replaced, edited);
     }
 
     #[test]
