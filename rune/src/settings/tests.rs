@@ -206,6 +206,68 @@ fn name(nodes: &[Value], key: &str) -> Option<String> {
 }
 
 #[test]
+fn connections_check_reads_the_saved_host_relays_on_this_device() {
+    const RELAY: &str = include_str!("../../../tests/fixtures/rune/settings/connections-relay.py");
+    let relay = |before, after| {
+        ["python3", "-c", RELAY, before, after]
+            .map(String::from)
+            .to_vec()
+    };
+    let mut rt = window_sized((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.connect(
+            vec![
+                ("studio".into(), relay("up", "down")),
+                ("attic".into(), relay("locked", "up")),
+                ("staged".into(), relay("up", "up")),
+            ],
+            std::sync::Arc::new(|| {}),
+        );
+        s.live.as_mut().unwrap().connections = Some(
+            ["studio", "attic"]
+                .into_iter()
+                .map(|host| (host.into(), Default::default()))
+                .collect(),
+        );
+    });
+    act(&mut rt, "settings", Action::Click);
+    act(&mut rt, "settings-section-connections", Action::Click);
+    let studio = "connections-local-host-studio";
+    let attic = "connections-local-host-attic";
+    let studio_status = format!("{studio}-status");
+    let attic_status = format!("{attic}-status");
+    pump(&mut rt, "both private relay states", |n| {
+        name(n, &studio_status).as_deref() == Some("Connected")
+            && name(n, &attic_status).as_deref() == Some("Password needed")
+    });
+    let nodes = tree(&rt);
+    assert!(node(&nodes, "connections-local-host-staged").is_none());
+    let check = node(&nodes, "connections-local-check").unwrap();
+    assert_eq!(check["role"], "button");
+    assert_eq!(check["name"], "Check again");
+    assert!(
+        check["description"]
+            .as_str()
+            .unwrap()
+            .contains("on this Mac")
+    );
+    assert_eq!(rect(&rt, "connections-local-check")[3], 24.0);
+    assert_eq!(rect(&rt, studio)[3], 73.0); // Three text lines, row padding and the divider.
+    assert_eq!(rect(&rt, &studio_status)[0] - rect(&rt, studio)[0], 44.0);
+    assert!(rect(&rt, attic)[1] < rect(&rt, studio)[1]);
+    act(&mut rt, "connections-local-check", Action::Click);
+    pump(&mut rt, "the replies stay on their original host", |n| {
+        name(n, &studio_status).as_deref() == Some("Not reachable")
+            && name(n, &attic_status).as_deref() == Some("Connected")
+    });
+    assert!(
+        name(&tree(&rt), &format!("{studio}-details"))
+            .unwrap()
+            .contains("when last seen")
+    );
+}
+
+#[test]
 fn settings_follow_the_hosts_capabilities_and_never_overwrite_a_newer_save() {
     let log = std::env::temp_dir().join(format!("rune-settings-{}", std::process::id()));
     let _ = std::fs::remove_file(&log);
@@ -437,6 +499,7 @@ fn an_older_answer_never_replaces_a_newer_one() {
             value: v.into(),
             source: "effort".into(),
             problem: String::new(),
+            area: "Checkout policy".into(),
         }])
     };
     let at = |host: &str, id: u64, reply: Reply| Update::Config {
@@ -471,6 +534,7 @@ fn a_write_answer_keeps_the_rows_it_does_not_name() {
         value: v,
         source: "effort".into(),
         problem: String::new(),
+        area: "Checkout policy".into(),
     };
     let mode = "burst.checkout_policy.mode";
     rt.update(|s, _| {
@@ -748,7 +812,7 @@ fn settings_focus_stays_in_the_modal_and_returns_after_a_keyboard_close() {
             .starts_with("Close (Esc)")
     );
     assert!(node(&nodes, HEADING).is_some());
-    assert!(has_state(
+    assert!(!has_state(
         &node(&nodes, "settings-section-connections").unwrap(),
         "disabled"
     ));

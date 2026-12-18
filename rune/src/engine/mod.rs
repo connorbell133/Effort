@@ -14,9 +14,50 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
-use crate::model::{InboxItem, Target};
+use crate::model::{InboxItem, Target, Tool};
 
 use board::{Board, Disconnect, Patch};
+
+/// The desktop-only relay's display data. The relay deliberately leaves credentials and
+/// untrusted error strings on its side of the pipe.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ConnectionStatus {
+    pub state: ConnectionState,
+    pub url: Option<String>,
+    pub version: Option<String>,
+    pub efforts: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ConnectionState {
+    #[default]
+    Connecting,
+    Up,
+    Outdated,
+    Down,
+    Locked,
+    Invalid,
+}
+
+impl ConnectionStatus {
+    fn parse(frame: &Value) -> Option<Self> {
+        let state = match frame["state"].as_str()? {
+            "connecting" => ConnectionState::Connecting,
+            "up" => ConnectionState::Up,
+            "outdated" => ConnectionState::Outdated,
+            "down" => ConnectionState::Down,
+            "locked" => ConnectionState::Locked,
+            "invalid" => ConnectionState::Invalid,
+            _ => return None,
+        };
+        Some(Self {
+            state,
+            url: frame["url"].as_str().map(str::to_owned),
+            version: frame["version"].as_str().map(str::to_owned),
+            efforts: frame["efforts"].as_u64().and_then(|n| n.try_into().ok()),
+        })
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum HostStatus {
@@ -73,6 +114,8 @@ impl Read {
 pub struct SessionRow {
     /// The engine's effort selector.
     pub id: String,
+    /// `session`: the Rex session's label, the effort's display name, when the host sends one.
+    pub label: Option<String>,
     pub effort: bool,
     pub live: bool,
     /// `projectKey`: efforts with the same key on a host share a project's checkouts.
@@ -115,11 +158,16 @@ pub struct Message {
     pub text: String,
     /// `ChatMessage.sender`: who typed a user turn when it was not the person. Null when absent.
     pub sender: Value,
+    pub tool: Option<Tool>,
 }
 
 /// What the view applies, in order. Stale replies never become one.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Update {
+    Connection {
+        host: String,
+        status: Option<ConnectionStatus>,
+    },
     Host {
         host: String,
         status: HostStatus,
@@ -249,6 +297,17 @@ impl Reads {
         let Some(link) = self.links.get_mut(host) else {
             return vec![];
         };
+        if host != "local"
+            && let Some(status) = frame.get("connectionStatus")
+        {
+            return ConnectionStatus::parse(status)
+                .map(|status| Update::Connection {
+                    host: host.into(),
+                    status: Some(status),
+                })
+                .into_iter()
+                .collect();
+        }
         if let Some(rex) = frame["link"].as_str() {
             return self.rex_link(host, &frame, rex == "up");
         }
@@ -715,6 +774,7 @@ fn sessions(result: &Value) -> Option<Vec<SessionRow>> {
         .map(|s| {
             Some(SessionRow {
                 id: string(&s["name"])?,
+                label: string(&s["session"]),
                 effort: s["effort"].as_bool()?,
                 live: s["live"].as_bool()?,
                 project: string(&s["projectKey"]),
@@ -772,10 +832,13 @@ fn messages(result: &Value) -> Option<Vec<Message>> {
         .as_array()?
         .iter()
         .map(|m| {
+            let role = string(&m["role"])?;
+            let text = string(&m["text"])?;
             Some(Message {
                 id: string(&m["id"])?,
-                role: string(&m["role"])?,
-                text: string(&m["text"])?,
+                tool: Tool::from_message(&role, &text, &m["tool"], &m["at"]),
+                role,
+                text,
                 sender: m["sender"].clone(),
             })
         })

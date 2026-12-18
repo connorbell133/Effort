@@ -15,9 +15,15 @@ run --script scripts/navigate-workers.json --at 1.5 --tree "$output/menu.json"
 run --script scripts/navigate-workers.json --at 2.0 --size 1280x800 --tree "$output/dock.json"
 run --script scripts/navigate-workers.json --at 2.4 --tree "$output/sheet-inbox.json"
 run --script scripts/navigate-workers.json --at 2.8 --tree "$output/sheet-bursts.json"
+run --script scripts/navigate-workers.json --at 3.8 --tree "$output/sheet-local-bursts.json"
 run --script scripts/dashboard.json --at 0.4 --size 1280x800 --tree "$output/dashboard.json"
 run --script scripts/dashboard.json --at 1.0 --size 1280x800 --tree "$output/archive.json"
-run --script scripts/settings-voice.json --at 0.8 --size 1280x800 --tree "$output/voice.json"
+run --script scripts/settings-controls.json --at 0.8 --size 1280x800 --tree "$output/voice.json"
+run --script scripts/settings-controls.json --at 1.4 --size 1280x800 --tree "$output/appearance.json"
+run --script scripts/settings-controls.json --at 1.8 --size 1280x800 --tree "$output/notifications.json"
+run --script scripts/settings-controls.json --at 2.4 --size 1280x800 --tree "$output/chat-width-options.json"
+run --script scripts/settings-controls.json --at 2.8 --size 1280x800 --tree "$output/interface-font-size-options.json"
+run --script scripts/settings-controls.json --at 3.3 --size 1280x800 --tree "$output/code-font-size-options.json"
 
 python3 -I - "$output" <<'PY'
 import json
@@ -30,22 +36,23 @@ SCROLL_ACTIONS = {
     "scroll-right", "set-scroll-offset",
 }
 # Enabled controls must expose the actions needed to operate their Rune role.
+TEXT_INPUT_ACTIONS = {"click", "focus", "set-value", "replace-selected-text", "set-text-selection"}
 CONTROL_ACTIONS = {
     "button": {"click"},
     "list-box-option": {"click", "focus"},
     "menu-item": {"click", "focus"},
+    "switch": {"click", "focus"},
     "tab": {"click", "focus"},
     # The sidebar rail: a window splitter, and its Reset sidebar width action.
     "splitter": {"focus", "increment", "decrement", "set-value", "custom-action"},
-    "multiline-text-input": {
-        "click", "focus", "set-value", "replace-selected-text", "set-text-selection",
-    },
+    "text-input": TEXT_INPUT_ACTIONS,
+    "multiline-text-input": TEXT_INPUT_ACTIONS,
 }
 # Include Rune's other widget roles even when disabled and exposing no actions.
 CONTROL_ROLES = CONTROL_ACTIONS.keys() | {
     "check-box", "combo-box", "default-button", "editable-combo-box", "link",
     "menu-item-check-box", "menu-item-radio", "menu-list-option", "password-input",
-    "radio-button", "search-input", "slider", "spin-button", "switch", "text-input", "tree-item",
+    "radio-button", "search-input", "slider", "spin-button", "tree-item",
 }
 
 
@@ -194,7 +201,14 @@ for snapshot, role, selected_tab in (
     if selected_tab == "bursts":
         config = expect(panel, "burst-config:studio:atlas:b", "button", "expanded", "focused")
         assert {"focus", "click", "collapse"} <= set(config["actions"]), config
+        assert "Worker B (worker b) in Atlas (session atlas) on host studio" in config["description"], config
         assert expect(panel, "burst:studio:atlas:b", "button")["current"] == "page"
+
+local_bursts = read("sheet-local-bursts.json")
+expect(local_bursts, "inspector:local:atlas:b", "dialog")
+local_config = expect(local_bursts, "burst-config:local:atlas:b", "button")
+assert "Worker B (worker b) in Atlas (session atlas) on host local" in local_config["description"], local_config
+assert expect(local_bursts, "burst:local:atlas:b", "button")["current"] == "page"
 
 # A session opens its dashboard: Atlas and Beacon share /r/app, each lane names its owners.
 dash = read("dashboard.json")
@@ -218,6 +232,35 @@ expect(voice, "settings-section-voice", "button", "focused")
 expect(voice, "voice-refresh", "button", "disabled")
 expect(voice, "voice-model", "button", "disabled")
 assert voice["voice-model-status"]["name"].startswith("Voice isn’t available in this client."), voice["voice-model-status"]
+
+appearance = read("appearance.json")
+advanced = expect(appearance, "appearance-advanced", "button", "expanded", "focused")
+assert "collapse" in advanced["actions"], advanced
+for font in ("interface", "code"):
+    expect(appearance, f"appearance-{font}-font-family", "text-input")
+expect(appearance, "appearance-font-smoothing", "switch")
+
+notifications = read("notifications.json")
+expect(notifications, "settings-section-notifications", "button", "focused")
+for setting in ("enabled", "notifyAsk", "notifyDone", "notifyMerge"):
+    expect(notifications, f"notifications-{setting}", "switch")
+expect(notifications, "notifications-test", "button")
+
+for picker, values, effect in (
+    ("chat-width", ("comfortable", "wide", "full"), "chat width"),
+    ("interface-font-size", map(str, range(12, 21)), "interface text size"),
+    ("code-font-size", map(str, range(10, 19)), "text size of code blocks and tool output"),
+):
+    anchor = f"appearance-{picker}"
+    options = read(f"{picker}-options.json", modal_anchor=anchor)
+    expect(options, anchor, "button", "expanded")
+    listbox = expect(options, f"{anchor}-options", "list-box")
+    picked = {n["key"]: n for n in nodes(listbox) if n["role"] == "list-box-option"}
+    assert set(picked) == {f"{anchor}-option:{value}" for value in values}, picked
+    for option in picked.values():
+        help_text = option["description"]
+        assert effect in help_text and option["name"] in help_text, option
+        assert "Saved on this device." in help_text, option
 
 print("Headless smoke passed: host-qualified navigation, draft restoration and control metadata.")
 PY

@@ -173,7 +173,7 @@ fn appearance_is_the_first_page_and_its_mode_is_applied_and_saved() {
     assert_eq!(node(&nodes, HEADING).unwrap()["name"], "Appearance");
     let current = node(&nodes, "settings-section-appearance").unwrap();
     assert!(!has_state(&current, "disabled"));
-    assert!(has_state(
+    assert!(!has_state(
         &node(&nodes, "settings-section-connections").unwrap(),
         "disabled"
     ));

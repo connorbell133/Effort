@@ -1,0 +1,19 @@
+{
+  "viewport": [1280, 900],
+  "scroll": { "pageY": 256, "previewY": 96 },
+  "history": {
+    "version": 1,
+    "scope": "desktop",
+    "incidents": [
+      { "code": "electron.renderer-hang", "frame": "electron.window", "build": "1.2.3-dev.9", "count": 3, "firstSeen": 1700000000000, "lastSeen": 1700000000000, "days": [] },
+      { "code": "electron.renderer-crash", "frame": "electron.window", "build": "1.2.3-dev.8", "count": 2, "firstSeen": 1700000000000, "lastSeen": 1700000000000, "days": [] },
+      { "code": "electron.renderer-oom", "frame": "electron.window", "build": "1.2.3-dev.7", "count": 1, "firstSeen": 1700000000000, "lastSeen": 1700000000000, "days": [] },
+      { "code": "electron.renderer-integrity", "frame": "electron.window", "build": "1.2.3-dev.6", "count": 4, "firstSeen": 1700000000000, "lastSeen": 1700000000000, "days": [] },
+      { "code": "electron.renderer-launch-failed", "frame": "electron.window", "build": "1.2.3-dev.5", "count": 5, "firstSeen": 1700000000000, "lastSeen": 1700000000000, "days": [] },
+      { "code": "renderer.error", "frame": "renderer.root", "build": "1.2.3-dev.4", "count": 6, "firstSeen": 1700000000000, "lastSeen": 1700000000000, "days": [] },
+      { "code": "renderer.rejection", "frame": "renderer.root", "build": "1.2.3-dev.3", "count": 7, "firstSeen": 1700000000000, "lastSeen": 1700000000000, "days": [] },
+      { "code": "renderer.boundary", "frame": "renderer.settings", "build": "1.2.3-dev.2", "count": 8, "firstSeen": 1700000000000, "lastSeen": 1700000000000, "days": [] }
+    ],
+    "evictedGroups": 4
+  }
+}

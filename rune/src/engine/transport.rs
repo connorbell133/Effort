@@ -214,6 +214,13 @@ impl Client {
         updates
     }
 
+    /// Read the current observation from the exact peer relay for this device's saved route.
+    pub fn check_connection(&self, host: &str) {
+        if let Some(writer) = self.writers.get(host) {
+            let _ = writer.send(r#"{"connectionCheck":true}"#.into());
+        }
+    }
+
     /// Blocks for the next arrival, for headless checks. `None` when nothing came in time.
     #[allow(dead_code)]
     pub fn wait(&mut self, timeout: Duration) -> Option<Vec<Update>> {
@@ -230,7 +237,11 @@ impl Client {
             Incoming::Line(line) => self.reads.line(&host, &line),
             Incoming::Closed => {
                 self.writers.remove(&host);
-                self.reads.closed(&host)
+                let mut updates = self.reads.closed(&host);
+                if host != "local" {
+                    updates.push(Update::Connection { host, status: None });
+                }
+                updates
             }
             Incoming::Saved(generation, written) => self.reads.saved(generation, written),
         };

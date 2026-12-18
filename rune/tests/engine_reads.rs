@@ -675,3 +675,62 @@ fn changes_are_read_for_the_open_worker_alone_on_its_own_host() {
     assert!(!reads.read_diff(false).0);
     assert!(sent(&mut reads).is_empty());
 }
+
+#[test]
+fn transcript_tool_results_reuse_the_pending_call_id() {
+    use model::transcript_tool::ResultState;
+
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../tests/fixtures/rune/tool-rows.json")).unwrap();
+    let mut reads = Reads::new(["local".into()]);
+    connect(&mut reads, "local", &ALL);
+    let target = Target::worker("local", "Atlas", "block:a");
+    reads.select(target.clone());
+    let pending = id_of(&sent(&mut reads), "transcript.slice");
+    let first = reply(
+        &mut reads,
+        "local",
+        pending,
+        json!({"messages": fixture["messages"]}),
+    );
+    let [
+        Update::Transcript {
+            target: observed,
+            messages,
+        },
+    ] = first.as_slice()
+    else {
+        panic!("expected one transcript for {target:?}: {first:?}");
+    };
+    assert_eq!(observed, &target);
+    let pending = &messages[4];
+    assert_eq!(pending.tool.as_ref().unwrap().result, ResultState::Pending);
+    assert!(messages[3].tool.is_none());
+    assert_eq!(
+        messages[5].tool.as_ref().unwrap().detail(),
+        "Recorded legacy input."
+    );
+
+    reads.line(
+        "local",
+        r#"{"version":1,"event":{"event":"transcript.changed","effort":"Atlas","block":"block:a"}}"#,
+    );
+    let refreshed = id_of(&sent(&mut reads), "transcript.slice");
+    let mut updated = fixture["messages"].clone();
+    updated[4] = fixture["result"].clone();
+    let result = reply(&mut reads, "local", refreshed, json!({"messages": updated}));
+    let [
+        Update::Transcript {
+            target: observed,
+            messages,
+        },
+    ] = result.as_slice()
+    else {
+        panic!("expected one updated transcript for {target:?}: {result:?}");
+    };
+    assert_eq!(observed, &target);
+    assert_eq!(messages[4].id, pending.id);
+    let tool = messages[4].tool.as_ref().unwrap();
+    assert_eq!(tool.result, ResultState::Finished);
+    assert!(tool.detail().ends_with("Found one example phrase."));
+}

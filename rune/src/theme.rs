@@ -616,6 +616,13 @@ pub static WORDMARK: Icon = Icon::svg(
 /// `aspect-[5089/1495] h-5`.
 pub const WORDMARK_SIZE: (f32, f32) = (20.0 * 5089.0 / 1495.0, 20.0);
 
+// `SettingInheritance`'s marker.
+lucide!(
+    LAYERS,
+    "layers",
+    "2",
+    r#"<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/>"#
+);
 lucide!(
     POWER,
     "power",
@@ -658,6 +665,24 @@ lucide!(
     "network",
     "2",
     r#"<rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/>"#
+);
+lucide!(
+    SERVER,
+    "server",
+    "2",
+    r#"<rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><path d="M6 6h.01M6 18h.01"/>"#
+);
+lucide!(
+    REFRESH_CW,
+    "refresh-cw",
+    "2",
+    r#"<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8m0-5v5h-5M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16m5 0H3v5"/>"#
+);
+lucide!(
+    CHEVRONS_LEFT_RIGHT_ELLIPSIS,
+    "chevrons-left-right-ellipsis",
+    "2",
+    r#"<path d="m18 8 4 4-4 4M6 8l-4 4 4 4m3-4h.01M12 12h.01M15 12h.01"/>"#
 );
 lucide!(
     BOT_2,

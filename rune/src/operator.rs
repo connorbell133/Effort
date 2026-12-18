@@ -330,6 +330,7 @@ mod tests {
             host: host.into(),
             id: "Atlas".into(),
             name: "Atlas".into(),
+            label: None,
             kind: SessionKind::Effort,
             workers: vec![],
             inbox: vec![
