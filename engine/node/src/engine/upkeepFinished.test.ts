@@ -1,0 +1,148 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+const root = mkdtempSync(join(tmpdir(), "effort-finished-retire-"));
+process.env.REX_EFFORT_HOME = join(root, "config");
+process.env.REX_EFFORT_STATE = join(root, "state");
+const { defaults, loadState, updateState, workLockPath, acquireLock } = await import("./core.ts");
+const { engineCapabilities, validateEngineRequest } = await import("../shared/engineProtocol.ts");
+const { linearCredential } = await import("../node/linearCredential.ts");
+const { previewUpkeep, applyUpkeep } = await import("./upkeepOperation.ts");
+const guarded = { effort: "Fixture", action: "retire" as const, block: "block:target", exactBlock: true, finishedOnly: true as const };
+const receipt = [{ id: "a".repeat(64), fingerprint: "b".repeat(64) }];
+test.after(() => rmSync(root, { recursive: true, force: true }));
+
+function request(op: string, params: object) {
+  return { version: 1, id: 1, op, params };
+}
+
+test("the owner advertises and accepts only exact reviewed Finished retirement", () => {
+  assert.equal((engineCapabilities as Record<string, unknown>).upkeepFinishedOnly, true);
+  assert.deepEqual(validateEngineRequest(request("upkeep.preview", guarded)).params, guarded);
+  const review = { ...guarded, expected: receipt };
+  assert.deepEqual(validateEngineRequest(request("upkeep.apply", review)).params, review);
+  for (const params of [
+    { ...guarded, finishedOnly: false }, { ...guarded, action: "sweep" }, { ...guarded, exactBlock: false },
+    { ...guarded, block: "target" }, { ...guarded, block: undefined }, { ...guarded, skip: ["other"] },
+  ]) assert.throws(() => validateEngineRequest(request("upkeep.preview", params)), /Invalid engine operation parameters/);
+  for (const expected of [undefined, [], [...receipt, { id: "c".repeat(64), fingerprint: "d".repeat(64) }]]) {
+    assert.throws(() => validateEngineRequest(request("upkeep.apply", { ...guarded, expected })), /Invalid engine operation parameters/);
+  }
+});
+
+function fixture(t: test.TestContext) {
+  const dir = mkdtempSync(join(root, "scenario-")), bin = join(dir, "bin"), blocks = join(dir, "blocks.json");
+  const logs = join(dir, "calls.jsonl"), prs = join(dir, "prs.json"), flip = join(dir, "capture-change.json");
+  mkdirSync(bin);
+  const oldPath = process.env.PATH;
+  process.env.PATH = bin + ":/usr/bin:/bin";
+  t.after(() => { process.env.PATH = oldPath; });
+  t.mock.method(linearCredential, "read", async () => undefined);
+  const state = join(dir, "state", "state.json");
+  const cfg = { ...defaults, name: "Fixture", session: "Fixture", state, archive: join(dir, "archive"),
+    _path: join(dir, "fixture.json"), repos: ["fixture/repo"], orchestrator: "lead" };
+  const worker = (id: string, name = "DEV-77", status = "done", pid = 12) => ({
+    block: { block_id: id, creator_name: "com.superlogical.terminal", label: "Workers/" + name, placement: "detached" },
+    status: { records: [{ app: "claude", state: status, updated_at: "2026-12-16T05:00:00Z" }] },
+    process: { foreground: { cwd: dir, name: "claude", pid } },
+  });
+  const target = worker("block:target");
+  const namesake = worker("block:namesake", "DEV-77", "done", 13);
+  const setBlocks = (rows: unknown[]) => writeFileSync(blocks, JSON.stringify(rows));
+  setBlocks([target, namesake]);
+  writeFileSync(prs, "[]");
+  writeFileSync(join(bin, "rex"), `#!${process.execPath}
+const fs = require("node:fs"), args = process.argv.slice(2);
+const blocks = ${JSON.stringify(blocks)}, logs = ${JSON.stringify(logs)}, flip = ${JSON.stringify(flip)};
+const read = () => JSON.parse(fs.readFileSync(blocks,"utf8"));
+const write = value => fs.writeFileSync(blocks,JSON.stringify(value));
+fs.appendFileSync(logs,JSON.stringify(args)+"\\n");
+if (args[0] === "session" && args[1] === "list") console.log(JSON.stringify({sessions:[{session_id:"session:fixture",label:"Fixture"}]}));
+else if (args[0] === "do") console.log(JSON.stringify({blocks:read(),view:{windows:[]}}));
+else if (args[0] === "capture") { if (fs.existsSync(flip)) { write(JSON.parse(fs.readFileSync(flip,"utf8"))); fs.unlinkSync(flip); } console.log("fixture screen"); }
+else if (args[0] === "block" && args[1] === "close") write(read().filter(row => row.block.block_id !== args.at(-1)));
+else { console.error("unexpected Rex fixture operation"); process.exit(1); }
+`, { mode: 0o700 });
+  writeFileSync(join(bin, "gh"), `#!${process.execPath}
+const fs=require("node:fs"), args=process.argv.slice(2), query = args.find(arg=>arg.startsWith("query="));
+const data=JSON.parse(fs.readFileSync(${JSON.stringify(prs)},"utf8"));
+if (data === "unavailable") process.exit(1);
+if (query?.includes("query($b:")) console.log(JSON.stringify({data:{b:[],c:[]}}));
+else if (query) console.log(JSON.stringify([{data:{search:{nodes:query.includes("reviewDecision")?data.filter(n=>n.state==="OPEN"):data}}}]));
+else process.exit(1);
+`, { mode: 0o700 });
+  const setPRs = (value: unknown) => writeFileSync(prs, JSON.stringify(value));
+  const openPR = { id: "P1", number: 1, url: "https://github.com/fixture/repo/pull/1", title: "DEV-77 review", headRefName: "topic",
+    state: "OPEN", isDraft: true, closedAt: null, updatedAt: "2026-12-16T05:00:00Z", headRefOid: "a".repeat(40), repository: { nameWithOwner: "fixture/repo" } };
+  const closes = () => readFileSync(logs, "utf8").trim().split("\n").map(line => JSON.parse(line)).filter(args => args[0] === "block" && args[1] === "close");
+  const preview = () => previewUpkeep(cfg, guarded);
+  const apply = (selection: typeof receipt) => applyUpkeep(cfg, guarded, selection);
+  return { cfg, target, namesake, worker, setBlocks, setPRs, openPR, closes, preview, apply, flip: (rows: unknown[]) => writeFileSync(flip, JSON.stringify(rows)) };
+}
+
+test("Finished requires its own preview and retires exactly the confirmed block, despite duplicate names", async t => {
+  const f = fixture(t);
+  const preview = await f.preview();
+  assert.equal(preview.resources.length, 1);
+  await assert.rejects(applyUpkeep(f.cfg, guarded), /preview/);
+  const explicit = { effort: guarded.effort, action: guarded.action, block: guarded.block, exactBlock: true };
+  const other = await previewUpkeep(f.cfg, explicit);
+  const unguarded = await f.apply(other.resources);
+  assert.equal(unguarded.resources.some(row => row.status === "applied"), false);
+  assert.deepEqual(f.closes(), []);
+  const result = await f.apply(preview.resources);
+  assert.deepEqual(result.resources.map(row => row.status), ["applied"]);
+  assert.deepEqual(f.closes().map(args => args.at(-1)), [guarded.block]);
+  assert.ok(loadState(f.cfg).archived[guarded.block]);
+  assert.equal(loadState(f.cfg).archived["block:namesake"], undefined);
+});
+
+for (const change of ["working", "identity", "new-pr", "unavailable-pr", "during-capture"] as const) {
+  test(`Finished refuses ${change} after approval`, async t => {
+    const f = fixture(t);
+    const preview = await f.preview();
+    assert.equal(preview.resources.length, 1);
+    if (change === "working") f.setBlocks([f.worker(guarded.block, "DEV-77", "working"), f.namesake]);
+    if (change === "identity") f.setBlocks([f.worker(guarded.block, "DEV-77", "done", 99), f.namesake]);
+    if (change === "new-pr") f.setPRs([f.openPR]);
+    if (change === "unavailable-pr") f.setPRs("unavailable");
+    if (change === "during-capture") f.flip([f.worker(guarded.block, "DEV-77", "working"), f.namesake]);
+    const result = await f.apply(preview.resources);
+    assert.equal(result.resources.some(row => row.status === "applied"), false);
+    assert.deepEqual(f.closes(), []);
+    assert.equal(loadState(f.cfg).archived[guarded.block], undefined);
+  });
+}
+
+test("Finished refuses an active block or a block with an open PR; explicit Stop remains available", async t => {
+  const f = fixture(t);
+  f.setBlocks([f.worker(guarded.block, "DEV-77", "working"), f.namesake]);
+  assert.equal((await f.preview()).resources.length, 0);
+  f.setBlocks([f.target, f.namesake]);
+  f.setPRs([f.openPR]);
+  assert.equal((await f.preview()).resources.length, 0);
+  // In particular, the same ticket/name cannot make a second candidate look safe when the PR association is ambiguous.
+  const second = { ...guarded, block: "block:namesake" };
+  assert.equal((await previewUpkeep(f.cfg, second)).resources.length, 0);
+  const explicit = { effort: guarded.effort, action: guarded.action, block: guarded.block, exactBlock: true };
+  f.setBlocks([f.worker(guarded.block, "DEV-77", "working"), f.namesake]);
+  const preview = await previewUpkeep(f.cfg, explicit);
+  assert.equal(preview.resources.length, 1);
+  const result = await applyUpkeep(f.cfg, explicit, preview.resources);
+  assert.deepEqual(result.resources.map(row => row.status), ["applied"]);
+  assert.deepEqual(f.closes().map(args => args.at(-1)), [guarded.block]);
+});
+
+test("Finished never closes while another owner operation holds its exact work lock", async t => {
+  const f = fixture(t), preview = await f.preview();
+  const release = await acquireLock(workLockPath(f.cfg, guarded.block), true);
+  assert.ok(release);
+  try {
+    const result = await f.apply(preview.resources);
+    assert.equal(result.resources.some(row => row.status === "applied"), false);
+    assert.deepEqual(f.closes(), []);
+  } finally { release(); }
+});
