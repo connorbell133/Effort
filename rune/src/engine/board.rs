@@ -103,6 +103,16 @@ impl Board {
         rows(self.home.as_ref()?)
     }
 
+    pub(super) fn epoch(&self) -> Option<&str> {
+        self.revision
+            .as_ref()
+            .map(|revision| revision.epoch.as_str())
+    }
+
+    pub(super) fn matches_snapshot(&self, home: &Value) -> bool {
+        self.reconnecting.is_none() && self.home.as_ref() == Some(home)
+    }
+
     pub(super) fn snapshot(
         &mut self,
         effort: &str,

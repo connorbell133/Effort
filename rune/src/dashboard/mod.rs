@@ -13,6 +13,7 @@ pub mod home;
 pub mod map;
 mod metrics;
 mod plan;
+pub(crate) mod retire_batch;
 mod view;
 
 use std::collections::{HashMap, HashSet};
@@ -20,9 +21,12 @@ use std::collections::{HashMap, HashSet};
 use serde_json::Value;
 
 pub use view::{actions, archive_dialog, more_menu, page, success_toasts, view_toggle};
-pub(crate) use view::{open_worker_close, worker_close_unavailable};
+pub(crate) use view::{
+    open_sidebar_effort_upkeep, open_worker_close, sidebar_effort_upkeep_unavailable,
+    worker_close_unavailable,
+};
 
-use crate::model::{SessionKind, Status, Target};
+use crate::model::{Selection, SessionKind, Status, Target};
 use archive::{Preview, Resource};
 use home::Home;
 
@@ -76,8 +80,12 @@ pub struct Dashboard {
     pub archive: Option<(Target, Option<Preview>)>,
     /// The exact worker and its displayed Stop/Retire label when its confirmation opened.
     exact_close: Option<crate::worker_actions::CloseTarget>,
+    retire_batch: Option<retire_batch::Batch>,
+    next_retire_batch: u64,
     pub upkeep_action: Upkeep,
     pub upkeep_opener: Option<String>,
+    /// An effort-row preview belongs to its row, while the original route remains open.
+    upkeep_sidebar_origin: Option<Selection>,
     /// Board inputs at dispatch, never reassigned when a response arrives.
     preview_inputs: Option<String>,
     pub upkeep_skip: HashSet<String>,
@@ -93,7 +101,15 @@ pub struct Dashboard {
     /// whichever dialog is open when it lands.
     pub applies: HashMap<(Target, Upkeep), Apply>,
     successes: Vec<Success>,
-    success_focus: Option<(Target, String, Option<Target>)>,
+    success_focus: Option<SuccessFocus>,
+}
+
+/// Restore the opener only while its original navigation context is still present.
+struct SuccessFocus {
+    target: Target,
+    opener: String,
+    worker_origin: Option<Target>,
+    sidebar_origin: Option<Selection>,
 }
 
 /// One effort's Archive: its write until settled, then what came of it.
@@ -125,8 +141,12 @@ impl Dashboard {
     /// Only one dashboard operator popup can own focus. Drafts, submissions and their
     /// receipts remain attached to their original targets when presentation is replaced.
     pub(crate) fn close_operator_popups(&mut self) {
+        if let Some(batch) = &mut self.retire_batch {
+            batch.leave();
+        }
         self.menu = None;
         self.archive = None;
+        self.upkeep_sidebar_origin = None;
         self.burst = None;
         self.checkout_menu = None;
         self.checkout_dialog = None;
@@ -492,6 +512,9 @@ impl Dashboard {
 
     /// A host stopped answering: a preview it gave may no longer hold once it is back.
     pub fn host_left(&mut self, host: &str) {
+        if let Some(batch) = &mut self.retire_batch {
+            batch.host_left(host);
+        }
         if let Some((target, preview)) = &mut self.archive
             && target.host == host
         {

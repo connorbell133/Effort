@@ -524,6 +524,9 @@ impl Shell {
             self.archived_report_update(update);
             self.inspector.receive(update);
             self.live_file_update(update);
+            if self.retire_batch_update(update) {
+                continue;
+            }
             match update {
                 Update::Workers {
                     host,
@@ -662,6 +665,7 @@ impl Shell {
         let Some(live) = &mut self.live else { return };
         let boards = notes::boards(&updates);
         live.apply(&mut self.nav, updates);
+        self.retire_batch_follow_up();
         self.settings_follow_efforts();
         // A board or host change for the open worker: its changes may be different now.
         if before != self.open_worker_state() {
@@ -965,6 +969,7 @@ impl Live {
                 | Update::LiveFile { .. }
                 | Update::Archived { .. }
                 | Update::Preview { .. }
+                | Update::RetireBatchBoard { .. }
                 | Update::BurstProfiles { .. }
                 | Update::BurstChecked { .. }
                 | Update::Diff { .. }

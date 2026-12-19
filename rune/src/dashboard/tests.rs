@@ -1385,8 +1385,7 @@ for line in sys.stdin:
     rt.update(|s, _| s.menu = None);
     rt.frame(0.);
 
-    // A visible multi-selection remains a separate disabled action. It cannot accidentally
-    // become a single close because only one recipient is eligible.
+    // A visible multi-selection must offer one exact set confirmation, without a write.
     rt.update(|s, _| {
         s.worker_selection.choose(
             &other,
@@ -1396,6 +1395,14 @@ for line in sys.stdin:
         )
     });
     rt.frame(0.);
+    assert!(!has_state(
+        &node(
+            &tree(&rt),
+            &Target::session("local", "Fixture").key("worker-selection-retire")
+        )
+        .unwrap(),
+        "disabled"
+    ));
     act(&mut rt, &target.key("row-menu"), Action::Click);
     let multi_close = node(&tree(&rt), &target.key("worker-retire")).unwrap();
     // The renderer reserves the ellipsis for the single-worker confirmation.
@@ -1404,9 +1411,9 @@ for line in sys.stdin:
         multi_close["description"]
             .as_str()
             .unwrap()
-            .contains("Closing multiple workers is not available")
+            .contains("confirmation")
     );
-    assert!(has_state(&multi_close, "disabled"));
+    assert!(!has_state(&multi_close, "disabled"));
     assert!(!local_preview.exists() && writes().is_empty());
     rt.update(|s, _| {
         s.menu = None;
@@ -1622,5 +1629,408 @@ for line in sys.stdin:
     drop(narrow);
     for path in [log, local_preview, peer_preview, peer_log, agent_preview] {
         let _ = std::fs::remove_file(path);
+    }
+}
+
+#[test]
+fn sidebar_retire_selected_fences_exact_receipts_and_keeps_finished_disabled() {
+    use crate::Shell;
+    use crate::tests::{act, has_state, node, read, tree, window_sized};
+    use rune::a11y::Action;
+    const RELAY: &str = r#"
+import json, os, sys
+log, mode = sys.argv[1:]
+blocks = ['block:first', 'block:second']
+def resource(block):
+    return {'id': ('a' if block == blocks[0] else 'b')*64, 'fingerprint': ('f' if block == blocks[0] else 'e')*64}
+def emit(frame): print(json.dumps(frame), flush=True)
+def apply_count():
+    return len(open(log).readlines()) if os.path.exists(log) else 0
+emit({'version':1,'engine':'typescript','link':'up'})
+for line in sys.stdin:
+    frame=json.loads(line)
+    op, params=frame['op'], frame.get('params',{})
+    if op=='ping':
+        emit({'id':frame['id'],'result':{'runtime':'typescript','protocol':{'version':1,'operations':['portfolio','board','transcript.slice','upkeep.preview','upkeep.apply']}}})
+        continue
+    if op=='portfolio': result=[{'name':'Synthetic batch','effort':True,'live':True}]
+    elif op=='board':
+        count=apply_count()
+        first={'id':blocks[0],'name':'First worker','role':'agent','state':'done'}
+        second={'id':blocks[1],'name':'Second worker','role':'agent','state':'done'}
+        if count and mode=='active': second['state']='working'
+        if count and mode=='renamed': second['name']='Changed worker'
+        if count and mode=='new-pr': second['prs']=[{'state':'open'}]
+        if mode=='new-pr': second['verdict']={'verdict':'accepted'}
+        rows=[first, second] if count == 0 or mode in ['stale','unknown'] else [second]
+        result={'host':'local','name':'Synthetic batch','blocks':rows,
+                'revision':{'host':'local','epoch':'changed' if count and mode=='epoch' else 'owner-batch','sequence':count,'observedAt':'2026-12-18T00:00:00.000Z'}}
+        with open(log+'.boards','a') as out: out.write(str(count)+'\n')
+    elif op=='transcript.slice': result={'messages':[]}
+    elif op=='upkeep.preview':
+        block=params['block']
+        assert params=={'effort':'Synthetic batch','action':'retire','block':block,'exactBlock':True} and block in blocks
+        with open(log+'.preview','a') as out: out.write(json.dumps(params)+'\n')
+        result={'lines':['would retire '+block],'resources':[] if mode=='noop' and block==blocks[0] else [dict(resource(block),label=block)]}
+    elif op=='upkeep.apply':
+        block=params['block']; count=apply_count()
+        assert block==blocks[count], (block,count)
+        assert params=={'effort':'Synthetic batch','action':'retire','block':block,'exactBlock':True,'expected':[resource(block)]}
+        with open(log,'a') as out: out.write(json.dumps(params)+'\n')
+        status='unknown' if mode in ['unknown','unknown-recovery'] else ('stale' if mode=='stale' and count==0 else 'applied')
+        result={'lines':['close '+block],'resources':[{'id':resource(block)['id'],'label':block,'status':status}]}
+    else: raise ValueError(op)
+    emit({'version':1,'id':frame['id'],'result':result})
+"#;
+    fn wait(rt: &mut rune::Runtime<Shell>, what: &str, done: impl Fn(&[Value]) -> bool) {
+        let start = std::time::Instant::now();
+        loop {
+            rt.update(|s, tx| {
+                s.poll(start.elapsed().as_secs_f64(), tx);
+            });
+            rt.frame(0.0);
+            if done(&tree(rt)) {
+                return;
+            }
+            assert!(start.elapsed().as_secs() < 20, "never saw {what}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+    for (mode, writes_expected) in [
+        ("success", 2),
+        ("stale", 2),
+        ("unknown", 1),
+        ("unknown-recovery", 1),
+        ("active", 2),
+        ("new-pr", 2),
+        ("renamed", 1),
+        ("epoch", 1),
+        ("noop", 0),
+    ] {
+        let log = std::env::temp_dir().join(format!(
+            "rune-sidebar-retire-batch-{}-{mode}",
+            std::process::id()
+        ));
+        let previews = std::path::PathBuf::from(format!("{}.preview", log.display()));
+        let boards = std::path::PathBuf::from(format!("{}.boards", log.display()));
+        let journal = std::path::PathBuf::from(format!("{}.journal", log.display()));
+        for path in [&log, &previews, &boards, &journal] {
+            let _ = std::fs::remove_file(path);
+        }
+        let writes = || {
+            std::fs::read_to_string(&log)
+                .unwrap_or_default()
+                .lines()
+                .map(|line| serde_json::from_str::<Value>(line).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let scope = Target::session("local", "Synthetic batch");
+        let first = Target::worker("local", "Synthetic batch", "block:first");
+        let second = Target::worker("local", "Synthetic batch", "block:second");
+        let key = |purpose: &str| scope.key(&format!("worker-retire-batch-{purpose}"));
+        let mut rt = window_sized((1280., 820.));
+        rt.update(|s, _| {
+            s.connect(
+                vec![(
+                    "local".into(),
+                    ["python3", "-c", RELAY, log.to_str().unwrap(), mode]
+                        .map(String::from)
+                        .to_vec(),
+                )],
+                std::sync::Arc::new(|| {}),
+            );
+            if mode == "unknown-recovery" {
+                s.live
+                    .as_mut()
+                    .unwrap()
+                    .client
+                    .use_journal(journal.clone())
+                    .unwrap();
+            }
+            s.sidebar.scope = Some(crate::sidebar::Scope::Other);
+            s.history.set_folder(scope.key("session"), true);
+        });
+        // The live sidebar defaults to Active and folds completed workers. Their
+        // actual Board-derived count must appear before either action is exercised.
+        wait(&mut rt, "synthetic exact owner Board", |nodes| {
+            node(nodes, &scope.key("bursts-rest")).is_some_and(|row| row["name"] == "Completed (2)")
+        });
+        // Even an exact-write-capable owner must not expose Retire Finished:
+        // its explicit block operation does not atomically require finished work.
+        act(&mut rt, &scope.key("bursts-menu"), Action::Click);
+        let finished_key = scope.key("bursts-retire-finished");
+        let finished = node(&tree(&rt), &finished_key).unwrap();
+        assert_eq!(finished["name"], "Retire finished (2)");
+        assert!(has_state(&finished, "disabled"));
+        assert!(
+            finished["description"]
+                .as_str()
+                .unwrap()
+                .contains("owner must verify finished eligibility")
+        );
+        assert!(!rt.accessibility_action(&finished_key, Action::Click, None));
+        assert!(!previews.exists() && writes().is_empty());
+        crate::tests::press(&mut rt, rune::Key::Escape);
+        act(&mut rt, &scope.key("bursts-rest"), Action::Click);
+        let nodes = tree(&rt);
+        assert!(node(&nodes, &first.key("worker")).is_some());
+        assert!(node(&nodes, &second.key("worker")).is_some());
+        rt.update(|s, _| {
+            s.worker_selection.begin_selecting(&scope);
+            s.worker_selection.choose(
+                &first,
+                None,
+                &["block:first".into(), "block:second".into()],
+                false,
+            );
+            s.worker_selection.choose(
+                &second,
+                None,
+                &["block:first".into(), "block:second".into()],
+                false,
+            );
+        });
+        rt.frame(0.);
+        if matches!(mode, "success" | "unknown-recovery") {
+            // Context menu and footer both use the frozen explicit selection. Cancel
+            // the first review, preserving the selection for a second approval.
+            if mode == "success" {
+                act(&mut rt, &first.key("row-menu"), Action::Click);
+                let menu = node(&tree(&rt), &first.key("worker-retire")).unwrap();
+                assert_eq!(menu["name"], "Retire 2 selected");
+                assert!(!has_state(&menu, "disabled"));
+                act(&mut rt, &first.key("worker-retire"), Action::Click);
+            } else {
+                act(
+                    &mut rt,
+                    &scope.key("worker-selection-retire"),
+                    Action::Click,
+                );
+            }
+            wait(&mut rt, "selected previews", |nodes| {
+                node(nodes, &key("confirm")).is_some_and(|confirm| !has_state(&confirm, "disabled"))
+            });
+            assert!(writes().is_empty());
+            act(&mut rt, &key("cancel"), Action::Click);
+            assert!(node(&tree(&rt), &key("dialog")).is_none());
+            assert!(read(&mut rt, |s| s.worker_selection.contains(&first)
+                && s.worker_selection.contains(&second)));
+        }
+        act(
+            &mut rt,
+            &scope.key("worker-selection-retire"),
+            Action::Click,
+        );
+        assert_eq!(
+            node(&tree(&rt), &key("dialog")).unwrap()["name"],
+            "Retire 2 blocks?"
+        );
+        for target in [&first, &second] {
+            let row = node(
+                &tree(&rt),
+                &crate::model::item_key(
+                    "worker-retire-batch-recipient",
+                    &scope,
+                    target.worker.as_deref().unwrap(),
+                ),
+            )
+            .unwrap();
+            assert!(
+                row["description"]
+                    .as_str()
+                    .unwrap()
+                    .contains(target.worker.as_deref().unwrap())
+            );
+        }
+        if mode == "noop" {
+            wait(&mut rt, "both previews", |_| {
+                std::fs::read_to_string(&previews).is_ok_and(|data| data.lines().count() == 2)
+            });
+            assert!(has_state(
+                &node(&tree(&rt), &key("confirm")).unwrap(),
+                "disabled"
+            ));
+            act(&mut rt, &key("cancel"), Action::Click);
+        } else {
+            wait(&mut rt, "exact set ready for one approval", |nodes| {
+                node(nodes, &key("confirm")).is_some_and(|confirm| !has_state(&confirm, "disabled"))
+            });
+            assert!(writes().is_empty());
+            act(&mut rt, &key("confirm"), Action::Click);
+            wait(&mut rt, "scoped terminal batch outcome", |nodes| {
+                node(nodes, &key("cancel")).is_some_and(|button| {
+                    button["name"] == "Close" && !has_state(&button, "disabled")
+                })
+            });
+            // An explicit close can still target the exact reviewed worker after
+            // it becomes active or gets a PR. A changed identity/epoch stops it.
+            if matches!(mode, "success" | "active" | "new-pr") {
+                assert_eq!(
+                    node(&tree(&rt), &key("dialog")).unwrap()["name"],
+                    "Retired 2 blocks"
+                );
+                assert!(!read(&mut rt, |s| s.worker_selection.contains(&first)
+                    || s.worker_selection.contains(&second)));
+            } else {
+                assert!(
+                    node(&tree(&rt), &key("dialog")).unwrap()["name"]
+                        .as_str()
+                        .unwrap()
+                        .contains("Could not close")
+                );
+            }
+            let second_row = node(
+                &tree(&rt),
+                &crate::model::item_key("worker-retire-batch-recipient", &scope, "block:second"),
+            )
+            .unwrap();
+            if writes_expected == 1 {
+                assert!(
+                    second_row["description"]
+                        .as_str()
+                        .unwrap()
+                        .contains("Not sent")
+                );
+            }
+            if matches!(mode, "unknown" | "unknown-recovery") {
+                assert!(read(&mut rt, |s| s
+                    .live
+                    .as_ref()
+                    .unwrap()
+                    .client
+                    .submissions()
+                    .iter()
+                    .any(|entry| entry.params["block"] == "block:first"
+                        && matches!(
+                            entry.state,
+                            crate::engine::recovery::State::InspectStatus
+                        ))));
+            }
+            act(&mut rt, &key("cancel"), Action::Click);
+            assert!(node(&tree(&rt), &key("dialog")).is_none());
+        }
+        if mode == "unknown-recovery" {
+            let original = read(&mut rt, |s| {
+                s.live
+                    .as_ref()
+                    .unwrap()
+                    .client
+                    .submissions()
+                    .iter()
+                    .find(|entry| {
+                        entry.host == "local"
+                            && entry.params["effort"] == scope.session
+                            && entry.params["block"] == "block:first"
+                    })
+                    .unwrap()
+                    .clone()
+            });
+            let recovery =
+                crate::model::item_key("worker-retire-recovery-dismiss", &first, &original.id);
+            // Real owner Board now omits the worker whose reply was lost, although the
+            // second selected worker remains. Recovery must not depend on its old row.
+            rt.update(|s, _| {
+                let updates = s.live.as_mut().unwrap().client.refresh_board(&scope);
+                s.apply(updates);
+            });
+            wait(
+                &mut rt,
+                "owner now reports only the second worker",
+                |nodes| {
+                    node(nodes, &first.key("worker")).is_none()
+                        && node(nodes, &second.key("worker")).is_some()
+                },
+            );
+            assert!(read(&mut rt, |s| s.nav.worker(&first).is_none()
+                && s.nav.worker(&second).is_some()));
+            let action = node(&tree(&rt), &recovery)
+                .expect("unresolved exact receipt remains accessible after closing the batch");
+            assert!(
+                action["description"]
+                    .as_str()
+                    .unwrap()
+                    .contains("block:first in Synthetic batch on host local")
+            );
+            assert_eq!(writes().len(), 1);
+            // Drop this window and reload its actual durable journal into a new client,
+            // while the owner still reports the first worker absent.
+            drop(rt);
+            rt = window_sized((1280., 820.));
+            rt.update(|s, _| {
+                s.connect(
+                    vec![(
+                        "local".into(),
+                        ["python3", "-c", RELAY, log.to_str().unwrap(), mode]
+                            .map(String::from)
+                            .to_vec(),
+                    )],
+                    std::sync::Arc::new(|| {}),
+                );
+                s.live
+                    .as_mut()
+                    .unwrap()
+                    .client
+                    .use_journal(journal.clone())
+                    .unwrap();
+            });
+            wait(
+                &mut rt,
+                "original exact recovery receipt after restart",
+                |nodes| node(nodes, &recovery).is_some(),
+            );
+            assert!(read(&mut rt, |s| s
+                .live
+                .as_ref()
+                .unwrap()
+                .client
+                .submissions()
+                .iter()
+                .any(|entry| entry.id == original.id
+                    && entry.host == original.host
+                    && entry.op == original.op
+                    && entry.params == original.params
+                    && entry.digest == original.digest
+                    && matches!(
+                        entry.state,
+                        crate::engine::recovery::State::InspectStatus
+                    ))));
+            assert_eq!(writes().len(), 1, "restarting never resends a close");
+            act(&mut rt, &recovery, Action::Click);
+            wait(
+                &mut rt,
+                "explicit inspection dismissal persisted without replay",
+                |nodes| {
+                    node(nodes, &recovery).is_none()
+                        && std::fs::read_to_string(&journal)
+                            .ok()
+                            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                            .is_some_and(|entries| {
+                                entries.as_array().is_some_and(|entries| entries.is_empty())
+                            })
+                },
+            );
+            assert!(read(&mut rt, |s| s
+                .live
+                .as_ref()
+                .unwrap()
+                .client
+                .submissions()
+                .iter()
+                .all(|entry| entry.id != original.id)));
+            assert_eq!(writes().len(), 1);
+        }
+        let sent = writes();
+        assert_eq!(sent.len(), writes_expected, "{mode}: {sent:?}");
+        if writes_expected == 2 {
+            let observed = std::fs::read_to_string(&boards).unwrap();
+            assert!(
+                observed.lines().any(|count| count == "1"),
+                "post-receipt Board must be read before the next exact apply"
+            );
+        }
+        drop(rt);
+        for path in [&log, &previews, &boards, &journal] {
+            let _ = std::fs::remove_file(path);
+        }
     }
 }

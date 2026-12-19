@@ -257,6 +257,33 @@ fn upkeep_unavailable(s: &Shell, target: &Target, action: Upkeep) -> Option<&'st
     }
 }
 
+/// The sidebar always opens the exact effort's preview, not the currently visible conversation.
+/// The engine must still offer the preview and apply operations backed by a current Board.
+pub(crate) fn sidebar_effort_upkeep_unavailable(
+    s: &Shell,
+    target: &Target,
+    action: Upkeep,
+) -> Option<&'static str> {
+    let Some(live) = &s.live else {
+        return Some(UNAVAILABLE);
+    };
+    if target.worker.is_some() || !matches!(action, Upkeep::Sweep | Upkeep::Archive) {
+        return Some("This action is only available for an effort.");
+    }
+    let Some(listing) = s.dashboard.listing(target).filter(|row| row.effort) else {
+        return Some("The owner no longer lists this effort.");
+    };
+    // Sweep requires a live session. Archive can close an effort whose session already ended.
+    if action == Upkeep::Sweep && !listing.live {
+        return Some("Sweep requires a live effort session.");
+    }
+    // The current native preview adapter needs a Ready link, even for Archive.
+    if live.client.usable(&target.host, "upkeep.preview", true) == Err("unavailable") {
+        return Some("This host is unavailable for upkeep.");
+    }
+    upkeep_unavailable(s, target, action)
+}
+
 /// Only the owner Board that still describes this exact visible worker may supply its close
 /// preview. The same negotiated read/apply and journal requirements apply as for upkeep.
 pub(crate) fn worker_close_unavailable(
@@ -300,6 +327,35 @@ pub(crate) fn open_worker_close(
     s.menu = None;
     s.close_drawer(tx);
     open_upkeep_preview(s, tx, target, Upkeep::Retire, &opener);
+}
+
+/// Resolve the sidebar menu's owner again at activation. Leave the current route and draft
+/// in place, exactly as the renderer's sidebar-owned UpkeepDialog does.
+pub(crate) fn open_sidebar_effort_upkeep(
+    s: &mut Shell,
+    tx: &mut Tx,
+    target: &Target,
+    action: Upkeep,
+) {
+    if s.menu.as_ref() != Some(target)
+        || sidebar_effort_upkeep_unavailable(s, target, action).is_some()
+        || !s
+            .nav
+            .session(&target.host, &target.session)
+            .is_some_and(|row| row.kind == SessionKind::Effort)
+    {
+        return;
+    }
+    let opener = if s.sidebar.drawer_open {
+        "sidebar-toggle".to_owned()
+    } else {
+        target.key("session")
+    };
+    let origin = s.nav.selection.clone();
+    s.menu = None;
+    s.close_drawer(tx);
+    open_upkeep_preview(s, tx, target, action, &opener);
+    s.dashboard.upkeep_sidebar_origin = Some(origin);
 }
 
 fn open_upkeep(s: &mut Shell, tx: &mut Tx, target: &Target, action: Upkeep, opener: &str) {
@@ -1386,6 +1442,9 @@ fn lane_row(
 /// disk, and the confirmation it binds. Confirm's description names exactly what it sends, or why
 /// the preview confirms nothing now; what came of it is this dialog's effort's alone.
 pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
+    if let Some(batch) = super::retire_batch::dialog(s, p) {
+        return Some(batch);
+    }
     let (target, preview) = s.dashboard.archive.as_ref()?;
     if target.worker.is_some() {
         return s
@@ -1402,11 +1461,7 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
         .upkeep_opener
         .clone()
         .unwrap_or_else(|| target.key("dashboard-more"));
-    let shown = s
-        .nav
-        .open_target()
-        .cloned()
-        .unwrap_or_else(|| target.clone());
+    let sidebar_origin = s.dashboard.upkeep_sidebar_origin.as_ref();
     let close_to = opener.clone();
     let frame = col()
         .key(dialog_key(target, action, "dialog"))
@@ -1418,6 +1473,7 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
         ))
         .modal_tx(true, move |s: &mut Shell, tx: &mut Tx| {
             s.dashboard.archive = None;
+            s.dashboard.upkeep_sidebar_origin = None;
             tx.focus(close_to.clone(), false);
         })
         .w(512.0)
@@ -1441,10 +1497,14 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
                 .key(dialog_key(target,action,"description")).font(SM).color(p.muted).wrap(),
         );
     let mut panel = col().padding(24.0).gap(16.0).child(header);
-    let request = s
-        .nav
-        .open_target()
-        .and_then(|t| s.dashboard.archive_request(t));
+    let request = match sidebar_origin {
+        Some(origin) if origin == &s.nav.selection => s.dashboard.archive_request(target),
+        Some(_) => Some(Err(archive::Refusal::OtherEffort)),
+        None => s
+            .nav
+            .open_target()
+            .and_then(|t| s.dashboard.archive_request(t)),
+    };
     let d = &s.dashboard;
     // Only this effort's own Archive: another effort's answer never shows here.
     let none = super::Apply::default();
@@ -1618,13 +1678,21 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
     let suffix = if live { "" } else { UNAVAILABLE };
     let sending = a.id.is_some();
     let checkout_unsettled = super::checkout_actions::unsettled(s, target);
+    let unavailable = if sidebar_origin.is_some() {
+        sidebar_effort_upkeep_unavailable(s, target, action)
+    } else {
+        upkeep_unavailable(s, target, action)
+    };
     let ready = live
         && !sending
         && checkout_unsettled.is_none()
         && (!matches!(action, Upkeep::Sweep | Upkeep::Retire) || plan_count > 0)
-        && upkeep_unavailable(s, target, action).is_none()
+        && unavailable.is_none()
         && matches!(request, Some(Ok(_)));
     let confirm_note = match &request {
+        _ if sidebar_origin.is_some() && unavailable.is_some() && !sending => {
+            format!("{} Nothing is sent.", unavailable.unwrap_or_default())
+        }
         _ if sending && a.failure.is_none() => format!(
             "{} {} on host {}: waiting for the engine. Nothing else is sent.",
             action.busy(),
@@ -1692,6 +1760,7 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
     let cancel_to = opener.clone();
     let cancel = move |s: &mut Shell, tx: &mut Tx| {
         s.dashboard.archive = None;
+        s.dashboard.upkeep_sidebar_origin = None;
         tx.focus(cancel_to.clone(), false);
     };
     let footer = footer(
@@ -1703,6 +1772,7 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
                 row()
                     .key(dialog_key(target, action, "cancel"))
                     .role("button")
+                    .press_on_return()
                     .label(if action == Upkeep::Doctor {
                         "Close"
                     } else {
@@ -1740,10 +1810,11 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
                 })
             }))
             .children((action != Upkeep::Doctor).then(|| {
-                let shown = shown.clone();
+                let shown = target.clone();
                 let button = row()
                     .key(dialog_key(target, action, "confirm"))
                     .role("button")
+                    .press_on_return()
                     .label(confirm_label.clone())
                     .description(confirm_note)
                     .focusable(true)
@@ -2211,7 +2282,7 @@ fn upkeep_plan_view(
 }
 
 /// `dialog-backdrop`: --background at 64 % (dark) over blur(4px), the popup centred on it.
-fn overlay(popup: El, action: Upkeep, p: &Palette) -> El {
+pub(super) fn overlay(popup: El, action: Upkeep, p: &Palette) -> El {
     col()
         .key(format!("{}-overlay", action.prefix()))
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
@@ -2241,9 +2312,13 @@ pub(super) fn small_dialog_button(key: String, label: &str, about: &str, p: &Pal
 /// Success follows the owner operation as a scoped top-right toast, rather than retaining
 /// the preview indefinitely. The result item IDs stay stable across the layout change.
 pub fn success_toasts(s: &Shell, p: &Palette) -> Option<El> {
+    let recovery = super::retire_batch::recovery_card(s, p);
     let mut checkout_cards = super::checkout_actions::success_cards(s, p);
     checkout_cards.extend(super::burst::success_cards(s, p));
-    if checkout_cards.is_empty() && !s.dashboard.successes.iter().any(|toast| toast.visible) {
+    if recovery.is_none()
+        && checkout_cards.is_empty()
+        && !s.dashboard.successes.iter().any(|toast| toast.visible)
+    {
         return None;
     }
     let reserved = checkout_cards.len().min(3);
@@ -2252,6 +2327,7 @@ pub fn success_toasts(s: &Shell, p: &Palette) -> Option<El> {
         .pin(None, Some(85.0), Some(32.0), None)
         .w(360.0)
         .gap(8.0)
+        .children(recovery)
         .children(checkout_cards.into_iter().take(3));
     for toast in s
         .dashboard
