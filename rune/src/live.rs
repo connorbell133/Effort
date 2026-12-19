@@ -611,6 +611,7 @@ impl Shell {
                     session,
                     block,
                     action,
+                    finished_only: false,
                     lines,
                     resources,
                 } => self.dashboard.previewed_upkeep(
@@ -628,6 +629,7 @@ impl Shell {
                             session,
                             block,
                             action,
+                            finished_only: false,
                         },
                     code,
                 } => self.dashboard.preview_failed_upkeep(

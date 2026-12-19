@@ -132,6 +132,7 @@ pub enum Read {
         session: String,
         block: Option<String>,
         action: &'static str,
+        finished_only: bool,
     },
     Profiles {
         session: String,
@@ -434,6 +435,7 @@ pub enum Update {
         session: String,
         block: Option<String>,
         action: &'static str,
+        finished_only: bool,
         lines: Vec<String>,
         resources: Vec<PreviewResource>,
     },
@@ -488,6 +490,8 @@ struct Link {
     version: u8,
     operations: Vec<String>,
     app_audience: bool,
+    /// Negotiated owner-side conditional exact-retirement contract.
+    upkeep_finished_only: bool,
     archive_transcript_scope: bool,
     peer_setup: Option<bool>,
     peer_setup_read: Option<(u64, connections::Selector)>,
@@ -862,6 +866,7 @@ impl Reads {
                 session,
                 block,
                 action,
+                finished_only,
             } => {
                 let dry = if *action == "doctor" {
                     diagnosis(result).map(|lines| (lines, vec![]))
@@ -873,6 +878,7 @@ impl Reads {
                     session: session.clone(),
                     block: block.clone(),
                     action,
+                    finished_only: *finished_only,
                     lines,
                     resources,
                 })
@@ -1216,6 +1222,7 @@ impl Reads {
     fn negotiate(&mut self, host: &str, result: &Value) -> Vec<Update> {
         let link = self.links.get_mut(host).expect("caller found the host");
         link.project_owner = None;
+        link.upkeep_finished_only = false;
         link.epoch = link.ping.take().expect("only a discovery ping negotiates");
         let protocol = &result["protocol"];
         let operations = protocol["operations"].as_array().and_then(|ops| {
@@ -1236,6 +1243,7 @@ impl Reads {
                 link.archive_transcript_scope =
                     host == "local" || result["archiveTranscriptScope"] == true;
                 link.operations = operations.unwrap_or_default();
+                link.upkeep_finished_only = protocol["upkeepFinishedOnly"] == true;
                 link.peer_setup = Some(host != "local" && result["peerSetupStatus"] == true);
                 link.app_audience = protocol["audiences"]
                     .as_array()
@@ -1486,12 +1494,45 @@ impl Reads {
 
     /// Reads Archive's dry run for `session` on `host`, as the dashboard's dialog asks.
     pub fn read_preview(&mut self, target: &Target, action: &'static str) -> Vec<Update> {
+        self.read_retire_preview(target, action, false)
+    }
+
+    pub fn finished_retire_epoch(&self, host: &str) -> Option<u64> {
+        let link = self.links.get(host)?;
+        (link.status == HostStatus::Ready
+            && link.version == 1
+            && link.upkeep_finished_only
+            && ["upkeep.preview", "upkeep.apply"]
+                .iter()
+                .all(|op| link.operations.iter().any(|got| got == op)))
+        .then_some(link.epoch)
+    }
+
+    pub fn read_finished_preview(&mut self, target: &Target) -> Vec<Update> {
+        self.read_retire_preview(target, "retire", true)
+    }
+
+    fn read_retire_preview(
+        &mut self,
+        target: &Target,
+        action: &'static str,
+        finished_only: bool,
+    ) -> Vec<Update> {
         let host = &target.host;
         let read = Read::Preview {
             session: target.session.clone(),
             block: target.worker.clone(),
             action,
+            finished_only,
         };
+        if finished_only {
+            if target.worker.is_none() {
+                return vec![failed(host, read, "invalid_params")];
+            }
+            if self.finished_retire_epoch(host).is_none() {
+                return vec![failed(host, read, "unsupported_operation")];
+            }
+        }
         if target
             .worker
             .as_ref()
@@ -1736,11 +1777,15 @@ impl Reads {
                 session,
                 block,
                 action,
+                finished_only,
             } => {
                 let mut params = json!({"effort": session, "action": action});
                 if let Some(block) = block {
                     params["block"] = json!(block);
                     params["exactBlock"] = json!(true);
+                }
+                if *finished_only {
+                    params["finishedOnly"] = json!(true);
                 }
                 params
             }

@@ -1651,7 +1651,9 @@ for line in sys.stdin:
     frame=json.loads(line)
     op, params=frame['op'], frame.get('params',{})
     if op=='ping':
-        emit({'id':frame['id'],'result':{'runtime':'typescript','protocol':{'version':1,'operations':['portfolio','board','transcript.slice','upkeep.preview','upkeep.apply']}}})
+        protocol={'version':1,'operations':['portfolio','board','transcript.slice','upkeep.preview','upkeep.apply']}
+        if mode not in ['success','unknown-recovery','unsupported']: protocol['upkeepFinishedOnly']=True
+        emit({'id':frame['id'],'result':{'runtime':'typescript','protocol':protocol}})
         continue
     if op=='portfolio': result=[{'name':'Synthetic batch','effort':True,'live':True}]
     elif op=='board':
@@ -1668,13 +1670,17 @@ for line in sys.stdin:
     elif op=='transcript.slice': result={'messages':[]}
     elif op=='upkeep.preview':
         block=params['block']
-        assert params=={'effort':'Synthetic batch','action':'retire','block':block,'exactBlock':True} and block in blocks
+        expected={'effort':'Synthetic batch','action':'retire','block':block,'exactBlock':True}
+        if mode not in ['success','unknown-recovery','unsupported']: expected['finishedOnly']=True
+        assert params==expected and block in blocks
         with open(log+'.preview','a') as out: out.write(json.dumps(params)+'\n')
         result={'lines':['would retire '+block],'resources':[] if mode=='noop' and block==blocks[0] else [dict(resource(block),label=block)]}
     elif op=='upkeep.apply':
         block=params['block']; count=apply_count()
         assert block==blocks[count], (block,count)
-        assert params=={'effort':'Synthetic batch','action':'retire','block':block,'exactBlock':True,'expected':[resource(block)]}
+        expected={'effort':'Synthetic batch','action':'retire','block':block,'exactBlock':True,'expected':[resource(block)]}
+        if mode not in ['success','unknown-recovery','unsupported']: expected['finishedOnly']=True
+        assert params==expected
         with open(log,'a') as out: out.write(json.dumps(params)+'\n')
         status='unknown' if mode in ['unknown','unknown-recovery'] else ('stale' if mode=='stale' and count==0 else 'applied')
         result={'lines':['close '+block],'resources':[{'id':resource(block)['id'],'label':block,'status':status}]}
@@ -1700,6 +1706,7 @@ for line in sys.stdin:
         ("stale", 2),
         ("unknown", 1),
         ("unknown-recovery", 1),
+        ("unsupported", 0),
         ("active", 1),
         ("new-pr", 1),
         ("epoch", 1),
@@ -1753,6 +1760,26 @@ for line in sys.stdin:
         wait(&mut rt, "synthetic exact owner Board", |nodes| {
             node(nodes, &scope.key("bursts-rest")).is_some_and(|row| row["name"] == "Completed (2)")
         });
+        if mode == "unsupported" {
+            act(&mut rt, &scope.key("bursts-menu"), Action::Click);
+            let nodes = tree(&rt);
+            let menu = node(&nodes, &scope.key("bursts-retire-finished")).unwrap();
+            assert_eq!(menu["name"], "Retire finished (2)");
+            assert!(has_state(&menu, "disabled"));
+            assert!(
+                menu["description"]
+                    .as_str()
+                    .unwrap()
+                    .contains("does not support checking")
+            );
+            assert!(writes().is_empty());
+            assert!(!previews.exists());
+            drop(rt);
+            for path in [&log, &previews, &boards, &journal] {
+                let _ = std::fs::remove_file(path);
+            }
+            continue;
+        }
         if matches!(mode, "success" | "unknown-recovery") {
             act(&mut rt, &scope.key("bursts-rest"), Action::Click);
             let nodes = tree(&rt);

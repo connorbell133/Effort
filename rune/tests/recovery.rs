@@ -1390,3 +1390,74 @@ fn pending_remote_project_write_cannot_cross_a_reconnection() {
     assert!(matches!(state(&reads, &id), State::Refused(_)));
     assert!(sent(&mut reads).is_empty());
 }
+
+#[test]
+fn guarded_retirement_cannot_dispatch_to_an_unnegotiated_or_replaced_owner() {
+    use engine::recovery::Store;
+    fn connect_guarded(reads: &mut Reads, supported: bool) {
+        reads.line("local", UP);
+        let ping = sent(reads).pop().unwrap().1;
+        let mut operations = OPS.to_vec();
+        operations.push("upkeep.preview");
+        let mut protocol = json!({"version":1, "operations":operations});
+        if supported {
+            protocol["upkeepFinishedOnly"] = json!(true);
+        }
+        reply(
+            reads,
+            "local",
+            &ping,
+            json!({"runtime":"typescript","protocol":protocol}),
+        );
+        sent(reads);
+    }
+    let journal = Journal::new("held-guarded-retire");
+    let mut reads = Reads::new(["local".into()]);
+    let (send, saved) = std::sync::mpsc::channel();
+    reads
+        .use_store(journal.0.clone(), Store::Background(send))
+        .unwrap();
+    connect_guarded(&mut reads, false);
+    let params = json!({"effort":"Atlas","action":"retire","block":"block:a","exactBlock":true,
+        "expected":[{"id":"a".repeat(64),"fingerprint":"f".repeat(64)}],"finishedOnly":true});
+    assert_eq!(
+        reads.submit("local", "upkeep.apply", params.clone()),
+        Err(Rejected::NotSent("unsupported_operation"))
+    );
+    assert!(reads.submissions().is_empty() && sent(&mut reads).is_empty());
+    reads.closed("local");
+    connect_guarded(&mut reads, true);
+    let epoch = reads.finished_retire_epoch("local").unwrap();
+    let id = reads
+        .submit("local", "upkeep.apply", params.clone())
+        .unwrap();
+    let (generation, _) = saved.recv_timeout(Duration::from_secs(1)).unwrap();
+    assert!(
+        reads
+            .submissions()
+            .iter()
+            .any(|entry| entry.id == id && entry.params["finishedOnly"] == true)
+    );
+    assert!(sent(&mut reads).is_empty());
+    reads.closed("local");
+    connect_guarded(&mut reads, true);
+    assert_ne!(reads.finished_retire_epoch("local"), Some(epoch));
+    reads.saved(generation, true);
+    assert!(matches!(state(&reads, &id), State::Refused(_)));
+    assert!(sent(&mut reads).is_empty());
+
+    // An ordinary reviewed explicit close still works on an older owner.
+    reads.closed("local");
+    connect_guarded(&mut reads, false);
+    let mut selected = params;
+    selected.as_object_mut().unwrap().remove("finishedOnly");
+    let next = reads
+        .submit("local", "upkeep.apply", selected.clone())
+        .unwrap();
+    let (generation, _) = saved.recv_timeout(Duration::from_secs(1)).unwrap();
+    reads.saved(generation, true);
+    assert!(matches!(state(&reads, &next), State::Sending));
+    let (_, frame) = one(&mut reads);
+    assert_eq!(frame["op"], "upkeep.apply");
+    assert_eq!(frame["params"], selected);
+}

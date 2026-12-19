@@ -25,7 +25,14 @@ const JOURNALED: [(&str, &[&str]); 10] = [
     ("queue.start", &["effort", "name", "expectedQueueId"]),
     (
         "upkeep.apply",
-        &["effort", "action", "block", "exactBlock", "expected"],
+        &[
+            "effort",
+            "action",
+            "block",
+            "exactBlock",
+            "expected",
+            "finishedOnly",
+        ],
     ),
     (
         run_window::RUN,
@@ -54,6 +61,9 @@ pub(crate) fn exact_upkeep_resource(params: &Map<String, Value>) -> Option<&str>
     if params.get("action")?.as_str()? != "retire"
         || !params.get("exactBlock")?.as_bool()?
         || !super::valid_block_id(params.get("block")?.as_str()?)
+        || params
+            .get("finishedOnly")
+            .is_some_and(|value| value != true)
     {
         return None;
     }
@@ -85,7 +95,9 @@ pub(super) fn inspect_fields(op: &str, params: &Map<String, Value>) -> Value {
                     return None;
                 }
                 let value = params.get(f)?;
-                if op == "upkeep.apply" && matches!(f, "block" | "exactBlock" | "expected") {
+                if op == "upkeep.apply"
+                    && matches!(f, "block" | "exactBlock" | "expected" | "finishedOnly")
+                {
                     return retain_exact.then(|| (f.to_owned(), value.clone()));
                 }
                 value.is_string().then(|| (f.to_owned(), value.clone()))

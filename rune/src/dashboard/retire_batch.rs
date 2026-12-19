@@ -47,6 +47,7 @@ pub(super) struct Batch {
     opener: String,
     inputs: String,
     epoch: Option<String>,
+    finished_epoch: Option<u64>,
     board_wait: Option<usize>,
     board_sent: bool,
     entries: Vec<Entry>,
@@ -167,6 +168,23 @@ pub(crate) fn unavailable(
     owner_unavailable(s, scope, closes)
 }
 
+pub(crate) fn finished_unavailable(
+    s: &Shell,
+    scope: &Target,
+    closes: &[CloseTarget],
+) -> Option<&'static str> {
+    if finished_epoch(s, scope).is_none() {
+        return Some(
+            "This owner does not support checking that a worker is still finished before retirement.",
+        );
+    }
+    unavailable(s, scope, closes)
+}
+
+fn finished_epoch(s: &Shell, scope: &Target) -> Option<u64> {
+    s.live.as_ref()?.client.finished_retire_epoch(&scope.host)
+}
+
 pub(crate) fn open(
     s: &mut Shell,
     tx: &mut Tx,
@@ -180,6 +198,14 @@ pub(crate) fn open(
     {
         return;
     }
+    let guarded_epoch = if source == Source::Finished {
+        let Some(epoch) = finished_epoch(s, scope) else {
+            return;
+        };
+        Some(epoch)
+    } else {
+        None
+    };
     let Some(home) = s.dashboard.home(scope) else {
         return;
     };
@@ -211,6 +237,7 @@ pub(crate) fn open(
             .as_ref()
             .and_then(|live| live.client.board_epoch(scope))
             .map(str::to_owned),
+        finished_epoch: guarded_epoch,
         board_wait: None,
         board_sent: false,
         entries: shown
@@ -239,7 +266,11 @@ pub(crate) fn open(
     // until it answers, even if its dialog is cancelled.
     for close in shown {
         let Some(live) = &mut s.live else { return };
-        let updates = live.client.read_preview(&close.target, Upkeep::Retire.op());
+        let updates = if source == Source::Finished {
+            live.client.read_finished_preview(&close.target)
+        } else {
+            live.client.read_preview(&close.target, Upkeep::Retire.op())
+        };
         s.apply(updates);
     }
 }
@@ -295,15 +326,23 @@ impl Shell {
             }
             return true;
         }
-        let (host, session, block, action, reply) = match update {
+        let (host, session, block, action, finished_only, reply) = match update {
             Update::Preview {
                 host,
                 session,
                 block,
                 action,
+                finished_only,
                 lines,
                 resources,
-            } => (host, session, block, action, Ok((lines, resources))),
+            } => (
+                host,
+                session,
+                block,
+                action,
+                finished_only,
+                Ok((lines, resources)),
+            ),
             Update::Failed {
                 host,
                 read:
@@ -311,14 +350,16 @@ impl Shell {
                         session,
                         block,
                         action,
+                        finished_only,
                     },
                 code,
-            } => (host, session, block, action, Err(code)),
+            } => (host, session, block, action, finished_only, Err(code)),
             _ => return false,
         };
         if host != &batch.scope.host
             || session != &batch.scope.session
             || *action != Upkeep::Retire.op()
+            || *finished_only != (batch.source == Source::Finished)
         {
             return false;
         }
@@ -555,6 +596,14 @@ impl Shell {
             finish(self, batch);
             return;
         }
+        if batch.source == Source::Finished
+            && (batch.finished_epoch.is_none()
+                || finished_epoch(self, &batch.scope) != batch.finished_epoch)
+        {
+            batch.error = Some("The owner changed or no longer supports checking that a worker is still finished. No further closes were sent.".into());
+            finish(self, batch);
+            return;
+        }
         if let Some(reason) = owner_unavailable(self, &batch.scope, &remaining) {
             batch.error = Some(reason.into());
             finish(self, batch);
@@ -646,6 +695,12 @@ fn ready(s: &Shell, batch: &Batch) -> Result<Vec<Value>, String> {
     {
         return Err("The owning Board changed. Open the action again.".into());
     }
+    if batch.source == Source::Finished
+        && (batch.finished_epoch.is_none()
+            || finished_epoch(s, &batch.scope) != batch.finished_epoch)
+    {
+        return Err("The owner changed or no longer supports checking that a worker is still finished. Open the action again.".into());
+    }
     let mut params = Vec::new();
     let mut resources = HashSet::new();
     for entry in &batch.entries {
@@ -661,18 +716,20 @@ fn ready(s: &Shell, batch: &Batch) -> Result<Vec<Value>, String> {
         {
             return Err("The owner returned a duplicate resource for distinct workers.".into());
         }
-        params.push(
-            preview
-                .confirm(
-                    &batch.scope.host,
-                    &batch.scope.session,
-                    entry.close.target.worker.as_deref(),
-                    Upkeep::Retire,
-                    &inputs,
-                    &HashSet::new(),
-                )
-                .map_err(|reason| reason.text())?,
-        );
+        let mut confirmed = preview
+            .confirm(
+                &batch.scope.host,
+                &batch.scope.session,
+                entry.close.target.worker.as_deref(),
+                Upkeep::Retire,
+                &inputs,
+                &HashSet::new(),
+            )
+            .map_err(|reason| reason.text())?;
+        if batch.source == Source::Finished {
+            confirmed["finishedOnly"] = serde_json::Value::Bool(true);
+        }
+        params.push(confirmed);
     }
     Ok(params)
 }

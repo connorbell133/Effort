@@ -1056,16 +1056,16 @@ fn sidebar_popup(s: &Shell, width: f32, p: &Palette) -> El {
                 target,
                 crate::dashboard::retire_batch::Source::Finished,
             );
-            let unavailable = closes
-                .as_deref()
-                .and_then(|closes| crate::dashboard::retire_batch::unavailable(s, target, closes));
+            let unavailable = closes.as_deref().and_then(|closes| {
+                crate::dashboard::retire_batch::finished_unavailable(s, target, closes)
+            });
             let retire_help = if finished == Some(0) {
                 format!("No finished agents to retire in {scope}.")
             } else {
                 format!(
                     "Retires finished agents in {scope}. {}",
                     unavailable.unwrap_or(if closes.is_some() {
-                        "Opens an exact confirmation for the finished workers."
+                        "Opens an exact confirmation. The owner checks each worker is still finished before retiring it."
                     } else {
                         "The finished workers cannot be verified against their owning Board."
                     })
