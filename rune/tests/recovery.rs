@@ -1447,17 +1447,17 @@ fn guarded_retirement_cannot_dispatch_to_an_unnegotiated_or_replaced_owner() {
     assert!(sent(&mut reads).is_empty());
 
     // An ordinary reviewed explicit close still works on an older owner.
-    reads.closed("local");
-    connect_guarded(&mut reads, false);
+    // Use a fresh synchronous journal so the refusal's deferred save cannot
+    // be mistaken for completion of this later submission.
+    let selected_journal = Journal::new("old-owner-selected-retire");
+    let mut selected_reads = client(&selected_journal);
     let mut selected = params;
     selected.as_object_mut().unwrap().remove("finishedOnly");
-    let next = reads
+    let next = selected_reads
         .submit("local", "upkeep.apply", selected.clone())
         .unwrap();
-    let (generation, _) = saved.recv_timeout(Duration::from_secs(1)).unwrap();
-    reads.saved(generation, true);
-    assert!(matches!(state(&reads, &next), State::Sending));
-    let (_, frame) = one(&mut reads);
+    assert!(matches!(state(&selected_reads, &next), State::Sending));
+    let (_, frame) = one(&mut selected_reads);
     assert_eq!(frame["op"], "upkeep.apply");
     assert_eq!(frame["params"], selected);
 }
