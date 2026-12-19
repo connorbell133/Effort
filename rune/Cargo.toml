@@ -10,13 +10,13 @@ test = true
 
 [dependencies]
 # macos-media: the microphone (AudioInputStream) and its permission (MicPermission), for dictation.
-rune = { git = "https://github.com/anomalyco/rune", rev = "0c088668f4ddad92ceab898561adced221d9dfbe", default-features = false, features = ["accessibility", "cpu-boot", "embedded-sans", "macos-media", "metal-backend", "native-file-dialog", "text-edit", "tooling"] }
+rune = { git = "https://github.com/connorbell133/rune", rev = "0bbc200ead9365ab3be0c5b6dc6b9a214bbaffdc", default-features = false, features = ["accessibility", "cpu-boot", "embedded-sans", "macos-media", "metal-backend", "native-file-dialog", "text-edit", "tooling"] }
 # Inbox notifications through UNUserNotificationCenter, from the same Rune revision.
-rune-notify = { git = "https://github.com/anomalyco/rune", rev = "0c088668f4ddad92ceab898561adced221d9dfbe" }
+rune-notify = { git = "https://github.com/connorbell133/rune", rev = "0bbc200ead9365ab3be0c5b6dc6b9a214bbaffdc" }
 # Parse recorded transcript Markdown at the same revision as the native rich-text renderer.
-rune-markdown = { git = "https://github.com/anomalyco/rune", rev = "0c088668f4ddad92ceab898561adced221d9dfbe" }
+rune-markdown = { git = "https://github.com/connorbell133/rune", rev = "0bbc200ead9365ab3be0c5b6dc6b9a214bbaffdc" }
 # Native settled code-fence color spans use the offline lexer from the same Rune revision.
-rune-highlights = { git = "https://github.com/anomalyco/rune", rev = "0c088668f4ddad92ceab898561adced221d9dfbe" }
+rune-highlights = { git = "https://github.com/connorbell133/rune", rev = "0bbc200ead9365ab3be0c5b6dc6b9a214bbaffdc" }
 # Validate external Markdown link destinations before exposing an action.
 url = "2.5"
 # Decodes the shared navigation fixture; Rune's tooling already builds it.
