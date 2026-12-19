@@ -345,6 +345,8 @@ impl Shell {
     }
 
     pub(crate) fn open_setup_guide(&mut self, tx: &mut Tx) {
+        self.sidebar.scope_menu = false;
+        self.sidebar.bursts_menu = None;
         self.global_setup.guide_open = true;
         self.open_global_setup(tx);
     }

@@ -56,6 +56,7 @@ pub(crate) struct WorkerSelection {
     scope: Option<Target>,
     ids: HashSet<String>,
     anchor: Option<String>,
+    selecting: bool,
 }
 
 impl WorkerSelection {
@@ -67,7 +68,28 @@ impl WorkerSelection {
 
     /// Explicit selections supersede the navigation row's default selected state.
     pub(crate) fn active(&self) -> bool {
-        !self.ids.is_empty()
+        self.selecting || !self.ids.is_empty()
+    }
+
+    pub(crate) fn selecting(&self, target: &Target) -> bool {
+        self.selecting && self.in_scope(target)
+    }
+
+    pub(crate) fn begin_selecting(&mut self, target: &Target) {
+        self.set_scope(target);
+        self.selecting = true;
+    }
+
+    pub(crate) fn selected_count(&self, session: &crate::model::Session) -> usize {
+        let target = Target::session(&session.host, &session.id);
+        if !self.in_scope(&target) {
+            return 0;
+        }
+        session
+            .workers
+            .iter()
+            .filter(|worker| self.ids.contains(&worker.id))
+            .count()
     }
 
     pub(crate) fn forget_scope(&mut self, target: &Target) {
@@ -184,6 +206,37 @@ impl Shell {
 
     pub(crate) fn clear_worker_selection(&mut self) {
         self.worker_selection = WorkerSelection::default();
+    }
+
+    pub(crate) fn toggle_worker_selection_mode(&mut self, target: &Target) {
+        if self.worker_selection.selecting(target) {
+            self.clear_worker_selection();
+        } else if self.nav.session(&target.host, &target.session).is_some() {
+            self.worker_selection.begin_selecting(target);
+        }
+    }
+
+    pub(crate) fn toggle_worker_in_mode(&mut self, target: &Target, ordered: &[String]) {
+        if self.worker_selection.selecting(target) && self.nav.worker(target).is_some() {
+            // Explicit Select mode toggles only the pressed row; it never seeds the open worker.
+            self.worker_selection.choose(target, None, ordered, false);
+        }
+    }
+
+    pub(crate) fn mark_selected_workers_read(&mut self, target: &Target) {
+        let first = self
+            .nav
+            .session(&target.host, &target.session)
+            .and_then(|session| {
+                session
+                    .workers
+                    .iter()
+                    .map(|worker| Target::worker(&session.host, &session.id, &worker.id))
+                    .find(|worker| self.worker_selection.contains(worker))
+            });
+        if let Some(worker) = first {
+            self.worker_mark_read(&worker, true);
+        }
     }
 
     pub(crate) fn worker_mark_read(&mut self, target: &Target, read: bool) {
@@ -392,6 +445,106 @@ mod tests {
             Some("b")
         );
         assert!(node(&tree(&rt), &local.key("worker-menu-popup")).is_none());
+    }
+
+    #[test]
+    fn worker_menu_popup_matches_the_desktop_minimum_width_and_row_heights() {
+        use crate::model::{InboxItem, Worker};
+        use crate::tests::{act, has_state, node, open_by_keyboard, tree, window_sized};
+        use rune::a11y::Action;
+        let mut rt = window_sized((1280.0, 900.0));
+        let a = Target::worker("local", "atlas", "a");
+        let b = Target::worker("local", "atlas", "b");
+        let c = Target::worker("local", "atlas", "c-width-fixture");
+        let remote = Target::worker("studio", "atlas", "b");
+        rt.update(|s, _| {
+            for session in &mut s.nav.sessions {
+                if session.id != "atlas" {
+                    continue;
+                }
+                for worker in &mut session.workers {
+                    worker.role = Some("agent".into());
+                }
+                if session.host == "local" {
+                    session.workers.push(Worker {
+                        id: c.worker.clone().unwrap(),
+                        name: "Worker C".into(),
+                        role: Some("agent".into()),
+                        state: "idle".into(),
+                        ..Default::default()
+                    });
+                }
+                session.inbox.push(InboxItem {
+                    id: "width-report".into(),
+                    kind: InboxKind::Done,
+                    block: Some("b".into()),
+                    title: "Done".into(),
+                    text: "Synthetic".into(),
+                    generation: Some("1".into()),
+                    actionable: false,
+                });
+            }
+        });
+        rt.frame(0.0);
+        open_by_keyboard(&mut rt, &a);
+        let order = ["a", "b", "c-width-fixture"].map(str::to_owned);
+        rt.update(|s, _| {
+            s.select_worker(&b, &order, false);
+            s.select_worker(&c, &order, true);
+        });
+        rt.frame(0.0);
+        let expect = |rt: &rune::Runtime<Shell>, target: &Target, height: f64, ids: &[&str]| {
+            let nodes = tree(rt);
+            let menu = node(&nodes, &target.key("worker-menu-popup")).unwrap();
+            let bounds = menu["bounds"].as_array().unwrap();
+            assert!((bounds[2].as_f64().unwrap() - 160.0).abs() < 0.5, "{menu}");
+            assert!((bounds[3].as_f64().unwrap() - height).abs() < 0.5, "{menu}");
+            for id in ids {
+                let item = node(&nodes, &target.key(id)).expect(id);
+                let bounds = item["bounds"].as_array().unwrap();
+                assert!((bounds[2].as_f64().unwrap() - 150.0).abs() < 0.5, "{item}");
+                assert_eq!(bounds[3].as_f64(), Some(28.0));
+                assert!(
+                    item["description"]
+                        .as_str()
+                        .is_some_and(|d| d.contains(&format!("host {}", target.host)))
+                );
+            }
+        };
+        act(&mut rt, &b.key("row-menu"), Action::Click);
+        expect(
+            &rt,
+            &b,
+            103.0,
+            &[
+                "worker-mark-read",
+                "worker-clear-selection",
+                "worker-retire",
+            ],
+        );
+        let retire = node(&tree(&rt), &b.key("worker-retire")).unwrap();
+        assert_eq!(retire["name"], "Retire 3 selected");
+        assert!(has_state(&retire, "disabled"));
+        act(&mut rt, &b.key("worker-clear-selection"), Action::Click);
+        for target in [b, remote] {
+            act(&mut rt, &target.key("row-menu"), Action::Click);
+            expect(
+                &rt,
+                &target,
+                131.0,
+                &[
+                    "worker-open-in-rex",
+                    "worker-mark-read",
+                    "worker-copy-id",
+                    "worker-retire",
+                ],
+            );
+            assert_eq!(
+                node(&tree(&rt), &target.key("worker-retire")).unwrap()["name"],
+                "Retire…"
+            );
+            act(&mut rt, &target.key("worker-mark-read"), Action::Click);
+        }
     }
 
     #[test]

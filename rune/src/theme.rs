@@ -455,6 +455,12 @@ lucide!(
     r#"<path d="M2 5h20"/><path d="M6 12h12"/><path d="M9 19h6"/>"#
 );
 lucide!(
+    LIST_CHECKS,
+    "list-checks",
+    "2",
+    r#"<path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/>"#
+);
+lucide!(
     CIRCLE_ALERT,
     "circle-alert",
     "2",
@@ -721,12 +727,6 @@ lucide!(
     "bell",
     "2",
     r#"<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/>"#
-);
-lucide!(
-    LIST_CHECKS,
-    "list-checks",
-    "2",
-    r#"<path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M11 5h10"/><path d="M11 12h10"/><path d="M11 19h10"/>"#
 );
 lucide!(
     CLIPBOARD_CHECK,

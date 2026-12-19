@@ -164,6 +164,8 @@ impl Shell {
                 return;
             };
             s.menu = None;
+            s.sidebar.scope_menu = false;
+            s.sidebar.bursts_menu = None;
             if s.global_setup.guide_open {
                 s.global_setup.close_page();
             }
@@ -195,6 +197,8 @@ impl Shell {
     pub fn close_drawer(&mut self, tx: &mut Tx) {
         if std::mem::take(&mut self.sidebar.drawer_open) {
             self.menu = None;
+            self.sidebar.scope_menu = false;
+            self.sidebar.bursts_menu = None;
             if self.global_setup.guide_open {
                 self.global_setup.close_page();
             }

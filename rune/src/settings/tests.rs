@@ -285,6 +285,7 @@ fn settings_follow_the_hosts_capabilities_and_never_overwrite_a_newer_save() {
             ],
             std::sync::Arc::new(|| {}),
         );
+        s.sidebar.scope = Some(crate::sidebar::Scope::Other);
     });
     let local = Target::session("local", "Atlas");
     let studio = Target::session("studio", "Atlas");
@@ -586,6 +587,7 @@ fn leaving_with_an_unsaved_project_name_asks_first() {
             ],
             std::sync::Arc::new(|| {}),
         );
+        s.sidebar.scope = Some(crate::sidebar::Scope::Other);
     });
     let local = Target::session("local", "Atlas");
     let studio = Target::session("studio", "Atlas");

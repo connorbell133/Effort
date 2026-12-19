@@ -35,7 +35,13 @@ for line in sys.stdin:
     elif op == "board":
         result = {"name": params["effort"], "host": "local", "revision": {
             "host": "local", "epoch": "fixture", "sequence": 1, "observedAt": "2026-12-17T00:00:00Z"
-        }, "blocks": [{"id": "block:fixture-lead", "name": "Team Lead", "state": "idle", "role": "orchestrator", "transcript": "/fixture/transcript"}] if adding and params["effort"] == "Atlas lead" else []}
+        }, "blocks": (
+            [{"id": "block:fixture-lead", "name": "Team Lead", "state": "idle", "role": "orchestrator",
+              "transcript": "/fixture/transcript"}]
+            if adding and params["effort"] == "Atlas lead" else
+            [{"id": "block:worker", "name": "Fixture worker", "role": "agent", "state": "idle"}]
+            if mode == "choose-project" and params["effort"] == "Atlas" else []
+        )}
     elif op == "project.inspect":
         assert mode != "add-no-lookup", "Add inspection without recovery"
         assert params == {"host": "local", "checkout": checkout}, params

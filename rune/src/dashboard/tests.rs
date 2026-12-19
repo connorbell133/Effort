@@ -1332,6 +1332,9 @@ for line in sys.stdin:
             ],
             std::sync::Arc::new(|| {}),
         );
+        // Both fixture efforts are outside a project. Choose the same visible scope
+        // as the operator before checking the two hosts' identically named workers.
+        s.sidebar.scope = Some(crate::sidebar::Scope::Other);
         for host in ["local", "studio"] {
             s.history
                 .set_folder(Target::session(host, "Fixture").key("session"), true);
@@ -1395,7 +1398,14 @@ for line in sys.stdin:
     rt.frame(0.);
     act(&mut rt, &target.key("row-menu"), Action::Click);
     let multi_close = node(&tree(&rt), &target.key("worker-retire")).unwrap();
-    assert_eq!(multi_close["name"], "Retire 2 selected…");
+    // The renderer reserves the ellipsis for the single-worker confirmation.
+    assert_eq!(multi_close["name"], "Retire 2 selected");
+    assert!(
+        multi_close["description"]
+            .as_str()
+            .unwrap()
+            .contains("Closing multiple workers is not available")
+    );
     assert!(has_state(&multi_close, "disabled"));
     assert!(!local_preview.exists() && writes().is_empty());
     rt.update(|s, _| {
@@ -1511,6 +1521,8 @@ for line in sys.stdin:
     rt.frame(0.0);
     assert!(node(&tree(&rt), &key("dialog")).is_none());
     assert!(read(&mut rt, |s| s.dashboard.archive.is_none()
+        && s.worker_selection.contains(&target)
+        && !s.worker_selection.contains(&namesake)
         && s.dashboard.exact_close.is_none()
         && s.drafts[&target].text == "Keep stopped worker draft"
         && s.drafts[&other].text == "Keep current worker draft"));
@@ -1586,6 +1598,7 @@ for line in sys.stdin:
             vec![("local".into(), relay(&log, "local"))],
             std::sync::Arc::new(|| {}),
         );
+        s.sidebar.scope = Some(crate::sidebar::Scope::Other);
         s.history
             .set_folder(Target::session("local", "Fixture").key("session"), true);
     });

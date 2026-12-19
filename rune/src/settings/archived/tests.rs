@@ -205,6 +205,7 @@ fn connected(log: &std::path::Path, modes: [&str; 2]) -> Runtime<Shell> {
             ],
             std::sync::Arc::new(|| {}),
         );
+        s.sidebar.scope = Some(crate::sidebar::Scope::Other);
     });
     pump(&mut rt, "both namesakes", |n| {
         node(n, &Target::session("local", "Atlas").key("session")).is_some()
@@ -468,6 +469,16 @@ fn every_effort_archive_is_read_from_its_own_host_and_grouped() {
         assert!(node(&nodes, &target.key("archived-back")).is_some());
         assert!(nodes.iter().any(|n| n["name"] == text));
         assert!(node(&nodes, "settings-page").is_none());
+        // The archived transcript owns the conversation while the sidebar remains interactive.
+        act(&mut rt, "project-scope", Action::Click);
+        assert!(node(&tree(&rt), "project-scope-popup").is_some());
+        crate::tests::press(&mut rt, rune::Key::Escape);
+        assert!(node(&tree(&rt), "project-scope-popup").is_none());
+        act(&mut rt, "setup-guide", Action::Click);
+        assert!(node(&tree(&rt), "setup-guide-popup").is_some());
+        crate::tests::press(&mut rt, rune::Key::Escape);
+        assert!(node(&tree(&rt), "setup-guide-popup").is_none());
+        assert!(node(&tree(&rt), &target.key("archived-transcript")).is_some());
         assert!(
             !nodes
                 .iter()

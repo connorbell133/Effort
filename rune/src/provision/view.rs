@@ -48,125 +48,6 @@ pub(super) fn action(
     )
 }
 
-pub fn project_picker(s: &Shell, p: &Palette) -> El {
-    let mut projects: Vec<(ProjectRef, String)> = vec![];
-    for listing in &s.dashboard.portfolio {
-        let Some(project) = listing
-            .project
-            .as_deref()
-            .and_then(|key| ProjectRef::from_key(&listing.host, key))
-        else {
-            continue;
-        };
-        if !projects
-            .iter()
-            .any(|(known, _)| known.same_project(&project))
-        {
-            let name = listing
-                .project_name
-                .clone()
-                .unwrap_or_else(|| project.root.clone());
-            projects.push((project, name));
-        }
-    }
-    let selected = s.shown_project();
-    let label = selected
-        .and_then(|selected| {
-            projects
-                .iter()
-                .find(|(project, _)| project.same_project(selected))
-        })
-        .map_or("Other sessions", |(_, name)| name);
-    let picker_available = s.live.is_some();
-    let button = action(
-        "project-scope",
-        label,
-        if picker_available {
-            "Choose a project dashboard by project and host, or open Add project."
-        } else {
-            "Choose a project dashboard by project and host."
-        },
-        !projects.is_empty() || picker_available,
-        p,
-    )
-    .w_full()
-    .justify_between()
-    .expanded(s.provision.project_menu)
-    .on_press(|s: &mut Shell, _: &mut Tx| s.provision.project_menu = !s.provision.project_menu)
-    .child(
-        icon(&theme::CHEVRON_DOWN, 14.0)
-            .color(p.muted)
-            .a11y_hidden(),
-    );
-    let stack = col().key("project-scope-stack").gap(4.0).child(button);
-    if !s.provision.project_menu {
-        return stack;
-    }
-    let menu = col()
-        .key("project-scope-options")
-        .gap(4.0)
-        .padding(4.0)
-        .max_h(224.0)
-        .scroll(ScrollSpec::default())
-        .radius(8.0)
-        .border(1.0, p.border)
-        .border_layout()
-        .child(
-            action(
-                "project-other-sessions",
-                "Other sessions",
-                "Return to the unscoped sessions view.",
-                true,
-                p,
-            )
-            .on_press(|s: &mut Shell, tx: &mut Tx| s.open_provision_page(Selection::None, tx)),
-        )
-        .children(projects.into_iter().map(|(project, name)| {
-            action(
-                format!("project-open:{}", project.key()),
-                &name,
-                format!(
-                    "Open the dashboard for {name} at {} on host {}.",
-                    project.root, project.host
-                ),
-                true,
-                p,
-            )
-            .on_press(move |s: &mut Shell, tx: &mut Tx| {
-                s.open_provision_page(Selection::Project(project.clone(), false), tx);
-            })
-        }))
-        .children(picker_available.then(|| {
-            action_surface(
-                "project-add",
-                "Add project…",
-                "Open the project folder picker for This Mac or a connected desktop host.",
-                true,
-                p,
-            )
-            .gap(6.0)
-            .child(icon(&theme::PLUS, 14.0).color(p.muted).a11y_hidden())
-            .child(
-                text("Add project…")
-                    .font(SM_MEDIUM)
-                    .color(p.fg)
-                    .a11y_hidden(),
-            )
-            .on_press(|s: &mut Shell, tx: &mut Tx| {
-                let trigger = if s.sidebar.drawer_open {
-                    "sidebar-toggle"
-                } else {
-                    "project-scope"
-                };
-                s.open_provision_page(Selection::AddProject, tx);
-                if s.nav.selection == Selection::AddProject {
-                    s.provision.add_project.return_focus_to(trigger);
-                }
-            })
-        }));
-    stack.child(menu)
-}
-
 pub fn page(s: &Shell, pane: El, inset: f32, window: f32, p: &Palette) -> El {
     let (title, body) = match &s.nav.selection {
         Selection::NewEffort(_) => ("New effort", new_effort(s, p)),
@@ -904,7 +785,7 @@ pub fn status(s: &Shell, p: &Palette) -> Option<El> {
         .provision
         .submission_add
         .as_ref()
-        .map_or("local", |scope| scope.host.as_str());
+        .map_or("local", |(scope, _)| scope.host.as_str());
     let host_label = super::add_project::host_label(expected_host);
     let same_owner = entry.host == expected_host
         && (s.provision.submission_add.is_none() || entry.op == "project.lead.open");

@@ -9,7 +9,7 @@ use crate::tests::{act, node, pump, read, rect, tree, window_sized};
 
 const RELAY: &str = include_str!("../../../tests/fixtures/rune/project-launch-relay.py");
 
-fn window(mode: &str) -> (Runtime<Shell>, String) {
+fn unscoped_window(mode: &str) -> (Runtime<Shell>, String) {
     let root = format!("/private/tmp/eft389-fixture-{}-{mode}", std::process::id());
     let mut rt = window_sized((1280.0, 900.0));
     rt.update(|s, _| {
@@ -22,6 +22,17 @@ fn window(mode: &str) -> (Runtime<Shell>, String) {
             )],
             Arc::new(|| {}),
         );
+    });
+    (rt, root)
+}
+
+fn window(mode: &str) -> (Runtime<Shell>, String) {
+    let (mut rt, root) = unscoped_window(mode);
+    rt.update(|s, _| {
+        s.sidebar.scope = Some(crate::sidebar::Scope::Project {
+            host: "local".into(),
+            key: json!(["local", root]).to_string(),
+        });
     });
     pump(&mut rt, "synthetic project", |nodes| {
         node(nodes, "session:local:Atlas").is_some()
@@ -397,15 +408,27 @@ fn add_project_sidebar_opens_both_existing_pickers_with_no_projects_or_writes() 
         s.sidebar.closed = false;
     });
     rt.frame(0.0);
+    assert!(read(&mut rt, |s| s.sidebar_projects().is_empty()));
     act(&mut rt, "project-scope", Action::Focus);
     crate::tests::press(&mut rt, rune::Key::Enter);
-    let add = node(&tree(&rt), "project-add").unwrap();
+    let add = node(&tree(&rt), "sidebar-scope-add-project").unwrap();
+    assert_eq!(add["role"], "menu-item");
+    assert!(!crate::tests::has_state(&add, "disabled"));
+    assert!(
+        add["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|action| action == "click")
+    );
     assert_eq!(
         add["description"],
         "Open the project folder picker for This Mac or a connected desktop host."
     );
-    act(&mut rt, "project-add", Action::Focus);
+    act(&mut rt, "sidebar-scope-add-project", Action::Focus);
     crate::tests::press(&mut rt, rune::Key::Enter);
+    assert!(node(&tree(&rt), "project-scope-popup").is_none());
+    assert!(!read(&mut rt, |s| s.sidebar.scope_menu));
     assert!(
         rt.elements()
             .iter()
@@ -564,7 +587,22 @@ fn local_add_project_confirms_the_owner_root_then_recovers_one_exact_lead() {
     let path = format!("{root}/nested");
     let confirm = crate::model::encode_key("add-project-confirm", ["local", path.as_str()]);
     let review = crate::model::encode_key("add-project-confirm-owner", ["local", path.as_str()]);
-    rt.update(|s, tx| s.follow("/projects/add", tx));
+    let prior = Target::session("local", "Scratch");
+    rt.update(|s, tx| {
+        s.open(prior.clone(), tx);
+        s.sidebar.search = TextEdit::new("Scratch");
+    });
+    rt.frame(0.0);
+    let prior_scope = crate::sidebar::Scope::Other;
+    assert_eq!(
+        read(&mut rt, |s| s.sidebar_effective_scope()),
+        Some(prior_scope.clone())
+    );
+    let open_add = |rt: &mut Runtime<Shell>| {
+        act(rt, "project-scope", Action::Click);
+        act(rt, "sidebar-scope-add-project", Action::Click);
+    };
+    open_add(&mut rt);
     pump(&mut rt, "the local folder picker", |nodes| {
         node(nodes, "add-project-native-choose").is_some()
     });
@@ -591,7 +629,14 @@ fn local_add_project_confirms_the_owner_root_then_recovers_one_exact_lead() {
 
     // Leaving and returning to the same picker must not revive the old review.
     rt.update(|s, tx| assert!(s.back(tx)));
-    rt.update(|s, tx| s.follow("/projects/add", tx));
+    rt.frame(0.0);
+    assert_eq!(read(&mut rt, |s| s.nav.open_target().cloned()), Some(prior));
+    assert_eq!(
+        read(&mut rt, |s| s.sidebar_effective_scope()),
+        Some(prior_scope.clone())
+    );
+    assert_eq!(read(&mut rt, |s| s.sidebar.search.text.clone()), "Scratch");
+    open_add(&mut rt);
     pump(&mut rt, "fresh local folder picker", |nodes| {
         node(nodes, "add-project-native-choose").is_some()
     });
@@ -613,12 +658,24 @@ fn local_add_project_confirms_the_owner_root_then_recovers_one_exact_lead() {
         &node(&tree(&rt), &confirm).unwrap(),
         "disabled"
     ));
+    assert_eq!(
+        read(&mut rt, |s| s.sidebar_effective_scope()),
+        Some(prior_scope)
+    );
     act(&mut rt, "provision-receipt", Action::Click);
     let lead = Target::worker("local", "Atlas lead", "block:fixture-lead");
     pump(&mut rt, "the exact returned lead conversation", |nodes| {
         node(nodes, &lead.key("composer")).is_some()
     });
     assert_eq!(read(&mut rt, |s| s.nav.open_target().cloned()), Some(lead));
+    assert_eq!(
+        read(&mut rt, |s| s.sidebar_effective_scope()),
+        Some(crate::sidebar::Scope::Project {
+            host: "local".into(),
+            key: json!(["local", root]).to_string(),
+        })
+    );
+    assert!(read(&mut rt, |s| s.sidebar.query().is_empty()));
 }
 
 #[test]
@@ -802,6 +859,55 @@ fn recent_directories_follow_live_local_boards_and_can_be_picked_without_launchi
 }
 
 #[test]
+fn unscoped_startup_chooses_an_owner_project_and_prefills_new_effort_from_the_worker() {
+    let (mut rt, root) = unscoped_window("choose-project");
+    let owner_key = json!(["local", root]).to_string();
+    let option = format!("project-open:{}", json!(["local", owner_key]));
+    act(&mut rt, "project-scope", Action::Click);
+    pump(&mut rt, "the available project", |nodes| {
+        node(nodes, &option).is_some()
+    });
+    let nodes = tree(&rt);
+    assert!(node(&nodes, "session:local:Atlas").is_none());
+    assert!(
+        node(&nodes, "project-scope").unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .contains("Choose project")
+    );
+    act(&mut rt, &option, Action::Click);
+    assert!(node(&tree(&rt), "project-dashboard-page").is_some());
+    assert!(node(&tree(&rt), "session:local:Atlas").is_some());
+    let worker = Target::worker("local", "Atlas", "block:worker");
+    rt.update(|s, _| {
+        s.history
+            .set_folder(worker.session_target().key("session"), true)
+    });
+    pump(&mut rt, "the project worker", |nodes| {
+        node(nodes, &worker.key("worker")).is_some()
+    });
+    rt.update(|s, tx| {
+        s.open(worker.clone(), tx);
+        s.drafts.entry(worker.clone()).or_default().text = "Synthetic draft".into();
+    });
+    rt.frame(0.0);
+    act(&mut rt, "new-effort", Action::Click);
+    assert_eq!(node(&tree(&rt), "new-effort-dir").unwrap()["value"], root);
+    rt.update(|s, tx| {
+        s.back(tx);
+    });
+    rt.frame(0.0);
+    assert_eq!(
+        read(&mut rt, |s| s.nav.open_target().cloned()),
+        Some(worker.clone())
+    );
+    assert_eq!(
+        read(&mut rt, |s| s.drafts[&worker].text.clone()),
+        "Synthetic draft"
+    );
+}
+
+#[test]
 fn project_attention_reads_only_current_owner_portfolio_and_keeps_reports_separate() {
     let fixture: Value = serde_json::from_str(include_str!(
         "../../../tests/fixtures/rune/project-attention.json"
@@ -823,10 +929,16 @@ fn project_attention_reads_only_current_owner_portfolio_and_keeps_reports_separa
         });
         s.connect(owners.to_vec(), Arc::new(|| {}));
     });
-    pump(&mut rt, "owner portfolios", |nodes| {
-        node(nodes, "session:local:atlas").is_some()
-            && node(nodes, "session:studio:atlas").is_some()
-    });
+    let key = json!(["local", fixture["root"]]).to_string();
+    let local_project = format!("project-open:{}", json!(["local", key]));
+    let studio_project = format!("project-open:{}", json!(["studio", key]));
+    act(&mut rt, "project-scope", Action::Click);
+    pump(
+        &mut rt,
+        "both owner portfolios in the project scope picker",
+        |nodes| node(nodes, &local_project).is_some() && node(nodes, &studio_project).is_some(),
+    );
+    crate::tests::press(&mut rt, rune::Key::Escape);
     rt.update(|s, _| {
         let report = s
             .dashboard
@@ -1145,6 +1257,13 @@ fn remote_add_project_requires_exact_authenticated_owner_and_recovers_one_launch
                 assert_eq!(
                     launch[2]["expectedProject"],
                     json!(["studio", root]).to_string()
+                );
+                assert_eq!(
+                    read(&mut rt, |s| s.sidebar_effective_scope()),
+                    Some(crate::sidebar::Scope::Project {
+                        host: "studio".into(),
+                        key: json!(["studio", root]).to_string(),
+                    })
                 );
             }
             let after = records();

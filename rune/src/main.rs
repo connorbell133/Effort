@@ -246,6 +246,19 @@ impl Shell {
         if to != self.nav.selection {
             self.dashboard.dismiss_worker_close();
             self.close_drawer(tx);
+            self.sidebar.scope_menu = false;
+            self.sidebar.bursts_menu = None;
+            if let Selection::Project(project, _) | Selection::NewEffort(Some(project)) = &to {
+                self.sidebar.scope = Some(crate::sidebar::Scope::Project {
+                    host: project.host.clone(),
+                    key: project.key.clone(),
+                });
+            }
+            // Explicit row opens and scope choices clear the selection at their
+            // entry points. A history or link transition only dismisses the preview.
+            if next.is_none() {
+                self.clear_worker_selection();
+            }
             self.dashboard.close_operator_popups();
             self.provision.selection_changed();
             // `MarkdownCodeBlock` keeps wrap and Copied in the component: a worker opens with its
@@ -285,6 +298,12 @@ impl Shell {
         };
         self.nav.open(target.clone());
         self.history.reveal(&target);
+        if (self.live.is_some() || self.sidebar.scope.is_some())
+            && self.dashboard.listing(&target).is_some()
+        {
+            self.sidebar.scope = Some(self.sidebar_scope_for(&target));
+        }
+        self.sidebar.folded_hosts.remove(&target.host);
         self.read_selection(target);
         if let Some(open) = self
             .nav

@@ -17,7 +17,7 @@ use crate::engine::config::{Call, Reply};
 use crate::engine::recovery::{Rejected, State};
 use crate::model::{ProjectRef, Selection, SessionKind, Target};
 
-pub use view::{adopt_controls, page, project_picker, status};
+pub use view::{adopt_controls, page, status};
 
 impl ProjectRef {
     fn same_project(&self, other: &Self) -> bool {
@@ -61,12 +61,11 @@ struct Catalog {
 pub struct Provision {
     form: Form,
     add_project: add_project::Browser,
-    project_menu: bool,
     recent_menu: bool,
     sequence: u64,
     inspection: Option<(u64, Intent)>,
     submission: Option<(String, Selection)>,
-    submission_add: Option<AddScope>,
+    submission_add: Option<(AddScope, String)>,
     notice: Option<(Selection, String)>,
     add_outcome: Option<String>,
     receipt_problem: Option<String>,
@@ -111,7 +110,6 @@ impl Provision {
     }
 
     pub fn selection_changed(&mut self) {
-        self.project_menu = false;
         self.add_project.close();
         self.recent_menu = false;
         self.inspection = None;
@@ -234,6 +232,24 @@ impl Provision {
 }
 
 impl Shell {
+    /// The sidebar owns its scope menu; opening the picker retains the current scope and
+    /// navigates through the usual history so closing restores the launching control.
+    pub fn open_add_project_from_sidebar(&mut self, tx: &mut Tx) {
+        if self.live.is_none() || !self.sidebar.scope_menu {
+            return;
+        }
+        let trigger = if self.sidebar.drawer_open {
+            "sidebar-toggle"
+        } else {
+            "project-scope"
+        };
+        self.sidebar.scope_menu = false;
+        self.open_provision_page(Selection::AddProject, tx);
+        if self.nav.selection == Selection::AddProject {
+            self.provision.add_project.return_focus_to(trigger);
+        }
+    }
+
     pub fn stage_add_project(&mut self) {
         self.nav.hosts = vec![
             ("local".into(), crate::model::HostState::Available),
@@ -273,20 +289,11 @@ impl Shell {
         }
     }
 
-    pub fn sidebar_session_in_scope(&self, session: &crate::model::Session) -> bool {
-        self.shown_project().is_none_or(|project| {
-            self.dashboard
-                .listing(&Target::session(&session.host, &session.id))
-                .is_some_and(|row| project.contains(row))
-        })
-    }
-
     pub fn open_provision_page(&mut self, page: Selection, tx: &mut Tx) {
         if self.ask_leave(crate::settings::Leave::Page(page.clone()), tx) {
             return;
         }
         self.settings = None;
-        self.provision.project_menu = false;
         if page != self.nav.selection {
             self.remember(tx);
         }
@@ -640,7 +647,7 @@ impl Shell {
         let add_scope = self.provision.submission_add.clone();
         let host = add_scope
             .as_ref()
-            .map_or("local", |scope| scope.host.as_str())
+            .map_or("local", |(scope, _)| scope.host.as_str())
             .to_owned();
         if entry.host != host || (add_scope.is_some() && entry.op != "project.lead.open") {
             return false;
@@ -648,7 +655,7 @@ impl Shell {
         let state = &entry.state;
         let same_add = add_scope
             .as_ref()
-            .is_none_or(|scope| Browser::project_scope(self).as_ref() == Some(scope));
+            .is_none_or(|(scope, _)| Browser::project_scope(self).as_ref() == Some(scope));
         match state {
             State::Settled(receipt) => {
                 let is_add = add_scope.is_some();
@@ -687,6 +694,16 @@ impl Shell {
                 if let Some(target) = target {
                     if origin == self.nav.selection && same_add {
                         self.open(target, tx);
+                        if let Some((_, key)) = add_scope {
+                            // The just-created lead may not yet be in the refreshed
+                            // portfolio. Scope the sidebar to the same confirmed
+                            // project instead of keeping the project we left.
+                            self.sidebar.scope = Some(crate::sidebar::Scope::Project {
+                                host: host.clone(),
+                                key,
+                            });
+                            self.sidebar.search = TextEdit::default();
+                        }
                     } else if is_add {
                         self.provision.add_outcome = Some(format!(
                             "The Team Lead {} was opened on {}. Open it from that owner's sidebar.",
@@ -835,11 +852,18 @@ impl Shell {
         {
             return;
         }
+        let add_submission = add_scope.map(|scope| {
+            let key = params["expectedProject"]
+                .as_str()
+                .expect("Add has its confirmed owning project")
+                .to_owned();
+            (scope, key)
+        });
         let Some(live) = &mut self.live else { return };
         match live.client.submit(&host, op, params) {
             Ok(id) | Err(Rejected::Unconfirmed(id)) => {
                 self.provision.submission = Some((id, origin));
-                self.provision.submission_add = add_scope;
+                self.provision.submission_add = add_submission;
                 self.provision.receipt_problem = None;
             }
             Err(Rejected::NotSent(reason)) => {

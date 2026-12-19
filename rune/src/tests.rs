@@ -307,6 +307,11 @@ fn replays_the_navigation_fixture_through_the_window() {
                     "burst-config:",
                     "burst:",
                     "collapse:",
+                    "shelf:",
+                    "bursts:",
+                    "mark-read:",
+                    "bursts-menu:",
+                    "bursts-rest:",
                     "dashboard-more:",
                     "dashboard-tab-",
                     "dashboard-block:",
@@ -319,6 +324,8 @@ fn replays_the_navigation_fixture_through_the_window() {
                 .any(|p| k.starts_with(p))
                     || [
                         "right-panel-toggle",
+                        "project-scope",
+                        "sidebar-clear-search",
                         "sidebar-toggle",
                         "history-back",
                         "history-forward",
@@ -439,7 +446,6 @@ fn namesakes_are_targeted_by_host_qualified_id_after_reordering() {
 #[test]
 fn arrow_keys_move_through_the_sidebar_and_return_opens() {
     let mut rt = window();
-    press(&mut rt, Key::Tab);
     let focused = |rt: &Runtime<Shell>| -> Vec<String> {
         tree(rt)
             .iter()
@@ -447,8 +453,14 @@ fn arrow_keys_move_through_the_sidebar_and_return_opens() {
             .map(|n| n["key"].as_str().unwrap_or("").to_owned())
             .collect()
     };
-    assert_eq!(focused(&rt), ["new-effort"]);
+    // The newly actionable project selector and search field precede the session list.
     press(&mut rt, Key::Tab);
+    assert_eq!(focused(&rt), ["project-scope"]);
+    press(&mut rt, Key::Tab);
+    assert_eq!(focused(&rt), ["sidebar-search"]);
+    press(&mut rt, Key::Tab);
+    assert_eq!(focused(&rt), ["new-effort"]);
+    act(&mut rt, "session:local:atlas", Action::Focus);
     assert_eq!(focused(&rt), ["session:local:atlas"]);
     press(&mut rt, Key::Down);
     press(&mut rt, Key::Down);
@@ -652,6 +664,8 @@ fn matches_the_renderer_geometry() {
             ("sidebar-toggle", [10.0, 12.0, 28.0, 28.0]),
             ("wordmark", [50.0, 16.0, 5089.0 * 20.0 / 1495.0, 20.0]),
             ("project-scope", [8.0, 60.0, 255.0, 32.0]),
+            // The actual EFT-384 Electron reference input: h-8 wrapper, 21pt text field.
+            ("sidebar-search", [40.0, 101.5, 183.0, 21.0]),
             ("sidebar-list", [0.0, 136.0, 271.0, 368.0]),
             ("shelf:local", [10.0, 136.0, 251.0, 32.0]),
             ("session:local:atlas", [8.0, 177.0, 255.0, 32.0]),
@@ -837,6 +851,7 @@ fn a_late_read_never_reaches_the_window_and_a_restarted_engine_is_read_again() {
             vec![("local".into(), relay.to_vec())],
             std::sync::Arc::new(|| {}),
         );
+        s.sidebar.scope = Some(crate::sidebar::Scope::Other);
     });
 
     assert!(read(&mut rt, |s| s.presentation.is_empty()));
@@ -907,6 +922,11 @@ fn a_late_read_never_reaches_the_window_and_a_restarted_engine_is_read_again() {
         assert!(selected_rows(&tree(&rt)).is_empty());
     }
     assert_eq!(std::fs::read_to_string(&log).unwrap(), sent);
+    assert_eq!(
+        read(&mut rt, |s| s.sidebar_effective_scope()),
+        Some(crate::sidebar::Scope::Other)
+    );
+    assert!(node(&tree(&rt), &a.key("worker")).is_some());
 
     // The engine goes away on this read, and the window says so rather than showing it as live.
     open_by_keyboard(&mut rt, &a);
@@ -964,6 +984,22 @@ fn shows_one_live_worker_in_the_window() {
             vec![("local".into(), relay.to_vec())],
             std::sync::Arc::new(|| {}),
         );
+    });
+    act(&mut rt, "project-scope", Action::Click);
+    pump(&mut rt, "the owner's project choices", |n| {
+        n.iter().any(|node| {
+            node["key"].as_str().is_some_and(|key| {
+                key.starts_with("project-open:")
+                    || key.starts_with("sidebar-scope-project:")
+                    || key == "sidebar-scope-other"
+            })
+        })
+    });
+    rt.update(|s, _| {
+        s.sidebar.scope = Some(s.sidebar_scope_for(&target));
+        s.sidebar.scope_menu = false;
+        s.history
+            .set_folder(target.session_target().key("session"), true);
     });
     pump(&mut rt, "the worker's row", |n| {
         node(n, &target.key("worker")).is_some()
@@ -1324,6 +1360,35 @@ fn keyed<'a>(nodes: &'a [Value], prefix: &str) -> Vec<&'a Value> {
 }
 
 #[test]
+fn operator_relay_phase_reader_never_observes_a_truncated_transition() {
+    use crate::engine::recovery::write_atomic;
+    use std::sync::Barrier;
+    let path =
+        std::env::temp_dir().join(format!("rune-operator-atomic-phase-{}", std::process::id()));
+    write_atomic(&path, b"running").unwrap();
+    let start = Barrier::new(2);
+    std::thread::scope(|threads| {
+        let reader = threads.spawn(|| {
+            start.wait();
+            for _ in 0..2000 {
+                let phase = std::fs::read_to_string(&path).unwrap();
+                assert!(
+                    matches!(phase.as_str(), "running" | "question"),
+                    "relay observed an incomplete phase: {phase:?}"
+                );
+                std::thread::yield_now();
+            }
+        });
+        start.wait();
+        for phase in ["question", "running"].into_iter().cycle().take(32) {
+            write_atomic(&path, phase.as_bytes()).unwrap();
+        }
+        reader.join().unwrap();
+    });
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn needs_you_answer_and_a_lost_acknowledgement_agree_everywhere() {
     let replay: Value = serde_json::from_str(OPERATOR_REPLAY).unwrap();
     let log = std::env::temp_dir().join(format!("rune-operator-{}", std::process::id()));
@@ -1347,6 +1412,7 @@ fn needs_you_answer_and_a_lost_acknowledgement_agree_everywhere() {
             vec![("local".into(), relay.to_vec())],
             std::sync::Arc::new(|| {}),
         );
+        s.sidebar.scope = Some(crate::sidebar::Scope::Other);
     });
     let a = Target::worker("local", "Atlas", "block:a");
     let b = Target::worker("local", "Atlas", "block:b");
@@ -1363,7 +1429,9 @@ fn needs_you_answer_and_a_lost_acknowledgement_agree_everywhere() {
     rt.update(|s, _| s.panel = Panel::Inbox);
 
     let check = |rt: &mut Runtime<Shell>, phase: &str| {
-        std::fs::write(&phase_path, phase).unwrap();
+        // The Python relay watches this file concurrently. It must see the old or complete new
+        // phase, never a transient empty file that would terminate its Board-event watcher.
+        crate::engine::recovery::write_atomic(&phase_path, phase.as_bytes()).unwrap();
         let want = &replay["expect"][phase];
         let label = |code: &str| match code {
             "needs-you" => "Needs you",
@@ -1711,7 +1779,8 @@ fn attachments_keep_the_draft_and_a_notification_click_opens_its_worker() {
         s.connect(
             vec![("local".into(), relay.to_vec())],
             std::sync::Arc::new(|| {}),
-        )
+        );
+        s.sidebar.scope = Some(crate::sidebar::Scope::Other);
     });
     let a = Target::worker("local", "Atlas", "block:a");
     let b = Target::worker("local", "Atlas", "block:b");
@@ -1939,6 +2008,7 @@ fn dictating(name: &str, protocol: u64) -> (Runtime<Shell>, std::path::PathBuf, 
             vec![("local".into(), relay.to_vec())],
             std::sync::Arc::new(|| {}),
         );
+        s.sidebar.scope = Some(crate::sidebar::Scope::Other);
         s.mic.found = Some(integrations::dictation::Found::Helper(helper.to_vec()));
         s.mic.wake = Some(std::sync::Arc::new(|| {}));
         s.history
@@ -2106,6 +2176,11 @@ fn burst_task_dictation_keeps_drafts_separate_and_drops_a_closed_generation() {
             vec![("local".into(), relay.to_vec())],
             std::sync::Arc::new(|| {}),
         );
+        // ARCHIVE_RELAY lists both fixture efforts under the local app project.
+        s.sidebar.scope = Some(crate::sidebar::Scope::Project {
+            host: "local".into(),
+            key: "app".into(),
+        });
         s.mic.found = Some(integrations::dictation::Found::Helper(helper.to_vec()));
         s.mic.wake = Some(std::sync::Arc::new(|| {}));
         s.drafts
@@ -2978,7 +3053,11 @@ fn an_archives_answer_stays_with_the_dialog_that_confirmed_it() {
         s.connect(
             vec![("local".into(), relay.to_vec())],
             std::sync::Arc::new(|| {}),
-        )
+        );
+        s.sidebar.scope = Some(crate::sidebar::Scope::Project {
+            host: "local".into(),
+            key: "app".into(),
+        });
     });
     let atlas = Target::session("local", "atlas");
     let beacon = Target::session("local", "beacon");
@@ -3152,7 +3231,11 @@ fn archive_confirm_sends_only_the_fresh_preview_it_shows() {
         s.connect(
             vec![("local".into(), relay.to_vec())],
             std::sync::Arc::new(|| {}),
-        )
+        );
+        s.sidebar.scope = Some(crate::sidebar::Scope::Project {
+            host: "local".into(),
+            key: "app".into(),
+        });
     });
     let atlas = Target::session("local", "atlas");
     pump(&mut rt, "the Atlas Board", |n| {
@@ -3562,6 +3645,7 @@ fn a_delayed_diff_never_replaces_the_selected_workers() {
             vec![("local".into(), relay.to_vec())],
             std::sync::Arc::new(|| {}),
         );
+        s.sidebar.scope = Some(crate::sidebar::Scope::Other);
         s.history
             .set_folder(Target::session("local", "Atlas").key("session"), true);
     });
@@ -3747,7 +3831,13 @@ fn dashboard_doctor_and_sweep_are_previewed_before_any_write() {
         s.connect(
             vec![("local".into(), relay.to_vec())],
             std::sync::Arc::new(|| {}),
-        )
+        );
+        // The fixture's owner portfolio assigns Atlas to project app. Startup
+        // waits for an explicit scope just as the desktop chooser does.
+        s.sidebar.scope = Some(crate::sidebar::Scope::Project {
+            host: "local".into(),
+            key: "app".into(),
+        });
     });
     let atlas = Target::session("local", "atlas");
     pump(&mut rt, "Atlas Board", |n| {
@@ -3815,7 +3905,13 @@ fn dashboard_burst_checks_the_original_effort_and_requires_an_explicit_launch() 
         s.connect(
             vec![("local".into(), relay.to_vec())],
             std::sync::Arc::new(|| {}),
-        )
+        );
+        // The fixture's owner portfolio assigns Atlas to project app. Startup
+        // waits for an explicit scope just as the desktop chooser does.
+        s.sidebar.scope = Some(crate::sidebar::Scope::Project {
+            host: "local".into(),
+            key: "app".into(),
+        });
     });
     let atlas = Target::session("local", "atlas");
     pump(&mut rt, "Atlas Board", |n| {
@@ -3882,7 +3978,13 @@ fn grouped_upkeep_dialog_geometry_matches_the_recorded_reference_fixture() {
         s.connect(
             vec![("local".into(), relay.to_vec())],
             std::sync::Arc::new(|| {}),
-        )
+        );
+        // The fixture's owner portfolio assigns Atlas to project app. Startup
+        // waits for an explicit scope just as the desktop chooser does.
+        s.sidebar.scope = Some(crate::sidebar::Scope::Project {
+            host: "local".into(),
+            key: "app".into(),
+        });
     });
     let atlas = Target::session("local", "atlas");
     pump(&mut rt, "Atlas Board", |n| {
@@ -3981,7 +4083,12 @@ fn advanced_dashboard_burst_binds_launch_to_checked_dependency_and_run_only_skil
         s.connect(
             vec![("local".into(), relay.to_vec())],
             std::sync::Arc::new(|| {}),
-        )
+        );
+        // ARCHIVE_RELAY lists both fixture efforts under the local app project.
+        s.sidebar.scope = Some(crate::sidebar::Scope::Project {
+            host: "local".into(),
+            key: "app".into(),
+        });
     });
     let atlas = Target::session("local", "atlas");
     pump(&mut rt, "Atlas Board", |n| {
@@ -4265,7 +4372,12 @@ fn typed_queued_burst_toast_keeps_the_original_receipt_available() {
         s.connect(
             vec![("local".into(), relay.to_vec())],
             std::sync::Arc::new(|| {}),
-        )
+        );
+        // ARCHIVE_RELAY lists both fixture efforts under the local app project.
+        s.sidebar.scope = Some(crate::sidebar::Scope::Project {
+            host: "local".into(),
+            key: "app".into(),
+        });
     });
     let atlas = Target::session("local", "atlas");
     pump(&mut rt, "Atlas", |n| {
@@ -4390,7 +4502,12 @@ fn restored_burst_queue_receipt_presents_after_explicit_lookup_without_replay() 
         s.connect(
             vec![("local".into(), relay.to_vec())],
             std::sync::Arc::new(|| {}),
-        )
+        );
+        // ARCHIVE_RELAY lists both fixture efforts under the local app project.
+        s.sidebar.scope = Some(crate::sidebar::Scope::Project {
+            host: "local".into(),
+            key: "app".into(),
+        });
     });
     let atlas = Target::session("local", "atlas");
     pump(&mut rt, "Atlas", |n| {
@@ -4490,7 +4607,12 @@ fn dashboard_burst_requires_nonempty_current_owner_profiles() {
         s.connect(
             vec![("local".into(), relay.to_vec())],
             std::sync::Arc::new(|| {}),
-        )
+        );
+        // ARCHIVE_RELAY lists both fixture efforts under the local app project.
+        s.sidebar.scope = Some(crate::sidebar::Scope::Project {
+            host: "local".into(),
+            key: "app".into(),
+        });
     });
     let atlas = Target::session("local", "atlas");
     let beacon = Target::session("local", "beacon");
@@ -4612,7 +4734,12 @@ fn checkout_lane_actions_confirm_exact_identity_before_fake_owner_dispatch() {
         s.connect(
             vec![("local".into(), relay.to_vec())],
             std::sync::Arc::new(|| {}),
-        )
+        );
+        // ARCHIVE_RELAY lists both fixture efforts under the local app project.
+        s.sidebar.scope = Some(crate::sidebar::Scope::Project {
+            host: "local".into(),
+            key: "app".into(),
+        });
     });
     let atlas = Target::session("local", "atlas");
     pump(&mut rt, "Atlas Board", |n| {
@@ -4843,7 +4970,12 @@ fn dashboard_operator_navigation_preserves_drafts_and_serializes_same_owner_muta
         s.connect(
             vec![("local".into(), relay.to_vec())],
             std::sync::Arc::new(|| {}),
-        )
+        );
+        // ARCHIVE_RELAY lists both fixture efforts under the local app project.
+        s.sidebar.scope = Some(crate::sidebar::Scope::Project {
+            host: "local".into(),
+            key: "app".into(),
+        });
     });
     let atlas = Target::session("local", "atlas");
     let beacon = Target::session("local", "beacon");
@@ -5006,7 +5138,12 @@ fn compact_burst_uses_the_default_windows_fixed_dialog_insets() {
         s.connect(
             vec![("local".into(), relay.to_vec())],
             std::sync::Arc::new(|| {}),
-        )
+        );
+        // ARCHIVE_RELAY lists both fixture efforts under the local app project.
+        s.sidebar.scope = Some(crate::sidebar::Scope::Project {
+            host: "local".into(),
+            key: "app".into(),
+        });
     });
     let atlas = Target::session("local", "atlas");
     pump(&mut rt, "Atlas Board", |n| {
@@ -5065,6 +5202,7 @@ for line in sys.stdin:
                 .collect(),
             std::sync::Arc::new(|| {}),
         );
+        s.sidebar.scope = Some(crate::sidebar::Scope::Other);
         for target in [&a, &b] {
             s.history.set_folder(target.key("session"), true);
         }
@@ -5192,7 +5330,12 @@ fn checkout_fork_and_catch_up_use_existing_owner_contract_with_checked_dialogs()
         s.connect(
             vec![("local".into(), relay.to_vec())],
             std::sync::Arc::new(|| {}),
-        )
+        );
+        // ARCHIVE_RELAY lists both fixture efforts under the local app project.
+        s.sidebar.scope = Some(crate::sidebar::Scope::Project {
+            host: "local".into(),
+            key: "app".into(),
+        });
     });
     let atlas = Target::session("local", "atlas");
     pump(&mut rt, "Atlas Board", |n| {
@@ -5346,6 +5489,359 @@ fn checkout_fork_and_catch_up_use_existing_owner_contract_with_checked_dialogs()
 }
 
 #[test]
+fn sidebar_search_filters_workers_and_matches_both_hosts_without_changing_the_draft() {
+    let mut rt = observed((960.0, 600.0));
+    let local = Target::worker("local", "atlas", "b");
+    let studio = Target::worker("studio", "atlas", "b");
+    rt.update(|s, tx| {
+        s.open(local.clone(), tx);
+        s.drafts.insert(local.clone(), TextEdit::new("Keep local"));
+    });
+    act(&mut rt, "sidebar-search", Action::Focus);
+    press(&mut rt, Key::Text("Worker B".into()));
+    let nodes = tree(&rt);
+    assert!(node(&nodes, &local.key("worker")).is_some());
+    assert!(node(&nodes, &studio.key("worker")).is_some());
+    assert!(node(&nodes, "worker:local:atlas:a").is_none());
+    assert!(node(&nodes, "sidebar-clear-search").is_some());
+    press(&mut rt, Key::Down);
+    assert_eq!(
+        read(&mut rt, |s| s.nav.open_target().cloned()),
+        Some(local.clone())
+    );
+    act(&mut rt, "sidebar-search", Action::Focus);
+    press(&mut rt, Key::Escape);
+    assert!(node(&tree(&rt), "worker:local:atlas:a").is_some());
+    assert_eq!(
+        read(&mut rt, |s| s.drafts.get(&local).unwrap().text.clone()),
+        "Keep local"
+    );
+}
+
+#[test]
+fn sidebar_project_scope_is_host_qualified_and_uses_portfolio_identity() {
+    let mut rt = observed((960.0, 600.0));
+    act(&mut rt, "project-scope", Action::Click);
+    let local = Target::session("local", "app").key("sidebar-scope-project");
+    let studio = Target::session("studio", "app").key("sidebar-scope-project");
+    assert!(node(&tree(&rt), &local).is_some());
+    assert!(node(&tree(&rt), &studio).is_some());
+    act(&mut rt, &studio, Action::Click);
+    let nodes = tree(&rt);
+    assert!(node(&nodes, "session:studio:atlas").is_some());
+    assert!(node(&nodes, "session:local:atlas").is_none());
+    assert!(node(&nodes, "session:local:scratch").is_none());
+}
+
+#[test]
+fn sidebar_scope_choice_clears_search_and_selection_but_keeps_the_open_draft() {
+    let mut rt = observed((960.0, 600.0));
+    let local = Target::worker("local", "atlas", "a");
+    let studio = Target::worker("studio", "atlas", "b");
+    rt.update(|s, tx| {
+        s.open(local.clone(), tx);
+        s.drafts
+            .insert(local.clone(), TextEdit::new("Draft to retain"));
+    });
+    act(&mut rt, "project-scope", Action::Click);
+    act(&mut rt, "sidebar-scope-project:local:app", Action::Click);
+    rt.update(|s, _| s.select_worker(&local, &["a".into()], false));
+    act(&mut rt, "sidebar-search", Action::Focus);
+    press(&mut rt, Key::Text("Worker A".into()));
+    assert!(read(&mut rt, |s| s.worker_selection.contains(&local)));
+    assert!(node(&tree(&rt), "sidebar-clear-search").is_some());
+
+    act(&mut rt, "project-scope", Action::Click);
+    act(&mut rt, "sidebar-scope-project:studio:app", Action::Click);
+    let nodes = tree(&rt);
+    assert!(node(&nodes, "sidebar-clear-search").is_none());
+    assert!(node(&nodes, &studio.key("worker")).is_some());
+    assert!(node(&nodes, &local.key("worker")).is_none());
+    assert!(has_state(
+        &node(&nodes, "project-scope").unwrap(),
+        "focused"
+    ));
+    assert!(!read(&mut rt, |s| s.worker_selection.contains(&local)));
+    assert_eq!(
+        read(&mut rt, |s| s.nav.open_target().cloned()),
+        Some(local.clone())
+    );
+    assert_eq!(
+        read(&mut rt, |s| s.drafts.get(&local).unwrap().text.clone()),
+        "Draft to retain"
+    );
+}
+
+#[test]
+fn sidebar_completed_and_other_folds_are_independent_by_preset_and_host() {
+    let mut rt = observed((960.0, 600.0));
+    rt.update(|s, _| {
+        for session in &mut s.nav.sessions {
+            if session.id == "atlas" {
+                session.workers[0].state = "done".into();
+            }
+        }
+    });
+    let local = Target::session("local", "atlas");
+    let studio = Target::session("studio", "atlas");
+    let folded = |rt: &Runtime<Shell>, target: &Target, label: &str| {
+        let n = node(&tree(rt), &target.key("bursts-rest")).unwrap();
+        assert!(n["name"].as_str().unwrap().starts_with(label));
+        !has_state(&n, "expanded")
+    };
+    act(&mut rt, &local.key("bursts-menu"), Action::Click);
+    act(&mut rt, &local.key("bursts-show-NeedsYou"), Action::Click);
+    assert!(folded(&rt, &local, "Other"));
+    act(&mut rt, &local.key("bursts-rest"), Action::Click);
+    assert!(!folded(&rt, &local, "Other"));
+    assert!(folded(&rt, &studio, "Other"));
+    act(&mut rt, &local.key("bursts-menu"), Action::Click);
+    act(&mut rt, &local.key("bursts-show-Active"), Action::Click);
+    assert!(folded(&rt, &local, "Completed"));
+    assert!(folded(&rt, &studio, "Completed"));
+    act(&mut rt, &local.key("bursts-rest"), Action::Click);
+    assert!(!folded(&rt, &local, "Completed"));
+    act(&mut rt, &local.key("bursts-menu"), Action::Click);
+    act(&mut rt, &local.key("bursts-show-NeedsYou"), Action::Click);
+    assert!(!folded(&rt, &local, "Other"));
+    assert!(folded(&rt, &studio, "Other"));
+}
+
+#[test]
+fn sidebar_filter_folds_hidden_workers_and_search_opens_the_host_and_bursts() {
+    let mut rt = observed((960.0, 600.0));
+    let local = Target::session("local", "atlas");
+    act(&mut rt, &local.key("bursts-menu"), Action::Click);
+    act(&mut rt, &local.key("bursts-show-NeedsYou"), Action::Click);
+    let nodes = tree(&rt);
+    assert!(node(&nodes, "worker:local:atlas:a").is_none());
+    assert!(node(&nodes, &local.key("bursts-rest")).is_some());
+    act(&mut rt, &local.key("bursts-rest"), Action::Click);
+    assert!(node(&tree(&rt), "worker:local:atlas:a").is_some());
+    act(&mut rt, &local.key("bursts"), Action::Click);
+    assert!(node(&tree(&rt), "worker:local:atlas:a").is_none());
+    act(&mut rt, "shelf:local", Action::Click);
+    assert!(node(&tree(&rt), "session:local:atlas").is_none());
+    act(&mut rt, "sidebar-search", Action::Focus);
+    press(&mut rt, Key::Text("Worker A".into()));
+    assert!(node(&tree(&rt), "worker:local:atlas:a").is_some());
+    press(&mut rt, Key::Escape);
+    assert!(node(&tree(&rt), "session:local:atlas").is_none());
+}
+
+#[test]
+fn sidebar_search_scope_and_bursts_menu_match_measured_desktop_layout() {
+    let mut rt = observed((1280.0, 800.0));
+    let effort = Target::session("local", "atlas");
+    let local = Target::session("local", "app").key("sidebar-scope-project");
+    let studio = Target::session("studio", "app").key("sidebar-scope-project");
+    let bounds = |rt: &Runtime<Shell>, key: &str| {
+        node(&tree(rt), key).expect(key)["bounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n.as_f64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let dimensions = |rt: &Runtime<Shell>, key: &str, width: f64, height: f64| {
+        let rect = bounds(rt, key);
+        assert!(
+            (rect[2] - width).abs() < 0.5 && (rect[3] - height).abs() < 0.5,
+            "{key}: {rect:?}, expected {width}×{height}"
+        );
+    };
+    dimensions(&rt, "project-scope", 255.0, 32.0);
+    act(&mut rt, "sidebar-search", Action::Focus);
+    press(&mut rt, Key::Text("Worker B".into()));
+    dimensions(&rt, "sidebar-clear-search", 24.0, 24.0);
+    dimensions(&rt, "sidebar-search", 151.0, 21.0);
+    act(&mut rt, "sidebar-clear-search", Action::Click);
+    act(&mut rt, "project-scope", Action::Click);
+    dimensions(&rt, &local, 247.0, 44.0);
+    dimensions(&rt, &studio, 247.0, 44.0);
+    dimensions(&rt, "sidebar-scope-other", 247.0, 28.0);
+    assert_eq!(node(&tree(&rt), &local).unwrap()["name"], "app · This Mac");
+    assert_eq!(node(&tree(&rt), &studio).unwrap()["name"], "app · studio");
+    assert!(has_state(
+        &node(&tree(&rt), "sidebar-scope-add-project").unwrap(),
+        "disabled"
+    ));
+    assert!(bounds(&rt, &local)[1] < bounds(&rt, &studio)[1]);
+    assert!(bounds(&rt, &studio)[1] < bounds(&rt, "sidebar-scope-other")[1]);
+    press(&mut rt, Key::Escape);
+    act(&mut rt, &effort.key("bursts-menu"), Action::Click);
+    let popup = format!("{}-popup", effort.key("bursts-menu"));
+    dimensions(&rt, &popup, 160.0, 336.0);
+    let top = bounds(&rt, &popup)[1];
+    for (key, offset) in [
+        ("bursts-show-Active", 33.0),
+        ("bursts-show-NeedsYou", 61.0),
+        ("bursts-show-All", 89.0),
+        ("bursts-sort-Status", 154.0),
+        ("bursts-sort-Recent", 182.0),
+        ("bursts-sort-Name", 210.0),
+        ("bursts-retire-finished", 247.0),
+        ("bursts-menu-mark-read", 275.0),
+        ("bursts-menu-select", 303.0),
+    ] {
+        let key = effort.key(key);
+        dimensions(&rt, &key, 150.0, 28.0);
+        assert!(
+            (bounds(&rt, &key)[1] - top - offset).abs() < 0.5,
+            "{key} offset"
+        );
+    }
+    assert_eq!(
+        crate::sidebar::project_location(r#"["local","/fixture/project"]"#),
+        "/fixture/project"
+    );
+    assert_eq!(
+        crate::sidebar::project_location("legacy/project"),
+        "legacy/project"
+    );
+}
+
+#[test]
+fn sidebar_select_mode_taps_exact_workers_marks_their_completion_and_preserves_navigation() {
+    let mut rt = observed((1280.0, 800.0));
+    let local = Target::session("local", "atlas");
+    let a = Target::worker("local", "atlas", "a");
+    let b = Target::worker("local", "atlas", "b");
+    rt.update(|s, tx| {
+        s.open(a.clone(), tx);
+        s.drafts
+            .insert(a.clone(), TextEdit::new("Keep the current draft"));
+        for session in s
+            .nav
+            .sessions
+            .iter_mut()
+            .filter(|session| session.id == "atlas")
+        {
+            let worker = session
+                .workers
+                .iter_mut()
+                .find(|worker| worker.id == "b")
+                .unwrap();
+            worker.role = Some("agent".into());
+            worker.state = "idle".into();
+            worker.accepted = false;
+            worker.unfinished = false;
+            session.inbox.push(InboxItem {
+                id: "select-mode-report".into(),
+                kind: InboxKind::Done,
+                block: Some("b".into()),
+                title: "Done".into(),
+                text: "Synthetic".into(),
+                generation: Some("1".into()),
+                actionable: false,
+            });
+        }
+        let home = s
+            .dashboard
+            .homes
+            .get_mut(&("local".into(), "atlas".into()))
+            .unwrap();
+        home.details.entry("b".into()).or_default().open_pr = false;
+    });
+    act(&mut rt, &local.key("bursts-menu"), Action::Click);
+    let nodes = tree(&rt);
+    let retire = node(&nodes, &local.key("bursts-retire-finished")).unwrap();
+    assert_eq!(retire["name"], "Retire finished (1)");
+    assert!(has_state(&retire, "disabled"));
+    assert!(!has_state(
+        &node(&nodes, &local.key("bursts-menu-mark-read")).unwrap(),
+        "disabled"
+    ));
+    act(&mut rt, &local.key("bursts-menu-select"), Action::Click);
+    let nodes = tree(&rt);
+    assert_eq!(
+        node(&nodes, &local.key("worker-selection-bar")).unwrap()["name"],
+        "Tap rows to select"
+    );
+    assert!(has_state(
+        &node(&nodes, &local.key("worker-selection-mark-read")).unwrap(),
+        "disabled"
+    ));
+    assert!(
+        node(&nodes, &b.key("worker")).unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .contains("Toggle selection for")
+    );
+    act(&mut rt, &b.key("worker"), Action::Click);
+    assert!(read(&mut rt, |s| s.worker_selection.contains(&b)));
+    assert!(
+        !read(&mut rt, |s| s.worker_selection.contains(&a)),
+        "tap mode must not seed the open worker"
+    );
+    assert_eq!(
+        read(&mut rt, |s| s.nav.open_target().cloned()),
+        Some(a.clone())
+    );
+    assert_eq!(
+        node(&tree(&rt), &local.key("worker-selection-bar")).unwrap()["name"],
+        "1 selected"
+    );
+    act(
+        &mut rt,
+        &local.key("worker-selection-mark-read"),
+        Action::Click,
+    );
+    assert!(!read(&mut rt, |s| s
+        .operator
+        .unread_report(s.nav.session("local", "atlas").unwrap(), "b")));
+    assert!(read(&mut rt, |s| s
+        .operator
+        .unread_report(s.nav.session("studio", "atlas").unwrap(), "b")));
+    act(&mut rt, &b.key("worker"), Action::Click);
+    assert_eq!(
+        node(&tree(&rt), &local.key("worker-selection-bar")).unwrap()["name"],
+        "Tap rows to select"
+    );
+    act(&mut rt, &local.key("bursts-menu"), Action::Click);
+    assert_eq!(
+        node(&tree(&rt), &local.key("bursts-menu-select")).unwrap()["name"],
+        "Done selecting"
+    );
+    act(&mut rt, &local.key("bursts-menu-select"), Action::Click);
+    assert!(node(&tree(&rt), &local.key("worker-selection-bar")).is_none());
+    assert_eq!(
+        read(&mut rt, |s| s.drafts[&a].text.clone()),
+        "Keep the current draft"
+    );
+    rt.update(|s, _| {
+        s.dashboard
+            .homes
+            .get_mut(&("local".into(), "atlas".into()))
+            .unwrap()
+            .details
+            .get_mut("b")
+            .unwrap()
+            .open_pr = true;
+        let session = s.nav.session("local", "atlas").unwrap();
+        for item in session
+            .inbox
+            .iter()
+            .filter(|item| item.block.as_deref() == Some("b"))
+        {
+            s.operator.set_read(session, item, false);
+        }
+    });
+    act(&mut rt, &local.key("bursts-menu"), Action::Click);
+    assert_eq!(
+        node(&tree(&rt), &local.key("bursts-retire-finished")).unwrap()["name"],
+        "Retire finished (0)"
+    );
+    act(&mut rt, &local.key("bursts-menu-mark-read"), Action::Click);
+    assert!(!read(&mut rt, |s| s
+        .operator
+        .unread_report(s.nav.session("local", "atlas").unwrap(), "b")));
+    assert!(read(&mut rt, |s| s
+        .operator
+        .unread_report(s.nav.session("studio", "atlas").unwrap(), "b")));
+}
+
+#[test]
 fn live_inspector_surfaces_are_readable_and_scope_their_actions() {
     let mut rt = window_sized((1280.0, 800.0));
     let script = concat!(
@@ -5429,6 +5925,169 @@ fn live_inspector_surfaces_are_readable_and_scope_their_actions() {
     pump(&mut rt, "the peer harness session", |nodes| {
         labelled(nodes, &peer.key("session-model"), "Peer fixture model")
     });
+}
+
+#[test]
+fn sidebar_section_controls_accept_return_without_entering_result_arrow_order() {
+    let mut rt = window();
+    let scope = Target::session("local", "atlas");
+    let shelf = crate::model::host_key("shelf", "local");
+    let focus = |rt: &mut Runtime<Shell>, key: &str| {
+        act(rt, key, Action::Focus);
+        assert!(has_state(&node(&tree(rt), key).unwrap(), "focused"));
+    };
+    focus(&mut rt, &shelf);
+    press(&mut rt, Key::Enter);
+    assert!(node(&tree(&rt), &scope.key("session")).is_none());
+    press(&mut rt, Key::Enter);
+    assert!(node(&tree(&rt), &scope.key("session")).is_some());
+
+    focus(&mut rt, &scope.key("bursts"));
+    press(&mut rt, Key::Enter);
+    assert!(node(&tree(&rt), "worker:local:atlas:a").is_none());
+    press(&mut rt, Key::Enter);
+    assert!(node(&tree(&rt), "worker:local:atlas:a").is_some());
+
+    let menu = scope.key("bursts-menu");
+    focus(&mut rt, &menu);
+    press(&mut rt, Key::Enter);
+    assert!(read(&mut rt, |s| s.sidebar.bursts_menu == Some(scope.clone())));
+    focus(&mut rt, &scope.key("bursts-sort-Name"));
+    press(&mut rt, Key::Enter);
+    assert!(read(&mut rt, |s| s.sidebar.sort
+        == Some(crate::sidebar::Sort::Name)
+        && s.sidebar.bursts_menu.is_none()));
+    assert!(has_state(&node(&tree(&rt), &menu).unwrap(), "focused"));
+
+    focus(&mut rt, &scope.key("session"));
+    press(&mut rt, Key::Down);
+    assert!(has_state(
+        &node(&tree(&rt), "worker:local:atlas:a").unwrap(),
+        "focused"
+    ));
+    press(&mut rt, Key::Down);
+    assert!(has_state(
+        &node(&tree(&rt), "worker:local:atlas:b").unwrap(),
+        "focused"
+    ));
+    press(&mut rt, Key::End);
+    assert!(has_state(
+        &node(&tree(&rt), "worker:studio:atlas:b").unwrap(),
+        "focused"
+    ));
+    press(&mut rt, Key::Home);
+    assert!(has_state(
+        &node(&tree(&rt), &scope.key("session")).unwrap(),
+        "focused"
+    ));
+    press(&mut rt, Key::Up);
+    assert!(has_state(
+        &node(&tree(&rt), "sidebar-search").unwrap(),
+        "focused"
+    ));
+    assert_eq!(read(&mut rt, |s| s.nav.selection.clone()), Selection::None);
+
+    focus(&mut rt, "project-scope");
+    press(&mut rt, Key::Enter);
+    assert!(read(&mut rt, |s| s.sidebar.scope_menu));
+    focus(&mut rt, "sidebar-scope-other");
+    press(&mut rt, Key::Enter);
+    assert!(read(&mut rt, |s| s.sidebar.scope
+        == Some(crate::sidebar::Scope::Other)
+        && !s.sidebar.scope_menu));
+    assert!(has_state(
+        &node(&tree(&rt), "project-scope").unwrap(),
+        "focused"
+    ));
+}
+
+#[test]
+fn sidebar_quick_mark_and_selection_actions_are_keyboard_operable_without_peer_marks() {
+    let mut rt = window();
+    let local = Target::session("local", "atlas");
+    let a = Target::worker("local", "atlas", "a");
+    rt.update(|s, _| {
+        for session in s
+            .nav
+            .sessions
+            .iter_mut()
+            .filter(|session| session.id == "atlas")
+        {
+            session.inbox.push(InboxItem {
+                id: "keyboard-mark-fixture".into(),
+                kind: InboxKind::Done,
+                block: Some("b".into()),
+                title: "Done".into(),
+                text: "Private keyboard fixture".into(),
+                generation: Some("1".into()),
+                actionable: false,
+            });
+        }
+    });
+    rt.frame(0.);
+    let unread = |s: &Shell, host: &str| {
+        s.operator
+            .unread_report(s.nav.session(host, "atlas").unwrap(), "b")
+    };
+    assert!(read(&mut rt, |s| unread(s, "local") && unread(s, "studio")));
+    let mark = local.key("mark-read");
+    act(&mut rt, &mark, Action::Focus);
+    press(&mut rt, Key::Enter);
+    assert!(read(&mut rt, |s| !unread(s, "local") && unread(s, "studio")));
+    assert!(has_state(&node(&tree(&rt), &mark).unwrap(), "disabled"));
+
+    // A completed filtered row is excluded from Arrow results until its fold is opened.
+    rt.update(|s, _| {
+        s.sidebar.show = Some(crate::sidebar::Show::Active);
+        let worker = s
+            .nav
+            .sessions
+            .iter_mut()
+            .find(|session| session.host == "local" && session.id == "atlas")
+            .unwrap()
+            .workers
+            .iter_mut()
+            .find(|worker| worker.id == "b")
+            .unwrap();
+        worker.state = "idle".into();
+        worker.accepted = true;
+    });
+    rt.frame(0.);
+    assert!(read(&mut rt, |s| {
+        let session = s.nav.session("local", "atlas").unwrap();
+        let worker = session
+            .workers
+            .iter()
+            .find(|worker| worker.id == "b")
+            .unwrap();
+        session.status_of(worker) == model::Status::Accepted
+    }));
+    let rest = local.key("bursts-rest");
+    assert!(node(&tree(&rt), "worker:local:atlas:b").is_none());
+    act(&mut rt, &rest, Action::Focus);
+    press(&mut rt, Key::Enter);
+    assert!(node(&tree(&rt), "worker:local:atlas:b").is_some());
+
+    let menu = local.key("bursts-menu");
+    act(&mut rt, &menu, Action::Focus);
+    press(&mut rt, Key::Enter);
+    act(&mut rt, &local.key("bursts-menu-select"), Action::Focus);
+    press(&mut rt, Key::Enter);
+    act(&mut rt, &a.key("worker"), Action::Focus);
+    press(&mut rt, Key::Enter);
+    assert!(read(&mut rt, |s| s.worker_selection.contains(&a)));
+    act(
+        &mut rt,
+        &local.key("worker-selection-mark-read"),
+        Action::Focus,
+    );
+    press(&mut rt, Key::Enter);
+    assert!(read(&mut rt, |s| s.worker_selection.contains(&a)
+        && unread(s, "studio")));
+    act(&mut rt, &local.key("worker-selection-clear"), Action::Focus);
+    press(&mut rt, Key::Enter);
+    assert!(read(&mut rt, |s| !s.worker_selection.active()));
+    assert!(has_state(&node(&tree(&rt), &menu).unwrap(), "focused"));
 }
 
 #[test]

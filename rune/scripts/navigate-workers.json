@@ -1,5 +1,8 @@
 [
-  { "t": 0.10, "focus_key": "worker:local:atlas:b" },
+  { "t": 0.05, "focus_key": "session:local:atlas" },
+  { "t": 0.10, "type": "key", "name": "Down" },
+  { "t": 0.15, "type": "key", "name": "Down" },
+  { "t": 0.20, "type": "key", "name": "Down" },
   { "t": 0.25, "type": "key", "name": "Enter" },
   { "t": 0.30, "focus_key": "composer:local:atlas:b" },
   { "t": 0.35, "type": "type", "text": "Local B's unsent draft.", "every": 0.005 },

@@ -152,6 +152,7 @@ fn the_effort_page_shows_each_namesakes_own_settings_and_never_writes() {
             ],
             std::sync::Arc::new(|| {}),
         );
+        s.sidebar.scope = Some(crate::sidebar::Scope::Other);
     });
     let [local, studio, mini] = ["local", "studio", "mini"].map(|h| Target::session(h, "Atlas"));
     pump(&mut rt, "three namesakes", |n| {

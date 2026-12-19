@@ -9,8 +9,8 @@
 
 use rune::{
     BackdropBlur, Current, Cursor, Cx, Drag, El, FocusGroupAxis, Icon, Key, KeyEvent, LiveRegion,
-    LoopSpec, Mods, Orientation, Pixels, ScrollSpec, Shadow, TextEdit, Tx, col, icon, row, text,
-    text_input,
+    LoopSpec, Mods, Orientation, Pixels, ScrollSpec, Shadow, TextEdit, Tx, col, el, icon, row,
+    text, text_input,
 };
 
 use crate::components::icon_button;
@@ -20,10 +20,11 @@ use crate::fixture::Presentation;
 use crate::integrations::attachments::{Attachment, format_size};
 use crate::integrations::dictation::Model;
 use crate::model::{
-    Author, InboxItem, InboxKind, Selection, Session, SessionKind, Status, Target, Worker,
-    host_key, item_key,
+    Author, HostState, InboxItem, InboxKind, Selection, Session, SessionKind, Status, Target,
+    Worker, host_key, item_key,
 };
 use crate::operator::{FILTERS, Operator};
+use crate::sidebar::{Scope, Show, Sort};
 use crate::theme::{self, Palette, SM, SM_MEDIUM, XS, XS_MEDIUM};
 use crate::{Panel, Shell};
 
@@ -76,6 +77,17 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
             crate::settings::setup::guide_popup(&s.global_setup, width, &p)
         })
     };
+    let sidebar_menu = || {
+        ((shown.is_some() || s.sidebar.drawer_open)
+            && (s.sidebar.scope_menu || s.sidebar.bursts_menu.is_some()))
+        .then(|| {
+            sidebar_popup(
+                s,
+                shown.unwrap_or_else(|| theme::sidebar_drawer_width(window)),
+                &p,
+            )
+        })
+    };
     if let Some(archive) = s.archived_chat.current() {
         shell = shell.child(crate::archived_chat::page(s, archive, inset, &p).paint_order(-1));
         if let Some(report) = crate::archived_chat::report::panel(
@@ -92,6 +104,7 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         }
         return shell
             .children(sidebar_overlay(s, grain, side.is_some(), window, &p))
+            .children(sidebar_menu())
             .children(guide());
     }
     // Settings opens over an empty inset, in the conversation's and workspace panel's place; a
@@ -260,6 +273,7 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     shell
         .children(toggle)
         .children(sidebar_overlay(s, grain, shown.is_some(), window, &p))
+        .children(sidebar_menu())
         .children(guide())
         .children(
             matches!(s.nav.selection, Selection::AddProject)
@@ -357,10 +371,6 @@ fn chrome_on(el: El, key: impl Into<String>, label: &'static str, what: &str) ->
         .label(label)
         .description(format!("{what} {NOT_CONNECTED}"))
         .aria_disabled(true)
-}
-
-fn chevron(p: &Palette) -> El {
-    icon(&theme::CHEVRON_DOWN, 12.0).color(p.muted)
 }
 
 // ---- Sidebar -------------------------------------------------------------------------------
@@ -587,35 +597,121 @@ fn history_button(back: bool, can: bool, p: &Palette) -> El {
 
 /// The fixed group above the list (`SidebarGroup gap-1`): the project select and search.
 fn scope_and_search(s: &Shell, p: &Palette) -> El {
-    let select = crate::provision::project_picker(s, p);
-    let search = row()
-        .key("sidebar-search")
-        .role("searchbox")
-        .label("Search efforts and blocks")
+    let effective_scope = s.sidebar_effective_scope();
+    let chosen = effective_scope.as_ref();
+    let label = s
+        .sidebar_projects()
+        .into_iter()
+        .find(|(scope, _)| chosen.is_some_and(|chosen| scope.matches(chosen)))
+        .map(|(_, label)| label)
+        .unwrap_or_else(|| {
+            if s.live.is_some() && chosen.is_none() {
+                "Choose project".into()
+            } else {
+                "Other sessions".into()
+            }
+        });
+    let scope_help = match chosen {
+        Some(Scope::Project { host, key }) => format!("{label} (project {key}) on host {host}"),
+        _ => label.clone(),
+    };
+    let remote = match chosen {
+        Some(Scope::Project { host, .. }) if host != "local" => Some(host.as_str()),
+        _ => None,
+    };
+    let select = row()
+        .key("project-scope")
+        .role("button")
+        .label("Project")
         .description(format!(
-            "Filters efforts and blocks by name. {NOT_CONNECTED}"
+            "Choose which project the sidebar lists. Current: {scope_help}."
         ))
-        .aria_disabled(true)
+        .expanded(s.sidebar.scope_menu)
+        .focusable(true)
+        .press_on_return()
+        .focus_ring(2.0, -2.0, p.ring)
+        .on_press(|s: &mut Shell, _: &mut Tx| {
+            if s.global_setup.guide_open {
+                s.global_setup.close_page();
+            }
+            s.sidebar.scope_menu = !s.sidebar.scope_menu;
+            s.sidebar.bursts_menu = None;
+        })
+        .h(32.0)
+        .pl(9.0)
+        .pr(5.0) // px-2 inside a 1 px border, and the icon's -me-1
+        .gap(8.0)
+        .center_y()
+        .radius(8.0)
+        .child(
+            row()
+                .gap(6.0)
+                .center_y()
+                .grow(1.0)
+                .min_w(0.0)
+                .children(remote.map(|host| sidebar_host_dot(s, host, p)))
+                .child(text(label).font(SM).color(p.fg).grow(1.0).truncate()),
+        )
+        .child(icon(&theme::CHEVRON_DOWN, 14.0).color(p.muted).opacity(0.7));
+    let search_field = text_input(&s.sidebar.search, SM_MEDIUM)
+        .key("sidebar-search").role("searchbox").label("Search efforts and blocks")
+        .description("Filters this scope's efforts and blocks by name. Return opens the first result; Down focuses it; Escape clears the search.")
+        .single_line().placeholder("Search", p.muted).on_edit(|s: &mut Shell| &mut s.sidebar.search)
+        .on_submit(|s: &mut Shell, tx: &mut Tx| {
+            if !s.sidebar.query().is_empty() && let Some(target) = s.sidebar_first_result() {
+                s.open(target, tx);
+            }
+        }).chain_on_key_preview(|s: &mut Shell, event: &KeyEvent, tx: &mut Tx| {
+            match event.key {
+                Key::Escape if !s.sidebar.search.text.is_empty() => { s.sidebar.search = TextEdit::default(); true }
+                Key::Down => {
+                    if let Some(target) = s.sidebar_first_result() { tx.focus(target.key("session"), false); }
+                    true
+                }
+                _ => false,
+            }
+        }).grow(1.0).min_w(0.0).h(21.0).color(p.fg).no_focus_ring();
+    let mut search = row()
         .h(32.0)
         .px(8.0)
         .gap(8.0)
         .center_y()
         .radius(6.0)
+        .hover_fill(p.row_hover)
         .grow(1.0)
         .min_w(0.0)
-        .child(icon(&theme::SEARCH, 16.0).color(p.sidebar_icon))
         .child(
-            text("Search")
-                .font(SM_MEDIUM)
-                .color(p.muted)
-                .grow(1.0)
+            icon(&theme::SEARCH, 16.0)
+                .color(p.sidebar_icon)
                 .a11y_hidden(),
-        );
+        )
+        .child(search_field);
+    if !s.sidebar.search.text.is_empty() {
+        search = search.child(icon_button(
+            row()
+                .key("sidebar-clear-search")
+                .role("button")
+                .label("Clear search")
+                .description_static("Clears the sidebar search and returns focus to its field.")
+                .focusable(true)
+                .press_on_return()
+                .focus_ring(2.0, -2.0, p.ring)
+                .hover_fill(p.accent)
+                .on_press(|s: &mut Shell, tx: &mut Tx| {
+                    s.sidebar.search = TextEdit::default();
+                    tx.focus("sidebar-search", false);
+                }),
+            &theme::X,
+            24.0,
+            12.0,
+            p.muted,
+        ));
+    }
     col()
         .key("sidebar-scope")
         .padding(8.0)
         .gap(4.0)
-        .child(select)
+        .child(col().key("project-scope-stack").child(select))
         .child(
             row()
                 .key("sidebar-search-actions")
@@ -635,7 +731,7 @@ fn scope_and_search(s: &Shell, p: &Palette) -> El {
                         .hover_fill(p.accent)
                         .focus_ring(2.0, -2.0, p.ring)
                         .on_press(|s: &mut Shell, tx: &mut Tx| {
-                            let project = s.shown_project().cloned();
+                            let project = s.sidebar_project();
                             s.open_provision_page(Selection::NewEffort(project), tx);
                         }),
                     &theme::PLUS,
@@ -644,6 +740,372 @@ fn scope_and_search(s: &Shell, p: &Palette) -> El {
                     p.sidebar_icon,
                 )),
         )
+}
+
+fn sidebar_host_connected(s: &Shell, host: &str) -> bool {
+    s.live
+        .as_ref()
+        .and_then(|live| live.connections.as_ref())
+        .and_then(|hosts| hosts.get(host))
+        .map_or_else(
+            || {
+                s.nav
+                    .hosts
+                    .iter()
+                    .any(|(id, state)| id == host && *state == HostState::Available)
+            },
+            |status| {
+                matches!(
+                    status.state,
+                    crate::engine::ConnectionState::Up | crate::engine::ConnectionState::Outdated
+                )
+            },
+        )
+}
+
+fn sidebar_host_dot(s: &Shell, host: &str, p: &Palette) -> El {
+    let locked = s
+        .live
+        .as_ref()
+        .and_then(|live| live.connections.as_ref())
+        .and_then(|hosts| hosts.get(host))
+        .is_some_and(|status| status.state == crate::engine::ConnectionState::Locked);
+    el().size(6.0, 6.0)
+        .radius(3.0)
+        .fill(if sidebar_host_connected(s, host) {
+            p.success
+        } else if locked {
+            p.warning
+        } else {
+            p.muted.alpha(0.5)
+        })
+        .a11y_hidden()
+}
+
+fn sidebar_popup(s: &Shell, width: f32, p: &Palette) -> El {
+    let anchor = s
+        .sidebar
+        .bursts_menu
+        .as_ref()
+        .map(|t| t.key("bursts-menu"))
+        .unwrap_or_else(|| "project-scope".into());
+    let close = anchor.clone();
+    let mut popup = col()
+        .key(format!("{anchor}-popup"))
+        .role("menu")
+        .label(if s.sidebar.scope_menu {
+            "Project options"
+        } else {
+            "Bursts show, sort and actions"
+        })
+        .focus_group()
+        .anchored(
+            anchor,
+            rune::Side::Bottom,
+            if s.sidebar.scope_menu {
+                rune::Align::Start
+            } else {
+                rune::Align::End
+            },
+            4.0,
+        )
+        .anchored_round()
+        .min_w(160.0)
+        .padding(4.0)
+        .radius(8.0)
+        .backdrop_blur(BackdropBlur::new(12.0).saturate(1.14))
+        .fill(p.popover)
+        .border(1.0, p.popover_border)
+        .border_layout()
+        .box_shadow(Shadow {
+            x: 0.0,
+            y: 18.0,
+            blur: 44.0,
+            spread: -18.0,
+            color: rune::Color::BLACK.alpha(if p.dark { 0.8 } else { 0.55 }),
+            inset: false,
+        })
+        .modal_tx(true, move |s: &mut Shell, tx: &mut Tx| {
+            s.sidebar.scope_menu = false;
+            s.sidebar.bursts_menu = None;
+            tx.focus(close.clone(), false);
+        });
+    let item = |key: String, label: String, description: String, selected: bool| {
+        row()
+            .key(key)
+            .role("menuitem")
+            .label(label)
+            .description(description)
+            .checked(selected)
+            .focusable(true)
+            .press_on_return()
+            .no_focus_ring()
+            .focus_fill(p.accent)
+            .hover_fill(p.accent)
+            .fill(if selected {
+                p.fg.alpha(0.08)
+            } else {
+                rune::Color::TRANSPARENT
+            })
+            .min_h(28.0)
+            .px(8.0)
+            .radius(4.0)
+            .gap(6.0)
+            .center_y()
+    };
+    if s.sidebar.scope_menu {
+        // SelectPopup matches the trigger with a one-point border outside its list. The
+        // actual 255pt trigger has 247pt item surfaces and 44pt namesake project options.
+        popup = popup.w((width - 15.0).max(160.0));
+        let projects = s.sidebar_projects();
+        let selected_scope = s.sidebar_effective_scope();
+        let activate = |row: El, scope: Scope| {
+            row.on_press(move |s: &mut Shell, tx: &mut Tx| {
+                s.sidebar.scope = Some(scope.clone());
+                s.sidebar.search = TextEdit::default();
+                s.clear_worker_selection();
+                s.sidebar.scope_menu = false;
+                if let Some(project) = scope.project() {
+                    let drawer_open = s.sidebar.drawer_open;
+                    s.open_provision_page(Selection::Project(project, false), tx);
+                    if !drawer_open {
+                        tx.focus("project-scope", false);
+                    }
+                } else {
+                    tx.focus("project-scope", false);
+                }
+            })
+        };
+        for (scope, label) in &projects {
+            let Scope::Project { host, key } = scope else {
+                continue;
+            };
+            let location = crate::sidebar::project_location(key);
+            let disambiguate =
+                host != "local" || projects.iter().filter(|(_, other)| other == label).count() > 1;
+            let connected = sidebar_host_connected(s, host);
+            let name = if disambiguate {
+                format!("{label} · {}", host_label(host))
+            } else {
+                label.clone()
+            };
+            let option = item(
+                scope.project().map_or_else(
+                    || Target::session(host, key).key("sidebar-scope-project"),
+                    |project| format!("project-open:{}", project.key()),
+                ),
+                name,
+                if scope.project().is_some() {
+                    format!("Open the dashboard for {label} at {location} on host {host}.")
+                } else {
+                    format!("Shows project {label} on host {host}. Project location: {location}.")
+                },
+                selected_scope
+                    .as_ref()
+                    .is_some_and(|selected| selected.matches(scope)),
+            )
+            .h(if disambiguate { 44.0 } else { 28.0 })
+            .child(
+                col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .child(text(label.as_str()).font(SM).color(p.fg).truncate())
+                    .children(disambiguate.then(|| {
+                        row()
+                            .gap(4.0)
+                            .center_y()
+                            .min_w(0.0)
+                            .children((host != "local").then(|| sidebar_host_dot(s, host, p)))
+                            .child(text(host_label(host)).font(XS).color(if connected {
+                                p.success_fg
+                            } else {
+                                p.muted
+                            }))
+                            .child(text("·").font(XS).color(p.muted))
+                            .child(text(location).font(XS).color(p.muted).grow(1.0).truncate())
+                    })),
+            );
+            popup = popup.child(activate(option, scope.clone()));
+        }
+        let has_other = s.sidebar_has_other();
+        if has_other {
+            popup = popup.child(activate(
+                item(
+                    "sidebar-scope-other".into(),
+                    "Other sessions".into(),
+                    "Shows sessions not assigned to a project on any connected host.".into(),
+                    selected_scope == Some(Scope::Other),
+                )
+                .h(28.0)
+                .child(text("Other sessions").font(SM).color(p.fg).grow(1.0)),
+                Scope::Other,
+            ));
+        }
+        if !projects.is_empty() || has_other {
+            popup = popup.child(
+                row()
+                    .key("sidebar-scope-add-separator")
+                    .h(1.0)
+                    .mx(8.0)
+                    .my(4.0)
+                    .fill(p.border)
+                    .a11y_hidden(),
+            );
+        }
+        let picker_available = s.live.is_some();
+        let mut add = menu_item(
+            "sidebar-scope-add-project".into(),
+            "Add project…",
+            if picker_available {
+                "Open the project folder picker for This Mac or a connected desktop host.".into()
+            } else {
+                format!("Opens the project folder picker for this sidebar. {UNAVAILABLE}")
+            },
+            &theme::PLUS,
+            p.fg,
+            p.muted,
+            p,
+        );
+        if picker_available {
+            add = add
+                .aria_disabled(false)
+                .opacity(1.0)
+                .press_on_return()
+                .on_press(|s: &mut Shell, tx: &mut Tx| s.open_add_project_from_sidebar(tx));
+        }
+        popup = popup.child(add);
+    } else if let Some(target) = &s.sidebar.bursts_menu {
+        let current_show = s.sidebar_show();
+        let current_sort = s.sidebar.sort.unwrap_or(Sort::Status);
+        let heading = |which: &str| {
+            row()
+                .key(target.key(&format!("bursts-{which}-heading")))
+                .role("heading")
+                .label(which.to_owned())
+                .h(28.0)
+                .px(8.0)
+                .center_y()
+                .child(text(which.to_owned()).font(XS_MEDIUM).color(p.muted))
+        };
+        let separator = |which: &str| {
+            row()
+                .key(target.key(which))
+                .h(1.0)
+                .mx(8.0)
+                .my(4.0)
+                .fill(p.border)
+                .a11y_hidden()
+        };
+        popup = popup.child(heading("Show"));
+        for (name, show) in [
+            ("Active", Show::Active),
+            ("Needs you", Show::NeedsYou),
+            ("All", Show::All),
+        ] {
+            let close = target.key("bursts-menu");
+            popup = popup.child(
+                item(
+                    target.key(&format!("bursts-show-{show:?}")),
+                    name.into(),
+                    format!("Show {name} bursts across the sidebar."),
+                    show == current_show,
+                )
+                .h(28.0)
+                .child(text(name).font(SM).color(p.fg).grow(1.0))
+                .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                    s.sidebar.show = Some(show);
+                    s.sidebar.bursts_menu = None;
+                    tx.focus(close.clone(), false);
+                }),
+            );
+        }
+        popup = popup
+            .child(separator("bursts-sort-separator"))
+            .child(heading("Sort"));
+        for (name, sort) in [
+            ("Status", Sort::Status),
+            ("Recent", Sort::Recent),
+            ("Name", Sort::Name),
+        ] {
+            let close = target.key("bursts-menu");
+            popup = popup.child(
+                item(
+                    target.key(&format!("bursts-sort-{sort:?}")),
+                    name.into(),
+                    format!("Sort bursts by {name} across the sidebar."),
+                    sort == current_sort,
+                )
+                .h(28.0)
+                .child(text(name).font(SM).color(p.fg).grow(1.0))
+                .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                    s.sidebar.sort = Some(sort);
+                    s.sidebar.bursts_menu = None;
+                    tx.focus(close.clone(), false);
+                }),
+            );
+        }
+        if let Some(session) = s.nav.session(&target.host, &target.session) {
+            let scope = format!("{} on host {}", session.name, session.host);
+            let finished = s.sidebar_finished_count(target);
+            let retire_label = finished.map_or_else(
+                || "Retire finished".to_owned(),
+                |n| format!("Retire finished ({n})"),
+            );
+            let retire_help = if finished == Some(0) {
+                format!("No finished agents to retire in {scope}.")
+            } else {
+                format!(
+                    "Retires finished agents in {scope}. Exact-block confirmation and recovery are not available in this build."
+                )
+            };
+            let marks = target.clone();
+            let mut mark_read = menu_item(
+                target.key("bursts-menu-mark-read"),
+                "Mark all read",
+                format!("Marks every burst of {scope} read."),
+                &theme::CHECK_CHECK,
+                p.fg,
+                p.muted,
+                p,
+            );
+            if session
+                .workers
+                .iter()
+                .any(|worker| s.operator.unread_report(session, &worker.id))
+            {
+                mark_read = mark_read
+                    .aria_disabled(false)
+                    .opacity(1.0)
+                    .press_on_return()
+                    .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                        s.sidebar_mark_read(&marks);
+                        s.sidebar.bursts_menu = None;
+                        tx.focus(marks.key("bursts-menu"), false);
+                    });
+            }
+            let selecting = s.worker_selection.selecting(target);
+            let select = target.clone();
+            let selection_action = menu_item(target.key("bursts-menu-select"), if selecting {"Done selecting"} else {"Select…"}, if selecting {format!("Finishes selecting workers and clears the selection in {scope}.")} else {format!("Enables tap or keyboard selection of multiple workers in {scope}. The current conversation stays open.")}, if selecting {&theme::X} else {&theme::LIST_CHECKS},p.fg,p.muted,p)
+                .aria_disabled(false).opacity(1.0).press_on_return().on_press(move |s:&mut Shell,tx:&mut Tx| { s.toggle_worker_selection_mode(&select); s.sidebar.bursts_menu=None; tx.focus(select.key("bursts-menu"),false); });
+            popup = popup
+                .child(separator("bursts-action-separator"))
+                .child(
+                    menu_item(
+                        target.key("bursts-retire-finished"),
+                        &retire_label,
+                        retire_help,
+                        &theme::POWER,
+                        p.fg,
+                        p.muted,
+                        p,
+                    )
+                    .gap(6.0),
+                )
+                .child(mark_read)
+                .child(selection_action);
+        }
+    }
+    popup
 }
 
 fn host_label(host: &str) -> &str {
@@ -663,7 +1125,29 @@ fn sidebar_list(s: &Shell, p: &Palette) -> El {
         .multiselectable(true)
         .label("Sessions and workers")
         .description_static("Up and Down move between sessions and workers on every host; Return opens the focused one.")
-        .focus_group()
+        .chain_on_key_preview(|s: &mut Shell, event: &KeyEvent, tx: &mut Tx| {
+            if event.mods != Default::default() || !matches!(event.key, Key::Up | Key::Down | Key::Home | Key::End) {
+                return false;
+            }
+            let results = s.sidebar_result_targets();
+            let key = |t: &Target| t.key(if t.worker.is_some() { "worker" } else { "session" });
+            let Some(index) = results.iter().position(|t| tx.focused() == Some(key(t).as_str())) else {
+                return false;
+            };
+            let next = match event.key {
+                Key::Up if index == 0 => {
+                    tx.focus("sidebar-search", true);
+                    return true;
+                }
+                Key::Up => index - 1,
+                Key::Down => (index + 1).min(results.len() - 1),
+                Key::Home => 0,
+                Key::End => results.len() - 1,
+                _ => unreachable!(),
+            };
+            tx.focus(key(&results[next]), true);
+            true
+        })
         .gap(1.0) // gap-px
         .px(8.0)
         .pb(8.0)
@@ -671,33 +1155,27 @@ fn sidebar_list(s: &Shell, p: &Palette) -> El {
         .min_h(0.0)
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(12.0); // --fade-size
-    let hosts: Vec<&str> = s
-        .nav
-        .hosts
-        .iter()
-        .map(|(id, _)| id.as_str())
-        .filter(|h| {
-            s.nav
-                .sessions
-                .iter()
-                .any(|x| x.host == *h && s.sidebar_session_in_scope(x))
-        })
-        .collect();
+    let filtered = s.sidebar_sessions();
+    let searching = !s.sidebar.query().is_empty();
+    let hosts = s.sidebar_hosts(&filtered);
     for host in &hosts {
-        let sessions: Vec<&Session> = s
-            .nav
-            .sessions
+        let sessions: Vec<&Session> = filtered
             .iter()
-            .filter(|x| x.host == *host && s.sidebar_session_in_scope(x))
+            .copied()
+            .filter(|x| x.host == *host)
             .collect();
         if hosts.len() > 1 || *host != "local" {
-            list = list.child(shelf(host, sessions.len(), p));
+            let expanded = searching || !s.sidebar.folded_hosts.contains(*host);
+            list = list.child(shelf(host, sessions.len(), expanded, p));
+            if !expanded {
+                continue;
+            }
         }
         for session in sessions {
             let target = Target::session(&session.host, &session.id);
-            let folder = s
-                .history
-                .folder_open(&target.key("session"), s.live.is_some());
+            let folder = searching
+                || s.history
+                    .folder_open(&target.key("session"), s.live.is_some());
             list = list.child(session_row(
                 session,
                 open,
@@ -711,34 +1189,62 @@ fn sidebar_list(s: &Shell, p: &Palette) -> El {
             }
         }
     }
+    if searching && filtered.is_empty() {
+        list = list.child(
+            text("No matches")
+                .key("sidebar-no-matches")
+                .font(XS)
+                .color(p.muted)
+                .padding(10.0),
+        );
+    }
     list
 }
 
 /// A host shelf (`CollapsibleSectionHeader tone="muted"`, `mx-0.5 h-8`).
-fn shelf(host: &str, count: usize, p: &Palette) -> El {
-    chrome(
-        host_key("shelf", host),
-        "Host",
-        &format!("Collapses the sessions on host {host}."),
-    )
-    .label(host_label(host).to_owned())
-    .expanded(true)
-    .mx(2.0)
-    .h(32.0)
-    .px(8.0)
-    .gap(8.0)
-    .center_y()
-    .radius(6.0)
-    .child(
-        text(host_label(host).to_owned())
-            .font(XS_MEDIUM)
+fn shelf(host: &str, count: usize, expanded: bool, p: &Palette) -> El {
+    let name = host.to_owned();
+    row()
+        .key(host_key("shelf", host))
+        .role("button")
+        .label(host_label(host).to_owned())
+        .description(format!("Shows or hides the sessions on host {host}."))
+        .expanded(expanded)
+        .focusable(true)
+        .press_on_return()
+        .focus_ring(2.0, -2.0, p.ring)
+        .on_press(move |s: &mut Shell, _: &mut Tx| {
+            if !s.sidebar.folded_hosts.remove(&name) {
+                s.sidebar.folded_hosts.insert(name.clone());
+            }
+        })
+        .mx(2.0)
+        .h(32.0)
+        .px(8.0)
+        .gap(8.0)
+        .center_y()
+        .radius(6.0)
+        .child(
+            text(host_label(host).to_owned())
+                .font(XS_MEDIUM)
+                .color(p.muted)
+                .shrink()
+                .truncate(),
+        )
+        .child(row().grow(1.0).min_w(8.0))
+        .child(text(count.to_string()).font(XS).color(p.muted))
+        .child(
+            icon(
+                if expanded {
+                    &theme::CHEVRON_DOWN
+                } else {
+                    &theme::CHEVRON_RIGHT
+                },
+                12.0,
+            )
             .color(p.muted)
-            .shrink()
-            .truncate(),
-    )
-    .child(row().grow(1.0).min_w(8.0))
-    .child(text(count.to_string()).font(XS).color(p.muted))
-    .child(chevron(p))
+            .a11y_hidden(),
+        )
 }
 
 /// A session's folder row (`SidebarProjectFolderHeader`): the effort or terminal icon, its name,
@@ -1014,7 +1520,8 @@ fn worker_menu(s: &Shell, target: &Target, session: &Session, worker: &Worker, p
             s.menu = None;
             tx.focus(close_to.clone(), false);
         })
-        .min_w(128.0)
+        // MenuPopup defaults to min(10rem, viewport - 2rem), growing to fit longer labels.
+        .min_w(160.0)
         .padding(4.0)
         .radius(8.0)
         .backdrop_blur(BackdropBlur::new(12.0).saturate(1.14))
@@ -1157,7 +1664,7 @@ fn worker_menu(s: &Shell, target: &Target, session: &Session, worker: &Worker, p
     let closable = crate::worker_actions::close_targets(&s.nav, target, &targets);
     let label = if multiple {
         let count = closable.len();
-        Some(format!("Retire {count} selected…"))
+        Some(format!("Retire {count} selected"))
     } else {
         closable.first().map(|worker| format!("{}…", worker.verb))
     };
@@ -1252,23 +1759,155 @@ fn session_children(
     if let Some(el) = make_effort {
         list = list.child(el);
     }
-    list = list.child(bursts_header(&target, session, p));
-    let ordered: Vec<_> = session.workers.iter().map(|w| w.id.clone()).collect();
-    for worker in &session.workers {
-        list = list.child(worker_row(s, session, worker, open, op, p, &ordered));
+    let (rows, rest) = s.sidebar_worker_rows(session);
+    if rows.is_empty() && rest.is_empty() && !s.sidebar.query().is_empty() {
+        return list;
+    }
+    list = list.child(bursts_header(s, &target, session, rows.len(), p));
+    if s.sidebar.bursts_open(session) {
+        let show = s.sidebar_show();
+        let rest_open = s.sidebar.rest_open(session, show);
+        let ordered: Vec<String> = rows
+            .iter()
+            .chain(rest.iter().filter(|_| rest_open))
+            .map(|worker| worker.id.clone())
+            .collect();
+        for worker in rows {
+            list = list.child(worker_row(s, session, worker, open, op, p, &ordered));
+        }
+        if !rest.is_empty() {
+            let fold = (target.clone(), show);
+            let label = if show == Show::NeedsYou {
+                "Other"
+            } else {
+                "Completed"
+            };
+            list = list.child(
+                row()
+                    .key(target.key("bursts-rest"))
+                    .role("button")
+                    .label(format!("{label} ({})", rest.len()))
+                    .description(format!(
+                        "Shows or hides the filtered workers of {} on host {}.",
+                        session.name, session.host
+                    ))
+                    .expanded(rest_open)
+                    .focusable(true)
+                    .press_on_return()
+                    .focus_ring(2.0, -2.0, p.ring)
+                    .on_press(move |s: &mut Shell, _: &mut Tx| {
+                        if !s.sidebar.expanded_rest.remove(&fold) {
+                            s.sidebar.expanded_rest.insert(fold.clone());
+                        }
+                    })
+                    .h(28.0)
+                    .pl(36.0)
+                    .center_y()
+                    .gap(6.0)
+                    .child(
+                        icon(
+                            if rest_open {
+                                &theme::CHEVRON_DOWN
+                            } else {
+                                &theme::CHEVRON_RIGHT
+                            },
+                            12.0,
+                        )
+                        .color(p.muted)
+                        .a11y_hidden(),
+                    )
+                    .child(
+                        text(format!("{label} ({})", rest.len()))
+                            .font(XS)
+                            .color(p.muted),
+                    ),
+            );
+            if rest_open {
+                for worker in rest {
+                    list = list.child(worker_row(s, session, worker, open, op, p, &ordered));
+                }
+            }
+        }
+    }
+    let selected = s.worker_selection.selected_count(session);
+    if selected != 0 || s.worker_selection.selecting(&target) {
+        list = list.child(worker_selection_bar(&target, session, selected, p));
     }
     list
+}
+
+fn worker_selection_bar(target: &Target, session: &Session, count: usize, p: &Palette) -> El {
+    let scope = format!("{} on host {}", session.name, session.host);
+    let title = if count == 0 {
+        "Tap rows to select".to_owned()
+    } else {
+        format!("{count} selected")
+    };
+    let mark_target = target.clone();
+    let mark = row()
+        .key(target.key("worker-selection-mark-read"))
+        .role("button")
+        .label("Mark read")
+        .description(format!(
+            "Marks completion reports for the {count} selected workers in {scope} read."
+        ))
+        .aria_disabled(count == 0)
+        .focusable(count != 0)
+        .press_on_return()
+        .focus_ring(2.0, -2.0, p.ring)
+        .on_press(move |s: &mut Shell, _: &mut Tx| s.mark_selected_workers_read(&mark_target));
+    let clear_target = target.clone();
+    let clear = row()
+        .key(target.key("worker-selection-clear"))
+        .role("button")
+        .label("Clear selection")
+        .description(format!(
+            "Clears the selected workers and finishes Select mode in {scope}."
+        ))
+        .focusable(true)
+        .press_on_return()
+        .focus_ring(2.0, -2.0, p.ring)
+        .hover_fill(p.accent)
+        .on_press(move |s: &mut Shell, tx: &mut Tx| {
+            s.clear_worker_selection();
+            tx.focus(clear_target.key("bursts-menu"), false);
+        });
+    row().key(target.key("worker-selection-bar")).role("group").label(title.clone())
+        .description(format!("Worker selection for {scope}."))
+        .mx(4.0).my(4.0).px(8.0).py(4.0).gap(4.0).center_y().radius(8.0).border(1.0,p.border).border_layout().fill(p.sidebar).sticky_bottom(0.0)
+        .box_shadow(Shadow{x:0.0,y:1.0,blur:2.0,spread:0.0,color:rune::Color::BLACK.alpha(0.05),inset:false})
+        .child(text(title).font(XS).color(p.muted).grow(1.0).min_w(0.0).truncate())
+        .child(icon_button(mark,&theme::CHECK_CHECK,24.0,14.0,if count!=0 {p.fg}else{p.muted.alpha(0.64)}))
+        .child(row().key(target.key("worker-selection-retire")).role("button").label("Retire")
+            .description(format!("Retires the selected workers in {scope}. Exact-block confirmation and recovery are not available in this build."))
+            .aria_disabled(true).h(24.0).px(8.0).center_y().radius(4.0).border(1.0,p.destructive.alpha(0.64)).opacity(0.64)
+            .child(text("Retire").font(XS_MEDIUM).color(p.destructive)))
+        .child(icon_button(clear,&theme::X,24.0,14.0,p.muted))
 }
 
 /// `Make this an effort`: a text button under the plain session (`px-2.5 ps-9 py-1`, `min-h-6`).
 /// The inline button sits on a 24 pt line box, which makes the item 34 pt tall in the renderer.
 /// `SidebarSectionHeader` for Bursts (`ps-7 h-8`): label, count before the quick action and the
 /// Show / Sort menu (`end-6`, two `icon-xs`), and the chevron.
-fn bursts_header(target: &Target, session: &Session, p: &Palette) -> El {
+fn bursts_header(s: &Shell, target: &Target, session: &Session, count: usize, p: &Palette) -> El {
     let on = format!("{} on host {}", session.name, session.host);
     let small = |key: String, label: &'static str, what: String, glyph: &'static Icon| {
-        icon_button(chrome(key, label, &what), glyph, 24.0, 14.0, p.muted)
+        icon_button(
+            row().key(key).role("button").label(label).description(what),
+            glyph,
+            24.0,
+            14.0,
+            p.muted,
+        )
     };
+    let expanded = s.sidebar.bursts_open(session);
+    let unread = session
+        .workers
+        .iter()
+        .any(|worker| s.operator.unread_report(session, &worker.id));
+    let fold = target.clone();
+    let marks = target.clone();
+    let menu = target.clone();
     row()
         .key(target.key("bursts-section"))
         .ml(28.0)
@@ -1276,31 +1915,36 @@ fn bursts_header(target: &Target, session: &Session, p: &Palette) -> El {
         .pr(8.0)
         .center_y()
         .child(
-            chrome(
-                target.key("bursts"),
-                "Bursts",
-                &format!("Collapses the bursts of {on}."),
-            )
-            .expanded(true)
-            .grow(1.0)
-            .min_w(0.0)
-            .h(32.0)
-            .pl(8.0)
-            .center_y()
-            .child(
-                text("Bursts")
-                    .font(XS_MEDIUM)
-                    .color(p.muted)
-                    .shrink()
-                    .truncate(),
-            )
-            .child(row().grow(1.0).min_w(8.0).ml(8.0))
-            .child(
-                text(session.workers.len().to_string())
-                    .font(XS)
-                    .color(p.muted)
-                    .ml(8.0),
-            ),
+            row()
+                .key(target.key("bursts"))
+                .role("button")
+                .label(format!("Bursts {count}"))
+                .description(format!(
+                    "Shows or hides the {count} bursts matching this display preset in {on}."
+                ))
+                .expanded(expanded)
+                .focusable(true)
+                .press_on_return()
+                .focus_ring(2.0, -2.0, p.ring)
+                .on_press(move |s: &mut Shell, _: &mut Tx| {
+                    if !s.sidebar.folded_bursts.remove(&fold) {
+                        s.sidebar.folded_bursts.insert(fold.clone());
+                    }
+                })
+                .grow(1.0)
+                .min_w(0.0)
+                .h(32.0)
+                .pl(8.0)
+                .center_y()
+                .child(
+                    text("Bursts")
+                        .font(XS_MEDIUM)
+                        .color(p.muted)
+                        .shrink()
+                        .truncate(),
+                )
+                .child(row().grow(1.0).min_w(8.0).ml(8.0))
+                .child(text(count.to_string()).font(XS).color(p.muted).ml(8.0)),
         )
         .child(
             small(
@@ -1309,6 +1953,11 @@ fn bursts_header(target: &Target, session: &Session, p: &Palette) -> El {
                 format!("Marks every burst of {on} read."),
                 &theme::CHECK_CHECK,
             )
+            .on_press(move |s: &mut Shell, _: &mut Tx| s.sidebar_mark_read(&marks))
+            .aria_disabled(!unread)
+            .focusable(unread)
+            .press_on_return()
+            .focus_ring(2.0, -2.0, p.ring)
             .ml(8.0),
         )
         .child(
@@ -1318,9 +1967,34 @@ fn bursts_header(target: &Target, session: &Session, p: &Palette) -> El {
                 format!("Chooses which bursts of {on} show and their order."),
                 &theme::LIST_FILTER,
             )
+            .expanded(s.sidebar.bursts_menu.as_ref() == Some(target))
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(2.0, -2.0, p.ring)
+            .on_press(move |s: &mut Shell, _: &mut Tx| {
+                if s.global_setup.guide_open {
+                    s.global_setup.close_page();
+                }
+                if s.sidebar.bursts_menu.take().as_ref() != Some(&menu) {
+                    s.sidebar.bursts_menu = Some(menu.clone());
+                    s.sidebar.scope_menu = false;
+                }
+            })
             .ml(4.0),
         )
-        .child(chevron(p).ml(4.0).a11y_hidden())
+        .child(
+            icon(
+                if expanded {
+                    &theme::CHEVRON_DOWN
+                } else {
+                    &theme::CHEVRON_RIGHT
+                },
+                12.0,
+            )
+            .color(p.muted)
+            .ml(4.0)
+            .a11y_hidden(),
+        )
 }
 
 /// `SidebarThreadRow`: bot icon, name and status, its title past the folder's icon (`ps-9`).
@@ -1342,8 +2016,14 @@ fn worker_row(
     } else {
         session.status_of(worker)
     };
+    let selecting = s.worker_selection.selecting(&target);
     let description = format!(
-        "Open the conversation with {} (worker {}) in {} on host {}. Status: {}.",
+        "{} {} (worker {}) in {} on host {}. Status: {}.",
+        if selecting {
+            "Toggle selection for"
+        } else {
+            "Open the conversation with"
+        },
         worker.name,
         worker.id,
         session.name,
@@ -1416,8 +2096,17 @@ fn worker_row(
     let toggle = target.clone();
     let range = target.clone();
     let toggle_order = ordered.clone();
+    let activate = target.clone();
+    let activate_order = ordered.clone();
     let menu_target = target.clone();
     let option = row
+        .on_press(move |s: &mut Shell, tx: &mut Tx| {
+            if s.worker_selection.selecting(&activate) {
+                s.toggle_worker_in_mode(&activate, &activate_order);
+            } else {
+                s.open(activate.clone(), tx);
+            }
+        })
         .on_press_with(Mods::CMD, move |s: &mut Shell, _tx: &mut Tx| {
             s.select_worker(&toggle, &toggle_order, false);
         })
