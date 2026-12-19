@@ -2,7 +2,7 @@ import { requestLocalOperation } from "./operationClient.ts";
 import { worded } from "./audience.ts";
 import { hasCallerGitEnvironment } from "./workflowEnvironment.ts";
 import type { UpkeepAction } from "../shared/upkeep.ts";
-import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import {
   effortSession, acquireLock,
@@ -18,6 +18,7 @@ import {
   sessions,
   sessionRef,
   stateDir,
+  successor,
   updateState,
   workLockPath,
   type Bag,
@@ -31,7 +32,7 @@ import { freePinned, policyOf } from "./checkoutPolicy.ts";
 import { guardDir, readRegistry, removeGuard } from "./ownership.ts";
 import { guardPublicationLock } from "./sharedCheckouts.ts";
 import { branch, checkoutOf, fetchPrs, jjOnly, repoOf, worktrees } from "./gitinfo.ts";
-import { board, collect, doctor, handoff, handoffText, held, inbox, mapSource, portfolio, roles, statusOf, ticketRows } from "./model.ts";
+import { board, collect, doctor, handoff, handoffText, held, inbox, mapSource, patchBlocks, portfolio, roles, statusOf, ticketRows } from "./model.ts";
 import { autoAct, detachMemo, holdEngine, startDue } from "./acting.ts";
 import { queueOf, startStandaloneQueueWhenReady } from "./queue.ts";
 import { verdictMark } from "./verdicts.ts";
@@ -39,6 +40,7 @@ import { ignoredNote, sweepPlannedForks } from "./forks.ts";
 import { archiveLeftovers, doneLine, leftoverLine } from "./archiveLeftovers.ts";
 import { checkoutChanges, ownChanges } from "./checkoutStart.ts";
 import { recallShown, rememberShown } from "./upkeepShown.ts";
+import { doneStatus, settledStatus } from "../shared/blockStatus.ts";
 import { gitCleanupState, observedGitHead, StaleUpkeep, upkeepFingerprint, upkeepMessage, UpkeepPlan } from "./upkeepPlan.ts";
 
 function currentUpkeepSession(cfg: Bag, expected: string | null): Bag[] {
@@ -124,6 +126,78 @@ export async function retirePlanned(
       return (action ? "retire " : "retired ") + b.name + " → " + (screen || "no screen saved");
     } finally { release(); }
   }, b.name);
+}
+
+/** The current exact owner view, with a fresh PR poll followed by another local Rex/state read. */
+async function finishedRetirement(cfg: Bag, sid: string, id: string): Promise<{ block: Bag; identity: unknown[] }> {
+  let d: Bag;
+  try { d = await collect(cfg, { sid, forcePoll: true }); }
+  catch { throw new StaleUpkeep("the current Finished status or PRs could not be verified"); }
+  if (!["ready", "unconfigured"].includes(d.workSources.github))
+    throw new StaleUpkeep("the current Finished status or PRs could not be verified");
+  const before = d.blocks.find((b: Bag) => b.id === id);
+  const rows = currentUpkeepSession(cfg, sid);
+  const current = rows.find(b => b.id === id);
+  if (successor(loadState(cfg), id) !== id) throw new StaleUpkeep("the exact block was replaced");
+  if (!before || !current || upkeepFingerprint(cleanupBlockIdentity(before)) !== upkeepFingerprint(cleanupBlockIdentity(current)))
+    throw new StaleUpkeep("its exact block or state changed while checking Finished");
+  patchBlocks(cfg, d, rows);
+  const block = d.blocks.find((b: Bag) => b.id === id);
+  const status = statusOf(d)(block);
+  // Retain every PR the Board associated with this exact block. Also retain plausible
+  // matches when labels, tickets or checkouts are shared so a different namesake cannot
+  // acquire apparent eligibility merely because the Board attached its PR to the first one.
+  const prs: Bag[] = d.prs.filter((p: Bag) => p.block?.id === id || p.from === id
+    || (p.worktree && p.worktree === block.cwd)
+    || p.tickets.some((ticket: string) => block.name.toUpperCase().includes(ticket))
+    || new RegExp("(#|--pr )" + Number(p.n) + "\\b").test(block.screen || ""));
+  const resolvedPRs = prs.map(p => ({ state: String(p.state).toLowerCase() }));
+  if (block.role !== "agent" || !doneStatus(status) || !settledStatus(status, { prs: resolvedPRs }))
+    throw new StaleUpkeep("the exact agent is no longer Finished");
+  if (queueBlocks(loadState(cfg), id)) throw new StaleUpkeep("an active queue launch uses it");
+  const prIdentity = prs.map(p => [p.url, p.state, p.head ?? null, p.updated ?? null, p.block?.id ?? null, p.from ?? null])
+    .sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+  return { block, identity: [cleanupBlockIdentity(block), status, block.work_round, block.conversation,
+    block.verdict, block.unfinished || null, block.done || null, prIdentity] };
+}
+
+/** Review and retire only the exact finished agent, under the same block/work and cleanup locks as other upkeep. */
+export async function retireFinishedPlanned(cfg: Bag, sid: string, id: string, plan: UpkeepPlan): Promise<boolean> {
+  const key = "block:" + id;
+  let before: Awaited<ReturnType<typeof finishedRetirement>>;
+  try { before = await finishedRetirement(cfg, sid, id); }
+  catch (error) {
+    if (!(error instanceof StaleUpkeep)) throw error;
+    plan.keep(key, id, upkeepMessage(error));
+    return false;
+  }
+  return plan.offer(key, before.block.name, before.identity, "would retire finished " + before.block.name, async () => {
+    const release = await acquireLock(workLockPath(cfg, id), true);
+    if (!release) throw new StaleUpkeep("another operation is using its block");
+    try {
+      const verify = async () => {
+        plan.signal?.throwIfAborted();
+        const now = await finishedRetirement(cfg, sid, id);
+        if (upkeepFingerprint(now.identity) !== upkeepFingerprint(before.identity))
+          throw new StaleUpkeep("its identity, Finished status or PRs changed during retirement");
+        return now.block;
+      };
+      const screen = saveScreen(cfg, await verify());
+      let current: Bag;
+      try { current = await verify(); }
+      catch (error) {
+        // No close was attempted; discard only the screen this operation just saved.
+        if (screen) unlinkSync(screen);
+        throw error;
+      }
+      // Close only the exact reviewed block. Rex exposes no atomic status/PR compare-and-close;
+      // a process outside this owner can still change after this last observation.
+      rex("block", "close", "-s", sid, id);
+      archive(cfg, current, screen);
+      record(cfg, "retire", { block: id, name: current.name, screen, ...plan.attribution });
+      return "retired " + current.name + " → " + (screen || "no screen saved");
+    } finally { release(); }
+  }, before.block.name);
 }
 
 export function saveScreen(cfg: Bag, b: Bag): string | null {

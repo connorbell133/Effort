@@ -1035,6 +1035,10 @@
         "exactBlock": {
           "type": "boolean"
         },
+        "finishedOnly": {
+          "const": true,
+          "description": "Requires the upkeepFinishedOnly discovery capability. Retire only the exact agent that is still Finished at the owner."
+        },
         "skip": {
           "type": "array",
           "items": {
@@ -1049,6 +1053,16 @@
         "effort",
         "action"
       ],
+      "if": { "required": ["finishedOnly"] },
+      "then": {
+        "properties": {
+          "action": { "const": "retire" },
+          "block": { "type": "string", "pattern": "^block:[\\w-]{1,64}$" },
+          "exactBlock": { "const": true },
+          "skip": false
+        },
+        "required": ["block", "exactBlock"]
+      },
       "additionalProperties": false
     },
     "apply": {
@@ -1072,6 +1086,10 @@
         },
         "exactBlock": {
           "type": "boolean"
+        },
+        "finishedOnly": {
+          "const": true,
+          "description": "Requires the upkeepFinishedOnly discovery capability. Retire only the exact agent that is still Finished at the owner."
         },
         "skip": {
           "type": "array",
@@ -1103,6 +1121,17 @@
         "effort",
         "action"
       ],
+      "if": { "required": ["finishedOnly"] },
+      "then": {
+        "properties": {
+          "action": { "const": "retire" },
+          "block": { "type": "string", "pattern": "^block:[\\w-]{1,64}$" },
+          "exactBlock": { "const": true },
+          "skip": false,
+          "expected": { "type": "array", "minItems": 1, "maxItems": 1 }
+        },
+        "required": ["block", "exactBlock", "expected"]
+      },
       "additionalProperties": false
     },
     "previewResult": {

@@ -135,7 +135,7 @@ function validate(op: EngineOperation, params: unknown) {
   }
 }
 
-type Negotiated = ({ version: typeof ENGINE_PROTOCOL_VERSION; operations: readonly unknown[]; traceContext: boolean; boardBlockStatus: boolean; audiences: readonly string[] } | { version: 0 })
+type Negotiated = ({ version: typeof ENGINE_PROTOCOL_VERSION; operations: readonly unknown[]; traceContext: boolean; boardBlockStatus: boolean; upkeepFinishedOnly: boolean; audiences: readonly string[] } | { version: 0 })
   & { implementation: string | null };
 function negotiate(reply: unknown): Negotiated {
   if (!engineRecord(reply) || reply.runtime !== "typescript")
@@ -149,6 +149,7 @@ function negotiate(reply: unknown): Negotiated {
     throw new EngineError("unsupported_version", "Unsupported engine capabilities");
   return { version: ENGINE_PROTOCOL_VERSION, operations: capability.operations, traceContext: capability.traceContext === "w3c",
     boardBlockStatus: capability.boardBlockStatus === true,
+    upkeepFinishedOnly: capability.upkeepFinishedOnly === true,
     audiences: Array.isArray(capability.audiences) ? capability.audiences.filter(a => typeof a === "string") : [], implementation };
 }
 
@@ -402,6 +403,11 @@ export function createClient(opts: ClientOptions): Client {
     if (negotiation[scope] !== probe || !ready(op)) throw unavailable();
     const versioned = capability.version === ENGINE_PROTOCOL_VERSION;
     if (recovery && recovery.versioned !== versioned) throw new EngineError("unsupported_version", "The original recovery dialect is unavailable.");
+    if ((op === "upkeep.preview" || op === "upkeep.apply") && payload.finishedOnly === true
+      && !(versioned && capability.upkeepFinishedOnly && capability.operations.includes(op)))
+      throw new EngineError("unsupported_operation", "The owner does not support guarded Finished retirement", {
+        ownerImplementation: capability.implementation, operation: op, noFallback: true,
+      });
     if (!(versioned ? capability.operations.includes(op) : legacyOperations.some(name => name === op)))
       throw new EngineError("unsupported_operation", "Unsupported engine operation", { ownerImplementation: capability.implementation, operation: op });
     if (recovery?.confirm) {

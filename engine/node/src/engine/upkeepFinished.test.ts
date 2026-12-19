@@ -7,7 +7,7 @@ import { test } from "node:test";
 const root = mkdtempSync(join(tmpdir(), "effort-finished-retire-"));
 process.env.REX_EFFORT_HOME = join(root, "config");
 process.env.REX_EFFORT_STATE = join(root, "state");
-const { defaults, loadState, updateState, workLockPath, acquireLock } = await import("./core.ts");
+const { defaults, loadState, updateState, workLockPath, acquireLock, advanceWork } = await import("./core.ts");
 const { engineCapabilities, validateEngineRequest } = await import("../shared/engineProtocol.ts");
 const { linearCredential } = await import("../node/linearCredential.ts");
 const { previewUpkeep, applyUpkeep } = await import("./upkeepOperation.ts");
@@ -36,6 +36,7 @@ test("the owner advertises and accepts only exact reviewed Finished retirement",
 function fixture(t: test.TestContext) {
   const dir = mkdtempSync(join(root, "scenario-")), bin = join(dir, "bin"), blocks = join(dir, "blocks.json");
   const logs = join(dir, "calls.jsonl"), prs = join(dir, "prs.json"), flip = join(dir, "capture-change.json");
+  const prFlip = join(dir, "capture-pr-change.json");
   mkdirSync(bin);
   const oldPath = process.env.PATH;
   process.env.PATH = bin + ":/usr/bin:/bin";
@@ -57,12 +58,17 @@ function fixture(t: test.TestContext) {
   writeFileSync(join(bin, "rex"), `#!${process.execPath}
 const fs = require("node:fs"), args = process.argv.slice(2);
 const blocks = ${JSON.stringify(blocks)}, logs = ${JSON.stringify(logs)}, flip = ${JSON.stringify(flip)};
+const prs = ${JSON.stringify(prs)}, prFlip = ${JSON.stringify(prFlip)};
 const read = () => JSON.parse(fs.readFileSync(blocks,"utf8"));
 const write = value => fs.writeFileSync(blocks,JSON.stringify(value));
 fs.appendFileSync(logs,JSON.stringify(args)+"\\n");
 if (args[0] === "session" && args[1] === "list") console.log(JSON.stringify({sessions:[{session_id:"session:fixture",label:"Fixture"}]}));
 else if (args[0] === "do") console.log(JSON.stringify({blocks:read(),view:{windows:[]}}));
-else if (args[0] === "capture") { if (fs.existsSync(flip)) { write(JSON.parse(fs.readFileSync(flip,"utf8"))); fs.unlinkSync(flip); } console.log("fixture screen"); }
+else if (args[0] === "capture") {
+  if (fs.existsSync(flip)) { write(JSON.parse(fs.readFileSync(flip,"utf8"))); fs.unlinkSync(flip); }
+  if (fs.existsSync(prFlip)) { fs.writeFileSync(prs, fs.readFileSync(prFlip)); fs.unlinkSync(prFlip); }
+  console.log("fixture screen");
+}
 else if (args[0] === "block" && args[1] === "close") write(read().filter(row => row.block.block_id !== args.at(-1)));
 else { console.error("unexpected Rex fixture operation"); process.exit(1); }
 `, { mode: 0o700 });
@@ -79,8 +85,10 @@ else process.exit(1);
     state: "OPEN", isDraft: true, closedAt: null, updatedAt: "2026-12-16T05:00:00Z", headRefOid: "a".repeat(40), repository: { nameWithOwner: "fixture/repo" } };
   const closes = () => readFileSync(logs, "utf8").trim().split("\n").map(line => JSON.parse(line)).filter(args => args[0] === "block" && args[1] === "close");
   const preview = () => previewUpkeep(cfg, guarded);
-  const apply = (selection: typeof receipt) => applyUpkeep(cfg, guarded, selection);
-  return { cfg, target, namesake, worker, setBlocks, setPRs, openPR, closes, preview, apply, flip: (rows: unknown[]) => writeFileSync(flip, JSON.stringify(rows)) };
+  const apply = (selection: typeof receipt) => applyUpkeep(cfg, guarded, selection.map(({ id, fingerprint }) => ({ id, fingerprint })));
+  return { cfg, target, namesake, worker, setBlocks, setPRs, openPR, closes, preview, apply,
+    flip: (rows: unknown[]) => writeFileSync(flip, JSON.stringify(rows)),
+    flipPR: (rows: unknown[]) => writeFileSync(prFlip, JSON.stringify(rows)) };
 }
 
 test("Finished requires its own preview and retires exactly the confirmed block, despite duplicate names", async t => {
@@ -100,7 +108,7 @@ test("Finished requires its own preview and retires exactly the confirmed block,
   assert.equal(loadState(f.cfg).archived["block:namesake"], undefined);
 });
 
-for (const change of ["working", "identity", "new-pr", "unavailable-pr", "during-capture"] as const) {
+for (const change of ["working", "identity", "new-pr", "unavailable-pr", "during-capture", "pr-during-capture", "work-round", "replaced"] as const) {
   test(`Finished refuses ${change} after approval`, async t => {
     const f = fixture(t);
     const preview = await f.preview();
@@ -110,6 +118,9 @@ for (const change of ["working", "identity", "new-pr", "unavailable-pr", "during
     if (change === "new-pr") f.setPRs([f.openPR]);
     if (change === "unavailable-pr") f.setPRs("unavailable");
     if (change === "during-capture") f.flip([f.worker(guarded.block, "DEV-77", "working"), f.namesake]);
+    if (change === "pr-during-capture") f.flipPR([f.openPR]);
+    if (change === "work-round") updateState(f.cfg, st => { advanceWork(st, guarded.block, "2026-12-16T06:00:00Z"); });
+    if (change === "replaced") updateState(f.cfg, st => { st.predecessors["block:new"] = guarded.block; });
     const result = await f.apply(preview.resources);
     assert.equal(result.resources.some(row => row.status === "applied"), false);
     assert.deepEqual(f.closes(), []);
@@ -132,6 +143,40 @@ test("Finished refuses an active block or a block with an open PR; explicit Stop
   const preview = await previewUpkeep(f.cfg, explicit);
   assert.equal(preview.resources.length, 1);
   const result = await applyUpkeep(f.cfg, explicit, preview.resources);
+  assert.deepEqual(result.resources.map(row => row.status), ["applied"]);
+  assert.deepEqual(f.closes().map(args => args.at(-1)), [guarded.block]);
+});
+
+test("Finished can retire an Accepted worker with its retained open PR and preserves its archive", async t => {
+  const f = fixture(t);
+  f.setPRs([f.openPR]);
+  updateState(f.cfg, st => { st.verdicts[guarded.block] = { verdict: "accepted", round: 0 }; });
+  const preview = await f.preview();
+  assert.equal(preview.resources.length, 1);
+  const result = await f.apply(preview.resources);
+  assert.deepEqual(result.resources.map(row => row.status), ["applied"]);
+  assert.deepEqual(f.closes().map(args => args.at(-1)), [guarded.block]);
+  assert.equal(loadState(f.cfg).archived[guarded.block].prs[0].url, f.openPR.url);
+});
+
+test("Finished refuses a newly attached PR even when an acceptance still stands", async t => {
+  const f = fixture(t);
+  f.setPRs([f.openPR]);
+  updateState(f.cfg, st => { st.verdicts[guarded.block] = { verdict: "accepted", round: 0 }; });
+  const preview = await f.preview();
+  assert.equal(preview.resources.length, 1);
+  f.setPRs([f.openPR, { ...f.openPR, id: "P2", number: 2, url: f.openPR.url.replace(/1$/, "2") }]);
+  const result = await f.apply(preview.resources);
+  assert.equal(result.resources.some(row => row.status === "applied"), false);
+  assert.deepEqual(f.closes(), []);
+});
+
+test("Finished works for an exact agent in an unconfigured plain Rex session", async t => {
+  const f = fixture(t), plain = { ...f.cfg, _path: undefined, repos: [] };
+  const preview = await previewUpkeep(plain, guarded);
+  assert.equal(preview.resources.length, 1);
+  const confirmed = preview.resources.map(({ id, fingerprint }) => ({ id, fingerprint }));
+  const result = await applyUpkeep(plain, guarded, confirmed);
   assert.deepEqual(result.resources.map(row => row.status), ["applied"]);
   assert.deepEqual(f.closes().map(args => args.at(-1)), [guarded.block]);
 });

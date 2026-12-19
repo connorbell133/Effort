@@ -1,8 +1,8 @@
 import { dirname, join } from "node:path";
-import type { UpkeepPreview, UpkeepRequest, UpkeepResult, UpkeepSelection } from "../shared/upkeep.ts";
+import { validFinishedUpkeep, type UpkeepPreview, type UpkeepRequest, type UpkeepResult, type UpkeepSelection } from "../shared/upkeep.ts";
 import { acquireLock, effortSession, findBlock, loadConfig, loadState, record, requireEffort, sessions, successor, type Bag } from "./core.ts";
 import { collect } from "./model.ts";
-import { closePlanned, retirePlanned, sweep } from "./upkeep.ts";
+import { closePlanned, retireFinishedPlanned, retirePlanned, sweep } from "./upkeep.ts";
 import { UpkeepPlan } from "./upkeepPlan.ts";
 
 export { UPKEEP_TIMEOUT_MS } from "../shared/upkeep.ts";
@@ -12,6 +12,12 @@ async function run(cfg: Bag, req: UpkeepRequest, plan: UpkeepPlan) {
   if (req.skip?.length && req.action !== "sweep") throw Error("Only sweep can skip resources.");
   const sid = effortSession(cfg, sessions())?.session_id ?? null;
   plan.session = sid;
+  if (req.finishedOnly) {
+    const block = req.block!;
+    if (!sid) plan.keep("block:" + block, block, "the owning Rex session is no longer present");
+    else await retireFinishedPlanned(cfg, sid, block, plan);
+    return;
+  }
   const d = sid ? await collect(cfg, { sid }) : { sid: null, blocks: [], retire: [] };
   if (plan.actor?.startsWith("block:") && !d.blocks.some((b: Bag) => b.id === plan.actor)) plan.actor = null;
   if (req.action === "close") {
@@ -35,7 +41,9 @@ async function run(cfg: Bag, req: UpkeepRequest, plan: UpkeepPlan) {
 
 function scope(cfg: Bag, request: UpkeepRequest): string {
   // Use the resolved effort. A selection cannot target a different effort or another action.
-  return JSON.stringify([cfg.state, cfg.session, request.action, request.block ?? null, !!request.exactBlock]);
+  const identity = [cfg.state, cfg.session, request.action, request.block ?? null, !!request.exactBlock];
+  // Existing explicit and sweep receipts retain their original fingerprints.
+  return JSON.stringify(request.finishedOnly ? [...identity, "finished-only"] : identity);
 }
 
 // Sweep, retire (an effort's finished blocks) and archive act on an effort's own records and blocks. A plain Rex session
@@ -45,6 +53,7 @@ function requireUpkeepScope(cfg: Bag, request: UpkeepRequest) {
   if (!(request.action === "retire" && request.block)) requireEffort(cfg);
 }
 export async function previewUpkeep(cfg: Bag, request: UpkeepRequest, signal?: AbortSignal): Promise<UpkeepPreview> {
+  if (!validFinishedUpkeep({ ...request })) throw Error("Finished retirement requires an exact block.");
   requireUpkeepScope(cfg, request);
   const plan = new UpkeepPlan(scope(cfg, request), undefined, signal);
   await run(cfg, request, plan);
@@ -54,6 +63,8 @@ export async function previewUpkeep(cfg: Bag, request: UpkeepRequest, signal?: A
 export async function applyUpkeep(
   cfg: Bag, request: UpkeepRequest, expected?: UpkeepSelection[], signal?: AbortSignal, actor?: string | null,
 ): Promise<UpkeepResult> {
+  if (!validFinishedUpkeep({ ...request, expected }, true))
+    throw Error("Finished retirement requires one exact confirmed preview.");
   requireUpkeepScope(cfg, request);
   signal?.throwIfAborted();
   // Another cleanup of this effort (an orchestrator retiring its burst) holds the lock for seconds: wait for it, then

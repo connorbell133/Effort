@@ -26,6 +26,36 @@
           ]
         }
       }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 91,
+        "op": "upkeep.preview",
+        "params": {
+          "effort": "Fixture",
+          "action": "retire",
+          "block": "block:target",
+          "exactBlock": true,
+          "finishedOnly": true
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 91,
+        "result": {
+          "lines": [
+            "would retire finished exact agent"
+          ],
+          "resources": [
+            {
+              "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "label": "exact agent",
+              "fingerprint": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            }
+          ]
+        }
+      }
     }
   ],
   "rejected": [
@@ -53,6 +83,69 @@
         "id": 1,
         "op": "upkeep.preview",
         "params": {"effort":"Fixture","action":"sweep","expected":[]}
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 92,
+        "op": "upkeep.preview",
+        "params": {
+          "effort": "Fixture",
+          "action": "retire",
+          "block": "block:target",
+          "exactBlock": false,
+          "finishedOnly": true
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 93,
+        "op": "upkeep.preview",
+        "params": {
+          "effort": "Fixture",
+          "action": "retire",
+          "block": "duplicate-name",
+          "exactBlock": true,
+          "finishedOnly": true
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 94,
+        "op": "upkeep.preview",
+        "params": {
+          "effort": "Fixture",
+          "action": "retire",
+          "block": "block:target",
+          "exactBlock": true,
+          "finishedOnly": true,
+          "skip": [
+            "other"
+          ]
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 95,
+        "op": "upkeep.preview",
+        "params": {
+          "effort": "Fixture",
+          "action": "sweep",
+          "block": "block:target",
+          "exactBlock": true,
+          "finishedOnly": true
+        }
       },
       "code": "invalid_request"
     }

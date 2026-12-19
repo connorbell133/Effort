@@ -83,6 +83,42 @@
           ]
         }
       }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 91,
+        "op": "upkeep.apply",
+        "params": {
+          "effort": "Fixture",
+          "action": "retire",
+          "block": "block:target",
+          "exactBlock": true,
+          "finishedOnly": true,
+          "expected": [
+            {
+              "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "fingerprint": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            }
+          ]
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 91,
+        "result": {
+          "lines": [
+            "retired exact agent"
+          ],
+          "resources": [
+            {
+              "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "label": "exact agent",
+              "status": "applied"
+            }
+          ]
+        }
+      }
     }
   ],
   "rejected": [
@@ -162,6 +198,149 @@
               "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "fingerprint": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
               "label": "child"
+            }
+          ]
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 92,
+        "op": "upkeep.apply",
+        "params": {
+          "effort": "Fixture",
+          "action": "retire",
+          "block": "block:target",
+          "exactBlock": false,
+          "finishedOnly": true,
+          "expected": [
+            {
+              "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "fingerprint": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            }
+          ]
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 93,
+        "op": "upkeep.apply",
+        "params": {
+          "effort": "Fixture",
+          "action": "retire",
+          "block": "duplicate-name",
+          "exactBlock": true,
+          "finishedOnly": true,
+          "expected": [
+            {
+              "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "fingerprint": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            }
+          ]
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 94,
+        "op": "upkeep.apply",
+        "params": {
+          "effort": "Fixture",
+          "action": "retire",
+          "block": "block:target",
+          "exactBlock": true,
+          "finishedOnly": true,
+          "expected": [
+            {
+              "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "fingerprint": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            }
+          ],
+          "skip": [
+            "other"
+          ]
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 95,
+        "op": "upkeep.apply",
+        "params": {
+          "effort": "Fixture",
+          "action": "sweep",
+          "block": "block:target",
+          "exactBlock": true,
+          "finishedOnly": true,
+          "expected": [
+            {
+              "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "fingerprint": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            }
+          ]
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 96,
+        "op": "upkeep.apply",
+        "params": {
+          "effort": "Fixture",
+          "action": "retire",
+          "block": "block:target",
+          "exactBlock": true,
+          "finishedOnly": true
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 97,
+        "op": "upkeep.apply",
+        "params": {
+          "effort": "Fixture",
+          "action": "retire",
+          "block": "block:target",
+          "exactBlock": true,
+          "finishedOnly": true,
+          "expected": []
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 98,
+        "op": "upkeep.apply",
+        "params": {
+          "effort": "Fixture",
+          "action": "retire",
+          "block": "block:target",
+          "exactBlock": true,
+          "finishedOnly": true,
+          "expected": [
+            {
+              "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "fingerprint": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            },
+            {
+              "id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "fingerprint": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
             }
           ]
         }

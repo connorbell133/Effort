@@ -365,6 +365,10 @@
           "const": true,
           "description": "The owner accepts includeBlockStatus on board.details."
         },
+        "upkeepFinishedOnly": {
+          "const": true,
+          "description": "The owner accepts finishedOnly on exact-block upkeep.preview/apply and verifies Finished eligibility before closing."
+        },
         "audiences": {
           "type": "array",
           "items": {

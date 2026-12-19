@@ -31,6 +31,13 @@ The local Unix socket and the `rex-effort serve --connect` relay exchange UTF-8 
    list before sending a versioned request. A missing name yields
    `unsupported_operation`. Honor `needsRex` separately from discovery.
    Send a trace parent only when the peer advertises `traceContext: "w3c"`.
+   Send `finishedOnly: true` on `upkeep.preview` or `upkeep.apply` only when
+   the same current owner advertises both the operation and `upkeepFinishedOnly: true`.
+   It requires an exact `block:` ID, `exactBlock: true`, `action: "retire"`,
+   and, at apply, exactly one reviewed resource ID/fingerprint. A plain retirement's
+   preview cannot confirm this operation. An unavailable capability never permits a fallback.
+   The owner rechecks Finished eligibility, current block identity and PRs under its upkeep/work
+   locks before closing the exact block. Rex itself does not offer an atomic compare-and-close.
    Send `audience: "app"` in the request envelope only when the peer lists
    `app` in `audiences`. The engine then words refusals and errors for the
    app's own choices instead of CLI flags and commands. The rules and results
