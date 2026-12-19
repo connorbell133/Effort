@@ -428,6 +428,7 @@ export interface UpkeepRequest {
   action: UpkeepAction;
   block?: string;
   exactBlock?: boolean;
+  finishedOnly?: true;
   skip?: string[];
 }
 
@@ -694,6 +695,8 @@ export const NODE_ENGINE_IMPLEMENTATION = "effort-node";
 export class EngineError extends Error {
   readonly code: EngineErrorCode;
   readonly afterDispatch: boolean;
+  /** A guarded request must never be translated into a less restrictive operation. */
+  readonly noFallback: boolean;
   /**
    * For `unsupported_operation`: the owner's reported `implementation`, `null` when the owner reported none (owners
    * released before the field existed), `undefined` when the refusal did not come from a negotiated owner.
@@ -702,19 +705,20 @@ export class EngineError extends Error {
   /** The operation the error concerns, when known. For `unsupported_operation`: the one the owner does not advertise. */
   readonly operation: EngineOperation | "ping" | undefined;
   constructor(code: EngineErrorCode, message: string, options?: ErrorOptions & {
-    afterDispatch?: boolean; ownerImplementation?: string | null; operation?: EngineOperation | "ping";
+    afterDispatch?: boolean; noFallback?: boolean; ownerImplementation?: string | null; operation?: EngineOperation | "ping";
   }) {
     super(message, options);
     this.name = "EngineError";
     this.code = code;
     this.afterDispatch = options?.afterDispatch ?? (code === "timeout_after_dispatch" || code === "disconnected_after_dispatch");
+    this.noFallback = options?.noFallback ?? false;
     this.ownerImplementation = options?.ownerImplementation;
     this.operation = options?.operation;
   }
 }
 
 export function canUseLegacyPath(error: unknown): boolean {
-  return error instanceof EngineError && !error.afterDispatch
+  return error instanceof EngineError && !error.afterDispatch && !error.noFallback
     && ["unsupported_operation", "unsupported_version", "unavailable_before_dispatch"].includes(error.code);
 }
 
@@ -724,6 +728,6 @@ export function canUseLegacyPath(error: unknown): boolean {
  * named themselves. An unreachable owner, an unsupported version or any other implementation never selects a helper.
  */
 export function canUseNodeHelper(error: unknown): boolean {
-  return error instanceof EngineError && !error.afterDispatch && error.code === "unsupported_operation"
+  return error instanceof EngineError && !error.afterDispatch && !error.noFallback && error.code === "unsupported_operation"
     && (error.ownerImplementation === null || error.ownerImplementation === NODE_ENGINE_IMPLEMENTATION);
 }

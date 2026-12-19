@@ -26,6 +26,7 @@ test("Node capabilities and request validation agree with the portable contract"
   assert.equal(engineCapabilities.version, wireVersion);
   assert.deepEqual(engineCapabilities.operations, [...wireOperations]);
   assert.equal(engineCapabilities.traceContext, contract.wire.capabilities.properties.traceContext.const);
+  assert.equal(engineCapabilities.upkeepFinishedOnly, contract.wire.capabilities.properties.upkeepFinishedOnly.const);
   for (const code of wireRejections) assert.equal(engineRejection(code), code);
   for (const [op, metadata] of Object.entries(wireOperationMetadata)) {
     assert.equal(engineOperationNeedsRex(op), metadata.needsRex, op);

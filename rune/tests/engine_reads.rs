@@ -595,7 +595,7 @@ fn archive_preview_is_read_on_its_own_host_with_close_params() {
         json!({"lines": ["would close Worker A (agent)"], "resources": [{"id": a, "fingerprint": f, "label": "Atlas"}]}),
     );
     assert!(matches!(&updates[..],
-        [Update::Preview { host, session, action, lines, resources, block: None }]
+        [Update::Preview { host, session, action, lines, resources, block: None, finished_only: false }]
             if host == "local" && session == "Atlas" && *action == "close" && lines.len() == 1 && resources.len() == 1 && resources[0].id == a && resources[0].fingerprint == f && resources[0].label == "Atlas"));
     let updates = reads.read_preview(&Target::session("studio", "Atlas"), "close");
     assert!(matches!(&updates[..],
@@ -1806,5 +1806,54 @@ fn private_folder_read_is_negotiated_and_reconnect_cannot_deliver_an_old_reply()
     assert!(matches!(denial.as_slice(), [Update::Config {
         host, reply: Reply::Refused { call: Call::ProjectFolders { request: 4 }, .. }, ..
     }] if host == "local"));
+    assert!(sent(&mut reads).is_empty());
+}
+
+#[test]
+fn conditional_retirement_requires_a_current_negotiated_owner() {
+    let mut reads = Reads::new(["local".into(), "studio".into()]);
+    let ops = ["portfolio", "board", "upkeep.preview", "upkeep.apply"];
+    let target = Target::worker("studio", "Atlas", "block:a");
+    connect(&mut reads, "studio", &ops);
+    assert!(reads.finished_retire_epoch("studio").is_none());
+    assert!(matches!(&reads.read_finished_preview(&target)[..],
+        [Update::Failed { code, .. }] if code == "unsupported_operation"));
+    assert!(sent(&mut reads).is_empty());
+    assert!(reads.read_preview(&target, "retire").is_empty());
+    let ordinary = sent(&mut reads);
+    assert_eq!(
+        ordinary[0].1["params"],
+        json!({"effort":"Atlas","action":"retire","block":"block:a","exactBlock":true})
+    );
+    reads.closed("studio");
+    reads.line("studio", UP);
+    let ping = id_of(&sent(&mut reads), "ping");
+    reply(
+        &mut reads,
+        "studio",
+        ping,
+        json!({
+            "runtime":"typescript", "protocol":{"version":1,"operations":ops,"upkeepFinishedOnly":true}
+        }),
+    );
+    sent(&mut reads);
+    let epoch = reads.finished_retire_epoch("studio").unwrap();
+    assert!(reads.finished_retire_epoch("local").is_none());
+    assert!(reads.read_finished_preview(&target).is_empty());
+    let guarded = sent(&mut reads);
+    assert_eq!(guarded[0].0, "studio");
+    assert_eq!(
+        guarded[0].1["params"],
+        json!({"effort":"Atlas","action":"retire","block":"block:a","exactBlock":true,"finishedOnly":true})
+    );
+    let id = id_of(&guarded, "upkeep.preview");
+    let result = json!({"lines":["would close"],"resources":[{"id":"a".repeat(64),"fingerprint":"f".repeat(64),"label":"A"}]});
+    assert!(matches!(&reply(&mut reads,"studio",id,result)[..],
+        [Update::Preview { finished_only: true, host, .. }] if host=="studio"));
+    reads.closed("studio");
+    connect(&mut reads, "studio", &ops);
+    assert_ne!(reads.finished_retire_epoch("studio"), Some(epoch));
+    assert!(matches!(&reads.read_finished_preview(&target)[..],
+        [Update::Failed { code, .. }] if code == "unsupported_operation"));
     assert!(sent(&mut reads).is_empty());
 }

@@ -30,6 +30,7 @@ pub(super) struct Held {
     flight: Flight,
     run_scope: Option<(u64, String)>,
     project_scope: Option<(u64, String)>,
+    finished_epoch: Option<u64>,
 }
 
 const OPEN_LEAD: &str = "project.lead.open";
@@ -94,6 +95,11 @@ impl Reads {
                 link.can_write(&held.op, held.flight.needs_rex)?;
                 if let Some((epoch, owner)) = &held.project_scope
                     && (link.epoch != *epoch || link.project_owner.as_ref() != Some(owner))
+                {
+                    return Err("owner_changed");
+                }
+                if let Some(epoch) = held.finished_epoch
+                    && self.finished_retire_epoch(&held.host) != Some(epoch)
                 {
                     return Err("owner_changed");
                 }
@@ -225,6 +231,23 @@ impl Reads {
         if let Some(effort) = params["effort"].as_str() {
             link.can_target(effort).map_err(not_sent)?;
         }
+        let finished_epoch = if params.get("finishedOnly").is_some() {
+            if op != "upkeep.apply"
+                || params["finishedOnly"] != true
+                || params
+                    .as_object()
+                    .and_then(recovery::exact_upkeep_resource)
+                    .is_none()
+            {
+                return Err(not_sent("invalid_params"));
+            }
+            Some(
+                self.finished_retire_epoch(host)
+                    .ok_or(not_sent("unsupported_operation"))?,
+            )
+        } else {
+            None
+        };
         let journal = self.journal.as_mut().ok_or(not_sent("no_journal"))?;
         let fields = params.as_object_mut().ok_or(not_sent("invalid_params"))?;
         fields.remove("requestId");
@@ -302,6 +325,7 @@ impl Reads {
                 flight,
                 run_scope,
                 project_scope,
+                finished_epoch,
             }),
             Persisted::Done(_) => self.send(host, op, &params, flight),
         }

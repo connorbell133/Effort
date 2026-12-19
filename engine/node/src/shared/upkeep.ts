@@ -5,6 +5,8 @@ export interface UpkeepRequest {
   action: UpkeepAction;
   block?: string;
   exactBlock?: boolean;
+  /** Only an exact agent that is still Finished at the owner may retire. Requires negotiated support. */
+  finishedOnly?: true;
   skip?: string[];
 }
 
@@ -48,5 +50,14 @@ export const validUpkeepSelection = (value: unknown): value is UpkeepSelection[]
 export const validUpkeepSkip = (value: unknown): value is string[] | undefined =>
   value === undefined || (Array.isArray(value) && value.length <= 2000
     && value.every(item => typeof item === "string" && item.length <= 4096 && !item.includes("\0")));
+
+/** The guarded operation may never broaden its target or auto-preview at apply time. */
+export function validFinishedUpkeep(request: Record<string, unknown>, apply = false): boolean {
+  return request.finishedOnly === undefined || (request.finishedOnly === true
+    && request.action === "retire" && request.exactBlock === true
+    && typeof request.block === "string" && /^block:[\w-]{1,64}$/.test(request.block)
+    && request.skip === undefined
+    && (!apply || (validUpkeepSelection(request.expected) && request.expected.length === 1)));
+}
 
 export const UPKEEP_TIMEOUT_MS = 150_000;

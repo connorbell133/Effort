@@ -197,25 +197,35 @@ impl Shell {
     }
 
     pub fn sidebar_finished_count(&self, target: &Target) -> Option<usize> {
+        self.sidebar_finished_targets(target)
+            .map(|targets| targets.len())
+    }
+
+    pub(crate) fn sidebar_finished_targets(&self, target: &Target) -> Option<Vec<Target>> {
         let session = self.nav.session(&target.host, &target.session)?;
-        let mut count = 0;
+        let mut targets = Vec::new();
         for worker in session
             .workers
             .iter()
             .filter(|worker| worker.role.as_deref() == Some("agent"))
         {
-            match session.status_of(worker) {
-                Status::Accepted => count += 1,
+            let eligible = match session.status_of(worker) {
+                Status::Accepted => true,
                 Status::Done => {
-                    let detail = self.dashboard.home(target)?.details.get(&worker.id)?;
-                    if !detail.open_pr {
-                        count += 1;
-                    }
+                    !self
+                        .dashboard
+                        .home(target)?
+                        .details
+                        .get(&worker.id)?
+                        .open_pr
                 }
-                _ => {}
+                _ => false,
+            };
+            if eligible {
+                targets.push(Target::worker(&target.host, &target.session, &worker.id));
             }
         }
-        Some(count)
+        Some(targets)
     }
 
     pub fn sidebar_session_matches(&self, session: &Session, query: &str) -> bool {

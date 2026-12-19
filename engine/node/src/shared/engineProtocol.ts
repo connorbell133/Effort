@@ -14,7 +14,7 @@ import type { FinishOperations } from "./finishOperations.ts";
 import { signalValidators, type SignalOperations } from "./signalProtocol.ts";
 import type { DeferSelection, ReviewOperation, ReviewParams, ReviewSelection } from "./reviewActions.ts";
 import type { CheckoutActionName, CheckoutCaller, CheckoutCommand, CheckoutIdentity, CheckoutResult, SwitchOperation, SwitchResult } from "./advancedWorkflow.ts";
-import { validUpkeepAction, validUpkeepSelection, validUpkeepSkip, type UpkeepPreview, type UpkeepRequest, type UpkeepResult, type UpkeepSelection } from "./upkeep.ts";
+import { validFinishedUpkeep, validUpkeepAction, validUpkeepSelection, validUpkeepSkip, type UpkeepPreview, type UpkeepRequest, type UpkeepResult, type UpkeepSelection } from "./upkeep.ts";
 
 import type { ArchivedInventory, BoardDetails, BoardPrDetails, PortfolioPrograms } from "./projectionProtocol.ts";
 import type { ProvisioningOperations } from "./provisioning.ts";
@@ -335,6 +335,7 @@ const holdFields = {
 const upkeepFields = {
   effort: validEffort, action: validUpkeepAction, skip: validUpkeepSkip,
   exactBlock: (value: unknown) => value === undefined || typeof value === "boolean",
+  finishedOnly: (value: unknown) => value === undefined || value === true,
   block: (value: unknown) => value === undefined || (typeof value === "string" && value.length > 0 && value.length <= 1024 && optionalText(value)),
 };
 const settingTarget = {
@@ -552,6 +553,7 @@ export const engineCapabilities = {
   operations: Object.keys(validators) as EngineOperation[],
   traceContext: "w3c",
   boardBlockStatus: true,
+  upkeepFinishedOnly: true,
   // A request may say it is the app's (`audience: "app"`): its refusals then name the app's choices, not CLI flags.
   audiences: ["app"],
 };
@@ -572,7 +574,8 @@ export function validateEngineRequest(value: Record<string, unknown>): EngineReq
   const params = value.params;
   const projectSelection = value.op === "project.inspect" || value.op === "project.provider" || value.op === "project.lead.open";
   const hasOneReopenTarget = value.op !== "terminal.reopen" || (params.block === undefined) !== (params.target === undefined);
-  if (!matchesFields(params, fields) || !hasOneReopenTarget || (projectSelection && (params.checkout === undefined) === (params.effort === undefined)))
+  const upkeep = value.op === "upkeep.preview" || value.op === "upkeep.apply";
+  if (!matchesFields(params, fields) || !hasOneReopenTarget || (upkeep && !validFinishedUpkeep(params, value.op === "upkeep.apply")) || (projectSelection && (params.checkout === undefined) === (params.effort === undefined)))
     throw new EngineError("invalid_request", "Invalid engine operation parameters");
   return value as EngineRequest;
 }

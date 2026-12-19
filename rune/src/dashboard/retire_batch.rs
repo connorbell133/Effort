@@ -16,6 +16,12 @@ use std::collections::HashSet;
 use super::{Upkeep, archive::Preview, upkeep_inputs, view};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Source {
+    Selected,
+    Finished,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
     Review,
     Running,
@@ -31,14 +37,17 @@ struct Entry {
     params: Option<Value>,
     outcome: Option<String>,
     applied: bool,
+    had_open_pr: bool,
 }
 
 pub(super) struct Batch {
     id: u64,
     scope: Target,
+    source: Source,
     opener: String,
     inputs: String,
     epoch: Option<String>,
+    finished_epoch: Option<u64>,
     board_wait: Option<usize>,
     board_sent: bool,
     entries: Vec<Entry>,
@@ -97,14 +106,17 @@ impl Batch {
     }
 }
 
-pub(crate) fn recipients(s: &Shell, scope: &Target) -> Option<Vec<CloseTarget>> {
+pub(crate) fn recipients(s: &Shell, scope: &Target, source: Source) -> Option<Vec<CloseTarget>> {
     let session = s.nav.session(&scope.host, &scope.session)?;
-    let targets: Vec<Target> = session
-        .workers
-        .iter()
-        .map(|worker| Target::worker(&scope.host, &scope.session, &worker.id))
-        .filter(|target| s.worker_selection.contains(target))
-        .collect();
+    let targets: Vec<Target> = match source {
+        Source::Selected => session
+            .workers
+            .iter()
+            .map(|worker| Target::worker(&scope.host, &scope.session, &worker.id))
+            .filter(|target| s.worker_selection.contains(target))
+            .collect(),
+        Source::Finished => s.sidebar_finished_targets(scope)?,
+    };
     Some(close_targets(&s.nav, scope, &targets))
 }
 
@@ -156,20 +168,53 @@ pub(crate) fn unavailable(
     owner_unavailable(s, scope, closes)
 }
 
+pub(crate) fn finished_unavailable(
+    s: &Shell,
+    scope: &Target,
+    closes: &[CloseTarget],
+) -> Option<&'static str> {
+    if finished_epoch(s, scope).is_none() {
+        return Some(
+            "This owner does not support checking that a worker is still finished before retirement.",
+        );
+    }
+    unavailable(s, scope, closes)
+}
+
+fn finished_epoch(s: &Shell, scope: &Target) -> Option<u64> {
+    s.live.as_ref()?.client.finished_retire_epoch(&scope.host)
+}
+
 pub(crate) fn open(
     s: &mut Shell,
     tx: &mut Tx,
     scope: &Target,
+    source: Source,
     shown: &[CloseTarget],
     opener: &str,
 ) {
-    if unavailable(s, scope, shown).is_some() || recipients(s, scope).as_deref() != Some(shown) {
+    if unavailable(s, scope, shown).is_some()
+        || recipients(s, scope, source).as_deref() != Some(shown)
+    {
         return;
     }
+    let guarded_epoch = if source == Source::Finished {
+        let Some(epoch) = finished_epoch(s, scope) else {
+            return;
+        };
+        Some(epoch)
+    } else {
+        None
+    };
     let Some(home) = s.dashboard.home(scope) else {
         return;
     };
     let inputs = upkeep_inputs(home);
+    let open_prs: HashSet<String> = home
+        .details
+        .iter()
+        .filter_map(|(id, detail)| detail.open_pr.then_some(id.clone()))
+        .collect();
     let opener = if s.sidebar.drawer_open {
         "sidebar-toggle".into()
     } else {
@@ -184,6 +229,7 @@ pub(crate) fn open(
     s.dashboard.retire_batch = Some(Batch {
         id,
         scope: scope.clone(),
+        source,
         opener,
         inputs,
         epoch: s
@@ -191,12 +237,18 @@ pub(crate) fn open(
             .as_ref()
             .and_then(|live| live.client.board_epoch(scope))
             .map(str::to_owned),
+        finished_epoch: guarded_epoch,
         board_wait: None,
         board_sent: false,
         entries: shown
             .iter()
             .cloned()
             .map(|close| Entry {
+                had_open_pr: close
+                    .target
+                    .worker
+                    .as_ref()
+                    .is_some_and(|id| open_prs.contains(id)),
                 close,
                 pending: true,
                 preview: None,
@@ -214,7 +266,11 @@ pub(crate) fn open(
     // until it answers, even if its dialog is cancelled.
     for close in shown {
         let Some(live) = &mut s.live else { return };
-        let updates = live.client.read_preview(&close.target, Upkeep::Retire.op());
+        let updates = if source == Source::Finished {
+            live.client.read_finished_preview(&close.target)
+        } else {
+            live.client.read_preview(&close.target, Upkeep::Retire.op())
+        };
         s.apply(updates);
     }
 }
@@ -270,15 +326,23 @@ impl Shell {
             }
             return true;
         }
-        let (host, session, block, action, reply) = match update {
+        let (host, session, block, action, finished_only, reply) = match update {
             Update::Preview {
                 host,
                 session,
                 block,
                 action,
+                finished_only,
                 lines,
                 resources,
-            } => (host, session, block, action, Ok((lines, resources))),
+            } => (
+                host,
+                session,
+                block,
+                action,
+                finished_only,
+                Ok((lines, resources)),
+            ),
             Update::Failed {
                 host,
                 read:
@@ -286,14 +350,16 @@ impl Shell {
                         session,
                         block,
                         action,
+                        finished_only,
                     },
                 code,
-            } => (host, session, block, action, Err(code)),
+            } => (host, session, block, action, finished_only, Err(code)),
             _ => return false,
         };
         if host != &batch.scope.host
             || session != &batch.scope.session
             || *action != Upkeep::Retire.op()
+            || *finished_only != (batch.source == Source::Finished)
         {
             return false;
         }
@@ -480,7 +546,7 @@ impl Shell {
             return;
         };
         if index == 0
-            && (recipients(self, &batch.scope).as_ref() != Some(&batch.recipients())
+            && (recipients(self, &batch.scope, batch.source).as_ref() != Some(&batch.recipients())
                 || self
                     .dashboard
                     .home(&batch.scope)
@@ -494,7 +560,7 @@ impl Shell {
             finish(self, batch);
             return;
         }
-        // Never substitute a newly selected worker. Even after the earlier writes have
+        // Never substitute a newly selected/finished worker. Even after the earlier writes have
         // changed the Board, each remaining exact identity and owner capability must still hold.
         let remaining: Vec<_> = batch.entries[index..]
             .iter()
@@ -513,11 +579,28 @@ impl Shell {
                         .collect::<Vec<_>>(),
                 )
             });
-        if visible.as_ref() != Some(&remaining) {
+        let eligible = batch.source != Source::Finished
+            || (!new_pr(self, batch, index)
+                && self
+                    .sidebar_finished_targets(&batch.scope)
+                    .is_some_and(|targets| {
+                        remaining
+                            .iter()
+                            .all(|close| targets.contains(&close.target))
+                    }));
+        if visible.as_ref() != Some(&remaining) || !eligible {
             batch.error = Some(
                 "The remaining workers changed since confirmation. No further closes were sent."
                     .into(),
             );
+            finish(self, batch);
+            return;
+        }
+        if batch.source == Source::Finished
+            && (batch.finished_epoch.is_none()
+                || finished_epoch(self, &batch.scope) != batch.finished_epoch)
+        {
+            batch.error = Some("The owner changed or no longer supports checking that a worker is still finished. No further closes were sent.".into());
             finish(self, batch);
             return;
         }
@@ -549,6 +632,22 @@ impl Shell {
     }
 }
 
+fn new_pr(s: &Shell, batch: &Batch, first: usize) -> bool {
+    let Some(home) = s.dashboard.home(&batch.scope) else {
+        return true;
+    };
+    batch.entries[first..].iter().any(|entry| {
+        !entry.had_open_pr
+            && entry
+                .close
+                .target
+                .worker
+                .as_ref()
+                .and_then(|id| home.details.get(id))
+                .is_some_and(|detail| detail.open_pr)
+    })
+}
+
 fn uncertain(batch: &mut Batch, index: usize, reason: &str) {
     batch.phase = Phase::Uncertain;
     batch.entries[index].outcome = Some(reason.into());
@@ -575,7 +674,7 @@ fn ready(s: &Shell, batch: &Batch) -> Result<Vec<Value>, String> {
         return Err(error.clone());
     }
     let closes = batch.recipients();
-    if recipients(s, &batch.scope).as_ref() != Some(&closes) {
+    if recipients(s, &batch.scope, batch.source).as_ref() != Some(&closes) {
         return Err("The selected workers changed. Open the action again.".into());
     }
     if let Some(reason) = owner_unavailable(s, &batch.scope, &closes) {
@@ -590,8 +689,17 @@ fn ready(s: &Shell, batch: &Batch) -> Result<Vec<Value>, String> {
         .live
         .as_ref()
         .and_then(|live| live.client.board_epoch(&batch.scope));
-    if epoch != batch.epoch.as_deref() || inputs != batch.inputs {
+    if epoch != batch.epoch.as_deref()
+        || inputs != batch.inputs
+        || (batch.source == Source::Finished && new_pr(s, batch, 0))
+    {
         return Err("The owning Board changed. Open the action again.".into());
+    }
+    if batch.source == Source::Finished
+        && (batch.finished_epoch.is_none()
+            || finished_epoch(s, &batch.scope) != batch.finished_epoch)
+    {
+        return Err("The owner changed or no longer supports checking that a worker is still finished. Open the action again.".into());
     }
     let mut params = Vec::new();
     let mut resources = HashSet::new();
@@ -608,18 +716,20 @@ fn ready(s: &Shell, batch: &Batch) -> Result<Vec<Value>, String> {
         {
             return Err("The owner returned a duplicate resource for distinct workers.".into());
         }
-        params.push(
-            preview
-                .confirm(
-                    &batch.scope.host,
-                    &batch.scope.session,
-                    entry.close.target.worker.as_deref(),
-                    Upkeep::Retire,
-                    &inputs,
-                    &HashSet::new(),
-                )
-                .map_err(|reason| reason.text())?,
-        );
+        let mut confirmed = preview
+            .confirm(
+                &batch.scope.host,
+                &batch.scope.session,
+                entry.close.target.worker.as_deref(),
+                Upkeep::Retire,
+                &inputs,
+                &HashSet::new(),
+            )
+            .map_err(|reason| reason.text())?;
+        if batch.source == Source::Finished {
+            confirmed["finishedOnly"] = serde_json::Value::Bool(true);
+        }
+        params.push(confirmed);
     }
     Ok(params)
 }

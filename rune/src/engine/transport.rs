@@ -453,6 +453,16 @@ impl Client {
     }
 
     /// See [`Reads::read_preview`].
+    pub fn finished_retire_epoch(&self, host: &str) -> Option<u64> {
+        self.reads.finished_retire_epoch(host)
+    }
+
+    pub fn read_finished_preview(&mut self, target: &Target) -> Vec<Update> {
+        let updates = self.reads.read_finished_preview(target);
+        self.flush();
+        updates
+    }
+
     pub fn read_preview(&mut self, target: &Target, action: &'static str) -> Vec<Update> {
         let updates = self.reads.read_preview(target, action);
         self.flush();

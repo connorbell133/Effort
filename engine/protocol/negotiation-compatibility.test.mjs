@@ -38,6 +38,7 @@ test("the Node owner preserves the v1 link greeting and unversioned ping exchang
         operations: schema.request.properties.op.enum.filter(op => op !== "hosts.connections.edit" && op !== "hosts.connections.lookup"),
         traceContext: "w3c",
         boardBlockStatus: true,
+        upkeepFinishedOnly: true,
         audiences: ["app"],
       },
       pid: owner.pid,

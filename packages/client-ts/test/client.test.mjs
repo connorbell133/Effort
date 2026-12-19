@@ -90,6 +90,20 @@ test("inventory, capability flags and examples agree with the portable contracts
   }
 });
 
+test("guarded Finished retirement never dispatches or permits fallback on an older owner", async t => {
+  const guarded = { effort: "Fixture", action: "retire", block: "block:target", exactBlock: true, finishedOnly: true };
+  for (const op of ["upkeep.preview", "upkeep.apply"]) {
+    const { client, sent, ping } = fixture(t);
+    const request = op === "upkeep.apply" ? { ...guarded, expected: [{ id: "a".repeat(64), fingerprint: "b".repeat(64) }] } : guarded;
+    const attempt = client.requestEngine(op, request);
+    const refusal = assert.rejects(attempt, failure("unsupported_operation", false));
+    const { upkeepFinishedOnly: _, ...previous } = current.protocol;
+    await ping({ ...current, protocol: { ...previous, operations } });
+    await refusal;
+    assert.deepEqual(sent, [wire.discovery[0]]);
+  }
+});
+
 test("a busy owner's refusal says the command never started, and an execution failure says it may have", async t => {
   const { client, sent, ping, receive } = fixture(t);
   const busy = client.requestEngine("board", params);
