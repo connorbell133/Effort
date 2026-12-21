@@ -5978,6 +5978,50 @@ fn project_without_live_lead_keeps_scoped_team_lead_and_dashboard_shortcuts() {
         &mut rt,
         |s| matches!(&s.nav.selection, Selection::Project(project, true) if project.host == "local" && project.key == project_key)
     ));
+
+    // Electron keeps non-archived efforts even when their Rex sessions have stopped.
+    rt.update(|s, _| {
+        s.dashboard.listed(
+            "local",
+            &[
+                make_listing("atlas", project_key, false, false),
+                make_listing("stopped-lead", project_key, false, true),
+            ],
+        );
+        s.nav
+            .sessions
+            .retain(|session| session.host != "local" || session.id != "atlas");
+    });
+    rt.frame(0.0);
+    act(&mut rt, "project-scope", Action::Click);
+    let picker_key = scope.key("sidebar-scope-project");
+    assert!(node(&tree(&rt), &picker_key).is_some());
+    act(&mut rt, &picker_key, Action::Click);
+    let nodes = tree(&rt);
+    assert!(node(&nodes, &lead_key).is_some());
+    assert!(node(&nodes, &dashboard_key).is_some());
+    assert!(node(&nodes, "session:local:atlas").is_none());
+    act(&mut rt, &lead_key, Action::Click);
+    assert!(read(
+        &mut rt,
+        |s| matches!(&s.nav.selection, Selection::Project(project, true) if project.host == "local" && project.key == project_key)
+    ));
+
+    // Once every retained effort is archived, it no longer supplies a project shortcut.
+    rt.update(|s, _| {
+        for row in s
+            .dashboard
+            .portfolio
+            .iter_mut()
+            .filter(|row| row.host == "local")
+        {
+            row.signals.archived = true;
+        }
+    });
+    rt.frame(0.0);
+    assert!(node(&tree(&rt), &lead_key).is_none());
+    act(&mut rt, "project-scope", Action::Click);
+    assert!(node(&tree(&rt), &picker_key).is_none());
 }
 
 #[test]

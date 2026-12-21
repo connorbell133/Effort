@@ -155,7 +155,12 @@ impl Shell {
 
     pub fn sidebar_projects(&self) -> Vec<(Scope, String)> {
         let mut projects: Vec<(Scope, String)> = Vec::new();
-        for row in self.dashboard.portfolio.iter().filter(|row| row.live) {
+        for row in self
+            .dashboard
+            .portfolio
+            .iter()
+            .filter(|row| !row.signals.archived)
+        {
             if let Some(key) = &row.project {
                 let scope = Scope::Project {
                     host: row.host.clone(),
@@ -246,7 +251,9 @@ impl Shell {
         self.dashboard
             .portfolio
             .iter()
-            .filter(|row| row.live && row.project_lead && project.contains(row))
+            .filter(|row| {
+                row.live && !row.signals.archived && row.project_lead && project.contains(row)
+            })
             .max_by(|a, b| {
                 a.project_lead_generation
                     .cmp(&b.project_lead_generation)
@@ -267,7 +274,7 @@ impl Shell {
             .dashboard
             .portfolio
             .iter()
-            .find(|row| row.live && project.contains(row))
+            .find(|row| !row.signals.archived && project.contains(row))
         else {
             return Vec::new();
         };
