@@ -5,6 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Bag } from "../../../../engine/node/src/engine/core.ts";
+import type { EffortHome } from "../../../../packages/ui/src/shared/effort.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "effort-model-test-"));
 process.env.REX_EFFORT_HOME = join(scratch, "config");
@@ -151,9 +152,9 @@ test("Board completion survives merged and acknowledged DONE notifications, then
   const fixture = { ...cfg, name: "completion-fixture", state: join(scratch, "completion-fixture/state.json") };
   const worker = { ...base, id: "block:current", name: "DEV-2", state: "" };
   const signal = JSON.parse(record(fixture, "done", { by: worker.id, block: worker.id, text: "Current report" }));
-  const read = async (prs: Bag[]) => home(fixture, await collect(fixture, {
+  const read = async (prs: Bag[]) => await home(fixture, await collect(fixture, {
     sid: "session:fixture", blocks: [{ ...worker }], engine: null, prs: () => prs,
-  }));
+  })) as EffortHome;
   const merged = await read([pr({ state: "MERGED", closed: "2026-12-16T06:00:00Z" })]);
   assert.equal(merged.blocks[0].state, "");
   assert.equal(merged.inbox.some((item: Bag) => item.kind === "done"), false);
