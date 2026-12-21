@@ -186,6 +186,7 @@ test("Finished works for an exact agent in an unconfigured plain Rex session", a
 
 test("Sweep retains live workers and cleans only gone records when GitHub is unavailable", async t => {
   const f = fixture(t);
+  f.cfg.pr_poll_seconds = 0;
   const gone = "block:gone";
   updateState(f.cfg, st => {
     st.spawned[gone] = { name: "Gone", dir: "/nonexistent-effort-fixture" };
@@ -207,6 +208,7 @@ test("Sweep retains live workers and cleans only gone records when GitHub is una
 
 test("a later per-repository GitHub failure does not block independent Sweep records", async t => {
   const f = fixture(t);
+  f.cfg.pr_poll_seconds = 0;
   const checkout = join(dirname(f.cfg._path), "checkout");
   execFileSync("git", ["init", "-q", "-b", "main", checkout]);
   execFileSync("git", ["-C", checkout, "remote", "add", "origin", "https://github.com/fixture/repo.git"]);
