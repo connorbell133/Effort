@@ -539,7 +539,10 @@ impl Shell {
                         None => self.dashboard.homes.remove(&key),
                     };
                 }
-                Update::Sessions { host, sessions } => self.dashboard.listed(host, sessions),
+                Update::Sessions { host, sessions } => {
+                    self.provision.observe_portfolio(host, sessions);
+                    self.dashboard.listed(host, sessions);
+                }
                 Update::PeerTopology { host, .. } => {
                     self.dashboard.listed(host, &[]);
                     self.dashboard.homes.retain(|(owner, _), _| owner != host);
@@ -880,7 +883,11 @@ impl Live {
                                 .map(|s| s.inbox.clone())
                                 .unwrap_or_default(),
                             host: host.clone(),
-                            name: row.id.clone(),
+                            name: row
+                                .label
+                                .clone()
+                                .filter(|label| !label.is_empty())
+                                .unwrap_or_else(|| row.id.clone()),
                             label: row.label,
                             id: row.id,
                             kind: if row.effort {
@@ -924,6 +931,7 @@ impl Live {
                                 state: row.state,
                                 accepted: row.accepted,
                                 unfinished: row.unfinished,
+                                reported_done: row.reported_done,
                                 since: row.since,
                                 role: row.role,
                                 harness: row.harness,

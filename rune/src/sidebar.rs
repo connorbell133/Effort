@@ -3,7 +3,7 @@
 //! (`chat_thread_sidebar_open`, `chat_thread_sidebar_width`). The narrow window's drawer is
 //! never saved, as `SidebarProvider` keeps `openMobile` apart from `open`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 
@@ -43,6 +43,7 @@ pub struct Sidebar {
     pub folded_hosts: HashSet<String>,
     pub folded_bursts: HashSet<Target>,
     pub expanded_rest: HashSet<(Target, Show)>,
+    pub block_groups_open: HashMap<(Target, &'static str), bool>,
     /// Where the state is saved, once the window has a state folder.
     saved: Option<PathBuf>,
 }
@@ -80,7 +81,9 @@ pub fn project_location(key: &str) -> String {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Show {
+    /// Formerly labelled Active; keep its stable control ID and fold preferences.
     Active,
+    Working,
     NeedsYou,
     All,
 }
@@ -209,11 +212,9 @@ impl Shell {
     pub(crate) fn sidebar_finished_targets(&self, target: &Target) -> Option<Vec<Target>> {
         let session = self.nav.session(&target.host, &target.session)?;
         let mut targets = Vec::new();
-        for worker in session
-            .workers
-            .iter()
-            .filter(|worker| worker.role.as_deref() == Some("agent"))
-        {
+        for worker in session.workers.iter().filter(|worker| {
+            worker.role.as_deref() == Some("agent") && self.sidebar_burst_member(session, worker)
+        }) {
             let eligible = match session.status_of(worker) {
                 Status::Accepted => true,
                 Status::Done => {
@@ -366,8 +367,126 @@ impl Shell {
                         || (self.live.is_some() && self.dashboard.home(&target).is_none()))
             })
             .collect();
-        sessions.sort_by_key(|session| self.project_lead_scope(session).is_none());
+        sessions.sort_by_key(|session| {
+            (
+                self.project_lead_scope(session).is_none(),
+                scope == Some(Scope::Other) && session.kind == crate::model::SessionKind::Plain,
+            )
+        });
         sessions
+    }
+
+    pub(crate) fn sidebar_orchestrator<'a>(&self, session: &'a Session) -> Option<&'a Worker> {
+        if self.project_lead_scope(session).is_some() {
+            return None;
+        }
+        let lead = self
+            .dashboard
+            .home(&Target::session(&session.host, &session.id))?
+            .orchestrator
+            .as_deref()?;
+        let query = self.sidebar.query();
+        session.workers.iter().find(|w| {
+            w.id == lead
+                && (self.sidebar_session_matches(session, &query)
+                    || w.name.to_lowercase().contains(&query))
+        })
+    }
+
+    pub(crate) fn sidebar_burst_worker(&self, session: &Session, worker: &Worker) -> bool {
+        if worker.role.as_deref() == Some("cockpit") {
+            return false;
+        }
+        matches!(
+            worker.role.as_deref(),
+            None | Some("agent" | "orchestrator")
+        ) || self
+            .dashboard
+            .home(&Target::session(&session.host, &session.id))
+            .and_then(|home| home.details.get(&worker.id))
+            .is_some_and(|detail| detail.profile.is_some())
+    }
+
+    /// Exact membership is independent of search, the display preset and folds. The dedicated
+    /// lead is represented by its own row and never belongs to the Bursts bulk actions.
+    fn sidebar_burst_member(&self, session: &Session, worker: &Worker) -> bool {
+        self.sidebar_burst_worker(session, worker)
+            && self
+                .dashboard
+                .home(&Target::session(&session.host, &session.id))
+                .and_then(|home| home.orchestrator.as_deref())
+                != Some(worker.id.as_str())
+    }
+
+    pub(crate) fn sidebar_has_unread_bursts(&self, session: &Session) -> bool {
+        session.workers.iter().any(|worker| {
+            self.sidebar_burst_member(session, worker)
+                && self.operator.unread_report(session, &worker.id)
+        })
+    }
+
+    pub(crate) fn sidebar_block_groups<'a>(
+        &self,
+        session: &'a Session,
+    ) -> Vec<(&'static str, &'static str, Vec<&'a Worker>)> {
+        let query = self.sidebar.query();
+        let all = self.sidebar_session_matches(session, &query);
+        let team_lead = self.team_lead_worker(session);
+        let orchestrator = self.sidebar_orchestrator(session);
+        [
+            ("service", "Services"),
+            ("shell", "Shells"),
+            ("recorder", "Recorders"),
+        ]
+        .into_iter()
+        .filter_map(|(role, label)| {
+            let rows: Vec<_> = session
+                .workers
+                .iter()
+                .filter(|worker| {
+                    worker.role.as_deref() == Some(role)
+                        && !team_lead.is_some_and(|lead| lead.id == worker.id)
+                        && !orchestrator.is_some_and(|lead| lead.id == worker.id)
+                        && !self.sidebar_burst_worker(session, worker)
+                        && (all || worker.name.to_lowercase().contains(&query))
+                })
+                .collect();
+            (!rows.is_empty()).then_some((role, label, rows))
+        })
+        .collect()
+    }
+
+    pub(crate) fn sidebar_group_open(
+        &self,
+        target: &Target,
+        role: &'static str,
+        len: usize,
+    ) -> bool {
+        !self.sidebar.query().is_empty()
+            || self
+                .sidebar
+                .block_groups_open
+                .get(&(target.clone(), role))
+                .copied()
+                .unwrap_or(len <= 3)
+    }
+
+    pub(crate) fn sidebar_visible_workers<'a>(&self, session: &'a Session) -> Vec<&'a Worker> {
+        let target = Target::session(&session.host, &session.id);
+        let mut workers: Vec<_> = self.sidebar_orchestrator(session).into_iter().collect();
+        if self.sidebar.bursts_open(session) {
+            let (rows, rest) = self.sidebar_worker_rows(session);
+            workers.extend(rows);
+            if self.sidebar.rest_open(session, self.sidebar_show()) {
+                workers.extend(rest);
+            }
+        }
+        for (role, _, rows) in self.sidebar_block_groups(session) {
+            if self.sidebar_group_open(&target, role, rows.len()) {
+                workers.extend(rows);
+            }
+        }
+        workers
     }
 
     /// Returns the main group and the folded out-of-preset rows, in their displayed order.
@@ -380,22 +499,27 @@ impl Shell {
         let show = self.sidebar_show();
         let mut rows = Vec::new();
         let mut rest = Vec::new();
-        let team_lead = self.team_lead_worker(session);
         for worker in &session.workers {
-            if team_lead.is_some_and(|lead| lead.id == worker.id) {
+            if !self.sidebar_burst_member(session, worker) {
                 continue;
             }
             let target = Target::worker(&session.host, &session.id, &worker.id);
             let status = session.status_of(worker);
             let finished = matches!(status, Status::Done | Status::Accepted | Status::Exited);
+            let shown_by_preset = match show {
+                Show::All => true,
+                Show::NeedsYou => false,
+                Show::Active => !finished || self.operator.unread_report(session, &worker.id),
+                Show::Working => {
+                    status == Status::Working || self.operator.unread_report(session, &worker.id)
+                }
+            };
             let visible = if !query.is_empty() {
                 self_match || worker.name.to_lowercase().contains(&query)
             } else {
-                show == Show::All
+                shown_by_preset
                     || self.nav.open_target() == Some(&target)
                     || status == Status::NeedsYou
-                    || (show == Show::Active
-                        && (!finished || self.operator.unread_report(session, &worker.id)))
             };
             if visible {
                 rows.push(worker);
@@ -446,7 +570,6 @@ impl Shell {
         let sessions = self.sidebar_sessions();
         let hosts = self.sidebar_hosts(&sessions);
         let searching = !self.sidebar.query().is_empty();
-        let show = self.sidebar_show();
         let mut results = Vec::new();
         for host in &hosts {
             if (hosts.len() > 1 || *host != "local")
@@ -465,14 +588,12 @@ impl Shell {
                     results.push(Target::worker(&session.host, &session.id, &lead.id));
                 }
                 results.push(scope);
-                if !folder || !self.sidebar.bursts_open(session) {
+                if !folder {
                     continue;
                 }
-                let (rows, rest) = self.sidebar_worker_rows(session);
-                let rest_open = self.sidebar.rest_open(session, show);
                 results.extend(
-                    rows.into_iter()
-                        .chain(rest.into_iter().filter(|_| rest_open))
+                    self.sidebar_visible_workers(session)
+                        .into_iter()
                         .map(|worker| Target::worker(&session.host, &session.id, &worker.id)),
                 );
             }
@@ -487,7 +608,9 @@ impl Shell {
     pub fn sidebar_mark_read(&mut self, target: &Target) {
         if let Some(session) = self.nav.session(&target.host, &target.session) {
             for worker in &session.workers {
-                self.operator.visit(session, &worker.id);
+                if self.sidebar_burst_member(session, worker) {
+                    self.operator.visit(session, &worker.id);
+                }
             }
         }
     }

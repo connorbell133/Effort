@@ -5490,6 +5490,93 @@ fn compact_burst_uses_the_default_windows_fixed_dialog_insets() {
     let _ = std::fs::remove_file(log);
 }
 
+#[test]
+fn unassigned_configured_efforts_keep_display_labels_and_only_agent_rows_count_as_bursts() {
+    let relay = r#"
+import json,sys
+print(json.dumps({"version":1,"engine":"typescript","link":"up"}),flush=True)
+for line in sys.stdin:
+ f=json.loads(line);op=f['op'];p=f.get('params',{})
+ if op=='ping': result={'runtime':'typescript','protocol':{'version':1,'audiences':['app'],'operations':['portfolio','board','effort.init','call']}}
+ elif op=='portfolio': result=[{'name':'Burst','session':'Burst','effort':True,'live':True},{'name':'Effort-App','session':'Effort App','effort':True,'live':True}]
+ elif op=='board':
+  blocks={'Burst':[{'id':'block:shell-a','name':'Build shell','role':'shell','profile':None,'state':'idle'},{'id':'block:cockpit-a','name':'Board','role':'cockpit','profile':None,'state':'idle'},{'id':'block:legacy-lead','name':'Legacy lead','role':'shell','profile':None,'state':'idle'}], 'Effort-App':[{'id':'block:agent-b','name':'Single worker','role':'agent','profile':'fixture','state':'idle'}]}[p['effort']]
+  result={'name':p['effort'],'session':p['effort'],'host':'local','blocks':blocks,'orchestrator':'block:legacy-lead' if p['effort']=='Burst' else None,'inbox':[]}
+ else: raise RuntimeError('No adoption or other write expected: '+op)
+ print(json.dumps({'version':1,'id':f['id'],'result':result}),flush=True)
+"#;
+    let mut rt = window_sized((1280., 820.));
+    let burst = Target::session("local", "Burst");
+    let effort = Target::session("local", "Effort-App");
+    let shell = Target::worker("local", "Burst", "block:shell-a");
+    let cockpit = Target::worker("local", "Burst", "block:cockpit-a");
+    let legacy_lead = Target::worker("local", "Burst", "block:legacy-lead");
+    let agent = Target::worker("local", "Effort-App", "block:agent-b");
+    rt.update(|s, _| {
+        s.connect(
+            vec![(
+                "local".into(),
+                vec!["python3".into(), "-c".into(), relay.into()],
+            )],
+            std::sync::Arc::new(|| {}),
+        );
+        s.sidebar.scope = Some(crate::sidebar::Scope::Other);
+        for target in [&burst, &effort] {
+            s.history.set_folder(target.key("session"), true);
+        }
+    });
+    pump(&mut rt, "both real-shaped configured sessions", |nodes| {
+        node(nodes, &shell.key("worker")).is_some() && node(nodes, &agent.key("worker")).is_some()
+    });
+    let nodes = tree(&rt);
+    assert_eq!(
+        node(&nodes, &effort.key("session")).unwrap()["name"],
+        "Effort App"
+    );
+    assert!(
+        node(&nodes, &effort.key("session")).unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .contains("already registered and has no known project")
+    );
+    assert!(nodes.iter().any(|n| n["name"] == "Unassigned efforts"));
+    for target in [&burst, &effort] {
+        assert!(node(&nodes, &target.key("make-effort")).is_none());
+        assert!(!read(&mut rt, |s| s.can_adopt_session(target)));
+    }
+    let shells = burst.key("sidebar-blocks-shell");
+    assert_eq!(node(&nodes, &shells).unwrap()["name"], "Shells 1");
+    assert!(node(&nodes, &burst.key("bursts")).is_none());
+    assert!(node(&nodes, &cockpit.key("worker")).is_none());
+    assert!(node(&nodes, &legacy_lead.key("worker")).is_some());
+    assert_eq!(
+        node(&nodes, &effort.key("bursts")).unwrap()["name"],
+        "Bursts 1"
+    );
+    assert_eq!(
+        read(&mut rt, |s| s.sidebar_result_targets()),
+        vec![
+            burst.clone(),
+            legacy_lead,
+            shell.clone(),
+            effort.clone(),
+            agent.clone()
+        ]
+    );
+    act(&mut rt, &shells, Action::Click);
+    assert!(node(&tree(&rt), &shell.key("worker")).is_none());
+    act(&mut rt, &shells, Action::Click);
+    act(&mut rt, &agent.key("worker"), Action::Click);
+    assert_eq!(
+        read(&mut rt, |s| s.nav.open_target().cloned()),
+        Some(agent.clone())
+    );
+    assert_eq!(
+        node(&tree(&rt), "conversation-subtitle").unwrap()["name"],
+        "Effort App · local"
+    );
+}
+
 /// A real native tree may not expose two actions for a single owner Board selector, even if
 /// a portfolio names both the configured effort and the unaddressable plain Rex label.
 #[test]
@@ -5621,7 +5708,7 @@ for line in sys.stdin:
             id:"Alias".into(),label:Some("Shared label".into()),effort:true,live:true,project:None,project_name:None,last_activity:None,project_lead:false,project_lead_generation:0,signals:Default::default(),
         }]},
         engine::Update::Workers { host:"studio".into(),session:"Alias".into(),rows:engine::Rows {
-            workers:vec![engine::WorkerRow { id:"block:worker".into(),name:"Worker A".into(),state:"idle".into(),accepted:false,unfinished:false,since:None,role:Some("agent".into()),harness:None,transcript:false,cwd:None }],
+            workers:vec![engine::WorkerRow { id:"block:worker".into(),name:"Worker A".into(),state:"idle".into(),accepted:false,unfinished:false,reported_done:None,since:None,role:Some("agent".into()),harness:None,transcript:false,cwd:None }],
             inbox:vec![],board:serde_json::json!({"name":"Alias","host":"local","blocks":[{"id":"block:worker","name":"Worker A","role":"agent","state":"idle"}]}),
         }}
     ]));
@@ -6188,6 +6275,141 @@ fn sidebar_completed_and_other_folds_are_independent_by_preset_and_host() {
 }
 
 #[test]
+fn sidebar_working_keeps_actual_work_and_attention_while_idle_and_finished_remain_reachable() {
+    let mut rt = observed((1280.0, 900.0));
+    let scope = Target::session("local", "atlas");
+    let key = |id: &str| Target::worker("local", "atlas", id).key("worker");
+    rt.update(|s, _| {
+        let session = s
+            .nav
+            .sessions
+            .iter_mut()
+            .find(|session| session.host == "local" && session.id == "atlas")
+            .unwrap();
+        let template = session.workers[0].clone();
+        session.workers = [
+            ("working", "Working burst", "working"),
+            ("old-idle", "Old idle burst", "idle"),
+            ("finished", "Finished burst", "done"),
+            ("unread", "Unread completion", "done"),
+            ("question", "Waiting for you", "idle"),
+            ("selected", "Selected idle burst", "idle"),
+        ]
+        .into_iter()
+        .map(|(id, name, state)| {
+            let mut worker = template.clone();
+            worker.id = id.into();
+            worker.name = name.into();
+            worker.state = state.into();
+            worker.since = Some("2000-01-01T00:00:00Z".into());
+            worker.accepted = false;
+            worker.unfinished = false;
+            worker
+        })
+        .collect();
+        session.inbox = [("unread", InboxKind::Done), ("question", InboxKind::Ask)]
+            .into_iter()
+            .map(|(id, kind)| InboxItem {
+                id: format!("fixture:{id}"),
+                kind,
+                block: Some(id.into()),
+                title: id.into(),
+                text: "fixture".into(),
+                generation: Some("1".into()),
+                actionable: true,
+            })
+            .collect();
+        s.operator.sent_at.insert(
+            Target::worker("local", "atlas", "question"),
+            std::time::SystemTime::now(),
+        );
+    });
+    rt.frame(0.0);
+    open_by_keyboard(&mut rt, &Target::worker("local", "atlas", "selected"));
+    act(&mut rt, &scope.key("bursts-menu"), Action::Click);
+    assert_eq!(
+        node(&tree(&rt), &scope.key("bursts-show-Active")).unwrap()["name"],
+        "Open"
+    );
+    act(&mut rt, &scope.key("bursts-show-Working"), Action::Click);
+    let nodes = tree(&rt);
+    for id in ["working", "question", "unread", "selected"] {
+        assert!(node(&nodes, &key(id)).is_some(), "hidden {id}");
+    }
+    for id in ["old-idle", "finished"] {
+        assert!(node(&nodes, &key(id)).is_none(), "incorrectly shown {id}");
+    }
+    assert!(
+        node(&nodes, &key("question")).unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .contains("Status: Needs you.")
+    );
+    assert!(
+        node(&nodes, &key("selected")).unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .contains("No completion has been reported. Status: Idle.")
+    );
+    assert!(
+        node(&nodes, &key("working")).unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .contains("Status: Working.")
+    );
+    assert!(
+        node(&nodes, &key("unread")).unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .contains("Unread completion report.")
+    );
+    assert_eq!(
+        node(&nodes, &scope.key("bursts-rest")).unwrap()["name"],
+        "Other (2)"
+    );
+    act(&mut rt, &scope.key("bursts-rest"), Action::Click);
+    rt.settle_all();
+    rt.frame(0.0);
+    let idle = Target::worker("local", "atlas", "old-idle");
+    let done = Target::worker("local", "atlas", "finished");
+    assert_eq!(
+        element(&rt, &idle.key("worker-status-label"))
+            .text
+            .as_deref(),
+        Some("Idle")
+    );
+    assert_eq!(
+        element(&rt, &done.key("worker-status-label"))
+            .text
+            .as_deref(),
+        Some("Done")
+    );
+    rt.update(|s, _| {
+        s.operator
+            .sent_at
+            .insert(idle.clone(), std::time::SystemTime::now());
+    });
+    rt.frame(0.0);
+    assert_eq!(
+        element(&rt, &idle.key("worker-status-label"))
+            .text
+            .as_deref(),
+        Some("Sent")
+    );
+    assert!(
+        node(&tree(&rt), &idle.key("worker")).unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .contains("awaiting a new worker status")
+    );
+    act(&mut rt, &scope.key("bursts-rest"), Action::Click);
+    assert!(
+        node(&tree(&rt), &idle.key("worker")).is_none(),
+        "recent send is not observed working"
+    );
+}
+
+#[test]
 fn sidebar_filter_folds_hidden_workers_and_search_opens_the_host_and_bursts() {
     let mut rt = observed((960.0, 600.0));
     let local = Target::session("local", "atlas");
@@ -6251,18 +6473,19 @@ fn sidebar_search_scope_and_bursts_menu_match_measured_desktop_layout() {
     press(&mut rt, Key::Escape);
     act(&mut rt, &effort.key("bursts-menu"), Action::Click);
     let popup = format!("{}-popup", effort.key("bursts-menu"));
-    dimensions(&rt, &popup, 160.0, 336.0);
+    dimensions(&rt, &popup, 160.0, 364.0);
     let top = bounds(&rt, &popup)[1];
     for (key, offset) in [
         ("bursts-show-Active", 33.0),
-        ("bursts-show-NeedsYou", 61.0),
-        ("bursts-show-All", 89.0),
-        ("bursts-sort-Status", 154.0),
-        ("bursts-sort-Recent", 182.0),
-        ("bursts-sort-Name", 210.0),
-        ("bursts-retire-finished", 247.0),
-        ("bursts-menu-mark-read", 275.0),
-        ("bursts-menu-select", 303.0),
+        ("bursts-show-Working", 61.0),
+        ("bursts-show-NeedsYou", 89.0),
+        ("bursts-show-All", 117.0),
+        ("bursts-sort-Status", 182.0),
+        ("bursts-sort-Recent", 210.0),
+        ("bursts-sort-Name", 238.0),
+        ("bursts-retire-finished", 275.0),
+        ("bursts-menu-mark-read", 303.0),
+        ("bursts-menu-select", 331.0),
     ] {
         let key = effort.key(key);
         dimensions(&rt, &key, 150.0, 28.0);
@@ -6578,6 +6801,79 @@ fn sidebar_section_controls_accept_return_without_entering_result_arrow_order() 
     assert!(has_state(
         &node(&tree(&rt), "project-scope").unwrap(),
         "focused"
+    ));
+}
+
+#[test]
+fn burst_bulk_actions_exclude_the_exact_lead_and_service_rows() {
+    let mut rt = observed((1280.0, 900.0));
+    let local = Target::session("local", "atlas");
+    rt.update(|s, _| {
+        let home = s
+            .dashboard
+            .homes
+            .get_mut(&("local".into(), "atlas".into()))
+            .unwrap();
+        home.orchestrator = Some("a".into());
+        if let Some(detail) = home.details.get_mut("inserted") {
+            detail.profile = None;
+        }
+        let session = s
+            .nav
+            .sessions
+            .iter_mut()
+            .find(|session| session.host == "local" && session.id == "atlas")
+            .unwrap();
+        // The exact lead may be a legacy agent-role block, and must still be excluded.
+        for worker in &mut session.workers {
+            worker.role = Some(
+                if worker.id == "inserted" {
+                    "service"
+                } else {
+                    "agent"
+                }
+                .into(),
+            );
+            worker.state = "idle".into();
+            worker.accepted = true;
+        }
+        session.inbox = ["a", "inserted", "b"]
+            .into_iter()
+            .map(|id| InboxItem {
+                id: format!("bulk-scope:{id}"),
+                kind: InboxKind::Done,
+                block: Some(id.into()),
+                title: "Done".into(),
+                text: "Completion fixture".into(),
+                generation: Some("1".into()),
+                actionable: false,
+            })
+            .collect();
+        s.sidebar.show = Some(crate::sidebar::Show::NeedsYou);
+    });
+    rt.frame(0.0);
+    let unread = |s: &Shell, id: &str| {
+        s.operator
+            .unread_report(s.nav.session("local", "atlas").unwrap(), id)
+    };
+    assert!(read(&mut rt, |s| unread(s, "a")
+        && unread(s, "inserted")
+        && unread(s, "b")));
+    assert_eq!(
+        read(&mut rt, |s| s.sidebar_finished_targets(&local)),
+        Some(vec![Target::worker("local", "atlas", "b")])
+    );
+    let mark = local.key("mark-read");
+    assert!(!has_state(&node(&tree(&rt), &mark).unwrap(), "disabled"));
+    act(&mut rt, &mark, Action::Click);
+    assert!(read(&mut rt, |s| unread(s, "a")
+        && unread(s, "inserted")
+        && !unread(s, "b")));
+    assert!(has_state(&node(&tree(&rt), &mark).unwrap(), "disabled"));
+    act(&mut rt, &local.key("bursts-menu"), Action::Click);
+    assert!(has_state(
+        &node(&tree(&rt), &local.key("bursts-menu-mark-read")).unwrap(),
+        "disabled"
     ));
 }
 

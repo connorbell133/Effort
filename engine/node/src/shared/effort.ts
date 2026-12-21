@@ -109,6 +109,7 @@ export interface QueuedBurst {
 export interface Block {
   id: string; // Rex block id
   work_round?: number; // The observed round used when applying a verdict or deferring the block.
+  reported_done?: boolean; // Current reported completion, independent of whether its Inbox notice is still visible.
   predecessor?: string; // the direct-command block this agent replaced
   /** The agent's stable id, the first Rex block it ran in; set once it has moved (a harness switch or a reopen). */
   agent?: string;

@@ -430,8 +430,10 @@ pub fn page(s: &Shell, target: &Target, session: &Session, window: f32, p: &Pale
         .pt(24.0)
         .pb(48.0)
         .gap(32.0);
+    let refreshing = s.adoption_refreshing(target);
     let intro = match session.kind {
         SessionKind::Effort => "Effort dashboard · Current work toward this outcome.",
+        SessionKind::Plain if refreshing => "Registered as an effort. Refreshing the session list…",
         SessionKind::Plain => "Not an effort: Effort doesn't manage this Rex session.",
     };
     let mut head = section(
@@ -447,11 +449,20 @@ pub fn page(s: &Shell, target: &Target, session: &Session, window: f32, p: &Pale
             row().px(16.0).child(
                 small_button(
                     target.key("dashboard-make-effort"),
-                    "Make this an effort",
-                    format!(
-                        "Register the exact Rex session {} on host {} as an effort.",
-                        session.name, session.host
-                    ),
+                    if refreshing {
+                        "Registered · refreshing…"
+                    } else {
+                        "Make this an effort"
+                    },
+                    if refreshing {
+                        "The owner confirmed registration; waiting for its session list to refresh."
+                            .into()
+                    } else {
+                        format!(
+                            "Register the exact Rex session {} on host {} as an effort.",
+                            session.name, session.host
+                        )
+                    },
                     None,
                     p,
                 )

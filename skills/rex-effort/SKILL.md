@@ -80,6 +80,8 @@ and descendants only. **Mark all read** beside a Bursts count clears unread comp
 device, including bursts hidden by filters. Completions detected from a printed `DONE:` marker stay read across
 refresh and recording. The lead's Dashboard keeps services and other lead blocks reachable.
 The eye beside **Efforts** (**Show active efforts only**; **Show all efforts** while it is on) keeps the efforts that are working, need you, have problems or have an unread report, opened so their bursts show; the **Bursts** group stays. Reading the last report of an otherwise quiet effort hides it. Each project remembers its eye setting and the normal hierarchy keeps its folds.
+
+The bursts **Open** filter includes idle and unfinished work. **Working** focuses on observed running workers and keeps the selected conversation, decisions and unread reports reachable. Other bursts remain in the fold. A current verified DONE remains completed after reading its notification; later work can invalidate it.
 Each **Completed** group starts collapsed and remembers its own disclosure setting across navigation and parent folds.
 Tiny muted Bot, parallelogram, lightning and terminal marks identify the lead, real efforts, bursts and plain sessions respectively;
 group labels have no glyph.

@@ -711,6 +711,11 @@ fn project_page(s: &Shell, project: &ProjectRef, lead: bool, narrow: bool, p: &P
 pub fn adopt_controls(s: &Shell, target: &Target, session: &Session, p: &Palette) -> El {
     let problem = s.adopt_problem(target);
     let enabled = problem.is_none();
+    let label = if s.adoption_refreshing(target) {
+        "Registered · refreshing…"
+    } else {
+        "Make this an effort"
+    };
     let target = target.clone();
     let mut help = format!(
         "Adopt the exact Rex session {} on {} as an effort.",
@@ -724,7 +729,7 @@ pub fn adopt_controls(s: &Shell, target: &Target, session: &Session, p: &Palette
     row()
         .key(target.key("make-effort"))
         .role("button")
-        .label("Make this an effort")
+        .label(label)
         .description(help)
         .aria_disabled(!enabled)
         .focusable(enabled)
@@ -737,7 +742,7 @@ pub fn adopt_controls(s: &Shell, target: &Target, session: &Session, p: &Palette
         .pb(6.0)
         .center_y()
         .child(
-            text("Make this an effort")
+            text(label)
                 .font(XS)
                 .color(if enabled { p.fg } else { p.muted }),
         )

@@ -3,12 +3,14 @@ import { test } from "node:test";
 
 import { doneReport, inboxNotifications, filterNotifications, type NotificationFilters, sentPending, unread, unreadCompletion, unreadReports } from "./blockSeen.logic.ts";
 
-test("a send shows Working until Rex reports something newer, at most a minute", () => {
+test("a send shows Sent until Rex reports something newer, at most a minute", () => {
   const sent = Date.parse("2026-12-08T01:00:00Z");
-  assert.ok(sentPending("2026-12-08T00:59:00Z", sent, sent + 1000));
-  assert.ok(!sentPending("2026-12-08T01:00:02Z", sent, sent + 3000)); // Rex caught up
-  assert.ok(!sentPending("2026-12-08T00:59:00Z", sent, sent + 61_000)); // expired
-  assert.ok(!sentPending("2026-12-08T00:59:00Z", undefined, sent));
+  assert.ok(sentPending("2026-12-08T00:59:00Z", sent, sent + 1000, "idle"));
+  assert.ok(!sentPending("2026-12-08T01:00:02Z", sent, sent + 3000, "idle")); // Rex caught up
+  assert.ok(!sentPending("2026-12-08T00:59:00Z", sent, sent + 61_000, "idle")); // expired
+  assert.ok(!sentPending("2026-12-08T00:59:00Z", undefined, sent, "idle"));
+  assert.ok(!sentPending("2026-12-08T00:59:00Z", sent, sent + 1000, "working"));
+  assert.ok(!sentPending("2026-12-08T00:59:00Z", sent, sent + 1000, "needs-you"));
 });
 
 test("done is unread until visited after it finished", () => {

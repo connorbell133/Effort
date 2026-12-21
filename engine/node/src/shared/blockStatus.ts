@@ -8,13 +8,13 @@ import type { Block, InboxItem, Verdict } from "./effort.ts";
  * - working: Rex says it is working.
  * - accepted: the orchestrator accepted its work, and nothing new has happened since.
  * - unfinished: it stopped with checks of its finish mode unmet.
- * - done: it reported done (Rex's state, or a DONE line in the inbox).
+ * - done: it reported done (Rex's state, or the owner's current completed report; older owners use the inbox).
  * - exited: its process ended.
  * - idle: anything else.
  */
 export type BlockStatus = "needs-you" | "working" | "accepted" | "unfinished" | "done" | "exited" | "idle";
 
-export type StatusBlock = Pick<Block, "id" | "state"> & Partial<Pick<Block, "unfinished" | "verdict">>;
+export type StatusBlock = Pick<Block, "id" | "state"> & Partial<Pick<Block, "unfinished" | "verdict" | "reported_done">>;
 
 /** An acceptance that still stands: new work for the block (a send, its next DONE) makes it stale. */
 export const accepted = (verdict: (Verdict & { stale_at?: string | null }) | null | undefined): boolean =>
@@ -42,7 +42,7 @@ export function blockStatus(b: StatusBlock, flags: { asks: boolean; reported?: b
   if (b.state === "working") return "working";
   if (accepted(b.verdict)) return "accepted";
   if (b.unfinished) return "unfinished";
-  if (b.state === "done" || flags.reported) return "done";
+  if (b.state === "done" || (b.reported_done ?? flags.reported)) return "done";
   if (b.state === "exited") return "exited";
   return "idle";
 }

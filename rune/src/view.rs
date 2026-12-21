@@ -1005,17 +1005,34 @@ fn sidebar_popup(s: &Shell, width: f32, p: &Palette) -> El {
                 .a11y_hidden()
         };
         popup = popup.child(heading("Show"));
-        for (name, show) in [
-            ("Active", Show::Active),
-            ("Needs you", Show::NeedsYou),
-            ("All", Show::All),
+        for (name, show, detail) in [
+            (
+                "Open",
+                Show::Active,
+                "Show open bursts, including idle workers, and keep unread reports visible. Completed work remains in the fold.",
+            ),
+            (
+                "Working",
+                Show::Working,
+                "Show workers whose live status is Working. Needs you, unread reports and the current conversation stay visible; other workers remain in the fold.",
+            ),
+            (
+                "Needs you",
+                Show::NeedsYou,
+                "Show bursts with an open question or merge decision and keep the current conversation visible.",
+            ),
+            (
+                "All",
+                Show::All,
+                "Show all bursts, including idle and completed work.",
+            ),
         ] {
             let close = target.key("bursts-menu");
             popup = popup.child(
                 item(
                     target.key(&format!("bursts-show-{show:?}")),
                     name.into(),
-                    format!("Show {name} bursts across the sidebar."),
+                    format!("{detail} Applies across the sidebar."),
                     show == current_show,
                 )
                 .h(28.0)
@@ -1122,11 +1139,7 @@ fn sidebar_popup(s: &Shell, width: f32, p: &Palette) -> El {
                 p.muted,
                 p,
             );
-            if session
-                .workers
-                .iter()
-                .any(|worker| s.operator.unread_report(session, &worker.id))
-            {
+            if s.sidebar_has_unread_bursts(session) {
                 mark_read = mark_read
                     .aria_disabled(false)
                     .opacity(1.0)
@@ -1219,7 +1232,25 @@ fn sidebar_list(s: &Shell, p: &Palette) -> El {
                 continue;
             }
         }
+        let mut kind = None;
         for session in sessions {
+            if s.sidebar_effective_scope() == Some(Scope::Other) && kind != Some(session.kind) {
+                kind = Some(session.kind);
+                let (purpose, title) = match session.kind {
+                    SessionKind::Effort => ("unassigned-efforts", "Unassigned efforts"),
+                    SessionKind::Plain => ("plain-sessions", "Rex sessions"),
+                };
+                list = list.child(
+                    text(title)
+                        .key(host_key(purpose, host))
+                        .role("heading")
+                        .font(XS_MEDIUM)
+                        .color(p.muted)
+                        .pl(10.0)
+                        .pt(8.0)
+                        .pb(2.0),
+                );
+            }
             let target = Target::session(&session.host, &session.id);
             let folder = searching
                 || s.history
@@ -1355,8 +1386,20 @@ fn session_row(
     } else {
         (
             format!(
-                "Open the {} {what} (session {}) on host {}.",
-                session.name, session.id, session.host
+                "Open the {} {what} (session {}) on host {}.{}",
+                session.name,
+                session.id,
+                session.host,
+                if s.sidebar_scope_for(&target) == Scope::Other {
+                    match session.kind {
+                        SessionKind::Effort => {
+                            " This effort is already registered and has no known project."
+                        }
+                        SessionKind::Plain => " This is an unmanaged Rex session, not an effort.",
+                    }
+                } else {
+                    ""
+                }
             ),
             glyph,
         )
@@ -1920,27 +1963,33 @@ fn session_children(
         list = list.child(el);
     }
     let (rows, rest) = s.sidebar_worker_rows(session);
-    if rows.is_empty() && rest.is_empty() && !s.sidebar.query().is_empty() {
-        return list;
+    let groups = s.sidebar_block_groups(session);
+    let orchestrator = s.sidebar_orchestrator(session);
+    let ordered: Vec<_> = s
+        .sidebar_visible_workers(session)
+        .into_iter()
+        .map(|worker| worker.id.clone())
+        .collect();
+    if let Some(worker) = orchestrator {
+        list = list.child(worker_row(s, session, worker, open, op, p, &ordered));
     }
-    list = list.child(bursts_header(s, &target, session, rows.len(), p));
-    if s.sidebar.bursts_open(session) {
+    let show_bursts =
+        !rows.is_empty() || !rest.is_empty() || s.project_lead_scope(session).is_some();
+    if show_bursts {
+        list = list.child(bursts_header(s, &target, session, rows.len(), p));
+    }
+    if show_bursts && s.sidebar.bursts_open(session) {
         let show = s.sidebar_show();
         let rest_open = s.sidebar.rest_open(session, show);
-        let ordered: Vec<String> = rows
-            .iter()
-            .chain(rest.iter().filter(|_| rest_open))
-            .map(|worker| worker.id.clone())
-            .collect();
         for worker in rows {
             list = list.child(worker_row(s, session, worker, open, op, p, &ordered));
         }
         if !rest.is_empty() {
             let fold = (target.clone(), show);
-            let label = if show == Show::NeedsYou {
-                "Other"
-            } else {
+            let label = if show == Show::Active {
                 "Completed"
+            } else {
+                "Other"
             };
             list = list.child(
                 row()
@@ -1986,6 +2035,54 @@ fn session_children(
                 for worker in rest {
                     list = list.child(worker_row(s, session, worker, open, op, p, &ordered));
                 }
+            }
+        }
+    }
+    for (role, label, workers) in groups {
+        let expanded = s.sidebar_group_open(&target, role, workers.len());
+        let fold = (target.clone(), role);
+        let count = workers.len();
+        list = list.child(
+            row()
+                .key(target.key(&format!("sidebar-blocks-{role}")))
+                .role("button")
+                .label(format!("{label} {count}"))
+                .description(format!(
+                    "Shows or hides the {count} {label} of {} on host {}.",
+                    session.name, session.host
+                ))
+                .expanded(expanded)
+                .focusable(true)
+                .press_on_return()
+                .focus_ring(2.0, -2.0, p.ring)
+                .on_press(move |s: &mut Shell, _: &mut Tx| {
+                    s.sidebar.block_groups_open.insert(fold.clone(), !expanded);
+                })
+                .ml(28.0)
+                .h(32.0)
+                .pl(8.0)
+                .pr(10.0)
+                .gap(8.0)
+                .center_y()
+                .child(text(label).font(XS_MEDIUM).color(p.muted))
+                .child(row().grow(1.0))
+                .child(text(count.to_string()).font(XS).color(p.muted))
+                .child(
+                    icon(
+                        if expanded {
+                            &theme::CHEVRON_DOWN
+                        } else {
+                            &theme::CHEVRON_RIGHT
+                        },
+                        12.0,
+                    )
+                    .color(p.muted)
+                    .a11y_hidden(),
+                ),
+        );
+        if expanded {
+            for worker in workers {
+                list = list.child(worker_row(s, session, worker, open, op, p, &ordered));
             }
         }
     }
@@ -2147,10 +2244,7 @@ fn bursts_header(s: &Shell, target: &Target, session: &Session, count: usize, p:
         )
     };
     let expanded = s.sidebar.bursts_open(session);
-    let unread = session
-        .workers
-        .iter()
-        .any(|worker| s.operator.unread_report(session, &worker.id));
+    let unread = s.sidebar_has_unread_bursts(session);
     let fold = target.clone();
     let marks = target.clone();
     let menu = target.clone();
@@ -2364,15 +2458,15 @@ fn worker_row(
     ordered: &[String],
 ) -> El {
     let target = Target::worker(&session.host, &session.id, &worker.id);
-    // `useBlockTopStatus`: you just sent it something, so it is working before Rex says so.
-    let status = if op.sent_pending(&target, worker.since.as_deref()) {
-        Status::Working
-    } else {
-        session.status_of(worker)
-    };
+    let status = session.status_of(worker);
+    let sent = !matches!(status, Status::NeedsYou | Status::Working)
+        && op.sent_pending(&target, worker.since.as_deref());
+    let label = if sent { "Sent" } else { status.label() };
+    let unread =
+        matches!(status, Status::Done | Status::Accepted) && op.unread_report(session, &worker.id);
     let selecting = s.worker_selection.selecting(&target);
     let description = format!(
-        "{} {} (worker {}) in {} on host {}. Status: {}.",
+        "{} {} (worker {}) in {} on host {}.{} Status: {}.",
         if selecting {
             "Toggle selection for"
         } else {
@@ -2382,10 +2476,22 @@ fn worker_row(
         worker.id,
         session.name,
         session.host,
-        status.label()
+        if sent {
+            " A message was sent; awaiting a new worker status."
+        } else if status == Status::Idle {
+            " No completion has been reported."
+        } else if unread {
+            " Unread completion report."
+        } else {
+            ""
+        },
+        label
     );
-    // An idle row recedes unless it is open or needs you (`shouldRecede`).
-    let recede = worker.state == "idle" && status != Status::NeedsYou && open != Some(&target);
+    // Idle rows recede; a recent send, current work or real question remains prominent.
+    let recede = worker.state == "idle"
+        && !sent
+        && !matches!(status, Status::NeedsYou | Status::Working)
+        && open != Some(&target);
     let wrapper_key = target.key("worker-row-container");
     let menu_open = s.menu.as_ref() == Some(&target);
     let mut row = nav_row(target.clone(), &worker.name, description, open, 6.0, p)
@@ -2395,7 +2501,17 @@ fn worker_row(
         .pr(10.0)
         .gap(10.0)
         .center_y()
-        .child(icon(&theme::BOT, 12.0).color(p.muted.alpha(0.6)))
+        .child(
+            icon(
+                if s.sidebar_burst_worker(session, worker) {
+                    &theme::BOT
+                } else {
+                    &theme::TERMINAL_THIN
+                },
+                12.0,
+            )
+            .color(p.muted.alpha(0.6)),
+        )
         .child(
             text(worker.name.as_str())
                 .font(if recede { SM } else { SM_MEDIUM })
@@ -2408,32 +2524,35 @@ fn worker_row(
         Status::NeedsYou => Some((&theme::MESSAGE_CIRCLE_QUESTION, p.warning_fg)),
         Status::Unfinished => Some((&theme::CIRCLE_ALERT, p.warning_fg)),
         Status::Exited => Some((&theme::CIRCLE_ALERT, p.error_fg)),
-        Status::Done | Status::Accepted if op.unread_report(session, &worker.id) => {
-            Some((&theme::CIRCLE_CHECK, p.success_fg))
-        }
+        Status::Done | Status::Accepted if unread => Some((&theme::CIRCLE_CHECK, p.success_fg)),
         _ => None,
     };
-    if status == Status::Working {
-        row = row.child(
-            row_slot()
-                .group_opacity(if menu_open { 0.0 } else { 1.0 }, 0.0)
+    let mut indicator = row_slot()
+        .key(target.key("worker-status"))
+        .group_opacity(if menu_open { 0.0 } else { 1.0 }, 0.0)
+        .a11y_hidden();
+    let color = if sent || status == Status::Working {
+        indicator = indicator.child(
+            icon(&theme::CIRCLE_DASHED, 12.0)
+                .color(p.info)
                 // `animate-[spin_3s_linear_infinite]`, which has no reduced-motion override.
-                .child(
-                    icon(&theme::CIRCLE_DASHED, 12.0)
-                        .color(p.info)
-                        .looping(LoopSpec::rotation(3.0).essential(true)),
-                )
-                .a11y_hidden(),
+                .looping(LoopSpec::rotation(3.0).essential(true)),
         );
+        p.info
     } else if let Some((glyph, color)) = pill {
-        row = row.child(
-            row_slot()
-                .group_opacity(if menu_open { 0.0 } else { 1.0 }, 0.0)
-                .key(target.key("worker-status"))
-                .child(icon(glyph, 12.0).color(color))
-                .a11y_hidden(),
-        );
-    }
+        indicator = indicator.child(icon(glyph, 12.0).color(color));
+        color
+    } else {
+        p.muted
+    };
+    row = row.child(
+        indicator.child(
+            text(label)
+                .key(target.key("worker-status-label"))
+                .font(XS)
+                .color(color),
+        ),
+    );
     let selected = s.worker_selection.contains(&target);
     if s.worker_selection.active() {
         // Current::Page and the active row's focus/paint stay with navigation, even when it

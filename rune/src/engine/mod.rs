@@ -267,6 +267,7 @@ pub struct WorkerRow {
     pub state: String,
     pub accepted: bool,
     pub unfinished: bool,
+    pub reported_done: Option<bool>,
     /// When Rex last reported a change, as the engine's ISO string.
     pub since: Option<String>,
     /// The Board's `role` (`agent`, `shell`, …).

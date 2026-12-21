@@ -6,7 +6,7 @@ mod overview;
 mod tests;
 mod view;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use add_project::{AddReview, AddScope, Browser};
 use rune::{El, TextEdit, Tx};
@@ -66,6 +66,8 @@ pub struct Provision {
     inspection: Option<(u64, Intent)>,
     submission: Option<(String, Selection)>,
     submission_add: Option<(AddScope, String)>,
+    submission_adopt: Option<Target>,
+    confirmed_adoptions: HashMap<Target, Target>,
     notice: Option<(Selection, String)>,
     add_outcome: Option<String>,
     receipt_problem: Option<String>,
@@ -90,6 +92,18 @@ struct Intent {
 }
 
 impl Provision {
+    pub(crate) fn observe_portfolio(&mut self, host: &str, rows: &[crate::engine::SessionRow]) {
+        self.confirmed_adoptions.retain(|source, registered| {
+            source.host != host
+                || (!rows
+                    .iter()
+                    .any(|row| row.id == registered.session && row.effort)
+                    && rows
+                        .iter()
+                        .any(|row| row.id == source.session && !row.effort))
+        });
+    }
+
     pub fn form_for(&mut self, project: Option<&ProjectRef>) {
         if self.form.project.as_ref() == project {
             return;
@@ -527,7 +541,12 @@ impl Shell {
             params,
             Selection::AddProject,
             Some(review.scope),
+            None,
         );
+    }
+
+    pub(crate) fn adoption_refreshing(&self, target: &Target) -> bool {
+        self.provision.confirmed_adoptions.contains_key(target)
     }
 
     fn adopt_problem(&self, target: &Target) -> Option<&'static str> {
@@ -537,8 +556,16 @@ impl Shell {
         if target.worker.is_some() {
             return Some("Select the session to make it an effort.");
         }
+        if self.adoption_refreshing(target) {
+            return Some(
+                "Registration succeeded. Waiting for the owner to refresh its session list.",
+            );
+        }
         if let Some(reason) = self.launch_problem("effort.init", "call") {
             return Some(reason);
+        }
+        if self.dashboard.listing(target).is_some_and(|row| row.effort) {
+            return Some("The selected session is already an effort.");
         }
         match self.nav.session("local", &target.session) {
             None => Some("The selected session is no longer available."),
@@ -685,8 +712,22 @@ impl Shell {
                     })
                     .to_owned();
                 let complete = receipt["phase"] == "complete";
+                if complete
+                    && entry.op == "effort.init"
+                    && let (Some(source), Some(registered)) =
+                        (self.provision.submission_adopt.take(), target.as_ref())
+                    && !self
+                        .dashboard
+                        .listing(registered)
+                        .is_some_and(|row| row.effort)
+                {
+                    self.provision
+                        .confirmed_adoptions
+                        .insert(source, registered.clone());
+                }
                 self.provision.submission = None;
                 self.provision.submission_add = None;
+                self.provision.submission_adopt = None;
                 self.provision.receipt_problem = None;
                 if complete && let Some(live) = &mut self.live {
                     live.client.refresh_portfolio(&host);
@@ -738,6 +779,7 @@ impl Shell {
                 }
                 self.provision.submission = None;
                 self.provision.submission_add = None;
+                self.provision.submission_adopt = None;
                 self.provision.receipt_problem = None;
                 true
             }
@@ -746,6 +788,10 @@ impl Shell {
     }
 
     fn finish_inspection(&mut self, mut intent: Intent, reply: Reply, tx: &mut Tx) {
+        let adoption = match &intent.kind {
+            IntentKind::Adopt(target, _) => Some(target.clone()),
+            _ => None,
+        };
         let add_scope = match &intent.kind {
             IntentKind::Add(scope) => {
                 if Browser::project_scope(self).as_ref() != Some(scope) || !self.add_capable(scope)
@@ -807,11 +853,19 @@ impl Shell {
                 if self
                     .nav
                     .session("local", &target.session)
-                    .is_some_and(|s| s.kind == SessionKind::Plain) =>
+                    .is_some_and(|s| s.kind == SessionKind::Plain)
+                    && !self
+                        .dashboard
+                        .listing(&target)
+                        .is_some_and(|row| row.effort) =>
             {
-                let mut matches = sessions
-                    .iter()
-                    .filter(|(id, name)| id == &target.session || name == &label);
+                let mut matches = sessions.iter().filter(|(id, name)| {
+                    if exact_session(&target.session) {
+                        id == &target.session
+                    } else {
+                        id == &target.session || name == &label
+                    }
+                });
                 match (matches.next(), matches.next()) {
                     (Some((id, _)), None) if exact_session(id) => {
                         intent.params["session"] = id.clone().into();
@@ -827,7 +881,7 @@ impl Shell {
             _ => Err("The owner did not confirm the selected target.".into()),
         };
         match launch {
-            Ok(op) => self.submit_launch(op, intent.params, intent.origin, add_scope),
+            Ok(op) => self.submit_launch(op, intent.params, intent.origin, add_scope, adoption),
             Err(reason) => self.provision.notice = Some((intent.origin, reason)),
         }
     }
@@ -838,6 +892,7 @@ impl Shell {
         params: Value,
         origin: Selection,
         add_scope: Option<AddScope>,
+        adoption: Option<Target>,
     ) {
         let host = add_scope
             .as_ref()
@@ -864,6 +919,7 @@ impl Shell {
             Ok(id) | Err(Rejected::Unconfirmed(id)) => {
                 self.provision.submission = Some((id, origin));
                 self.provision.submission_add = add_submission;
+                self.provision.submission_adopt = adoption;
                 self.provision.receipt_problem = None;
             }
             Err(Rejected::NotSent(reason)) => {

@@ -284,6 +284,7 @@ fn rows(home: &Value) -> Option<Rows> {
                 accepted: block["verdict"]["verdict"] == "accepted"
                     && block["verdict"]["stale_at"].is_null(),
                 unfinished: block["unfinished"].as_str().is_some_and(|u| !u.is_empty()),
+                reported_done: block["reported_done"].as_bool(),
                 since: string(&block["since"]),
                 role: string(&block["role"]),
                 harness: string(&block["harness"]),
@@ -334,6 +335,29 @@ pub(super) fn inbox(value: &Value) -> Option<Vec<InboxItem>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn current_report_completion_survives_board_patches_and_legacy_omission() {
+        let home = serde_json::json!({"name": "fixture", "host": "local", "blocks": [
+            {"id": "worker", "name": "Worker", "role": "agent", "state": "", "reported_done": true}
+        ], "inbox": []});
+        assert_eq!(rows(&home).unwrap().workers[0].reported_done, Some(true));
+        let cleared = apply(
+            &home,
+            &serde_json::json!({"block":"worker", "fields":{"reported_done":false}}),
+        )
+        .unwrap();
+        assert_eq!(
+            rows(&cleared).unwrap().workers[0].reported_done,
+            Some(false)
+        );
+        let mut legacy = home;
+        legacy["blocks"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("reported_done");
+        assert_eq!(rows(&legacy).unwrap().workers[0].reported_done, None);
+    }
 
     #[test]
     fn sdk_stream_and_snapshot_converge_to_the_same_board() {

@@ -57,7 +57,7 @@ Every view reads one status per block (`engine/node/src/shared/blockStatus.ts`):
 and At a glance counts, the checkout map, the right panel's Bursts tab and the handoff. **Needs you** means an open ask
 or merge decision for it is in the inbox; Rex's blocked state alone is not (the engine makes it an ask unless that
 question was answered). Then **Working**, **Accepted** (the orchestrator accepted it and nothing new has happened since),
-**Unfinished** (finish checks unmet), **Done** (Rex's state or a DONE report), **Exited** and idle. **Done** counts Done
+**Unfinished** (finish checks unmet), **Done** (Rex's state or a verified DONE report for the current work round), **Exited** and idle. A report stays done when its notification is read or filtered; a newer work round can invalidate that completion. **Done** counts Done
 and Accepted bursts; **Live bursts** counts the rest that have not exited, a burst whose PR waits for your merge
 included, and the portfolio's `live_bursts` counts the same. A block row shows its open PR only (a merged
 one is under Work), and a **Changes** link points only at a block the Blocks table lists. Archive effort is an explicit action
@@ -352,7 +352,7 @@ transcript records.
 
 The sidebar's project selector above Search uses real project identity, qualified by host. It shows one project
 without a project folder level; matching project names do not merge unrelated checkouts. Duplicate names show
-their host and checkout in the chooser. Other sessions and Archived remain accessible there. Each project has a
+their host and checkout in the chooser. Other sessions and Archived remain accessible there. Rune distinguishes configured unassigned efforts from unmanaged Rex sessions, keeps their display labels, and lists ordinary shells, services and recorders by role. Each project has a
 **Team lead** row: it opens the dedicated lead or starts one through the normal launch path. It is one agent leaf,
 with a Bot icon, no chevron and no children. An existing ordinary effort is never promoted to lead. The selected
 project shows Team lead, **Dashboard**, **Efforts**, then **Bursts** at the first depth. The two groups fold independently even
@@ -373,7 +373,7 @@ manage it); the same goes for a block that has left such a session. Its dashboar
 effort, and has no Sweep, Retire, Archive effort or Effort settings. Every view takes "effort or plain session" from the
 one answer the engine puts on the session's portfolio row (`effort`, read through `sessionKind` in
 `packages/ui/src/lib/effortState.logic.ts`), and offers neither the effort actions nor Make this an effort until the row
-is listed. The block breadcrumb (effort / parent / block)
+is listed. Repeating registration of the same recorded Rex session returns its existing effort. The **Open** sidebar filter includes idle and unfinished bursts; **Working** focuses on the running workers and keeps the current conversation, actionable decisions and unread reports accessible. Other workers remain in the fold. The block breadcrumb (effort / parent / block)
 keeps the current block whole: the effort and parent shrink first, to a few letters each, then the checkout chip and
 harness name give way; each segment keeps its full name in its tooltip and accessible label
 (`apps/desktop/scripts/sidebar-header.test.mjs` checks these at 1200 and 1440 px with the right panel open).
