@@ -6073,7 +6073,7 @@ fn project_without_live_lead_keeps_scoped_team_lead_and_dashboard_shortcuts() {
     });
     rt.frame(0.0);
     act(&mut rt, "project-scope", Action::Click);
-    let picker_key = scope.key("sidebar-scope-project");
+    let picker_key = format!("project-open:{}", serde_json::json!(["local", project_key]));
     assert!(node(&tree(&rt), &picker_key).is_some());
     act(&mut rt, &picker_key, Action::Click);
     let nodes = tree(&rt);

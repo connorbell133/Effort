@@ -581,12 +581,14 @@ fn project_page(s: &Shell, project: &ProjectRef, lead: bool, narrow: bool, p: &P
         body = body
             .child(
                 text(name.to_owned())
+                    .key("project-lead-heading")
                     .font(BASE_SEMIBOLD)
                     .color(p.fg)
                     .role("heading"),
             )
             .child(
                 text(format!("{} · {}", project.root, project.host))
+                    .key("project-lead-location")
                     .font(XS)
                     .color(p.muted)
                     .wrap(),
@@ -634,6 +636,7 @@ fn project_page(s: &Shell, project: &ProjectRef, lead: bool, narrow: bool, p: &P
         let lead = project.clone();
         body = body.child(
             row()
+                .key("project-dashboard-actions")
                 .gap(8.0)
                 .child(
                     action(
@@ -688,6 +691,7 @@ fn project_page(s: &Shell, project: &ProjectRef, lead: bool, narrow: bool, p: &P
         if rows.is_empty() {
             rows.push(
                 text("No named efforts yet.")
+                    .key("project-named-efforts-empty")
                     .font(SM)
                     .color(p.muted)
                     .padding(16.0),
