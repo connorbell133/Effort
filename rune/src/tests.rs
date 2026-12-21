@@ -5490,6 +5490,85 @@ fn compact_burst_uses_the_default_windows_fixed_dialog_insets() {
     let _ = std::fs::remove_file(log);
 }
 
+#[test]
+fn unassigned_configured_efforts_keep_display_labels_and_only_agent_rows_count_as_bursts() {
+    let relay = r#"
+import json,sys
+print(json.dumps({"version":1,"engine":"typescript","link":"up"}),flush=True)
+for line in sys.stdin:
+ f=json.loads(line);op=f['op'];p=f.get('params',{})
+ if op=='ping': result={'runtime':'typescript','protocol':{'version':1,'audiences':['app'],'operations':['portfolio','board','effort.init','call']}}
+ elif op=='portfolio': result=[{'name':'Burst','session':'Burst','effort':True,'live':True},{'name':'Effort-App','session':'Effort App','effort':True,'live':True}]
+ elif op=='board':
+  blocks={'Burst':[{'id':'block:shell-a','name':'Build shell','role':'shell','profile':None,'state':'idle'},{'id':'block:cockpit-a','name':'Board','role':'cockpit','profile':None,'state':'idle'}], 'Effort-App':[{'id':'block:agent-b','name':'Single worker','role':'agent','profile':'fixture','state':'idle'}]}[p['effort']]
+  result={'name':p['effort'],'session':p['effort'],'host':'local','blocks':blocks,'orchestrator':None,'inbox':[]}
+ else: raise RuntimeError('No adoption or other write expected: '+op)
+ print(json.dumps({'version':1,'id':f['id'],'result':result}),flush=True)
+"#;
+    let mut rt = window_sized((1280., 820.));
+    let burst = Target::session("local", "Burst");
+    let effort = Target::session("local", "Effort-App");
+    let shell = Target::worker("local", "Burst", "block:shell-a");
+    let cockpit = Target::worker("local", "Burst", "block:cockpit-a");
+    let agent = Target::worker("local", "Effort-App", "block:agent-b");
+    rt.update(|s, _| {
+        s.connect(
+            vec![(
+                "local".into(),
+                vec!["python3".into(), "-c".into(), relay.into()],
+            )],
+            std::sync::Arc::new(|| {}),
+        );
+        s.sidebar.scope = Some(crate::sidebar::Scope::Other);
+        for target in [&burst, &effort] {
+            s.history.set_folder(target.key("session"), true);
+        }
+    });
+    pump(&mut rt, "both real-shaped configured sessions", |nodes| {
+        node(nodes, &shell.key("worker")).is_some() && node(nodes, &agent.key("worker")).is_some()
+    });
+    let nodes = tree(&rt);
+    assert_eq!(
+        node(&nodes, &effort.key("session")).unwrap()["name"],
+        "Effort App"
+    );
+    assert!(
+        node(&nodes, &effort.key("session")).unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .contains("already registered and has no known project")
+    );
+    assert!(nodes.iter().any(|n| n["name"] == "Unassigned efforts"));
+    for target in [&burst, &effort] {
+        assert!(node(&nodes, &target.key("make-effort")).is_none());
+        assert!(!read(&mut rt, |s| s.can_adopt_session(target)));
+    }
+    let shells = burst.key("sidebar-blocks-shell");
+    assert_eq!(node(&nodes, &shells).unwrap()["name"], "Shells 1");
+    assert!(node(&nodes, &burst.key("bursts")).is_none());
+    assert!(node(&nodes, &cockpit.key("worker")).is_none());
+    assert_eq!(
+        node(&nodes, &effort.key("bursts")).unwrap()["name"],
+        "Bursts 1"
+    );
+    assert_eq!(
+        read(&mut rt, |s| s.sidebar_result_targets()),
+        vec![burst.clone(), shell.clone(), effort.clone(), agent.clone()]
+    );
+    act(&mut rt, &shells, Action::Click);
+    assert!(node(&tree(&rt), &shell.key("worker")).is_none());
+    act(&mut rt, &shells, Action::Click);
+    act(&mut rt, &agent.key("worker"), Action::Click);
+    assert_eq!(
+        read(&mut rt, |s| s.nav.open_target().cloned()),
+        Some(agent.clone())
+    );
+    assert_eq!(
+        node(&tree(&rt), "conversation-subtitle").unwrap()["name"],
+        "Effort App · local"
+    );
+}
+
 /// A real native tree may not expose two actions for a single owner Board selector, even if
 /// a portfolio names both the configured effort and the unaddressable plain Rex label.
 #[test]

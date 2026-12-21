@@ -65,6 +65,8 @@ pub struct Detail {
     pub unfinished: Option<String>,
     /// The harness it runs (`claude`, `codex`, …), when the Board says.
     pub harness: Option<String>,
+    /// A profile identifies a burst even when it runs a plain command.
+    pub profile: Option<String>,
     /// Its checkout's path, the branch the Board saw it on and its role there (`writer`, `helper`).
     pub checkout: Option<String>,
     pub branch: Option<String>,
@@ -192,6 +194,7 @@ impl Home {
                         now: text("now"),
                         unfinished: string(&b["unfinished"]).filter(|u| !u.is_empty()),
                         harness: string(&b["harness"]).filter(|h| !h.is_empty()),
+                        profile: string(&b["profile"]),
                         checkout: string(&b["checkout"]).filter(|c| !c.is_empty()),
                         branch: string(&b["branch"]),
                         checkout_role: string(&b["checkout_role"]),

@@ -540,6 +540,9 @@ impl Shell {
         if let Some(reason) = self.launch_problem("effort.init", "call") {
             return Some(reason);
         }
+        if self.dashboard.listing(target).is_some_and(|row| row.effort) {
+            return Some("The selected session is already an effort.");
+        }
         match self.nav.session("local", &target.session) {
             None => Some("The selected session is no longer available."),
             Some(session) if session.kind != SessionKind::Plain => {
@@ -807,11 +810,19 @@ impl Shell {
                 if self
                     .nav
                     .session("local", &target.session)
-                    .is_some_and(|s| s.kind == SessionKind::Plain) =>
+                    .is_some_and(|s| s.kind == SessionKind::Plain)
+                    && !self
+                        .dashboard
+                        .listing(&target)
+                        .is_some_and(|row| row.effort) =>
             {
-                let mut matches = sessions
-                    .iter()
-                    .filter(|(id, name)| id == &target.session || name == &label);
+                let mut matches = sessions.iter().filter(|(id, name)| {
+                    if exact_session(&target.session) {
+                        id == &target.session
+                    } else {
+                        id == &target.session || name == &label
+                    }
+                });
                 match (matches.next(), matches.next()) {
                     (Some((id, _)), None) if exact_session(id) => {
                         intent.params["session"] = id.clone().into();

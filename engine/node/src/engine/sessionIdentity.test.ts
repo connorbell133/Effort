@@ -135,6 +135,23 @@ test("the portfolio lists a new session that took a gone effort's label as a pla
   assert.deepEqual(rows.map((row: Bag) => [row.effort, row.live]).sort(), [[false, true], [true, false]]);
 });
 
+test("registration reuses only the exact owned session and refuses a separate name collision", async () => {
+  const { runWorkflowOperation } = await import("./provisioningOperations.ts");
+  const register = async (session: string, requestId: string) => await runWorkflowOperation("effort.init", { host: "local", requestId, session }) as import("../shared/provisioning.ts").ProvisioningReceipt;
+  rex(["session:adoption", "Effort App"], ["session:collision", "Effort-App"]);
+  const first = await register("session:adoption", "adopt-exact-first");
+  assert.equal(first.phase, "complete");
+  const before = saved("Effort-App");
+  assert.equal(before.session_id, "session:adoption");
+  const again = await register("session:adoption", "adopt-exact-retry");
+  assert.equal(again.phase, "complete");
+  if (again.phase === "complete") assert.equal(again.effort.disposition, "reused");
+  const collision = await register("session:collision", "adopt-name-collision");
+  assert.equal(collision.phase, "failed");
+  if (collision.phase === "failed") assert.match(collision.message, /Another effort named Effort App.*Rename the selected Rex session/);
+  assert.deepEqual(saved("Effort-App"), before, "neither retry nor collision rewrites the existing config");
+});
+
 test("session_id is the engine's key: settings know it, and config set refuses it (EFT-345)", async () => {
   const { settingProblem, storedProblems } = await import("../shared/settingsSchema.ts");
   assert.deepEqual(storedProblems("effort", { session: "qa", session_id: "session:a" }), {});

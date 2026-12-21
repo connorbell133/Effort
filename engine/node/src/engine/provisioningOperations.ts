@@ -1,10 +1,12 @@
+import { createHash } from "node:crypto";
 import { basename, join } from "node:path";
 import { EngineError } from "../shared/engineProtocol.ts";
+import { effortKey } from "../shared/effort.ts";
 import type {
   EffortCreate, EffortInit, LocalProjectSelection, ProjectLeadOpen, ProvisionedEffort,
   ProvisioningId, ProvisioningOperation, ProvisioningReceipt, ProjectGitSetup, ProjectLeadBindingRequest,
 } from "../shared/provisioning.ts";
-import { configFiles, effortHome, initConfig, loadConfig, loadState, rex, sessions } from "./core.ts";
+import { acquireLock, configFiles, effortHome, initConfig, loadConfig, loadState, recordedSession, rex, sessions } from "./core.ts";
 import { resolveLeadBinding } from "../adapters/leadBinding.ts";
 import { holdEffortName, inspectProject, inspectProjectProvider, newEffort, openProjectLead, projectSetupGit, resumeProvisionedLead } from "./launch.ts";
 import { operationFingerprint, operationJournal } from "./operationJournal.ts";
@@ -95,15 +97,31 @@ async function existing(id: string, resume: boolean): Promise<ProvisioningReceip
 }
 
 async function initialize(intent: Extract<Intent, { operation: "effort.init" }>, requestId: string, signal?: AbortSignal): Promise<ProvisionedEffort> {
-  const release = await holdEffortName(intent.label, signal);
+  const releaseSession = await acquireLock(join(effortHome, "effort-registration", createHash("sha256").update(intent.session).digest("hex") + ".lock"), false, signal);
   try {
-    const matches = sessions().filter(session => session.session_id === intent.session);
-    if (matches.length !== 1 || matches[0]!.label !== intent.label)
-      throw Error("The selected Rex session changed. Inspect it again.");
-    signal?.throwIfAborted();
-    const path = initConfig(intent.label, intent.effort, { _provisioning: { requestId, session: intent.session, block: null } });
-    return { host: "local", name: intent.effort, session: intent.label, path };
-  } finally { release!(); }
+    const release = await holdEffortName(intent.label, signal);
+    try {
+      const live = sessions();
+      const matches = live.filter(session => session.session_id === intent.session);
+      if (matches.length !== 1 || matches[0]!.label !== intent.label)
+        throw Error("The selected Rex session changed. Inspect it again.");
+      signal?.throwIfAborted();
+      const configs = configFiles().map(file => loadConfig(file));
+      const uniqueLabel = live.filter(session => session.label === intent.label).length === 1;
+      const owners = configs.filter(cfg => recordedSession(cfg) === intent.session ||
+        (!recordedSession(cfg) && uniqueLabel && cfg.session === intent.label));
+      if (owners.length > 1) throw Error("Multiple effort configs claim this Rex session. Resolve their ownership before registering it.");
+      if (owners.length === 1) {
+        const owner = owners[0]!;
+        return { host: "local", name: basename(owner._path, ".json"), session: owner.session, path: owner._path, disposition: "reused" };
+      }
+      const key = effortKey(intent.effort);
+      const collision = configs.find(cfg => effortKey(basename(cfg._path, ".json")) === key || effortKey(String(cfg.session ?? "")) === key);
+      if (collision) throw Error(`Another effort named ${collision.session} already uses this name. Rename the selected Rex session before making it a separate effort.`);
+      const path = initConfig(intent.label, intent.effort, { session_id: intent.session, _provisioning: { requestId, session: intent.session, block: null } });
+      return { host: "local", name: intent.effort, session: intent.label, path };
+    } finally { release!(); }
+  } finally { releaseSession!(); }
 }
 
 async function provision(work: Work, signal?: AbortSignal): Promise<ProvisioningReceipt> {

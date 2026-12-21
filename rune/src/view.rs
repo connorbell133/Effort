@@ -1219,7 +1219,25 @@ fn sidebar_list(s: &Shell, p: &Palette) -> El {
                 continue;
             }
         }
+        let mut kind = None;
         for session in sessions {
+            if s.sidebar_effective_scope() == Some(Scope::Other) && kind != Some(session.kind) {
+                kind = Some(session.kind);
+                let (purpose, title) = match session.kind {
+                    SessionKind::Effort => ("unassigned-efforts", "Unassigned efforts"),
+                    SessionKind::Plain => ("plain-sessions", "Rex sessions"),
+                };
+                list = list.child(
+                    text(title)
+                        .key(host_key(purpose, host))
+                        .role("heading")
+                        .font(XS_MEDIUM)
+                        .color(p.muted)
+                        .pl(10.0)
+                        .pt(8.0)
+                        .pb(2.0),
+                );
+            }
             let target = Target::session(&session.host, &session.id);
             let folder = searching
                 || s.history
@@ -1355,8 +1373,20 @@ fn session_row(
     } else {
         (
             format!(
-                "Open the {} {what} (session {}) on host {}.",
-                session.name, session.id, session.host
+                "Open the {} {what} (session {}) on host {}.{}",
+                session.name,
+                session.id,
+                session.host,
+                if s.sidebar_scope_for(&target) == Scope::Other {
+                    match session.kind {
+                        SessionKind::Effort => {
+                            " This effort is already registered and has no known project."
+                        }
+                        SessionKind::Plain => " This is an unmanaged Rex session, not an effort.",
+                    }
+                } else {
+                    ""
+                }
             ),
             glyph,
         )
@@ -1920,18 +1950,24 @@ fn session_children(
         list = list.child(el);
     }
     let (rows, rest) = s.sidebar_worker_rows(session);
-    if rows.is_empty() && rest.is_empty() && !s.sidebar.query().is_empty() {
-        return list;
+    let groups = s.sidebar_block_groups(session);
+    let orchestrator = s.sidebar_orchestrator(session);
+    let ordered: Vec<_> = s
+        .sidebar_visible_workers(session)
+        .into_iter()
+        .map(|worker| worker.id.clone())
+        .collect();
+    if let Some(worker) = orchestrator {
+        list = list.child(worker_row(s, session, worker, open, op, p, &ordered));
     }
-    list = list.child(bursts_header(s, &target, session, rows.len(), p));
-    if s.sidebar.bursts_open(session) {
+    let show_bursts =
+        !rows.is_empty() || !rest.is_empty() || s.project_lead_scope(session).is_some();
+    if show_bursts {
+        list = list.child(bursts_header(s, &target, session, rows.len(), p));
+    }
+    if show_bursts && s.sidebar.bursts_open(session) {
         let show = s.sidebar_show();
         let rest_open = s.sidebar.rest_open(session, show);
-        let ordered: Vec<String> = rows
-            .iter()
-            .chain(rest.iter().filter(|_| rest_open))
-            .map(|worker| worker.id.clone())
-            .collect();
         for worker in rows {
             list = list.child(worker_row(s, session, worker, open, op, p, &ordered));
         }
@@ -1986,6 +2022,54 @@ fn session_children(
                 for worker in rest {
                     list = list.child(worker_row(s, session, worker, open, op, p, &ordered));
                 }
+            }
+        }
+    }
+    for (role, label, workers) in groups {
+        let expanded = s.sidebar_group_open(&target, role, workers.len());
+        let fold = (target.clone(), role);
+        let count = workers.len();
+        list = list.child(
+            row()
+                .key(target.key(&format!("sidebar-blocks-{role}")))
+                .role("button")
+                .label(format!("{label} {count}"))
+                .description(format!(
+                    "Shows or hides the {count} {label} of {} on host {}.",
+                    session.name, session.host
+                ))
+                .expanded(expanded)
+                .focusable(true)
+                .press_on_return()
+                .focus_ring(2.0, -2.0, p.ring)
+                .on_press(move |s: &mut Shell, _: &mut Tx| {
+                    s.sidebar.block_groups_open.insert(fold.clone(), !expanded);
+                })
+                .ml(28.0)
+                .h(32.0)
+                .pl(8.0)
+                .pr(10.0)
+                .gap(8.0)
+                .center_y()
+                .child(text(label).font(XS_MEDIUM).color(p.muted))
+                .child(row().grow(1.0))
+                .child(text(count.to_string()).font(XS).color(p.muted))
+                .child(
+                    icon(
+                        if expanded {
+                            &theme::CHEVRON_DOWN
+                        } else {
+                            &theme::CHEVRON_RIGHT
+                        },
+                        12.0,
+                    )
+                    .color(p.muted)
+                    .a11y_hidden(),
+                ),
+        );
+        if expanded {
+            for worker in workers {
+                list = list.child(worker_row(s, session, worker, open, op, p, &ordered));
             }
         }
     }
@@ -2395,7 +2479,17 @@ fn worker_row(
         .pr(10.0)
         .gap(10.0)
         .center_y()
-        .child(icon(&theme::BOT, 12.0).color(p.muted.alpha(0.6)))
+        .child(
+            icon(
+                if s.sidebar_burst_worker(session, worker) {
+                    &theme::BOT
+                } else {
+                    &theme::TERMINAL_THIN
+                },
+                12.0,
+            )
+            .color(p.muted.alpha(0.6)),
+        )
         .child(
             text(worker.name.as_str())
                 .font(if recede { SM } else { SM_MEDIUM })
