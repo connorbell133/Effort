@@ -1,5 +1,5 @@
-//! Global setup for this Mac. Opening checks local executable metadata; explicit Check
-//! again also reads GitHub readiness through the installed desktop's private helper.
+//! Global setup for this Mac. The sidebar and Settings share background readiness reads.
+//! Credential changes and Terminal commands still require explicit controls.
 
 mod actions;
 pub(crate) mod view;
@@ -83,6 +83,7 @@ pub struct State {
     harness: harness::State,
     dismissed: HashSet<String>,
     reminder_error: bool,
+    next_refresh: Option<Instant>,
     link: HostStatus,
     snapshot: Option<Snapshot>,
     load: Option<(Receiver<Tools>, Instant)>,
@@ -117,6 +118,7 @@ impl State {
     pub fn enable(&mut self, wake: Waker) {
         use crate::engine::transport::{desktop_folders, is_desktop};
         self.probe = Some(probe_tools);
+        self.next_refresh = Some(Instant::now());
         self.github_find = Some(Box::new(|| find(&desktop_folders(), is_desktop)));
         self.github_wake = Some(wake.clone());
         self.actions.enable(wake);
@@ -219,9 +221,12 @@ impl State {
         self.guide_open = false;
         self.terminal_identity = None;
         self.close_history();
-        self.github.close();
+        // Shared readiness reads also feed the sidebar after Settings closes.
+        if self.next_refresh.is_none() {
+            self.github.close();
+            self.harness.close_helper();
+        }
         self.actions.close();
-        self.harness.close_helper();
     }
 
     pub(super) fn close_history(&mut self) {
@@ -370,6 +375,10 @@ impl Shell {
         if !state.guide_open {
             state.actions.open(tx);
         }
+        if state.next_refresh.is_some() {
+            self.refresh_setup_on_focus(true);
+            return;
+        }
         if state
             .snapshot
             .as_ref()
@@ -391,9 +400,13 @@ impl Shell {
         }
         self.check_setup_tools(tx);
         let state = &mut self.global_setup;
-        if !state.guide_open {
+        if state.next_refresh.is_some() {
+            state.next_refresh = Some(Instant::now() + STALE_AFTER);
+        }
+        if state.next_refresh.is_some() || !state.guide_open {
             state.actions.check(tx);
         }
+        state.github.open();
         if let (Some(find), Some(wake)) = (&state.github_find, &state.github_wake) {
             let found = find();
             let unavailable = match &found {
@@ -442,8 +455,18 @@ impl Shell {
         // credential write cannot leave its action slot locked or lose a receipt.
         let mut actions = self.global_setup.reconcile_terminal_preview(tx);
         actions |= self.global_setup.actions.poll(now, tx);
-        // The sidebar shows the same local metadata as Setup, including during startup.
-        // Credential verification remains an explicit Check again action.
+        // Automatic checks use the same fixed reads as Check again, never a write.
+        if let Some(next) = self.global_setup.next_refresh {
+            if now >= next {
+                if !self.global_setup.checking() {
+                    self.check_global_setup(tx);
+                    return true;
+                }
+            } else {
+                tx.wake_after(next - now);
+            }
+        }
+        // The fixture can still exercise metadata alone.
         if self.global_setup.probe.is_some()
             && self.global_setup.snapshot.is_none()
             && self.global_setup.load.is_none()
@@ -452,7 +475,8 @@ impl Shell {
             self.check_setup_tools(tx);
             return true;
         }
-        let visible = self.settings.as_ref().map(Settings::section) == Some(Section::Setup)
+        let visible = self.global_setup.next_refresh.is_some()
+            || self.settings.as_ref().map(Settings::section) == Some(Section::Setup)
             || self.global_setup.guide_open
             || self.global_setup.load.is_some()
             || self.global_setup.harness.pending()
@@ -487,7 +511,12 @@ impl Shell {
             return true;
         }
         match update {
-            Update::Host { host, status } if host == "local" => self.global_setup.link = *status,
+            Update::Host { host, status } if host == "local" => {
+                if self.global_setup.link != *status {
+                    self.queue_setup_refresh();
+                }
+                self.global_setup.link = *status;
+            }
             Update::Config { host, reply, .. } if host == "local" => match reply {
                 Reply::Incidents { request, summary } => {
                     self.global_setup.history_answer(*request, summary.clone());
@@ -508,6 +537,23 @@ impl Shell {
             _ => {}
         }
         false
+    }
+
+    pub(crate) fn refresh_setup_on_focus(&mut self, focused: bool) {
+        if focused
+            && self
+                .global_setup
+                .next_refresh
+                .is_some_and(|at| at <= Instant::now() + STALE_AFTER - FRESH_ON_OPEN)
+        {
+            self.global_setup.next_refresh = Some(Instant::now());
+        }
+    }
+
+    fn queue_setup_refresh(&mut self) {
+        if let Some(next) = &mut self.global_setup.next_refresh {
+            *next = (*next).min(Instant::now() + Duration::from_millis(300));
+        }
     }
 
     fn read_harness(&mut self, explicit: bool, invalidated: bool) {
@@ -553,7 +599,10 @@ impl Shell {
                     self.global_setup.actions.terminal_messages.remove("skills");
                 }
             }
-            Update::ConfigChanged { host } if host == "local" => self.read_harness(false, true),
+            Update::ConfigChanged { host } if host == "local" => {
+                self.queue_setup_refresh();
+                self.read_harness(false, true);
+            }
             Update::Config { host, reply, .. } if host == "local" => match reply {
                 Reply::HarnessSettings { request, rows } => {
                     if !self.global_setup.harness.accepts_settings(*request) {

@@ -101,7 +101,7 @@ pub struct ReadState {
 }
 
 impl ReadState {
-    /// Opening Setup is local metadata only; it sends no account request.
+    /// Enable the read adapter without dispatching a request.
     pub fn open(&mut self) {
         self.opened = true;
     }
@@ -112,7 +112,7 @@ impl ReadState {
         self.status = Status::Idle;
     }
 
-    /// Explicit Check again. Ignore another click while a request is pending.
+    /// Read GitHub readiness. Ignore a refresh while a request is pending.
     pub fn refresh(&mut self, now: Instant) -> Option<String> {
         self.refresh_for(Probe::Github, now)
     }

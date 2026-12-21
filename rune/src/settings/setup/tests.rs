@@ -789,6 +789,88 @@ fn global_setup_retains_results_through_refresh_and_keeps_credentials_out_of_the
 }
 
 #[test]
+fn live_sidebar_reads_and_refreshes_setup_without_opening_settings() {
+    use crate::settings::setup_action_receipt::{Identity, Source};
+
+    let dir = std::env::temp_dir().join(format!("rune-setup-automatic-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let runtime = dir.join("runtime");
+    fs::write(&runtime, "#!/bin/sh\nexec python3 \"$1\"\n").unwrap();
+    fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).unwrap();
+    let read_script = dir.join("setup-read-helper.js");
+    fs::write(
+        &read_script,
+        include_str!("../../../../tests/fixtures/rune/setup/helper-process.py"),
+    )
+    .unwrap();
+    fs::write(dir.join("mode"), "ready").unwrap();
+    let action_script = dir.join("setup-action-helper.js");
+    fs::write(
+        &action_script,
+        include_str!("../../../../tests/fixtures/rune/settings/setup-action-process.py"),
+    )
+    .unwrap();
+    let mut rt = window_sized((960.0, 600.0));
+    rt.update(|s, _| {
+        let state = &mut s.global_setup;
+        state.probe = Some(|| Tools {
+            rex: true,
+            github: true,
+        });
+        state.link = HostStatus::Ready;
+        state.next_refresh = Some(Instant::now());
+        let read_runtime = runtime.clone();
+        state.github_find = Some(Box::new(move || Found::Helper {
+            runtime: read_runtime.clone(),
+            script: read_script.clone(),
+        }));
+        state.github_wake = Some(Arc::new(|| {}));
+        state.actions.inject(
+            move || Found::Helper {
+                runtime: runtime.clone(),
+                script: action_script.clone(),
+            },
+            Arc::new(|| {}),
+        );
+    });
+    crate::tests::pump(&mut rt, "startup account readiness", |nodes| {
+        node(nodes, "setup-guide-progress").is_some_and(|n| n["description"] == "4/5")
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !crate::tests::read(&mut rt, |s| {
+        s.global_setup.actions.linear == Some((Source::None, Identity::Optional))
+            && !s.global_setup.actions.client.ready()
+    }) {
+        assert!(
+            Instant::now() < deadline,
+            "startup Linear status never settled"
+        );
+        std::thread::yield_now();
+    }
+    rt.update(|s, _| {
+        let state = &mut s.global_setup;
+        // Simulate the next scheduled refresh after the external Rex install changed.
+        state.probe = Some(|| Tools {
+            rex: false,
+            github: true,
+        });
+        state.next_refresh = Some(Instant::now() - Duration::from_secs(1));
+    });
+    crate::tests::pump(&mut rt, "sidebar progress updates automatically", |nodes| {
+        node(nodes, "setup-guide-progress").is_some_and(|n| n["description"] == "3/5")
+            && fs::read_to_string(dir.join("calls.txt"))
+                .is_ok_and(|v| v == "hello\nlinear.status\nhello\nlinear.status\n")
+            && fs::read_to_string(dir.join("requests.jsonl")).is_ok_and(|v| v.lines().count() == 4)
+    });
+    assert_eq!(
+        crate::tests::read(&mut rt, |s| s.global_setup.actions.linear),
+        Some((Source::None, Identity::Optional))
+    );
+    drop(rt);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn check_again_alone_reads_github_and_preserves_local_setup_on_close() {
     use crate::integrations::setup_read::Authentication;
 

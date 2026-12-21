@@ -64,6 +64,10 @@ impl Actions {
 
     pub(super) fn open(&mut self, tx: &mut Tx) {
         self.visible = true;
+        self.ensure_runner(tx);
+    }
+
+    fn ensure_runner(&mut self, tx: &mut Tx) {
         self.client.enter();
         if self.runner.running() {
             return;
@@ -82,13 +86,13 @@ impl Actions {
     }
 
     pub(super) fn check(&mut self, tx: &mut Tx) {
-        self.open(tx);
-        self.check_requested = true;
+        self.ensure_runner(tx);
+        self.check_requested = self.runner.running();
         self.try_check(tx);
     }
 
     fn try_check(&mut self, tx: &mut Tx) {
-        if self.visible && self.check_requested && self.client.status(&mut self.runner) {
+        if self.check_requested && self.client.status(&mut self.runner) {
             self.check_requested = false;
             self.linear_checked = None;
             self.schedule(tx);
@@ -96,6 +100,9 @@ impl Actions {
     }
 
     pub(super) fn close(&mut self) {
+        if !self.visible {
+            return;
+        }
         self.visible = false;
         self.check_requested = false;
         self.preview.cancel();
@@ -111,13 +118,14 @@ impl Actions {
     fn stop_if_closed(&mut self) {
         // A dispatched write remains serialized even if the page closes. A
         // validated result or exact process stop is required before retry.
-        if !self.visible && self.client.pending_id().is_none() {
+        if !self.visible && !self.check_requested && self.client.pending_id().is_none() {
             self.stop();
         }
     }
 
     fn stop(&mut self) {
         self.runner.stop();
+        self.check_requested = false;
         self.client.disconnected();
         self.client.keys().set_available(false);
     }
