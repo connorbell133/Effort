@@ -6349,7 +6349,7 @@ fn sidebar_working_keeps_actual_work_and_attention_while_idle_and_finished_remai
         node(&nodes, &key("selected")).unwrap()["description"]
             .as_str()
             .unwrap()
-            .contains("Status: Idle. No completion has been reported.")
+            .contains("No completion has been reported. Status: Idle.")
     );
     assert!(
         node(&nodes, &key("working")).unwrap()["description"]
@@ -6801,6 +6801,79 @@ fn sidebar_section_controls_accept_return_without_entering_result_arrow_order() 
     assert!(has_state(
         &node(&tree(&rt), "project-scope").unwrap(),
         "focused"
+    ));
+}
+
+#[test]
+fn burst_bulk_actions_exclude_the_exact_lead_and_service_rows() {
+    let mut rt = observed((1280.0, 900.0));
+    let local = Target::session("local", "atlas");
+    rt.update(|s, _| {
+        let home = s
+            .dashboard
+            .homes
+            .get_mut(&("local".into(), "atlas".into()))
+            .unwrap();
+        home.orchestrator = Some("a".into());
+        if let Some(detail) = home.details.get_mut("inserted") {
+            detail.profile = None;
+        }
+        let session = s
+            .nav
+            .sessions
+            .iter_mut()
+            .find(|session| session.host == "local" && session.id == "atlas")
+            .unwrap();
+        // The exact lead may be a legacy agent-role block, and must still be excluded.
+        for worker in &mut session.workers {
+            worker.role = Some(
+                if worker.id == "inserted" {
+                    "service"
+                } else {
+                    "agent"
+                }
+                .into(),
+            );
+            worker.state = "idle".into();
+            worker.accepted = true;
+        }
+        session.inbox = ["a", "inserted", "b"]
+            .into_iter()
+            .map(|id| InboxItem {
+                id: format!("bulk-scope:{id}"),
+                kind: InboxKind::Done,
+                block: Some(id.into()),
+                title: "Done".into(),
+                text: "Completion fixture".into(),
+                generation: Some("1".into()),
+                actionable: false,
+            })
+            .collect();
+        s.sidebar.show = Some(crate::sidebar::Show::NeedsYou);
+    });
+    rt.frame(0.0);
+    let unread = |s: &Shell, id: &str| {
+        s.operator
+            .unread_report(s.nav.session("local", "atlas").unwrap(), id)
+    };
+    assert!(read(&mut rt, |s| unread(s, "a")
+        && unread(s, "inserted")
+        && unread(s, "b")));
+    assert_eq!(
+        read(&mut rt, |s| s.sidebar_finished_targets(&local)),
+        Some(vec![Target::worker("local", "atlas", "b")])
+    );
+    let mark = local.key("mark-read");
+    assert!(!has_state(&node(&tree(&rt), &mark).unwrap(), "disabled"));
+    act(&mut rt, &mark, Action::Click);
+    assert!(read(&mut rt, |s| unread(s, "a")
+        && unread(s, "inserted")
+        && !unread(s, "b")));
+    assert!(has_state(&node(&tree(&rt), &mark).unwrap(), "disabled"));
+    act(&mut rt, &local.key("bursts-menu"), Action::Click);
+    assert!(has_state(
+        &node(&tree(&rt), &local.key("bursts-menu-mark-read")).unwrap(),
+        "disabled"
     ));
 }
 

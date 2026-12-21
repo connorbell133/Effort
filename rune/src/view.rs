@@ -1139,11 +1139,7 @@ fn sidebar_popup(s: &Shell, width: f32, p: &Palette) -> El {
                 p.muted,
                 p,
             );
-            if session
-                .workers
-                .iter()
-                .any(|worker| s.operator.unread_report(session, &worker.id))
-            {
+            if s.sidebar_has_unread_bursts(session) {
                 mark_read = mark_read
                     .aria_disabled(false)
                     .opacity(1.0)
@@ -2248,10 +2244,7 @@ fn bursts_header(s: &Shell, target: &Target, session: &Session, count: usize, p:
         )
     };
     let expanded = s.sidebar.bursts_open(session);
-    let unread = session
-        .workers
-        .iter()
-        .any(|worker| s.operator.unread_report(session, &worker.id));
+    let unread = s.sidebar_has_unread_bursts(session);
     let fold = target.clone();
     let marks = target.clone();
     let menu = target.clone();
@@ -2473,7 +2466,7 @@ fn worker_row(
         matches!(status, Status::Done | Status::Accepted) && op.unread_report(session, &worker.id);
     let selecting = s.worker_selection.selecting(&target);
     let description = format!(
-        "{} {} (worker {}) in {} on host {}. Status: {}.{}",
+        "{} {} (worker {}) in {} on host {}.{} Status: {}.",
         if selecting {
             "Toggle selection for"
         } else {
@@ -2483,7 +2476,6 @@ fn worker_row(
         worker.id,
         session.name,
         session.host,
-        label,
         if sent {
             " A message was sent; awaiting a new worker status."
         } else if status == Status::Idle {
@@ -2492,7 +2484,8 @@ fn worker_row(
             " Unread completion report."
         } else {
             ""
-        }
+        },
+        label
     );
     // Idle rows recede; a recent send, current work or real question remains prominent.
     let recede = worker.state == "idle"

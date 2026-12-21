@@ -212,11 +212,9 @@ impl Shell {
     pub(crate) fn sidebar_finished_targets(&self, target: &Target) -> Option<Vec<Target>> {
         let session = self.nav.session(&target.host, &target.session)?;
         let mut targets = Vec::new();
-        for worker in session
-            .workers
-            .iter()
-            .filter(|worker| worker.role.as_deref() == Some("agent"))
-        {
+        for worker in session.workers.iter().filter(|worker| {
+            worker.role.as_deref() == Some("agent") && self.sidebar_burst_member(session, worker)
+        }) {
             let eligible = match session.status_of(worker) {
                 Status::Accepted => true,
                 Status::Done => {
@@ -409,6 +407,24 @@ impl Shell {
             .is_some_and(|detail| detail.profile.is_some())
     }
 
+    /// Exact membership is independent of search, the display preset and folds. The dedicated
+    /// lead is represented by its own row and never belongs to the Bursts bulk actions.
+    fn sidebar_burst_member(&self, session: &Session, worker: &Worker) -> bool {
+        self.sidebar_burst_worker(session, worker)
+            && self
+                .dashboard
+                .home(&Target::session(&session.host, &session.id))
+                .and_then(|home| home.orchestrator.as_deref())
+                != Some(worker.id.as_str())
+    }
+
+    pub(crate) fn sidebar_has_unread_bursts(&self, session: &Session) -> bool {
+        session.workers.iter().any(|worker| {
+            self.sidebar_burst_member(session, worker)
+                && self.operator.unread_report(session, &worker.id)
+        })
+    }
+
     pub(crate) fn sidebar_block_groups<'a>(
         &self,
         session: &'a Session,
@@ -483,13 +499,8 @@ impl Shell {
         let show = self.sidebar_show();
         let mut rows = Vec::new();
         let mut rest = Vec::new();
-        let team_lead = self.team_lead_worker(session);
-        let orchestrator = self.sidebar_orchestrator(session);
         for worker in &session.workers {
-            if team_lead.is_some_and(|lead| lead.id == worker.id)
-                || orchestrator.is_some_and(|lead| lead.id == worker.id)
-                || !self.sidebar_burst_worker(session, worker)
-            {
+            if !self.sidebar_burst_member(session, worker) {
                 continue;
             }
             let target = Target::worker(&session.host, &session.id, &worker.id);
@@ -597,7 +608,9 @@ impl Shell {
     pub fn sidebar_mark_read(&mut self, target: &Target) {
         if let Some(session) = self.nav.session(&target.host, &target.session) {
             for worker in &session.workers {
-                self.operator.visit(session, &worker.id);
+                if self.sidebar_burst_member(session, worker) {
+                    self.operator.visit(session, &worker.id);
+                }
             }
         }
     }

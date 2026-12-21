@@ -1,7 +1,8 @@
-// Pure rules for a block row's status beside Rex's state: a send shows Working at once, and Done means "finished
+// Pure rules for a block row's status beside Rex's state: a send shows Sent at once, and Done means "finished
 // since you last looked" (t3code's unread), so a finished chat you have read shows nothing.
 
 import type { Block, EffortHome, InboxItem } from "../shared/effort.ts";
+import type { BlockStatus } from "../shared/blockStatus.ts";
 
 export const doneReport = (inbox: readonly InboxItem[], id: string) =>
   inbox.find((item) => item.kind === "done" && item.block === id);
@@ -52,13 +53,14 @@ export function unreadReports(inbox: readonly InboxItem[], visitedAt: Completion
     unreadCompletion({ state: "idle", since: null }, item, visitedAt(item.block, item))));
 }
 
-/** How long a send shows Working when Rex has not reported anything since. */
+/** How long a send shows Sent when Rex has not reported anything since. */
 export const SENT_FOR_MS = 60_000;
 
 const ms = (iso: string | null) => (iso ? Date.parse(iso) : 0);
 
-/** Sent `sentAt` and Rex has said nothing newer yet: show Working. */
-export const sentPending = (since: string | null, sentAt: number | undefined, now: number) =>
+/** Sent `sentAt` and Rex has said nothing newer yet: show Sent until actual work or a question is observed. */
+export const sentPending = (since: string | null, sentAt: number | undefined, now: number, status: BlockStatus) =>
+  status !== "working" && status !== "needs-you" &&
   sentAt !== undefined && now - sentAt < SENT_FOR_MS && ms(since) < sentAt;
 
 /** Done with activity after the last visit: unread. */
