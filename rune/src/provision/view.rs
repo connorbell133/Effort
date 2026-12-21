@@ -591,16 +591,19 @@ fn project_page(s: &Shell, project: &ProjectRef, lead: bool, narrow: bool, p: &P
                     .color(p.muted)
                     .wrap(),
             );
-        if let Some(member) = members
-            .iter()
-            .find(|member| member.project_lead && member.live)
-        {
-            let target = Target::session(&member.host, &member.name);
+        if let Some((member, block)) = s.current_project_lead(project).and_then(|member| {
+            let session = s.nav.session(&member.host, &member.name)?;
+            Some((member, s.team_lead_worker(session)?))
+        }) {
+            let target = Target::worker(&member.host, &member.name, &block.id);
             body = body.child(
                 action(
                     "project-lead-open",
                     "Open Team Lead",
-                    format!("Open {} on host {}.", member.label, member.host),
+                    format!(
+                        "Open the Team Lead for {} (worker {}) on host {}.",
+                        name, block.id, member.host
+                    ),
                     true,
                     p,
                 )

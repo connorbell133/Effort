@@ -648,6 +648,7 @@ fn a_live_dashboard_reads_its_project_and_follows_its_preview() {
         project_name: None,
         last_activity: None,
         project_lead: false,
+        project_lead_generation: 0,
         signals: Default::default(),
     };
     d.listed("local", &[row("atlas", "app"), row("beacon", "app")]);

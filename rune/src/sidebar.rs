@@ -228,11 +228,74 @@ impl Shell {
         Some(targets)
     }
 
+    pub(crate) fn project_lead_scope(&self, session: &Session) -> Option<ProjectRef> {
+        let listing = self
+            .dashboard
+            .listing(&Target::session(&session.host, &session.id))?;
+        if !listing.project_lead {
+            return None;
+        }
+        let project = ProjectRef::from_key(&session.host, listing.project.as_deref()?)?;
+        (self.current_project_lead(&project)?.name == session.id).then_some(project)
+    }
+
+    pub(crate) fn current_project_lead(
+        &self,
+        project: &ProjectRef,
+    ) -> Option<&crate::dashboard::Listing> {
+        self.dashboard
+            .portfolio
+            .iter()
+            .filter(|row| row.live && row.project_lead && project.contains(row))
+            .max_by(|a, b| {
+                a.project_lead_generation
+                    .cmp(&b.project_lead_generation)
+                    .then_with(|| b.label.cmp(&a.label))
+                    .then_with(|| b.name.cmp(&a.name))
+            })
+    }
+
+    pub(crate) fn team_lead_worker<'a>(&self, session: &'a Session) -> Option<&'a Worker> {
+        self.project_lead_scope(session)?;
+        let target = Target::session(&session.host, &session.id);
+        let lead = self.dashboard.home(&target)?.orchestrator.as_deref()?;
+        session.workers.iter().find(|worker| worker.id == lead)
+    }
+
+    pub(crate) fn session_display_name<'a>(&'a self, session: &'a Session) -> &'a str {
+        if self.project_lead_scope(session).is_some() {
+            return self
+                .dashboard
+                .listing(&Target::session(&session.host, &session.id))
+                .and_then(|row| row.project_name.as_deref())
+                .unwrap_or("Team Lead");
+        }
+        &session.name
+    }
+
+    pub(crate) fn open_sidebar_result(&mut self, target: Target, tx: &mut Tx) {
+        if target.worker.is_none()
+            && let Some(project) = self
+                .nav
+                .session(&target.host, &target.session)
+                .and_then(|session| self.project_lead_scope(session))
+        {
+            self.open_provision_page(crate::model::Selection::Project(project, false), tx);
+        } else {
+            self.open(target, tx);
+        }
+    }
+
     pub fn sidebar_session_matches(&self, session: &Session, query: &str) -> bool {
         if query.is_empty() {
             return true;
         }
-        session.name.to_lowercase().contains(query)
+        self.session_display_name(session)
+            .to_lowercase()
+            .contains(query)
+            || (self.project_lead_scope(session).is_some()
+                && ("team lead".contains(query) || "dashboard".contains(query)))
+            || session.name.to_lowercase().contains(query)
             || session
                 .label
                 .as_ref()
@@ -246,7 +309,8 @@ impl Shell {
     pub fn sidebar_sessions(&self) -> Vec<&Session> {
         let query = self.sidebar.query();
         let scope = self.sidebar_effective_scope();
-        self.nav
+        let mut sessions: Vec<_> = self
+            .nav
             .sessions
             .iter()
             .filter(|session| {
@@ -264,7 +328,9 @@ impl Shell {
                             .any(|w| w.name.to_lowercase().contains(&query))
                         || (self.live.is_some() && self.dashboard.home(&target).is_none()))
             })
-            .collect()
+            .collect();
+        sessions.sort_by_key(|session| self.project_lead_scope(session).is_none());
+        sessions
     }
 
     /// Returns the main group and the folded out-of-preset rows, in their displayed order.
@@ -277,7 +343,11 @@ impl Shell {
         let show = self.sidebar_show();
         let mut rows = Vec::new();
         let mut rest = Vec::new();
+        let team_lead = self.team_lead_worker(session);
         for worker in &session.workers {
+            if team_lead.is_some_and(|lead| lead.id == worker.id) {
+                continue;
+            }
             let target = Target::worker(&session.host, &session.id, &worker.id);
             let status = session.status_of(worker);
             let finished = matches!(status, Status::Done | Status::Accepted | Status::Exited);
@@ -354,6 +424,9 @@ impl Shell {
                     || self
                         .history
                         .folder_open(&scope.key("session"), self.live.is_some());
+                if let Some(lead) = self.team_lead_worker(session) {
+                    results.push(Target::worker(&session.host, &session.id, &lead.id));
+                }
                 results.push(scope);
                 if !folder || !self.sidebar.bursts_open(session) {
                     continue;

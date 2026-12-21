@@ -5521,7 +5521,7 @@ for line in sys.stdin:
     // the original draft remains available for the human to send explicitly.
     rt.update(|s, _| s.apply(vec![
         engine::Update::Sessions {host:"studio".into(),sessions:vec![engine::SessionRow {
-            id:"Alias".into(),label:Some("Shared label".into()),effort:true,live:true,project:None,project_name:None,last_activity:None,project_lead:false,signals:Default::default(),
+            id:"Alias".into(),label:Some("Shared label".into()),effort:true,live:true,project:None,project_name:None,last_activity:None,project_lead:false,project_lead_generation:0,signals:Default::default(),
         }]},
         engine::Update::Workers { host:"studio".into(),session:"Alias".into(),rows:engine::Rows {
             workers:vec![engine::WorkerRow { id:"block:worker".into(),name:"Worker A".into(),state:"idle".into(),accepted:false,unfinished:false,since:None,role:Some("agent".into()),harness:None,transcript:false,cwd:None }],
@@ -5756,6 +5756,104 @@ fn sidebar_project_scope_is_host_qualified_and_uses_portfolio_identity() {
     assert!(node(&nodes, "session:studio:atlas").is_some());
     assert!(node(&nodes, "session:local:atlas").is_none());
     assert!(node(&nodes, "session:local:scratch").is_none());
+}
+
+#[test]
+fn project_lead_is_a_separate_exact_conversation_and_dashboard_hides_the_owner_id() {
+    let mut rt = observed((1100.0, 700.0));
+    let project_key = r#"["local","/fixture/app"]"#;
+    let effort = "App-lead-internal-2";
+    let lead = Target::worker("local", effort, "a");
+    let burst = Target::worker("local", effort, "b");
+    rt.update(|s, _| {
+        let session = s
+            .nav
+            .sessions
+            .iter_mut()
+            .find(|session| session.host == "local" && session.id == "atlas")
+            .unwrap();
+        session.id = effort.into();
+        session.name = effort.into();
+        session.label = Some("App lead-internal-2".into());
+        session.workers[0].role = Some("orchestrator".into());
+        let mut home = s
+            .dashboard
+            .homes
+            .remove(&("local".into(), "atlas".into()))
+            .unwrap();
+        home.name = effort.into();
+        home.orchestrator = Some("a".into());
+        s.dashboard
+            .homes
+            .insert(("local".into(), effort.into()), home);
+        s.dashboard.listed(
+            "local",
+            &[engine::SessionRow {
+                id: effort.into(),
+                label: Some("App lead-internal-2".into()),
+                effort: true,
+                live: true,
+                project: Some(project_key.into()),
+                project_name: Some("App".into()),
+                last_activity: None,
+                project_lead: true,
+                project_lead_generation: 2,
+                signals: Default::default(),
+            }],
+        );
+        s.sidebar.scope = Some(crate::sidebar::Scope::Project {
+            host: "local".into(),
+            key: project_key.into(),
+        });
+        s.sidebar.show = Some(crate::sidebar::Show::NeedsYou);
+        s.sidebar.folded_bursts.insert(lead.session_target());
+    });
+    let nodes = tree(&rt);
+    assert_eq!(
+        node(&nodes, &lead.key("worker")).unwrap()["name"],
+        "Team Lead"
+    );
+    let description = node(&nodes, &lead.key("worker")).unwrap()["description"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(description.contains("(worker a)") && description.contains("for App on host local"));
+    assert!(node(&nodes, "worker:studio:atlas:a").is_none());
+    assert_eq!(
+        node(&nodes, &lead.session_target().key("session")).unwrap()["name"],
+        "Dashboard"
+    );
+    assert!(node(&nodes, &burst.key("worker")).is_none());
+    assert_eq!(
+        read(&mut rt, |s| s.sidebar_result_targets()),
+        vec![lead.clone(), lead.session_target()]
+    );
+    act(&mut rt, &lead.key("worker"), Action::Click);
+    let nodes = tree(&rt);
+    assert_eq!(
+        node(&nodes, "conversation-title").unwrap()["name"],
+        "Team Lead"
+    );
+    assert_eq!(
+        node(&nodes, "conversation-subtitle").unwrap()["name"],
+        "App · local"
+    );
+    assert_eq!(
+        read(&mut rt, |s| s.nav.open_target().cloned()),
+        Some(lead.clone())
+    );
+    act(
+        &mut rt,
+        &lead.session_target().key("session"),
+        Action::Click,
+    );
+    assert!(read(
+        &mut rt,
+        |s| matches!(&s.nav.selection, Selection::Project(project, false) if project.host == "local" && project.root == "/fixture/app")
+    ));
+    act(&mut rt, "sidebar-search", Action::Focus);
+    press(&mut rt, Key::Text("Team Lead".into()));
+    assert_eq!(read(&mut rt, |s| s.sidebar_first_result()), Some(lead));
 }
 
 #[test]

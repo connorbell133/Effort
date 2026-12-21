@@ -659,13 +659,13 @@ fn scope_and_search(s: &Shell, p: &Palette) -> El {
         .single_line().placeholder("Search", p.muted).on_edit(|s: &mut Shell| &mut s.sidebar.search)
         .on_submit(|s: &mut Shell, tx: &mut Tx| {
             if !s.sidebar.query().is_empty() && let Some(target) = s.sidebar_first_result() {
-                s.open(target, tx);
+                s.open_sidebar_result(target, tx);
             }
         }).chain_on_key_preview(|s: &mut Shell, event: &KeyEvent, tx: &mut Tx| {
             match event.key {
                 Key::Escape if !s.sidebar.search.text.is_empty() => { s.sidebar.search = TextEdit::default(); true }
                 Key::Down => {
-                    if let Some(target) = s.sidebar_first_result() { tx.focus(target.key("session"), false); }
+                    if let Some(target) = s.sidebar_first_result() { tx.focus(target.key(if target.worker.is_some() { "worker" } else { "session" }), false); }
                     true
                 }
                 _ => false,
@@ -1211,7 +1211,37 @@ fn sidebar_list(s: &Shell, p: &Palette) -> El {
             let folder = searching
                 || s.history
                     .folder_open(&target.key("session"), s.live.is_some());
+            if let Some(lead) = s.team_lead_worker(session) {
+                list = list.child(team_lead_row(s, session, lead, open, p));
+            } else if let Some(project) = s.project_lead_scope(session) {
+                list = list.child(
+                    row()
+                        .key(target.key("team-lead-recovery"))
+                        .role("button")
+                        .label("Team Lead")
+                        .description(format!(
+                            "Check the Team Lead for {} on host {}.",
+                            s.session_display_name(session),
+                            session.host
+                        ))
+                        .focusable(true)
+                        .press_on_return()
+                        .focus_ring(2.0, -2.0, p.ring)
+                        .h(32.0)
+                        .pl(10.0)
+                        .gap(10.0)
+                        .center_y()
+                        .radius(8.0)
+                        .hover_fill(p.row_hover)
+                        .child(icon(&theme::BOT, 12.0).color(p.muted.alpha(0.6)))
+                        .child(text("Team Lead").font(SM_MEDIUM).color(p.fg))
+                        .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                            s.open_provision_page(Selection::Project(project.clone(), true), tx)
+                        }),
+                );
+            }
             list = list.child(session_row(
+                s,
                 session,
                 open,
                 s.menu.as_ref() == Some(&target),
@@ -1285,6 +1315,7 @@ fn shelf(host: &str, count: usize, expanded: bool, p: &Palette) -> El {
 /// A session's folder row (`SidebarProjectFolderHeader`): the effort or terminal icon, its name,
 /// and the collapse chevron with the hidden row menu's place beside it (`end-1.5`, two size-6).
 fn session_row(
+    s: &Shell,
     session: &Session,
     open: Option<&Target>,
     menu_open: bool,
@@ -1293,30 +1324,58 @@ fn session_row(
     p: &Palette,
 ) -> El {
     let target = Target::session(&session.host, &session.id);
+    let project = s.project_lead_scope(session);
+    let name = if project.is_some() {
+        "Dashboard"
+    } else {
+        &session.name
+    };
     let (what, glyph) = match session.kind {
         SessionKind::Effort => ("effort", &theme::EFFORT),
         SessionKind::Plain => ("plain Rex session", &theme::TERMINAL_THIN),
     };
-    let description = format!(
-        "Open the {} {what} (session {}) on host {}.",
-        session.name, session.id, session.host
+    let (description, glyph) = if project.is_some() {
+        (
+            format!(
+                "Open the project dashboard for {} on host {}.",
+                s.session_display_name(session),
+                session.host
+            ),
+            &theme::LAYOUT_DASHBOARD,
+        )
+    } else {
+        (
+            format!(
+                "Open the {} {what} (session {}) on host {}.",
+                session.name, session.id, session.host
+            ),
+            glyph,
+        )
+    };
+    let selected = matches!((&s.nav.selection, &project), (Selection::Project(shown, false), Some(project)) if shown == project);
+    let mut option = nav_row(
+        target.clone(),
+        name,
+        description,
+        if selected { Some(&target) } else { open },
+        8.0,
+        p,
+    )
+    .w_full()
+    .h(32.0)
+    .pl(10.0) // --sidebar-row-content-inset
+    .pr(64.0) // pe-16: the trailing chevron and menu
+    .gap(10.0)
+    .center_y()
+    .child(icon(glyph, 12.0).color(p.muted.alpha(0.6)))
+    .child(
+        text(name)
+            .font(SM_MEDIUM)
+            .color(p.fg.alpha(0.9))
+            .grow(1.0)
+            .min_w(0.0)
+            .truncate(),
     );
-    let mut option = nav_row(target.clone(), &session.name, description, open, 8.0, p)
-        .w_full()
-        .h(32.0)
-        .pl(10.0) // --sidebar-row-content-inset
-        .pr(64.0) // pe-16: the trailing chevron and menu
-        .gap(10.0)
-        .center_y()
-        .child(icon(glyph, 12.0).color(p.muted.alpha(0.6)))
-        .child(
-            text(session.name.as_str())
-                .font(SM_MEDIUM)
-                .color(p.fg.alpha(0.9))
-                .grow(1.0)
-                .min_w(0.0)
-                .truncate(),
-        );
     if !folder {
         // A closed folder says what it hides: the questions waiting, else its blocks' count.
         let asks = session
@@ -2163,6 +2222,45 @@ fn bursts_header(s: &Shell, target: &Target, session: &Session, count: usize, p:
         )
 }
 
+/// A project's exact lead has its own conversation entry, independent of the burst filters.
+fn team_lead_row(
+    s: &Shell,
+    session: &Session,
+    worker: &Worker,
+    open: Option<&Target>,
+    p: &Palette,
+) -> El {
+    let target = Target::worker(&session.host, &session.id, &worker.id);
+    let status = session.status_of(worker);
+    nav_row(
+        target,
+        "Team Lead",
+        format!(
+            "Open the Team Lead conversation (worker {}) for {} on host {}. Status: {}.",
+            worker.id,
+            s.session_display_name(session),
+            session.host,
+            status.label()
+        ),
+        open,
+        8.0,
+        p,
+    )
+    .w_full()
+    .h(32.0)
+    .pl(10.0)
+    .gap(10.0)
+    .center_y()
+    .child(icon(&theme::BOT, 12.0).color(p.muted.alpha(0.6)))
+    .child(
+        text("Team Lead")
+            .font(SM_MEDIUM)
+            .color(p.fg)
+            .grow(1.0)
+            .truncate(),
+    )
+}
+
 /// `SidebarThreadRow`: bot icon, name and status, its title past the folder's icon (`ps-9`).
 /// The status pill is `useBlockTopStatus`: the shared status, and Done only while its report
 /// is unread.
@@ -2348,7 +2446,7 @@ fn nav_row(
                 }
             }
         })
-        .on_press(move |s: &mut Shell, tx: &mut Tx| s.open(target.clone(), tx));
+        .on_press(move |s: &mut Shell, tx: &mut Tx| s.open_sidebar_result(target.clone(), tx));
     if selected {
         el = el.current(Current::Page);
         if let Some(ring) = p.row_active_ring {
@@ -2480,9 +2578,15 @@ fn conversation(s: &Shell, docked: bool, inset: f32, window: f32, zoom: f32, p: 
                         .center_y()
                         .child(
                             breadcrumb(
-                                session.name.clone(),
-                                format!("{} · {}", session.name, session.host),
-                                &worker.name,
+                                s.session_display_name(session).to_owned(),
+                                format!("{} · {}", s.session_display_name(session), session.host),
+                                if s.team_lead_worker(session)
+                                    .is_some_and(|lead| lead.id == worker.id)
+                                {
+                                    "Team Lead"
+                                } else {
+                                    &worker.name
+                                },
                                 shown.map(|shown| harness_label(target, worker, shown, p)),
                                 p,
                             )
@@ -2513,13 +2617,14 @@ fn conversation(s: &Shell, docked: bool, inset: f32, window: f32, zoom: f32, p: 
                 None => {
                     // `EffortDashboard`'s breadcrumb: the session's label, then Dashboard, or
                     // the Dashboard and Orchestrator tabs where the effort has a lead.
-                    let named = format!("{} · {}", session.name, host_label(&session.host));
+                    let display_name = s.session_display_name(session);
+                    let named = format!("{} · {}", display_name, host_label(&session.host));
                     let mut crumbs = match crate::dashboard::view_toggle(s, target, p) {
                         Some(toggle) => row()
                             .gap(12.0)
                             .center_y()
                             .child(
-                                text(session.name.clone())
+                                text(display_name.to_owned())
                                     .key("conversation-subtitle")
                                     .label(named)
                                     .font(SM_MEDIUM)
@@ -2529,7 +2634,7 @@ fn conversation(s: &Shell, docked: bool, inset: f32, window: f32, zoom: f32, p: 
                                     .truncate(),
                             )
                             .child(toggle),
-                        None => breadcrumb(session.name.clone(), named, "Dashboard", None, p),
+                        None => breadcrumb(display_name.to_owned(), named, "Dashboard", None, p),
                     };
                     if session.kind == SessionKind::Plain {
                         // ChatView's badge for a plain session (`bg-muted/60 px-1 text-xs`).

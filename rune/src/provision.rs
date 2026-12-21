@@ -24,7 +24,7 @@ impl ProjectRef {
         self.host == other.host && self.root == other.root
     }
 
-    fn contains(&self, member: &crate::dashboard::Listing) -> bool {
+    pub(crate) fn contains(&self, member: &crate::dashboard::Listing) -> bool {
         member
             .project
             .as_deref()
