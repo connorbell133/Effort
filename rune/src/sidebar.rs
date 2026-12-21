@@ -81,7 +81,9 @@ pub fn project_location(key: &str) -> String {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Show {
+    /// Formerly labelled Active; keep its stable control ID and fold preferences.
     Active,
+    Working,
     NeedsYou,
     All,
 }
@@ -489,14 +491,20 @@ impl Shell {
             let target = Target::worker(&session.host, &session.id, &worker.id);
             let status = session.status_of(worker);
             let finished = matches!(status, Status::Done | Status::Accepted | Status::Exited);
+            let shown_by_preset = match show {
+                Show::All => true,
+                Show::NeedsYou => false,
+                Show::Active => !finished || self.operator.unread_report(session, &worker.id),
+                Show::Working => {
+                    status == Status::Working || self.operator.unread_report(session, &worker.id)
+                }
+            };
             let visible = if !query.is_empty() {
                 self_match || worker.name.to_lowercase().contains(&query)
             } else {
-                show == Show::All
+                shown_by_preset
                     || self.nav.open_target() == Some(&target)
                     || status == Status::NeedsYou
-                    || (show == Show::Active
-                        && (!finished || self.operator.unread_report(session, &worker.id)))
             };
             if visible {
                 rows.push(worker);

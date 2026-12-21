@@ -6267,6 +6267,141 @@ fn sidebar_completed_and_other_folds_are_independent_by_preset_and_host() {
 }
 
 #[test]
+fn sidebar_working_keeps_actual_work_and_attention_while_idle_and_finished_remain_reachable() {
+    let mut rt = observed((1280.0, 900.0));
+    let scope = Target::session("local", "atlas");
+    let key = |id: &str| Target::worker("local", "atlas", id).key("worker");
+    rt.update(|s, _| {
+        let session = s
+            .nav
+            .sessions
+            .iter_mut()
+            .find(|session| session.host == "local" && session.id == "atlas")
+            .unwrap();
+        let template = session.workers[0].clone();
+        session.workers = [
+            ("working", "Working burst", "working"),
+            ("old-idle", "Old idle burst", "idle"),
+            ("finished", "Finished burst", "done"),
+            ("unread", "Unread completion", "done"),
+            ("question", "Waiting for you", "idle"),
+            ("selected", "Selected idle burst", "idle"),
+        ]
+        .into_iter()
+        .map(|(id, name, state)| {
+            let mut worker = template.clone();
+            worker.id = id.into();
+            worker.name = name.into();
+            worker.state = state.into();
+            worker.since = Some("2000-01-01T00:00:00Z".into());
+            worker.accepted = false;
+            worker.unfinished = false;
+            worker
+        })
+        .collect();
+        session.inbox = [("unread", InboxKind::Done), ("question", InboxKind::Ask)]
+            .into_iter()
+            .map(|(id, kind)| InboxItem {
+                id: format!("fixture:{id}"),
+                kind,
+                block: Some(id.into()),
+                title: id.into(),
+                text: "fixture".into(),
+                generation: Some("1".into()),
+                actionable: true,
+            })
+            .collect();
+        s.operator.sent_at.insert(
+            Target::worker("local", "atlas", "question"),
+            std::time::SystemTime::now(),
+        );
+    });
+    rt.frame(0.0);
+    open_by_keyboard(&mut rt, &Target::worker("local", "atlas", "selected"));
+    act(&mut rt, &scope.key("bursts-menu"), Action::Click);
+    assert_eq!(
+        node(&tree(&rt), &scope.key("bursts-show-Active")).unwrap()["name"],
+        "Open"
+    );
+    act(&mut rt, &scope.key("bursts-show-Working"), Action::Click);
+    let nodes = tree(&rt);
+    for id in ["working", "question", "unread", "selected"] {
+        assert!(node(&nodes, &key(id)).is_some(), "hidden {id}");
+    }
+    for id in ["old-idle", "finished"] {
+        assert!(node(&nodes, &key(id)).is_none(), "incorrectly shown {id}");
+    }
+    assert!(
+        node(&nodes, &key("question")).unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .contains("Status: Needs you.")
+    );
+    assert!(
+        node(&nodes, &key("selected")).unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .contains("Status: Idle. No completion has been reported.")
+    );
+    assert!(
+        node(&nodes, &key("working")).unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .contains("Status: Working.")
+    );
+    assert!(
+        node(&nodes, &key("unread")).unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .contains("Unread completion report.")
+    );
+    assert_eq!(
+        node(&nodes, &scope.key("bursts-rest")).unwrap()["name"],
+        "Other (2)"
+    );
+    act(&mut rt, &scope.key("bursts-rest"), Action::Click);
+    rt.settle_all();
+    rt.frame(0.0);
+    let idle = Target::worker("local", "atlas", "old-idle");
+    let done = Target::worker("local", "atlas", "finished");
+    assert_eq!(
+        element(&rt, &idle.key("worker-status-label"))
+            .text
+            .as_deref(),
+        Some("Idle")
+    );
+    assert_eq!(
+        element(&rt, &done.key("worker-status-label"))
+            .text
+            .as_deref(),
+        Some("Done")
+    );
+    rt.update(|s, _| {
+        s.operator
+            .sent_at
+            .insert(idle.clone(), std::time::SystemTime::now());
+    });
+    rt.frame(0.0);
+    assert_eq!(
+        element(&rt, &idle.key("worker-status-label"))
+            .text
+            .as_deref(),
+        Some("Sent")
+    );
+    assert!(
+        node(&tree(&rt), &idle.key("worker")).unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .contains("awaiting a new worker status")
+    );
+    act(&mut rt, &scope.key("bursts-rest"), Action::Click);
+    assert!(
+        node(&tree(&rt), &idle.key("worker")).is_none(),
+        "recent send is not observed working"
+    );
+}
+
+#[test]
 fn sidebar_filter_folds_hidden_workers_and_search_opens_the_host_and_bursts() {
     let mut rt = observed((960.0, 600.0));
     let local = Target::session("local", "atlas");
@@ -6330,18 +6465,19 @@ fn sidebar_search_scope_and_bursts_menu_match_measured_desktop_layout() {
     press(&mut rt, Key::Escape);
     act(&mut rt, &effort.key("bursts-menu"), Action::Click);
     let popup = format!("{}-popup", effort.key("bursts-menu"));
-    dimensions(&rt, &popup, 160.0, 336.0);
+    dimensions(&rt, &popup, 160.0, 364.0);
     let top = bounds(&rt, &popup)[1];
     for (key, offset) in [
         ("bursts-show-Active", 33.0),
-        ("bursts-show-NeedsYou", 61.0),
-        ("bursts-show-All", 89.0),
-        ("bursts-sort-Status", 154.0),
-        ("bursts-sort-Recent", 182.0),
-        ("bursts-sort-Name", 210.0),
-        ("bursts-retire-finished", 247.0),
-        ("bursts-menu-mark-read", 275.0),
-        ("bursts-menu-select", 303.0),
+        ("bursts-show-Working", 61.0),
+        ("bursts-show-NeedsYou", 89.0),
+        ("bursts-show-All", 117.0),
+        ("bursts-sort-Status", 182.0),
+        ("bursts-sort-Recent", 210.0),
+        ("bursts-sort-Name", 238.0),
+        ("bursts-retire-finished", 275.0),
+        ("bursts-menu-mark-read", 303.0),
+        ("bursts-menu-select", 331.0),
     ] {
         let key = effort.key(key);
         dimensions(&rt, &key, 150.0, 28.0);

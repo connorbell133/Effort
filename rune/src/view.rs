@@ -1005,17 +1005,34 @@ fn sidebar_popup(s: &Shell, width: f32, p: &Palette) -> El {
                 .a11y_hidden()
         };
         popup = popup.child(heading("Show"));
-        for (name, show) in [
-            ("Active", Show::Active),
-            ("Needs you", Show::NeedsYou),
-            ("All", Show::All),
+        for (name, show, detail) in [
+            (
+                "Open",
+                Show::Active,
+                "Show open bursts, including idle workers, and keep unread reports visible. Completed work remains in the fold.",
+            ),
+            (
+                "Working",
+                Show::Working,
+                "Show workers whose live status is Working. Needs you, unread reports and the current conversation stay visible; other workers remain in the fold.",
+            ),
+            (
+                "Needs you",
+                Show::NeedsYou,
+                "Show bursts with an open question or merge decision and keep the current conversation visible.",
+            ),
+            (
+                "All",
+                Show::All,
+                "Show all bursts, including idle and completed work.",
+            ),
         ] {
             let close = target.key("bursts-menu");
             popup = popup.child(
                 item(
                     target.key(&format!("bursts-show-{show:?}")),
                     name.into(),
-                    format!("Show {name} bursts across the sidebar."),
+                    format!("{detail} Applies across the sidebar."),
                     show == current_show,
                 )
                 .h(28.0)
@@ -1973,10 +1990,10 @@ fn session_children(
         }
         if !rest.is_empty() {
             let fold = (target.clone(), show);
-            let label = if show == Show::NeedsYou {
-                "Other"
-            } else {
+            let label = if show == Show::Active {
                 "Completed"
+            } else {
+                "Other"
             };
             list = list.child(
                 row()
@@ -2448,15 +2465,15 @@ fn worker_row(
     ordered: &[String],
 ) -> El {
     let target = Target::worker(&session.host, &session.id, &worker.id);
-    // `useBlockTopStatus`: you just sent it something, so it is working before Rex says so.
-    let status = if op.sent_pending(&target, worker.since.as_deref()) {
-        Status::Working
-    } else {
-        session.status_of(worker)
-    };
+    let status = session.status_of(worker);
+    let sent = !matches!(status, Status::NeedsYou | Status::Working)
+        && op.sent_pending(&target, worker.since.as_deref());
+    let label = if sent { "Sent" } else { status.label() };
+    let unread =
+        matches!(status, Status::Done | Status::Accepted) && op.unread_report(session, &worker.id);
     let selecting = s.worker_selection.selecting(&target);
     let description = format!(
-        "{} {} (worker {}) in {} on host {}. Status: {}.",
+        "{} {} (worker {}) in {} on host {}. Status: {}.{}",
         if selecting {
             "Toggle selection for"
         } else {
@@ -2466,10 +2483,22 @@ fn worker_row(
         worker.id,
         session.name,
         session.host,
-        status.label()
+        label,
+        if sent {
+            " A message was sent; awaiting a new worker status."
+        } else if status == Status::Idle {
+            " No completion has been reported."
+        } else if unread {
+            " Unread completion report."
+        } else {
+            ""
+        }
     );
-    // An idle row recedes unless it is open or needs you (`shouldRecede`).
-    let recede = worker.state == "idle" && status != Status::NeedsYou && open != Some(&target);
+    // Idle rows recede; a recent send, current work or real question remains prominent.
+    let recede = worker.state == "idle"
+        && !sent
+        && !matches!(status, Status::NeedsYou | Status::Working)
+        && open != Some(&target);
     let wrapper_key = target.key("worker-row-container");
     let menu_open = s.menu.as_ref() == Some(&target);
     let mut row = nav_row(target.clone(), &worker.name, description, open, 6.0, p)
@@ -2502,32 +2531,35 @@ fn worker_row(
         Status::NeedsYou => Some((&theme::MESSAGE_CIRCLE_QUESTION, p.warning_fg)),
         Status::Unfinished => Some((&theme::CIRCLE_ALERT, p.warning_fg)),
         Status::Exited => Some((&theme::CIRCLE_ALERT, p.error_fg)),
-        Status::Done | Status::Accepted if op.unread_report(session, &worker.id) => {
-            Some((&theme::CIRCLE_CHECK, p.success_fg))
-        }
+        Status::Done | Status::Accepted if unread => Some((&theme::CIRCLE_CHECK, p.success_fg)),
         _ => None,
     };
-    if status == Status::Working {
-        row = row.child(
-            row_slot()
-                .group_opacity(if menu_open { 0.0 } else { 1.0 }, 0.0)
+    let mut indicator = row_slot()
+        .key(target.key("worker-status"))
+        .group_opacity(if menu_open { 0.0 } else { 1.0 }, 0.0)
+        .a11y_hidden();
+    let color = if sent || status == Status::Working {
+        indicator = indicator.child(
+            icon(&theme::CIRCLE_DASHED, 12.0)
+                .color(p.info)
                 // `animate-[spin_3s_linear_infinite]`, which has no reduced-motion override.
-                .child(
-                    icon(&theme::CIRCLE_DASHED, 12.0)
-                        .color(p.info)
-                        .looping(LoopSpec::rotation(3.0).essential(true)),
-                )
-                .a11y_hidden(),
+                .looping(LoopSpec::rotation(3.0).essential(true)),
         );
+        p.info
     } else if let Some((glyph, color)) = pill {
-        row = row.child(
-            row_slot()
-                .group_opacity(if menu_open { 0.0 } else { 1.0 }, 0.0)
-                .key(target.key("worker-status"))
-                .child(icon(glyph, 12.0).color(color))
-                .a11y_hidden(),
-        );
-    }
+        indicator = indicator.child(icon(glyph, 12.0).color(color));
+        color
+    } else {
+        p.muted
+    };
+    row = row.child(
+        indicator.child(
+            text(label)
+                .key(target.key("worker-status-label"))
+                .font(XS)
+                .color(color),
+        ),
+    );
     let selected = s.worker_selection.contains(&target);
     if s.worker_selection.active() {
         // Current::Page and the active row's focus/paint stay with navigation, even when it

@@ -54,7 +54,8 @@ export function unreadAgentIds(
 /** A block needs you: an actionable ask or merge decision for it is in the inbox (shared/blockStatus). */
 export const needsYou = (b: Pick<Block, "id">, inbox: readonly InboxItem[]) => inboxFlags(inbox, b.id).asks;
 
-export type AgentShow = "active" | "needs-you" | "all";
+// Keep the persisted active value for the Open label.
+export type AgentShow = "active" | "working" | "needs-you" | "all";
 export type AgentSort = "status" | "recent" | "name";
 export type AgentRow = { block: Block; depth: number; receded: boolean };
 
@@ -68,7 +69,7 @@ const time = (iso: string | null) => (iso ? Date.parse(iso) : 0);
 /**
  * The Agents section's rows: filtered by the Show preset (or the search, which turns it off), nested by `parent`,
  * siblings sorted. Never hidden: the route's block, a block that needs you, and an ancestor of a shown block (kept,
- * receded, not counted). `rest`: the blocks the preset leaves out (Active: the finished ones), flat and sorted, for the
+ * receded, not counted). `rest`: the blocks the preset leaves out (Open: the finished ones), flat and sorted, for the
  * section's Completed fold; `hidden` is their count.
  */
 export function agentRows(
@@ -79,7 +80,7 @@ export function agentRows(
     sort: AgentSort;
     query: string;
     activeId: string | null;
-    /** Finished since you last opened it (lib/blockSeen): stays under Active until read. */
+    /** Finished since you last opened it (lib/blockSeen): stays under Open or Working until read. */
     unread?: (b: Block) => boolean;
   },
 ): { rows: AgentRow[]; hidden: number; rest: Block[] } {
@@ -90,7 +91,8 @@ export function agentRows(
   const selfShown = (b: Block, show: AgentShow) =>
     opts.query
       ? b.name.toLowerCase().includes(opts.query)
-      : show === "all" || b.id === opts.activeId || ny.get(b.id)! || (show === "active" && active(b));
+      : show === "all" || b.id === opts.activeId || ny.get(b.id)! || (show === "active" && active(b))
+        || (show === "working" && (statusIn(b, opts.inbox) === "working" || !!opts.unread?.(b)));
   const visible = (show: AgentShow) => {
     const self = new Set(agents.filter((b) => selfShown(b, show)).map((b) => b.id));
     const kept = new Set(self);

@@ -97,7 +97,7 @@ test("needsYou: an actionable inbox item only; Rex's blocked state alone (an ans
   assert.equal(needsYou(s("a", "working"), []), false);
 });
 
-test("Active hides done without an open PR and exited; keeps done with an open PR, idle and needs you", () => {
+test("Open hides done without an open PR and exited; keeps done with an open PR, idle and needs you", () => {
   const agents = [
     s("done", "done"),
     s("gone", "exited"),
@@ -112,6 +112,24 @@ test("Active hides done without an open PR and exited; keeps done with an open P
   assert.deepEqual(rows(agents, { show: "needs-you", inbox: [inboxFor("asks")] }).rows, ["asks:0"]);
   const r2 = agentRows(agents, { show: "active", sort: "status", query: "", activeId: null, inbox: [inboxFor("asks")] });
   assert.equal(r2.rows.length + r2.rest.length, 5);
+});
+
+test("Working shows actual live workers, current conversation, questions and unread reports; folds every other worker", () => {
+  const agents = [
+    s("old-idle", "idle", { since: "2000-01-01T00:00:00Z" }),
+    s("finished", "done"),
+    s("working", "working", { parent: "finished" }),
+    s("unread", "done"),
+    s("question", "idle"),
+    s("selected", "idle"),
+    s("exited", "exited"),
+  ];
+  const opts: Opts = { ...base, show: "working", activeId: "selected", inbox: [inboxFor("question")], unread: b => b.id === "unread" };
+  const result = agentRows(agents, opts);
+  assert.deepEqual(result.rows.map(r => `${r.block.id}${r.receded ? ":ancestor" : ""}`), ["question", "selected", "finished:ancestor", "working", "unread"]);
+  assert.deepEqual(result.rest.map(b => b.id), ["old-idle", "exited"]);
+  assert.equal(result.hidden, 2);
+  assert.deepEqual(agentRows(agents, { ...opts, query: "old-idle" }).rows.map(r => r.block.id), ["old-idle"]);
 });
 
 test("a hidden parent of a shown child stays, receded, and is not counted as hidden", () => {
@@ -190,7 +208,7 @@ test("burstTree nests children under their parent, in order, and skips non-burst
   );
 });
 
-test("agentRows keeps an unread Done block under Active", () => {
+test("agentRows keeps an unread Done block under Open", () => {
   const done = s("d", "done");
   assert.equal(rows([done], { show: "active" }).rows.length, 0);
   assert.equal(rows([done], { show: "active", unread: () => true }).rows.length, 1);
