@@ -3338,18 +3338,28 @@ fn composer(
     let draft = s.drafts.get(target).unwrap_or(&empty);
     let attached = s.attachments.get(target).map_or(&[][..], Vec::as_slice);
     let has_draft = !draft.text.trim().is_empty() || !attached.is_empty();
+    let name = if s
+        .team_lead_worker(session)
+        .is_some_and(|lead| lead.id == worker.id)
+    {
+        "Team Lead"
+    } else {
+        &worker.name
+    };
     let to = format!(
         "{} in {} on host {}",
-        worker.name, session.name, session.host
+        name,
+        s.session_display_name(session),
+        session.host
     );
     let edits = target.clone();
     let field = text_input(draft, theme::PROMPT)
         .key(target.key("composer"))
-        .label(format!("Message {}", worker.name))
+        .label(format!("Message {name}"))
         .description(format!(
             "Draft a message to {to}. The draft stays with this worker on this host."
         ))
-        .placeholder(format!("Message {}…", worker.name), p.muted)
+        .placeholder(format!("Message {name}…"), p.muted)
         .on_edit(move |s: &mut Shell| s.drafts.entry(edits.clone()).or_default())
         .on_key_preview({
             let target = target.clone();

@@ -5839,6 +5839,10 @@ fn project_lead_is_a_separate_exact_conversation_and_dashboard_hides_the_owner_i
         "App · local"
     );
     assert_eq!(
+        node(&nodes, &lead.key("composer")).unwrap()["name"],
+        "Message Team Lead"
+    );
+    assert_eq!(
         read(&mut rt, |s| s.nav.open_target().cloned()),
         Some(lead.clone())
     );
