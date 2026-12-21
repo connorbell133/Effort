@@ -5500,8 +5500,8 @@ for line in sys.stdin:
  if op=='ping': result={'runtime':'typescript','protocol':{'version':1,'audiences':['app'],'operations':['portfolio','board','effort.init','call']}}
  elif op=='portfolio': result=[{'name':'Burst','session':'Burst','effort':True,'live':True},{'name':'Effort-App','session':'Effort App','effort':True,'live':True}]
  elif op=='board':
-  blocks={'Burst':[{'id':'block:shell-a','name':'Build shell','role':'shell','profile':None,'state':'idle'},{'id':'block:cockpit-a','name':'Board','role':'cockpit','profile':None,'state':'idle'}], 'Effort-App':[{'id':'block:agent-b','name':'Single worker','role':'agent','profile':'fixture','state':'idle'}]}[p['effort']]
-  result={'name':p['effort'],'session':p['effort'],'host':'local','blocks':blocks,'orchestrator':None,'inbox':[]}
+  blocks={'Burst':[{'id':'block:shell-a','name':'Build shell','role':'shell','profile':None,'state':'idle'},{'id':'block:cockpit-a','name':'Board','role':'cockpit','profile':None,'state':'idle'},{'id':'block:legacy-lead','name':'Legacy lead','role':'shell','profile':None,'state':'idle'}], 'Effort-App':[{'id':'block:agent-b','name':'Single worker','role':'agent','profile':'fixture','state':'idle'}]}[p['effort']]
+  result={'name':p['effort'],'session':p['effort'],'host':'local','blocks':blocks,'orchestrator':'block:legacy-lead' if p['effort']=='Burst' else None,'inbox':[]}
  else: raise RuntimeError('No adoption or other write expected: '+op)
  print(json.dumps({'version':1,'id':f['id'],'result':result}),flush=True)
 "#;
@@ -5510,6 +5510,7 @@ for line in sys.stdin:
     let effort = Target::session("local", "Effort-App");
     let shell = Target::worker("local", "Burst", "block:shell-a");
     let cockpit = Target::worker("local", "Burst", "block:cockpit-a");
+    let legacy_lead = Target::worker("local", "Burst", "block:legacy-lead");
     let agent = Target::worker("local", "Effort-App", "block:agent-b");
     rt.update(|s, _| {
         s.connect(
@@ -5547,13 +5548,20 @@ for line in sys.stdin:
     assert_eq!(node(&nodes, &shells).unwrap()["name"], "Shells 1");
     assert!(node(&nodes, &burst.key("bursts")).is_none());
     assert!(node(&nodes, &cockpit.key("worker")).is_none());
+    assert!(node(&nodes, &legacy_lead.key("worker")).is_some());
     assert_eq!(
         node(&nodes, &effort.key("bursts")).unwrap()["name"],
         "Bursts 1"
     );
     assert_eq!(
         read(&mut rt, |s| s.sidebar_result_targets()),
-        vec![burst.clone(), shell.clone(), effort.clone(), agent.clone()]
+        vec![
+            burst.clone(),
+            legacy_lead,
+            shell.clone(),
+            effort.clone(),
+            agent.clone()
+        ]
     );
     act(&mut rt, &shells, Action::Click);
     assert!(node(&tree(&rt), &shell.key("worker")).is_none());

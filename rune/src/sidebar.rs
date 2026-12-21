@@ -415,6 +415,8 @@ impl Shell {
     ) -> Vec<(&'static str, &'static str, Vec<&'a Worker>)> {
         let query = self.sidebar.query();
         let all = self.sidebar_session_matches(session, &query);
+        let team_lead = self.team_lead_worker(session);
+        let orchestrator = self.sidebar_orchestrator(session);
         [
             ("service", "Services"),
             ("shell", "Shells"),
@@ -427,6 +429,8 @@ impl Shell {
                 .iter()
                 .filter(|worker| {
                     worker.role.as_deref() == Some(role)
+                        && !team_lead.is_some_and(|lead| lead.id == worker.id)
+                        && !orchestrator.is_some_and(|lead| lead.id == worker.id)
                         && !self.sidebar_burst_worker(session, worker)
                         && (all || worker.name.to_lowercase().contains(&query))
                 })
