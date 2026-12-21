@@ -539,6 +539,7 @@ fn a_narrow_window_opens_the_sidebar_as_a_drawer() {
 
     press(&mut rt, Key::Escape);
     assert!(node(&tree(&rt), "sidebar").is_none());
+    assert_eq!(rect(&rt, "sidebar-toggle"), [90.0, 12.0, 28.0, 28.0]);
     assert_eq!(focused(&rt).as_deref(), Some("sidebar-toggle"));
 
     command(&mut rt, 'b');
