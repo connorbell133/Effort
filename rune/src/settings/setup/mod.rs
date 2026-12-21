@@ -395,6 +395,10 @@ impl Shell {
     }
 
     pub(super) fn check_global_setup(&mut self, tx: &mut Tx) {
+        self.refresh_global_setup(tx, true);
+    }
+
+    fn refresh_global_setup(&mut self, tx: &mut Tx, explicit: bool) {
         if self.global_setup.checking() {
             return;
         }
@@ -404,7 +408,7 @@ impl Shell {
             state.next_refresh = Some(Instant::now() + STALE_AFTER);
         }
         if state.next_refresh.is_some() || !state.guide_open {
-            state.actions.check(tx);
+            state.actions.check(tx, explicit);
         }
         state.github.open();
         if let (Some(find), Some(wake)) = (&state.github_find, &state.github_wake) {
@@ -459,7 +463,7 @@ impl Shell {
         if let Some(next) = self.global_setup.next_refresh {
             if now >= next {
                 if !self.global_setup.checking() {
-                    self.check_global_setup(tx);
+                    self.refresh_global_setup(tx, false);
                     return true;
                 }
             } else {

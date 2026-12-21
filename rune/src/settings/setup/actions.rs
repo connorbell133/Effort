@@ -24,6 +24,8 @@ pub(super) struct Actions {
     pub linear: Option<(Source, Identity)>,
     linear_checked: Option<Instant>,
     check_requested: bool,
+    status_pending: bool,
+    auto_blocked: bool,
     find: Option<Box<dyn Fn() -> Found + Send + Sync>>,
     wake: Option<Waker>,
     visible: bool,
@@ -42,6 +44,8 @@ impl Default for Actions {
             linear: None,
             linear_checked: None,
             check_requested: false,
+            status_pending: false,
+            auto_blocked: false,
             find: None,
             wake: None,
             visible: false,
@@ -85,9 +89,18 @@ impl Actions {
         }
     }
 
-    pub(super) fn check(&mut self, tx: &mut Tx) {
+    pub(super) fn check(&mut self, tx: &mut Tx, explicit: bool) {
+        // A new helper process cannot inherit the desktop's denied-Keychain cache.
+        if explicit {
+            self.auto_blocked = false;
+        } else if self.auto_blocked {
+            return;
+        }
         self.ensure_runner(tx);
         self.check_requested = self.runner.running();
+        if !self.check_requested {
+            self.auto_blocked = true;
+        }
         self.try_check(tx);
     }
 
@@ -95,6 +108,7 @@ impl Actions {
         if self.check_requested && self.client.status(&mut self.runner) {
             self.check_requested = false;
             self.linear_checked = None;
+            self.status_pending = true;
             self.schedule(tx);
         }
     }
@@ -110,6 +124,7 @@ impl Actions {
         self.removal_scroll = None;
         self.client.close(&mut self.runner);
         if self.client.pending_id().is_none() {
+            self.status_pending = false;
             self.terminal_pending = None;
         }
         self.stop_if_closed();
@@ -125,7 +140,9 @@ impl Actions {
 
     fn stop(&mut self) {
         self.runner.stop();
+        self.auto_blocked |= self.check_requested || self.status_pending;
         self.check_requested = false;
+        self.status_pending = false;
         self.client.disconnected();
         self.client.keys().set_available(false);
     }
@@ -309,6 +326,10 @@ impl Actions {
     }
 
     fn settle(&mut self, outcome: Result<Outcome, Failure>) {
+        if self.status_pending {
+            self.auto_blocked = !matches!(&outcome, Ok(Outcome::LinearStatus { source, identity }) if *source != Source::Unavailable && *identity != Identity::Unknown);
+            self.status_pending = false;
+        }
         let retain_message = matches!(&outcome, Ok(Outcome::Ready | Outcome::LinearStatus { .. }));
         let (message, close_preview) = match outcome {
             Ok(Outcome::Ready) => {
@@ -321,11 +342,13 @@ impl Actions {
                 (None, false)
             }
             Ok(Outcome::Saved { .. }) => {
+                self.auto_blocked = false;
                 self.linear = Some((Source::Saved, Identity::Ready));
                 self.linear_checked = Some(Instant::now());
                 (Some("Key saved in macOS Keychain."), false)
             }
             Ok(Outcome::Removed { .. }) => {
+                self.auto_blocked = false;
                 self.linear = None;
                 self.linear_checked = None;
                 (
@@ -375,5 +398,40 @@ impl Actions {
         if close_preview {
             self.preview.cancel();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    #[test]
+    fn denied_keychain_access_waits_for_an_explicit_refresh() {
+        let checks = Arc::new(AtomicUsize::new(0));
+        let mut rt = crate::tests::window_sized((960.0, 600.0));
+        rt.update(|s, tx| {
+            let actions = &mut s.global_setup.actions;
+            let count = checks.clone();
+            actions.inject(
+                move || {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    Found::NoApp
+                },
+                Arc::new(|| {}),
+            );
+            actions.status_pending = true;
+            actions.settle(Ok(Outcome::LinearStatus {
+                source: Source::Unavailable,
+                identity: Identity::Unknown,
+            }));
+            actions.check(tx, false);
+            assert_eq!(checks.load(Ordering::SeqCst), 0);
+            actions.check(tx, true);
+            assert_eq!(checks.load(Ordering::SeqCst), 1);
+        });
     }
 }
