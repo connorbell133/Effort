@@ -5808,6 +5808,11 @@ fn project_lead_is_a_separate_exact_conversation_and_dashboard_hides_the_owner_i
         s.sidebar.show = Some(crate::sidebar::Show::NeedsYou);
         s.sidebar.folded_bursts.insert(lead.session_target());
     });
+    assert_eq!(
+        read(&mut rt, |s| s.sidebar_result_targets()),
+        vec![lead.clone(), lead.session_target()]
+    );
+    rt.frame(0.0);
     let nodes = tree(&rt);
     assert_eq!(
         node(&nodes, &lead.key("worker")).unwrap()["name"],
