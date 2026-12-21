@@ -221,8 +221,7 @@ impl Adapter {
         self.state.close();
     }
 
-    /// A caller invokes this only on explicit Check again. No subprocess starts on
-    /// open or on a second click while the first read is pending.
+    /// Start a readiness read. No subprocess starts on open or while another read is pending.
     pub fn refresh(
         &mut self,
         found: Found,

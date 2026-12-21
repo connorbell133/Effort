@@ -37,7 +37,7 @@ import { authorizeTerminalAttach } from "./terminalAttach.ts";
 import { lookupRunWindow } from "./runWindow.ts";
 import { callerBurstCheckInput, callerBurstCreateInput, callerBurstResolveInput, callerBurstSelection } from "./callerBurst.ts";
 import { traceOperation } from "../node/telemetry.ts";
-import { openEngineConnection, socketAccepts, type EngineConnection } from "../node/engineLifecycle.ts";
+import { openEngineConnection, ownerPath, socketAccepts, type EngineConnection } from "../node/engineLifecycle.ts";
 import { awaitServeLease, recordServeOwner, recoverStaleOwner } from "../node/serveLock.ts";
 import { manageLaunchAgent } from "./launchAgent.ts";
 export { plist } from "./launchAgent.ts";
@@ -1047,6 +1047,8 @@ export async function serveCommand(args: string[]) {
   });
   if (!owned) return;
   if ("instead" in owned) return relay(owned.instead);
+  const toolPath = ownerPath(process.env.PATH);
+  if (toolPath !== undefined) process.env.PATH = toolPath;
   const { lease } = owned;
   recordServeOwner("starting");
   const writers = new Set<Callback>(),

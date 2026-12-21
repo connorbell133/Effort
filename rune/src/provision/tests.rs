@@ -754,6 +754,7 @@ fn recent_directories_follow_live_local_boards_and_can_be_picked_without_launchi
                 project_name: None,
                 last_activity: None,
                 project_lead: false,
+                project_lead_generation: 0,
                 live: name != "Parked",
             });
             s.dashboard.homes.insert((host, name), home);

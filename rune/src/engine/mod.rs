@@ -256,6 +256,7 @@ pub struct SessionRow {
     pub project_name: Option<String>,
     pub last_activity: Option<String>,
     pub project_lead: bool,
+    pub project_lead_generation: u64,
     pub signals: ProjectSignals,
 }
 
@@ -1917,6 +1918,7 @@ fn sessions(result: &Value) -> Option<(Vec<SessionRow>, HashSet<String>)> {
                 project_name: string(&s["projectName"]),
                 last_activity: string(&s["last_activity"]),
                 project_lead: s["isProjectLead"] == true,
+                project_lead_generation: s["projectLeadGeneration"].as_u64().unwrap_or_default(),
                 signals: ProjectSignals::from_portfolio(s),
             })
         })

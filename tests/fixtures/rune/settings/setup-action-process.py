@@ -2,6 +2,7 @@
 import json
 import pathlib
 import sys
+import time
 
 root = pathlib.Path(__file__).parent
 ops = ["hello", "linear.status", "linear.save", "linear.remove", "linear.refresh", "terminal.preview", "terminal.open"]
@@ -26,8 +27,13 @@ for line in sys.stdin:
     if op == "hello":
         reply(id, ok={"protocol": 1, "ops": ops})
     elif op == "linear.status":
-        reply(id, ok={"state": "linear-status", "source": "saved" if saved else "none",
-                      "identity": "ready" if saved else "optional"})
+        if (root / "linear-unavailable").exists():
+            while not (root / "linear-release").exists():
+                time.sleep(.01)
+            reply(id, ok={"state": "linear-status", "source": "unavailable", "identity": "unknown"})
+        else:
+            reply(id, ok={"state": "linear-status", "source": "saved" if saved else "none",
+                          "identity": "ready" if saved else "optional"})
     elif op == "linear.save":
         candidate = sys.stdin.readline().rstrip("\n")
         if candidate != "fixture-credential-never-record":

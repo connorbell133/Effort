@@ -581,26 +581,31 @@ fn project_page(s: &Shell, project: &ProjectRef, lead: bool, narrow: bool, p: &P
         body = body
             .child(
                 text(name.to_owned())
+                    .key("project-lead-heading")
                     .font(BASE_SEMIBOLD)
                     .color(p.fg)
                     .role("heading"),
             )
             .child(
                 text(format!("{} · {}", project.root, project.host))
+                    .key("project-lead-location")
                     .font(XS)
                     .color(p.muted)
                     .wrap(),
             );
-        if let Some(member) = members
-            .iter()
-            .find(|member| member.project_lead && member.live)
-        {
-            let target = Target::session(&member.host, &member.name);
+        if let Some((member, block)) = s.current_project_lead(project).and_then(|member| {
+            let session = s.nav.session(&member.host, &member.name)?;
+            Some((member, s.team_lead_worker(session)?))
+        }) {
+            let target = Target::worker(&member.host, &member.name, &block.id);
             body = body.child(
                 action(
                     "project-lead-open",
                     "Open Team Lead",
-                    format!("Open {} on host {}.", member.label, member.host),
+                    format!(
+                        "Open the Team Lead for {} (worker {}) on host {}.",
+                        name, block.id, member.host
+                    ),
                     true,
                     p,
                 )
@@ -631,6 +636,7 @@ fn project_page(s: &Shell, project: &ProjectRef, lead: bool, narrow: bool, p: &P
         let lead = project.clone();
         body = body.child(
             row()
+                .key("project-dashboard-actions")
                 .gap(8.0)
                 .child(
                     action(
@@ -685,6 +691,7 @@ fn project_page(s: &Shell, project: &ProjectRef, lead: bool, narrow: bool, p: &P
         if rows.is_empty() {
             rows.push(
                 text("No named efforts yet.")
+                    .key("project-named-efforts-empty")
                     .font(SM)
                     .color(p.muted)
                     .padding(16.0),

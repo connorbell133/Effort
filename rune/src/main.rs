@@ -418,6 +418,14 @@ fn shell() -> AppSpec<Shell> {
     }
 }
 
+fn app() -> rune::App<Shell> {
+    // Keep AppKit's standard titled window above the content, including native controls and drag behavior.
+    rune::App::new(shell()).chrome(rune::Chrome {
+        full_size_content: false,
+        ..rune::Chrome::DEFAULT
+    })
+}
+
 fn main() {
     let mut args = std::env::args_os().skip(1);
     if args
@@ -428,9 +436,7 @@ fn main() {
     }
     // Rune handles windowed launch and headless CLI flags from the same app specification.
     // Chromium's page text, which Effort's renderer is, measures closest to unsmoothed glyphs.
-    rune::App::new(shell())
-        .font_smoothing(rune::FontSmoothing::Off)
-        .run();
+    app().font_smoothing(rune::FontSmoothing::Off).run();
 }
 
 #[cfg(test)]

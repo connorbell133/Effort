@@ -17,7 +17,7 @@ fn window() -> Runtime<Shell> {
 }
 
 pub(crate) fn window_sized(size: (f32, f32)) -> Runtime<Shell> {
-    let mut rt = rune::App::new(shell()).headless_runtime(size, Env::new(false, 1.0));
+    let mut rt = app().headless_runtime(size, Env::new(false, 1.0));
     rt.frame(0.0);
     rt
 }
@@ -644,6 +644,13 @@ fn assert_rects(rt: &Runtime<Shell>, expected: &[(&str, [f32; 4])]) {
     assert!(wrong.is_empty(), "(key, React, Rune): {wrong:#?}");
 }
 
+#[test]
+fn native_chrome_is_outside_the_content_viewport() {
+    let rt = window_sized((960.0, 600.0));
+    assert_eq!(rt.chrome_insets(), rune::ChromeInsets::default());
+    assert_eq!(rect(&rt, "effort-shell"), [0.0, 0.0, 960.0, 600.0]);
+}
+
 /// Rects measured in the React renderer at 960 × 600 and 1280 × 800, scale 1, with the same
 /// fixture and the open worker's row focused (the evidence folder's `eft-parity-react-*.json`),
 /// at Electron's macOS sidebar width: 272, not the browser's 256 (EFT-379). Every row in the
@@ -660,9 +667,17 @@ fn matches_the_renderer_geometry() {
         &rt,
         &[
             ("sidebar", [0.0, 0.0, 272.0, 600.0]),
-            // Electron measured live: `--workspace-titlebar-control-size` is 28 from `sm`.
+            // The standard native titlebar is outside the viewport.
             ("sidebar-toggle", [10.0, 12.0, 28.0, 28.0]),
             ("wordmark", [50.0, 16.0, 5089.0 * 20.0 / 1495.0, 20.0]),
+            (
+                "history-back",
+                [54.0 + 5089.0 * 20.0 / 1495.0, 12.0, 28.0, 28.0],
+            ),
+            (
+                "history-forward",
+                [82.0 + 5089.0 * 20.0 / 1495.0, 12.0, 28.0, 28.0],
+            ),
             ("project-scope", [8.0, 60.0, 255.0, 32.0]),
             // The actual EFT-384 Electron reference input: h-8 wrapper, 21pt text field.
             ("sidebar-search", [40.0, 101.5, 183.0, 21.0]),
@@ -1709,7 +1724,7 @@ fn the_inbox_is_styled_as_the_renderers() {
             actionable: true,
         })
         .collect();
-    let mut rt = rune::App::new(shell()).headless_runtime((1280.0, 800.0), Env::new(true, 1.0));
+    let mut rt = app().headless_runtime((1280.0, 800.0), Env::new(true, 1.0));
     rt.frame(0.0);
     let p = theme::Palette::new(true);
     rt.update(move |s, _| {
@@ -4186,6 +4201,88 @@ fn dashboard_burst_checks_the_original_effort_and_requires_an_explicit_launch() 
 }
 
 #[test]
+fn long_sweep_preview_scrolls_between_the_pinned_heading_and_actions() {
+    let height = 360.0;
+    let mut rt = observed((720.0, height));
+    let atlas = Target::session("local", "atlas");
+    let body = atlas.key("sweep-body");
+    let title = atlas.key("sweep-title");
+    let footer = atlas.key("sweep-footer");
+    let confirm = atlas.key("sweep-confirm");
+    let cancel = atlas.key("sweep-cancel");
+    let dialog = atlas.key("sweep-dialog");
+    let first = model::item_key("sweep-pick", &atlas, &format!("{:064x}", 1));
+    rt.update(|s, tx| {
+        s.open(atlas.clone(), tx);
+        s.dashboard.live = true;
+        assert!(
+            s.dashboard
+                .open_upkeep(&atlas, crate::dashboard::Upkeep::Sweep)
+        );
+        s.dashboard.previewed_upkeep(
+            "local",
+            "atlas",
+            None,
+            "sweep",
+            (1..=45)
+                .map(|i| format!("would retire Worker {i}"))
+                .collect(),
+            (1..=45)
+                .map(|i| engine::PreviewResource {
+                    id: format!("{i:064x}"),
+                    fingerprint: "a".repeat(64),
+                    label: format!("Worker {i}"),
+                    skip_key: Some(format!("Worker {i}")),
+                })
+                .collect(),
+        );
+    });
+    rt.frame(0.0);
+    rt.settle_all();
+    rt.frame(0.0);
+    let popup = rect(&rt, &dialog);
+    let heading = rect(&rt, &title);
+    let actions = rect(&rt, &footer);
+    let scroll = rect(&rt, &body);
+    assert!(
+        popup[1] >= 15.0 && popup[1] + popup[3] <= height - 15.0,
+        "dialog clipped {popup:?}"
+    );
+    assert!(heading[1] >= popup[1] && heading[1] + heading[3] <= scroll[1]);
+    assert!(scroll[1] + scroll[3] <= actions[1] + 0.1);
+    assert!(
+        actions[1] + actions[3] <= height,
+        "footer clipped: popup {popup:?}, heading {heading:?}, scroll {scroll:?}, footer {actions:?}"
+    );
+    for key in [&confirm, &cancel] {
+        let bounds = rect(&rt, key);
+        assert!(bounds[1] >= actions[1] && bounds[1] + bounds[3] <= actions[1] + actions[3]);
+    }
+    assert!(rt.scroll_max_f64(&body).unwrap().1 > 1000.0);
+    let nodes = tree(&rt);
+    assert_eq!(node(&nodes, &body).unwrap()["name"], "Sweep preview");
+    assert!(
+        node(&nodes, &body).unwrap()["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|action| action == "scroll-down")
+    );
+    assert_eq!(node(&nodes, &confirm).unwrap()["name"], "Sweep 45");
+    act(&mut rt, &first, Action::Click);
+    assert_eq!(node(&tree(&rt), &confirm).unwrap()["name"], "Sweep 44");
+    act(&mut rt, &body, Action::ScrollDown);
+    rt.settle_all();
+    rt.frame(0.0);
+    assert!(rt.scroll_offset_f64(&body).unwrap().1 > 0.0);
+    assert_eq!(rect(&rt, &title), heading);
+    assert_eq!(rect(&rt, &footer), actions);
+    assert_eq!(node(&tree(&rt), &confirm).unwrap()["name"], "Sweep 44");
+    act(&mut rt, &cancel, Action::Click);
+    assert!(node(&tree(&rt), &dialog).is_none());
+}
+
+#[test]
 fn grouped_upkeep_dialog_geometry_matches_the_recorded_reference_fixture() {
     // Same synthetic lines as the paired real-renderer recording (1280x800 points).
     let log = std::env::temp_dir().join(format!("rune-upkeep-geometry-{}", std::process::id()));
@@ -5521,7 +5618,7 @@ for line in sys.stdin:
     // the original draft remains available for the human to send explicitly.
     rt.update(|s, _| s.apply(vec![
         engine::Update::Sessions {host:"studio".into(),sessions:vec![engine::SessionRow {
-            id:"Alias".into(),label:Some("Shared label".into()),effort:true,live:true,project:None,project_name:None,last_activity:None,project_lead:false,signals:Default::default(),
+            id:"Alias".into(),label:Some("Shared label".into()),effort:true,live:true,project:None,project_name:None,last_activity:None,project_lead:false,project_lead_generation:0,signals:Default::default(),
         }]},
         engine::Update::Workers { host:"studio".into(),session:"Alias".into(),rows:engine::Rows {
             workers:vec![engine::WorkerRow { id:"block:worker".into(),name:"Worker A".into(),state:"idle".into(),accepted:false,unfinished:false,since:None,role:Some("agent".into()),harness:None,transcript:false,cwd:None }],
@@ -5756,6 +5853,264 @@ fn sidebar_project_scope_is_host_qualified_and_uses_portfolio_identity() {
     assert!(node(&nodes, "session:studio:atlas").is_some());
     assert!(node(&nodes, "session:local:atlas").is_none());
     assert!(node(&nodes, "session:local:scratch").is_none());
+}
+
+#[test]
+fn project_lead_is_a_separate_exact_conversation_and_dashboard_hides_the_owner_id() {
+    let mut rt = observed((1100.0, 700.0));
+    let project_key = r#"["local","/fixture/app"]"#;
+    let effort = "App-lead-internal-2";
+    let lead = Target::worker("local", effort, "a");
+    let burst = Target::worker("local", effort, "b");
+    rt.update(|s, _| {
+        let session = s
+            .nav
+            .sessions
+            .iter_mut()
+            .find(|session| session.host == "local" && session.id == "atlas")
+            .unwrap();
+        session.id = effort.into();
+        session.name = effort.into();
+        session.label = Some("App lead-internal-2".into());
+        session.workers[0].role = Some("orchestrator".into());
+        let mut home = s
+            .dashboard
+            .homes
+            .remove(&("local".into(), "atlas".into()))
+            .unwrap();
+        home.name = effort.into();
+        home.orchestrator = Some("a".into());
+        s.dashboard
+            .homes
+            .insert(("local".into(), effort.into()), home);
+        s.dashboard.listed(
+            "local",
+            &[engine::SessionRow {
+                id: effort.into(),
+                label: Some("App lead-internal-2".into()),
+                effort: true,
+                live: true,
+                project: Some(project_key.into()),
+                project_name: Some("App".into()),
+                last_activity: None,
+                project_lead: true,
+                project_lead_generation: 2,
+                signals: Default::default(),
+            }],
+        );
+        s.sidebar.scope = Some(crate::sidebar::Scope::Project {
+            host: "local".into(),
+            key: project_key.into(),
+        });
+        s.sidebar.show = Some(crate::sidebar::Show::NeedsYou);
+        s.sidebar.folded_bursts.insert(lead.session_target());
+    });
+    assert_eq!(
+        read(&mut rt, |s| s.sidebar_result_targets()),
+        vec![lead.clone(), lead.session_target()]
+    );
+    rt.frame(0.0);
+    let nodes = tree(&rt);
+    assert_eq!(
+        node(&nodes, &lead.key("worker")).unwrap()["name"],
+        "Team Lead"
+    );
+    let description = node(&nodes, &lead.key("worker")).unwrap()["description"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(description.contains("(worker a)") && description.contains("for App on host local"));
+    assert!(node(&nodes, "worker:studio:atlas:a").is_none());
+    assert_eq!(
+        node(&nodes, &lead.session_target().key("session")).unwrap()["name"],
+        "Dashboard"
+    );
+    assert!(node(&nodes, &burst.key("worker")).is_none());
+    let menu = node(&nodes, &lead.session_target().key("row-menu")).unwrap();
+    assert_eq!(menu["name"], "Team Lead: actions");
+    assert!(menu["description"].as_str().unwrap().contains(effort));
+    let collapse = node(&nodes, &lead.session_target().key("collapse")).unwrap();
+    assert!(collapse["name"].as_str().unwrap().ends_with("Team Lead"));
+    assert_eq!(
+        read(&mut rt, |s| s.sidebar_result_targets()),
+        vec![lead.clone(), lead.session_target()]
+    );
+    act(&mut rt, &lead.key("worker"), Action::Click);
+    let nodes = tree(&rt);
+    assert_eq!(
+        node(&nodes, "conversation-title").unwrap()["name"],
+        "Team Lead"
+    );
+    assert_eq!(
+        node(&nodes, "conversation-subtitle").unwrap()["name"],
+        "App · local"
+    );
+    assert_eq!(
+        node(&nodes, &lead.key("composer")).unwrap()["name"],
+        "Message Team Lead"
+    );
+    assert_eq!(
+        read(&mut rt, |s| s.nav.open_target().cloned()),
+        Some(lead.clone())
+    );
+    act(
+        &mut rt,
+        &lead.session_target().key("session"),
+        Action::Click,
+    );
+    assert!(read(
+        &mut rt,
+        |s| matches!(&s.nav.selection, Selection::Project(project, false) if project.host == "local" && project.root == "/fixture/app")
+    ));
+    act(&mut rt, &lead.key("worker"), Action::Click);
+    assert_eq!(
+        read(&mut rt, |s| s.nav.open_target().cloned()),
+        Some(lead.clone())
+    );
+    let nodes = tree(&rt);
+    assert_eq!(
+        node(&nodes, "conversation-title").unwrap()["name"],
+        "Team Lead"
+    );
+    assert_eq!(
+        node(&nodes, &lead.key("composer")).unwrap()["name"],
+        "Message Team Lead"
+    );
+    act(
+        &mut rt,
+        &lead.session_target().key("row-menu"),
+        Action::Click,
+    );
+    assert_eq!(
+        node(&tree(&rt), &lead.session_target().key("row-menu-popup")).unwrap()["name"],
+        "Team Lead: actions"
+    );
+    press(&mut rt, Key::Escape);
+    act(&mut rt, "sidebar-search", Action::Focus);
+    press(&mut rt, Key::Text("Team Lead".into()));
+    assert_eq!(read(&mut rt, |s| s.sidebar_first_result()), Some(lead));
+}
+
+#[test]
+fn project_without_live_lead_keeps_scoped_team_lead_and_dashboard_shortcuts() {
+    let mut rt = observed((1100.0, 700.0));
+    let project_key = r#"["local","/fixture/app"]"#;
+    let scope = Target::session("local", project_key);
+    let make_listing = |id: &str, key: &str, live, lead| engine::SessionRow {
+        id: id.into(),
+        label: Some(id.into()),
+        effort: true,
+        live,
+        project: Some(key.into()),
+        project_name: Some("App".into()),
+        last_activity: None,
+        project_lead: lead,
+        project_lead_generation: 1,
+        signals: Default::default(),
+    };
+    rt.update(|s, _| {
+        s.dashboard.listed(
+            "local",
+            &[
+                make_listing("atlas", project_key, true, false),
+                make_listing("stopped-lead", project_key, false, true),
+            ],
+        );
+        s.dashboard.listed(
+            "studio",
+            &[make_listing(
+                "atlas",
+                r#"["studio","/fixture/app"]"#,
+                true,
+                false,
+            )],
+        );
+        s.sidebar.scope = Some(crate::sidebar::Scope::Project {
+            host: "local".into(),
+            key: project_key.into(),
+        });
+    });
+    rt.frame(0.0);
+    let nodes = tree(&rt);
+    let lead_key = scope.key("project-team-lead");
+    let dashboard_key = scope.key("project-dashboard");
+    let lead = node(&nodes, &lead_key).unwrap();
+    assert_eq!(lead["name"], "Team Lead");
+    let description = lead["description"].as_str().unwrap();
+    assert!(
+        description.contains("recover the Team Lead for App")
+            && description.contains(project_key)
+            && description.contains("host local")
+    );
+    assert_eq!(node(&nodes, &dashboard_key).unwrap()["name"], "Dashboard");
+    assert!(node(&nodes, "session:local:atlas").is_some());
+    assert!(node(&nodes, "session:studio:atlas").is_none());
+    act(&mut rt, &dashboard_key, Action::Click);
+    assert!(read(
+        &mut rt,
+        |s| matches!(&s.nav.selection, Selection::Project(project, false) if project.host == "local" && project.key == project_key)
+    ));
+    act(&mut rt, &lead_key, Action::Click);
+    assert!(read(
+        &mut rt,
+        |s| matches!(&s.nav.selection, Selection::Project(project, true) if project.host == "local" && project.key == project_key)
+    ));
+    assert!(node(&tree(&rt), "project-lead-start").is_some());
+    act(&mut rt, &dashboard_key, Action::Click);
+    act(&mut rt, "sidebar-search", Action::Focus);
+    press(&mut rt, Key::Text("Team Lead".into()));
+    let nodes = tree(&rt);
+    assert!(node(&nodes, &lead_key).is_some());
+    assert!(node(&nodes, "sidebar-no-matches").is_none());
+    press(&mut rt, Key::Enter);
+    assert!(read(
+        &mut rt,
+        |s| matches!(&s.nav.selection, Selection::Project(project, true) if project.host == "local" && project.key == project_key)
+    ));
+
+    // Electron keeps non-archived efforts even when their Rex sessions have stopped.
+    rt.update(|s, _| {
+        s.dashboard.listed(
+            "local",
+            &[
+                make_listing("atlas", project_key, false, false),
+                make_listing("stopped-lead", project_key, false, true),
+            ],
+        );
+        s.nav
+            .sessions
+            .retain(|session| session.host != "local" || session.id != "atlas");
+    });
+    rt.frame(0.0);
+    act(&mut rt, "project-scope", Action::Click);
+    let picker_key = format!("project-open:{}", serde_json::json!(["local", project_key]));
+    assert!(node(&tree(&rt), &picker_key).is_some());
+    act(&mut rt, &picker_key, Action::Click);
+    let nodes = tree(&rt);
+    assert!(node(&nodes, &lead_key).is_some());
+    assert!(node(&nodes, &dashboard_key).is_some());
+    assert!(node(&nodes, "session:local:atlas").is_none());
+    act(&mut rt, &lead_key, Action::Click);
+    assert!(read(
+        &mut rt,
+        |s| matches!(&s.nav.selection, Selection::Project(project, true) if project.host == "local" && project.key == project_key)
+    ));
+
+    // Once every retained effort is archived, it no longer supplies a project shortcut.
+    rt.update(|s, _| {
+        for row in s
+            .dashboard
+            .portfolio
+            .iter_mut()
+            .filter(|row| row.host == "local")
+        {
+            row.signals.archived = true;
+        }
+    });
+    rt.frame(0.0);
+    assert!(node(&tree(&rt), &lead_key).is_none());
+    act(&mut rt, "project-scope", Action::Click);
+    assert!(node(&tree(&rt), &picker_key).is_none());
 }
 
 #[test]
@@ -6592,7 +6947,7 @@ fn live_file_opens_only_discovered_text_for_the_selected_conversation() {
         ((960.0, 640.0), false),
         ((1280.0, 800.0), true),
     ] {
-        let mut rt = rune::App::new(shell()).headless_runtime(size, Env::new(dark, 1.0));
+        let mut rt = app().headless_runtime(size, Env::new(dark, 1.0));
         rt.frame(0.0);
         let p = theme::Palette::new(dark);
         rt.update(|s, _| {

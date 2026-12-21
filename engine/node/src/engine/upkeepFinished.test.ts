@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 
 const root = mkdtempSync(join(tmpdir(), "effort-finished-retire-"));
@@ -11,6 +12,8 @@ const { defaults, loadState, updateState, workLockPath, acquireLock, advanceWork
 const { engineCapabilities, validateEngineRequest } = await import("../shared/engineProtocol.ts");
 const { linearCredential } = await import("../node/linearCredential.ts");
 const { previewUpkeep, applyUpkeep } = await import("./upkeepOperation.ts");
+const { sweep } = await import("./upkeep.ts");
+const { UpkeepPlan } = await import("./upkeepPlan.ts");
 const guarded = { effort: "Fixture", action: "retire" as const, block: "block:target", exactBlock: true, finishedOnly: true as const };
 const receipt = [{ id: "a".repeat(64), fingerprint: "b".repeat(64) }];
 test.after(() => rmSync(root, { recursive: true, force: true }));
@@ -44,7 +47,7 @@ function fixture(t: test.TestContext) {
   t.mock.method(linearCredential, "read", async () => undefined);
   const state = join(dir, "state", "state.json");
   const cfg = { ...defaults, name: "Fixture", session: "Fixture", state, archive: join(dir, "archive"),
-    _path: join(dir, "fixture.json"), repos: ["fixture/repo"], orchestrator: "lead" };
+    _path: join(dir, "fixture.json"), repos: ["fixture/repo"], orchestrator: "lead", pr_poll_seconds: defaults.pr_poll_seconds };
   const worker = (id: string, name = "DEV-77", status = "done", pid = 12) => ({
     block: { block_id: id, creator_name: "com.superlogical.terminal", label: "Workers/" + name, placement: "detached" },
     status: { records: [{ app: "claude", state: status, updated_at: "2026-12-16T05:00:00Z" }] },
@@ -179,6 +182,113 @@ test("Finished works for an exact agent in an unconfigured plain Rex session", a
   const result = await applyUpkeep(plain, guarded, confirmed);
   assert.deepEqual(result.resources.map(row => row.status), ["applied"]);
   assert.deepEqual(f.closes().map(args => args.at(-1)), [guarded.block]);
+});
+
+test("Sweep retains live workers and cleans only gone records when GitHub is unavailable", async t => {
+  const f = fixture(t);
+  f.cfg.pr_poll_seconds = 0;
+  const gone = "block:gone";
+  updateState(f.cfg, st => {
+    st.spawned[gone] = { name: "Gone", dir: "/nonexistent-effort-fixture" };
+  });
+  f.setPRs("unavailable");
+  const request = { effort: "Fixture", action: "sweep" as const };
+  const preview = await previewUpkeep(f.cfg, request);
+  assert.ok(preview.lines.some(line => line.includes("GitHub PR status could not be verified")));
+  assert.ok(preview.lines.some(line => line.includes("would forget 1 finished burst: Gone")));
+  assert.deepEqual(preview.resources.map(row => row.label), ["Gone"]);
+  assert.ok(loadState(f.cfg).spawned[gone], "preview preserves the saved record");
+  const result = await applyUpkeep(f.cfg, request, preview.resources.map(({ id, fingerprint }) => ({ id, fingerprint })));
+  assert.ok(result.lines.some(line => line.includes("GitHub PR status could not be verified")));
+  assert.deepEqual(result.resources.filter(row => row.status === "applied").map(row => row.label), ["Gone"]);
+  assert.deepEqual(f.closes(), []);
+  assert.equal(loadState(f.cfg).spawned[gone], undefined);
+  assert.ok(loadState(f.cfg).archived[gone], "cleanup preserves the archived record");
+});
+
+test("a later per-repository GitHub failure does not block independent Sweep records", async t => {
+  const f = fixture(t);
+  f.cfg.pr_poll_seconds = 0;
+  const protocol = process.env.GIT_ALLOW_PROTOCOL;
+  process.env.GIT_ALLOW_PROTOCOL = "file";
+  t.after(() => { if (protocol === undefined) delete process.env.GIT_ALLOW_PROTOCOL; else process.env.GIT_ALLOW_PROTOCOL = protocol; });
+  const checkout = join(dirname(f.cfg._path), "checkout");
+  const worktree = join(dirname(checkout), "worktree");
+  execFileSync("git", ["init", "-q", "-b", "main", checkout]);
+  execFileSync("git", ["-C", checkout, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-qm", "one"]);
+  execFileSync("git", ["-C", checkout, "remote", "add", "origin", "https://github.com/fixture/sweep-expired.git"]);
+  execFileSync("git", ["-C", checkout, "update-ref", "refs/remotes/origin/main", "HEAD"]);
+  execFileSync("git", ["-C", checkout, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+  execFileSync("git", ["-C", checkout, "branch", "-q", "--set-upstream-to=origin/main", "main"]);
+  execFileSync("git", ["-C", checkout, "worktree", "add", "-q", "-b", "topic", worktree]);
+  const tip = execFileSync("git", ["-C", worktree, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  const gone = "block:gone";
+  updateState(f.cfg, st => { st.spawned[gone] = { name: "Gone", dir: checkout }; });
+  f.setPRs("unavailable");
+  const d = { sid: "session:fixture", blocks: [], retire: [], workSources: { github: "ready" } };
+  const plan = new UpkeepPlan("fixture");
+  await sweep(f.cfg, d, plan);
+  assert.ok(plan.preview.lines.some(line => line.includes("kept " + worktree + ": GitHub PR status could not be verified")));
+  assert.ok(plan.preview.lines.includes("would update " + checkout + " (main)"));
+  assert.deepEqual(plan.preview.resources.map(row => row.label), [checkout, checkout, "Gone"]);
+  assert.ok(loadState(f.cfg).spawned[gone]);
+
+  // A successful per-repo read proves removal eligibility, but an expired cache fallback does not.
+  f.cfg.pr_poll_seconds = 1;
+  f.setPRs([{ ...f.openPR, state: "MERGED", isDraft: false, headRefOid: tip, repository: { nameWithOwner: "fixture/sweep-expired" } }]);
+  const available = new UpkeepPlan("fixture");
+  await sweep(f.cfg, d, available);
+  assert.ok(available.preview.resources.some(row => row.label === worktree));
+  const cacheDir = join(root, "state", ".pr-cache");
+  let expired = 0;
+  for (const file of readdirSync(cacheDir)) {
+    const path = join(cacheDir, file), entry = JSON.parse(readFileSync(path, "utf8"));
+    if (!entry.q.includes("repo:fixture/sweep-expired")) continue;
+    writeFileSync(path, JSON.stringify({ ...entry, at: 0 }));
+    expired++;
+  }
+  assert.ok(expired > 0);
+  f.setPRs("unavailable");
+  const stale = new UpkeepPlan("fixture");
+  await sweep(f.cfg, d, stale);
+  assert.deepEqual(stale.preview.resources.map(row => row.label), [checkout, checkout, "Gone"]);
+  assert.ok(stale.preview.lines.some(line => line.includes("kept " + worktree + ": GitHub PR status could not be verified")));
+
+  const confirmed = new UpkeepPlan("fixture", available.preview.resources);
+  await sweep(f.cfg, d, confirmed);
+  const result = confirmed.finish();
+  assert.ok(result.resources.some(row => row.label === worktree && row.status === "stale"));
+  assert.ok(result.resources.some(row => row.label === checkout && row.status === "failed" && row.reason?.includes("fetch did not finish")));
+  assert.deepEqual(result.resources.filter(row => row.status === "applied").map(row => row.label), ["Gone"]);
+  assert.ok(existsSync(worktree));
+  assert.equal(execFileSync("git", ["-C", checkout, "rev-parse", "refs/heads/topic"], { encoding: "utf8" }).trim(), tip);
+  assert.equal(execFileSync("git", ["-C", checkout, "rev-parse", "HEAD"], { encoding: "utf8" }).trim(), tip);
+});
+
+test("Sweep can offer an independent main checkout update without a PR lookup", async t => {
+  const f = fixture(t);
+  const checkout = join(dirname(f.cfg._path), "checkout");
+  execFileSync("git", ["init", "-qb", "main", checkout]);
+  execFileSync("git", ["-C", checkout, "remote", "add", "origin", "https://github.com/fixture/repo.git"]);
+  f.setPRs("unavailable");
+  const d = { sid: "session:fixture", blocks: [{ id: "block:lead", cwd: checkout }], retire: [], workSources: { github: "unavailable" } };
+  const plan = new UpkeepPlan("fixture");
+  await sweep(f.cfg, d, plan);
+  assert.equal(plan.preview.lines.some(line => line.includes("GitHub PR status could not be verified")), false);
+  assert.deepEqual(plan.preview.resources.map(row => row.label), [checkout]);
+});
+
+test("Sweep accepts a supplied retirement snapshot but keeps a worker with stale PR evidence", async t => {
+  const f = fixture(t);
+  const worker = { id: "block:target", name: "DEV-77", role: "agent", state: "idle", cwd: "" };
+  const d = { sid: "session:fixture", blocks: [worker], retire: [worker] };
+  const supplied = new UpkeepPlan("fixture");
+  await sweep(f.cfg, d, supplied);
+  assert.deepEqual(supplied.preview.resources.map(row => row.label), [worker.name]);
+  const stale = new UpkeepPlan("fixture");
+  await sweep(f.cfg, { ...d, workSources: { github: "stale" } }, stale);
+  assert.deepEqual(stale.preview.resources, []);
+  assert.ok(stale.preview.lines.some(line => line.includes("GitHub PR status could not be verified")));
 });
 
 test("Finished never closes while another owner operation holds its exact work lock", async t => {

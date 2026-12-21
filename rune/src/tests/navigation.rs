@@ -527,6 +527,7 @@ fn a_narrow_window_opens_the_sidebar_as_a_drawer() {
     let drawer = node(&nodes, "sidebar").expect("the drawer opens");
     assert_eq!(drawer["role"], "dialog", "{drawer}");
     assert_eq!(rect(&rt, "sidebar"), [0.0, 0.0, 755.0, 600.0]);
+    assert_eq!(rect(&rt, "sidebar-toggle"), [10.0, 12.0, 28.0, 28.0]);
     assert_eq!(rect(&rt, "sheet-backdrop"), [0.0, 0.0, 767.0, 600.0]);
     assert_eq!(focused(&rt).as_deref(), Some("sidebar-toggle"));
     assert!(has_state(&toggle(&rt), "checked"));
@@ -538,6 +539,7 @@ fn a_narrow_window_opens_the_sidebar_as_a_drawer() {
 
     press(&mut rt, Key::Escape);
     assert!(node(&tree(&rt), "sidebar").is_none());
+    assert_eq!(rect(&rt, "sidebar-toggle"), [10.0, 12.0, 28.0, 28.0]);
     assert_eq!(focused(&rt).as_deref(), Some("sidebar-toggle"));
 
     command(&mut rt, 'b');
@@ -585,6 +587,7 @@ fn the_drawer_breakpoint_follows_the_laid_out_width() {
             "{width} at {scale}"
         );
         // `sm` (640 laid-out points) and up the toggle is 28 at x10, below it 32 at x8.
+        // Native traffic lights occupy their own row outside the content viewport.
         let toggle = if width / scale >= 640.0 {
             [10.0, 12.0, 28.0, 28.0]
         } else {

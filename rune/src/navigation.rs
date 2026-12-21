@@ -173,6 +173,8 @@ impl Shell {
                 if s.sidebar.drawer_open {
                     s.close_drawer(tx);
                 } else {
+                    // The same toggle moves inside the modal; retire its old layer at once.
+                    tx.instant();
                     s.sidebar.drawer_open = true;
                 }
                 return;
@@ -196,6 +198,8 @@ impl Shell {
     /// dialog returns it to its trigger.
     pub fn close_drawer(&mut self, tx: &mut Tx) {
         if std::mem::take(&mut self.sidebar.drawer_open) {
+            // The modal toggle and the returned window toggle must never coexist.
+            tx.instant();
             self.menu = None;
             self.sidebar.scope_menu = false;
             self.sidebar.bursts_menu = None;

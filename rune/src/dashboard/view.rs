@@ -1441,7 +1441,7 @@ fn lane_row(
 /// `UpkeepDialog` for Archive effort: the engine's preview in the app's words, what it leaves on
 /// disk, and the confirmation it binds. Confirm's description names exactly what it sends, or why
 /// the preview confirms nothing now; what came of it is this dialog's effort's alone.
-pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
+pub fn archive_dialog(s: &Shell, p: &Palette, height: f32) -> Option<El> {
     if let Some(batch) = super::retire_batch::dialog(s, p) {
         return Some(batch);
     }
@@ -1478,6 +1478,9 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
         })
         .w(512.0)
         .max_w_frac(0.9)
+        .min_h(0.0)
+        // DialogViewport's 16pt top and bottom padding bounds even the longest preview.
+        .max_h((height - 32.0).max(0.0))
         .radius(16.0)
         // The footer's fill follows the popup's rounded corners (`sm:rounded-b-[…]`).
         .clip_rounded(16.0)
@@ -1489,14 +1492,30 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
         .box_shadow(popup_shadow(p));
     // DialogHeader's gap-2, text-xl/leading-snug, then its 12pt bottom padding plus
     // DialogPanel's 4pt top padding. The footer contributes its real 1pt top border.
-    let header = col().gap(8.0)
+    let header = col().px(24.0).pt(24.0).pb(12.0).gap(8.0).shrink_by(0.0)
         .child(text(action_title).key(dialog_key(target,action,"title")).role("heading")
             .font(rune::tok::TextStyle::new(20.0, 600.0).lh(27.5)).color(p.fg))
         .child(
             text(match action { Upkeep::Archive => "Write the final handoff, keep every block's chat in the archive and kill the Rex session (if it is still there). This ends every block in it and is not undone. The effort moves to Archived in the sidebar, its chats still readable. Its worktrees, branches and config file stay on disk, listed below.", Upkeep::Sweep => "Clear finished work: retire done blocks, remove merged worktrees and branches, update checkouts.", Upkeep::Retire => "Close blocks that are done.", Upkeep::Doctor => "What is broken in this effort." })
                 .key(dialog_key(target,action,"description")).font(SM).color(p.muted).wrap(),
         );
-    let mut panel = col().padding(24.0).gap(16.0).child(header);
+    let frame = frame.child(header);
+    let mut panel = col().px(24.0).pt(4.0).pb(24.0).gap(16.0);
+    let preview_body = |panel| {
+        col()
+            .key(dialog_key(target, action, "body"))
+            .role("region")
+            .label(format!("{action_title} preview"))
+            .description(format!(
+                "Scroll to review the {action_title} details for {} on host {}.",
+                target.session, target.host
+            ))
+            // Rune's base flex items do not shrink. Only the scroll viewport yields height.
+            .shrink()
+            .min_h(0.0)
+            .scroll(ScrollSpec::default())
+            .child(panel)
+    };
     let request = match sidebar_origin {
         Some(origin) if origin == &s.nav.selection => s.dashboard.archive_request(target),
         Some(_) => Some(Err(archive::Refusal::OtherEffort)),
@@ -1601,10 +1620,14 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
                         .on_press(close.clone()),
                     ),
                 )
-                .key(dialog_key(target, action, "footer"));
+                .key(dialog_key(target, action, "footer"))
+                .shrink_by(0.0);
                 let x = close_x(target, action, "Close the diagnosis.", p).on_press(close);
                 return Some(overlay(
-                    frame.child(panel.child(problems)).child(buttons).child(x),
+                    frame
+                        .child(preview_body(panel.child(problems)))
+                        .child(buttons)
+                        .child(x),
                     action,
                     p,
                 ));
@@ -1843,7 +1866,8 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
                 }
             })),
     )
-    .key(dialog_key(target, action, "footer"));
+    .key(dialog_key(target, action, "footer"))
+    .shrink_by(0.0);
     let close = close_x(
         target,
         action,
@@ -1852,7 +1876,7 @@ pub fn archive_dialog(s: &Shell, p: &Palette) -> Option<El> {
     )
     .on_press(cancel);
     Some(overlay(
-        frame.child(panel).child(footer).child(close),
+        frame.child(preview_body(panel)).child(footer).child(close),
         action,
         p,
     ))

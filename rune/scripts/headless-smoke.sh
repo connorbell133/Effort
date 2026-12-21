@@ -145,6 +145,15 @@ def opened(tree, host, other):
 
 
 initial = read("initial.json")
+
+# Native window controls live above the content viewport; the app header uses its own inset.
+header = rects("initial.json")
+assert header["sidebar-toggle"] == [10.0, 12.0, 28.0, 28.0], header["sidebar-toggle"]
+assert header["wordmark"][0] == 50.0, header["wordmark"]
+assert header["history-back"][0] >= header["wordmark"][0] + header["wordmark"][2]
+assert header["history-forward"][0] >= header["history-back"][0] + header["history-back"][2]
+assert header["history-forward"][0] + header["history-forward"][2] <= header["sidebar"][2]
+
 namesakes = [n for n in initial.values() if n.get("name") == "Worker B" and n["role"] == "list-box-option"]
 assert sorted(n["key"] for n in namesakes) == ["worker:local:atlas:b", "worker:studio:atlas:b"], namesakes
 for row in namesakes:

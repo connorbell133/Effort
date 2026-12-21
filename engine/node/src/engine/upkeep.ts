@@ -565,9 +565,16 @@ export async function sweep(
   const out = plan.lines, dry = plan.dry,
     did = dry ? "would " : "";
   Object.assign(got, { retired: [], removed: [], kept: [], forgotten: [] });
+  // A supplied Board snapshot can already contain independently derived retirement candidates.
+  // The owner's collect always supplies a source status, including explicitly unavailable or stale PRs.
+  const githubStatus = d.workSources?.github;
+  const githubReady = githubStatus === undefined || ["ready", "unconfigured"].includes(githubStatus);
+  const githubProblem = "GitHub PR status could not be verified; check GitHub connectivity and retry Sweep";
   const retiring: Bag[] = d.retire.filter((b: Bag) => !skip.has(b.name));
+  if (!githubReady && (retiring.length || d.blocks.some((b: Bag) => b.role === "agent" && b.state !== "working" && !skip.has(b.name))))
+    plan.keep("pr-status", "live workers", githubProblem);
   const gone = new Set<string>();
-  for (const b of retiring) {
+  for (const b of githubReady ? retiring : []) {
     if (!(await retirePlanned(cfg, d.sid, b, plan, false, true))) continue;
     gone.add(b.id);
     got.retired.push({ block: b.id, name: b.name });
@@ -607,17 +614,31 @@ export async function sweep(
       plan.keep(fetchKey, main, upkeepMessage(error));
       continue;
     }
+    // A main checkout update and locally merged forks do not depend on GitHub PR discovery.
+    const prTrees = new Set(Object.values(trees).filter(path => resolve(path) !== resolve(main) && !skip.has(path)
+      && !Object.values<Bag>(st.forks ?? {}).some(f => f.path === path && f.merged && !f.removed && !f.abandoned)));
+    let prs: Bag[] = [];
+    if (repo && prTrees.size) {
+      const cache: Bag = { ...pc };
+      try {
+        prs = await fetchPrs(new Set([repo]), cfg.ticket, cfg.since_days, null, new Set(Object.keys(trees)), cache);
+        if (cache.stale) throw Error(githubProblem);
+      } catch {
+        // The unavailable PR proof is specific to the secondary worktrees, not the main checkout.
+        prs = [];
+        for (const path of prTrees) {
+          plan.keep("checkout:" + path, path, githubProblem);
+          got.kept.push({ path, reason: githubProblem });
+        }
+      }
+    }
     const fetched = await plan.offer(fetchKey, main, identity, null, fetch);
-    const prs = repo
-      ? await fetchPrs(new Set([repo]), cfg.ticket, cfg.since_days, null, new Set(Object.keys(trees)), pc)
-      : [];
     const merged = prs.filter((p) => p.state === "MERGED");
     for (const br of new Set(merged.map((p) => p.branch))) {
       const path = trees[br],
         group = merged.filter((p) => p.branch === br).sort((a, b) => b.n - a.n),
         pr = group[0];
-      if (!path || resolve(path) === resolve(main) || skip.has(path)) continue;
-      if (Object.values<Bag>(st.forks ?? {}).some(f => f.path === path && f.merged && !f.removed && !f.abandoned)) continue;
+      if (!path || !prTrees.has(path)) continue;
       if (statSync(join(path, ".jj"), { throwIfNoEntry: false })?.isDirectory() || jjOnly(path)) {
         const reason = "it belongs to a jj workspace";
         plan.keep("checkout:" + path, path, reason);

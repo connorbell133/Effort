@@ -18,7 +18,7 @@ async function run(cfg: Bag, req: UpkeepRequest, plan: UpkeepPlan) {
     else await retireFinishedPlanned(cfg, sid, block, plan);
     return;
   }
-  const d = sid ? await collect(cfg, { sid }) : { sid: null, blocks: [], retire: [] };
+  const d = sid ? await collect(cfg, { sid, panelErrors: req.action === "sweep" }) : { sid: null, blocks: [], retire: [] };
   if (plan.actor?.startsWith("block:") && !d.blocks.some((b: Bag) => b.id === plan.actor)) plan.actor = null;
   if (req.action === "close") {
     await closePlanned(cfg, d, plan);

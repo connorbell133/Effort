@@ -73,7 +73,7 @@ fn only_explicit_save_hands_candidate_to_runner_and_confirmed_change_can_retry_r
     );
     assert!(runner.secret.take().unwrap().ct_eq_str(SYNTHETIC_KEY));
     assert!(!client.remove(&mut runner));
-    client.close(&mut runner);
+    client.close(&mut runner, false);
     assert_eq!(runner.cancelled, [2]);
     client.enter();
     assert!(!client.hello(&mut runner));
@@ -161,7 +161,7 @@ fn terminal_open_requires_the_current_acknowledged_preview_and_one_confirmation(
         &json!({"id": 2, "op": "terminal.preview", "protocol": 1, "action": "github-auth"})
     );
     assert!(!client.open_terminal(terminal_intent("github-auth"), &mut runner));
-    client.close(&mut runner);
+    client.close(&mut runner, false);
     client.enter();
     let old = r#"@effort-setup-action {"id":2,"ok":{"state":"preview-ready"}}"#;
     assert_eq!(client.receive(old, &mut runner), None);

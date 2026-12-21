@@ -76,7 +76,9 @@ fn dismissed_issues(state: &State) -> bool {
 }
 
 fn guide_status(state: &State) -> &'static str {
-    if state.failed || state.github_failed() {
+    if state.next_refresh.is_some() && state.checking() {
+        "Checking…"
+    } else if state.failed || state.github_failed() {
         "Check failed · Status unknown"
     } else if state.snapshot.is_some() && (state.stale || state.github_stale) {
         "Results stale · Check again"
@@ -93,9 +95,8 @@ fn guide_status(state: &State) -> &'static str {
 
 fn guide_checks(state: &State) -> Vec<Check> {
     state.snapshot.as_ref().map_or_else(Vec::new, |snapshot| {
-        // Preserve the optional harness reminders. Linear contributes only when a
-        // full Setup check or verified change established a configured local source.
-        // The guide itself neither discovers credentials nor invents a Linear issue.
+        // Preserve optional harness reminders. Linear contributes only when a
+        // shared readiness read or verified change established a configured source.
         let configured_linear = state
             .actions
             .linear
