@@ -146,6 +146,12 @@ test("registration reuses only the exact owned session and refuses a separate na
   const again = await register("session:adoption", "adopt-exact-retry");
   assert.equal(again.phase, "complete");
   if (again.phase === "complete") assert.equal(again.effort.disposition, "reused");
+  const retryReceipt = join(scratch, "state", "provisioning-receipts", "adopt-exact-retry.json");
+  const interrupted = JSON.parse(readFileSync(retryReceipt, "utf8"));
+  delete interrupted.outcome.result;
+  writeFileSync(retryReceipt, JSON.stringify(interrupted));
+  const recovered = await runWorkflowOperation("provisioning.lookup", { requestId: "adopt-exact-retry" });
+  assert.deepEqual(recovered, again, "exact registration ownership survives an interrupted retry receipt");
   const collision = await register("session:collision", "adopt-name-collision");
   assert.equal(collision.phase, "failed");
   if (collision.phase === "failed") assert.match(collision.message, /Another effort named Effort App.*Rename the selected Rex session/);

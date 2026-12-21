@@ -54,6 +54,17 @@ function intentOf(work: Work): Intent {
 function evidence(saved: Saved) {
   if (saved.outcome.result?.phase === "complete" || saved.outcome.result?.phase === "failed") return saved.outcome.result;
   const { intent } = saved.outcome;
+  if (intent.operation === "effort.init") {
+    // Registration can be recovered from exact durable ownership even if the host stopped
+    // before journaling a retry's reused receipt. A label alone cannot establish ownership.
+    const owners = configFiles().map(file => loadConfig(file)).filter(cfg => recordedSession(cfg) === intent.session);
+    if (owners.length > 1) return unknown(saved, "Multiple effort configs claim the selected Rex session.");
+    if (owners.length === 1) {
+      const owner = owners[0]!;
+      return complete(saved, { host: "local", name: basename(owner._path, ".json"), session: owner.session, path: owner._path,
+        ...(owner._provisioning?.requestId !== saved.requestId && { disposition: "reused" }) });
+    }
+  }
   const files = "effort" in intent ? [join(effortHome, "efforts", intent.effort + ".json")] : configFiles();
   for (const file of files) {
     const config = loadConfig(file);
