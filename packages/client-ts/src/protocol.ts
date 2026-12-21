@@ -96,6 +96,7 @@ export interface BoardBlock extends WireObject {
   role: "orchestrator" | "agent" | "service" | "shell" | "recorder" | "cockpit";
   needsLeadCheck?: boolean;
   state: string;
+  reported_done?: boolean;
   folder: string | null;
   placed: boolean;
   host: string;

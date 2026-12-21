@@ -14,7 +14,7 @@ delete process.env.LINEAR_API_KEY;
 // would be the real one (~/.local/state/rex-effort/.pr-cache).
 const { linearCredential } = await import("../../../../engine/node/src/node/linearCredential.ts");
 credentialMock.method(linearCredential, "read", async () => process.env.LINEAR_API_KEY);
-const { acquireLock, actions, defaults, loadState, record, updateState, stateDir, workLockPath, workRound } = await import("../../../../engine/node/src/engine/core.ts");
+const { acquireLock, actions, advanceWork, defaults, loadState, record, updateState, stateDir, workLockPath, workRound } = await import("../../../../engine/node/src/engine/core.ts");
 assert.equal(stateDir, join(scratch, "state"));
 const { collect, doctor, folder, held, home, mergeReady, role, roles, observeHostScreenSignals, patchBlocks, persistHostScreenSignals, signals, triage, unmet, handoff, handoffText, inbox, summary } =
   await import("../../../../engine/node/src/engine/model.ts");
@@ -147,6 +147,30 @@ test("board links PRs and tickets to their effort, recomputing signals on Rex ev
   assert.equal(d.prs[0].block, fresh[0]);
   assert.equal(fetches, 1);
 });
+test("Board completion survives merged and acknowledged DONE notifications, then clears on new work", async () => {
+  const fixture = { ...cfg, name: "completion-fixture", state: join(scratch, "completion-fixture/state.json") };
+  const worker = { ...base, id: "block:current", name: "DEV-2", state: "" };
+  const signal = JSON.parse(record(fixture, "done", { by: worker.id, block: worker.id, text: "Current report" }));
+  const read = async (prs: Bag[]) => home(fixture, await collect(fixture, {
+    sid: "session:fixture", blocks: [{ ...worker }], engine: null, prs: () => prs,
+  }));
+  const merged = await read([pr({ state: "MERGED", closed: "2026-12-16T06:00:00Z" })]);
+  assert.equal(merged.blocks[0].state, "");
+  assert.equal(merged.inbox.some((item: Bag) => item.kind === "done"), false);
+  assert.equal(merged.blocks[0].reported_done, true);
+  assert.equal(effortKpis(merged).done, 1);
+  updateState(fixture, st => { st.done_seen[worker.id] = signal.at; });
+  const seen = await read([]);
+  assert.equal(seen.inbox.some((item: Bag) => item.kind === "done"), false);
+  assert.equal(seen.blocks[0].reported_done, true);
+  assert.equal(effortKpis(seen).done, 1);
+  updateState(fixture, st => { advanceWork(st, worker.id, new Date(Date.parse(signal.at) + 1000).toISOString()); });
+  const current = await read([]);
+  assert.equal(current.blocks[0].reported_done, false);
+  assert.equal(effortKpis(current).done, 0);
+  assert.equal(effortKpis(current).liveBursts, 1);
+});
+
 test("a command signal survives idle, then a send or a return to work consumes it", () => {
   const item = { by: "agent-1", action: "ask", at: "2026-01-01T00:00:00Z", text: "Choose a path" };
   const b = blocks()[0],

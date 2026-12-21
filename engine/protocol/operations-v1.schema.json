@@ -81,6 +81,7 @@
         "role": { "enum": ["orchestrator", "agent", "service", "shell", "recorder", "cockpit"] },
         "needsLeadCheck": { "type": "boolean" },
         "state": { "type": "string" },
+        "reported_done": { "type": "boolean" },
         "folder": { "type": ["string", "null"] },
         "placed": { "type": "boolean" },
         "host": { "type": "string" },

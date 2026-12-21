@@ -160,6 +160,14 @@ fn agent_state_is_the_blocks_one_status() {
     );
     assert_eq!(state("idle", |_| {}, false, true), AgentState::Done);
     assert_eq!(
+        state("", |w| w.reported_done = Some(true), false, false),
+        AgentState::Done
+    );
+    assert_eq!(
+        state("", |w| w.reported_done = Some(false), false, true),
+        AgentState::Idle
+    );
+    assert_eq!(
         state(
             "done",
             |w| {
@@ -171,6 +179,25 @@ fn agent_state_is_the_blocks_one_status() {
         ),
         AgentState::Done
     );
+}
+
+#[test]
+fn dashboard_counts_the_current_report_even_without_an_inbox_item() {
+    let board = home(
+        "fixture",
+        vec![],
+        vec![
+            json!({"id":"worker", "name":"Worker", "role":"agent", "state":"", "reported_done": true}),
+            json!({"id":"new", "name":"New work", "role":"agent", "state":"", "reported_done": false}),
+        ],
+        json!([]),
+        &[],
+    );
+    assert_eq!(board.blocks[0].reported_done, Some(true));
+    let counts = kpis(&board);
+    assert_eq!(counts.done, 1);
+    assert_eq!(counts.live_bursts, 1);
+    assert_eq!(counts.working, 0);
 }
 
 #[test]

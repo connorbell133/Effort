@@ -121,6 +121,8 @@ pub struct Worker {
     pub accepted: bool,
     /// It stopped with checks of its finish mode unmet.
     pub unfinished: bool,
+    /// The owner's current reported completion. Legacy owners omit this projection.
+    pub reported_done: Option<bool>,
     /// When Rex last reported a change (ISO 8601), if the engine said.
     pub since: Option<String>,
     pub output: Vec<Line>,
@@ -200,7 +202,7 @@ impl Status {
             _ if worker.accepted => Self::Accepted,
             _ if worker.unfinished => Self::Unfinished,
             "done" => Self::Done,
-            _ if reported => Self::Done,
+            _ if worker.reported_done.unwrap_or(reported) => Self::Done,
             "exited" => Self::Exited,
             _ => Self::Idle,
         }

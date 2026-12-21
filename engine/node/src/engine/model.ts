@@ -192,6 +192,13 @@ export async function persistHostScreenSignals(
   }
 }
 
+/** A persisted DONE for the current round can outlive its rotating audit entry. */
+function currentReport(st: Bag, block: string) {
+  const { number, done } = workRound(st, block);
+  return number > 0 && done && typeof done.digest === "string" && /^[0-9a-f]{64}$/.test(done.digest)
+    && typeof done.at === "string" && Number.isFinite(Date.parse(done.at)) ? done : undefined;
+}
+
 export function signals(cfg: Bag, bl: Bag[], st: Bag, write = false, log = actions(cfg, null), screen: ScreenSignals = "observe") {
   const marks: Bag = {};
   for (const b of bl.filter(block => reportsSignals(block, st.spawned))) {
@@ -208,23 +215,29 @@ export function signals(cfg: Bag, bl: Bag[], st: Bag, write = false, log = actio
         if (!fields) continue;
         if (write) {
           mine.push(JSON.parse(record(cfg, kind, fields)));
+          if (kind === "done") {
+            st.work_rounds = loadState(cfg).work_rounds;
+            b.work_round = workRound(st, b.id).number;
+          }
           sawScreenSignal(cfg, b, kind);
         } else mine.push({ action: kind, effort: cfg.name, at: new Date().toISOString(), ...fields });
       }
     }
     let sig: Bag | null = mine.at(-1) ?? null;
     const w = st.waited[b.id] || {};
-    if (sig && w.at === sig.at && (w.over || b.state === "working")) {
-      if (!w.over) marks[b.id] = { at: sig.at, over: true };
+    // Watch the same durable report for a later Rex turn even after its audit entry rotates away.
+    const observed = sig ?? currentReport(st, b.id);
+    if (observed && w.at === observed.at && (w.over || b.state === "working")) {
+      if (!w.over) marks[b.id] = { at: observed.at, over: true };
       sig = null;
     } else if (
-      sig &&
+      observed &&
       b.state !== "working" &&
       b.state !== "" &&
-      Date.parse(b.since) > Date.parse(sig.at) &&
-      w.at !== sig.at
+      Date.parse(b.since) > Date.parse(observed.at) &&
+      w.at !== observed.at
     ) {
-      marks[b.id] = { at: sig.at };
+      marks[b.id] = { at: observed.at };
     }
     if (sig) {
       const idx = log.indexOf(sig);
@@ -345,6 +358,16 @@ export function unmet(
 function applyTriage(cfg: Bag, b: Bag, st: Bag, left: [string, string][]) {
   b.left = left;
   const idle = ["idle", "done"].includes(b.state);
+  const round = workRound(st, b.id);
+  const done = currentReport(st, b.id);
+  const waited = st.waited?.[b.id];
+  // DONE belongs to the current work round, not to a report path or a surviving inbox item.
+  // A new send clears the round's DONE; an observed new Rex turn can also supersede its signal.
+  const reported = b.role === "agent" && (round.number > 0
+    ? !!done && !(waited?.at === done.at && waited.over)
+      && !(b.signal?.action === "ask" && Date.parse(b.signal.at) >= Date.parse(done.at))
+    : !!b.done);
+  b.reported_done = reported && left.length === 0;
   // Accepted work needs attention only if the block later asks another question.
   if (accepted(b.verdict)) {
     b.left = [];
@@ -352,7 +375,7 @@ function applyTriage(cfg: Bag, b: Bag, st: Bag, left: [string, string][]) {
     if (!(b.signal?.action === "ask" && Date.parse(b.signal.at) > Date.parse(b.verdict.at))) b.question = "";
     return;
   }
-  b.unfinished = idle || b.done ? left.map(([, text]) => text).join("; ") : "";
+  b.unfinished = idle || b.done || reported ? left.map(([, text]) => text).join("; ") : "";
   if (left.length) {
     b.done = "";
     const n = st.nudged[b.id]?.n || 0;
@@ -892,6 +915,7 @@ function blockJson(b: Bag, ready: Set<Bag>, tr: Bag): Bag {
     role: b.role,
     ...(b.needsLeadCheck && { needsLeadCheck: true }),
     state: b.state,
+    ...(typeof b.reported_done === "boolean" ? { reported_done: b.reported_done } : {}),
     folder: b.placed ? null : b.folder || null,
     placed: b.placed,
     host: "local",
@@ -1049,7 +1073,7 @@ export function summary(cfg: Bag, live: boolean, d?: Bag | null, problems: strin
   const completions = new Set(d?.done.map((b: Bag) => b.id));
   const activity = d?.blocks
     .filter((b: Bag) => (b.role === "orchestrator" || b.spawn?.profile != null)
-      && (b.state === "working" || b.state === "done" || completions.has(b.id)))
+      && (b.state === "working" || b.state === "done" || (b.reported_done ?? completions.has(b.id))))
     .map((b: Bag) => ({ id: b.id, name: b.name, role: b.role, profile: b.spawn?.profile ?? null,
       state: b.state, since: b.since || null })) ?? null;
   return {

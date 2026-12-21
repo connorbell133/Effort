@@ -174,6 +174,7 @@ impl Home {
                     accepted: b["verdict"]["verdict"] == "accepted"
                         && b["verdict"]["stale_at"].is_null(),
                     unfinished: b["unfinished"].as_str().is_some_and(|u| !u.is_empty()),
+                    reported_done: b["reported_done"].as_bool(),
                     role: string(&b["role"]),
                     since: string(&b["since"]),
                     cwd: string(&b["cwd"]),

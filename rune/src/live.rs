@@ -931,6 +931,7 @@ impl Live {
                                 state: row.state,
                                 accepted: row.accepted,
                                 unfinished: row.unfinished,
+                                reported_done: row.reported_done,
                                 since: row.since,
                                 role: row.role,
                                 harness: row.harness,
