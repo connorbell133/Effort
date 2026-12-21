@@ -565,7 +565,10 @@ export async function sweep(
   const out = plan.lines, dry = plan.dry,
     did = dry ? "would " : "";
   Object.assign(got, { retired: [], removed: [], kept: [], forgotten: [] });
-  const retiring: Bag[] = d.retire.filter((b: Bag) => !skip.has(b.name));
+  const githubReady = ["ready", "unconfigured"].includes(d.workSources?.github);
+  const githubProblem = "GitHub PR status could not be verified; check GitHub connectivity and retry Sweep";
+  if (!githubReady) plan.keep("pr-status", "live workers", githubProblem);
+  const retiring: Bag[] = githubReady ? d.retire.filter((b: Bag) => !skip.has(b.name)) : [];
   const gone = new Set<string>();
   for (const b of retiring) {
     if (!(await retirePlanned(cfg, d.sid, b, plan, false, true))) continue;
@@ -607,10 +610,22 @@ export async function sweep(
       plan.keep(fetchKey, main, upkeepMessage(error));
       continue;
     }
+    let prs: Bag[] = [];
+    if (repo) {
+      if (!githubReady) {
+        plan.keep(fetchKey, main, githubProblem);
+        continue;
+      }
+      const cache: Bag = { ...pc };
+      try {
+        prs = await fetchPrs(new Set([repo]), cfg.ticket, cfg.since_days, null, new Set(Object.keys(trees)), cache);
+        if (cache.stale) throw Error(githubProblem);
+      } catch {
+        plan.keep(fetchKey, main, githubProblem);
+        continue;
+      }
+    }
     const fetched = await plan.offer(fetchKey, main, identity, null, fetch);
-    const prs = repo
-      ? await fetchPrs(new Set([repo]), cfg.ticket, cfg.since_days, null, new Set(Object.keys(trees)), pc)
-      : [];
     const merged = prs.filter((p) => p.state === "MERGED");
     for (const br of new Set(merged.map((p) => p.branch))) {
       const path = trees[br],

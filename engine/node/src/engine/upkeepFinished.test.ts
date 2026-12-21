@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 
 const root = mkdtempSync(join(tmpdir(), "effort-finished-retire-"));
@@ -11,6 +12,8 @@ const { defaults, loadState, updateState, workLockPath, acquireLock, advanceWork
 const { engineCapabilities, validateEngineRequest } = await import("../shared/engineProtocol.ts");
 const { linearCredential } = await import("../node/linearCredential.ts");
 const { previewUpkeep, applyUpkeep } = await import("./upkeepOperation.ts");
+const { sweep } = await import("./upkeep.ts");
+const { UpkeepPlan } = await import("./upkeepPlan.ts");
 const guarded = { effort: "Fixture", action: "retire" as const, block: "block:target", exactBlock: true, finishedOnly: true as const };
 const receipt = [{ id: "a".repeat(64), fingerprint: "b".repeat(64) }];
 test.after(() => rmSync(root, { recursive: true, force: true }));
@@ -179,6 +182,43 @@ test("Finished works for an exact agent in an unconfigured plain Rex session", a
   const result = await applyUpkeep(plain, guarded, confirmed);
   assert.deepEqual(result.resources.map(row => row.status), ["applied"]);
   assert.deepEqual(f.closes().map(args => args.at(-1)), [guarded.block]);
+});
+
+test("Sweep retains live workers and cleans only gone records when GitHub is unavailable", async t => {
+  const f = fixture(t);
+  const gone = "block:gone";
+  updateState(f.cfg, st => {
+    st.spawned[gone] = { name: "Gone", dir: "/nonexistent-effort-fixture" };
+  });
+  f.setPRs("unavailable");
+  const request = { effort: "Fixture", action: "sweep" as const };
+  const preview = await previewUpkeep(f.cfg, request);
+  assert.ok(preview.lines.some(line => line.includes("GitHub PR status could not be verified")));
+  assert.ok(preview.lines.some(line => line.includes("would forget 1 finished burst: Gone")));
+  assert.deepEqual(preview.resources.map(row => row.label), ["Gone"]);
+  assert.ok(loadState(f.cfg).spawned[gone], "preview preserves the saved record");
+  const result = await applyUpkeep(f.cfg, request, preview.resources.map(({ id, fingerprint }) => ({ id, fingerprint })));
+  assert.ok(result.lines.some(line => line.includes("GitHub PR status could not be verified")));
+  assert.deepEqual(result.resources.filter(row => row.status === "applied").map(row => row.label), ["Gone"]);
+  assert.deepEqual(f.closes(), []);
+  assert.equal(loadState(f.cfg).spawned[gone], undefined);
+  assert.ok(loadState(f.cfg).archived[gone], "cleanup preserves the archived record");
+});
+
+test("a later per-repository GitHub failure does not block independent Sweep records", async t => {
+  const f = fixture(t);
+  const checkout = join(dirname(f.cfg._path), "checkout");
+  execFileSync("git", ["init", "-q", "-b", "main", checkout]);
+  execFileSync("git", ["-C", checkout, "remote", "add", "origin", "https://github.com/fixture/repo.git"]);
+  const gone = "block:gone";
+  updateState(f.cfg, st => { st.spawned[gone] = { name: "Gone", dir: checkout }; });
+  f.setPRs("unavailable");
+  const d = { sid: "session:fixture", blocks: [], retire: [], workSources: { github: "ready" } };
+  const plan = new UpkeepPlan("fixture");
+  await sweep(f.cfg, d, plan);
+  assert.ok(plan.preview.lines.some(line => line.includes("kept " + checkout + ": GitHub PR status could not be verified")));
+  assert.deepEqual(plan.preview.resources.map(row => row.label), ["Gone"]);
+  assert.ok(loadState(f.cfg).spawned[gone]);
 });
 
 test("Finished never closes while another owner operation holds its exact work lock", async t => {
