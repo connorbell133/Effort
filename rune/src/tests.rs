@@ -4243,7 +4243,10 @@ fn long_sweep_preview_scrolls_between_the_pinned_heading_and_actions() {
     );
     assert!(heading[1] >= popup[1] && heading[1] + heading[3] <= scroll[1]);
     assert!(scroll[1] + scroll[3] <= actions[1] + 0.1);
-    assert!(actions[1] + actions[3] <= height);
+    assert!(
+        actions[1] + actions[3] <= height,
+        "footer clipped: popup {popup:?}, heading {heading:?}, scroll {scroll:?}, footer {actions:?}"
+    );
     for key in [&confirm, &cancel] {
         let bounds = rect(&rt, key);
         assert!(bounds[1] >= actions[1] && bounds[1] + bounds[3] <= actions[1] + actions[3]);

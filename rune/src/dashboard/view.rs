@@ -1510,6 +1510,8 @@ pub fn archive_dialog(s: &Shell, p: &Palette, height: f32) -> Option<El> {
                 "Scroll to review the {action_title} details for {} on host {}.",
                 target.session, target.host
             ))
+            // Rune's base flex items do not shrink. Only the scroll viewport yields height.
+            .shrink()
             .min_h(0.0)
             .scroll(ScrollSpec::default())
             .child(panel)
