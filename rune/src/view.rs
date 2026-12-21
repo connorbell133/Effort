@@ -2389,6 +2389,17 @@ fn sidebar_footer(s: &Shell, p: &Palette) -> El {
         .pt(4.0)
         .pb(8.0)
         .gap(8.0)
+        .children(s.live.as_ref().filter(|live| live.client.local_owner_needs_upgrade()).map(|_| {
+            text("Restart Effort to finish connecting this preview to the current engine.")
+                .key("local-owner-upgrade-needed")
+                .role("status")
+                .label("Effort engine update required")
+                .description("The current local Effort engine lacks capabilities required by this Rune preview. Restart Effort with the current build to enable all port features. Existing supported actions remain available.")
+                .live_region(rune::LiveRegion::Polite)
+                .font(XS)
+                .wrap()
+                .color(p.warning)
+        }))
         .child(crate::settings::setup::guide(&s.global_setup, p))
         .child(row().child(icon_button(
             row()

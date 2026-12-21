@@ -618,6 +618,28 @@ impl Client {
         self.reads.usable(host, op, needs_rex)
     }
 
+    /// Local port features require the owner to advertise their private capability contracts.
+    /// A connected older owner can still serve the Board, so link health alone cannot establish compatibility.
+    pub fn local_owner_needs_upgrade(&self) -> bool {
+        const PORT_CAPABILITIES: [&str; 5] = [
+            "hosts.connections.read",
+            "handoff.snapshot",
+            "project.folders",
+            "archived.report",
+            "window.run.lookup",
+        ];
+        self.reads.links.get("local").is_some_and(|link| {
+            matches!(
+                link.status,
+                super::HostStatus::Ready | super::HostStatus::RexDown
+            ) && (!link.app_audience
+                || !link.upkeep_finished_only
+                || PORT_CAPABILITIES
+                    .iter()
+                    .any(|op| !link.operations.iter().any(|item| item == op)))
+        })
+    }
+
     pub fn offers(&self, host: &str, op: &str) -> bool {
         self.reads.offers(host, op)
     }
@@ -835,6 +857,49 @@ mod tests {
             assert!(std::time::Instant::now() < stop, "did not start {host}");
             let _ = client.wait(Duration::from_millis(20));
         }
+    }
+
+    #[test]
+    fn older_local_owner_is_distinct_from_disconnection_and_clears_after_upgrade() {
+        let mut client = Client::connect(vec![], || {});
+        client
+            .reads
+            .links
+            .insert("local".into(), Default::default());
+        let negotiate = |client: &mut Client, complete: bool| {
+            let reads = &mut client.reads;
+            reads.line(
+                "local",
+                r#"{"link":"up","engine":"typescript","version":1}"#,
+            );
+            let ping: Value = serde_json::from_str(&reads.take_outgoing()[0].1).unwrap();
+            assert_eq!(ping["op"], "ping");
+            let operations = if complete {
+                json!([
+                    "portfolio",
+                    "board",
+                    "hosts.connections.read",
+                    "handoff.snapshot",
+                    "project.folders",
+                    "archived.report",
+                    "window.run.lookup"
+                ])
+            } else {
+                json!(["portfolio", "board", "upkeep.preview"])
+            };
+            reads.line("local", &json!({"id":ping["id"],"result":{"runtime":"typescript","protocol":{
+                "version":1,"audiences":["app"],"operations":operations,"upkeepFinishedOnly":complete
+            }}}).to_string());
+            reads.take_outgoing();
+        };
+        assert!(!client.local_owner_needs_upgrade());
+        negotiate(&mut client, false);
+        assert!(client.offers("local", "board"));
+        assert!(client.local_owner_needs_upgrade());
+        client.reads.closed("local");
+        assert!(!client.local_owner_needs_upgrade());
+        negotiate(&mut client, true);
+        assert!(!client.local_owner_needs_upgrade());
     }
 
     #[test]
