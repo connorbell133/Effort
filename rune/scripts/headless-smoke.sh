@@ -144,10 +144,10 @@ def opened(tree, host, other):
     return lines, expect(tree, f"composer:{host}:atlas:b", "multiline-text-input").get("value", "")
 
 
-# The native window uses full-size content underneath its controls, just like Electron.
+# Native window controls live above the content viewport; the app header uses its own inset.
 header = rects("initial.json")
-assert header["sidebar-toggle"] == [90.0, 12.0, 28.0, 28.0], header["sidebar-toggle"]
-assert header["wordmark"][0] == 130.0, header["wordmark"]
+assert header["sidebar-toggle"] == [10.0, 12.0, 28.0, 28.0], header["sidebar-toggle"]
+assert header["wordmark"][0] == 50.0, header["wordmark"]
 assert header["history-back"][0] >= header["wordmark"][0] + header["wordmark"][2]
 assert header["history-forward"][0] >= header["history-back"][0] + header["history-back"][2]
 assert header["history-forward"][0] + header["history-forward"][2] <= header["sidebar"][2]

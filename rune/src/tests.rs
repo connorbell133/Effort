@@ -17,7 +17,7 @@ fn window() -> Runtime<Shell> {
 }
 
 pub(crate) fn window_sized(size: (f32, f32)) -> Runtime<Shell> {
-    let mut rt = rune::App::new(shell()).headless_runtime(size, Env::new(false, 1.0));
+    let mut rt = app().headless_runtime(size, Env::new(false, 1.0));
     rt.frame(0.0);
     rt
 }
@@ -644,6 +644,13 @@ fn assert_rects(rt: &Runtime<Shell>, expected: &[(&str, [f32; 4])]) {
     assert!(wrong.is_empty(), "(key, React, Rune): {wrong:#?}");
 }
 
+#[test]
+fn native_chrome_is_outside_the_content_viewport() {
+    let rt = window_sized((960.0, 600.0));
+    assert_eq!(rt.chrome_insets(), rune::ChromeInsets::default());
+    assert_eq!(rect(&rt, "effort-shell"), [0.0, 0.0, 960.0, 600.0]);
+}
+
 /// Rects measured in the React renderer at 960 × 600 and 1280 × 800, scale 1, with the same
 /// fixture and the open worker's row focused (the evidence folder's `eft-parity-react-*.json`),
 /// at Electron's macOS sidebar width: 272, not the browser's 256 (EFT-379). Every row in the
@@ -660,16 +667,16 @@ fn matches_the_renderer_geometry() {
         &rt,
         &[
             ("sidebar", [0.0, 0.0, 272.0, 600.0]),
-            // Desktop macOS keeps the toggle and brand clear of the native traffic lights.
-            ("sidebar-toggle", [90.0, 12.0, 28.0, 28.0]),
-            ("wordmark", [130.0, 16.0, 5089.0 * 20.0 / 1495.0, 20.0]),
+            // The standard native titlebar is outside the viewport.
+            ("sidebar-toggle", [10.0, 12.0, 28.0, 28.0]),
+            ("wordmark", [50.0, 16.0, 5089.0 * 20.0 / 1495.0, 20.0]),
             (
                 "history-back",
-                [134.0 + 5089.0 * 20.0 / 1495.0, 12.0, 28.0, 28.0],
+                [54.0 + 5089.0 * 20.0 / 1495.0, 12.0, 28.0, 28.0],
             ),
             (
                 "history-forward",
-                [162.0 + 5089.0 * 20.0 / 1495.0, 12.0, 28.0, 28.0],
+                [82.0 + 5089.0 * 20.0 / 1495.0, 12.0, 28.0, 28.0],
             ),
             ("project-scope", [8.0, 60.0, 255.0, 32.0]),
             // The actual EFT-384 Electron reference input: h-8 wrapper, 21pt text field.
@@ -1717,7 +1724,7 @@ fn the_inbox_is_styled_as_the_renderers() {
             actionable: true,
         })
         .collect();
-    let mut rt = rune::App::new(shell()).headless_runtime((1280.0, 800.0), Env::new(true, 1.0));
+    let mut rt = app().headless_runtime((1280.0, 800.0), Env::new(true, 1.0));
     rt.frame(0.0);
     let p = theme::Palette::new(true);
     rt.update(move |s, _| {
@@ -6940,7 +6947,7 @@ fn live_file_opens_only_discovered_text_for_the_selected_conversation() {
         ((960.0, 640.0), false),
         ((1280.0, 800.0), true),
     ] {
-        let mut rt = rune::App::new(shell()).headless_runtime(size, Env::new(dark, 1.0));
+        let mut rt = app().headless_runtime(size, Env::new(dark, 1.0));
         rt.frame(0.0);
         let p = theme::Palette::new(dark);
         rt.update(|s, _| {

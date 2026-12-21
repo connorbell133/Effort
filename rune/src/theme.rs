@@ -32,26 +32,23 @@ pub fn titlebar_control(window: f32) -> f32 {
     if window >= 640.0 { 28.0 } else { 32.0 }
 }
 
-/// Electron's macOS `--workspace-controls-left`: full-size content starts underneath the
-/// native window controls, so leave the 90-point traffic-light inset.
-pub const TITLEBAR_CONTROLS_LEFT: f32 = 90.0;
+/// Content starts below the native titlebar. Align the toggle's 16-point glyph with the sidebar
+/// icon column using the content-only `--workspace-controls-left-inset`.
+pub fn controls_left(window: f32) -> f32 {
+    8.0 + 8.0 - (titlebar_control(window) - 16.0) / 2.0
+}
 
 /// `--workspace-titlebar-content-left`: past the toggle and `--workspace-titlebar-control-gap`.
 pub fn titlebar_content_left(window: f32) -> f32 {
-    TITLEBAR_CONTROLS_LEFT + titlebar_control(window) + 12.0
+    controls_left(window) + titlebar_control(window) + 12.0
 }
 /// The sidebar's default width (`threadSidebarWidth`), its 1 px `border-r` included.
 pub const SIDEBAR_W: f32 = 256.0;
 
-/// `SidebarBrandWidthProbe` as Electron lays it out on macOS: the 90-point traffic-light inset
-/// (`MACOS_TRAFFIC_LIGHTS_LEFT_INSET`), a 28-point control and its 12-point gap to
-/// `--workspace-titlebar-content-left`, the wordmark, `gap-1` and room for the two history
-/// buttons, then `pr-3` and the border: 271.08, rounded up to 272.
+/// Keep the desktop port's existing sidebar width when moving the native controls into their
+/// own titlebar. Changing this minimum would also resize the conversation and Inspector.
 pub fn sidebar_min_width() -> f32 {
-    let brand =
-        TITLEBAR_CONTROLS_LEFT + 28.0 + 12.0 + WORDMARK_SIZE.0 + 4.0 + 2.0 * 28.0 + 12.0 + 1.0;
-    // `resolveThreadSidebarMinimumWidth`: `13rem`, and the brand row.
-    brand.ceil().max(13.0 * 16.0)
+    272.0
 }
 
 /// `resolveThreadSidebarMaximumWidth`: what leaves the chat `40rem`, never under the minimum.

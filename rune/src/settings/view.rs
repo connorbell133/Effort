@@ -91,11 +91,8 @@ pub fn modal(s: &Shell, state: &State, window: f32, p: &Palette) -> El {
         .on_escape(|s: &mut Shell, tx: &mut Tx| s.settings_escape(tx))
         .child(nav(state.section(), window < BP_MD, p))
         .child(main);
-    // AppRouteModal reserves the Mac titlebar inside a full-screen popup. From sm
-    // to lg the same inset belongs to the backdrop. At lg, p-10 overrides it.
-    if full {
-        popup = popup.pt(theme::TOPBAR_H);
-    } else {
+    // AppKit draws the titlebar above this content viewport. No in-content titlebar gap is needed.
+    if !full {
         popup = popup
             .radius(16.0)
             .clip_rounded(16.0)
@@ -121,11 +118,6 @@ pub fn modal(s: &Shell, state: &State, window: f32, p: &Palette) -> El {
         .key("settings-backdrop")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .padding(pad)
-        .pt(if (BP_SM..BP_LG).contains(&window) {
-            theme::TOPBAR_H
-        } else {
-            pad
-        })
         .center()
         // `dialog-backdrop`: --background at 60 % (64 % dark) over a 4 px blur.
         .fill(p.bg.alpha(if p.dark { 0.64 } else { 0.6 }))
