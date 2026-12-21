@@ -317,7 +317,7 @@ fn sidebar_overlay(s: &Shell, grain: &Pixels, docked: bool, window: f32, p: &Pal
     }
     let size = theme::titlebar_control(window);
     vec![sidebar_toggle(docked, size, p).pin(
-        Some(theme::controls_left(window)),
+        Some(theme::TITLEBAR_CONTROLS_LEFT),
         Some((theme::TOPBAR_H - size) / 2.0),
         None,
         None,
@@ -504,8 +504,8 @@ fn sidebar_toggle(shown: bool, size: f32, p: &Palette) -> El {
     )
 }
 
-/// `SidebarChromeHeader`: the toggle at `--workspace-controls-left` (8) and the wordmark at
-/// `--workspace-titlebar-content-left` (50), in a `--workspace-topbar-height` bar. The drawer's
+/// `SidebarChromeHeader`: the toggle at `--workspace-controls-left` (90) and the wordmark at
+/// `--workspace-titlebar-content-left` (130), in a `--workspace-topbar-height` bar. The drawer's
 /// header shows only the toggle: the brand and history buttons are `md:flex`.
 fn sidebar_header(s: &Shell, drawer: bool, window: f32, p: &Palette) -> El {
     let (w, h) = theme::WORDMARK_SIZE;
@@ -514,7 +514,7 @@ fn sidebar_header(s: &Shell, drawer: bool, window: f32, p: &Palette) -> El {
         // The header's own trigger (`md:hidden`); Base UI focuses it as the dialog opens.
         return header.child(
             sidebar_toggle(true, theme::titlebar_control(window), p)
-                .ml(theme::controls_left(window))
+                .ml(theme::TITLEBAR_CONTROLS_LEFT)
                 .autofocus(),
         );
     }
@@ -527,8 +527,7 @@ fn sidebar_header(s: &Shell, drawer: bool, window: f32, p: &Palette) -> El {
                 .role("img")
                 .label("Effort")
                 .size(w, h)
-                // `--workspace-titlebar-content-left` at `sm`: 10 + 28 + 12 = x50, 10 past the
-                // 32-point toggle over the header, which ends at x40.
+                // `--workspace-titlebar-content-left` at `sm`: 90 + 28 + 12 = x130.
                 .ml(theme::titlebar_content_left(window))
                 .child(
                     icon(&theme::WORDMARK, w)

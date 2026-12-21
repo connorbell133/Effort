@@ -660,9 +660,17 @@ fn matches_the_renderer_geometry() {
         &rt,
         &[
             ("sidebar", [0.0, 0.0, 272.0, 600.0]),
-            // Electron measured live: `--workspace-titlebar-control-size` is 28 from `sm`.
-            ("sidebar-toggle", [10.0, 12.0, 28.0, 28.0]),
-            ("wordmark", [50.0, 16.0, 5089.0 * 20.0 / 1495.0, 20.0]),
+            // Desktop macOS keeps the toggle and brand clear of the native traffic lights.
+            ("sidebar-toggle", [90.0, 12.0, 28.0, 28.0]),
+            ("wordmark", [130.0, 16.0, 5089.0 * 20.0 / 1495.0, 20.0]),
+            (
+                "history-back",
+                [134.0 + 5089.0 * 20.0 / 1495.0, 12.0, 28.0, 28.0],
+            ),
+            (
+                "history-forward",
+                [162.0 + 5089.0 * 20.0 / 1495.0, 12.0, 28.0, 28.0],
+            ),
             ("project-scope", [8.0, 60.0, 255.0, 32.0]),
             // The actual EFT-384 Electron reference input: h-8 wrapper, 21pt text field.
             ("sidebar-search", [40.0, 101.5, 183.0, 21.0]),

@@ -518,7 +518,7 @@ fn a_narrow_window_opens_the_sidebar_as_a_drawer() {
     let studio = Target::worker("studio", "atlas", "b");
     let mut rt = observed((767.0, 600.0));
     assert!(node(&tree(&rt), "sidebar").is_none());
-    assert_eq!(rect(&rt, "sidebar-toggle"), [10.0, 12.0, 28.0, 28.0]);
+    assert_eq!(rect(&rt, "sidebar-toggle"), [90.0, 12.0, 28.0, 28.0]);
     assert!(!has_state(&toggle(&rt), "checked"));
     assert_eq!(rect(&rt, "conversation"), [0.0, 0.0, 767.0, 600.0]);
 
@@ -527,6 +527,7 @@ fn a_narrow_window_opens_the_sidebar_as_a_drawer() {
     let drawer = node(&nodes, "sidebar").expect("the drawer opens");
     assert_eq!(drawer["role"], "dialog", "{drawer}");
     assert_eq!(rect(&rt, "sidebar"), [0.0, 0.0, 755.0, 600.0]);
+    assert_eq!(rect(&rt, "sidebar-toggle"), [90.0, 12.0, 28.0, 28.0]);
     assert_eq!(rect(&rt, "sheet-backdrop"), [0.0, 0.0, 767.0, 600.0]);
     assert_eq!(focused(&rt).as_deref(), Some("sidebar-toggle"));
     assert!(has_state(&toggle(&rt), "checked"));
@@ -584,11 +585,12 @@ fn the_drawer_breakpoint_follows_the_laid_out_width() {
             drawer,
             "{width} at {scale}"
         );
-        // `sm` (640 laid-out points) and up the toggle is 28 at x10, below it 32 at x8.
+        // `sm` (640 laid-out points) and up the toggle is 28, below it 32;
+        // both keep the Mac traffic-light inset.
         let toggle = if width / scale >= 640.0 {
-            [10.0, 12.0, 28.0, 28.0]
+            [90.0, 12.0, 28.0, 28.0]
         } else {
-            [8.0, 10.0, 32.0, 32.0]
+            [90.0, 10.0, 32.0, 32.0]
         };
         assert_eq!(rect(&rt, "sidebar-toggle"), toggle, "{width} at {scale}");
     }
@@ -609,7 +611,7 @@ fn a_wide_window_collapses_the_sidebar() {
     assert!(node(&tree(&rt), "sidebar").is_none());
     assert_eq!(focused(&rt).as_deref(), Some("sidebar-toggle"));
     assert!(!has_state(&toggle(&rt), "checked"));
-    assert_eq!(rect(&rt, "sidebar-toggle"), [10.0, 12.0, 28.0, 28.0]);
+    assert_eq!(rect(&rt, "sidebar-toggle"), [90.0, 12.0, 28.0, 28.0]);
     assert_eq!(rect(&rt, "conversation")[0], 0.0);
     assert!(rect(&rt, "conversation-title")[0] >= theme::titlebar_content_left(1216.0));
     assert_eq!(rect(&rt, &studio.key("inspector"))[2], 380.0);

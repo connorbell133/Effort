@@ -144,6 +144,14 @@ def opened(tree, host, other):
     return lines, expect(tree, f"composer:{host}:atlas:b", "multiline-text-input").get("value", "")
 
 
+# The native window uses full-size content underneath its controls, just like Electron.
+header = rects("initial.json")
+assert header["sidebar-toggle"] == [90.0, 12.0, 28.0, 28.0], header["sidebar-toggle"]
+assert header["wordmark"][0] == 130.0, header["wordmark"]
+assert header["history-back"][0] >= header["wordmark"][0] + header["wordmark"][2]
+assert header["history-forward"][0] >= header["history-back"][0] + header["history-back"][2]
+assert header["history-forward"][0] + header["history-forward"][2] <= header["sidebar"][2]
+
 initial = read("initial.json")
 namesakes = [n for n in initial.values() if n.get("name") == "Worker B" and n["role"] == "list-box-option"]
 assert sorted(n["key"] for n in namesakes) == ["worker:local:atlas:b", "worker:studio:atlas:b"], namesakes
