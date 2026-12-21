@@ -5829,6 +5829,11 @@ fn project_lead_is_a_separate_exact_conversation_and_dashboard_hides_the_owner_i
         "Dashboard"
     );
     assert!(node(&nodes, &burst.key("worker")).is_none());
+    let menu = node(&nodes, &lead.session_target().key("row-menu")).unwrap();
+    assert_eq!(menu["name"], "Team Lead: actions");
+    assert!(menu["description"].as_str().unwrap().contains(effort));
+    let collapse = node(&nodes, &lead.session_target().key("collapse")).unwrap();
+    assert!(collapse["name"].as_str().unwrap().ends_with("Team Lead"));
     assert_eq!(
         read(&mut rt, |s| s.sidebar_result_targets()),
         vec![lead.clone(), lead.session_target()]
@@ -5860,9 +5865,111 @@ fn project_lead_is_a_separate_exact_conversation_and_dashboard_hides_the_owner_i
         &mut rt,
         |s| matches!(&s.nav.selection, Selection::Project(project, false) if project.host == "local" && project.root == "/fixture/app")
     ));
+    act(&mut rt, &lead.key("worker"), Action::Click);
+    assert_eq!(
+        read(&mut rt, |s| s.nav.open_target().cloned()),
+        Some(lead.clone())
+    );
+    let nodes = tree(&rt);
+    assert_eq!(
+        node(&nodes, "conversation-title").unwrap()["name"],
+        "Team Lead"
+    );
+    assert_eq!(
+        node(&nodes, &lead.key("composer")).unwrap()["name"],
+        "Message Team Lead"
+    );
+    act(
+        &mut rt,
+        &lead.session_target().key("row-menu"),
+        Action::Click,
+    );
+    assert_eq!(
+        node(&tree(&rt), &lead.session_target().key("row-menu-popup")).unwrap()["name"],
+        "Team Lead: actions"
+    );
+    press(&mut rt, Key::Escape);
     act(&mut rt, "sidebar-search", Action::Focus);
     press(&mut rt, Key::Text("Team Lead".into()));
     assert_eq!(read(&mut rt, |s| s.sidebar_first_result()), Some(lead));
+}
+
+#[test]
+fn project_without_live_lead_keeps_scoped_team_lead_and_dashboard_shortcuts() {
+    let mut rt = observed((1100.0, 700.0));
+    let project_key = r#"["local","/fixture/app"]"#;
+    let scope = Target::session("local", project_key);
+    let make_listing = |id: &str, key: &str, live, lead| engine::SessionRow {
+        id: id.into(),
+        label: Some(id.into()),
+        effort: true,
+        live,
+        project: Some(key.into()),
+        project_name: Some("App".into()),
+        last_activity: None,
+        project_lead: lead,
+        project_lead_generation: 1,
+        signals: Default::default(),
+    };
+    rt.update(|s, _| {
+        s.dashboard.listed(
+            "local",
+            &[
+                make_listing("atlas", project_key, true, false),
+                make_listing("stopped-lead", project_key, false, true),
+            ],
+        );
+        s.dashboard.listed(
+            "studio",
+            &[make_listing(
+                "atlas",
+                r#"["studio","/fixture/app"]"#,
+                true,
+                false,
+            )],
+        );
+        s.sidebar.scope = Some(crate::sidebar::Scope::Project {
+            host: "local".into(),
+            key: project_key.into(),
+        });
+    });
+    rt.frame(0.0);
+    let nodes = tree(&rt);
+    let lead_key = scope.key("project-team-lead");
+    let dashboard_key = scope.key("project-dashboard");
+    let lead = node(&nodes, &lead_key).unwrap();
+    assert_eq!(lead["name"], "Team Lead");
+    let description = lead["description"].as_str().unwrap();
+    assert!(
+        description.contains("recover the Team Lead for App")
+            && description.contains(project_key)
+            && description.contains("host local")
+    );
+    assert_eq!(node(&nodes, &dashboard_key).unwrap()["name"], "Dashboard");
+    assert!(node(&nodes, "session:local:atlas").is_some());
+    assert!(node(&nodes, "session:studio:atlas").is_none());
+    act(&mut rt, &dashboard_key, Action::Click);
+    assert!(read(
+        &mut rt,
+        |s| matches!(&s.nav.selection, Selection::Project(project, false) if project.host == "local" && project.key == project_key)
+    ));
+    act(&mut rt, &lead_key, Action::Click);
+    assert!(read(
+        &mut rt,
+        |s| matches!(&s.nav.selection, Selection::Project(project, true) if project.host == "local" && project.key == project_key)
+    ));
+    assert!(node(&tree(&rt), "project-lead-start").is_some());
+    act(&mut rt, &dashboard_key, Action::Click);
+    act(&mut rt, "sidebar-search", Action::Focus);
+    press(&mut rt, Key::Text("Team Lead".into()));
+    let nodes = tree(&rt);
+    assert!(node(&nodes, &lead_key).is_some());
+    assert!(node(&nodes, "sidebar-no-matches").is_none());
+    press(&mut rt, Key::Enter);
+    assert!(read(
+        &mut rt,
+        |s| matches!(&s.nav.selection, Selection::Project(project, true) if project.host == "local" && project.key == project_key)
+    ));
 }
 
 #[test]

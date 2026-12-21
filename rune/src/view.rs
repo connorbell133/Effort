@@ -659,14 +659,22 @@ fn scope_and_search(s: &Shell, p: &Palette) -> El {
         .description("Filters this scope's efforts and blocks by name. Return opens the first result; Down focuses it; Escape clears the search.")
         .single_line().placeholder("Search", p.muted).on_edit(|s: &mut Shell| &mut s.sidebar.search)
         .on_submit(|s: &mut Shell, tx: &mut Tx| {
-            if !s.sidebar.query().is_empty() && let Some(target) = s.sidebar_first_result() {
-                s.open_sidebar_result(target, tx);
+            if !s.sidebar.query().is_empty() {
+                if let Some((project, _, lead)) = s.missing_lead_shortcuts().into_iter().next() {
+                    s.open_provision_page(Selection::Project(project, lead), tx);
+                } else if let Some(target) = s.sidebar_first_result() {
+                    s.open_sidebar_result(target, tx);
+                }
             }
         }).chain_on_key_preview(|s: &mut Shell, event: &KeyEvent, tx: &mut Tx| {
             match event.key {
                 Key::Escape if !s.sidebar.search.text.is_empty() => { s.sidebar.search = TextEdit::default(); true }
                 Key::Down => {
-                    if let Some(target) = s.sidebar_first_result() { tx.focus(target.key(if target.worker.is_some() { "worker" } else { "session" }), false); }
+                    if let Some((project, _, lead)) = s.missing_lead_shortcuts().into_iter().next() {
+                        tx.focus(project_shortcut_key(&project, lead), false);
+                    } else if let Some(target) = s.sidebar_first_result() {
+                        tx.focus(target.key(if target.worker.is_some() { "worker" } else { "session" }), false);
+                    }
                     true
                 }
                 _ => false,
@@ -1193,6 +1201,11 @@ fn sidebar_list(s: &Shell, p: &Palette) -> El {
         .scroll_edge_fade(12.0); // --fade-size
     let filtered = s.sidebar_sessions();
     let searching = !s.sidebar.query().is_empty();
+    let shortcuts = s.missing_lead_shortcuts();
+    let has_shortcuts = !shortcuts.is_empty();
+    for (project, name, lead) in shortcuts {
+        list = list.child(project_shortcut_row(s, project, &name, lead, p));
+    }
     let hosts = s.sidebar_hosts(&filtered);
     for host in &hosts {
         let sessions: Vec<&Session> = filtered
@@ -1215,31 +1228,13 @@ fn sidebar_list(s: &Shell, p: &Palette) -> El {
             if let Some(lead) = s.team_lead_worker(session) {
                 list = list.child(team_lead_row(s, session, lead, open, p));
             } else if let Some(project) = s.project_lead_scope(session) {
-                list = list.child(
-                    row()
-                        .key(target.key("team-lead-recovery"))
-                        .role("button")
-                        .label("Team Lead")
-                        .description(format!(
-                            "Check the Team Lead for {} on host {}.",
-                            s.session_display_name(session),
-                            session.host
-                        ))
-                        .focusable(true)
-                        .press_on_return()
-                        .focus_ring(2.0, -2.0, p.ring)
-                        .h(32.0)
-                        .pl(10.0)
-                        .gap(10.0)
-                        .center_y()
-                        .radius(8.0)
-                        .hover_fill(p.row_hover)
-                        .child(icon(&theme::BOT, 12.0).color(p.muted.alpha(0.6)))
-                        .child(text("Team Lead").font(SM_MEDIUM).color(p.fg))
-                        .on_press(move |s: &mut Shell, tx: &mut Tx| {
-                            s.open_provision_page(Selection::Project(project.clone(), true), tx)
-                        }),
-                );
+                list = list.child(project_shortcut_row(
+                    s,
+                    project,
+                    s.session_display_name(session),
+                    true,
+                    p,
+                ));
             }
             list = list.child(session_row(
                 s,
@@ -1255,7 +1250,7 @@ fn sidebar_list(s: &Shell, p: &Palette) -> El {
             }
         }
     }
-    if searching && filtered.is_empty() {
+    if searching && filtered.is_empty() && !has_shortcuts {
         list = list.child(
             text("No matches")
                 .key("sidebar-no-matches")
@@ -1330,6 +1325,20 @@ fn session_row(
         "Dashboard"
     } else {
         &session.name
+    };
+    let effort_label = if project.is_some() {
+        "Team Lead"
+    } else {
+        &session.name
+    };
+    let effort_scope = if project.is_some() {
+        format!(
+            "Team Lead for {} (session {})",
+            s.session_display_name(session),
+            session.id
+        )
+    } else {
+        session.name.clone()
     };
     let (what, glyph) = match session.kind {
         SessionKind::Effort => ("effort", &theme::EFFORT),
@@ -1409,11 +1418,11 @@ fn session_row(
                 .label(format!(
                     "{} {}",
                     if folder { "Collapse" } else { "Expand" },
-                    session.name
+                    effort_label
                 ))
                 .description(format!(
                     "Shows or hides the blocks of {} on host {} in the sidebar. Left and Right on its row do the same.",
-                    session.name, session.host
+                    effort_scope, session.host
                 ))
                 .expanded(folder)
                 .hover_fill(p.accent)
@@ -1440,10 +1449,10 @@ fn session_row(
                 row()
                     .key(target.key("row-menu"))
                     .role("button")
-                    .label(format!("{}: actions", session.name))
+                    .label(format!("{effort_label}: actions"))
                     .description(format!(
                         "Opens the actions for the {} effort on host {}: Sweep finished work… and Archive effort….",
-                        session.name, session.host
+                        effort_scope, session.host
                     ))
                     .expanded(menu_open)
                     .radius(8.0)
@@ -1473,7 +1482,19 @@ fn session_row(
 /// The first item takes focus either way; its `bg-accent` highlight shows only when the keyboard
 /// opened the menu (focus-visible), as Base UI highlights nothing on a pointer open.
 fn row_menu(s: &Shell, target: &Target, session: &Session, p: &Palette) -> El {
-    let on = format!("{} on host {}", session.name, session.host);
+    let (label, scope) = if s.project_lead_scope(session).is_some() {
+        (
+            "Team Lead",
+            format!(
+                "Team Lead for {} (session {})",
+                s.session_display_name(session),
+                session.id
+            ),
+        )
+    } else {
+        (session.name.as_str(), session.name.clone())
+    };
+    let on = format!("{scope} on host {}", session.host);
     let close_to = target.key("session");
     let description = format!("Opens the {on} effort's lead block in Rex.");
     let lead = s
@@ -1524,7 +1545,7 @@ fn row_menu(s: &Shell, target: &Target, session: &Session, p: &Palette) -> El {
     col()
         .key(target.key("row-menu-popup"))
         .role("menu")
-        .label(format!("{}: actions", session.name))
+        .label(format!("{label}: actions"))
         .anchored(
             target.key("row-menu"),
             rune::Side::Bottom,
@@ -2221,6 +2242,75 @@ fn bursts_header(s: &Shell, target: &Target, session: &Session, count: usize, p:
             .ml(4.0)
             .a11y_hidden(),
         )
+}
+
+fn project_shortcut_key(project: &crate::model::ProjectRef, lead: bool) -> String {
+    Target::session(&project.host, &project.key).key(if lead {
+        "project-team-lead"
+    } else {
+        "project-dashboard"
+    })
+}
+
+/// Project routes remain reachable without a live lead or a known worker.
+fn project_shortcut_row(
+    s: &Shell,
+    project: crate::model::ProjectRef,
+    name: &str,
+    lead: bool,
+    p: &Palette,
+) -> El {
+    let label = if lead { "Team Lead" } else { "Dashboard" };
+    let selected = matches!(&s.nav.selection, Selection::Project(shown, showing_lead) if shown == &project && *showing_lead == lead);
+    let el = row()
+        .key(project_shortcut_key(&project, lead))
+        .role("button")
+        .label(label)
+        .description(format!(
+            "{} for {} (project {}) on host {}.",
+            if lead {
+                "Check, open or recover the Team Lead"
+            } else {
+                "Open the project dashboard"
+            },
+            name,
+            project.key,
+            project.host
+        ))
+        .focusable(true)
+        .press_on_return()
+        .focus_ring(2.0, -2.0, p.ring)
+        .h(32.0)
+        .pl(10.0)
+        .gap(10.0)
+        .center_y()
+        .radius(8.0)
+        .fill(if selected {
+            p.row_active
+        } else {
+            rune::Color::TRANSPARENT
+        })
+        .hover_fill(p.row_hover)
+        .child(
+            icon(
+                if lead {
+                    &theme::BOT
+                } else {
+                    &theme::LAYOUT_DASHBOARD
+                },
+                12.0,
+            )
+            .color(p.muted.alpha(0.6)),
+        )
+        .child(text(label).font(SM_MEDIUM).color(p.fg))
+        .on_press(move |s: &mut Shell, tx: &mut Tx| {
+            s.open_provision_page(Selection::Project(project.clone(), lead), tx)
+        });
+    if selected {
+        el.current(Current::Page)
+    } else {
+        el
+    }
 }
 
 /// A project's exact lead has its own conversation entry, independent of the burst filters.

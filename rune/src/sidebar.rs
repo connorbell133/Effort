@@ -255,6 +255,36 @@ impl Shell {
             })
     }
 
+    /// The selected project's navigation remains available while its Team Lead has stopped.
+    pub(crate) fn missing_lead_shortcuts(&self) -> Vec<(ProjectRef, String, bool)> {
+        let Some(project) = self.sidebar_project() else {
+            return Vec::new();
+        };
+        if self.current_project_lead(&project).is_some() {
+            return Vec::new();
+        }
+        let Some(member) = self
+            .dashboard
+            .portfolio
+            .iter()
+            .find(|row| row.live && project.contains(row))
+        else {
+            return Vec::new();
+        };
+        let name = member
+            .project_name
+            .clone()
+            .unwrap_or_else(|| project.root.clone());
+        let query = self.sidebar.query();
+        [(true, "team lead"), (false, "dashboard")]
+            .into_iter()
+            .filter(|(_, title)| {
+                query.is_empty() || name.to_lowercase().contains(&query) || title.contains(&query)
+            })
+            .map(|(lead, _)| (project.clone(), name.clone(), lead))
+            .collect()
+    }
+
     pub(crate) fn team_lead_worker<'a>(&self, session: &'a Session) -> Option<&'a Worker> {
         self.project_lead_scope(session)?;
         let target = Target::session(&session.host, &session.id);
