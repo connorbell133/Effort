@@ -68,11 +68,11 @@ impl Actions {
 
     pub(super) fn open(&mut self, tx: &mut Tx) {
         self.visible = true;
+        self.client.enter();
         self.ensure_runner(tx);
     }
 
     fn ensure_runner(&mut self, tx: &mut Tx) {
-        self.client.enter();
         if self.runner.running() {
             return;
         }
@@ -118,11 +118,10 @@ impl Actions {
             return;
         }
         self.visible = false;
-        self.check_requested = false;
         self.preview.cancel();
         self.terminal_messages.clear();
         self.removal_scroll = None;
-        self.client.close(&mut self.runner);
+        self.client.close(&mut self.runner, self.check_requested);
         if self.client.pending_id().is_none() {
             self.status_pending = false;
             self.terminal_pending = None;
@@ -408,6 +407,88 @@ mod tests {
         Arc,
         atomic::{AtomicUsize, Ordering},
     };
+
+    #[test]
+    fn closing_setup_keeps_pending_read_but_cancels_key_edit() {
+        use rune::a11y::Action;
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("rune-linear-close-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let runtime = dir.join("runtime");
+        let script = dir.join("setup-action-helper.js");
+        fs::write(&runtime, "#!/bin/sh\nexec python3 \"$1\"\n").unwrap();
+        fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(
+            &script,
+            include_str!("../../../../tests/fixtures/rune/settings/setup-action-process.py"),
+        )
+        .unwrap();
+        fs::write(dir.join("linear-unavailable"), "").unwrap();
+        let mut rt = crate::tests::window_sized((960.0, 600.0));
+        rt.update(|s, tx| {
+            s.global_setup.actions.inject(
+                move || Found::Helper {
+                    runtime: runtime.clone(),
+                    script: script.clone(),
+                },
+                Arc::new(|| {}),
+            );
+            s.open_settings("settings", tx);
+        });
+        rt.frame(0.0);
+        crate::tests::act(&mut rt, "settings-section-setup", Action::Click);
+        rt.update(|s, tx| s.global_setup.actions.check(tx, false));
+        crate::tests::pump(&mut rt, "Linear status request dispatched", |_| {
+            fs::read_to_string(dir.join("calls.txt")).is_ok_and(|v| v == "hello\nlinear.status\n")
+        });
+        rt.update(|s, _| {
+            assert!(s.global_setup.actions.status_pending);
+            s.global_setup
+                .actions
+                .client
+                .keys()
+                .draft()
+                .replace_str("fixture-only");
+        });
+        crate::tests::act(&mut rt, "settings-section-appearance", Action::Click);
+        rt.update(|s, _| {
+            let actions = &mut s.global_setup.actions;
+            assert!(!actions.visible);
+            assert!(actions.status_pending);
+            assert!(!actions.client.can_start());
+            assert_eq!(actions.client.keys().draft().len(), 0);
+        });
+        fs::write(dir.join("linear-release"), "").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if crate::tests::read(&mut rt, |s| {
+                let actions = &s.global_setup.actions;
+                actions.linear == Some((Source::Unavailable, Identity::Unknown))
+                    && !actions.runner.running()
+            }) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "denied status was not retained after closing Setup"
+            );
+            std::thread::yield_now();
+        }
+        rt.update(|s, tx| {
+            let actions = &mut s.global_setup.actions;
+            assert!(actions.auto_blocked);
+            actions.check(tx, false);
+            assert!(!actions.runner.running());
+        });
+        assert_eq!(
+            fs::read_to_string(dir.join("calls.txt")).unwrap(),
+            "hello\nlinear.status\n"
+        );
+        drop(rt);
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn denied_keychain_access_waits_for_an_explicit_refresh() {

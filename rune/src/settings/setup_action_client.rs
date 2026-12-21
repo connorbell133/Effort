@@ -89,13 +89,17 @@ impl ActionClient {
         self.visible = true;
     }
 
-    pub(super) fn close(&mut self, runner: &mut impl Runner) {
+    pub(super) fn close(&mut self, runner: &mut impl Runner, shared_check: bool) {
         self.visible = false;
         let _ = self.keys.cancel();
         if let Some((id, _)) = self.preview.take() {
             runner.cancel(id);
         }
         if let Some((id, op)) = &self.current {
+            // The sidebar owns this read too, including its denial receipt.
+            if matches!(op, Operation::Status) || (shared_check && matches!(op, Operation::Hello)) {
+                return;
+            }
             runner.cancel(*id);
             if !op.mutates() {
                 self.reader.abandon(*id);
@@ -148,11 +152,11 @@ impl ActionClient {
     }
 
     pub(super) fn hello(&mut self, runner: &mut impl Runner) -> bool {
-        self.visible && self.current.is_none() && self.send(Operation::Hello, None, runner)
+        self.current.is_none() && self.send(Operation::Hello, None, runner)
     }
 
     pub(super) fn status(&mut self, runner: &mut impl Runner) -> bool {
-        self.can_start() && self.send(Operation::Status, None, runner)
+        self.ready && self.current.is_none() && self.send(Operation::Status, None, runner)
     }
 
     pub(super) fn save(&mut self, runner: &mut impl Runner) -> bool {
