@@ -9,11 +9,23 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { ownerPath } from "./engineLifecycle.ts";
 
 const entry = fileURLToPath(new URL("../../bin/rex-effort-engine", import.meta.url));
 const api = new URL("./engineLifecycle.ts", import.meta.url).href;
 const core = new URL("../engine/core.ts", import.meta.url).href;
 const run = promisify(execFile);
+
+test("Mac owners resolve the managed Rex installation without overriding the caller's PATH", () => {
+  const home = "/Users/Fixture";
+  const managed = join(home, "Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS");
+  const caller = "/my/bin:/usr/bin:/bin";
+  assert.equal(ownerPath(caller, "darwin", home), caller + ":" + managed);
+  assert.equal(ownerPath(managed + ":" + caller, "darwin", home), managed + ":" + caller);
+  assert.equal(ownerPath(undefined, "darwin", home), "/usr/bin:/bin:" + managed);
+  assert.equal(ownerPath(caller, "linux", home), caller);
+  assert.equal(ownerPath(undefined, "linux", home), undefined);
+});
 
 async function until(predicate: () => boolean, ms = 10_000) {
   const deadline = performance.now() + ms;

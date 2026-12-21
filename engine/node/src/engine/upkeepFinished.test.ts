@@ -47,7 +47,7 @@ function fixture(t: test.TestContext) {
   t.mock.method(linearCredential, "read", async () => undefined);
   const state = join(dir, "state", "state.json");
   const cfg = { ...defaults, name: "Fixture", session: "Fixture", state, archive: join(dir, "archive"),
-    _path: join(dir, "fixture.json"), repos: ["fixture/repo"], orchestrator: "lead" };
+    _path: join(dir, "fixture.json"), repos: ["fixture/repo"], orchestrator: "lead", pr_poll_seconds: defaults.pr_poll_seconds };
   const worker = (id: string, name = "DEV-77", status = "done", pid = 12) => ({
     block: { block_id: id, creator_name: "com.superlogical.terminal", label: "Workers/" + name, placement: "detached" },
     status: { records: [{ app: "claude", state: status, updated_at: "2026-12-16T05:00:00Z" }] },

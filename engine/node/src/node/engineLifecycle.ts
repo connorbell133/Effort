@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { closeSync, lstatSync, openSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { acquireLock, serveSocketPath, stateDir, tryAcquireLock, serveLockPath, type Bag } from "../engine/core.ts";
@@ -15,6 +16,15 @@ type ConnectionOptions = {
   signal?: AbortSignal;
 };
 export type EngineConnection = { socket: Socket; buffered: string };
+
+/** Finder, launchd and CLI owners can inherit a PATH without the Rex desktop's managed binary. */
+export function ownerPath(path: string | undefined, platform = process.platform, home = homedir()) {
+  if (platform !== "darwin") return path;
+  const managed = join(home, "Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS");
+  const current = path ?? "/usr/bin:/bin";
+  if (current.split(":").includes(managed)) return current;
+  return current ? current + ":" + managed : managed;
+}
 
 function connect(signal: AbortSignal): Promise<Socket | null> {
   signal.throwIfAborted();
@@ -126,7 +136,7 @@ async function startDaemon() {
     const child = spawn(process.execPath, [executable, "serve", "--daemon"], {
       detached: true,
       stdio: ["ignore", fd, fd],
-      env: { ...process.env, REX_EFFORT_CONNECT_DAEMON: "1" },
+      env: { ...process.env, PATH: ownerPath(process.env.PATH), REX_EFFORT_CONNECT_DAEMON: "1" },
     });
     await new Promise<void>((resolve, reject) => {
       child.once("spawn", resolve);
