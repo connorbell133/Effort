@@ -4194,6 +4194,85 @@ fn dashboard_burst_checks_the_original_effort_and_requires_an_explicit_launch() 
 }
 
 #[test]
+fn long_sweep_preview_scrolls_between_the_pinned_heading_and_actions() {
+    let height = 360.0;
+    let mut rt = observed((720.0, height));
+    let atlas = Target::session("local", "atlas");
+    let body = atlas.key("sweep-body");
+    let title = atlas.key("sweep-title");
+    let footer = atlas.key("sweep-footer");
+    let confirm = atlas.key("sweep-confirm");
+    let cancel = atlas.key("sweep-cancel");
+    let dialog = atlas.key("sweep-dialog");
+    let first = model::item_key("sweep-pick", &atlas, &format!("{:064x}", 1));
+    rt.update(|s, tx| {
+        s.open(atlas.clone(), tx);
+        s.dashboard.live = true;
+        assert!(
+            s.dashboard
+                .open_upkeep(&atlas, crate::dashboard::Upkeep::Sweep)
+        );
+        s.dashboard.previewed_upkeep(
+            "local",
+            "atlas",
+            None,
+            "sweep",
+            (1..=45)
+                .map(|i| format!("would retire Worker {i}"))
+                .collect(),
+            (1..=45)
+                .map(|i| engine::PreviewResource {
+                    id: format!("{i:064x}"),
+                    fingerprint: "a".repeat(64),
+                    label: format!("Worker {i}"),
+                    skip_key: Some(format!("Worker {i}")),
+                })
+                .collect(),
+        );
+    });
+    rt.frame(0.0);
+    rt.settle_all();
+    rt.frame(0.0);
+    let popup = rect(&rt, &dialog);
+    let heading = rect(&rt, &title);
+    let actions = rect(&rt, &footer);
+    let scroll = rect(&rt, &body);
+    assert!(
+        popup[1] >= 15.0 && popup[1] + popup[3] <= height - 15.0,
+        "dialog clipped {popup:?}"
+    );
+    assert!(heading[1] >= popup[1] && heading[1] + heading[3] <= scroll[1]);
+    assert!(scroll[1] + scroll[3] <= actions[1] + 0.1);
+    assert!(actions[1] + actions[3] <= height);
+    for key in [&confirm, &cancel] {
+        let bounds = rect(&rt, key);
+        assert!(bounds[1] >= actions[1] && bounds[1] + bounds[3] <= actions[1] + actions[3]);
+    }
+    assert!(rt.scroll_max_f64(&body).unwrap().1 > 1000.0);
+    let nodes = tree(&rt);
+    assert_eq!(node(&nodes, &body).unwrap()["name"], "Sweep preview");
+    assert!(
+        node(&nodes, &body).unwrap()["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|action| action == "scroll-down")
+    );
+    assert_eq!(node(&nodes, &confirm).unwrap()["name"], "Sweep 45");
+    act(&mut rt, &first, Action::Click);
+    assert_eq!(node(&tree(&rt), &confirm).unwrap()["name"], "Sweep 44");
+    act(&mut rt, &body, Action::ScrollDown);
+    rt.settle_all();
+    rt.frame(0.0);
+    assert!(rt.scroll_offset_f64(&body).unwrap().1 > 0.0);
+    assert_eq!(rect(&rt, &title), heading);
+    assert_eq!(rect(&rt, &footer), actions);
+    assert_eq!(node(&tree(&rt), &confirm).unwrap()["name"], "Sweep 44");
+    act(&mut rt, &cancel, Action::Click);
+    assert!(node(&tree(&rt), &dialog).is_none());
+}
+
+#[test]
 fn grouped_upkeep_dialog_geometry_matches_the_recorded_reference_fixture() {
     // Same synthetic lines as the paired real-renderer recording (1280x800 points).
     let log = std::env::temp_dir().join(format!("rune-upkeep-geometry-{}", std::process::id()));
