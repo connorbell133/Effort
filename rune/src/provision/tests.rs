@@ -161,6 +161,38 @@ fn adoption_and_team_lead_use_exact_owner_identities() {
 }
 
 #[test]
+fn confirmed_registration_cannot_be_repeated_while_portfolio_is_stale() {
+    let (mut rt, _) = window("adopt-stale");
+    let source = Target::session("local", "Scratch");
+    rt.update(|s, tx| s.open(source.clone(), tx));
+    rt.frame(0.0);
+    let button = source.key("dashboard-make-effort");
+    act(&mut rt, &button, Action::Click);
+    pump(
+        &mut rt,
+        "registration receipt supersedes stale portfolio",
+        |nodes| node(nodes, &button).is_some_and(|row| row["name"] == "Registered · refreshing…"),
+    );
+    let stale = node(&tree(&rt), &button).unwrap();
+    assert!(
+        !stale["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|action| action == "click")
+    );
+    rt.update(|s, _| {
+        assert!(!s.can_adopt_session(&source));
+        s.adopt_session(source.clone());
+        s.live.as_mut().unwrap().client.refresh_portfolio("local");
+    });
+    pump(&mut rt, "owner portfolio confirms registration", |nodes| {
+        node(nodes, &button).is_none()
+    });
+    assert!(!read(&mut rt, |s| s.adoption_refreshing(&source)));
+}
+
+#[test]
 fn remote_project_never_prefills_a_remote_filesystem_path() {
     let mut rt = window_sized((1280.0, 900.0));
     let key = json!(["studio", json!(["local", "/remote/project"]).to_string()]).to_string();

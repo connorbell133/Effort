@@ -539,7 +539,10 @@ impl Shell {
                         None => self.dashboard.homes.remove(&key),
                     };
                 }
-                Update::Sessions { host, sessions } => self.dashboard.listed(host, sessions),
+                Update::Sessions { host, sessions } => {
+                    self.provision.observe_portfolio(host, sessions);
+                    self.dashboard.listed(host, sessions);
+                }
                 Update::PeerTopology { host, .. } => {
                     self.dashboard.listed(host, &[]);
                     self.dashboard.homes.retain(|(owner, _), _| owner != host);
