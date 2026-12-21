@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -209,25 +209,33 @@ test("Sweep retains live workers and cleans only gone records when GitHub is una
 test("a later per-repository GitHub failure does not block independent Sweep records", async t => {
   const f = fixture(t);
   f.cfg.pr_poll_seconds = 0;
+  const protocol = process.env.GIT_ALLOW_PROTOCOL;
+  process.env.GIT_ALLOW_PROTOCOL = "file";
+  t.after(() => { if (protocol === undefined) delete process.env.GIT_ALLOW_PROTOCOL; else process.env.GIT_ALLOW_PROTOCOL = protocol; });
   const checkout = join(dirname(f.cfg._path), "checkout");
   const worktree = join(dirname(checkout), "worktree");
   execFileSync("git", ["init", "-q", "-b", "main", checkout]);
   execFileSync("git", ["-C", checkout, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-qm", "one"]);
   execFileSync("git", ["-C", checkout, "remote", "add", "origin", "https://github.com/fixture/sweep-expired.git"]);
+  execFileSync("git", ["-C", checkout, "update-ref", "refs/remotes/origin/main", "HEAD"]);
+  execFileSync("git", ["-C", checkout, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+  execFileSync("git", ["-C", checkout, "branch", "-q", "--set-upstream-to=origin/main", "main"]);
   execFileSync("git", ["-C", checkout, "worktree", "add", "-q", "-b", "topic", worktree]);
+  const tip = execFileSync("git", ["-C", worktree, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   const gone = "block:gone";
   updateState(f.cfg, st => { st.spawned[gone] = { name: "Gone", dir: checkout }; });
   f.setPRs("unavailable");
   const d = { sid: "session:fixture", blocks: [], retire: [], workSources: { github: "ready" } };
   const plan = new UpkeepPlan("fixture");
   await sweep(f.cfg, d, plan);
-  assert.ok(plan.preview.lines.some(line => line.includes("kept " + checkout + ": GitHub PR status could not be verified")));
-  assert.deepEqual(plan.preview.resources.map(row => row.label), ["Gone"]);
+  assert.ok(plan.preview.lines.some(line => line.includes("kept " + worktree + ": GitHub PR status could not be verified")));
+  assert.ok(plan.preview.lines.includes("would update " + checkout + " (main)"));
+  assert.deepEqual(plan.preview.resources.map(row => row.label), [checkout, checkout, "Gone"]);
   assert.ok(loadState(f.cfg).spawned[gone]);
 
   // A successful per-repo read proves removal eligibility, but an expired cache fallback does not.
   f.cfg.pr_poll_seconds = 1;
-  f.setPRs([{ ...f.openPR, state: "MERGED", isDraft: false, headRefOid: execFileSync("git", ["-C", worktree, "rev-parse", "HEAD"], { encoding: "utf8" }).trim(), repository: { nameWithOwner: "fixture/sweep-expired" } }]);
+  f.setPRs([{ ...f.openPR, state: "MERGED", isDraft: false, headRefOid: tip, repository: { nameWithOwner: "fixture/sweep-expired" } }]);
   const available = new UpkeepPlan("fixture");
   await sweep(f.cfg, d, available);
   assert.ok(available.preview.resources.some(row => row.label === worktree));
@@ -243,8 +251,18 @@ test("a later per-repository GitHub failure does not block independent Sweep rec
   f.setPRs("unavailable");
   const stale = new UpkeepPlan("fixture");
   await sweep(f.cfg, d, stale);
-  assert.deepEqual(stale.preview.resources.map(row => row.label), ["Gone"]);
-  assert.ok(stale.preview.lines.some(line => line.includes("kept " + checkout + ": GitHub PR status could not be verified")));
+  assert.deepEqual(stale.preview.resources.map(row => row.label), [checkout, checkout, "Gone"]);
+  assert.ok(stale.preview.lines.some(line => line.includes("kept " + worktree + ": GitHub PR status could not be verified")));
+
+  const confirmed = new UpkeepPlan("fixture", available.preview.resources);
+  await sweep(f.cfg, d, confirmed);
+  const result = confirmed.finish();
+  assert.ok(result.resources.some(row => row.label === worktree && row.status === "stale"));
+  assert.ok(result.resources.some(row => row.label === checkout && row.status === "failed" && row.reason?.includes("fetch did not finish")));
+  assert.deepEqual(result.resources.filter(row => row.status === "applied").map(row => row.label), ["Gone"]);
+  assert.ok(existsSync(worktree));
+  assert.equal(execFileSync("git", ["-C", checkout, "rev-parse", "refs/heads/topic"], { encoding: "utf8" }).trim(), tip);
+  assert.equal(execFileSync("git", ["-C", checkout, "rev-parse", "HEAD"], { encoding: "utf8" }).trim(), tip);
 });
 
 test("Sweep can offer an independent main checkout update without a PR lookup", async t => {

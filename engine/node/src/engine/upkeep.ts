@@ -624,8 +624,12 @@ export async function sweep(
         prs = await fetchPrs(new Set([repo]), cfg.ticket, cfg.since_days, null, new Set(Object.keys(trees)), cache);
         if (cache.stale) throw Error(githubProblem);
       } catch {
-        plan.keep(fetchKey, main, githubProblem);
-        continue;
+        // The unavailable PR proof is specific to the secondary worktrees, not the main checkout.
+        prs = [];
+        for (const path of prTrees) {
+          plan.keep("checkout:" + path, path, githubProblem);
+          got.kept.push({ path, reason: githubProblem });
+        }
       }
     }
     const fetched = await plan.offer(fetchKey, main, identity, null, fetch);
