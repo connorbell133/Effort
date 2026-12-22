@@ -1,9 +1,10 @@
-//! `ChangesSurface.tsx` drawn to its classes, with Pierre's patch view as plain rows: no syntax
-//! or word highlighting. Every ID is the host, session and worker, plus the file's path.
+//! `ChangesSurface.tsx` drawn to its classes, with source-backed paint for recorded patch rows.
+//! Every ID is the host, session and worker, plus the file's path.
 
 use rune::tok::{Family, TextStyle};
 use rune::{El, Icon, Span, TextEdit, Tx, col, icon, row, text, text_input};
 
+use super::patch_ink::LineInk;
 use super::{Changes, Diff, File, Hunk, Kind, Line, Source, Status, hunks, split_rows};
 use crate::Shell;
 use crate::model::{Target, item_key};
@@ -82,7 +83,7 @@ pub fn surface(s: &Shell, target: &Target, p: &Palette) -> El {
         return root.child(centered(target.key("changes-state"), line, p));
     }
     for file in files {
-        root = root.child(file_section(changes, file, target, &to, p));
+        root = root.child(file_section(s, file, target, &to, p));
     }
     root.pb(16.0)
 }
@@ -502,7 +503,8 @@ fn filter_input(
         .color(p.fg)
 }
 
-fn file_section(changes: &Changes, file: &File, target: &Target, to: &str, p: &Palette) -> El {
+fn file_section(s: &Shell, file: &File, target: &Target, to: &str, p: &Palette) -> El {
+    let changes = &s.changes;
     let open = changes.open.contains(&file.path);
     let path = file.path.clone();
     let (folder, name) = match file.path.rsplit_once('/') {
@@ -524,12 +526,22 @@ fn file_section(changes: &Changes, file: &File, target: &Target, to: &str, p: &P
     } else {
         format!("{} additions, {} deletions", file.additions, file.deletions)
     };
-    let mut names = row().grow(1.0).min_w(0.0).gap(6.0).center_y().child(
-        text(name.to_owned())
-            .font(TextStyle::new(13.0, 400.0).lh(16.0))
-            .color(p.fg)
-            .truncate(),
-    );
+    let filename = text(name.to_owned())
+        .key(item_key("changes-filename", target, &file.path))
+        .font(TextStyle::new(13.0, 400.0).lh(16.0))
+        .color(p.fg)
+        .truncate();
+    let filename = if file.status == Status::Deleted {
+        filename.strike(0, name.len(), Some(p.muted.alpha(0.6)))
+    } else {
+        filename
+    };
+    let mut names = row()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(6.0)
+        .center_y()
+        .child(filename);
     if let Some(folder) = folder {
         names = names.child(text(folder.to_owned()).font(XXS).color(p.muted).truncate());
     }
@@ -592,10 +604,11 @@ fn file_section(changes: &Changes, file: &File, target: &Target, to: &str, p: &P
     if !open {
         return section;
     }
-    section.child(patch(changes, file, target, p))
+    section.child(patch(s, file, target, p))
 }
 
-fn patch(changes: &Changes, file: &File, target: &Target, p: &Palette) -> El {
+fn patch(s: &Shell, file: &File, target: &Target, p: &Palette) -> El {
+    let changes = &s.changes;
     let mut body = col()
         .key(item_key("changes-patch", target, &file.path))
         .role("group")
@@ -625,15 +638,31 @@ fn patch(changes: &Changes, file: &File, target: &Target, p: &Palette) -> El {
         ));
     }
     let hunks = hunks(&file.patch);
+    let ink = changes.ink.paint(s, file, &hunks, p.dark);
     let base = item_key("diff-line", target, &file.path);
     // Every line the engine sent is drawn: it bounds a file to 3,000 lines of whole hunks
     // (`blockDiffPatch.ts`) and says `truncated` past that.
     // shortcut: rows are not windowed; `virtualize` them if a full-size file drops frames.
     if changes.split {
+        // A malformed or partial status must never hide actual recorded source lines.
+        let old_side = file.status != Status::Added
+            || hunks
+                .iter()
+                .any(|hunk| hunk.lines.iter().any(|line| line.old.is_some()));
+        let new_side = file.status != Status::Deleted
+            || hunks
+                .iter()
+                .any(|hunk| hunk.lines.iter().any(|line| line.new.is_some()));
         let mut sides: [Vec<El>; 2] = Default::default();
         for (at, hunk) in hunks.iter().enumerate() {
             let rows = split_rows(&hunk.lines);
-            for (side, column) in ["old", "new"].into_iter().zip(&mut sides) {
+            for ((side, present), column) in [("old", old_side), ("new", new_side)]
+                .into_iter()
+                .zip(&mut sides)
+            {
+                if !present {
+                    continue;
+                }
                 if hunk.skipped > 0 {
                     column.push(skipped(hunk, p));
                 }
@@ -643,7 +672,14 @@ fn patch(changes: &Changes, file: &File, target: &Target, p: &Palette) -> El {
                     column.push(match line {
                         Some(line) => {
                             let number = if side == "old" { line.old } else { line.new };
-                            code_line(key, line, number, changes.wrap, p)
+                            code_line(
+                                key,
+                                line,
+                                number,
+                                ink[at].line(line, side == "old"),
+                                changes.wrap,
+                                p,
+                            )
                         }
                         None => row().h(17.0).fill(p.muted_surface).a11y_hidden(),
                     });
@@ -651,15 +687,24 @@ fn patch(changes: &Changes, file: &File, target: &Target, p: &Palette) -> El {
             }
         }
         let [old, new] = sides;
-        let sides = [("old", old), ("new", new)]
-            .map(|(side, lines)| column(side, &base, file).children(lines));
-        body = body.child(row().children(sides.map(|side| {
-            if changes.wrap {
-                side.grow(1.0).w(0.0).min_w(0.0)
-            } else {
-                col().grow(1.0).w(0.0).min_w(0.0).scroll_x().child(side)
-            }
-        })));
+        let columns = [("old", old_side, old), ("new", new_side, new)]
+            .into_iter()
+            .filter(|(_, present, _)| *present)
+            .map(|(side, _, lines)| {
+                let content = column(side, &base, file).children(lines);
+                if changes.wrap {
+                    content.grow(1.0).w(0.0).min_w(0.0)
+                } else {
+                    col()
+                        .key(format!("{base}:viewport:{side}"))
+                        .grow(1.0)
+                        .w(0.0)
+                        .min_w(0.0)
+                        .scroll_x()
+                        .child(content)
+                }
+            });
+        body = body.child(row().w_full().children(columns));
     } else {
         let mut lines = vec![];
         for (at, hunk) in hunks.iter().enumerate() {
@@ -668,7 +713,14 @@ fn patch(changes: &Changes, file: &File, target: &Target, p: &Palette) -> El {
             }
             for (n, line) in hunk.lines.iter().enumerate() {
                 let key = format!("{base}:{at}:all:{n}");
-                lines.push(code_line(key, line, line.new.or(line.old), changes.wrap, p));
+                lines.push(code_line(
+                    key,
+                    line,
+                    line.new.or(line.old),
+                    ink[at].line(line, line.kind == Kind::Deletion),
+                    changes.wrap,
+                    p,
+                ));
             }
         }
         let lines = column("all", &base, file).children(lines);
@@ -692,6 +744,7 @@ fn column(side: &str, base: &str, file: &File) -> El {
             _ => format!("Lines of {}", file.path),
         })
         .focus_group()
+        .selection_group(true)
 }
 
 fn skipped(hunk: &Hunk, p: &Palette) -> El {
@@ -711,17 +764,49 @@ fn skipped(hunk: &Hunk, p: &Palette) -> El {
         )
 }
 
-fn code_line(key: String, line: &Line, number: Option<u64>, wrap: bool, p: &Palette) -> El {
+fn code_line(
+    key: String,
+    line: &Line,
+    number: Option<u64>,
+    paint: Option<&LineInk>,
+    wrap: bool,
+    p: &Palette,
+) -> El {
     let (mark, word, tone) = match line.kind {
         Kind::Addition => ("+", "Added line", Some(p.success)),
         Kind::Deletion => ("-", "Removed line", Some(p.destructive)),
         Kind::Context => (" ", "Line", None),
     };
     let number = number.map_or(String::new(), |n| n.to_string());
-    let body = line.text.replace('\t', "    ");
-    let mut code = text(body).font(CODE).color(p.fg);
+    // Paint only the exact recorded text: tabs, Unicode and punctuation remain selectable.
+    let mut code = text(line.text.clone())
+        .key(format!("{key}:code"))
+        .font(CODE)
+        .color(p.fg)
+        .selectable(true);
+    if let Some(paint) = paint {
+        code = code.color_spans_shared(std::rc::Rc::clone(&paint.syntax));
+        if let Some(tone) = tone {
+            let background = tone.alpha(if p.dark { 0.20 } else { 0.15 });
+            code = code.highlight_texts(|_| {
+                paint
+                    .words
+                    .iter()
+                    .cloned()
+                    .map(|range| {
+                        rune::TextHighlight::new(range, background)
+                            .pad(0.0)
+                            .vpad(0.0)
+                            .radius(0.0)
+                    })
+                    .collect::<Vec<_>>()
+            });
+        }
+    }
     if wrap {
         code = code.wrap().grow(1.0).min_w(0.0);
+    } else {
+        code = code.nowrap();
     }
     let mut el = row()
         .key(key)
