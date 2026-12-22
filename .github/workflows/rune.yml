@@ -45,6 +45,11 @@ on:
 permissions:
   contents: read
 
+# New PR revisions supersede only their own checks. Main and manual runs remain independent.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   check:
     runs-on: macos-15

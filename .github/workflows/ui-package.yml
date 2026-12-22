@@ -5,11 +5,7 @@ on:
     outputs:
       ui-artifact-id:
         value: ${{ jobs.ui.outputs.ui-artifact-id }}
-  pull_request:
-    paths: ['packages/ui/**', '.github/workflows/ui-package.yml', '.github/scripts/verify-installed-ui.mjs', '.github/scripts/package-artifact-metadata.mjs', '.github/scripts/verify-package-resources*.mjs']
-  push:
-    branches: [main]
-    paths: ['packages/ui/**', '.github/workflows/ui-package.yml', '.github/scripts/verify-installed-ui.mjs', '.github/scripts/package-artifact-metadata.mjs', '.github/scripts/verify-package-resources*.mjs']
+  # test.yml already runs these producers on qualifying PRs and main pushes.
 permissions:
   contents: read
 jobs:
@@ -17,6 +13,7 @@ jobs:
     outputs:
       ui-artifact-id: ${{ steps.ui-artifact.outputs.artifact-id }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { persist-credentials: false }
@@ -49,6 +46,7 @@ jobs:
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         id: ui-artifact
         with:
+          retention-days: 7
           name: effort-ui-${{ github.run_attempt }}
           path: ${{ runner.temp }}/effort-ui-artifact/
           if-no-files-found: error

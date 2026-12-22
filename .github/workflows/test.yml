@@ -14,8 +14,10 @@ jobs:
   installed-recovery-paths:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       required: ${{ steps.paths.outputs.required }}
+      packages: ${{ steps.paths.outputs.packages }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -23,7 +25,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 24 }
-      - run: node --test .github/scripts/installed-recovery-paths.test.mjs .github/scripts/installed-recovery-inputs.test.mjs
+      - run: node --test .github/scripts/installed-recovery-paths.test.mjs .github/scripts/installed-recovery-inputs.test.mjs .github/scripts/ci-usage.test.mjs
       - id: paths
         env:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -40,18 +42,38 @@ jobs:
       revision: ${{ github.sha }}
       recovery_artifact_ids: ${{ format('{0},{1},{2},{3},{4},{5},{6}', needs.standalone-engine.outputs.engine-artifact-id, needs.standalone-client.outputs.cli-artifact-id, needs.standalone-gateway.outputs.gateway-artifact-id, needs.standalone-client.outputs.sdk-artifact-id, needs.standalone-ui.outputs.ui-artifact-id, needs.standalone-gateway.outputs.web-artifact-id, needs.standalone-desktop.outputs.desktop-artifact-id) }}
   standalone-client:
+    needs: installed-recovery-paths
+    # Keep full package producers on main and explicit dispatches even though PR selection is skipped.
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.installed-recovery-paths.outputs.packages == 'true') }}
     uses: ./.github/workflows/client-ts.yml
   standalone-ui:
+    needs: installed-recovery-paths
+    # Keep full package producers on main and explicit dispatches even though PR selection is skipped.
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.installed-recovery-paths.outputs.packages == 'true') }}
     uses: ./.github/workflows/ui-package.yml
   runtime:
+    needs: installed-recovery-paths
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: read
     steps:
+      - name: Require a successful CI path decision
+        if: github.event_name == 'pull_request' && needs.installed-recovery-paths.result != 'success'
+        run: exit 1
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { persist-credentials: false }
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 24 }
       - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
         with: { version: '10.26.2' }
+      - name: Check recent CI volume
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/ci-usage.mjs
       - run: node --test engine/protocol/node-conformance.test.mjs
       - run: pnpm --dir engine/node install --frozen-lockfile
       - run: pnpm --dir packages/ui install --frozen-lockfile
@@ -94,6 +116,7 @@ jobs:
           node apps/desktop/scripts/sent-recipient.test.mjs
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
+          retention-days: 7
           name: recipient-navigation
           path: ${{ runner.temp }}/recipient-proof/
           if-no-files-found: error
@@ -105,9 +128,13 @@ jobs:
       - run: pnpm --dir apps/web typecheck
       - run: pnpm --dir apps/web test
   standalone-engine:
+    needs: installed-recovery-paths
+    # Keep full package producers on main and explicit dispatches even though PR selection is skipped.
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.installed-recovery-paths.outputs.packages == 'true') }}
     outputs:
       engine-artifact-id: ${{ steps.engine-artifact.outputs.artifact-id }}
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { persist-credentials: false }
@@ -165,6 +192,7 @@ jobs:
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         id: engine-artifact
         with:
+          retention-days: 7
           name: effort-engine-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/effort-engine-artifact/effort-engine.tar.gz
@@ -177,6 +205,7 @@ jobs:
       gateway-artifact-id: ${{ steps.gateway-artifact.outputs.artifact-id }}
       web-artifact-id: ${{ steps.web-artifact.outputs.artifact-id }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { persist-credentials: false }
@@ -263,12 +292,14 @@ jobs:
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         id: gateway-artifact
         with:
+          retention-days: 7
           name: effort-gateway-${{ github.run_attempt }}
           path: ${{ runner.temp }}/effort-browser-gateway-artifacts/gateway/
           if-no-files-found: error
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         id: web-artifact
         with:
+          retention-days: 7
           name: effort-web-${{ github.run_attempt }}
           path: ${{ runner.temp }}/effort-browser-gateway-artifacts/web/
           if-no-files-found: error
@@ -277,6 +308,7 @@ jobs:
     outputs:
       desktop-artifact-id: ${{ steps.desktop-artifact.outputs.artifact-id }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { persist-credentials: false }
@@ -340,11 +372,13 @@ jobs:
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         id: desktop-artifact
         with:
+          retention-days: 7
           name: effort-desktop-${{ github.run_attempt }}
           path: ${{ runner.temp }}/effort-desktop-artifact/
           if-no-files-found: error
   release-scripts:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { persist-credentials: false }
@@ -354,6 +388,7 @@ jobs:
       - run: uv run --with lupa python -m unittest discover tests
   gitleaks:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
