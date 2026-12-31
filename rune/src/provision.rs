@@ -1,6 +1,7 @@
 //! Native project routes and owner-validated effort provisioning.
 
 mod add_project;
+mod assign;
 mod overview;
 mod recovery;
 #[cfg(test)]
@@ -20,6 +21,7 @@ use crate::engine::config::{Call, Reply};
 use crate::engine::recovery::{Rejected, State};
 use crate::model::{ProjectRef, Selection, SessionKind, Target};
 
+pub use assign::{assign_controls, dialog as assign_dialog, orphaned_assignments};
 pub use view::{adopt_controls, page, status};
 
 impl ProjectRef {
@@ -64,6 +66,7 @@ struct Catalog {
 pub struct Provision {
     form: Form,
     add_project: add_project::Browser,
+    assign: assign::Assign,
     recent_menu: bool,
     sequence: u64,
     inspection: Option<(u64, Intent)>,
@@ -100,6 +103,7 @@ struct Intent {
 
 impl Provision {
     pub(crate) fn observe_portfolio(&mut self, host: &str, rows: &[crate::engine::SessionRow]) {
+        self.assign.observe_portfolio(host, rows);
         self.confirmed_adoptions.retain(|source, registered| {
             source.host != host
                 || (!rows
@@ -132,6 +136,7 @@ impl Provision {
 
     pub fn selection_changed(&mut self) {
         self.add_project.close();
+        self.assign.close();
         self.recent_menu = false;
         self.inspection = None;
     }
@@ -202,6 +207,7 @@ impl Provision {
             }
             _ => {}
         }
+        self.assign.read_reply(reply);
         self.record_inspection("local", reply);
     }
 

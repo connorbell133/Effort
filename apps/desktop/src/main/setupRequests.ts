@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, mkdirSync, openSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { managedLaunches, type Client, type EngineParams, type Note, type ProvisioningAttempt, type ProvisioningOperation } from "@effort/client-ts";
+import { managedLaunches, type Client, type EngineParams, type Note, type ProvisioningAttempt, type ManagedProvisioning } from "@effort/client-ts";
 
 type SendNote = (
   op: "notes.append", params: EngineParams<"notes.append">, fallback: () => Promise<Note[]>,
@@ -89,7 +89,7 @@ export function setupRequests(
     };
   }
 
-  function setupAttempt(op: ProvisioningOperation, selection: object): ProvisioningAttempt {
+  function setupAttempt(op: ManagedProvisioning, selection: object): ProvisioningAttempt {
     const key = journalKey(op, selection);
     const prior = pending.get(key) ?? save(key, { id: makeId() });
     const requestId = prior.id;
@@ -108,7 +108,7 @@ export function setupRequests(
     };
   }
 
-  async function provision<K extends ProvisioningOperation>(
+  async function provision<K extends ManagedProvisioning>(
     op: K, selection: object, prepare: () => Promise<Omit<EngineParams<K>, "requestId">>,
   ) {
     return launches.provision(op, setupAttempt(op, selection), prepare, formatProblem);

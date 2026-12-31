@@ -279,7 +279,8 @@ impl Reads {
                             && e.params["block"] == params["block"]
                             && e.params["fence"] == *fence
                     })
-                    || (op == "upkeep.apply"
+                    // One effort takes one unresolved cleanup or project assignment at a time.
+                    || (matches!(op, "upkeep.apply" | recovery::ASSIGN_PROJECT)
                         && e.op == op
                         && e.host == host
                         && inspect["effort"].is_string()

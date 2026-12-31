@@ -184,17 +184,26 @@ export const projectPolicyKey = (key: string) => key === "burst.checkout_policy"
 // The max_checkouts rule lives in the settings schema with every other key's; these names stay for their importers.
 export { CHECKOUT_CAP_RULE, validCheckoutCap } from "../shared/settingsSchema.ts";
 
+/** The local projects with a saved setup, whether or not an effort still belongs to them. */
+export const savedLocalProjects = (): Bag[] => stored().filter(saved => saved.host === "local");
+type HeldValue = { effort: string; key: string; value: unknown };
+/** The project-owned settings (burst.default, burst.profiles.*) in one resolved or saved burst config, by dotted key. */
+export const projectOwnedValues = (burst: Bag | undefined): Bag =>
+  Object.fromEntries(Object.entries(flat(burst ?? {}, "burst")).filter(([key]) => projectOwnedKey(key)));
+const heldValues = (member: Bag): HeldValue[] => Object.entries(projectOwnedValues(member.burst))
+  .map(([key, value]) => ({ effort: member.name ?? member.session ?? "current", key, value }));
+
 /**
  * The project-owned burst values (burst.default, burst.profiles.*) that the efforts of this project still hold in their
  * own files, from before profiles moved to the project. projectConfig promotes them while the project has not set
  * the key itself.
  */
-function memberProjectValues(cfg: Bag, identity: { key: string }): { effort: string; key: string; value: unknown }[] {
+function memberProjectValues(cfg: Bag, identity: { key: string }): HeldValue[] {
   const cache = resolution.getStore();
   const members = [...(cache?.members ?? configFiles().sort().map(file => loadConfig(file)))];
   if (cache) cache.members = [...members];
   if (!members.some(member => member._path === cfg._path)) members.push(cfg);
-  const values: { effort: string; key: string; value: unknown }[] = [];
+  const values: HeldValue[] = [];
   for (const member of members) {
     if (!member._path || member._path !== cfg._path) {
       try {
@@ -204,9 +213,7 @@ function memberProjectValues(cfg: Bag, identity: { key: string }): { effort: str
         throw e;
       }
     }
-    for (const [key, value] of Object.entries(flat(member.burst ?? {}, "burst"))) {
-      if (projectOwnedKey(key)) values.push({ effort: member.name ?? member.session ?? "current", key, value });
-    }
+    values.push(...heldValues(member));
   }
   return values;
 }
@@ -220,6 +227,17 @@ export function projectConfig(cfg: Bag, identity = projectIdentity(cfg), include
   const cache = resolution.getStore();
   const cacheKey = identity.key + ":" + includeLegacyFields;
   if (cache?.configs.has(cacheKey)) return structuredClone(cache.configs.get(cacheKey)!);
+  const result = resolveProjectConfig(identity, memberProjectValues(cfg, identity), includeLegacyFields);
+  cache?.configs.set(cacheKey, structuredClone(result));
+  return result;
+}
+
+type Identity = NonNullable<ReturnType<typeof projectIdentity>>;
+/** What loadBurst would read for the project if exactly these efforts belonged to it. */
+export const projectConfigWith = (identity: Identity, members: Bag[]): ProjectConfig =>
+  resolveProjectConfig(identity, members.flatMap(heldValues), true);
+
+function resolveProjectConfig(identity: Identity, held: HeldValue[], includeLegacyFields: boolean): ProjectConfig {
   const saved = existsSync(pathOf(identity.key)) ? readJson(pathOf(identity.key)) : {};
   if (Object.keys(saved).length) validate(saved);
   const result: ProjectConfig = {
@@ -235,7 +253,7 @@ export function projectConfig(cfg: Bag, identity = projectIdentity(cfg), include
   result.setup_revision = setupRevision(result);
   const candidates = new Map<string, Bag[]>();
   const overrides = flat(saved.burst ?? {}, "burst");
-  for (const { effort, key, value } of memberProjectValues(cfg, identity)) {
+  for (const { effort, key, value } of held) {
     if (retiredBy(saved.legacy_resolved, key)) continue;
     const parts = key.split(".");
     const [, group, name, field] = parts;
@@ -254,7 +272,6 @@ export function projectConfig(cfg: Bag, identity = projectIdentity(cfg), include
     } else result.conflicts.push({ key, efforts: entries.map(entry => entry.effort).sort() });
   }
   for (const [key, value] of Object.entries(overrides)) put(result, key, value);
-  cache?.configs.set(cacheKey, structuredClone(result));
   return result;
 }
 

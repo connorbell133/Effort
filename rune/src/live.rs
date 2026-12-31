@@ -522,6 +522,7 @@ impl Shell {
             tx.wake_after(std::time::Duration::from_secs(1));
         }
         self.poll_provision(tx)
+            | self.poll_assign(now, tx)
             | changed
             | self.poll_burst_profiles()
             | self.poll_upkeep_success(now, tx)
