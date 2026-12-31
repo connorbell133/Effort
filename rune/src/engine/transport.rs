@@ -616,6 +616,11 @@ impl Client {
         updates
     }
 
+    /// See [`Reads::has_board`].
+    pub fn has_board(&self, host: &str, session: &str) -> bool {
+        self.reads.has_board(host, session)
+    }
+
     /// See [`Reads::list_error`].
     pub fn list_error(&self, host: &str) -> Option<&str> {
         self.reads.list_error(host)

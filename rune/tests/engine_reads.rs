@@ -2069,3 +2069,99 @@ fn a_host_relay_says_when_its_list_changed() {
     assert_eq!(listed(&updates).unwrap(), Vec::<&str>::new());
     assert!(sent(&mut reads).is_empty());
 }
+
+#[test]
+fn a_peers_summaries_read_neither_its_list_nor_its_boards() {
+    let mut reads = listing_atlas("studio");
+    let plain = |name: &str| {
+        let mut row = effort(name, true);
+        row["effort"] = json!(false);
+        row
+    };
+    let rows = json!([effort("Atlas", true), plain("one"), plain("two")]);
+    let changed = |reads: &mut Reads| {
+        event(reads, "studio", json!({"event": "portfolio.changed"}));
+        let list = id_of(&sent(reads), "portfolio");
+        reply(reads, "studio", list, rows.clone());
+        sent(reads)
+    };
+    let answer = |reads: &mut Reads, asked: Vec<(String, Value)>| {
+        for (_, frame) in asked {
+            let mut home = board("one", 1, "working");
+            home["name"] = frame["params"]["effort"].clone();
+            reply(reads, "studio", frame["id"].as_u64().unwrap(), home);
+        }
+    };
+    let first = changed(&mut reads);
+    assert_eq!(first.len(), 2, "new plain sessions: {first:?}");
+    answer(&mut reads, first);
+    for needs in 1..=10 {
+        let mut row = effort("Atlas", true);
+        row["needs_you"] = json!(needs);
+        patch(&mut reads, "studio", json!({"summary": row}));
+    }
+    assert!(sent(&mut reads).is_empty());
+    // A name the list does not have reads the list, but no plain Board that is already held.
+    patch(
+        &mut reads,
+        "studio",
+        json!({"summary": effort("Borealis", true)}),
+    );
+    let asked = sent(&mut reads);
+    let list = id_of(&asked, "portfolio");
+    let new: Vec<_> = asked
+        .into_iter()
+        .filter(|(_, f)| f["op"] == "board")
+        .collect();
+    assert_eq!(new.len(), 1, "only Borealis: {new:?}");
+    answer(&mut reads, new);
+    let mut now = rows.as_array().unwrap().clone();
+    now.push(effort("Borealis", true));
+    reply(&mut reads, "studio", list, json!(now));
+    assert!(sent(&mut reads).is_empty());
+    // The owner's own notice reads each plain Board once.
+    let again = changed(&mut reads);
+    assert_eq!(again.len(), 2, "{again:?}");
+}
+
+#[test]
+fn a_plain_boards_own_patch_does_not_read_it_again() {
+    let mut reads = listing_atlas("studio");
+    // Each read of a plain Board publishes at least its new time.
+    let updates = patch(
+        &mut reads,
+        "studio",
+        json!({"effort": "Atlas", "fields": {"at": "later"}, "revision": board_stamp("one", 2)}),
+    );
+    assert!(updates.is_empty(), "{updates:?}");
+    assert!(sent(&mut reads).is_empty());
+}
+
+#[test]
+fn a_doubled_name_is_an_error_only_while_the_list_has_it() {
+    let mut reads = listing_atlas("local");
+    let list = |reads: &mut Reads, rows: Value| {
+        reads.refresh_portfolio("local");
+        let id = id_of(&sent(reads), "portfolio");
+        reply(reads, "local", id, rows);
+        sent(reads);
+    };
+    let twice = json!([effort("Atlas", true), effort("Atlas", true)]);
+    let refused = |reads: &mut Reads| {
+        let updates = reads.refresh_board(&Target::session("local", "Atlas"));
+        matches!(&updates[..], [Update::Failed { code, .. }] if code == "ambiguous_session")
+    };
+    list(&mut reads, twice.clone());
+    assert_eq!(reads.list_error("local"), Some("ambiguous_session"));
+    // Both renamed or closed: nothing to act on, and the old name still routes nowhere.
+    list(&mut reads, json!([effort("Borealis", true)]));
+    assert_eq!(reads.list_error("local"), None);
+    assert!(refused(&mut reads));
+    // Also after a reconnect.
+    list(&mut reads, twice);
+    reads.closed("local");
+    let id = id_of(&connect(&mut reads, "local", &ALL), "portfolio");
+    reply(&mut reads, "local", id, json!([effort("Borealis", true)]));
+    assert_eq!(reads.list_error("local"), None);
+    assert!(refused(&mut reads));
+}

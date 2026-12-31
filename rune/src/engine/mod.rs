@@ -535,6 +535,8 @@ struct List {
     again: bool,
     /// Why the last read did not give a whole list. The rows stay what they were.
     error: Option<String>,
+    /// The owner said its sessions changed (or a person asked), so plain Boards are read again too.
+    plain: bool,
     /// A Rex session changed: [`Reads::take_unsettled`].
     unsettled: bool,
     /// Live sessions whose Board was asked for from this list.
@@ -589,8 +591,17 @@ pub struct Reads {
 }
 
 impl Reads {
-    /// Reads the host's list again: one read at a time, and one more when asked meanwhile.
+    /// Reads the host's list again, and with it each plain session's Board, which no summary
+    /// speaks for.
     pub fn refresh_portfolio(&mut self, host: &str) -> Vec<Update> {
+        if let Some(link) = self.links.get_mut(host) {
+            link.list.plain = true;
+        }
+        self.read_portfolio(host)
+    }
+
+    /// One list read at a time, and one more when asked meanwhile.
+    fn read_portfolio(&mut self, host: &str) -> Vec<Update> {
         if let Some(link) = self.links.get_mut(host)
             && link
                 .latest
@@ -607,6 +618,13 @@ impl Reads {
             link.list.error = Some(code.clone());
         }
         refused.into_iter().collect()
+    }
+
+    /// Whether `session`'s Board, rather than its summary, says what it needs.
+    pub fn has_board(&self, host: &str, session: &str) -> bool {
+        self.links
+            .get(host)
+            .is_some_and(|link| link.has_board(session))
     }
 
     /// Why `host`'s list may be out of date: its last read failed, or left out efforts.
@@ -1115,13 +1133,15 @@ impl Reads {
             }
             list.rows = Some(rows);
             list.error = None;
-            self.listed(host, true)
+            // A read still to come answers for the sessions that changed meanwhile.
+            let plain = !again && std::mem::take(&mut list.plain);
+            self.listed(host, true, plain)
         } else {
             list.error = Some("invalid_result".into());
             vec![failed(host, Read::Portfolio, "invalid_result")]
         };
         if again {
-            updates.extend(self.refresh_portfolio(host));
+            updates.extend(self.read_portfolio(host));
         }
         updates
     }
@@ -1131,7 +1151,7 @@ impl Reads {
     fn summary(&mut self, host: &str, summary: &Value) -> Vec<Update> {
         let link = self.links.get_mut(host).expect("caller found the host");
         if sessions(std::slice::from_ref(summary)).is_none() {
-            return self.refresh_portfolio(host);
+            return self.read_portfolio(host);
         }
         if link
             .latest
@@ -1144,20 +1164,20 @@ impl Reads {
             }
         }
         let Some(rows) = &mut link.list.rows else {
-            return self.refresh_portfolio(host); // The first read failed.
+            return self.read_portfolio(host); // The first read failed.
         };
         let known = rows.iter().any(|row| row["name"] == summary["name"]);
         patch_summary(rows, summary.clone());
-        let mut updates = self.listed(host, false);
+        let mut updates = self.listed(host, false, false);
         if !known {
-            updates.extend(self.refresh_portfolio(host));
+            updates.extend(self.read_portfolio(host));
         }
         updates
     }
 
     /// The host's list as it is now, with the Board reads it calls for: `answered` when the owner
-    /// has just sent all of it.
-    fn listed(&mut self, host: &str, answered: bool) -> Vec<Update> {
+    /// has just sent all of it, `plain` when each plain session's Board is to be read again.
+    fn listed(&mut self, host: &str, answered: bool, plain: bool) -> Vec<Update> {
         let Some((sessions, ambiguous_inventory)) = self
             .links
             .get(host)
@@ -1166,6 +1186,7 @@ impl Reads {
             return vec![];
         };
         let mut updates = vec![];
+        let doubled = !ambiguous_inventory.is_empty();
         let recovered = self
             .selection
             .as_ref()
@@ -1204,18 +1225,26 @@ impl Reads {
                         .and_then(|frame| frame["id"].as_u64())
                         .is_some_and(|id| pending_ids.contains(&id))
             });
+            // A selector stays blocked until the owner lists it again, but only a list that
+            // repeats a name now is one a person can act on.
+            if doubled {
+                link.list.error = Some("ambiguous_session".into());
+            } else if link.list.error.as_deref() == Some("ambiguous_session") {
+                link.list.error = None;
+            }
             if link.ambiguous.is_empty() || (!answered && link.ambiguous == before) {
                 HashSet::new()
             } else {
-                link.list.error = Some("ambiguous_session".into());
                 link.ambiguous.clone()
             }
         };
         if !blocked.is_empty() {
-            eprintln!(
-                "Effort owner {host} returned ambiguous session selectors; those rows were omitted."
-            );
-            updates.push(failed(host, Read::Portfolio, "ambiguous_session"));
+            if doubled {
+                eprintln!(
+                    "Effort owner {host} returned ambiguous session selectors; those rows were omitted."
+                );
+                updates.push(failed(host, Read::Portfolio, "ambiguous_session"));
+            }
             let mut selectors: Vec<_> = blocked.iter().collect();
             selectors.sort();
             updates.extend(selectors.into_iter().map(|id| {
@@ -1235,10 +1264,10 @@ impl Reads {
         let link = self.links.get_mut(host).expect("caller found the host");
         let before = std::mem::replace(&mut link.list.live, live.map(|s| s.id.clone()).collect());
         for session in sessions.iter().filter(|s| s.live) {
-            // The engine patches an effort's Board; a plain session's has no patches, and one
-            // that could not be read has nothing to patch. The owner's own answer reads those.
+            // The engine patches an effort's Board, but observes a plain session's only when it is
+            // read; and one that could not be read has nothing to patch.
             let known = before.contains(&session.id);
-            if known && !(answered && self.links[host].wants_board(session)) {
+            if known && !(answered && self.links[host].wants_board(session, plain)) {
                 continue;
             }
             // A selection read can finish before the inventory mounts this session.
@@ -1475,7 +1504,7 @@ impl Reads {
             .as_ref()
             .is_some_and(|rows| !rows.iter().any(|row| row["name"] == effort))
         {
-            self.refresh_portfolio(host)
+            self.read_portfolio(host)
         } else {
             vec![]
         };
@@ -2002,17 +2031,20 @@ impl Link {
         }
     }
 
-    fn wants_board(&self, row: &SessionRow) -> bool {
+    fn wants_board(&self, row: &SessionRow, plain: bool) -> bool {
         let read = Read::Board {
             session: row.id.clone(),
         };
         let asked = self.latest.get(&read);
         !asked.is_some_and(|id| self.pending.contains_key(id))
-            && (!row.effort
-                || self
-                    .boards
-                    .get(&row.id)
-                    .is_none_or(|b| b.workers().is_none()))
+            && ((plain && !row.effort) || !self.has_board(&row.id))
+    }
+
+    /// Whether the session's Board is held and kept current: not one from before a disconnect.
+    fn has_board(&self, session: &str) -> bool {
+        self.boards
+            .get(session)
+            .is_some_and(|b| b.workers().is_some())
     }
 
     fn frame(&self, id: u64, op: &str, params: &Value) -> Value {

@@ -42,7 +42,7 @@ for line in sys.stdin:
     with open(log, "a") as out:
         out.write(op + "\n")
     if op == "ping":
-        ops = ["portfolio", "board", "transcript.slice"]
+        ops = ["portfolio", "board", "transcript.slice", "screen"]
         say({"id": request["id"], "result": {"runtime": "typescript", "protocol": {"version": 1, "operations": ops}}})
         continue
     effort = request.get("params", {}).get("effort")
@@ -395,4 +395,98 @@ fn a_host_drop_keeps_the_known_conversation_as_history() {
         labelled(n, "conversation-status", "working")
             && node(n, &a().key("conversation-away")).is_none()
     });
+}
+
+/// Atlas's Board with a shell, which shows its screen instead of a conversation.
+fn shell_board() -> Value {
+    let mut home = board("working");
+    let shell = json!({"id": "block:s", "name": "Shell", "state": "running", "role": "shell"});
+    home["blocks"].as_array_mut().unwrap().push(shell);
+    home
+}
+
+#[test]
+fn a_screen_is_kept_and_not_read_while_its_host_cannot_answer() {
+    let mut rt = super::window_sized((1280.0, 800.0));
+    let mut answers = replies();
+    answers["board Atlas"] = shell_board();
+    answers["screen"] = json!("$ make\nlast line");
+    let owner = Owner::start(&mut rt, "screen", answers);
+    let shell = Target::worker("local", "Atlas", "block:s");
+    until(&mut rt, "the shell", |s| s.nav.worker(&shell).is_some());
+    rt.update(|s, tx| s.open(shell.clone(), tx));
+    let last = |s: &Shell| s.screen(&shell) == (Some("$ make\nlast line"), None);
+    let idle = |s: &Shell| s.live.as_ref().unwrap().screen_at.is_none();
+    until(&mut rt, "its screen", last);
+
+    owner.say(json!({"engine": "typescript", "link": "down"}));
+    until(&mut rt, "Rex gone", |s| {
+        s.nav.stale_reason("local").is_some()
+    });
+    let asked = owner.asked("screen");
+    let kept = |rt: &mut Runtime<Shell>| {
+        for _ in 0..20 {
+            pump(rt, "a frame", |_| true);
+        }
+        assert!(read(rt, last), "the last screen stays");
+        assert!(read(rt, idle), "nothing polls it");
+        let nodes = Value::from(tree(rt)).to_string();
+        assert!(nodes.contains("last line") && !nodes.contains("Reading the screen"));
+    };
+    kept(&mut rt);
+    assert_eq!(owner.asked("screen"), asked);
+    owner.step(json!({"replies": {"screen": "after Rex"},
+        "say": [{"version": 1, "engine": "typescript", "link": "up"}]}));
+    until(&mut rt, "it is read again", |s| {
+        s.screen(&shell).0 == Some("after Rex")
+    });
+
+    owner.step(json!({"replies": {"screen": "$ make\nlast line"}}));
+    until(&mut rt, "the screen as it was", last);
+    std::fs::write(owner.pipe.with_extension("down"), "").unwrap();
+    owner.step(json!({"exit": true}));
+    until(&mut rt, "the lost host", |s| s.nav.away("local"));
+    kept(&mut rt);
+    let mut back = replies();
+    back["board Atlas"] = shell_board();
+    back["screen"] = json!("back");
+    std::fs::write(owner.pipe.with_extension("replies"), back.to_string()).unwrap();
+    std::fs::remove_file(owner.pipe.with_extension("down")).unwrap();
+    until(&mut rt, "the screen after the host is back", |s| {
+        s.screen(&shell).0 == Some("back")
+    });
+}
+
+#[test]
+fn a_question_counts_and_notifies_once_while_the_board_cannot_be_read() {
+    let (mut rt, owner) = opened("no-board");
+    let mut back = replies();
+    back["board Atlas"] = Value::Null; // Refused.
+    std::fs::write(owner.pipe.with_extension("replies"), back.to_string()).unwrap();
+    owner.step(json!({"exit": true}));
+    until(&mut rt, "the host gone", |s| s.nav.away("local"));
+    until(&mut rt, "the host again", |s| !s.nav.away("local"));
+    rt.update(|s, tx| s.open(Target::session("local", "Atlas"), tx));
+    owner.say(json!({"patch": {"summary": row("Atlas", json!([ask("q1")]))}}));
+    until(&mut rt, "its question", |s| s.notes.badge == Some(1));
+    assert!(
+        read(&mut rt, |s| s.nav.worker(&a()).is_some()),
+        "the last workers stay"
+    );
+    assert_eq!(read(&mut rt, |s| s.notes.raised.clone()), [a()]);
+
+    let mut home = board("working");
+    home["inbox"] = json!([ask("q1")]);
+    home["revision"] = stamp(2);
+    let created = json!({"version": 1, "event": {"event": "session_created", "session": "s2"}});
+    owner.step(json!({"replies": {"board Atlas": home}, "say": [created]}));
+    until(&mut rt, "its Board", |s| {
+        s.live.as_ref().unwrap().client.has_board("local", "Atlas")
+    });
+    assert_eq!(read(&mut rt, |s| s.notes.badge), Some(1));
+    assert_eq!(
+        read(&mut rt, |s| s.notes.raised.clone()),
+        [a()],
+        "it notifies once"
+    );
 }

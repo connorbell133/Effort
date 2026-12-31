@@ -3406,6 +3406,8 @@ fn screen(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &Pa
         .child(
             text(text_now.unwrap_or(if error.is_some() {
                 ""
+            } else if s.nav.stale_reason(&target.host).is_some() {
+                "This screen has not been read."
             } else {
                 "Reading the screen…"
             }))

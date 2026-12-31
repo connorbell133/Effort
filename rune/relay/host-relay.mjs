@@ -84,6 +84,25 @@ const confirmingSends = get => async (url, init) => {
   throw Error("unconfirmed send");
 };
 
+const BLOCK = /^block:[\w-]{1,64}$/;
+/** `value` with the ids its owner wrote: the reverse of the gateway's `eventFromHost` (hostIds.ts), names excepted. */
+function ownIds(value, host) {
+  if (typeof value === "string") {
+    const suffix = `@${host}`;
+    if (value.endsWith(suffix) && BLOCK.test(value.slice(0, -suffix.length))) return value.slice(0, -suffix.length);
+    const key = `[${JSON.stringify(host)},`;
+    return value.startsWith(key) ? `["local",${value.slice(key.length)}` : value;
+  }
+  if (Array.isArray(value)) return value.map(item => ownIds(item, host));
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [
+    ownIds(key, host),
+    key === "host" && item === host ? "local"
+      : key === "effort" && typeof item === "string" && !("model" in value) && item.endsWith(`@${host}`) ? item.slice(0, -host.length - 1)
+      : ownIds(item, host),
+  ]));
+}
+
 export function relay({ config, password, selector, version = "", HostConnection, bare, input, output, exit, log = () => {}, options = {},
   connect = (route, peer) => new HostConnection(route, peer), committed = false, folderRouteCurrent = () => true }) {
   const write = frame => output.write(JSON.stringify(frame) + "\n");
@@ -122,8 +141,14 @@ export function relay({ config, password, selector, version = "", HostConnection
     exit();
   };
 
-  // Rune reads the list again, one read at a time however many of these arrive.
-  const listChanged = () => write({ version: 1, event: { event: "portfolio.changed" } });
+  // The connection says the list changed both when its host does and once it has read it: `at` moves with the read.
+  let listedAt;
+  const listChanged = () => {
+    const { at } = connection.status;
+    if (at === listedAt) return;
+    listedAt = at;
+    write({ version: 1, event: { event: "portfolio.changed" } });
+  };
 
   let ownerAdvertised = false;
   let authenticatedDiscovery = false;
@@ -187,6 +212,7 @@ export function relay({ config, password, selector, version = "", HostConnection
         // Not before the host has answered a portfolio: Rune reads it once, as soon as it is greeted.
         if (up && at) {
           greeted = true;
+          listedAt = at;
           write({ version: 1, engine: "typescript", link: "up" });
         }
         return;
@@ -195,10 +221,14 @@ export function relay({ config, password, selector, version = "", HostConnection
       if (!up) return stop();
       const id = value => bare(value, config.name);
       if (event.patch) {
-        const effort = event.patch.effort ?? event.patch.summary?.name;
-        // shortcut: a patch only says "read this Board again"; forward its fields if the reads cost too much.
-        if (effort) write({ patch: { effort: id(effort) } });
-        if (event.patch.summary) listChanged();
+        // Whole, revision included: a Board's patches keep it current, and one that only said "read this again"
+        // would never settle for a plain session, whose every read publishes a patch.
+        const { effort, summary, home } = event.patch;
+        const patch = ownIds(event.patch, config.name);
+        if (effort) patch.effort = id(effort);
+        if (home) patch.home.name = id(home.name);
+        if (summary) patch.summary.name = id(summary.name);
+        write({ patch });
         return;
       }
       // The connection has just read this host's list again: a session came, went or was renamed there.

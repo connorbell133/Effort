@@ -160,13 +160,18 @@ fn digest(key: &str) -> String {
 impl Operator {
     /// `unrecorded`, the other way round: where each send's own line is in its conversation. Sends
     /// are matched in order to the first user message after their `after` and after the previous
-    /// match, so two equal texts sent in a row take two lines.
-    pub fn recorded(&self, pages: &HashMap<Target, TranscriptPage>) -> Vec<Option<usize>> {
+    /// match, so two equal texts sent in a row take two lines. One that `failed` (by submission
+    /// ID) may never have arrived: it takes no line from those after it.
+    pub fn recorded(
+        &self,
+        pages: &HashMap<Target, TranscriptPage>,
+        failed: impl Fn(&str) -> bool,
+    ) -> Vec<Option<usize>> {
         let mut from = HashMap::<&Target, usize>::new();
         self.sent
             .iter()
             .map(|sent| {
-                let page = pages.get(&sent.target)?;
+                let page = pages.get(&sent.target).filter(|_| !failed(&sent.id))?;
                 let from = from.entry(&sent.target).or_default();
                 let first = sent.after.max(*from).max(page.start);
                 let hit = page
@@ -414,7 +419,7 @@ mod tests {
                 sent,
                 ..Operator::default()
             };
-            op.recorded(&HashMap::from([(target.clone(), page)]))
+            op.recorded(&HashMap::from([(target.clone(), page)]), |_| false)
         };
         let user = |text: &'static str| ("user", text);
         // An earlier line with the same words is not this one.
@@ -449,12 +454,37 @@ mod tests {
             ..Operator::default()
         };
         let one = HashMap::from([(target.clone(), page(0, &[("user", "continue")]))]);
-        let hits = op.recorded(&one);
+        let hits = op.recorded(&one, |_| false);
         assert_eq!(hits, [Some(0), None]);
         op.retire(&["1".into()], &hits);
-        assert_eq!(op.recorded(&one), [None], "that line was the first one's");
+        assert_eq!(
+            op.recorded(&one, |_| false),
+            [None],
+            "that line was the first one's"
+        );
         let two = page(0, &[("user", "continue"), ("user", "continue")]);
-        assert_eq!(op.recorded(&HashMap::from([(target, two)])), [Some(1)]);
+        assert_eq!(
+            op.recorded(&HashMap::from([(target, two)]), |_| false),
+            [Some(1)]
+        );
+    }
+
+    #[test]
+    fn a_send_that_may_not_have_arrived_takes_no_line_from_a_later_one() {
+        let target = Target::worker("local", "Atlas", "block:a");
+        let long = "Please look at the failing upload test and say why it fails";
+        let op = Operator {
+            sent: vec![
+                sent("lost", long, 0),
+                sent("2", &format!("{long} on CI"), 0),
+            ],
+            ..Operator::default()
+        };
+        let text = format!("{long} on CI");
+        let one = HashMap::from([(target, page(0, &[("user", text.as_str())]))]);
+        assert_eq!(op.recorded(&one, |id| id == "lost"), [None, Some(0)]);
+        // One still on its way keeps its place, as `unrecorded` keeps `sending`.
+        assert_eq!(op.recorded(&one, |_| false), [Some(0), None]);
     }
 
     #[test]

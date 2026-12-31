@@ -31,13 +31,14 @@ pub struct Live {
     /// The open worker's screen, kept for the target it was read for.
     screen: Option<Screen>,
     /// When the screen was last asked for (the poll clock), `None` to ask at once.
-    screen_at: Option<f64>,
+    pub(crate) screen_at: Option<f64>,
     /// Hosts whose Rex sessions changed, and when to read their list again (the poll clock).
     settling: HashMap<String, f64>,
 }
 
 /// Rex reports a new session before the engine has listed it, so the list is read this long after
-/// the first report: the desktop's debounce (`rexConnection.ts`).
+/// the first report. The desktop waits as long, but after the last one (`changed`,
+/// `rexConnection.ts`); counted from the first, steady changes cannot hold the read back.
 const SETTLE_SECS: f64 = 0.3;
 
 struct Screen {
@@ -434,6 +435,8 @@ impl Shell {
             .nav
             .open_target()
             .filter(|t| self.nav.worker(t).is_some_and(Worker::shows_screen))
+            // A host that is away or without Rex has no screen to read; its return reads it.
+            .filter(|t| self.nav.stale_reason(&t.host).is_none())
             // `BlockScreen` pauses while the live terminal covers it.
             .is_some_and(|t| !self.terminal_shown(t));
         let Some(live) = &mut self.live else {
@@ -720,7 +723,15 @@ impl Shell {
         let Some(live) = &mut self.live else { return };
         // A send settles off screen: a refusal gives the text back to an empty draft, and a
         // delivered one leaves once the conversation shows it.
-        let recorded = self.operator.recorded(&live.transcript_pages);
+        let recorded = self.operator.recorded(&live.transcript_pages, |id| {
+            let entry = live.client.submissions().iter().find(|e| e.id == id);
+            !entry.is_some_and(|e| {
+                matches!(
+                    e.state,
+                    State::Sending | State::Checking | State::Settled(_)
+                )
+            })
+        });
         let mut done = vec![];
         for (i, sent) in self.operator.sent.iter().enumerate() {
             let Sent {
@@ -900,9 +911,10 @@ impl Live {
                             *at = state;
                         }
                     }
-                    // What the host offers is negotiated afresh: ask for its screen again.
-                    if self.screen.as_ref().is_some_and(|s| s.target.host == host) {
-                        self.screen = None;
+                    // What the host offers is negotiated afresh: ask for its screen again, and
+                    // keep the last one until it answers.
+                    if let Some(screen) = self.screen.as_mut().filter(|s| s.target.host == host) {
+                        screen.error = None;
                         self.screen_at = None;
                     }
                     // Without Rex the last Board is history: its workers keep the state it gave
@@ -922,10 +934,12 @@ impl Live {
                                 .session(&host, &row.id)
                                 .map(|s| s.workers.clone())
                                 .unwrap_or_default(),
-                            // Its Board's inbox once that is read; until then the summary's, so
-                            // an effort nobody opened still notifies and counts.
+                            // Its Board's inbox while that is current; else the summary's, so an
+                            // effort whose Board is not read still notifies and counts.
                             inbox: match (nav.session(&host, &row.id), row.signals.inbox) {
-                                (Some(s), _) if !s.workers.is_empty() => s.inbox.clone(),
+                                (Some(s), _) if self.client.has_board(&host, &row.id) => {
+                                    s.inbox.clone()
+                                }
                                 (_, Some(inbox)) => inbox,
                                 (s, None) => s.map(|s| s.inbox.clone()).unwrap_or_default(),
                             },
