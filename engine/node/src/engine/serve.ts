@@ -547,8 +547,9 @@ class Live {
         }
         full = true;
       }
-      roles(cfg, bl);
+      // Before the state file is read: a damaged one must not keep where its blocks were.
       this.blocks = bl;
+      roles(cfg, bl);
     }
     if (this.retired) return;
     projectIdentity(cfg, bl);

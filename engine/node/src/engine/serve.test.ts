@@ -69,12 +69,13 @@ test("resolving projects asks Rex about each effort at most once, however many e
       ? { sid: name.startsWith("effort-") ? "session:" + name : name.startsWith("session:") ? name : null, label: name.replace("session:", "") }
       : { view: { windows: [] }, blocks: [{
           block: { creator_name: "com.superlogical.terminal", block_id: "block:" + sid.slice(8), label: "Lead" },
-          process: { foreground: { cwd: sid === "session:effort-7" ? root + "/elsewhere" : root } },
+          process: { foreground: { cwd: sid === "session:effort-7" || (sid === "session:effort-2" && require("node:fs").existsSync(root + "/moved")) ? root + "/elsewhere" : root } },
         }] };`);
   const program = `
     import assert from "node:assert/strict";
     import { createRequire } from "node:module";
-    import { existsSync, readFileSync, writeFileSync } from "node:fs";
+    import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+    import { dirname } from "node:path";
     import { ServiceModel } from ${JSON.stringify(new URL("./serve.ts", import.meta.url).href)};
     import { loadConfig } from ${JSON.stringify(new URL("./core.ts", import.meta.url).href)};
     import { projectConfig, withProjectResolution } from ${JSON.stringify(new URL("./projectConfig.ts", import.meta.url).href)};
@@ -97,6 +98,14 @@ test("resolving projects asks Rex about each effort at most once, however many e
     const asked = withProjectResolution(() => projectConfig(loadConfig("effort-0")));
     assert.deepEqual(observed, asked);
     assert.equal(observed.burst.profiles.legacy.model, "kept");
+    // An effort whose state cannot be read is still seen where its orchestrator is now.
+    const moved = [...model.lives.values()].find(live => live.cfg.name === "effort-2");
+    mkdirSync(dirname(moved.cfg.state), { recursive: true });
+    writeFileSync(moved.cfg.state, "{ damaged");
+    writeFileSync(${JSON.stringify(join(root, "moved"))}, "");
+    await moved.mark(true, true).catch(() => {});
+    await moved.running?.catch?.(() => {});
+    assert.equal(model.observedBlocks(moved.cfg)[0].cwd, ${JSON.stringify(join(root, "elsewhere"))});
     await model.close();
     process.exit(0);
   `;
