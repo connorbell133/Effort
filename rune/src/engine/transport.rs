@@ -790,6 +790,11 @@ impl Client {
         ticked
     }
 
+    /// See [`Reads::take_followed`].
+    pub fn take_followed(&mut self) -> bool {
+        self.reads.take_followed()
+    }
+
     /// See [`Reads::take_unsettled`].
     pub fn take_unsettled(&mut self) -> Vec<String> {
         self.reads.take_unsettled()

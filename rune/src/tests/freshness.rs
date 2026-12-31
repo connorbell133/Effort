@@ -14,13 +14,14 @@ use crate::model::Target;
 
 /// Answers `ping`; everything else comes from the replies the pipe has set, by operation (and
 /// effort for a Board). A line `{"say": FRAME}` is written as is and `{"exit": true}` ends the
-/// relay. While `PIPE.down` exists a new relay ends at once.
+/// relay. While `PIPE.down` exists a new relay ends at once. A reply `"hold"` is no answer until a
+/// step's `"release"`, which refuses what was held.
 const RELAY: &str = r#"
 import json, os, sys, threading
 pipe, log = sys.argv[1], sys.argv[1] + ".log"
 if os.path.exists(pipe + ".down"):
     sys.exit()
-replies = json.load(open(pipe + ".replies"))
+replies, held = json.load(open(pipe + ".replies")), []
 def say(frame):
     sys.stdout.write(json.dumps(frame) + "\n")
     sys.stdout.flush()
@@ -32,6 +33,8 @@ def drive():
             replies.update(step.get("replies", {}))
             for frame in step.get("say", []):
                 say(frame)
+            while step.get("release") and held:
+                say({"version": 1, "id": held.pop(0), "code": "operation_failed", "error": "held"})
             with open(pipe + ".steps", "a") as out:
                 out.write(".")
             if step.get("exit"):
@@ -49,6 +52,9 @@ for line in sys.stdin:
         continue
     effort = request.get("params", {}).get("effort")
     reply = replies.get(f"{op} {effort}", replies.get(op))
+    if reply == "hold":
+        held.append(request["id"])
+        continue
     answer = {"code": "operation_failed", "error": "fixture"} if reply is None else {"result": reply}
     say({"version": 1, "id": request["id"], **answer})
 "#;
@@ -460,6 +466,95 @@ fn visiting_workers_does_not_leave_the_window_polling_faster() {
     wakes_in(&mut rt, 10.0);
     let after = wakes_in(&mut rt, 10.0);
     assert!(after <= first + 5, "{first} wakes became {after}");
+}
+
+#[test]
+fn changes_are_read_again_on_focus_and_when_the_worker_reports_a_change() {
+    let mut rt = super::window_sized((1440.0, 900.0));
+    let mut answers = replies();
+    answers["offers"] = json!(["portfolio", "board", "transcript.slice", "block.diff"]);
+    let diff = |path: &str| {
+        json!({"status": "ready", "diff": {"source": "checkout", "files": [{"path": path,
+            "status": "added", "binary": false, "truncated": false, "additions": 1, "deletions": 0,
+            "patch": "@@ -0,0 +1 @@\n+x\n"}]}})
+    };
+    answers["block.diff"] = diff("first.txt");
+    let owner = Owner::start(&mut rt, "changes", answers);
+    until(&mut rt, "Atlas", |s| s.nav.worker(&a()).is_some());
+    rt.update(|s, tx| s.open(a(), tx));
+    let shows = |path: &'static str| {
+        move |s: &Shell| {
+            let diff = s.changes.of(&a()).0;
+            diff.is_some_and(|d| d.files[0].path == path)
+        }
+    };
+    until(&mut rt, "the first diff", shows("first.txt"));
+    until(&mut rt, "nothing left to read", |s| !s.changes.stale);
+    // Nothing reads it again while nothing happens.
+    wakes_in(&mut rt, 1.0);
+    let asked = owner.asked("block.diff");
+    let idle = wakes_in(&mut rt, 20.0);
+    assert!(idle < 5, "{idle} wakes in an idle window");
+    assert_eq!(owner.asked("block.diff"), asked);
+
+    owner.step(json!({"replies": {"block.diff": diff("focus.txt")}}));
+    rt.window_focus(false);
+    rt.frame(0.0);
+    assert!(!read(&mut rt, |s| s.changes.stale), "leaving reads nothing");
+    rt.window_focus(true);
+    until(&mut rt, "the diff on focus", shows("focus.txt"));
+    assert_eq!(owner.asked("block.diff"), asked + 1);
+
+    let changed = |block: &str| json!({"version": 1, "event": {"event": "transcript.changed", "effort": "Atlas", "block": block}});
+    owner.step(json!({"replies": {"block.diff": diff("event.txt")}, "say": [changed("block:a")]}));
+    until(&mut rt, "the diff after a change", shows("event.txt"));
+    assert_eq!(owner.asked("block.diff"), asked + 2);
+
+    // Another worker's change is not this one's, and a burst of changes is not a read each.
+    let slices = owner.asked("transcript.slice");
+    owner.step(json!({"say": [changed("block:z")]}));
+    let burst = vec![changed("block:a"); 40];
+    owner.step(json!({"say": burst}));
+    until(&mut rt, "the conversation again", |_| {
+        owner.asked("transcript.slice") > slices
+    });
+    wakes_in(&mut rt, 2.0);
+    until(&mut rt, "nothing left to read", |s| !s.changes.stale);
+    let reads = owner.asked("block.diff") - asked - 2;
+    assert!((1..=4).contains(&reads), "{reads} reads for one burst");
+    let asked = owner.asked("block.diff");
+    assert!(wakes_in(&mut rt, 20.0) <= idle, "it rests again");
+    assert_eq!(owner.asked("block.diff"), asked);
+}
+
+#[test]
+fn a_reported_change_waits_for_the_changes_read_in_flight() {
+    let mut rt = super::window_sized((1440.0, 900.0));
+    let mut answers = replies();
+    answers["offers"] = json!(["portfolio", "board", "transcript.slice", "block.diff"]);
+    answers["block.diff"] = json!("hold");
+    let owner = Owner::start(&mut rt, "changes-held", answers);
+    until(&mut rt, "Atlas", |s| s.nav.worker(&a()).is_some());
+    rt.update(|s, tx| s.open(a(), tx));
+    until(&mut rt, "the first read", |_| {
+        owner.asked("block.diff") == 1
+    });
+    for _ in 0..3 {
+        rt.window_focus(false);
+        rt.window_focus(true);
+        rt.frame(0.0);
+        for _ in 0..20 {
+            pump(&mut rt, "a frame", |_| true);
+        }
+    }
+    assert_eq!(owner.asked("block.diff"), 1, "one at a time");
+    assert!(read(&mut rt, |s| s.changes.stale), "the next one is due");
+    let empty = json!({"status": "ready", "diff": {"source": null, "files": []}});
+    owner.step(json!({"replies": {"block.diff": empty}, "release": true}));
+    until(&mut rt, "the read it waited for", |s| {
+        s.changes.of(&a()).0.is_some()
+    });
+    assert_eq!(owner.asked("block.diff"), 2);
 }
 
 /// Atlas's Board with a shell, which shows its screen instead of a conversation.

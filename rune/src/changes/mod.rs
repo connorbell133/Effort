@@ -241,6 +241,12 @@ impl Changes {
         }
     }
 
+    /// The open worker's changes may be different now. Any number of calls while a read is in
+    /// flight ask for one more.
+    pub fn refresh(&mut self) {
+        self.stale |= self.target.as_ref().is_some_and(|t| t.worker.is_some());
+    }
+
     fn asked(&self, target: &Target, recorded: bool) -> bool {
         self.target.as_ref() == Some(target) && self.recorded == recorded
     }

@@ -69,6 +69,7 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
             s.terminal.core.window_focused = focused;
             if focused {
                 s.refresh_burst_profiles();
+                s.changes.refresh();
             }
             tx.request_poll();
         });

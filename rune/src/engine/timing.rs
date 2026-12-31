@@ -178,6 +178,7 @@ impl Reads {
         if self.asking(&target.host, &read) || !self.tail.due(now)? {
             return Ok(vec![]);
         }
+        self.followed = true;
         let mut updates: Vec<_> = self.request(&target.host, read).into_iter().collect();
         if self.inspected.as_ref().is_some_and(|(t, _)| *t == target) {
             updates.extend(self.read_inspected());

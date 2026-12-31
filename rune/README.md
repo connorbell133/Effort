@@ -95,7 +95,7 @@ Archive, Sweep, Retire and Burst follow the effort's own host, this Mac or anoth
 
 ## Changes
 
-A live window's workspace panel adds **Changes** after Bursts, as `ChatRightPanel` does, once the open worker's `block.diff` names a source or a Jujutsu project. `src/changes/` holds it. The engine attributes and computes the diff; a configured host is asked through its relay as the desktop's `diff` call. The window reads it when the worker is opened, when that worker's board row or host changes, when the tab is opened and when the comparison changes. A reply is shown only for the worker and comparison now asked for.
+A live window's workspace panel adds **Changes** after Bursts, as `ChatRightPanel` does, once the open worker's `block.diff` names a source or a Jujutsu project. `src/changes/` holds it. The engine attributes and computes the diff; a configured host is asked through its relay as the desktop's `diff` call. The window reads it when the worker is opened, when that worker's board row, host or conversation changes, when the window gains focus, when the tab is opened and when the comparison changes. One read runs at a time, and changes that arrive meanwhile ask for one more. A reply is shown only for the worker and comparison now asked for.
 
 As in Effort, a Changes pick belongs to that worker: opening another worker returns to Session.
 
@@ -107,7 +107,7 @@ Rune saves only the include and exclude patterns in `changes-filter.json` in the
 
 Return activates focused toolbar controls and file headers. The single-line filter fields accept comma-separated text and glob patterns. Clearing the last pattern leaves both fields open until you hide the filter or change workers.
 
-Remaining gaps include syntax and word highlighting, struck-through deleted filenames, refresh on window focus and windowing for large files.
+Remaining gaps include syntax and word highlighting, struck-through deleted filenames and windowing for large files.
 
 ## Answer a worker
 

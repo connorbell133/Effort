@@ -532,7 +532,11 @@ impl Shell {
                 std::time::Duration::from_secs_f64(every),
             );
         }
-        // `useDiffState`: the open worker's changes, read on selection and when its row changes.
+        // `useDiffState`: the open worker's changes, read on selection, on window focus and when
+        // its row or its conversation changes.
+        if live.client.take_followed() {
+            self.changes.refresh();
+        }
         if self.changes.stale {
             let (asked, read) = live.client.read_diff(self.changes.recorded);
             self.changes.stale = !asked;
