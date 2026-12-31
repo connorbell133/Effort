@@ -99,7 +99,8 @@ jobs:
           pnpm --dir apps/desktop install --frozen-lockfile
           pnpm --dir engine/node install --frozen-lockfile
           pnpm --dir apps/desktop build:client
-          export CHROMIUM_PATH="$(command -v google-chrome)"
+          CHROMIUM_PATH="$(command -v google-chrome)"
+          export CHROMIUM_PATH
           candidate="$RUNNER_TEMP/installed-recovery-candidate/artifacts.json"
           proof="$RUNNER_TEMP/installed-recovery-proof"
           xvfb-run -a node apps/desktop/scripts/burst-launch.test.mjs --installed-artifacts="$candidate" --installed-recovery > "$proof/recovery.json"
@@ -112,13 +113,15 @@ jobs:
       - name: Run the same installed clients against the independent peer
         timeout-minutes: 6
         run: |
-          export CHROMIUM_PATH="$(command -v google-chrome)"
+          CHROMIUM_PATH="$(command -v google-chrome)"
+          export CHROMIUM_PATH
           xvfb-run -a node apps/desktop/scripts/installed-peer.mjs \
             "$RUNNER_TEMP/installed-recovery-candidate/artifacts.json" \
             "$RUNNER_TEMP/installed-recovery-proof/peer.json"
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         if: always()
         with:
+          retention-days: 7
           name: effort-installed-recovery-proof-${{ github.run_attempt }}
           path: ${{ runner.temp }}/installed-recovery-proof/
           if-no-files-found: ignore
@@ -233,7 +236,8 @@ jobs:
           pnpm --dir engine/node install --frozen-lockfile
           pnpm --dir apps/desktop build:client
           node --test apps/desktop/scripts/installed-artifact-manifest.test.mjs apps/desktop/scripts/installed-proof-support.test.mjs
-          export CHROMIUM_PATH="$(command -v google-chrome)"
+          CHROMIUM_PATH="$(command -v google-chrome)"
+          export CHROMIUM_PATH
           proof="$RUNNER_TEMP/eft-199-proof"
           mkdir -p "$proof"
           node --input-type=module - "$RUNNER_TEMP/eft-199-downloads" > "$proof/provenance.json" <<'PROVENANCE'
@@ -255,6 +259,7 @@ jobs:
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         if: always()
         with:
+          retention-days: 7
           name: effort-installed-client-proof-${{ github.run_attempt }}
           path: ${{ runner.temp }}/eft-199-proof/
           if-no-files-found: ignore
