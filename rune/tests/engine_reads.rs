@@ -238,7 +238,7 @@ fn a_screen_is_read_for_its_selection_alone_one_at_a_time() {
         asked[0].1["params"],
         json!({"block": "block:a", "bytes": 65536})
     );
-    // While A's capture is held, nothing more is asked, even for the next selection.
+    // While A's capture is held, nothing more is asked for A.
     reads.read_screen();
     assert!(
         sent(&mut reads).is_empty(),
@@ -246,12 +246,10 @@ fn a_screen_is_read_for_its_selection_alone_one_at_a_time() {
     );
     reads.select(b.clone());
     sent(&mut reads);
-    reads.read_screen();
-    assert!(sent(&mut reads).is_empty(), "B asked over A's held read");
-    // A's capture comes back outdated: it is dropped, and B is read next.
-    assert!(reply(&mut reads, "local", held, json!("A's screen")).is_empty());
+    // A's answer may never come, so B does not wait for it. If it comes, it is dropped.
     reads.read_screen();
     let b_read = id_of(&sent(&mut reads), "screen");
+    assert!(reply(&mut reads, "local", held, json!("A's screen")).is_empty());
     let tall: Vec<String> = (0..450).map(|i| format!("line {i}")).collect();
     let updates = reply(&mut reads, "local", b_read, json!(tall.join("\n")));
     let shown = screens(&updates);
@@ -2131,10 +2129,10 @@ fn a_streaming_conversation_is_read_at_a_steady_rate_up_to_its_last_change() {
         let last = tail(&mut reads).expect("the last change is read");
         reply(&mut reads, "local", last, slice("end"));
     }
-    // Then nothing more.
+    // Then nothing more: only the unanswered Board and list are still timed.
     let (updates, next) = reads.tick(20.0);
     assert!(updates.is_empty() && tail(&mut reads).is_none());
-    assert_eq!(next, None);
+    assert_eq!(next, Some(30.0));
 }
 
 #[test]
@@ -2168,4 +2166,83 @@ fn a_change_does_not_outlive_its_selection_or_connection() {
     reply(&mut reads, "local", fresh, slice("fresh"));
     reads.tick(2.0);
     assert!(tail(&mut reads).is_none(), "the reconnect already read it");
+}
+
+#[test]
+fn a_read_without_an_answer_ends_and_a_late_answer_is_dropped() {
+    let mut reads = Reads::new(["local".to_owned()]);
+    connect(&mut reads, "local", &ALL);
+    reads.select(Target::worker("local", "Atlas", "block:a"));
+    let lost = tail(&mut reads).unwrap();
+    reads.read_screen();
+    let screen = id_of(&sent(&mut reads), "screen");
+    let (updates, next) = reads.tick(5.0);
+    assert!(updates.is_empty());
+    assert_eq!(next, Some(15.0), "the screen gives up first");
+    let ended = |updates: &[Update]| -> Vec<&'static str> {
+        updates
+            .iter()
+            .map(|u| match u {
+                Update::Failed { read, code, .. } if code == "timed_out" => read.op(),
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    };
+    let (updates, _) = reads.tick(15.0);
+    assert_eq!(ended(&updates), ["screen"]);
+    reads.read_screen();
+    assert!(id_of(&sent(&mut reads), "screen") > screen);
+    assert!(reply(&mut reads, "local", screen, json!("late")).is_empty());
+
+    // What changed while the lost read held the conversation is read once it ends.
+    changed_a(&mut reads);
+    reads.tick(34.9);
+    assert!(tail(&mut reads).is_none());
+    let (updates, _) = reads.tick(35.0);
+    assert!(ended(&updates).contains(&"transcript.slice"));
+    let again = tail(&mut reads).expect("the change is read");
+    assert!(reply(&mut reads, "local", lost, slice("late")).is_empty());
+    let shown = reply(&mut reads, "local", again, slice("now"));
+    assert_eq!(texts(&shown), ["now"]);
+}
+
+#[test]
+fn a_first_list_that_failed_is_asked_for_again_ever_less_often() {
+    let mut reads = Reads::new(["local".to_owned()]);
+    let asked = connect(&mut reads, "local", &ALL);
+    let refuse = |reads: &mut Reads, id: u64| {
+        let refused = json!({"version": 1, "id": id, "code": "operation_failed"}).to_string();
+        reads.line("local", &refused);
+    };
+    refuse(&mut reads, id_of(&asked, "portfolio"));
+    let (mut now, mut waits) = (0.0, vec![]);
+    while let (_, Some(at)) = reads.tick(now) {
+        waits.push(at - now);
+        now = at;
+        reads.tick(now);
+        let id = id_of(&sent(&mut reads), "portfolio");
+        refuse(&mut reads, id);
+    }
+    assert_eq!(
+        waits,
+        [1.0, 2.0, 4.0, 8.0, 16.0, 30.0],
+        "then Retry is left"
+    );
+    assert!(sent(&mut reads).is_empty());
+
+    // Retry works, and once there is a list a later failure waits for it again.
+    reads.refresh_portfolio("local");
+    let id = id_of(&sent(&mut reads), "portfolio");
+    reply(&mut reads, "local", id, json!([effort("Atlas", true)]));
+    let board = id_of(&sent(&mut reads), "board");
+    reply(
+        &mut reads,
+        "local",
+        board,
+        json!({"name": "Atlas", "blocks": []}),
+    );
+    reads.refresh_portfolio("local");
+    let id = id_of(&sent(&mut reads), "portfolio");
+    refuse(&mut reads, id);
+    assert_eq!(reads.tick(now).1, None);
 }

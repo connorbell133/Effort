@@ -1,10 +1,16 @@
 //! What the passing of time asks of [`Reads`]: a conversation that keeps changing is read at a
-//! steady rate. The caller owns the clock.
+//! steady rate, a read nobody answers ends, and a first list that failed is asked for again.
+//! The caller owns the clock. Writes are never timed: one without an answer stays unconfirmed.
+
+use serde_json::json;
 
 use super::{Read, Reads, Update};
 
 /// The least time between two reads of the open conversation, as the desktop's `emitLive`.
 const TAIL_SECS: f64 = 0.25;
+/// Waits between the tries for a first list: doubled each time, up to the last.
+const RETRY_SECS: [f64; 6] = [1.0, 2.0, 4.0, 8.0, 16.0, 30.0];
+
 /// The open conversation's changes since it was last asked for.
 #[derive(Default)]
 pub(super) struct Tail {
@@ -19,13 +25,71 @@ impl Tail {
     }
 }
 
+/// Failed tries for a first list, and when the next one is due.
+#[derive(Default)]
+pub(super) struct Retry {
+    failures: usize,
+    at: Option<f64>,
+}
+
+impl Retry {
+    /// Counts a failure while nothing is listed. A list that is already shown waits for Retry
+    /// or for the owner to say something changed.
+    pub(super) fn failed(&mut self, nothing_listed: bool) {
+        self.at = None;
+        self.failures = if nothing_listed { self.failures + 1 } else { 0 };
+    }
+
+    fn due(&mut self, now: f64) -> Option<f64> {
+        let wait = RETRY_SECS.get(self.failures.checked_sub(1)?)?;
+        Some(*self.at.get_or_insert(now + wait))
+    }
+}
+
+impl Read {
+    /// How long its answer may take: the desktop's 30 s, and its longer limit for dry runs.
+    /// A whole list can take the owner longer than that with many efforts.
+    fn patience(&self) -> f64 {
+        match self {
+            Self::Preview { .. } | Self::BurstCheck { .. } => 152.0,
+            Self::Portfolio => 90.0,
+            Self::Screen { .. } => 10.0,
+            _ => 30.0,
+        }
+    }
+}
+
 impl Reads {
     /// Does what is due at `now` (seconds, never going back) and says when to call again.
     pub fn tick(&mut self, now: f64) -> (Vec<Update>, Option<f64>) {
-        match self.follow_tail(now) {
-            Ok(updates) => (updates, None),
-            Err(at) => (vec![], Some(at)),
+        let mut updates = self.expire(now);
+        let mut next: Option<f64> = None;
+        let mut hosts = vec![];
+        for (host, link) in &mut self.links {
+            let asking = link.pending.values().any(|(r, _)| *r == Read::Portfolio);
+            if !asking && let Some(at) = link.list.retry.due(now) {
+                if now >= at {
+                    hosts.push(host.clone());
+                } else {
+                    next = earliest(next, at);
+                }
+            }
         }
+        for host in hosts {
+            updates.extend(self.refresh_portfolio(&host));
+        }
+        match self.follow_tail(now) {
+            Ok(read) => updates.extend(read),
+            Err(at) => next = earliest(next, at),
+        }
+        // Whatever is in flight by now, with what was just asked.
+        for link in self.links.values_mut() {
+            for (id, (read, _)) in &link.pending {
+                let since = *link.since.entry(*id).or_insert(now);
+                next = earliest(next, since + read.patience());
+            }
+        }
+        (updates, next)
     }
 
     /// Whether this selection's `read` is in flight on `host`.
@@ -35,6 +99,27 @@ impl Reads {
                 .values()
                 .any(|(asked, generation)| asked == read && *generation == self.generation)
         })
+    }
+
+    /// Ends the reads that waited too long, as if the owner had refused them. An answer that
+    /// still comes finds nothing waiting for it.
+    fn expire(&mut self, now: f64) -> Vec<Update> {
+        let mut late = vec![];
+        for (host, link) in &mut self.links {
+            link.since.retain(|id, _| link.pending.contains_key(id));
+            for (id, since) in &link.since {
+                if now >= since + link.pending[id].0.patience() {
+                    late.push((host.clone(), *id));
+                }
+            }
+        }
+        late.sort();
+        late.into_iter()
+            .flat_map(|(host, id)| {
+                let refusal = json!({"version": 1, "id": id, "code": "timed_out"});
+                self.line(&host, &refusal.to_string())
+            })
+            .collect()
     }
 
     /// Reads the open conversation if it changed, one read at a time and [`TAIL_SECS`] apart.
@@ -68,4 +153,8 @@ impl Reads {
         }
         Ok(updates)
     }
+}
+
+fn earliest(next: Option<f64>, at: f64) -> Option<f64> {
+    Some(next.map_or(at, |next| next.min(at)))
 }
