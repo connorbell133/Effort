@@ -47,7 +47,10 @@ export function hostDelivery(link: Link) {
       const cfg = loadConfig(effort, { allowPath: false });
       const row = (await snapshot(cfg, block)).find(row => row.id === block);
       if (!row) throw Error("The block is no longer in " + cfg.session + ".");
-      await sendGuard(row, cfg.typing_marker, {}, promptHolds(hostRex, cfg.typing_marker), undefined, signal);
+      const holds = promptHolds(hostRex, cfg.typing_marker);
+      // Just after a send the screen can still show the submitted line, so a draft must be there a moment later too.
+      const drafted = async (id: string) => await holds(id) && (await delay(300, undefined, { signal }), await holds(id));
+      await sendGuard(row, cfg.typing_marker, {}, drafted, undefined, signal);
     },
     changed: () => {},
     lockWork: async (effort, block, signal) => {

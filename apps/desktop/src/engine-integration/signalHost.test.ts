@@ -37,6 +37,7 @@ test("hosted signals retain caller context, timeouts and delivery boundaries", {
   const reads = join(dir, "reads");
   const typing = join(dir, "typing");
   const captures = join(dir, "captures");
+  const staleLine = join(dir, "stale-line");
   const markers = join(dir, "markers");
   const shellMarkers = join(dir, "shell-markers");
   const observedMarker = join(dir, "observed-marker");
@@ -113,7 +114,9 @@ test("hosted signals retain caller context, timeouts and delivery boundaries", {
         process.kill(Number(fs.readFileSync(${JSON.stringify(daemonPid)}, "utf8")), "SIGKILL");
       }
     } else if (a.includes("capture")) {
-      const draft = fs.existsSync(${JSON.stringify(typing)});
+      const stale = fs.existsSync(${JSON.stringify(staleLine)});
+      if (stale) fs.rmSync(${JSON.stringify(staleLine)});
+      const draft = stale || fs.existsSync(${JSON.stringify(typing)});
       fs.appendFileSync(${JSON.stringify(captures)}, "capture\\n");
       console.log(draft ? "❯ draft text" : "");
     }
@@ -169,11 +172,13 @@ test("hosted signals retain caller context, timeouts and delivery boundaries", {
     code: 124, message: /unsent text.*nothing sent/,
   });
   // The app's send refuses the same draft, as an error: a result would say it may have been sent.
+  let checkpoint = lines(captures).length;
   await assert.rejects(connection.requestEngine("block.send", { effort, block: marked, text: "Over a draft" }), {
     code: "operation_failed", message: /Recipient has unsent text/,
   });
+  assert.equal(lines(captures).length, checkpoint + 2, "a draft is looked at once more, then refused");
   assert.equal(sent().length, 0);
-  let checkpoint =lines(captures).length;
+  checkpoint = lines(captures).length;
   const queued = spawn(node, args("send", "Recipient", "--queue", "--timeout", "30", "Cancelled send"), {
     env: agentEnv, stdio: "ignore",
   });
@@ -257,10 +262,15 @@ test("hosted signals retain caller context, timeouts and delivery boundaries", {
   assert.equal(sent().filter(row => row.args.includes("Paused host send")).length, 1);
   assert.ok(sent().every(row => row.parent === daemon.pid), "the CLI let the host own delivery");
   assert.deepEqual(actions().find(row => row.action === "send")?.source, { host: "local", effort, block });
+  // Right after a send the screen can still show the line that was just submitted.
+  writeFileSync(staleLine, "");
+  assert.equal((await connection.requestEngine("block.send", { effort, block: marked, text: "Second quick send" })).status, "delivered");
+  assert.equal(existsSync(staleLine), false);
+  assert.deepEqual(sent().splice(6).map(row => row.args[0]), ["send", "send-key"]);
   const ambiguous = await connection.requestEngine("block.send", { effort, block: marked, text: "Rex reply lost" });
   assert.equal(ambiguous.status, "unknown");
   assert.match(ambiguous.message, /could not confirm delivery/);
-  assert.deepEqual(sent().map(row => row.args[0]), ["send", "send-key", "send", "send-key", "send", "send-key", "send"],
+  assert.deepEqual(sent().splice(8).map(row => row.args[0]), ["send"],
     "an uncertain write never sends Enter or retries");
   await assert.rejects(run("send", "Recipient", "--force", "--", "Host reply lost"), /could not confirm delivery/);
   assert.deepEqual(await exited, [null, "SIGKILL"]);
