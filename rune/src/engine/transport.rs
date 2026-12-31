@@ -581,6 +581,11 @@ impl Client {
         updates
     }
 
+    /// See [`Reads::live_unread`].
+    pub fn live_unread(&self) -> bool {
+        self.reads.live_unread()
+    }
+
     /// See [`Reads::read_diff`].
     pub fn read_diff(&mut self, recorded: bool) -> (bool, Vec<Update>) {
         let read = self.reads.read_diff(recorded);

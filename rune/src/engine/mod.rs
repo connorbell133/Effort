@@ -3,6 +3,7 @@
 //! installed relay per host. Writes leave only through [`Reads::submit`], which journals them
 //! first ([`recovery`]).
 
+pub mod block_live;
 mod board;
 pub mod burst;
 pub use burst::{BurstCheck, BurstSpec};
@@ -137,6 +138,11 @@ pub enum Read {
         session: String,
         block: String,
     },
+    /// `terminal.live`: what the selected worker's harness asks and writes now.
+    Live {
+        session: String,
+        block: String,
+    },
     /// `upkeep.preview`: a dry run of this exact action, read-only.
     Preview {
         session: String,
@@ -173,6 +179,7 @@ impl Read {
             | Self::EarlierTranscript { session, .. }
             | Self::Session { session, .. }
             | Self::Screen { session, .. }
+            | Self::Live { session, .. }
             | Self::Preview { session, .. }
             | Self::Profiles { session }
             | Self::BurstCheck { session, .. }
@@ -201,6 +208,7 @@ impl Read {
             Self::FileLookup { .. } => "file.find",
             Self::LiveFile { .. } => "file.read",
             Self::Screen { .. } => "screen",
+            Self::Live { .. } => block_live::LIVE,
             Self::Preview {
                 action: "doctor", ..
             } => "effort.diagnosis",
@@ -443,6 +451,11 @@ pub enum Update {
         target: Target,
         text: String,
     },
+    /// What the selected worker asks and writes now.
+    Live {
+        target: Target,
+        live: block_live::BlockLive,
+    },
     Failed {
         host: String,
         read: Read,
@@ -611,6 +624,8 @@ pub struct Reads {
     /// Bumped on every selection, and captured by each request as it starts.
     generation: u64,
     tail: timing::Tail,
+    /// As `tail`, for what the open worker asks and writes now ([`block_live`]).
+    live: timing::Tail,
     outgoing: Vec<(String, String)>,
     journal: Option<recovery::Journal>,
     held: Vec<writes::Held>,
@@ -934,6 +949,7 @@ impl Reads {
         let target = match &read {
             Read::Session { session, block }
             | Read::Screen { session, block }
+            | Read::Live { session, block }
             | Read::Diff { session, block, .. } => Some(Target::worker(host, session, block)),
             _ => None,
         };
@@ -941,11 +957,15 @@ impl Reads {
         if let Some(code) = frame["code"].as_str() {
             if tail {
                 self.tail.failed();
+            } else if matches!(read, Read::Live { .. }) {
+                self.live.failed();
             }
             return vec![failed(host, read, code)];
         }
         if tail {
             self.tail.answered();
+        } else if matches!(read, Read::Live { .. }) {
+            self.live.answered();
         }
         if tail || matches!(read, Read::EarlierTranscript { .. }) {
             return self.conversation_reply(host, read, &frame["result"]);
@@ -1134,6 +1154,9 @@ impl Reads {
                 session: session.clone(),
                 blocks,
             }),
+            Read::Live { .. } => block_live::parse(result)
+                .zip(target)
+                .map(|(live, target)| Update::Live { target, live }),
             Read::Screen { .. } => result.as_str().zip(target).map(|(text, target)| {
                 let lines: Vec<&str> = text.split('\n').collect();
                 let tail = lines[lines.len().saturating_sub(SCREEN_LINES)..].join("\n");
@@ -1423,6 +1446,7 @@ impl Reads {
                             | Read::ArchiveTranscript { .. }
                             | Read::ArchiveReport { .. }
                             | Read::Session { .. }
+                            | Read::Live { .. }
                             | Read::Diff { .. }
                     )
                 });
@@ -1588,6 +1612,15 @@ impl Reads {
                 return vec![];
             }
             Some("transcript.changed") => {}
+            // The owner names only the block; it reports the blocks this window asked it for.
+            Some("effort.terminal_live_changed") => {
+                if self.selection.as_ref().is_some_and(|t| {
+                    t.host == host && t.worker.as_deref().is_some_and(|w| event["block"] == w)
+                }) {
+                    self.live.changed();
+                }
+                return vec![];
+            }
             _ => return vec![],
         }
         let open = self.selection.as_ref().filter(|t| {
@@ -1597,6 +1630,9 @@ impl Reads {
         });
         if open.is_some() {
             self.tail.changed();
+            // Its harness may have started a thread to watch, and another host's relay reports
+            // a live change only this way.
+            self.live.changed();
         }
         vec![]
     }
@@ -1624,6 +1660,7 @@ impl Reads {
         if let Some(block) = target.worker {
             updates.extend(self.request(&target.host, Read::Transcript { session, block }));
         }
+        updates.extend(self.load_live());
         updates
     }
 
@@ -1971,6 +2008,7 @@ impl Reads {
                 | Read::ArchiveTranscript { .. }
                 | Read::ArchiveReport { .. }
                 | Read::Session { .. }
+                | Read::Live { .. }
                 | Read::Diff { .. }
         );
         match link.status {
@@ -2013,6 +2051,7 @@ impl Reads {
             }
             // The desktop's `screenTail`: 64 KiB of the block's screen.
             Read::Screen { block, .. } => json!({"block": block, "bytes": 65536}),
+            Read::Live { block, .. } => json!({"block": block}),
             Read::Preview {
                 session,
                 action: "doctor",
@@ -2109,6 +2148,7 @@ impl Link {
                     | Read::FileLookup { .. }
                     | Read::LiveFile { .. }
                     | Read::Screen { .. }
+                    | Read::Live { .. }
                     | Read::Diff { .. }
                     | Read::ComposerCommands(_)
                     | Read::ComposerModels(_)

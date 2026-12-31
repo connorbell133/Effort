@@ -28,6 +28,10 @@ impl Tail {
         }
     }
 
+    pub(super) fn unread(&self) -> bool {
+        self.changed
+    }
+
     /// The conversation's read ended without an answer, so what it was to show is still unread.
     pub(super) fn failed(&mut self) {
         self.retry.failed(true);
@@ -36,6 +40,24 @@ impl Tail {
 
     pub(super) fn answered(&mut self) {
         self.retry = Retry::default();
+    }
+
+    /// Whether to read the changes at `now`, which takes them as read; `Err` says when to ask again.
+    pub(super) fn due(&mut self, now: f64) -> Result<bool, f64> {
+        // After the last retry, the next change starts over.
+        if !self.changed || self.retry.exhausted() {
+            return Ok(false);
+        }
+        let at = match self.retry.due(now) {
+            Some(at) => Some(at),
+            None => self.asked.map(|at| at + TAIL_SECS),
+        };
+        if let Some(at) = at.filter(|at| now < *at) {
+            return Err(at);
+        }
+        self.changed = false;
+        self.asked = Some(now);
+        Ok(true)
     }
 }
 
@@ -96,9 +118,11 @@ impl Reads {
         for host in hosts {
             updates.extend(self.read_portfolio(&host));
         }
-        match self.follow_tail(now) {
-            Ok(read) => updates.extend(read),
-            Err(at) => next = earliest(next, at),
+        for followed in [self.follow_tail(now), self.follow_live(now)] {
+            match followed {
+                Ok(read) => updates.extend(read),
+                Err(at) => next = earliest(next, at),
+            }
         }
         // Whatever is in flight by now, with what was just asked.
         for link in self.links.values_mut() {
@@ -150,21 +174,10 @@ impl Reads {
             session: target.session.clone(),
             block: target.worker.clone().unwrap_or_default(),
         };
-        if self.asking(&target.host, &read) {
-            return Ok(vec![]); // Its answer, or its end, brings the next call.
+        // A read in flight brings the next call with its answer, or its end.
+        if self.asking(&target.host, &read) || !self.tail.due(now)? {
+            return Ok(vec![]);
         }
-        if self.tail.retry.exhausted() {
-            return Ok(vec![]); // The next change starts over.
-        }
-        let at = match self.tail.retry.due(now) {
-            Some(at) => Some(at),
-            None => self.tail.asked.map(|at| at + TAIL_SECS),
-        };
-        if let Some(at) = at.filter(|at| now < *at) {
-            return Err(at);
-        }
-        self.tail.changed = false;
-        self.tail.asked = Some(now);
         let mut updates: Vec<_> = self.request(&target.host, read).into_iter().collect();
         if self.inspected.as_ref().is_some_and(|(t, _)| *t == target) {
             updates.extend(self.read_inspected());

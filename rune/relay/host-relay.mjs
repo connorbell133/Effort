@@ -26,6 +26,8 @@ const OPERATIONS = {
   settings: ["settings", p => [p.effort]],
   "settings.set": ["configSet", p => [p.scope.effort, p.key, p.value], "settings"],
   "settings.unset": ["configUnset", p => [p.scope.effort, p.key], "settings"],
+  "terminal.live": ["live", p => [p.block]],
+  "terminal.approve": ["approve", p => [p.effort, p.block, p.approvalId, p.decision]],
   "verdict.accept": ["reviewAction", p => verdictArgs("verdict.accept", p)],
   "verdict.reject": ["reviewAction", p => verdictArgs("verdict.reject", p)],
   profiles: ["profiles", p => [p.effort]],
@@ -117,7 +119,7 @@ function folderResult(value, requested, password) {
 // An owner's own error to a write, or to a read that explains one, travels as the cause, apart from the connection's
 // words for a lost reply. Neither is ever carried on to wherever a redirect points: another server's "no receipt"
 // would offer a launch again.
-const EXPLAINED = ["send", "reviewAction", "burst", "upkeepApply", "configSet", "configUnset", "burstCheck", "operationLookup", "upkeepPreview"];
+const EXPLAINED = ["send", "approve", "reviewAction", "burst", "upkeepApply", "configSet", "configUnset", "burstCheck", "operationLookup", "upkeepPreview"];
 const confirmingSends = get => async (url, init) => {
   const method = /\/bridge\/(\w+)$/.exec(String(url))?.[1];
   const response = await get(url, EXPLAINED.includes(method) ? { ...init, redirect: "error" } : init);
@@ -127,7 +129,7 @@ const confirmingSends = get => async (url, init) => {
   }
   // Their `null` is an answer, so a 202's must not pass for it.
   if (response.status === 202 && ["operationLookup", "models"].includes(method)) throw Error("not loaded yet");
-  if (!["send", "configSet", "configUnset"].includes(method) || !response.ok) return response;
+  if (!["send", "approve", "configSet", "configUnset"].includes(method) || !response.ok) return response;
   if (response.status === 200 && (await response.clone().text()).trim() === "null") return response;
   throw Error("unconfirmed write");
 };
@@ -426,6 +428,8 @@ export function relay({ config, password, selector, version = "", HostConnection
         ? [{ effort: params.effort, block: params.block }, params.query ?? {}]
         : args(params));
       if (op === "block.send") return write({ version: 1, id, result: { status: "delivered" } });
+      // The bridge answers null only once the harness took the answer; a closed request is its error.
+      if (op === "terminal.approve") return write({ version: 1, id, result: { status: "done", value: { applied: true } } });
       if (SETTING_WRITES.includes(op)) {
         // The bridge confirms without the rows, and the engine answers with those of the key it changed.
         const rows = await connection.call("settings", [params.scope.effort]).catch(() => null);

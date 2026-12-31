@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use crate::model::{Target, effort_key};
 
+use super::block_live::APPROVE;
 use super::recovery::{self, Class, Journal, Persisted, Rejected, State, Store, Submission};
 use super::{HostStatus, Link, Reads, Update, run_window};
 
@@ -286,6 +287,13 @@ impl Reads {
                         && ["effort", "block", "expectedRound"]
                             .iter()
                             .all(|field| e.params[field] == inspect[field]))
+                    // One answer per approval request, whichever it was.
+                    || (op == APPROVE
+                        && e.op == op
+                        && e.host == host
+                        && ["effort", "block", "approvalId"]
+                            .iter()
+                            .all(|field| e.params[field] == inspect[field]))
                     // One effort takes one unresolved cleanup or project assignment at a time.
                     || (matches!(op, "upkeep.apply" | recovery::ASSIGN_PROJECT)
                         && e.op == op
@@ -552,7 +560,9 @@ impl Reads {
             return true;
         };
         let send_refusals = link.send_refusals;
+        let mut approval = false;
         self.update(&flight.submission, |entry| {
+            approval = entry.op == APPROVE;
             let state = match (&flight.kind, code) {
                 (Kind::Write { .. }, None) => {
                     recovery::answered(entry, result.unwrap_or(&Value::Null))
@@ -598,6 +608,9 @@ impl Reads {
             }
             entry.state = state;
         });
+        if approval {
+            self.live.changed(); // Whatever the answer says, the request may be gone or another now.
+        }
         true
     }
 

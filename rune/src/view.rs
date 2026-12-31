@@ -4022,8 +4022,13 @@ fn composer(
     col()
         .key(target.key("composer-lane"))
         .px(theme::CHAT_LANE_INSET)
+        // In a short window the approval cards give way, never the composer.
+        .shrink()
+        .min_h(0.0)
         .child(
             col()
+                .shrink()
+                .min_h(0.0)
                 .w_full()
                 .max_w(s.appearance.prefs.chat_width.max_w())
                 .self_center()
@@ -4045,6 +4050,11 @@ fn composer(
                             .child(text("Terminal").font(XS_MEDIUM).color(p.muted)),
                         )
                     }),
+                )
+                .children(
+                    crate::approvals::cards(s, target, worker, p)
+                        .into_iter()
+                        .map(|card| card.mb(8.0)),
                 )
                 .child(card)
                 .children(crate::composer::command_menu(s, target, &to, p)),

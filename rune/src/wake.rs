@@ -13,6 +13,7 @@ pub enum Wake {
     Settling,
     Reads,
     Screen,
+    Approvals,
     Notes,
     Assign,
     MicMeter,
