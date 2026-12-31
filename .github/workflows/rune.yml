@@ -6,6 +6,7 @@ on:
       - 'rune/**'
       - 'tests/fixtures/rune/**'
       - 'engine/protocol/operations-v1.json'
+      - 'engine/protocol/board-stream-v1.fixtures.json'
       - '.github/workflows/rune.yml'
       # What the engine reports as its build, which the preview's checks compare.
       - 'engine/node/src/engine/engineBuild.ts'
@@ -29,6 +30,7 @@ on:
       - 'rune/**'
       - 'tests/fixtures/rune/**'
       - 'engine/protocol/operations-v1.json'
+      - 'engine/protocol/board-stream-v1.fixtures.json'
       - '.github/workflows/rune.yml'
       # What the engine reports as its build, which the preview's checks compare.
       - 'engine/node/src/engine/engineBuild.ts'
