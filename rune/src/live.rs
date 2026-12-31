@@ -444,6 +444,7 @@ impl Shell {
     /// Tells the engine what is now selected, so it reads that and retires earlier reads.
     pub fn read_selection(&mut self, target: Target) {
         self.composer.leave();
+        self.asking.leave();
         if let Some(live) = &mut self.live {
             // The next poll reads the new selection's screen at once, from nothing.
             live.screen_at = None;
@@ -535,7 +536,7 @@ impl Shell {
         let changed = self
             .live
             .as_ref()
-            .is_some_and(|live| updates.iter().any(|u| live.news(u)));
+            .is_some_and(|live| updates.iter().any(|u| live.news(u) && self.asking.news(u)));
         self.apply(updates);
         let changed = changed | (shown && self.visit_open());
         let changed = if let Some(live) = &mut self.live
@@ -632,6 +633,7 @@ impl Shell {
             self.archived_chat_update(update);
             self.archived_report_update(update);
             self.inspector.receive(update);
+            self.asking.receive(update);
             self.live_file_update(update);
             if self.retire_batch_update(update) {
                 continue;
@@ -679,6 +681,7 @@ impl Shell {
                         selection.host == *host && selection.session == *session
                     }) {
                         self.transcript_controls.leave();
+                        self.asking.leave();
                     }
                     if self
                         .menu
@@ -1168,6 +1171,7 @@ impl Live {
                 }
                 // Settings applies the config ones ([`Shell::apply`]); the dashboard reads previews.
                 Update::Submissions
+                | Update::Live { .. }
                 | Update::ArchiveTranscript { .. }
                 | Update::ArchiveReport { .. }
                 | Update::Failed {

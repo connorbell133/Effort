@@ -55,6 +55,7 @@ fn read_worker(client: &mut Client, block: &str) -> Value {
                 Update::Session { .. }
                 | Update::Sessions { .. }
                 | Update::Screen { .. }
+                | Update::Live { .. }
                 | Update::Preview { .. }
                 | Update::RetireBatchBoard { .. }
                 | Update::BurstProfiles { .. }

@@ -11,6 +11,7 @@ use std::sync::LazyLock;
 use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
 
+use super::block_live::APPROVE;
 use super::run_window;
 
 const BUDGET: usize = 1024 * 1024;
@@ -18,8 +19,10 @@ const BUDGET: usize = 1024 * 1024;
 /// The only writes Rune may make this way, each with the fields kept to inspect it. Every other
 /// input is private: the journal holds its digest alone. Anything not listed is refused, which
 /// keeps terminal input on its attachment and settings payloads off disk.
-const JOURNALED: [(&str, &[&str]); 13] = [
+const JOURNALED: [(&str, &[&str]); 14] = [
     ("block.send", &["effort", "block"]),
+    // Which request was answered, never how.
+    (APPROVE, &["effort", "block", "approvalId"]),
     ("burst.create", &["effort", "name"]),
     ("notes.append", &["effort"]),
     ("queue.start", &["effort", "name", "expectedQueueId"]),
@@ -115,8 +118,10 @@ pub(super) fn inspect_fields(op: &str, params: &Map<String, Value>) -> Value {
                 {
                     return retain_exact.then(|| (f.to_owned(), value.clone()));
                 }
-                (value.is_string() || (f == "expectedRound" && value.is_u64()))
-                    .then(|| (f.to_owned(), value.clone()))
+                (value.is_string()
+                    || (f == "expectedRound" && value.is_u64())
+                    || (f == "approvalId" && value.is_i64()))
+                .then(|| (f.to_owned(), value.clone()))
             })
             .collect(),
     )
@@ -295,6 +300,8 @@ pub(super) fn answered(submission: &Submission, result: &Value) -> State {
             };
         }
         "block.send" => result["status"] == "delivered",
+        // `applied: false` is an outcome too: that request was no longer open, so nothing was sent.
+        APPROVE => result["status"] == "done" && result["value"]["applied"].is_boolean(),
         "notes.append" => result.is_array(),
         "queue.start" => result.is_string(),
         // `verdictCommand` answers with what it recorded: "accepted NAME" or "rejected NAME: …".

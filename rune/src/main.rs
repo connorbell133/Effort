@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod approvals;
 mod archived_chat;
 mod changes;
 mod closed_worker;
@@ -78,6 +79,8 @@ pub struct Shell {
     operator: operator::Operator,
     /// Rejections being written on completion reports.
     reviews: work_review::Reviews,
+    /// What the open worker's harness asks and writes now, and the answers given here.
+    asking: approvals::Asking,
     /// Inbox items shown as macOS notifications, and their clicks.
     notes: integrations::notes::Notes,
     /// The files attached to each draft, sent with it.
@@ -151,6 +154,7 @@ impl Shell {
             changes: changes::Changes::default(),
             operator: operator::Operator::default(),
             reviews: Default::default(),
+            asking: Default::default(),
             notes: Default::default(),
             attachments: HashMap::new(),
             drop_over: None,

@@ -4042,6 +4042,11 @@ fn composer(
                         )
                     }),
                 )
+                .children(
+                    crate::approvals::cards(s, target, worker, p)
+                        .into_iter()
+                        .map(|card| card.mb(8.0)),
+                )
                 .child(card)
                 .children(crate::composer::command_menu(s, target, &to, p)),
         )

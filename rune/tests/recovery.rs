@@ -19,7 +19,8 @@ use serde_json::{Value, json};
 
 const UP: &str = r#"{"version":1,"engine":"typescript","link":"up"}"#;
 const DOWN: &str = r#"{"version":1,"engine":"typescript","link":"down"}"#;
-const OPS: [&str; 14] = [
+const OPS: [&str; 15] = [
+    "terminal.approve",
     "burst.create",
     "operation.lookup",
     "notes.append",
@@ -307,7 +308,6 @@ fn private_and_terminal_input_never_reaches_the_journal() {
     for (op, params) in [
         ("terminal.key", json!({"effort": "Atlas", "keys": [MARKER]})),
         ("terminal.answer", json!({"label": MARKER})),
-        ("terminal.approve", json!({"decision": MARKER})),
         ("settings.set", json!({"key": "token", "value": MARKER})),
     ] {
         assert_eq!(
@@ -329,6 +329,10 @@ fn private_and_terminal_input_never_reaches_the_journal() {
             "queue.start",
             json!({"effort": "Atlas", "name": "next", "note": MARKER}),
         ),
+        (
+            "terminal.approve",
+            json!({"effort": "Atlas", "block": "block:a", "approvalId": 5, "decision": MARKER}),
+        ),
     ] {
         reads.submit("local", op, params).unwrap();
         let frame = one(&mut reads).1;
@@ -341,7 +345,7 @@ fn private_and_terminal_input_never_reaches_the_journal() {
         );
         reply(&mut reads, "local", &frame, json!({"message": MARKER}));
     }
-    assert_eq!(reads.submissions().len(), 4);
+    assert_eq!(reads.submissions().len(), 5);
     assert!(journal.text().contains("digest") && !journal.text().contains(MARKER));
 
     // A journal holding anything else is not trusted.
@@ -350,6 +354,56 @@ fn private_and_terminal_input_never_reaches_the_journal() {
                           "digest": "d", "params": {"text": MARKER}}]);
     fs::write(&journal.0, records.to_string()).unwrap();
     assert!(Reads::new([]).use_journal(journal.0.clone()).is_err());
+}
+
+#[test]
+fn an_approval_takes_one_answer_and_a_lost_reply_never_sends_another() {
+    let journal = Journal::new("approval");
+    let mut reads = client(&journal);
+    let answer = |id: Value, decision: &str| json!({"effort": "Atlas", "block": "block:a", "approvalId": id, "decision": decision});
+    let id = reads
+        .submit("local", "terminal.approve", answer(5.into(), "accept"))
+        .unwrap();
+    let frame = one(&mut reads).1;
+    assert_eq!(frame["params"]["requestId"], id);
+    // The other choice is a second answer to the same request; `"5"` is another request.
+    let again = reads.submit("local", "terminal.approve", answer(5.into(), "decline"));
+    assert_eq!(again, Err(Rejected::Unconfirmed(id.clone())));
+    reads
+        .submit("local", "terminal.approve", answer("5".into(), "decline"))
+        .unwrap();
+    let other = one(&mut reads).1;
+    // Not open any more: settled, and nothing is left to confirm.
+    reply(
+        &mut reads,
+        "local",
+        &other,
+        json!({"status": "done", "value": {"applied": false}}),
+    );
+    drop(reads);
+
+    // The window closed before the first reply.
+    let mut reads = client(&journal);
+    assert_eq!(state(&reads, &id), State::InspectTarget);
+    assert_eq!(reads.submissions().len(), 1);
+    assert_eq!(
+        reads.submit("local", "terminal.approve", answer(5.into(), "accept")),
+        Err(Rejected::Unconfirmed(id.clone()))
+    );
+    assert!(sent(&mut reads).is_empty());
+    reads.dismiss(&id).unwrap();
+    for (result, settled) in [
+        (json!({"status": "done", "value": {"applied": true}}), true),
+        (json!({"status": "in_progress", "message": "Wait"}), false),
+    ] {
+        let id = reads
+            .submit("local", "terminal.approve", answer(5.into(), "accept"))
+            .unwrap();
+        let frame = one(&mut reads).1;
+        reply(&mut reads, "local", &frame, result);
+        assert_eq!(matches!(state(&reads, &id), State::Settled(_)), settled);
+        assert_eq!(state(&reads, &id) == State::InspectTarget, !settled);
+    }
 }
 
 #[test]
