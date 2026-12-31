@@ -3764,7 +3764,7 @@ fn deliveries(s: &Shell, target: &Target, worker: &Worker, mut lane: El, p: &Pal
 fn text_owned(line: &str, key: String, p: &Palette) -> El {
     text(line.to_owned())
         .key(key)
-        .wrap()
+        .wrap_anywhere()
         .font(theme::MESSAGE)
         .color(p.fg)
 }
@@ -3830,6 +3830,7 @@ fn composer(
         })
         .no_focus_ring()
         .w_full()
+        .wrap_anywhere()
         .min_h(50.0) // 2lh + --spacing(2)
         .padding(4.0)
         .color(p.fg);

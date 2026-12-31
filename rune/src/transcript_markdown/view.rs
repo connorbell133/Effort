@@ -156,7 +156,7 @@ impl Context<'_> {
             Block::Literal(source) => text(*source)
                 .font(MESSAGE)
                 .color(p.fg)
-                .wrap()
+                .wrap_anywhere()
                 .selectable(true),
         };
         element.key(key.to_owned()).min_w(0.0)
@@ -281,7 +281,8 @@ impl Context<'_> {
         let mut view = rich(content.text, spans)
             .font(font)
             .color(foreground)
-            .wrap()
+            // `.chat-markdown`'s `overflow-wrap: anywhere`.
+            .wrap_anywhere()
             .selectable(true)
             .span_boxes(
                 content

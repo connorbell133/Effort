@@ -50,6 +50,62 @@ fn recorded_user_keeps_the_44_point_metadata_tail_in_the_shell() {
 }
 
 #[test]
+fn a_long_unbroken_run_stays_inside_its_bubble_reply_card_and_composer() {
+    let target = Target::worker("local", "atlas", "b");
+    let run = "abcdefghij".repeat(40);
+    let mut rt = window_sized((1280.0, 820.0));
+    rt.update(|s, tx| {
+        s.open(target.clone(), tx);
+        s.fixture_transcript(
+            target.clone(),
+            vec![
+                json!({"id":"user","role":"user","text":format!("{run} 1")}),
+                json!({"id":"plain","role":"assistant","text":format!("{run} 2")}),
+                json!({"id":"rich","role":"assistant",
+                    "text":format!("**See** {run} 3\n\n- `{run}` 4\n\n> {run} 5\n\n# {run} 6")}),
+                json!({"id":"thought","role":"thinking","text":format!("{run} 7")}),
+                json!({"id":"card","role":"tool","text":"note",
+                    "tool":{"name":"rex-effort","input":"","actions":[
+                        {"action":"note","at":"2026-12-17T18:00:06Z","effort":"atlas","by":"b",
+                         "text":format!("{run} 8")}]}}),
+            ],
+        );
+        s.drafts
+            .insert(target.clone(), rune::TextEdit::new(format!("{run} 9")));
+    });
+    rt.frame(0.0);
+    let inside = |e: &rune::ElementInfo, within: [f32; 4]| {
+        let [x, _, w, _] = e.rect;
+        let drawn = e.text_size.expect("laid-out text")[0];
+        assert!(
+            drawn <= w + 0.5 && x >= within[0] && x + w <= within[0] + within[2],
+            "{:?}: {drawn} wide in {:?} within {within:?}",
+            e.text.as_ref().map(|t| &t[t.len() - 2..]),
+            e.rect
+        );
+    };
+    let elements = rt.elements();
+    let log = rect(&rt, &target.key("transcript"));
+    let mut seen = 0;
+    for e in &elements {
+        let composer = e.key.as_deref() == Some(&target.key("composer"));
+        if e.text.as_deref().is_some_and(|t| t.contains(&run)) && !composer {
+            inside(e, log);
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, 8);
+    // The person's text keeps the bubble's 12-point padding on both sides.
+    let body = rect(&rt, &format!("{}:0", target.key("message")));
+    let bubble = rect(&rt, &format!("{}:0", target.key("message-author")));
+    assert!(body[0] >= bubble[0] + 12.0 && body[0] + body[2] <= bubble[0] + bubble[2] - 12.0);
+    inside(
+        &super::element(&rt, &target.key("composer")),
+        rect(&rt, &target.key("composer-row")),
+    );
+}
+
+#[test]
 fn projected_output_and_copy_act_on_the_current_worker_and_exact_source() {
     let target = Target::worker("local", "atlas", "b");
     let raw = "  Exact **message** 🫖\r\n\r\n/synthetic/rex-effort/fixture/uploads/sample/20261217-100006-Note.TXT\n";
