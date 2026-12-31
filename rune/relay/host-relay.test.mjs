@@ -17,7 +17,7 @@ import { HostConnection } from "../../packages/gateway/src/peers.ts";
 import { openCommittedConnection } from "../../packages/gateway/src/committedConnections.ts";
 import { bare } from "../../packages/gateway/src/hostIds.ts";
 import { serveBridge } from "../../packages/gateway/src/http.ts";
-import { PENDING } from "../../packages/gateway/src/bridgePolicy.ts";
+import { namingUnavailable, PENDING } from "../../packages/gateway/src/bridgePolicy.ts";
 import { relay } from "./host-relay.mjs";
 
 // The gateway's handlers import the SDK by name; from the checkout that is `build:client`'s output.
@@ -338,7 +338,9 @@ function engine(host, methods, answer) {
       return result;
     },
   }, () => {}, {});
-  for (const method of methods) host.handlers[method] = handlers[method];
+  // Named by cause, as both bridges serve them.
+  const served = namingUnavailable(handlers, () => "ready");
+  for (const method of methods) host.handlers[method] = served[method];
   return asked;
 }
 const engineError = (code, message) => Object.assign(Error(message), { name: "EngineError", code });
@@ -458,22 +460,32 @@ test("upkeep previews and applies the whole effort or exactly one worker, as ask
   assert.equal(JSON.stringify([a.frames, a.logs]).includes(studio.password), false);
 });
 
-test("a write is not carried on to where a host redirects it", { timeout: 5000 }, async t => {
+test("a write, and a read that decides one, is not carried on to where a host redirects it", { timeout: 5000 }, async t => {
   const studio = await owner("studio");
   t.after(studio.close);
-  studio.handlers.upkeepApply = async () => ({ lines: [], resources: [] });
-  const redirected = (url, init) => fetch(String(url).endsWith("/bridge/upkeepApply") ? `${proxy}/bridge/upkeepApply` : url, init);
+  const methods = ["upkeepApply", "upkeepPreview", "burstCheck", "operationLookup"];
+  for (const method of methods) studio.handlers[method] = async () => ({});
+  const redirected = (url, init) => {
+    const method = String(url).split("/bridge/")[1];
+    return fetch(methods.includes(method) ? `${proxy}/bridge/${method}` : url, init);
+  };
   const reached = [];
   const server = createServer((req, res) => (reached.push(req.url), req.url === "/elsewhere"
-    ? res.end('{"lines":[],"resources":[]}') : res.writeHead(307, { location: "/elsewhere" }).end()));
+    ? res.end("null") : res.writeHead(307, { location: "/elsewhere" }).end()));
   await new Promise(done => server.listen(0, "127.0.0.1", done));
   t.after(() => server.close());
   const proxy = `http://127.0.0.1:${server.address().port}`;
   const a = start("studio", studio, studio.password, { options: { retryMs: [10], fetch: redirected } });
   t.after(a.end);
   await a.greeted();
-  assert.equal((await a.ask("upkeep.apply", { effort: "Atlas", action: "sweep", expected: [] })).code, "host_failed");
-  assert.deepEqual(reached, ["/bridge/upkeepApply"]);
+  // Another server's `null` would read as "no receipt", and offer the launch again.
+  const lookup = await a.ask("operation.lookup", { effort: "Atlas", requestId: REQUEST });
+  assert.deepEqual([lookup.code, lookup.result], ["unavailable", undefined]);
+  const sweep = { effort: "Atlas", action: "sweep" };
+  assert.equal((await a.ask("upkeep.apply", { ...sweep, expected: [] })).code, "host_failed");
+  assert.equal((await a.ask("upkeep.preview", sweep)).code, "host_failed");
+  assert.equal((await a.ask("burst.check", { effort: "Atlas" })).code, "host_failed");
+  assert.deepEqual(reached, ["operationLookup", "upkeepApply", "upkeepPreview", "burstCheck"].map(method => `/bridge/${method}`));
 });
 
 test("a worker's commands and models are its own host's, and no model list is an answer", { timeout: 5000 }, async t => {
@@ -517,6 +529,11 @@ test("an effort's setting is saved on its own host and answered with the rows it
   // A refusal has the owner's reason. Without an answer, or the saved rows, it may have been saved.
   write = engineError("operation_failed", "This setting is outside the selected scope.");
   assert.deepEqual(await set().then(f => [f.code, f.error]), ["host_failed", "This setting is outside the selected scope."]);
+  // The engine took the change, and its reply never came.
+  for (const code of ["disconnected_after_dispatch", "timeout_after_dispatch"]) {
+    write = engineError(code, "rex-effort serve: connection closed");
+    assert.equal((await set()).code, "unconfirmed", code);
+  }
   write = [];
   rows = engineError("operation_failed", "no");
   assert.equal((await set()).code, "unconfirmed");
@@ -525,8 +542,24 @@ test("an effort's setting is saved on its own host and answered with the rows it
   // The host's global settings are its own.
   assert.equal((await a.ask("settings.set", { scope: { kind: "global" }, key: "burst.max", value: "4" })).code, "invalid_request");
   for (const op of ["settings.patch", "settings.global"]) assert.equal((await a.ask(op, { scope })).code, "unsupported_operation", op);
-  assert.equal(asked.filter(([op]) => op === "settings.set").length, 3);
+  assert.equal(asked.filter(([op]) => op === "settings.set").length, 5);
   assert.deepEqual(elsewhere, []);
+});
+
+test("a host's changed settings are announced, for that host only", { timeout: 5000 }, async t => {
+  const [studio, attic] = [await owner("studio"), await owner("attic")];
+  t.after(() => (studio.close(), attic.close()));
+  const [a, b] = [start("studio", studio), start("attic", attic)];
+  t.after(() => (a.end(), b.end()));
+  await Promise.all([a.greeted(), b.greeted()]);
+  const changed = f => f.event?.event === "effort.config_changed";
+  studio.push({ host: "local", config: true });
+  // The Board's patch comes after it on the same stream, so what the event caused has been written.
+  studio.push({ patch: { effort: "Atlas" } });
+  await a.until(f => f.patch);
+  assert.deepEqual(a.frames.filter(changed), [{ version: 1, event: { event: "effort.config_changed" } }]);
+  await b.ask("board", { effort: "Atlas" });
+  assert.equal(b.frames.some(changed), false);
 });
 
 test("an effort's settings are read from its own host only, as asked, and a read writes nothing", { timeout: 5000 }, async t => {

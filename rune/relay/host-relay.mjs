@@ -115,12 +115,12 @@ function folderResult(value, requested, password) {
 // answers null for a 202 ("not loaded yet") and drops the body, so anything else is refused here, as lost.
 // A saved setting is answered the same way.
 // An owner's own error to a write, or to a read that explains one, travels as the cause, apart from the connection's
-// words for a lost reply. A write is never carried on to wherever a redirect points.
-const WRITES = ["send", "reviewAction", "burst", "upkeepApply", "configSet", "configUnset"];
-const EXPLAINED = [...WRITES, "burstCheck", "operationLookup", "upkeepPreview"];
+// words for a lost reply. Neither is ever carried on to wherever a redirect points: another server's "no receipt"
+// would offer a launch again.
+const EXPLAINED = ["send", "reviewAction", "burst", "upkeepApply", "configSet", "configUnset", "burstCheck", "operationLookup", "upkeepPreview"];
 const confirmingSends = get => async (url, init) => {
   const method = /\/bridge\/(\w+)$/.exec(String(url))?.[1];
-  const response = await get(url, WRITES.includes(method) ? { ...init, redirect: "error" } : init);
+  const response = await get(url, EXPLAINED.includes(method) ? { ...init, redirect: "error" } : init);
   if (response.status === 500 && EXPLAINED.includes(method)) {
     const said = (await response.clone().json().catch(() => null))?.error;
     if (typeof said === "string") throw Object.assign(Error("The owner answered with an error."), { said });
@@ -290,6 +290,7 @@ export function relay({ config, password, selector, version = "", HostConnection
       }
       // The connection has just read this host's list again: a session came, went or was renamed there.
       if (event.portfolio) listChanged();
+      if (event.config) write({ version: 1, event: { event: "effort.config_changed" } });
       if (event.effort) write({ patch: { effort: id(event.effort) } });
       const effort = event.block && watched.get(id(event.block));
       if (effort) write({ version: 1, event: { event: "transcript.changed", effort, block: id(event.block) } });
