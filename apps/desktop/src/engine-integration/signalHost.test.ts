@@ -37,6 +37,7 @@ test("hosted signals retain caller context, timeouts and delivery boundaries", {
   const reads = join(dir, "reads");
   const typing = join(dir, "typing");
   const captures = join(dir, "captures");
+  const captureFails = join(dir, "capture-fails");
   const staleLine = join(dir, "stale-line");
   const markers = join(dir, "markers");
   const shellMarkers = join(dir, "shell-markers");
@@ -114,6 +115,7 @@ test("hosted signals retain caller context, timeouts and delivery boundaries", {
         process.kill(Number(fs.readFileSync(${JSON.stringify(daemonPid)}, "utf8")), "SIGKILL");
       }
     } else if (a.includes("capture")) {
+      if (fs.existsSync(${JSON.stringify(captureFails)})) { console.error("no screen"); process.exit(1); }
       const stale = fs.existsSync(${JSON.stringify(staleLine)});
       if (stale) fs.rmSync(${JSON.stringify(staleLine)});
       const draft = stale || fs.existsSync(${JSON.stringify(typing)});
@@ -177,6 +179,12 @@ test("hosted signals retain caller context, timeouts and delivery boundaries", {
     code: "operation_failed", message: /Recipient has unsent text/,
   });
   assert.equal(lines(captures).length, checkpoint + 2, "a draft is looked at once more, then refused");
+  // A failed look at the block says so too, or the app calls it an unconfirmed delivery.
+  writeFileSync(captureFails, "");
+  await assert.rejects(connection.requestEngine("block.send", { effort, block: marked, text: "No screen" }), /capture.*Nothing was sent\.$/s);
+  rmSync(captureFails);
+  await assert.rejects(connection.requestEngine("block.send", { effort, block: "block:gone", text: "No block" }),
+    /no longer in Fixture\. Nothing was sent\.$/);
   assert.equal(sent().length, 0);
   checkpoint = lines(captures).length;
   const queued = spawn(node, args("send", "Recipient", "--queue", "--timeout", "30", "Cancelled send"), {

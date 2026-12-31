@@ -12,6 +12,16 @@ import { hostRex, lockDeliveryWork, promptHolds, sendFromCli } from "./signalDel
 
 type Link = { request(op: string, params?: Bag): Promise<Bag> };
 
+/** Runs a check made before any typing. Its failure says nothing was sent, which the renderer reads (leadDelivery.ts). */
+async function beforeTyping<T>(check: () => Promise<T>, signal?: AbortSignal) {
+  try { return await check(); }
+  catch (error) {
+    if (error instanceof Error && !signal?.aborted && !error.message.includes("Nothing was sent."))
+      error.message = error.message.trim().replace(/\.?$/, ". Nothing was sent.");
+    throw error;
+  }
+}
+
 export function hostDelivery(link: Link) {
   const lifetime = new AbortController();
   const active = new Set<Promise<DeliveryResult>>();
@@ -43,7 +53,7 @@ export function hostDelivery(link: Link) {
     },
     recordedLog: block => recordedLog(stateDir, block),
     rex: hostRex,
-    guard: async (effort, block, signal) => {
+    guard: (effort, block, signal) => beforeTyping(async () => {
       const cfg = loadConfig(effort, { allowPath: false });
       const row = (await snapshot(cfg, block)).find(row => row.id === block);
       if (!row) throw Error("The block is no longer in " + cfg.session + ".");
@@ -51,9 +61,9 @@ export function hostDelivery(link: Link) {
       // Just after a send the screen can still show the submitted line, so a draft must be there a moment later too.
       const drafted = async (id: string) => await holds(id) && (await delay(300, undefined, { signal }), await holds(id));
       await sendGuard(row, cfg.typing_marker, {}, drafted, undefined, signal);
-    },
+    }, signal),
     changed: () => {},
-    lockWork: async (effort, block, signal) => {
+    lockWork: (effort, block, signal) => beforeTyping(async () => {
       const cfg = loadConfig(effort, { allowPath: false });
       const work = cfg._path ? await lockDeliveryWork(cfg, block, signal) : undefined;
       try {
@@ -63,7 +73,7 @@ export function hostDelivery(link: Link) {
         work?.release();
         throw error;
       }
-    },
+    }, signal),
   });
   return {
     app(params: SignalOperations["block.send"][0], abort: AbortSignal): Promise<DeliveryResult> {
