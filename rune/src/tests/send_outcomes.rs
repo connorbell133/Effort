@@ -5,9 +5,10 @@ use rune::Runtime;
 use rune::a11y::Action;
 use serde_json::{Value, json};
 
-use super::{act, keyed, node, pump, read, tree, window_sized};
+use super::{act, element, keyed, node, pump, read, tree, window_sized};
 use crate::Shell;
 use crate::model::Target;
+use crate::theme::Palette;
 
 /// `DIR/HOST.mode` says how the next send ends: `ok`, `exit` (no reply), else the owner's error.
 /// Every send's parameters are appended to `DIR/HOST.sends`. A relay does not start while
@@ -268,4 +269,68 @@ fn dismissing_a_send_the_conversation_shows_does_not_offer_it_again() {
     });
     dismiss(&mut rt);
     assert_eq!(draft(&mut rt, "local"), "");
+}
+
+#[test]
+fn a_blocked_send_is_drawn_disabled_and_says_why() {
+    let reason = on("local").key("send-blocked");
+    let all = offer(true);
+    let reads = json!({"operations": READS});
+    for (name, offer, why) in [
+        ("away", &all, "Host local is not connected to Rex."),
+        ("rexless", &all, "Host local is not connected to Rex."),
+        ("journal", &all, "Sending is off: "),
+        (
+            "unsupported",
+            &reads,
+            "The engine on host local does not accept messages from this app.",
+        ),
+    ] {
+        let hosts = Hosts::new(name);
+        if name == "journal" {
+            // Something that is not a file is where the journal goes.
+            std::fs::create_dir_all(hosts.0.join("state/requests.json")).unwrap();
+        }
+        hosts.set("local.mode", "exit");
+        let mut rt = hosts.open(offer.clone());
+        if matches!(name, "away" | "rexless") {
+            write(&mut rt, "local", "First");
+            rt.frame(0.0);
+            let (nodes, p) = (tree(&rt), Palette::new(false));
+            assert!(
+                node(&nodes, &reason).is_none(),
+                "{name}: nothing is wrong yet"
+            );
+            assert_eq!(element(&rt, &on("local").key("send")).fill, p.fg, "{name}");
+            hosts.set(
+                &format!("local.{}", if name == "away" { "down" } else { name }),
+                "",
+            );
+            act(&mut rt, &on("local").key("send"), Action::Click);
+        }
+        write(&mut rt, "local", "Ship it");
+        pump(&mut rt, name, |n| node(n, &reason).is_some());
+        let shown = element(&rt, &reason);
+        let said = shown.text.clone().unwrap();
+        assert!(said.starts_with(why), "{name}: {said}");
+        let send = element(&rt, &on("local").key("send"));
+        let p = Palette::new(false);
+        assert_eq!(send.fill, p.fg.alpha(0.12), "{name}");
+        assert!(send.disabled, "{name}");
+        // The reason is inside the composer's card, above the draft.
+        let card = element(&rt, &on("local").key("composer-row")).rect;
+        let field = element(&rt, &on("local").key("composer")).rect;
+        assert!(shown.rect[1] >= card[1] && shown.rect[1] + shown.rect[3] <= field[1]);
+        assert!(shown.rect[0] + shown.rect[2] <= card[0] + card[2]);
+
+        let before = hosts.sends("local");
+        act(&mut rt, &on("local").key("composer"), Action::Focus);
+        super::press(&mut rt, rune::Key::Enter);
+        assert_eq!(
+            draft(&mut rt, "local"),
+            "Ship it",
+            "{name}: Return keeps the draft"
+        );
+        assert_eq!(hosts.sends("local"), before, "{name}");
+    }
 }

@@ -3828,8 +3828,8 @@ fn composer(
                 .on_press(move |s: &mut Shell, _: &mut Tx| s.send(&target))
         }
     };
-    // Painted as the renderer paints it for this draft, whether or not it can be sent.
-    let send = if has_draft {
+    // The fixture paints it as the renderer paints it for this draft, which it can send.
+    let send = if has_draft && (fixture || blocked.is_none()) {
         send.fill(p.fg)
             .box_shadow(Shadow {
                 x: 0.0,
@@ -3876,6 +3876,19 @@ fn composer(
         })
         .border(1.0, p.composer_outline)
         .padding(1.0)
+        // `data-composer-reason` (`px-4 pt-3 text-xs text-muted-foreground`): why Send and
+        // Return do nothing.
+        .children(blocked.as_ref().filter(|_| !fixture).map(|why| {
+            text(why.clone())
+                .key(target.key("send-blocked"))
+                .role("status")
+                .live_region(LiveRegion::Polite)
+                .font(XS)
+                .color(p.muted)
+                .wrap()
+                .px(16.0)
+                .pt(12.0)
+        }))
         // body: px-4 pt-4 pb-2, less the textarea's -m-1
         .child(
             col()
