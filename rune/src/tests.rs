@@ -2734,6 +2734,8 @@ fn an_away_hosts_dashboard_keeps_its_last_board_without_actions() {
     act(&mut rt, &atlas.key("session"), Action::Focus);
     press(&mut rt, Key::Enter);
     assert!(node(&tree(&rt), &atlas.key("dashboard-away")).is_none());
+    let engine = |rt: &Runtime<Shell>| node(&tree(rt), &atlas.key("metric-engine")).unwrap();
+    assert_eq!(engine(&rt)["name"], "Engine: Running");
     rt.update(|s, _| {
         for (host, state) in &mut s.nav.hosts {
             if host == "local" {
@@ -2746,6 +2748,7 @@ fn an_away_hosts_dashboard_keeps_its_last_board_without_actions() {
     let away = node(&nodes, &atlas.key("dashboard-away")).expect("the away alert");
     assert_eq!(away["role"], "alert");
     assert_eq!(away["name"], "Showing the last Board of Atlas");
+    assert_eq!(engine(&rt)["name"], "Engine: Not answering");
     for gone in ["dashboard-more", "dashboard-burst", "dashboard-sweep"] {
         assert!(
             node(&nodes, &atlas.key(gone)).is_none(),

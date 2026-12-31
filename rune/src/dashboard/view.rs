@@ -586,7 +586,15 @@ pub fn page(s: &Shell, target: &Target, session: &Session, window: f32, p: &Pale
         }
         Some(home) => {
             let last = listing.and_then(|l| l.last_activity.as_deref());
-            body = body.child(metrics(target, home, last, session.kind, window, p));
+            body = body.child(metrics(
+                target,
+                home,
+                last,
+                session.kind,
+                away(s, &target.host),
+                window,
+                p,
+            ));
             if let Some((host, at)) = &home.observed {
                 let place = if host == "local" { "this Mac" } else { host };
                 body = body.child(
