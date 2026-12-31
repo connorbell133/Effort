@@ -72,6 +72,9 @@ pub enum Call {
     ClosedHandoffSnapshot {
         request: u64,
     },
+    EffortProject {
+        request: u64,
+    },
     LaunchAgents,
     LaunchCatalog {
         kind: String,
@@ -95,6 +98,7 @@ impl Call {
             Self::ProjectFolders { .. } => PROJECT_FOLDERS,
             Self::SessionList { .. } => "call",
             Self::ClosedHandoffSnapshot { .. } => "handoff.snapshot",
+            Self::EffortProject { .. } => EFFORT_PROJECT,
             Self::LaunchAgents => "settings.global",
             Self::LaunchCatalog { .. } => "harness.catalog",
         }
@@ -147,6 +151,10 @@ pub enum Reply {
         request: u64,
         snapshot: ClosedHandoffSnapshot,
     },
+    EffortProject {
+        request: u64,
+        project: EffortProject,
+    },
     LaunchAgents(Vec<SettingRow>),
     LaunchCatalog {
         kind: String,
@@ -170,6 +178,26 @@ pub enum Reply {
 pub struct ClosedHandoffSnapshot {
     pub text: String,
     pub at: Option<String>,
+}
+
+/// `effort.project.inspect`: what an assignment must name, and the owner's own choices for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EffortProject {
+    pub effort: String,
+    pub session: Option<String>,
+    pub revision: String,
+    pub projects: Vec<ExistingProject>,
+    /// Project settings the effort's own file still holds.
+    pub settings: Vec<String>,
+    /// Why the owner would refuse an assignment now, in its words.
+    pub problem: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExistingProject {
+    pub key: String,
+    pub name: String,
+    pub root: String,
 }
 
 /// A call in flight: the effort it is for and what it asked.
@@ -198,9 +226,11 @@ pub const SETUP_WRITE: &str = "project.config.update";
 /// Rune peer relay only. The local engine registry has no such operation.
 pub const DESKTOP_FOLDERS: &str = "desktop.folders";
 pub const PROJECT_FOLDERS: &str = "project.folders";
+pub const EFFORT_PROJECT: &str = "effort.project.inspect";
 /// Answered for the client's own host only, as the gateway's `browserLocalOnly` answers
 /// `projectConfig` and `projectConfigUpdate`: no client offers project setup on a connection (EFT-326).
-const OWN_HOST_ONLY: [&str; 4] = [
+const OWN_HOST_ONLY: [&str; 5] = [
+    EFFORT_PROJECT,
     "project.config",
     SETUP_WRITE,
     "diagnostics.incidents.read",
@@ -310,6 +340,16 @@ impl Reads {
             "",
             Call::SessionList { request },
             json!({"method":"session.list"}),
+        )
+    }
+
+    /// Read one registered effort's session, revision and the projects its local owner has.
+    pub fn effort_project(&mut self, effort: &str, request: u64) -> Option<Update> {
+        self.config_call(
+            "local",
+            effort,
+            Call::EffortProject { request },
+            json!({"host":"local","effort":effort}),
         )
     }
 
@@ -537,6 +577,9 @@ impl Reads {
                 Call::LaunchAgents => setting_rows(result).map(Reply::LaunchAgents),
                 Call::ClosedHandoffSnapshot { request } => closed_handoff_snapshot(result)
                     .map(|snapshot| Reply::ClosedHandoffSnapshot { request, snapshot }),
+                Call::EffortProject { request } => effort_project(result)
+                    .filter(|project| project.effort == session)
+                    .map(|project| Reply::EffortProject { request, project }),
                 Call::LaunchCatalog { ref kind } => catalog(kind, result),
                 Call::Set { .. } | Call::Unset { .. } => setting_rows(result).map(Reply::Written),
                 Call::Incidents { request } => Some(Reply::Incidents {
@@ -631,6 +674,35 @@ pub(crate) fn closed_handoff_snapshot(result: &Value) -> Option<ClosedHandoffSna
     Some(ClosedHandoffSnapshot {
         text: text.into(),
         at,
+    })
+}
+
+fn effort_project(result: &Value) -> Option<EffortProject> {
+    if result["host"] != "local" {
+        return None;
+    }
+    let text = |value: &Value| value.as_str().map(str::to_owned);
+    Some(EffortProject {
+        effort: text(&result["effort"])?,
+        session: text(&result["session"]),
+        revision: text(&result["revision"])?,
+        projects: result["projects"]
+            .as_array()?
+            .iter()
+            .map(|row| {
+                Some(ExistingProject {
+                    key: text(&row["key"])?,
+                    name: text(&row["name"])?,
+                    root: text(&row["root"])?,
+                })
+            })
+            .collect::<Option<_>>()?,
+        settings: result["settings"]
+            .as_array()?
+            .iter()
+            .map(text)
+            .collect::<Option<_>>()?,
+        problem: text(&result["problem"]["message"]),
     })
 }
 

@@ -18,7 +18,7 @@ const BUDGET: usize = 1024 * 1024;
 /// The only writes Rune may make this way, each with the fields kept to inspect it. Every other
 /// input is private: the journal holds its digest alone. Anything not listed is refused, which
 /// keeps terminal input on its attachment and settings payloads off disk.
-const JOURNALED: [(&str, &[&str]); 10] = [
+const JOURNALED: [(&str, &[&str]); 11] = [
     ("block.send", &["effort", "block"]),
     ("burst.create", &["effort", "name"]),
     ("notes.append", &["effort"]),
@@ -41,11 +41,17 @@ const JOURNALED: [(&str, &[&str]); 10] = [
     ("checkout.action", &["effort", "action", "path", "name"]),
     ("effort.create", &["name"]),
     ("effort.init", &["session"]),
+    (ASSIGN_PROJECT, &["effort", "session", "project"]),
     ("project.lead.open", &["projectOwner"]),
 ];
 
+pub const ASSIGN_PROJECT: &str = "effort.project.assign";
+
 pub fn provisioning(op: &str) -> bool {
-    matches!(op, "effort.create" | "effort.init" | "project.lead.open")
+    matches!(
+        op,
+        "effort.create" | "effort.init" | ASSIGN_PROJECT | "project.lead.open"
+    )
 }
 
 pub(super) fn kept(op: &str) -> Option<&'static [&'static str]> {
@@ -392,7 +398,11 @@ fn provisioning_receipt(submission: &Submission, receipt: &Value) -> State {
                         .is_some_and(super::valid_block_id))
                 && receipt["effort"]["name"]
                     .as_str()
-                    .is_some_and(|name| !name.is_empty()) =>
+                    .is_some_and(|name| !name.is_empty())
+                // An assignment settles only for the effort and project this request named.
+                && (submission.op != ASSIGN_PROJECT
+                    || (receipt["effort"]["name"] == submission.params["effort"]
+                        && receipt["effort"]["project"]["key"] == submission.params["project"])) =>
         {
             State::Settled(receipt.clone())
         }

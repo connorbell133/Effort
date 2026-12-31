@@ -171,6 +171,9 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     if let Some(dialog) = crate::dashboard::archive_dialog(s, &p, height) {
         shell = shell.child(dialog);
     }
+    if let Some(dialog) = crate::provision::assign_dialog(s, height, &p) {
+        shell = shell.child(dialog);
+    }
     if !matches!(
         s.nav.selection,
         Selection::Project(..) | Selection::NewEffort(_) | Selection::AddProject
@@ -1931,7 +1934,8 @@ fn worker_menu(s: &Shell, target: &Target, session: &Session, worker: &Worker, p
     menu
 }
 
-/// What `EffortFolderRows` lists under an open folder: a plain session's promotion, its Bursts
+/// What `EffortFolderRows` lists under an open folder: a plain session's promotion or an
+/// unassigned effort's project assignment (Rune only, EFT-400), its Bursts
 /// header and workers, or a line saying it has none.
 fn session_children(
     s: &Shell,
@@ -1942,8 +1946,10 @@ fn session_children(
     p: &Palette,
 ) -> El {
     let target = Target::session(&session.host, &session.id);
-    let make_effort = (session.kind == SessionKind::Plain)
-        .then(|| crate::provision::adopt_controls(s, &target, session, p));
+    let make_effort = match session.kind {
+        SessionKind::Plain => Some(crate::provision::adopt_controls(s, &target, session, p)),
+        SessionKind::Effort => crate::provision::assign_controls(s, &target, session, p),
+    };
     if session.workers.is_empty() {
         list = list.child(
             row()

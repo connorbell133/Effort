@@ -1,0 +1,316 @@
+use std::sync::Arc;
+
+use rune::Runtime;
+use rune::a11y::Action;
+use serde_json::{Value, json};
+
+use super::*;
+use crate::tests::{act, has_state, node, press, pump, read, rect, tree, window_sized};
+
+const RELAY: &str = include_str!("../../../../tests/fixtures/rune/assign-project-relay.py");
+const BEACON: &str = r#"["local","/fixture/beacon"]"#;
+const ATLAS: &str = r#"["local","/fixture/atlas"]"#;
+
+fn loose(host: &str) -> Target {
+    Target::session(host, "Loose")
+}
+
+fn window(mode: &str, hosts: &[&str]) -> Runtime<Shell> {
+    let mut rt = window_sized((1280.0, 900.0));
+    let links = hosts
+        .iter()
+        .map(|host| {
+            let command = ["python3", "-c", RELAY, host, mode];
+            ((*host).to_owned(), command.map(str::to_owned).to_vec())
+        })
+        .collect();
+    rt.update(|s, _| {
+        s.connect(links, Arc::new(|| {}));
+        s.sidebar.scope = Some(Scope::Other);
+    });
+    for host in hosts {
+        let target = loose(host);
+        pump(&mut rt, "the unassigned effort", |nodes| {
+            node(nodes, &target.key("session")).is_some()
+        });
+        rt.update(|s, tx| s.open(target, tx));
+        rt.frame(0.0);
+    }
+    rt
+}
+
+fn clickable(node: &Value) -> bool {
+    node["actions"]
+        .as_array()
+        .is_some_and(|actions| actions.iter().any(|action| action == "click"))
+}
+
+fn submissions(rt: &mut Runtime<Shell>) -> Vec<Submission> {
+    read(rt, |s| {
+        s.live.as_ref().unwrap().client.submissions().to_vec()
+    })
+}
+
+fn shown(rt: &Runtime<Shell>, key: &str) -> Value {
+    node(&tree(rt), key).unwrap_or_else(|| panic!("{key} is not shown"))
+}
+
+fn option(project: &str) -> String {
+    option_key(&loose("local"), project)
+}
+
+/// Opens the dialog and chooses the second of two projects with one name.
+fn choose(rt: &mut Runtime<Shell>) -> String {
+    act(rt, &loose("local").key("assign-project"), Action::Click);
+    let beacon = option(BEACON);
+    pump(rt, "the owner's projects", |nodes| {
+        node(nodes, &beacon).is_some()
+    });
+    let confirm = loose("local").key("assign-project-confirm");
+    assert!(!clickable(&shown(rt, &confirm)), "nothing is preselected");
+    act(rt, &beacon, Action::Click);
+    confirm
+}
+
+#[test]
+fn an_explicit_choice_assigns_once_and_regroups_the_effort() {
+    let mut rt = window("complete", &["local"]);
+    let target = loose("local");
+    let confirm = choose(&mut rt);
+    let (atlas, beacon) = (shown(&rt, &option(ATLAS)), shown(&rt, &option(BEACON)));
+    assert_eq!(
+        atlas["name"], beacon["name"],
+        "names repeat, targets do not"
+    );
+    assert!(has_state(&beacon, "checked") && !has_state(&atlas, "checked"));
+    let button = shown(&rt, &confirm);
+    assert_eq!(
+        button["description"],
+        "Assign the Loose effort (session:loose-test) on This Mac to Fixture at /fixture/beacon. Its session, worktrees and history stay as they are."
+    );
+    assert!(
+        shown(&rt, "assign-project-settings")
+            .to_string()
+            .contains("burst.default")
+    );
+    let popup = rect(&rt, "assign-project");
+    let footer = rect(&rt, &confirm);
+    assert!((popup[0] + popup[2] / 2.0 - 640.0).abs() < 1.0);
+    assert!(footer[1] + footer[3] <= popup[1] + popup[3]);
+
+    assert!(submissions(&mut rt).is_empty(), "choosing sends nothing");
+    act(&mut rt, &confirm, Action::Click);
+    let session = target.key("session");
+    pump(&mut rt, "the effort in its project", |nodes| {
+        node(nodes, "assign-project").is_none() && node(nodes, &session).is_some()
+    });
+    let (scope, project) = read(&mut rt, |s| {
+        (
+            s.sidebar.scope.clone(),
+            s.dashboard.listing(&target).and_then(|r| r.project.clone()),
+        )
+    });
+    assert_eq!(project.as_deref(), Some(BEACON));
+    assert!(
+        matches!(scope, Some(Scope::Project { host, key }) if host == "local" && key == BEACON)
+    );
+    assert!(node(&tree(&rt), &target.key("assign-project")).is_none());
+    let sent = submissions(&mut rt);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0].params,
+        json!({"effort":"Loose","session":"session:loose-test","project":BEACON})
+    );
+}
+
+#[test]
+fn an_unconfirmed_assignment_is_only_looked_up_even_after_the_window_forgets_it() {
+    let mut rt = window("uncertain", &["local"]);
+    let target = loose("local");
+    let confirm = choose(&mut rt);
+    act(&mut rt, &confirm, Action::Click);
+    let receipt = target.key("assign-project-receipt");
+    pump(&mut rt, "the receipt check", |nodes| {
+        node(nodes, &receipt).is_some()
+    });
+    assert!(!clickable(&shown(&rt, &confirm)));
+    rt.update(|s, _| s.confirm_assign(&target, BEACON));
+    assert_eq!(submissions(&mut rt).len(), 1, "it is never sent again");
+
+    // As after a restart: only the journal remembers the request.
+    rt.update(|s, _| s.provision.assign = Assign::default());
+    rt.frame(0.0);
+    let row = target.key("assign-project");
+    assert_eq!(shown(&rt, &row)["name"], "Assignment unconfirmed…");
+    act(&mut rt, &row, Action::Click);
+    pump(&mut rt, "the same request", |nodes| {
+        node(nodes, &receipt).is_some_and(|n| clickable(&n))
+    });
+    act(&mut rt, &receipt, Action::Click);
+    pump(&mut rt, "the receipt to settle it", |nodes| {
+        node(nodes, "assign-project").is_none()
+    });
+    let project = |s: &Shell| {
+        s.dashboard
+            .listing(&loose("local"))
+            .and_then(|r| r.project.clone())
+    };
+    let session = target.key("session");
+    pump(&mut rt, "the regrouped effort", |nodes| {
+        node(nodes, &session).is_some()
+    });
+    assert_eq!(read(&mut rt, project).as_deref(), Some(BEACON));
+    assert_eq!(submissions(&mut rt).len(), 1);
+}
+
+#[test]
+fn a_request_the_owner_never_recorded_needs_a_deliberate_discard() {
+    let mut rt = window("missing", &["local"]);
+    let target = loose("local");
+    let confirm = choose(&mut rt);
+    act(&mut rt, &confirm, Action::Click);
+    let receipt = target.key("assign-project-receipt");
+    let discard = target.key("assign-project-discard");
+    pump(&mut rt, "the receipt check", |nodes| {
+        node(nodes, &receipt).is_some()
+    });
+    assert!(
+        node(&tree(&rt), &discard).is_none(),
+        "check before discarding"
+    );
+    act(&mut rt, &receipt, Action::Click);
+    pump(&mut rt, "no receipt", |nodes| {
+        node(nodes, &discard).is_some()
+    });
+    act(&mut rt, &discard, Action::Click);
+    assert!(submissions(&mut rt).is_empty());
+    pump(&mut rt, "a fresh read", |nodes| {
+        node(nodes, &confirm).is_some_and(|n| clickable(&n))
+    });
+    act(&mut rt, &confirm, Action::Click);
+    pump(&mut rt, "the second, separate request", |nodes| {
+        node(nodes, "assign-project").is_none()
+    });
+}
+
+#[test]
+fn a_conflict_shows_the_owners_reason_and_waits_for_another_decision() {
+    let mut rt = window("conflict", &["local"]);
+    let confirm = choose(&mut rt);
+    act(&mut rt, &confirm, Action::Click);
+    pump(&mut rt, "the refusal and a fresh revision", |nodes| {
+        node(nodes, "assign-project-error").is_some()
+            && node(nodes, &confirm).is_some_and(|n| clickable(&n))
+    });
+    assert!(
+        shown(&rt, "assign-project-error")
+            .to_string()
+            .contains("changed after it was shown")
+    );
+    assert_eq!(submissions(&mut rt).len(), 1, "the refusal is not retried");
+    act(&mut rt, &confirm, Action::Click);
+    pump(&mut rt, "the new decision", |nodes| {
+        node(nodes, "assign-project").is_none()
+    });
+    assert_eq!(submissions(&mut rt).len(), 2);
+}
+
+#[test]
+fn a_receipt_for_another_project_never_counts_as_this_assignment() {
+    let mut rt = window("wrong-project", &["local"]);
+    let target = loose("local");
+    let confirm = choose(&mut rt);
+    act(&mut rt, &confirm, Action::Click);
+    let discard = target.key("assign-project-discard");
+    pump(&mut rt, "the mismatch", |nodes| {
+        node(nodes, &discard).is_some()
+    });
+    assert_eq!(submissions(&mut rt)[0].state, State::InspectTarget);
+}
+
+#[test]
+fn a_stale_selection_and_a_lost_session_cannot_be_confirmed() {
+    let mut rt = window("complete", &["local"]);
+    let target = loose("local");
+    choose(&mut rt);
+    // A press drawn for one project must not confirm another chosen since.
+    rt.update(|s, _| s.confirm_assign(&target, ATLAS));
+    assert!(submissions(&mut rt).is_empty());
+    // The effort joined a project elsewhere while the dialog was open.
+    rt.update(|s, _| {
+        for row in &mut s.dashboard.portfolio {
+            if row.name == "Loose" {
+                row.project = Some(ATLAS.into());
+            }
+        }
+        s.confirm_assign(&target, BEACON);
+    });
+    assert!(submissions(&mut rt).is_empty());
+
+    let mut rt = window("recreated", &["local"]);
+    act(&mut rt, &target.key("assign-project"), Action::Click);
+    pump(&mut rt, "the owner's refusal", |nodes| {
+        node(nodes, "assign-project-problem").is_some()
+    });
+    assert!(!clickable(&shown(&rt, &option(BEACON))));
+    assert!(!clickable(&shown(
+        &rt,
+        &target.key("assign-project-confirm")
+    )));
+}
+
+#[test]
+fn older_owners_and_other_hosts_explain_the_unavailable_control() {
+    let mut rt = window("old-engine", &["local"]);
+    let target = loose("local");
+    let row = shown(&rt, &target.key("assign-project"));
+    assert!(!clickable(&row));
+    assert!(
+        row["description"]
+            .as_str()
+            .unwrap()
+            .contains("older than this action")
+    );
+    rt.update(|s, tx| s.open_assign(target.clone(), tx));
+    rt.frame(0.0);
+    assert!(node(&tree(&rt), "assign-project").is_none());
+
+    // Two hosts with the same names: each control names its own, and only the local one acts.
+    let mut rt = window("complete", &["studio", "local"]);
+    let remote = shown(&rt, &loose("studio").key("assign-project"));
+    assert!(!clickable(&remote));
+    assert!(
+        remote["description"]
+            .as_str()
+            .unwrap()
+            .contains("on the host that owns this effort")
+    );
+    assert!(clickable(&shown(&rt, &target.key("assign-project"))));
+    let confirm = choose(&mut rt);
+    act(&mut rt, &confirm, Action::Click);
+    pump(&mut rt, "the local assignment", |nodes| {
+        node(nodes, "assign-project").is_none()
+    });
+    let session = target.key("session");
+    pump(&mut rt, "the regrouped effort", |nodes| {
+        node(nodes, &session).is_some()
+    });
+    assert!(read(&mut rt, |s| s
+        .dashboard
+        .listing(&loose("studio"))
+        .unwrap()
+        .project
+        .is_none()));
+}
+
+#[test]
+fn escape_closes_without_sending_and_returns_focus_to_the_row() {
+    let mut rt = window("complete", &["local"]);
+    choose(&mut rt);
+    press(&mut rt, Key::Escape);
+    rt.frame(0.0);
+    assert!(node(&tree(&rt), "assign-project").is_none());
+    assert!(submissions(&mut rt).is_empty());
+    let row = loose("local").key("assign-project");
+    assert!(has_state(&shown(&rt, &row), "focused"));
+}
