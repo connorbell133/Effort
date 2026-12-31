@@ -17,6 +17,7 @@ use crate::engine::{
     recovery::{Rejected, State as Delivery},
 };
 use crate::model::Target;
+use crate::wake::Wake;
 
 pub use view::{command_menu, model_control};
 
@@ -360,10 +361,10 @@ impl Shell {
             for update in &updates {
                 self.composer.update(update);
             }
-            tx.wake_after(std::time::Duration::from_secs(3));
+            tx.wake_after_key(Wake::Composer.into(), std::time::Duration::from_secs(3));
             return changed || favorites_changed || news || !completed.is_empty();
         }
-        tx.wake_after(std::time::Duration::from_secs(3));
+        tx.wake_after_key(Wake::Composer.into(), std::time::Duration::from_secs(3));
         changed || favorites_changed || !completed.is_empty()
     }
 

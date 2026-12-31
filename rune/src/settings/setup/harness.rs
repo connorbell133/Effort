@@ -8,6 +8,7 @@ use rune::{Tx, Waker};
 use crate::engine::config::{SettingRow, SetupHarnessKind};
 use crate::integrations::setup_read::{HarnessIdentity, HarnessReadiness, Status};
 use crate::integrations::setup_read_process::{Adapter, Found};
+use crate::wake::Wake;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 const FRESH_ON_OPEN: Duration = Duration::from_secs(10);
@@ -302,7 +303,7 @@ impl State {
                 self.checked = None;
                 changed = true;
             } else {
-                tx.wake_after(remaining);
+                tx.wake_after_key(Wake::SetupHarnessStale.into(), remaining);
             }
         }
         let Some((pending, deadline)) = self.pending else {

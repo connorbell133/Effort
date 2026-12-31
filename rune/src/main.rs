@@ -28,6 +28,7 @@ mod transcript_markdown;
 mod transcript_rows;
 mod transcript_view;
 mod view;
+mod wake;
 mod worker_actions;
 
 use std::collections::HashMap;

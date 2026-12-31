@@ -42,7 +42,7 @@ for line in sys.stdin:
     with open(log, "a") as out:
         out.write(op + "\n")
     if op == "ping":
-        ops = ["portfolio", "board", "transcript.slice"]
+        ops = replies.get("offers", ["portfolio", "board", "transcript.slice"])
         say({"id": request["id"], "result": {"runtime": "typescript", "protocol": {"version": 1, "operations": ops}}})
         continue
     effort = request.get("params", {}).get("effort")
@@ -395,4 +395,56 @@ fn a_host_drop_keeps_the_known_conversation_as_history() {
         labelled(n, "conversation-status", "working")
             && node(n, &a().key("conversation-away")).is_none()
     });
+}
+
+/// Runs only the frames the window asked for, on its own clock. Each one polls, as in the app.
+fn wakes_in(rt: &mut Runtime<Shell>, seconds: f64) -> usize {
+    let until = rt.clock() + seconds;
+    rt.frame(0.0);
+    let mut wakes = 0;
+    while let Some(wait) = rt.next_wake().map(|wait| wait.as_secs_f64()) {
+        if rt.clock() + wait > until {
+            break;
+        }
+        rt.frame(wait);
+        wakes += 1;
+        assert!(wakes < 5000, "the window never rests");
+    }
+    rt.frame((until - rt.clock()).max(0.0));
+    wakes
+}
+
+#[test]
+fn visiting_workers_does_not_leave_the_window_polling_faster() {
+    let mut rt = super::window_sized((1280.0, 800.0));
+    let mut replies = replies();
+    replies["offers"] = json!([
+        "portfolio",
+        "board",
+        "transcript.slice",
+        "screen",
+        "harness.commands",
+        "harness.models",
+    ]);
+    replies["transcript.slice"] = json!({"messages": []}); // So each shows its screen.
+    replies["screen"] = json!("$ ready");
+    let worker = |id: &str| json!({"id": id, "name": id, "state": "idle", "role": "agent"});
+    let blocks = ["block:a", "block:b", "block:c"].map(worker);
+    replies["board Atlas"]["blocks"] = json!(blocks);
+    let _owner = Owner::start(&mut rt, "wakes", replies);
+    until(&mut rt, "Atlas", |s| s.nav.worker(&a()).is_some());
+    rt.update(|s, tx| s.open(a(), tx));
+    wakes_in(&mut rt, 10.0);
+    let first = wakes_in(&mut rt, 10.0);
+    // Four screen reads a second, and a composer read every three.
+    assert!((35..60).contains(&first), "{first} wakes for one worker");
+    for round in 0..4 {
+        for id in ["block:b", "block:c", "block:a"] {
+            rt.update(|s, tx| s.open(Target::worker("local", "Atlas", id), tx));
+            wakes_in(&mut rt, 0.7 + f64::from(round) * 0.1);
+        }
+    }
+    wakes_in(&mut rt, 10.0);
+    let after = wakes_in(&mut rt, 10.0);
+    assert!(after <= first + 5, "{first} wakes became {after}");
 }
