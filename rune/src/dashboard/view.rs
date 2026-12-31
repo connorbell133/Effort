@@ -296,7 +296,14 @@ pub(crate) fn worker_close_unavailable(
             "The owning Board does not confirm this exact worker. Refresh the effort and try again.",
         );
     }
-    upkeep_unavailable(s, &close.target, Upkeep::Retire)
+    upkeep_unavailable(s, &close.target, Upkeep::Retire).or_else(|| {
+        s.live
+            .as_ref()
+            .is_some_and(|live| !live.client.exact_upkeep(&close.target.host))
+            .then_some(
+                "This host does not offer closing one worker from another host. Update Effort there.",
+            )
+    })
 }
 
 /// A sidebar activation opens a preview, not a write. Re-resolve the visible recipient and

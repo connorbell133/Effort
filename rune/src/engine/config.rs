@@ -576,7 +576,10 @@ impl Reads {
     pub(super) fn config_frame(&mut self, host: &str, id: u64, frame: &Value) -> Option<Update> {
         let pending = self.links.get_mut(host)?.config.remove(&id)?;
         let Pending { session, call } = pending;
-        let reply = if frame.get("code").is_some() {
+        let reply = if frame["code"] == "unconfirmed" {
+            // A peer relay's own code: its host did not say whether the change was saved.
+            Reply::Lost { call }
+        } else if frame.get("code").is_some() {
             let message = frame["error"]
                 .as_str()
                 .filter(|m| !m.is_empty())

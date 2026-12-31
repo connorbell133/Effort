@@ -101,6 +101,10 @@ for line in sys.stdin:
             refuse(request, f"{CAP}: 13 is refused by this host")
             continue
         store["cap"] = json.loads(params["value"])
+        if params["value"] == "14":
+            # As host-relay.mjs: saved, but its host's confirmation never came.
+            say({"version": 1, "id": request["id"], "code": "unconfirmed", "error": "not confirmed"})
+            continue
         # As configEdits.ts: a write answers with the rows of its own key only.
         answer(request, rows(params["key"]))
         changed()
