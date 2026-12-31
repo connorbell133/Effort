@@ -923,7 +923,11 @@ impl Client {
                                 (None, _) => None,
                                 (_, Some(NOT_FOUND)) => Some(LocalEngine::Missing),
                                 (_, Some(STUCK_OWNER)) => Some(LocalEngine::Stuck),
-                                (_, Some(FOREIGN_OWNER)) | (Some(LocalEngine::Incompatible), _) => {
+                                (_, Some(FOREIGN_OWNER)) => Some(LocalEngine::Incompatible),
+                                // This relay greeted as another version, not an earlier one.
+                                _ if self.reads.links["local"].status
+                                    == HostStatus::Unsupported =>
+                                {
                                     Some(LocalEngine::Incompatible)
                                 }
                                 _ => Some(LocalEngine::Failed),
@@ -1077,6 +1081,35 @@ fn relay(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn an_old_engine_replaced_by_one_that_crashes_is_no_longer_called_another_version() {
+        let mut client = Client::connect(vec![], || {});
+        client.reads = Reads::new(["local".to_owned()]);
+        let local = Arc::new(Connection::default());
+        client.connections.insert("local".into(), local.clone());
+        let mut after = |event| {
+            client.apply(Incoming::Relay {
+                host: "local".into(),
+                connection: local.clone(),
+                event,
+            });
+            client.local_engine()
+        };
+        let old = r#"{"version":2,"engine":"python","link":"up"}"#;
+        assert_eq!(
+            after(RelayEvent::Line(old.into())),
+            Some(LocalEngine::Incompatible)
+        );
+        assert_eq!(
+            after(RelayEvent::Closed(None)),
+            Some(LocalEngine::Incompatible)
+        );
+        assert_eq!(
+            after(RelayEvent::Closed(Some(1))),
+            Some(LocalEngine::Failed)
+        );
+    }
 
     #[test]
     fn a_relay_that_never_reaches_its_engine_is_started_ever_less_often() {
