@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 
-const root = mkdtempSync(join(tmpdir(), "effort-finished-retire-"));
+const root = realpathSync(mkdtempSync(join(tmpdir(), "effort-finished-retire-")));
 process.env.REX_EFFORT_HOME = join(root, "config");
 process.env.REX_EFFORT_STATE = join(root, "state");
 const { defaults, loadState, updateState, workLockPath, acquireLock, advanceWork } = await import("./core.ts");

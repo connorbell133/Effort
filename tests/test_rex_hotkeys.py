@@ -61,7 +61,7 @@ class RexHotkeys(unittest.TestCase):
 
     def test_installed_engine_finds_the_public_cli_beside_it(self):
         with tempfile.TemporaryDirectory() as temp:
-            root = pathlib.Path(temp)
+            root = pathlib.Path(temp).resolve()
             engine = root / "engine" / "node"
             engine.mkdir(parents=True)
             (engine / "engine-artifact.json").write_text("{}")

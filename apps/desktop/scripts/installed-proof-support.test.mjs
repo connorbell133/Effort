@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +10,8 @@ import { proofEngineClient as serveLink } from "./proof-engine-client.mjs";
 import { assertInstalledBurstAvailable, installedTranscriptEntry, openProofProbe } from "./installed-proof-support.mjs";
 
 async function temp(t) {
-  const path = await mkdtemp(join(tmpdir(), "efft-joint-"));
+  // readInstalledArtifacts supplies real paths; macOS's temp dir is a symlink.
+  const path = await realpath(await mkdtemp(join(tmpdir(), "efft-joint-")));
   t.after(() => rm(path, { recursive: true, force: true }));
   return path;
 }
