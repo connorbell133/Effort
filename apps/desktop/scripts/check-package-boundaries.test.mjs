@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -73,6 +74,20 @@ test("package inputs refuse file and directory symlinks that escape their source
   rmSync(link);
   symlinkSync(dirname(outside), join(root, "apps/desktop/src/linked-directory"), "dir");
   assert.throws(() => scan(root), /linked-directory is a symlink outside its package/);
+});
+
+test("a checkout reached through a symlinked directory is checked like its real path", t => {
+  const { root, write } = fixture(t);
+  write("checkout/engine/node/src/private.ts", "export const value = 1;");
+  write("checkout/apps/desktop/src/main.ts", 'import "../../../engine/node/src/private.ts";');
+  const linked = join(root, "linked"), scripts = join(root, "scripts");
+  symlinkSync(join(root, "checkout"), linked, "dir");
+  symlinkSync(import.meta.dirname, scripts, "dir");
+  const expected = ["apps/desktop/src/main.ts | outside package | ../../../engine/node/src/private.ts at line(s) 1"];
+  assert.deepEqual(boundaryErrors(scan(linked)), expected);
+  const run = spawnSync(process.execPath, [join(scripts, "check-package-boundaries.mjs"), linked], { encoding: "utf8" });
+  assert.equal(run.stderr.trim(), expected[0]);
+  assert.equal(run.status, 1);
 });
 
 test("tests can drive cross-package fixtures but runtime source cannot depend on them", t => {
