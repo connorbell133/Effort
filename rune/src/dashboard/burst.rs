@@ -145,6 +145,23 @@ impl Shell {
             })
     }
 
+    /// Why the owner's profile list keeps Burst off, for the page to say: a disabled button alone
+    /// explains nothing.
+    pub(super) fn burst_profiles_problem(&self, target: &Target) -> Option<&'static str> {
+        let (scope, state) = self.dashboard.opener_profiles.as_ref()?;
+        let known = !matches!(state, ProfileState::Reading);
+        (scope == target && known && self.burst_unavailable(target).is_none())
+            .then(|| self.burst_opener_unavailable(target))
+            .flatten()
+    }
+
+    /// Reads the profiles again at the next poll.
+    pub(super) fn retry_burst_profiles(&mut self, target: &Target) {
+        self.dashboard
+            .opener_profiles
+            .take_if(|(scope, _)| scope == target);
+    }
+
     pub(super) fn open_burst(&mut self, target: &Target, tx: &mut Tx) {
         if self.burst_opener_unavailable(target).is_some() || self.nav.open_target() != Some(target)
         {

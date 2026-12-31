@@ -485,6 +485,32 @@ pub fn page(s: &Shell, target: &Target, session: &Session, window: f32, p: &Pale
                 .mx(16.0),
         );
     }
+    if session.kind == SessionKind::Effort
+        && let Some(why) = s.burst_profiles_problem(target)
+    {
+        let again = target.clone();
+        let retry = small_button(
+            target.key("dashboard-burst-retry"),
+            "Retry",
+            format!(
+                "Read the burst profiles of {} on host {} again.",
+                session.name, session.host
+            ),
+            None,
+            p,
+        )
+        .on_press(move |s: &mut Shell, _: &mut Tx| s.retry_burst_profiles(&again));
+        body = body.child(
+            crate::components::load_error(
+                target.key("dashboard-burst-unavailable"),
+                "Burst is unavailable".into(),
+                why.into(),
+                Some(retry),
+                p,
+            )
+            .mx(16.0),
+        );
+    }
     let listing = s.dashboard.listing(target);
     if let Some(project) = listing.filter(|l| l.project.is_some()) {
         // `SettingsRow`: the project's name, then a way to its page, which Rune does not have yet.
