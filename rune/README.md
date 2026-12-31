@@ -15,6 +15,8 @@ A window titled **Effort** opens with the sidebar and conversation, filled from 
 
 Run Cargo commands from `rune/` so rustup reads the pinned toolchain. The first build downloads the Rust toolchain, Rune, and other locked dependencies. Cargo resolves Rune's workspace companion crates from the same Git revision as the direct dependency.
 
+Closing the window (⌘W or its close button) hides it and leaves the app running, as Electron's does on macOS: notifications and the Dock badge go on, and so do drafts and connections. A click on the Dock icon or on a notification shows the window again. ⌘Q quits.
+
 ## Links, Back and text size
 
 `src/route.rs` reads Effort's links, `/$host/$effort[/$block]`, as the renderer does (`linkNotFound.logic.ts`). Each segment is percent-decoded whole, so a dotted name (`v1.2`) or an ID with `:`, `@` or `/` stays one ID. An ID whose `@host` suffix names a configured connection belongs to that host, as the gateway routes it, and the link's host segment must agree. `Shell::follow(link)` is the entry point for links inside the app; the app registers no URL scheme, as Electron registers none. A link opens nothing, selects no row and reads nothing on any host when:

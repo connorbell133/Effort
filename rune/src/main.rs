@@ -420,11 +420,18 @@ fn shell() -> AppSpec<Shell> {
 
 fn app() -> rune::App<Shell> {
     // Keep AppKit's standard titled window above the content, including native controls and drag behavior.
-    rune::App::new(shell()).chrome(rune::Chrome {
-        full_size_content: false,
-        ..rune::Chrome::DEFAULT
-    })
+    rune::App::new(shell())
+        .chrome(rune::Chrome {
+            full_size_content: false,
+            ..rune::Chrome::DEFAULT
+        })
+        // As Electron's `window-all-closed` on a Mac: closing the window hides it with its drafts
+        // and connections. The Dock icon shows it again; Cmd-Q and the Dock's Quit still quit.
+        .keep_running()
 }
+
+/// The running app's window, for a notification click to show.
+static WINDOW: std::sync::OnceLock<rune::AppHandle<Shell>> = std::sync::OnceLock::new();
 
 fn main() {
     let mut args = std::env::args_os().skip(1);
@@ -436,7 +443,9 @@ fn main() {
     }
     // Rune handles windowed launch and headless CLI flags from the same app specification.
     // Chromium's page text, which Effort's renderer is, measures closest to unsmoothed glyphs.
-    app().font_smoothing(rune::FontSmoothing::Off).run();
+    let app = app().font_smoothing(rune::FontSmoothing::Off);
+    let _ = WINDOW.set(app.handle());
+    app.run();
 }
 
 #[cfg(test)]

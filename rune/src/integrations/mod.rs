@@ -54,7 +54,12 @@ impl Shell {
         let Some(clicked) = self.notes.take_clicked().pop() else {
             return false;
         };
-        rune_notify::bring_to_front();
+        // `open` also shows a window its close button hid, which AppKit alone would bring forward
+        // without Rune drawing it.
+        match crate::WINDOW.get() {
+            Some(window) => window.open(),
+            None => rune_notify::bring_to_front(),
+        }
         if let Some(target) = clicked {
             self.open(target, tx);
         }
