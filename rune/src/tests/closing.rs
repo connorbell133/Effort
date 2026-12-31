@@ -1,7 +1,7 @@
-//! A worker that closes while it is read.
+//! A worker that closes, or finishes, while it is read.
 
 use rune::a11y::Action;
-use rune::Runtime;
+use rune::{Key, KeyEvent, Mods, Runtime};
 use serde_json::{Value, json};
 
 use super::start::{Dir, has, launch, says};
@@ -217,4 +217,48 @@ fn an_ambiguous_session_is_not_kept_as_a_closed_worker() {
     });
     rt.frame(0.0);
     assert!(!says_anywhere(&rt, "Whose line"));
+}
+
+#[test]
+fn back_from_a_worker_that_finished_focuses_the_fold_it_moved_to() {
+    let dir = Dir::new("back");
+    let mut rt = quiet(&dir);
+    let (a, own) = (
+        Target::worker("local", "Atlas", "block:a"),
+        Target::session("local", "Atlas"),
+    );
+    let focused = |rt: &Runtime<Shell>| {
+        let elements = rt.elements().into_iter();
+        elements.filter(|e| e.focused).find_map(|e| e.key)
+    };
+    let visit = |rt: &mut Runtime<Shell>| {
+        rt.update(|s, tx| s.open(own.clone(), tx));
+        rt.frame(0.0);
+        act(rt, &a.key("worker"), Action::Focus);
+        super::press(rt, Key::Enter);
+        assert!(read(rt, |s| s.nav.open_target() == Some(&a)));
+        act(rt, &a.key("composer"), Action::Focus);
+    };
+    let back = |rt: &mut Runtime<Shell>| {
+        rt.key(KeyEvent {
+            key: Key::Command('['),
+            mods: Mods::CMD,
+        });
+        rt.frame(0.0);
+        rt.frame(0.1);
+    };
+    visit(&mut rt);
+    board(
+        &mut rt,
+        vec![worker("block:a", "done"), worker("block:b", "working")],
+    );
+    back(&mut rt);
+    assert_eq!(focused(&rt), Some(own.key("bursts-rest")));
+
+    // With no fold to hold it, its effort's row has the focus.
+    act(&mut rt, &own.key("bursts-rest"), Action::Click);
+    visit(&mut rt);
+    board(&mut rt, vec![worker("block:b", "working")]);
+    back(&mut rt);
+    assert_eq!(focused(&rt), Some(own.key("session")));
 }
