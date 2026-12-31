@@ -60,13 +60,13 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     };
     let mut shell = row()
         .key("effort-shell")
-        .on_window_focus(|s: &mut Shell, focused, _| s.refresh_setup_on_focus(focused))
         .w_full()
         .h_full()
         .fill(p.bg)
         .children(shown.map(|width| sidebar(s, grain, width, false, window, &p)))
         .on_window_focus(|s: &mut Shell, focused, tx| {
             s.terminal.core.window_focused = focused;
+            s.refresh_setup_on_focus(focused);
             if focused {
                 s.refresh_burst_profiles();
                 s.changes.refresh();
