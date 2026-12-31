@@ -196,6 +196,8 @@ jobs:
           if-no-files-found: error
   standalone-gateway:
     needs: [standalone-client, standalone-engine]
+    # The default success() counts the selector skipped on main and manual runs, and would skip this job there too.
+    if: ${{ !cancelled() && needs.standalone-client.result == 'success' && needs.standalone-engine.result == 'success' }}
     outputs:
       gateway-artifact-id: ${{ steps.gateway-artifact.outputs.artifact-id }}
       web-artifact-id: ${{ steps.web-artifact.outputs.artifact-id }}
@@ -300,6 +302,8 @@ jobs:
           if-no-files-found: error
   standalone-desktop:
     needs: [standalone-client, standalone-ui, standalone-engine, standalone-gateway]
+    # The default success() counts the selector skipped on main and manual runs, and would skip this job there too.
+    if: ${{ !cancelled() && needs.standalone-client.result == 'success' && needs.standalone-ui.result == 'success' && needs.standalone-engine.result == 'success' && needs.standalone-gateway.result == 'success' }}
     outputs:
       desktop-artifact-id: ${{ steps.desktop-artifact.outputs.artifact-id }}
     runs-on: ubuntu-latest

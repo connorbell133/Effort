@@ -65,5 +65,13 @@ class CIUsagePolicy(unittest.TestCase):
             body = re.split(r"\n  [\w-]+:\n", suite.split(f"\n  {name}:\n", 1)[1], maxsplit=1)[0]
             self.assertIn("github.event_name != 'pull_request'", body)
             self.assertIn("needs.installed-recovery-paths.outputs.packages == 'true'", body)
+        # Without an explicit condition, the selector skipped on main also skips everything after the producers.
+        for name in ("standalone-gateway", "standalone-desktop"):
+            body = re.split(r"\n  [\w-]+:\n", suite.split(f"\n  {name}:\n", 1)[1], maxsplit=1)[0]
+            needs = re.search(r"(?m)^    needs: \[(.+)\]$", body)[1].split(", ")
+            condition = re.search(r"(?m)^    if: (.+)$", body)[1]
+            self.assertIn("!cancelled()", condition)
+            for job in needs:
+                self.assertIn(f"needs.{job}.result == 'success'", condition)
         gitleaks = suite.split("\n  gitleaks:\n", 1)[1]
         self.assertNotRegex(gitleaks, r"(?m)^    (if|needs):")
