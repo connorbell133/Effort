@@ -69,9 +69,8 @@ fn config_changed(rt: &mut Runtime<Shell>) {
 
 fn failure(rt: &Runtime<Shell>) -> bool {
     node(&tree(rt), &atlas().key("burst-failure")).is_some_and(|x| {
-        x["name"]
-            .as_str()
-            .is_some_and(|n| n.starts_with("The burst was not confirmed as started."))
+        assert_eq!(x["name"], "Could not start the burst. Fixture refusal");
+        true
     })
 }
 

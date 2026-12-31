@@ -24,9 +24,9 @@ pub(crate) struct Burst {
     inputs: Option<String>,
     /// Why the plan cannot be checked now; the next check clears it.
     error: Option<String>,
-    /// The last launch was not confirmed. Only a new launch or closing the dialog clears it, so a
+    /// Why the last launch did not start. Only a new launch or closing the dialog clears it, so a
     /// recheck never invites a duplicate.
-    failure: Option<&'static str>,
+    failure: Option<String>,
     popup: Option<PickerPopup>,
     recheck_due: Option<(BurstSpec, String, f64)>,
 }
@@ -529,7 +529,7 @@ impl Shell {
             }
             Err(_) => {
                 burst.failure = Some(
-                    "The burst was not sent. Inspect any existing recovery record before launching again.",
+                    "The burst was not sent. Inspect any existing recovery record before launching again.".into(),
                 );
             }
         }
@@ -615,9 +615,18 @@ impl Shell {
             } else if let Some(burst) = self.dashboard.burst.as_mut().filter(|b| b.target == target)
             {
                 burst.check = None;
-                burst.failure = Some(
-                    "The burst was not confirmed as started. Inspect the owner’s result before retrying.",
-                );
+                // The record goes with this answer, so the owner's words are kept here.
+                let said = match &submission.state {
+                    State::Settled(value) => [&value["message"], &value["result"]["message"]]
+                        .into_iter()
+                        .find_map(|said| said.as_str())
+                        .map(str::to_owned),
+                    _ => submission.reason(),
+                };
+                burst.failure = Some(format!(
+                    "Could not start the burst. {}",
+                    said.unwrap_or_else(|| "The owner gave no reason.".into())
+                ));
             }
             let _ = self.live.as_mut().unwrap().client.dismiss(&submission.id);
             self.dashboard.burst_submitted.remove(&target);
@@ -1354,8 +1363,8 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
     }
     panel = panel.child(skills);
     for (purpose, problem) in [
-        ("burst-failure", burst.failure),
-        ("burst-error", burst.error.as_deref()),
+        ("burst-failure", &burst.failure),
+        ("burst-error", &burst.error),
     ] {
         let Some(problem) = problem else { continue };
         panel = panel.child(
