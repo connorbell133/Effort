@@ -79,6 +79,9 @@ pub struct Sent {
     /// The conversation's message count when it was sent: its own line comes after.
     pub after: usize,
     pub at: SystemTime,
+    /// It was refused while the composer held something else, so its text stays here until
+    /// dismissed.
+    pub kept: bool,
 }
 
 /// A message the conversation never records (a picker's command) is not shown for longer.
@@ -404,6 +407,7 @@ mod tests {
 
     fn sent(id: &str, text: &str, after: usize) -> Sent {
         Sent {
+            kept: false,
             id: id.into(),
             target: Target::worker("local", "Atlas", "block:a"),
             text: text.into(),

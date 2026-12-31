@@ -513,6 +513,8 @@ struct Link {
     app_audience: bool,
     /// Negotiated owner-side conditional exact-retirement contract.
     upkeep_finished_only: bool,
+    /// The owner's `sendRefusals`: a `block.send` it fails was not sent.
+    send_refusals: bool,
     archive_transcript_scope: bool,
     peer_setup: Option<bool>,
     peer_setup_read: Option<(u64, connections::Selector)>,
@@ -1434,6 +1436,7 @@ impl Reads {
         let link = self.links.get_mut(host).expect("caller found the host");
         link.project_owner = None;
         link.upkeep_finished_only = false;
+        link.send_refusals = false;
         link.epoch = link.ping.take().expect("only a discovery ping negotiates");
         link.owner = (host == "local").then(|| identity::Owner::reported(result));
         let protocol = &result["protocol"];
@@ -1456,6 +1459,7 @@ impl Reads {
                     host == "local" || result["archiveTranscriptScope"] == true;
                 link.operations = operations.unwrap_or_default();
                 link.upkeep_finished_only = protocol["upkeepFinishedOnly"] == true;
+                link.send_refusals = protocol["sendRefusals"] == true;
                 link.peer_setup = Some(host != "local" && result["peerSetupStatus"] == true);
                 link.app_audience = protocol["audiences"]
                     .as_array()

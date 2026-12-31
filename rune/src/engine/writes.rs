@@ -551,6 +551,7 @@ impl Reads {
         let Some(flight) = link.writes.remove(&id) else {
             return true;
         };
+        let send_refusals = link.send_refusals;
         self.update(&flight.submission, |entry| {
             let state = match (&flight.kind, code) {
                 (Kind::Write { .. }, None) => {
@@ -567,6 +568,13 @@ impl Reads {
                         | "unsupported_version"),
                     ),
                 ) => State::Refused(code.into()),
+                // This owner fails a send only before anything reached the worker; it answers
+                // `unknown` for any other doubt. An owner that does not say so stays unconfirmed.
+                (Kind::Write { repeat: false }, Some(code @ "operation_failed"))
+                    if send_refusals && entry.op == "block.send" =>
+                {
+                    State::Refused(code.into())
+                }
                 (Kind::Write { .. }, Some(_)) => recovery::lost(entry),
                 (Kind::Lookup, None) => recovery::looked_up(entry, result.unwrap_or(&Value::Null)),
                 (Kind::Lookup, Some("unsupported_operation" | "unsupported_version")) => {
@@ -574,7 +582,9 @@ impl Reads {
                 }
                 (Kind::Lookup, Some(_)) => State::CheckReceipt,
             };
-            if !state.finished() {
+            if matches!(state, State::Refused(_)) {
+                entry.evidence = frame.get("error").cloned();
+            } else if !state.finished() {
                 let failed = matches!(flight.kind, Kind::Lookup)
                     .then_some(code)
                     .flatten();

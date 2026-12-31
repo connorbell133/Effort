@@ -333,7 +333,7 @@ fn unconfirmed(entry: &Submission, name: &str, p: &Palette) -> El {
         "rejection"
     };
     let mut line = format!("The {what} of {name}'s work was not confirmed.");
-    if let Some(why) = entry.evidence.as_ref().and_then(Value::as_str) {
+    if let Some(why) = entry.reason() {
         line.push(' ');
         line.push_str(why.trim());
     }

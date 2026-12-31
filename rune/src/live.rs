@@ -374,6 +374,7 @@ impl Shell {
                     text,
                     after,
                     at: std::time::SystemTime::now(),
+                    kept: false,
                 });
             }
             Err(Rejected::Unconfirmed(_)) => {
@@ -413,12 +414,26 @@ impl Shell {
         }
     }
 
-    /// The operator checked the worker after an unconfirmed send: forget it. Sends nothing.
+    /// The operator checked the worker after a send that failed: forget it, and give its text
+    /// back to that worker's empty composer unless the conversation shows it arrived. Sends
+    /// nothing.
     pub fn dismiss_delivery(&mut self, id: &str) {
-        if let Some(live) = &mut self.live
-            && live.client.dismiss(id).is_ok()
-        {
-            self.operator.sent.retain(|sent| sent.id != id);
+        let Some(live) = &mut self.live else { return };
+        if live.client.dismiss(id).is_err() {
+            return;
+        }
+        let Some(at) = self.operator.sent.iter().position(|sent| sent.id == id) else {
+            return;
+        };
+        let arrived = self.operator.recorded(&live.transcript_pages, |_| false)[at].is_some();
+        let sent = self.operator.sent.remove(at);
+        if !arrived {
+            give_back(
+                &mut self.drafts,
+                &self.attachments,
+                &sent.target,
+                &sent.text,
+            );
         }
     }
 
@@ -765,33 +780,28 @@ impl Shell {
                 )
             })
         });
-        let mut done = vec![];
+        let (mut done, mut kept) = (vec![], vec![]);
         for (i, sent) in self.operator.sent.iter().enumerate() {
             let Sent {
                 id, target, text, ..
             } = sent;
-            let state = live
-                .client
-                .submissions()
-                .iter()
-                .find(|e| e.id == *id)
-                .map(|e| &e.state);
+            let entry = live.client.submissions().iter().find(|e| e.id == *id);
+            let state = entry.map(|e| &e.state);
             let latest = self.operator.last_send.get(target) == Some(id);
             match state {
                 None => done.push(id.clone()),
+                Some(State::Refused(_)) if sent.kept => {}
                 Some(State::Refused(code)) => {
-                    let draft = self.drafts.entry(target.clone()).or_default();
-                    if draft.text.trim().is_empty() {
-                        draft.text.clone_from(text);
-                        draft.set_caret(text.len());
-                    }
-                    self.operator
-                        .refused
-                        .insert(target.clone(), format!("Not sent ({code})."));
                     if latest {
                         self.operator.sent_at.remove(target);
                     }
-                    done.push(id.clone());
+                    if give_back(&mut self.drafts, &self.attachments, target, text) {
+                        let why = not_sent(entry.and_then(|e| e.reason()), code);
+                        self.operator.refused.insert(target.clone(), why);
+                        done.push(id.clone());
+                    } else {
+                        kept.push(i);
+                    }
                 }
                 // The owner confirmed it. A conversation shows it once recorded; a worker shown
                 // by its screen has no conversation to record it, so the receipt retires it.
@@ -812,6 +822,9 @@ impl Shell {
                 Some(_) => {}
             }
         }
+        for i in kept {
+            self.operator.sent[i].kept = true;
+        }
         self.operator.retire(&done, &recorded);
         self.visit_open();
         self.notify(&inboxes);
@@ -828,6 +841,31 @@ impl Shell {
                     _ => false,
                 }
             })
+    }
+}
+
+/// Puts `text` back in `target`'s composer if nothing is in it. False when it holds something.
+fn give_back(
+    drafts: &mut HashMap<Target, rune::TextEdit>,
+    attachments: &HashMap<Target, Vec<attachments::Attachment>>,
+    target: &Target,
+    text: &str,
+) -> bool {
+    let draft = drafts.entry(target.clone()).or_default();
+    let empty = draft.text.trim().is_empty()
+        && attachments.get(target).is_none_or(|files| files.is_empty());
+    if empty {
+        draft.text = text.to_owned();
+        draft.set_caret(text.len());
+    }
+    empty
+}
+
+/// What to say of a send known not to have reached the worker.
+pub(crate) fn not_sent(reason: Option<String>, code: &str) -> String {
+    match reason {
+        Some(why) => format!("Not sent. {why}"),
+        None => format!("Not sent ({code})."),
     }
 }
 

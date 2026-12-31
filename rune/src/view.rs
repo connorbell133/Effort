@@ -3634,12 +3634,17 @@ fn deliveries(s: &Shell, target: &Target, worker: &Worker, mut lane: El, p: &Pal
                 "Sent",
                 "Delivered. It shows here once the conversation records it.".to_owned(),
             ),
+            // The composer held something else, so the text waits here.
+            State::Refused(code) if sent.is_some() => {
+                ("Not sent", crate::live::not_sent(entry.reason(), code))
+            }
             State::Settled(_) | State::Refused(_) => continue,
             State::Sending => ("Sending", "Sending…".to_owned()),
             _ => (
                 "Delivery not confirmed",
                 format!(
-                    "Delivery not confirmed. Check {}'s conversation or terminal for this message before sending it again.",
+                    "Delivery not confirmed. {}Check {}'s conversation or terminal for this message before sending it again.",
+                    entry.reason().map_or(String::new(), |why| why + " "),
                     worker.name
                 ),
             ),
@@ -3681,18 +3686,31 @@ fn deliveries(s: &Shell, target: &Target, worker: &Worker, mut lane: El, p: &Pal
             );
         if uncertain {
             let id = entry.id.clone();
+            let composer = target.key("composer");
+            let about = if matches!(entry.state, State::Refused(_)) {
+                format!("Close this message to {}, which was not sent.", worker.name)
+            } else {
+                format!(
+                    "Forget this unconfirmed message to {} after you checked its conversation.",
+                    worker.name
+                )
+            };
             meta = meta.child(
                 small_button(
                     item_key("delivery-dismiss", target, &entry.id),
                     "Dismiss",
-                    format!(
-                        "Forget this unconfirmed message to {} after you checked its conversation. Sends nothing.",
-                        worker.name
-                    ),
+                    if sent.is_some() {
+                        format!("{about} Its text returns to the composer if that is empty. Sends nothing.")
+                    } else {
+                        format!("{about} Sends nothing.")
+                    },
                     None,
                     p,
                 )
-                .on_press(move |s: &mut Shell, _: &mut Tx| s.dismiss_delivery(&id)),
+                .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                    s.dismiss_delivery(&id);
+                    tx.focus(composer.clone(), false);
+                }),
             );
         }
         lane = lane.child(meta);
