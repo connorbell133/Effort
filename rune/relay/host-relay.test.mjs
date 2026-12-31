@@ -325,6 +325,41 @@ test("a verdict reaches its own host's reviewAction once, as shown, and only a b
   assert.equal(studio.calls.filter(([m]) => m === "reviewAction").length, 4);
 });
 
+test("an approval is answered on its own host once, and only the bridge's positive answer counts", { timeout: 5000 }, async t => {
+  const [studio, attic] = [await owner("studio"), await owner("attic")];
+  t.after(() => (studio.close(), attic.close()));
+  const asked = { approvals: [{ id: 5, kind: "command", command: "ls", cwd: null, reason: null, files: [], at: null }], text: "Work" };
+  let outcome;
+  studio.handlers.live = async (...args) => (studio.calls.push(["live", ...args]), asked);
+  studio.handlers.approve = async (...args) => {
+    studio.calls.push(["approve", ...args]);
+    if (outcome instanceof Error) throw outcome;
+    return outcome;
+  };
+  const a = start("studio", studio);
+  const b = start("attic", attic);
+  t.after(() => (a.end(), b.end()));
+  await Promise.all([a.greeted(), b.greeted()]);
+  const offered = async relay => (await relay.ask("ping")).result.protocol.operations.filter(op => op.startsWith("terminal."));
+  assert.deepEqual(await offered(a), ["terminal.live", "terminal.approve"]);
+  assert.deepEqual(await offered(b), []);
+
+  assert.deepEqual((await a.ask("terminal.live", { block: "block:a" })).result, asked);
+  const approve = () => a.ask("terminal.approve",
+    { effort: "Atlas", block: "block:a", requestId: randomUUID(), approvalId: 5, decision: "acceptForSession" });
+  assert.deepEqual((await approve()).result, { status: "done", value: { applied: true } });
+  const answers = () => studio.calls.filter(([m]) => m === "approve");
+  assert.deepEqual(answers(), [["approve", "Atlas", "block:a", 5, "acceptForSession"]]);
+  // A bridge that is not loaded yet, or answers anything else, has confirmed nothing.
+  for (const answer of [{ applied: true }, PENDING, Error("approve: not an open question of this block")]) {
+    outcome = answer;
+    const reply = await approve();
+    assert.deepEqual([reply.code, reply.result], ["host_failed", undefined]);
+    if (answer instanceof Error) assert.equal(reply.error, answer.message);
+  }
+  assert.equal(answers().length, 4);
+});
+
 test("an effort's settings are read from its own host only, as asked, and nothing is written", { timeout: 5000 }, async t => {
   const [studio, attic] = [await owner("studio"), await owner("attic")];
   t.after(() => (studio.close(), attic.close()));

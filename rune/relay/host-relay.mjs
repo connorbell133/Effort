@@ -24,6 +24,8 @@ const OPERATIONS = {
   archived: ["archived", p => [p.effort]],
   // Read only: the effort's own rows, never the global ones, and no settings write is mapped.
   settings: ["settings", p => [p.effort]],
+  "terminal.live": ["live", p => [p.block]],
+  "terminal.approve": ["approve", p => [p.effort, p.block, p.approvalId, p.decision]],
   "verdict.accept": ["reviewAction", p => verdictArgs("verdict.accept", p)],
   "verdict.reject": ["reviewAction", p => verdictArgs("verdict.reject", p)],
 };
@@ -32,6 +34,8 @@ const OPERATIONS = {
 const verdictArgs = (op, { effort, block, text, expectedRound, expectedCheckout, expectedDone }) =>
   [effort, { op, block, text, expectedRound, expectedCheckout, expectedDone }];
 const VERDICTS = ["verdict.accept", "verdict.reject"];
+// Offered only by a bridge that lists their method; one that lists none may lack it.
+const LISTED = [...VERDICTS, "terminal.live", "terminal.approve"];
 
 // File destinations stay on the configured owner. Both desktop methods must be explicit
 // capabilities before this private relay offers lookup or preview.
@@ -87,11 +91,11 @@ function folderResult(value, requested, password) {
 // An owner's own error to a send or a verdict travels as the cause, apart from the connection's words for a lost reply.
 const confirmingSends = get => async (url, init) => {
   const response = await get(url, init);
-  if (response.status === 500 && /\/bridge\/(?:send|reviewAction)$/.test(String(url))) {
+  if (response.status === 500 && /\/bridge\/(?:send|approve|reviewAction)$/.test(String(url))) {
     const said = (await response.clone().json().catch(() => null))?.error;
     if (typeof said === "string") throw Object.assign(Error("The owner answered with an error."), { said });
   }
-  if (!String(url).endsWith("/bridge/send") || !response.ok) return response;
+  if (!/\/bridge\/(?:send|approve)$/.test(String(url)) || !response.ok) return response;
   if (response.status === 200 && (await response.clone().text()).trim() === "null") return response;
   throw Error("unconfirmed send");
 };
@@ -304,7 +308,7 @@ export function relay({ config, password, selector, version = "", HostConnection
       // Only what this host's bridge lists, as the desktop checks before a call. A bridge too old to list is not limited.
       // A verdict is offered only where the bridge says so: an older one would fail it after the press.
       const offered = Object.keys(OPERATIONS)
-        .filter(name => connection.methods?.has(OPERATIONS[name][0]) ?? !VERDICTS.includes(name));
+        .filter(name => connection.methods?.has(OPERATIONS[name][0]) ?? !LISTED.includes(name));
       if (offersFolders()) offered.push(DESKTOP_FOLDERS);
       if (offersReport()) offered.push(ARCHIVE_REPORT);
       if (offersLiveFiles()) offered.push(...Object.keys(LIVE_FILE_METHODS));
@@ -378,6 +382,8 @@ export function relay({ config, password, selector, version = "", HostConnection
         ? [{ effort: params.effort, block: params.block }, params.query ?? {}]
         : args(params));
       if (op === "block.send") return write({ version: 1, id, result: { status: "delivered" } });
+      // The bridge answers null only once the harness took the answer; a closed request is its error.
+      if (op === "terminal.approve") return write({ version: 1, id, result: { status: "done", value: { applied: true } } });
       if (result === null) return refuse("unavailable", `${config.name} is still starting.`);
       if (VERDICTS.includes(op) && typeof result !== "string") return refuse("host_failed", `${config.name} did not confirm ${op}.`);
       // The bridge answers the renderer's BlockDiff; the engine's operation wraps it.
