@@ -1324,3 +1324,33 @@ fn remote_add_project_requires_exact_authenticated_owner_and_recovers_one_launch
         let _ = std::fs::remove_file(&log);
     }
 }
+
+#[test]
+fn a_started_efforts_name_is_not_offered_again_but_an_abandoned_one_is_kept() {
+    let (mut rt, root) = window("complete");
+    dashboard(&mut rt, &root);
+    act(&mut rt, "project-new-effort", Action::Click);
+    act(&mut rt, "new-effort-name", Action::Focus);
+    rt.paste("Synthetic launch");
+    rt.frame(0.0);
+    let name = |rt: &Runtime<Shell>| {
+        node(&tree(rt), "new-effort-name").unwrap()["value"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    rt.update(|s, tx| {
+        s.back(tx);
+        s.forward(tx);
+    });
+    rt.frame(0.0);
+    assert_eq!(name(&rt), "Synthetic launch");
+    act(&mut rt, "new-effort-start", Action::Click);
+    let launched = Target::session("local", "Synthetic launch");
+    pump(&mut rt, "the started effort", |nodes| {
+        node(nodes, &launched.key("session")).is_some()
+    });
+    dashboard(&mut rt, &root);
+    act(&mut rt, "project-new-effort", Action::Click);
+    assert_eq!(name(&rt), "");
+}

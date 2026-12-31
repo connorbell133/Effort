@@ -730,6 +730,13 @@ impl Shell {
                     .to_owned();
                 let complete = receipt["phase"] == "complete";
                 if complete
+                    && entry.op == "effort.create"
+                    && entry.params["name"] == self.provision.form.name.text.as_str()
+                {
+                    // The name is taken now. The kept form must not offer it again.
+                    self.provision.form.name = TextEdit::default();
+                }
+                if complete
                     && entry.op == "effort.init"
                     && let (Some(source), Some(registered)) =
                         (self.provision.submission_adopt.take(), target.as_ref())
