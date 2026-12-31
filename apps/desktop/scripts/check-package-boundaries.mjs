@@ -2,7 +2,7 @@ import { parse } from "@babel/parser";
 import { isBuiltin } from "node:module";
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import { pathToFileURL, fileURLToPath } from "node:url";
+import { fileURLToPath } from "node:url";
 
 const sourcePattern = /\.(?:[cm]?[jt]s|tsx|jsx)$/;
 const testPattern = /\.(?:test|spec)\.(?:[cm]?[jt]s|tsx|jsx)$/;
@@ -187,7 +187,9 @@ function packageManifests(repo) {
   return manifests;
 }
 
-export function scan(repo) {
+export function scan(checkout) {
+  // Inputs are compared by real path, so a checkout reached through a symlink must be resolved too.
+  const repo = realpathSync(checkout);
   const manifests = packageManifests(repo);
   const knownPackages = new Map([...manifests].map(([root, pkg]) => [pkg.name, root]));
   const violations = new Map();
@@ -262,7 +264,7 @@ export function scan(repo) {
 export const boundaryErrors = violations => [...violations].map(([edge, detail]) =>
   detail.locations.length ? edge + " at line(s) " + detail.locations.join(", ") : edge);
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const checkout = process.argv[2] ? resolve(process.argv[2]) : fileURLToPath(new URL("../../../", import.meta.url));
   const errors = boundaryErrors(scan(checkout));
   if (errors.length) {
