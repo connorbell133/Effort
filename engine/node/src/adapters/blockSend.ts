@@ -16,6 +16,8 @@ type SendIO = {
   leadBinding(effort: string, block: string, project: string): Promise<LeadBindingResult>;
   recordedLog(block: string): Promise<{ kind: string; session?: string | null } | null>;
   rex(...args: string[]): Promise<unknown>;
+  /** Refuses while the block's prompt holds text nobody sent: typing there would join the two (sendGuard). */
+  guard(effort: string, block: string, signal?: AbortSignal): Promise<void>;
   changed(effort: string, block: string): void;
   lockWork?(effort: string, block: string, signal?: AbortSignal): Promise<Awaited<ReturnType<typeof lockDeliveryWork>> | undefined>;
 };
@@ -96,18 +98,21 @@ export function createBlockSender(io: SendIO) {
           if (currentKind !== initialKind || current?.kind !== known?.kind || current?.session !== known?.session)
             throw Error("The block's conversation changed. Reconnect before sending.");
         };
-        const server = known?.session && harnessFor(known.kind)?.server?.send;
-        if (server && harnessFor(kind) === harnessFor(known.kind)) {
+        const server = known?.session && harnessFor(known.kind)?.server;
+        // Asked before the work is marked: a thread its server cannot take is typed, which the guard may still refuse.
+        if (server && harnessFor(kind) === harnessFor(known.kind) &&
+            await server.readiness(homedir(), known.session!).catch(() => null) === "ready") {
           await prepare();
           await verifyRecipient();
           signal?.throwIfAborted();
-          if (await sendToHarness(server, known.session!)) {
+          if (await sendToHarness(server.send, known.session!)) {
             io.changed(effort, block);
             return;
           }
         }
       }
 
+      await io.guard(effort, block, signal);
       await prepare();
       await verifyRecipient();
       const session = terminalCodex ? ["-s", block] : [];

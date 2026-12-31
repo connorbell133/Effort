@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
+import { mkdtemp, rm, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { text } from "node:stream/consumers";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -11,6 +14,17 @@ const wire = fileURLToPath(new URL("../../../engine/protocol/wire-v1.fixtures.js
 
 test("a host-qualified remote target never starts the local relay", () => {
   const result = spawnSync(process.execPath, [bridge, "studio", "Proof", "session:fixture", "block:fixture"], {
+    env: { ...process.env, REX_EFFORT_ENGINE_EXECUTABLE: "/must-not-run" }, encoding: "utf8", timeout: 2000,
+  });
+  assert.equal(result.status, 1);
+  assert.match(JSON.parse(result.stdout).message, /exact local effort, session and block/);
+});
+
+test("a bridge started through a symlinked path runs", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "rune-bridge-link-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await symlink(dirname(bridge), join(dir, "terminal"));
+  const result = spawnSync(process.execPath, [join(dir, "terminal", "bridge.mjs"), "studio", "Proof", "session:fixture", "block:fixture"], {
     env: { ...process.env, REX_EFFORT_ENGINE_EXECUTABLE: "/must-not-run" }, encoding: "utf8", timeout: 2000,
   });
   assert.equal(result.status, 1);

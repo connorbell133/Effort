@@ -139,10 +139,17 @@ one effort on that host. A block no effort holds now, such as one in a plain Rex
 whose state recorded its transcript (the engine's `transcript.resolve`, as the desktop app reads it), and a block on
 the host that no effort recorded answers an empty chat, as in the desktop app.
 
+That block-only read also watches the conversation, as the desktop app does: each later change is a `{"block":…}`
+event on `GET /bridge/events`, at most one each 250 ms, and a relay passes it on. The engine keeps the 64 blocks read
+last on the gateway's connection and closes those watches with it. After the engine restarts, the gateway sends the
+event for each of them, so a reader reads again and is watched again. An engine without `transcript.slice` answers the
+read with no watch.
+
 On the standalone gateway, `POST /bridge/transcriptSlice` accepts
 `[{"effort":"main@studio","block":"block:agent@studio"},{"limit":20}]` and `POST /bridge/capture`
 accepts `[{"effort":"main@studio","block":"block:agent@studio"}]`. Both IDs select the same host.
 Use this form for recorded history or saved scrollback when the owner is running and Rex's archive inventory is unavailable.
+It reads once and sets no watch.
 The desktop bridge uses its existing block ID calls for these reads.
 
 `GET /bridge` lists the signed-in methods, `GET /bridge/info` reports the Effort version, password requirement

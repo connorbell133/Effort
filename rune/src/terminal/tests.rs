@@ -353,6 +353,48 @@ fn a_host_that_goes_away_ends_the_attachment_and_only_reconnect_attaches_again()
 }
 
 #[test]
+fn a_helper_lost_before_its_host_still_waits_for_reconnect() {
+    let log = scratch("helper-lost-first");
+    let down = scratch("helper-lost-first-down");
+    let mut rt = live_until("terminal.attach", Some(&log), Some(&down));
+    let a = Target::worker("local", "Atlas", "block:a");
+    pump(&mut rt, "the board", |n| {
+        node(n, &a.key("worker")).is_some()
+    });
+    open(&mut rt, &a);
+    act(&mut rt, &a.key("terminal"), Action::Click);
+    pump(&mut rt, "A's grid", |n| {
+        node(n, &a.key("terminal-input")).is_some()
+    });
+
+    // An owner that dies takes the helper's connection too, and that loss can be seen first.
+    let pid = records(&log)[0]["pid"].to_string();
+    std::process::Command::new("kill")
+        .arg(&pid)
+        .status()
+        .unwrap();
+    pump(&mut rt, "the lost helper", |n| {
+        node(n, &a.key("terminal-reconnect")).is_some()
+    });
+    std::fs::write(&down, "").unwrap();
+    pump(&mut rt, "the lost host", |n| {
+        labelled(n, "conversation-status", "host-unavailable")
+    });
+
+    std::fs::remove_file(&down).unwrap();
+    pump(&mut rt, "the terminal again", |n| {
+        node(n, &a.key("terminal-reconnect")).is_some_and(|r| clickable(&r))
+            || node(n, &a.key("terminal-input")).is_some()
+    });
+    assert!(node(&tree(&rt), &a.key("terminal-input")).is_none());
+    let attached = records(&log)
+        .iter()
+        .filter(|r| r["argv"].is_array())
+        .count();
+    assert_eq!(attached, 1, "attached again by itself");
+}
+
+#[test]
 fn reconnect_focus_survives_a_first_frame_before_the_focus_request_is_committed() {
     let log = scratch("reconnect-focus");
     let mut rt = live("terminal.attach", Some(&log));

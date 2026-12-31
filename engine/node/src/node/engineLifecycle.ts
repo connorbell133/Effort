@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { acquireLock, serveSocketPath, stateDir, tryAcquireLock, serveLockPath, type Bag } from "../engine/core.ts";
 import { installedEngineExecutable } from "./installedEngine.ts";
-import { recoverStaleOwner } from "./serveLock.ts";
+import { recoverStaleOwner, STUCK_OWNER_EXIT } from "./serveLock.ts";
 
 export type EngineConnectionMode = "connect-only" | "start-if-needed" | "offline";
 type ConnectionOptions = {
@@ -76,7 +76,9 @@ async function identify(socket: Socket, signal: AbortSignal) {
     let buffered = "",
       carry = "";
     const timer = setTimeout(
-      () => finish(foreign("The running rex-effort service did not identify itself. Restart it and reconnect.")),
+      // An older service answers ping without a runtime. One that says nothing hangs, whatever its version.
+      () => finish(Object.assign(new Error("The running rex-effort service did not identify itself. Restart it and reconnect."),
+        { exitCode: STUCK_OWNER_EXIT })),
       7000,
     );
     const abort = () => finish(signal.reason);
@@ -93,7 +95,8 @@ async function identify(socket: Socket, signal: AbortSignal) {
       reject(e);
     }
     function end() {
-      finish(foreign("The running rex-effort service closed during startup."));
+      // It ended, which says nothing of its version: an older service answers.
+      finish(new Error("The running rex-effort service closed during startup."));
     }
     function read(chunk: string) {
       carry += chunk;

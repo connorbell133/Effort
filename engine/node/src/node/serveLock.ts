@@ -22,7 +22,7 @@ const KILL_WAIT_MS = 2_000;
 export type OwnerPhase = "starting" | "listening" | "stopping";
 export type OwnerRecord = { pid: number; phase: OwnerPhase; at: number };
 
-/** Exit code for a client that found the lease held by a process it could not stop (EX_TEMPFAIL). */
+/** Exit code for a client that found the lease held by a process it could not stop, or an owner that never answers (EX_TEMPFAIL). */
 export const STUCK_OWNER_EXIT = 75;
 const stuck = (message: string) => Object.assign(new Error(message), { exitCode: STUCK_OWNER_EXIT, code: "engine_lock_held" });
 

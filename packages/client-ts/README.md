@@ -99,8 +99,11 @@ returning in every case. An owner started during the probe can stay running.
 Use `startEngineRelay(options)` for a long-lived stdio connection. It
 returns the child with piped stdin and stdout and inherited stderr; pass
 `stderr: "pipe"` to read the relay's diagnostics yourself. A relay that
-exits with code 75 found the engine lease held by a process that never
-listens and could not stop it; its last stderr line says which.
+exits with code 75 found a stuck engine: a process holds the engine lease,
+never listens and could not be stopped, or an engine of any version accepts
+connections and does not answer. Its last stderr line says which. Code 78
+is an older service, or a damaged engine installation. An engine that
+closes before it answers is an ordinary failure, code 1.
 Handle the child's error and close events, wait for the greeting and
 end stdin when detaching. To interrupt a stalled relay, terminate only
 that child. Closing the relay or a direct socket client leaves the owner

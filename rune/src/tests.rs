@@ -4239,7 +4239,9 @@ fn dashboard_burst_checks_the_original_effort_and_requires_an_explicit_launch() 
             .is_some_and(|id| !id.is_empty())
     );
     pump(&mut rt, "Settled launch", |n| {
-        node(n, &atlas.key("burst-error")).is_some_and(|x| x["name"] == "Burst started.")
+        n.iter()
+            .any(|x| x["role"] == "status" && x["name"] == "Burst started")
+            && node(n, &atlas.key("burst-dialog")).is_none()
     });
     assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
     let _ = std::fs::remove_file(&log);
@@ -4714,7 +4716,9 @@ fn advanced_dashboard_burst_binds_launch_to_checked_dependency_and_run_only_skil
     });
     act(&mut rt, &atlas.key("burst-check-receipt"), Action::Click);
     pump(&mut rt, "Read existing receipt", |n| {
-        node(n, &atlas.key("burst-error")).is_some_and(|x| x["name"] == "Burst started.")
+        n.iter()
+            .any(|x| x["role"] == "status" && x["name"] == "Burst started")
+            && node(n, &atlas.key("burst-dialog")).is_none()
     });
     assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
     let _ = std::fs::remove_file(log);
@@ -4844,7 +4848,9 @@ fn typed_queued_burst_toast_keeps_the_original_receipt_available() {
     assert!(node(&tree(&rt), &atlas.key("burst-start")).is_some_and(|x| has_state(&x, "disabled")));
     activate_by_return(&mut rt, &atlas.key("burst-check-receipt"));
     pump(&mut rt, "Read original receipt", |n| {
-        node(n, &atlas.key("burst-error")).is_some_and(|x| x["name"] == "Burst started.")
+        n.iter()
+            .any(|x| x["role"] == "status" && x["name"] == "Burst started")
+            && node(n, &atlas.key("burst-dialog")).is_none()
     });
     assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
     let _ = std::fs::remove_file(log);

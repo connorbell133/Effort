@@ -14,6 +14,7 @@ import {
   ticketTable,
   typingIn,
 } from "./blockControl.ts";
+import { withAudience } from "./audience.ts";
 import { starter } from "./burst.ts";
 import { parse } from "./args.ts";
 
@@ -69,6 +70,8 @@ test("typed text at the prompt is told from an empty prompt and a styled placeho
 test("send refuses over typed text, --queue waits for it to clear, --force sends anyway", async () => {
   const b = { id: "block:1", name: "w" };
   await assert.rejects(sendGuard(b, "", {}, () => true), /unsent text.*--queue.*--force/);
+  await assert.rejects(withAudience("app", () => sendGuard(b, "", {}, () => true)), (error: Error) =>
+    /unsent text.*Nothing was sent\./.test(error.message) && !error.message.includes("--"));
   await sendGuard(b, "", { force: true }, () => true);
   await sendGuard(b, "", {}, () => false);
   let n = 0;

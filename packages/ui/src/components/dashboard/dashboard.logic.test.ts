@@ -117,6 +117,13 @@ test("upkeepPlan: every change sweep offers can be unticked, and kept rows never
   assert.ok(offered.every((i) => i.id), "a change without an id would render a disabled checkbox");
 });
 
+test("upkeepPlan: a checkout that was only fetched is kept, not counted as updated", () => {
+  assert.deepEqual(upkeepPlan(["/Users/me/My Repo: on feat/x, fetched only", "/repo/b: main is up to date"]), [
+    { key: "update", label: "Update checkouts", items: [{ name: "b", detail: "main is up to date", title: "/repo/b" }] },
+    { key: "kept", label: "Kept", items: [{ name: "My Repo", detail: "on feat/x, fetched only", title: "/Users/me/My Repo" }] },
+  ]);
+});
+
 test("pageOf slices pages in order, clamps a page past a shrunk list and keeps one page when empty", () => {
   const items = [1, 2, 3, 4, 5, 6, 7];
   assert.deepEqual(pageOf(items, 0, 5), { items: [1, 2, 3, 4, 5], page: 0, pages: 2 });

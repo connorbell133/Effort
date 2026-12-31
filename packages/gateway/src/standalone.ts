@@ -157,7 +157,7 @@ export async function main(args: string[], version: string) {
     if (state === "rex-down") emit({ host: "local", setup: true, portfolio: true });
   } });
   const workflows = browserSdkHandlers(client, () => emit({ host: "local", setup: true, portfolio: true }),
-    gatewayProvisioningJournal(stateDir(), socket));
+    gatewayProvisioningJournal(stateDir(), socket), undefined, block => emit({ block }));
   const peerRouting = {
     version, preserveUncertainty: true,
     forwardArgs: (method: string, args: readonly unknown[], name: string) => browserCall(knownBrowserMethod(method), args, [name]).args,

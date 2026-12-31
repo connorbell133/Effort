@@ -183,19 +183,24 @@ test("installed gateways preserve browser permissions and remote recovery across
     awayHost.stop();
     const calls = [];
     const newBlock = "block:from-owner";
-    const published = browserSdkHandlers({
-      ready: () => true,
+    const owner = {
+      generation: Symbol("owner"),
+      operations: ["transcript.slice"],
+      subscribeTranscript: () => () => {},
       requestEngine: async (operation, params) => {
         calls.push({ operation, params });
         if (operation === "caller.resolve") return { effort, block: newBlock };
         return { text: "scoped output" };
       },
+    };
+    const published = browserSdkHandlers({
+      ready: () => true, ownerLink: async () => owner, requestEngine: owner.requestEngine,
     }, () => {});
     await published.handlers.transcriptSlice(newBlock, { limit: 20 });
     assert.equal(await published.handlers.capture(newBlock), "scoped output");
     assert.deepEqual(calls, [
       { operation: "caller.resolve", params: { block: newBlock } },
-      { operation: "terminal.history", params: { effort, block: newBlock, query: { limit: 20 } } },
+      { operation: "transcript.slice", params: { effort, block: newBlock, query: { limit: 20 } } },
       { operation: "caller.resolve", params: { block: newBlock } },
       { operation: "terminal.capture", params: { effort, block: newBlock, lines: 400 } },
     ]);
@@ -229,6 +234,7 @@ test("installed gateways preserve browser permissions and remote recovery across
 
     const legacy = browserSdkHandlers({
       ready: () => true,
+      ownerLink: async () => ({ operations: ["terminal.history"] }),
       requestEngine: async (operation, params) => {
         if (operation === "caller.resolve" || operation === "terminal.capture")
           throw new EngineError("unsupported_operation", "Unsupported engine operation");

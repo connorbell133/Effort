@@ -141,9 +141,9 @@ impl Shell {
             .open_target()
             .filter(|t| t.worker.is_some() && self.terminal_shown(t))
             .cloned();
-        // The attached worker's own offer changed (its host went away), not the navigation.
+        // The attached worker's own offer changed (its host went away), not the navigation. Its
+        // helper may have failed first, on the same loss, so an attachment need not be left.
         if let Some(t) = self.terminal.target.clone()
-            && self.terminal.core.token().is_some()
             && self.terminal.chosen.contains(&t)
             && self.terminal_offer(&t) != Offer::Ready
         {

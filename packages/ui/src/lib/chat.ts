@@ -10,7 +10,7 @@ import { api, everything } from "./api";
 import { markSent, unmarkSent } from "./blockSeen";
 import { applySlice, type Chat, type PendingSend, tailOf, unrecorded } from "./chat.logic";
 
-import { beginDelivery, deliveryRecorded, deliverySlot, finishDelivery, readDelivery, type LeadDelivery } from "./leadDelivery";
+import { beginDelivery, deliveryRecorded, deliverySlot, finishDelivery, readDelivery, refusedUnsent, type LeadDelivery } from "./leadDelivery";
 
 interface Entry {
   chat: Chat | null;
@@ -257,7 +257,7 @@ async function sendLead(binding: LeadBinding, text: string, trace?: OpenTrace) {
     try {
       await api.send(binding.effort, binding.block, text, binding);
     } catch (error) {
-      if (error instanceof Error && /Reconnect before sending/i.test(error.message)) {
+      if (refusedUnsent(error)) {
         finishDelivery(localStorage, p, "clear");
         unmarkSent(binding.block);
         deliveryChanged();
