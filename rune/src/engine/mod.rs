@@ -513,6 +513,8 @@ struct Link {
     app_audience: bool,
     /// Negotiated owner-side conditional exact-retirement contract.
     upkeep_finished_only: bool,
+    /// The host's upkeep takes one exact worker. A peer's bridge says so; an older one does not.
+    exact_upkeep: bool,
     /// The owner's `sendRefusals`: a `block.send` it fails was not sent.
     send_refusals: bool,
     archive_transcript_scope: bool,
@@ -1440,6 +1442,7 @@ impl Reads {
         let link = self.links.get_mut(host).expect("caller found the host");
         link.project_owner = None;
         link.upkeep_finished_only = false;
+        link.exact_upkeep = host == "local" || result["exactUpkeep"] == true;
         link.send_refusals = false;
         link.epoch = link.ping.take().expect("only a discovery ping negotiates");
         link.owner = (host == "local").then(|| identity::Owner::reported(result));
@@ -1722,6 +1725,11 @@ impl Reads {
     /// Reads Archive's dry run for `session` on `host`, as the dashboard's dialog asks.
     pub fn read_preview(&mut self, target: &Target, action: &'static str) -> Vec<Update> {
         self.read_retire_preview(target, action, false)
+    }
+
+    /// Whether `host` can preview and close one exact worker, and not only the whole effort's.
+    pub fn exact_upkeep(&self, host: &str) -> bool {
+        self.links.get(host).is_some_and(|link| link.exact_upkeep)
     }
 
     pub fn finished_retire_epoch(&self, host: &str) -> Option<u64> {

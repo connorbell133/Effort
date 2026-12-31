@@ -156,6 +156,16 @@ test("browser cleanup preserves confirmation tokens and requires exact selection
   assert.deepEqual(browserCall("upkeepApply", ["Board@studio", "sweep", [selection], skip], hosts), {
     host: "studio", args: ["Board", "sweep", [selection], skip],
   });
+  // The one block a retire is for, on this host: the router refuses it for another (apps/desktop hosts.test.ts).
+  assert.deepEqual(browserCall("upkeepPreview", ["Board", "retire", [], "block:known"], hosts), {
+    host: "local", args: ["Board", "retire", [], "block:known"],
+  });
+  assert.deepEqual(browserCall("upkeepApply", ["Board", "retire", [selection], [], "block:known"], hosts), {
+    host: "local", args: ["Board", "retire", [selection], [], "block:known"],
+  });
+  assert.throws(() => browserCall("upkeepApply", ["Board@studio", "retire", [selection], [], "block:known@laptop"], hosts), /more than one host/);
+  assert.throws(() => browserCall("upkeepPreview", ["Board", "sweep", [], "block:known"], hosts), /Invalid parameters/);
+  assert.throws(() => browserCall("upkeepPreview", ["Board", "retire", [], null], hosts), /Invalid parameters/);
   assert.deepEqual(browserCall("closeBlock", ["Board@studio", "block:known@studio"], hosts), {
     host: "studio", args: ["Board", "block:known"],
   });

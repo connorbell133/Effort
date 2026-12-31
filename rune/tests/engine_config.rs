@@ -196,6 +196,20 @@ fn a_lost_host_reports_its_calls_lost_and_sends_nothing_again() {
 }
 
 #[test]
+fn a_save_another_host_did_not_confirm_is_lost_and_not_refused() {
+    let mut reads = Reads::new(["local".to_owned(), "studio".to_owned()]);
+    connect(&mut reads, "studio", &FULL);
+    reads.config_set("studio", "Atlas", "k", Some("5".into()));
+    let (host, frame) = sent(&mut reads).pop().unwrap();
+    assert_eq!(host, "studio");
+    let line = json!({"version": 1, "id": frame["id"], "code": "unconfirmed", "error": "studio did not confirm settings.set."});
+    let (host, _, reply) = config(reads.line("studio", &line.to_string()).pop());
+    let call = Call::Set { key: "k".into() };
+    assert_eq!((host.as_str(), reply), ("studio", Reply::Lost { call }));
+    assert!(sent(&mut reads).is_empty());
+}
+
+#[test]
 fn another_clients_save_is_announced_for_its_host() {
     let mut reads = Reads::new(["local".to_owned()]);
     connect(&mut reads, "local", &FULL);

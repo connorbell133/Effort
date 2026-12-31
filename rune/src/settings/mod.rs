@@ -820,6 +820,7 @@ impl Shell {
     }
 
     fn config_reply(&mut self, id: u64, reply: Reply) {
+        let readable = self.settings_offer("settings");
         let Some(state) = &mut self.settings else {
             return;
         };
@@ -888,6 +889,8 @@ impl Shell {
                 Call::Project => state.project_error = Some(message),
                 Call::Set { .. } | Call::Unset { .. } => {
                     state.cap_refused = Some(format!("Could not change {CAP_TITLE}: {message}"));
+                    // An older host's bridge words a lost reply as a failure: the change may be saved.
+                    reread = readable;
                 }
                 Call::Setup => {
                     state.setup.busy = false;
@@ -897,9 +900,13 @@ impl Shell {
                 }
             },
             Reply::Lost { call } => {
-                let lost = "The host went away before confirming this change. It may have been saved: the saved value is read again, and nothing is sent again by itself.";
+                let lost = "The host did not confirm this change. It may have been saved: the saved value is read again, and nothing is sent again by itself.";
                 match call {
-                    Call::Set { .. } | Call::Unset { .. } => state.cap_refused = Some(lost.into()),
+                    Call::Set { .. } | Call::Unset { .. } => {
+                        state.cap_refused = Some(lost.into());
+                        // Another host can lose one reply and stay connected.
+                        reread = readable;
+                    }
                     Call::Setup => {
                         state.setup.busy = false;
                         state.setup.error = Some(lost.into());
@@ -919,7 +926,7 @@ impl Shell {
                     | Call::LaunchCatalog { .. }
                     | Call::ClosedHandoffSnapshot { .. } => {}
                 }
-                // The host is gone; it is read again when it comes back.
+                // A host that is gone is read again when it comes back.
             }
         }
         if let Some(next) = commit {

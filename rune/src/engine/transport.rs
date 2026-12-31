@@ -599,6 +599,11 @@ impl Client {
         updates
     }
 
+    /// See [`Reads::exact_upkeep`].
+    pub fn exact_upkeep(&self, host: &str) -> bool {
+        self.reads.exact_upkeep(host)
+    }
+
     /// See [`Reads::read_preview`].
     pub fn finished_retire_epoch(&self, host: &str) -> Option<u64> {
         self.reads.finished_retire_epoch(host)

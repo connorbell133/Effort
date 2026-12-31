@@ -134,7 +134,10 @@ host's efforts is stored on the client except its last portfolio.
   then every 30 seconds, and a stream silent for 70 seconds (it pings every 25) counts as lost.
 - **Versions.** A connection reads `GET /bridge/info`. Another version still connects and is marked in Connections;
   a method the host lacks fails with "update Effort there". A bridge from before `/bridge/info` is used through its
-  method list.
+  method list. `exactUpkeep: true` in `info` says `upkeepPreview(effort, action, skip?, block?)` and
+  `upkeepApply(effort, action, expected, skip?, block?)` take the one block a `retire` is for. A client that wants
+  only that block must not ask a bridge that does not say so. A bridge takes it for its own host only: a call that
+  names a block on a connection is refused (400), because that host may ignore the block.
 - **No chains.** A request from another Effort carries the `x-effort-via` header and is answered for that host
   alone, with that host's own events. Two hosts that list each other never answer in circles, and a browser pointed
   at a host still sees everything that host is connected to.

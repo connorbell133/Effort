@@ -412,6 +412,28 @@ fn settings_follow_the_hosts_capabilities_and_never_overwrite_a_newer_save() {
     });
     assert_eq!(value(&tree(&rt), &cap), "7", "the saved value stays");
 
+    // A save nobody confirmed is read back from the host, not sent again.
+    act(&mut rt, &cap, Action::Focus);
+    set_value(&mut rt, &cap, "14");
+    press(&mut rt, Key::Enter);
+    act(&mut rt, &local.key("cap-reset"), Action::Focus);
+    pump(&mut rt, "the unconfirmed save read again", |n| {
+        value(n, &cap) == "14"
+            && name(n, &problem)
+                .is_some_and(|t| t.starts_with("The host did not confirm this change."))
+    });
+    assert_eq!(writes(&log)[3..], [set("14")]);
+    act(&mut rt, &cap, Action::Focus);
+    set_value(&mut rt, &cap, "15");
+    press(&mut rt, Key::Enter);
+    act(&mut rt, &local.key("cap-reset"), Action::Focus);
+    pump(&mut rt, "a refusal's value read again", |n| {
+        value(n, &cap) == "15"
+            && name(n, &problem).is_some_and(|t| t.starts_with("Could not change"))
+            && node(n, &local.key("cap-elsewhere")).is_none()
+    });
+    assert_eq!(writes(&log)[4..], [set("15")]);
+
     // Reset removes this effort's own value.
     act(&mut rt, &local.key("cap-reset"), Action::Click);
     pump(&mut rt, "the reset", |n| value(n, &cap).is_empty());

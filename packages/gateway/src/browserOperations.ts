@@ -129,8 +129,10 @@ export function browserSdkHandlers(client: Client, changed: () => void, setupAtt
       return null;
     }
   };
-  const previewUpkeep = (effort: string, action: UpkeepAction, skip?: string[]) =>
-    client.requestEngine("upkeep.preview", { effort, action, ...(skip?.length ? { skip } : {}) }, undefined, upkeepTimeout);
+  const upkeepRequest = (effort: string, action: UpkeepAction, skip?: string[], block?: string): UpkeepRequest =>
+    ({ effort, action, ...(skip?.length ? { skip } : {}), ...(block === undefined ? {} : { block, exactBlock: true }) });
+  const previewUpkeep = (effort: string, action: UpkeepAction, skip?: string[], block?: string) =>
+    client.requestEngine("upkeep.preview", upkeepRequest(effort, action, skip, block), undefined, upkeepTimeout);
   async function applyUpkeep(params: UpkeepRequest, expected?: UpkeepSelection[]) {
     const result = await client.requestEngine("upkeep.apply", { ...params, expected }, undefined, upkeepTimeout);
     changed();
@@ -216,8 +218,8 @@ export function browserSdkHandlers(client: Client, changed: () => void, setupAtt
       if (result.status !== "delivered") throw Error(result.message ?? "The engine did not confirm delivery. Check the block before retrying.");
     },
     upkeepPreview: previewUpkeep,
-    upkeepApply: (effort: string, action: UpkeepAction, expected: UpkeepSelection[], skip?: string[]) =>
-      applyUpkeep({ effort, action, ...(skip?.length ? { skip } : {}) }, expected),
+    upkeepApply: (effort: string, action: UpkeepAction, expected: UpkeepSelection[], skip?: string[], block?: string) =>
+      applyUpkeep(upkeepRequest(effort, action, skip, block), expected),
     sweep: async (effort: string, _dry: true, skip?: string[]) => (await previewUpkeep(effort, "sweep", skip)).lines,
     retire: async (effort: string) => (await previewUpkeep(effort, "retire")).lines,
     closeEffort: async (effort: string) => (await previewUpkeep(effort, "close")).lines,

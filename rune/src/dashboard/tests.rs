@@ -1258,6 +1258,115 @@ fn exact_stop_confirmation_has_scoped_controls_and_safe_cancel_and_loss_states()
 }
 
 #[test]
+fn one_worker_on_another_host_is_closed_there_only_and_an_older_host_says_why_not() {
+    use crate::Shell;
+    use crate::tests::{act, has_state, node, read, tree, window_sized};
+    use rune::a11y::Action;
+    // Three hosts with the same effort and worker. As host-relay.mjs, only `studio` says it takes one exact worker.
+    const RELAY: &str = r#"
+import json, sys
+log, host = sys.argv[1:]
+def emit(frame): print(json.dumps(frame), flush=True)
+emit({'version':1, 'engine':'typescript', 'link':'up'})
+for line in sys.stdin:
+    frame = json.loads(line)
+    op, params = frame['op'], frame.get('params', {})
+    if op == 'ping':
+        emit({'id':frame['id'], 'result':{'runtime':'typescript', 'exactUpkeep':host == 'studio', 'protocol':{'version':1, 'operations':['portfolio','board','transcript.slice','upkeep.preview','upkeep.apply']}}})
+        continue
+    if op.startswith('upkeep.'):
+        with open(log, 'a') as out: out.write(json.dumps([host, op, params])+'\n')
+    if op == 'portfolio': result = [{'name':'Fixture', 'effort':True, 'live':True}]
+    elif op == 'board': result = {'host':'local', 'name':'Fixture', 'blocks':[{'id':'block:stop','name':'Worker B','role':'agent','state':'idle'}]}
+    elif op == 'upkeep.preview': result = {'lines':['would retire Worker B'], 'resources':[{'id':'a'*64,'fingerprint':'f'*64,'label':'Worker B'}]}
+    elif op == 'upkeep.apply': result = {'lines':['retired Worker B'], 'resources':[{'id':'a'*64,'label':'Worker B','status':'applied'}]}
+    else: result = {'messages':[]}
+    emit({'version':1, 'id':frame['id'], 'result':result})
+"#;
+    let log = std::env::temp_dir().join(format!("rune-remote-close-{}", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let asked = || -> Vec<Value> {
+        std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    };
+    let wait = |rt: &mut rune::Runtime<Shell>, what: &str, done: &dyn Fn(&[Value]) -> bool| {
+        let start = std::time::Instant::now();
+        loop {
+            rt.update(|s, tx| {
+                s.poll(start.elapsed().as_secs_f64(), tx);
+            });
+            rt.frame(0.0);
+            if done(&tree(rt)) {
+                return;
+            }
+            assert!(start.elapsed().as_secs() < 20, "never saw {what}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    let hosts = ["local", "studio", "attic"];
+    let mut rt = window_sized((1280., 820.));
+    rt.update(|s, _| {
+        s.connect(
+            hosts
+                .map(|host| {
+                    let command = ["python3", "-c", RELAY, log.to_str().unwrap(), host];
+                    (host.into(), command.map(String::from).to_vec())
+                })
+                .to_vec(),
+            std::sync::Arc::new(|| {}),
+        );
+        s.sidebar.scope = Some(crate::sidebar::Scope::Other);
+        for host in hosts {
+            s.history
+                .set_folder(Target::session(host, "Fixture").key("session"), true);
+        }
+    });
+    let [local, studio, attic] = hosts.map(|host| Target::worker(host, "Fixture", "block:stop"));
+    wait(&mut rt, "every host's worker", &|nodes| {
+        [&local, &studio, &attic]
+            .iter()
+            .all(|t| node(nodes, &t.key("worker")).is_some())
+    });
+
+    act(&mut rt, &attic.key("row-menu"), Action::Click);
+    let older = node(&tree(&rt), &attic.key("worker-retire")).unwrap();
+    assert!(has_state(&older, "disabled"));
+    let why = older["description"].as_str().unwrap();
+    assert!(why.contains("does not offer closing one worker"), "{why}");
+    rt.update(|s, _| s.menu = None);
+    rt.frame(0.);
+    assert!(asked().is_empty());
+
+    act(&mut rt, &studio.key("row-menu"), Action::Click);
+    act(&mut rt, &studio.key("worker-retire"), Action::Click);
+    let confirm = studio.key("retire-confirm");
+    wait(&mut rt, "that host's preview", &|nodes| {
+        node(nodes, &confirm).is_some_and(|n| !has_state(&n, "disabled"))
+    });
+    act(&mut rt, &confirm, Action::Click);
+    wait(&mut rt, "one close on that host", &|_| asked().len() >= 2);
+    let exact =
+        json!({"effort": "Fixture", "action": "retire", "block": "block:stop", "exactBlock": true});
+    let mut applied = exact.clone();
+    applied["expected"] = json!([{"id": "a".repeat(64), "fingerprint": "f".repeat(64)}]);
+    assert_eq!(
+        asked()[..2],
+        [
+            json!(["studio", "upkeep.preview", exact]),
+            json!(["studio", "upkeep.apply", applied])
+        ]
+    );
+    assert!(asked().iter().all(|call| call[0] == "studio"));
+    assert!(read(&mut rt, |s| s.nav.worker(&local).is_some()
+        && s.nav.worker(&attic).is_some()));
+    drop(rt);
+    let _ = std::fs::remove_file(&log);
+}
+
+#[test]
 fn exact_stop_dialog_refuses_noop_and_stale_then_applies_only_explicit_private_confirmation() {
     use crate::Shell;
     use crate::tests::{act, has_state, node, read, tree, window_sized};

@@ -13,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const REREAD_MS = 30_000;
 const ARCHIVE_REPORT = "archived.report";
 
-// Rune's operation → the bridge method and arguments the desktop uses for it.
+// Rune's operation → the bridge method and arguments the desktop uses for it, and the other method it cannot do without.
 const OPERATIONS = {
   portfolio: ["portfolio", () => []],
   board: ["board", p => [p.effort]],
@@ -22,11 +22,40 @@ const OPERATIONS = {
   "block.diff": ["diff", p => [p.effort, p.block, p.recorded === true]],
   "block.send": ["send", p => [p.effort, p.block, p.text]],
   archived: ["archived", p => [p.effort]],
-  // Read only: the effort's own rows, never the global ones, and no settings write is mapped.
+  // The effort's own rows, never the global ones.
   settings: ["settings", p => [p.effort]],
+  "settings.set": ["configSet", p => [p.scope.effort, p.key, p.value], "settings"],
+  "settings.unset": ["configUnset", p => [p.scope.effort, p.key], "settings"],
   "verdict.accept": ["reviewAction", p => verdictArgs("verdict.accept", p)],
   "verdict.reject": ["reviewAction", p => verdictArgs("verdict.reject", p)],
+  profiles: ["profiles", p => [p.effort]],
+  "burst.check": ["burstCheck", ({ effort, ...options }) => [effort, options]],
+  "burst.create": ["burst", ({ effort, ...options }) => [effort, options], "operationLookup"],
+  "operation.lookup": ["operationLookup", p => [p.effort, p.requestId]],
+  "upkeep.preview": ["upkeepPreview", p => [p.effort, p.action, p.skip ?? [], ...oneBlock(p)]],
+  "upkeep.apply": ["upkeepApply", p => [p.effort, p.action, p.expected, p.skip ?? [], ...oneBlock(p)]],
+  "harness.commands": ["commands", p => [p.block, p.harness]],
+  "harness.models": ["models", p => [p.block, p.harness]],
 };
+const UPKEEP = ["upkeep.preview", "upkeep.apply"];
+const SETTING_WRITES = ["settings.set", "settings.unset"];
+// `null` is these operations' own answer: no receipt, no model list.
+const NULLABLE = ["operation.lookup", "harness.models"];
+// What a bridge too old to list its methods is still asked. Anything else is offered only where the bridge lists it.
+const UNLISTED = ["portfolio", "board", "transcript.slice", "screen", "block.diff", "block.send", "archived", "settings"];
+
+const oneBlock = p => p.block === undefined ? [] : [p.block];
+
+/** Why these parameters are not sent, if the bridge call would ask for something other than they do. */
+function misread(op, p) {
+  if (UPKEEP.includes(op)) {
+    // Dropping either field would widen the request from one worker to every finished one.
+    if (p.finishedOnly !== undefined || (p.block !== undefined || p.exactBlock !== undefined)
+        && (p.action !== "retire" || p.exactBlock !== true || !BLOCK.test(p.block))) return "An exact upkeep selection is required.";
+  }
+  if (SETTING_WRITES.includes(op) && (p.scope?.kind !== "effort" || typeof p.scope.effort !== "string" || !p.scope.effort))
+    return "Change global settings on the host itself.";
+}
 
 // The owner's desktop names itself as the reviewer and rechecks this exact report against its own state.
 const verdictArgs = (op, { effort, block, text, expectedRound, expectedCheckout, expectedDone }) =>
@@ -84,16 +113,23 @@ function folderResult(value, requested, password) {
 
 // A delivered send is exactly HTTP 200 with a `null` body, on every release's bridge. The connection also
 // answers null for a 202 ("not loaded yet") and drops the body, so anything else is refused here, as lost.
-// An owner's own error to a send or a verdict travels as the cause, apart from the connection's words for a lost reply.
+// A saved setting is answered the same way.
+// An owner's own error to a write, or to a read that explains one, travels as the cause, apart from the connection's
+// words for a lost reply. Neither is ever carried on to wherever a redirect points: another server's "no receipt"
+// would offer a launch again.
+const EXPLAINED = ["send", "reviewAction", "burst", "upkeepApply", "configSet", "configUnset", "burstCheck", "operationLookup", "upkeepPreview"];
 const confirmingSends = get => async (url, init) => {
-  const response = await get(url, init);
-  if (response.status === 500 && /\/bridge\/(?:send|reviewAction)$/.test(String(url))) {
+  const method = /\/bridge\/(\w+)$/.exec(String(url))?.[1];
+  const response = await get(url, EXPLAINED.includes(method) ? { ...init, redirect: "error" } : init);
+  if (response.status === 500 && EXPLAINED.includes(method)) {
     const said = (await response.clone().json().catch(() => null))?.error;
     if (typeof said === "string") throw Object.assign(Error("The owner answered with an error."), { said });
   }
-  if (!String(url).endsWith("/bridge/send") || !response.ok) return response;
+  // Their `null` is an answer, so a 202's must not pass for it.
+  if (response.status === 202 && ["operationLookup", "models"].includes(method)) throw Error("not loaded yet");
+  if (!["send", "configSet", "configUnset"].includes(method) || !response.ok) return response;
   if (response.status === 200 && (await response.clone().text()).trim() === "null") return response;
-  throw Error("unconfirmed send");
+  throw Error("unconfirmed write");
 };
 
 const BLOCK = /^block:[\w-]{1,64}$/;
@@ -164,6 +200,12 @@ export function relay({ config, password, selector, version = "", HostConnection
 
   let ownerAdvertised = false;
   let authenticatedDiscovery = false;
+  let exactUpkeep = false; // the bridge takes the one block an upkeep is for; an older one would ignore it
+  const offers = name => {
+    const [method, , also] = OPERATIONS[name];
+    if (!connection.methods) return UNLISTED.includes(name);
+    return connection.methods.has(method) && (!also || connection.methods.has(also));
+  };
   function currentProjectOwner() {
     if (!authenticatedDiscovery || !offersFolders()) return;
     try {
@@ -198,9 +240,11 @@ export function relay({ config, password, selector, version = "", HostConnection
         && (!ownerOrigin || target.origin === ownerOrigin);
       // Installed gateway versions predating the private methods may still return a
       // legacy method list. Only direct authenticated modern discovery can grant access.
+      const info = response.ok && target.pathname === "/bridge/info" ? await response.clone().json().catch(() => null) : null;
+      exactUpkeep = info?.exactUpkeep === true;
       authenticatedDiscovery = ownerAdvertised && target.pathname === "/bridge/info"
         && authenticated() && target.origin === new URL(connection.url).origin
-        && (await response.clone().json().catch(() => null))?.auth === true;
+        && info?.auth === true;
     }
     return response;
   };
@@ -246,6 +290,7 @@ export function relay({ config, password, selector, version = "", HostConnection
       }
       // The connection has just read this host's list again: a session came, went or was renamed there.
       if (event.portfolio) listChanged();
+      if (event.config) write({ version: 1, event: { event: "effort.config_changed" } });
       if (event.effort) write({ patch: { effort: id(event.effort) } });
       const effort = event.block && watched.get(id(event.block));
       if (effort) write({ version: 1, event: { event: "transcript.changed", effort, block: id(event.block) } });
@@ -301,16 +346,14 @@ export function relay({ config, password, selector, version = "", HostConnection
 
   async function answer({ id, op, params = {}, archiveTranscript = false }) {
     if (op === "ping") {
-      // Only what this host's bridge lists, as the desktop checks before a call. A bridge too old to list is not limited.
-      // A verdict is offered only where the bridge says so: an older one would fail it after the press.
-      const offered = Object.keys(OPERATIONS)
-        .filter(name => connection.methods?.has(OPERATIONS[name][0]) ?? !VERDICTS.includes(name));
+      // Only what this host's bridge lists, as the desktop checks before a call: an older one would fail it after the press.
+      const offered = Object.keys(OPERATIONS).filter(offers);
       if (offersFolders()) offered.push(DESKTOP_FOLDERS);
       if (offersReport()) offered.push(ARCHIVE_REPORT);
       if (offersLiveFiles()) offered.push(...Object.keys(LIVE_FILE_METHODS));
       const projectOwner = currentProjectOwner();
       if (projectOwner) offered.push(...projectOperations);
-      return write({ id, result: { runtime: "typescript", projectOwner, archiveTranscriptScope: true, peerSetupStatus: setupSupported(), protocol: { version: 1, operations: offered } } });
+      return write({ id, result: { runtime: "typescript", projectOwner, archiveTranscriptScope: true, exactUpkeep: exactUpkeep && UPKEEP.every(offers), peerSetupStatus: setupSupported(), protocol: { version: 1, operations: offered } } });
     }
     if (op === DESKTOP_FOLDERS) return readFolders(id, params);
     if (projectOperations.includes(op)) {
@@ -369,6 +412,11 @@ export function relay({ config, password, selector, version = "", HostConnection
     }
     if (!Object.hasOwn(OPERATIONS, op)) return refuse("unsupported_operation", `${config.name} is not asked for ${op}.`);
     const [method, args] = OPERATIONS[op];
+    if (!UNLISTED.includes(op) && !offers(op)) return refuse("unsupported_operation", `${config.name} does not offer ${op}.`);
+    const wrong = misread(op, params ?? {});
+    if (wrong) return refuse("invalid_request", wrong);
+    if (UPKEEP.includes(op) && params?.block !== undefined && !exactUpkeep)
+      return refuse("unsupported_operation", `${config.name} does not offer closing one worker from another host. Update Effort there.`);
     // Archive selection has no live watch and uses the existing exact owner overload.
     // This flag and its ping capability belong only to Rune's private peer relay frames.
     const archived = op === "transcript.slice" && archiveTranscript === true;
@@ -378,16 +426,29 @@ export function relay({ config, password, selector, version = "", HostConnection
         ? [{ effort: params.effort, block: params.block }, params.query ?? {}]
         : args(params));
       if (op === "block.send") return write({ version: 1, id, result: { status: "delivered" } });
-      if (result === null) return refuse("unavailable", `${config.name} is still starting.`);
+      if (SETTING_WRITES.includes(op)) {
+        // The bridge confirms without the rows, and the engine answers with those of the key it changed.
+        const rows = await connection.call("settings", [params.scope.effort]).catch(() => null);
+        if (!Array.isArray(rows)) return refuse("unconfirmed", `${config.name} took the change, but its saved value was not read.`);
+        return write({ version: 1, id, result: rows.filter(row => row?.key === params.key || String(row?.key).startsWith(`${params.key}.`)) });
+      }
+      if (result === null && !NULLABLE.includes(op)) return refuse("unavailable", `${config.name} is still starting.`);
+      // The bridge's own request may have been lost there: only the receipt can say.
+      if (op === "burst.create" && result.phase === "uncertain")
+        throw Object.assign(Error("uncertain burst"), { cause: { said: typeof result.message === "string" ? result.message : undefined } });
       if (VERDICTS.includes(op) && typeof result !== "string") return refuse("host_failed", `${config.name} did not confirm ${op}.`);
       // The bridge answers the renderer's BlockDiff; the engine's operation wraps it.
       write({ version: 1, id, result: op === "block.diff" ? { status: "ready", diff: result } : result });
     } catch (error) {
       // Only a request the host rejected as invalid is known not to have run; a send that failed any other way may have.
-      const code = error?.name === "BadRequest" ? "invalid_request" : "host_failed";
+      // A setting has no receipt and a lookup changes nothing: for both, no answer is told apart from the owner's own.
+      const invalid = error?.name === "BadRequest";
+      const said = (invalid ? error.message : error?.cause?.said)?.trim();
+      const code = invalid ? "invalid_request"
+        : !said && SETTING_WRITES.includes(op) ? "unconfirmed"
+        : !said && op === "operation.lookup" ? "unavailable" : "host_failed";
       log(`${config.name}: ${op} failed (${code})`);
       // For display only: it does not say whether the owner acted. It can quote the user's text, so it is never logged.
-      const said = error?.cause?.said?.trim();
       refuse(code, said && said.length <= 2000 && !(password && said.includes(password)) ? said : `${config.name} did not confirm ${op}.`);
     }
   }
