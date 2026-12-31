@@ -529,6 +529,26 @@ test("an upkeep for one block names exactly that block, and only retire takes on
   assert.throws(() => upkeepRequest("main", "retire", [], null as unknown as string), /Only retire/);
 });
 
+test("an upkeep for one block is not passed on to another host, which may ignore the block", async (t) => {
+  const calls: unknown[][] = [];
+  const upkeep = (at: string) => ({
+    portfolio: async () => [row("main")],
+    upkeepPreview: async (...args: unknown[]) => (calls.push([at, "upkeepPreview", ...args]), { lines: [], resources: [] }),
+    upkeepApply: async (...args: unknown[]) => (calls.push([at, "upkeepApply", ...args]), { lines: [], resources: [] }),
+  });
+  const studio = await host(t, upkeep("studio"));
+  const r = router(t, upkeep("local"), { studio: studio.url });
+  await until(async () => ((await r.handlers.hosts()) as HostStatus[])[0]?.state === "up", "the connection");
+  const refused = { name: "BadRequest", message: /only on that block's own host/ };
+  await assert.rejects(() => r.handlers.upkeepPreview("main@studio", "retire", [], "block:a@studio"), refused);
+  await assert.rejects(() => r.handlers.upkeepApply("main@studio", "retire", [{ id: "a", fingerprint: "b" }], [], "block:a@studio"), refused);
+  assert.deepEqual(calls, []);
+  // The whole effort's upkeep still goes there, and one block's still runs here.
+  await r.handlers.upkeepPreview("main@studio", "retire", []);
+  await r.handlers.upkeepPreview("main", "retire", [], "block:a");
+  assert.deepEqual(calls, [["studio", "upkeepPreview", "main", "retire", []], ["local", "upkeepPreview", "main", "retire", [], "block:a"]]);
+});
+
 test("a problem in burst.json's hosts is listed, not thrown", async (t) => {
   const r = router(t, {}, { Bad: "https://x.ts.net" } as Record<string, string>);
   const [problem] = (await r.handlers.hosts()) as HostStatus[];
