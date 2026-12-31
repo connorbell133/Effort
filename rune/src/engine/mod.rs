@@ -624,6 +624,8 @@ pub struct Reads {
     /// Bumped on every selection, and captured by each request as it starts.
     generation: u64,
     tail: timing::Tail,
+    /// A change `tail` told of was read: [`Reads::take_followed`].
+    followed: bool,
     /// As `tail`, for what the open worker asks and writes now ([`block_live`]).
     live: timing::Tail,
     outgoing: Vec<(String, String)>,
@@ -672,6 +674,12 @@ impl Reads {
     /// Why `host`'s list may be out of date: its last read failed, or left out efforts.
     pub fn list_error(&self, host: &str) -> Option<&str> {
         self.links.get(host)?.list.error.as_deref()
+    }
+
+    /// Whether [`Reads::tick`] read a change of the open conversation since the last call. That
+    /// read's answer brings the next call, so what else follows the worker keeps its pace.
+    pub fn take_followed(&mut self) -> bool {
+        std::mem::take(&mut self.followed)
     }
 
     /// Hosts whose Rex sessions changed since the last call. Rex tells the client before the

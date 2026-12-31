@@ -586,7 +586,15 @@ pub fn page(s: &Shell, target: &Target, session: &Session, window: f32, p: &Pale
         }
         Some(home) => {
             let last = listing.and_then(|l| l.last_activity.as_deref());
-            body = body.child(metrics(target, home, last, session.kind, window, p));
+            body = body.child(metrics(
+                target,
+                home,
+                last,
+                session.kind,
+                away(s, &target.host),
+                window,
+                p,
+            ));
             if let Some((host, at)) = &home.observed {
                 let place = if host == "local" { "this Mac" } else { host };
                 body = body.child(
@@ -1546,7 +1554,7 @@ pub fn archive_dialog(s: &Shell, p: &Palette, height: f32) -> Option<El> {
         .child(text(action_title).key(dialog_key(target,action,"title")).role("heading")
             .font(rune::tok::TextStyle::new(20.0, 600.0).lh(27.5)).color(p.fg))
         .child(
-            text(match action { Upkeep::Archive => "Write the final handoff, keep every block's chat in the archive and kill the Rex session (if it is still there). This ends every block in it and is not undone. The effort moves to Archived in the sidebar, its chats still readable. Its worktrees, branches and config file stay on disk, listed below.", Upkeep::Sweep => "Clear finished work: retire done blocks, remove merged worktrees and branches, update checkouts.", Upkeep::Retire => "Close blocks that are done.", Upkeep::Doctor => "What is broken in this effort." })
+            text(match action { Upkeep::Archive => "Write the final handoff, keep every block's chat in the archive and kill the Rex session (if it is still there). This ends every block in it and is not undone. The effort moves to Settings → Archived, its chats still readable. Its worktrees, branches and config file stay on disk, listed below.", Upkeep::Sweep => "Clear finished work: retire done blocks, remove merged worktrees and branches, update checkouts.", Upkeep::Retire => "Close blocks that are done.", Upkeep::Doctor => "What is broken in this effort." })
                 .key(dialog_key(target,action,"description")).font(SM).color(p.muted).wrap(),
         );
     let frame = frame.child(header);
@@ -1817,10 +1825,13 @@ pub fn archive_dialog(s: &Shell, p: &Palette, height: f32) -> Option<El> {
     } else {
         action_title.to_owned()
     };
-    if let Some(Err(refusal)) = request
-        .as_ref()
-        .filter(|r| !matches!(r, Err(archive::Refusal::Reading)))
-    {
+    // A plan with nothing to do already says so; only a plan with work it cannot apply is an alert.
+    let nothing = plan_count == 0 && matches!(action, Upkeep::Sweep | Upkeep::Retire);
+    if let Some(Err(refusal)) = request.as_ref().filter(|r| match r {
+        Err(archive::Refusal::Reading) => false,
+        Err(archive::Refusal::Empty) => !nothing,
+        _ => true,
+    }) {
         panel = panel.child(
             text(refusal.text())
                 .key(dialog_key(target, action, "stale"))
@@ -2329,16 +2340,33 @@ fn upkeep_plan_view(
             } else {
                 p.fg
             };
+            // `flex-wrap gap-x-3 wrap-anywhere`: a reason too long to sit beside the name goes under
+            // it. The space is the name's margin, since a gap would also part the two lines.
+            let name = text(item.name.clone())
+                .font(SM_MEDIUM)
+                .color(color)
+                .wrap_anywhere()
+                .shrink();
+            let detail = item.detail.clone().map(|detail| {
+                text(detail)
+                    .font(XS)
+                    .color(p.muted)
+                    .wrap_anywhere()
+                    .shrink()
+            });
             row_el = row_el.child(
-                text(item.name.clone())
-                    .font(SM_MEDIUM)
-                    .color(color)
-                    .wrap()
-                    .shrink(),
+                row()
+                    .flex_wrap()
+                    .center_y()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .child(if detail.is_some() {
+                        name.mr(12.0)
+                    } else {
+                        name
+                    })
+                    .children(detail),
             );
-            if let Some(detail) = &item.detail {
-                row_el = row_el.child(text(detail.clone()).font(XS).color(p.muted).wrap().shrink());
-            }
             if index > 0 {
                 list = list.child(
                     row()

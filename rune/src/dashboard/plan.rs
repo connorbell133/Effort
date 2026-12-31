@@ -201,6 +201,15 @@ fn parse(line: &str) -> Vec<(Kind, Item)> {
             .map(|name| (Kind::Forget, item(name, None, None, Some(name))))
             .collect();
     }
+    // Another branch is checked out there, so nothing in the checkout changed.
+    if let Some((path, _)) = line
+        .strip_suffix(", fetched only")
+        .and_then(|s| s.split_once(": on "))
+        .filter(|(p, _)| p.starts_with('/'))
+    {
+        let detail = line[path.len() + 2..].to_owned();
+        return vec![(Kind::Kept, item(base(path), Some(detail), Some(path), None))];
+    }
     if let Some((path, detail)) = line
         .split_once(": ")
         .filter(|(p, _)| p.starts_with('/') && !p.chars().any(char::is_whitespace))
@@ -335,6 +344,24 @@ mod tests {
             summary(&lines),
             "Retire: 1 · Remove worktree and branch: 1 · Forget finished bursts: 2 · Update checkouts: 1 · Other: 2"
         );
+    }
+
+    #[test]
+    fn a_checkout_that_was_only_fetched_is_kept_not_counted_as_updated() {
+        let fetched = "/Users/me/My Repo: on feat/x, fetched only".to_owned();
+        let kept = Section {
+            kind: Kind::Kept,
+            items: vec![item(
+                "My Repo",
+                Some("on feat/x, fetched only".into()),
+                Some("/Users/me/My Repo"),
+                None,
+            )],
+        };
+        assert_eq!(sections(std::slice::from_ref(&fetched)), [kept]);
+        let lines = [fetched, "/repo/b: main is up to date".into()];
+        assert_eq!(summary(&lines), "Update checkouts: 1");
+        assert_eq!(summary(&lines[..1]), "");
     }
 
     #[test]

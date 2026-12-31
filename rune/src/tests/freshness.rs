@@ -14,13 +14,14 @@ use crate::model::Target;
 
 /// Answers `ping`; everything else comes from the replies the pipe has set, by operation (and
 /// effort for a Board). A line `{"say": FRAME}` is written as is and `{"exit": true}` ends the
-/// relay. While `PIPE.down` exists a new relay ends at once.
+/// relay. While `PIPE.down` exists a new relay ends at once. A reply `"hold"` is no answer until a
+/// step's `"release"`, which refuses what was held.
 const RELAY: &str = r#"
 import json, os, sys, threading
 pipe, log = sys.argv[1], sys.argv[1] + ".log"
 if os.path.exists(pipe + ".down"):
     sys.exit()
-replies = json.load(open(pipe + ".replies"))
+replies, held = json.load(open(pipe + ".replies")), []
 def say(frame):
     sys.stdout.write(json.dumps(frame) + "\n")
     sys.stdout.flush()
@@ -32,6 +33,8 @@ def drive():
             replies.update(step.get("replies", {}))
             for frame in step.get("say", []):
                 say(frame)
+            while step.get("release") and held:
+                say({"version": 1, "id": held.pop(0), "code": "operation_failed", "error": "held"})
             with open(pipe + ".steps", "a") as out:
                 out.write(".")
             if step.get("exit"):
@@ -49,6 +52,9 @@ for line in sys.stdin:
         continue
     effort = request.get("params", {}).get("effort")
     reply = replies.get(f"{op} {effort}", replies.get(op))
+    if reply == "hold":
+        held.append(request["id"])
+        continue
     answer = {"code": "operation_failed", "error": "fixture"} if reply is None else {"result": reply}
     say({"version": 1, "id": request["id"], **answer})
 "#;
@@ -177,15 +183,18 @@ fn clickable(node: &Value) -> bool {
 }
 
 /// Polls until `done` holds of the window's state.
-fn until(rt: &mut Runtime<Shell>, what: &str, done: impl Fn(&Shell) -> bool) {
+fn until(rt: &mut Runtime<Shell>, what: &str, mut done: impl FnMut(&Shell) -> bool) {
     let start = std::time::Instant::now();
+    // The window's own clock, moved on by the real time spent here: `poll` never sees it go back.
+    let from = rt.clock();
     loop {
         let mut met = false;
+        let now = rt.clock();
         rt.update(|s, tx| {
-            s.poll(start.elapsed().as_secs_f64(), tx);
+            s.poll(now, tx);
             met = done(s);
         });
-        rt.frame(0.0);
+        rt.frame((from + start.elapsed().as_secs_f64() - now).max(0.0));
         if met {
             return;
         }
@@ -460,6 +469,254 @@ fn visiting_workers_does_not_leave_the_window_polling_faster() {
     wakes_in(&mut rt, 10.0);
     let after = wakes_in(&mut rt, 10.0);
     assert!(after <= first + 5, "{first} wakes became {after}");
+}
+
+#[test]
+fn changes_are_read_again_on_focus_and_when_the_worker_reports_a_change() {
+    let mut rt = super::window_sized((1440.0, 900.0));
+    let mut answers = replies();
+    answers["offers"] = json!(["portfolio", "board", "transcript.slice", "block.diff"]);
+    let diff = |path: &str| {
+        json!({"status": "ready", "diff": {"source": "checkout", "files": [{"path": path,
+            "status": "added", "binary": false, "truncated": false, "additions": 1, "deletions": 0,
+            "patch": "@@ -0,0 +1 @@\n+x\n"}]}})
+    };
+    answers["block.diff"] = diff("first.txt");
+    let owner = Owner::start(&mut rt, "changes", answers);
+    until(&mut rt, "Atlas", |s| s.nav.worker(&a()).is_some());
+    rt.update(|s, tx| s.open(a(), tx));
+    let shows = |path: &'static str| {
+        move |s: &Shell| {
+            let diff = s.changes.of(&a()).0;
+            diff.is_some_and(|d| d.files[0].path == path)
+        }
+    };
+    until(&mut rt, "the first diff", shows("first.txt"));
+    until(&mut rt, "nothing left to read", |s| !s.changes.stale);
+    // Nothing reads it again while nothing happens.
+    wakes_in(&mut rt, 1.0);
+    let asked = owner.asked("block.diff");
+    let idle = wakes_in(&mut rt, 20.0);
+    assert!(idle < 5, "{idle} wakes in an idle window");
+    assert_eq!(owner.asked("block.diff"), asked);
+
+    owner.step(json!({"replies": {"block.diff": diff("focus.txt")}}));
+    rt.window_focus(false);
+    rt.frame(0.0);
+    assert!(!read(&mut rt, |s| s.changes.stale), "leaving reads nothing");
+    rt.window_focus(true);
+    until(&mut rt, "the diff on focus", shows("focus.txt"));
+    assert_eq!(owner.asked("block.diff"), asked + 1);
+
+    let changed = |block: &str| json!({"version": 1, "event": {"event": "transcript.changed", "effort": "Atlas", "block": block}});
+    owner.step(json!({"replies": {"block.diff": diff("event.txt")}, "say": [changed("block:a")]}));
+    until(&mut rt, "the diff after a change", shows("event.txt"));
+    assert_eq!(owner.asked("block.diff"), asked + 2);
+
+    // Another worker's change is not this one's, and a burst of changes is not a read each.
+    let slices = owner.asked("transcript.slice");
+    owner.step(json!({"say": [changed("block:z")]}));
+    let burst = vec![changed("block:a"); 40];
+    owner.step(json!({"say": burst}));
+    until(&mut rt, "the conversation again", |_| {
+        owner.asked("transcript.slice") > slices
+    });
+    wakes_in(&mut rt, 2.0);
+    until(&mut rt, "nothing left to read", |s| !s.changes.stale);
+    let reads = owner.asked("block.diff") - asked - 2;
+    assert!((1..=4).contains(&reads), "{reads} reads for one burst");
+    // The relay answers in real time, so a late answer may add a wake; a poll would add many.
+    quiet(&mut rt, &owner);
+    let asked = owner.asked("block.diff");
+    let after = wakes_in(&mut rt, 20.0);
+    assert!(after < 5, "{after} wakes once it is read");
+    quiet(&mut rt, &owner);
+    assert_eq!(
+        owner.asked("block.diff"),
+        asked,
+        "an idle window reads no more"
+    );
+}
+
+/// Polls until the relay has been asked nothing for a third of a second.
+fn quiet(rt: &mut Runtime<Shell>, owner: &Owner) {
+    let asked = || owner.asked("block.diff") + owner.asked("transcript.slice");
+    let (mut last, mut since) = (asked(), std::time::Instant::now());
+    until(rt, "the relay at rest", |_| {
+        if asked() != last {
+            (last, since) = (asked(), std::time::Instant::now());
+        }
+        since.elapsed().as_millis() > 333
+    });
+}
+
+/// A `width` point window with worker a's conversation and changes read, and how many diffs that took.
+fn with_changes(name: &str, width: f32) -> (Runtime<Shell>, Owner, usize) {
+    let mut rt = super::window_sized((width, 900.0));
+    let mut answers = replies();
+    answers["offers"] = json!(["portfolio", "board", "transcript.slice", "block.diff"]);
+    answers["block.diff"] = json!({"status": "ready", "diff": {"source": "checkout", "files": []}});
+    let owner = Owner::start(&mut rt, name, answers);
+    until(&mut rt, "Atlas", |s| s.nav.worker(&a()).is_some());
+    rt.update(|s, tx| s.open(a(), tx));
+    until(&mut rt, "the conversation", |_| {
+        owner.asked("transcript.slice") > 0
+    });
+    quiet(&mut rt, &owner);
+    let asked = owner.asked("block.diff");
+    (rt, owner, asked)
+}
+
+/// Worker a's conversation changes `times` times, each read before the next.
+fn conversation_changes(rt: &mut Runtime<Shell>, owner: &Owner, times: usize) {
+    for _ in 0..times {
+        let slices = owner.asked("transcript.slice");
+        owner.say(json!({"event": {"event": "transcript.changed", "effort": "Atlas", "block": "block:a"}}));
+        until(rt, "the conversation again", |_| {
+            owner.asked("transcript.slice") > slices
+        });
+    }
+    quiet(rt, owner);
+}
+
+#[test]
+fn changes_are_read_only_while_the_workspace_panel_shows() {
+    let (mut rt, owner, asked) = with_changes("changes-hidden", 1440.0);
+    assert!(asked > 0);
+    // The Session tab polls as it mounts; this one does not.
+    rt.update(|s, _| s.panel = crate::Panel::Changes);
+    rt.frame(0.0);
+    // Every frame polls first, so after the one that shows the panel run only frames now due.
+    let at_once = |rt: &mut Runtime<Shell>| {
+        while rt.next_wake().is_some_and(|wait| wait.is_zero()) {
+            rt.frame(0.0);
+        }
+        assert!(!rt.state.changes.stale, "read as the panel shows");
+    };
+    let toggle = "right-panel-toggle";
+
+    act(&mut rt, toggle, Action::Click);
+    conversation_changes(&mut rt, &owner, 4);
+    assert_eq!(owner.asked("block.diff"), asked, "the panel is closed");
+    act(&mut rt, toggle, Action::Click);
+    at_once(&mut rt);
+    quiet(&mut rt, &owner);
+    assert_eq!(
+        owner.asked("block.diff"),
+        asked + 1,
+        "opening it reads once"
+    );
+
+    rt.update(|s, tx| s.open_settings("settings", tx));
+    rt.frame(0.0);
+    conversation_changes(&mut rt, &owner, 4);
+    assert_eq!(owner.asked("block.diff"), asked + 1, "Settings covers it");
+    rt.update(|s, tx| s.close_settings(tx));
+    rt.frame(0.0);
+    at_once(&mut rt);
+    quiet(&mut rt, &owner);
+    assert_eq!(
+        owner.asked("block.diff"),
+        asked + 2,
+        "closing it reads once"
+    );
+}
+
+#[test]
+fn a_narrow_windows_closed_sheet_reads_no_changes_until_it_opens() {
+    let (mut rt, owner, asked) = with_changes("changes-sheet", 700.0);
+    conversation_changes(&mut rt, &owner, 3);
+    assert_eq!((asked, owner.asked("block.diff")), (0, 0));
+    act(&mut rt, "right-panel-toggle", Action::Click);
+    quiet(&mut rt, &owner);
+    assert_eq!(owner.asked("block.diff"), 1);
+}
+
+#[test]
+fn dictation_reads_the_changed_files_once_while_the_panel_is_closed() {
+    let (mut rt, owner, asked) = with_changes("changes-mic", 700.0);
+    assert_eq!(asked, 0);
+    let _mic = super::speak(&mut rt, &a());
+    conversation_changes(&mut rt, &owner, 3);
+    assert_eq!(
+        owner.asked("block.diff"),
+        1,
+        "its file names are vocabulary"
+    );
+}
+
+#[test]
+fn a_changes_read_that_says_nothing_new_draws_nothing() {
+    let (mut rt, owner, _) = with_changes("changes-same", 1440.0);
+    // Each read waits for the last one's answer, and no frame runs, so every poll is seen here.
+    let drew = |rt: &mut Runtime<Shell>| {
+        let mut drew = false;
+        for _ in 0..3 {
+            let asked = owner.asked("block.diff");
+            rt.update(|s, _| s.changes.refresh());
+            let start = std::time::Instant::now();
+            while owner.asked("block.diff") == asked {
+                assert!(start.elapsed().as_secs() < 20, "never read on focus");
+                let now = rt.clock();
+                rt.update(|s, tx| drew |= s.poll(now, tx));
+            }
+        }
+        drew
+    };
+    assert!(!drew(&mut rt), "the same diff");
+    owner.step(json!({"replies": {"block.diff": null}}));
+    assert!(drew(&mut rt), "the first refusal shows");
+    quiet(&mut rt, &owner);
+    assert!(!drew(&mut rt), "the same refusal");
+}
+
+#[test]
+fn a_host_that_cannot_read_changes_says_so_once() {
+    let mut rt = super::window_sized((1440.0, 900.0));
+    let owner = Owner::start(&mut rt, "changes-unsupported", replies());
+    until(&mut rt, "Atlas", |s| s.nav.worker(&a()).is_some());
+    rt.update(|s, tx| s.open(a(), tx));
+    until(&mut rt, "the refusal", |s| {
+        s.changes.error.as_deref() == Some("unsupported_operation")
+    });
+    quiet(&mut rt, &owner);
+    for _ in 0..3 {
+        let now = rt.clock();
+        rt.update(|s, tx| {
+            s.changes.refresh();
+            assert!(!s.poll(now, tx), "nothing new to draw or to log");
+        });
+    }
+}
+
+#[test]
+fn a_reported_change_waits_for_the_changes_read_in_flight() {
+    let mut rt = super::window_sized((1440.0, 900.0));
+    let mut answers = replies();
+    answers["offers"] = json!(["portfolio", "board", "transcript.slice", "block.diff"]);
+    answers["block.diff"] = json!("hold");
+    let owner = Owner::start(&mut rt, "changes-held", answers);
+    until(&mut rt, "Atlas", |s| s.nav.worker(&a()).is_some());
+    rt.update(|s, tx| s.open(a(), tx));
+    until(&mut rt, "the first read", |_| {
+        owner.asked("block.diff") == 1
+    });
+    for _ in 0..3 {
+        rt.window_focus(false);
+        rt.window_focus(true);
+        rt.frame(0.0);
+        for _ in 0..20 {
+            pump(&mut rt, "a frame", |_| true);
+        }
+    }
+    assert_eq!(owner.asked("block.diff"), 1, "one at a time");
+    assert!(read(&mut rt, |s| s.changes.stale), "the next one is due");
+    let empty = json!({"status": "ready", "diff": {"source": null, "files": []}});
+    owner.step(json!({"replies": {"block.diff": empty}, "release": true}));
+    until(&mut rt, "the read it waited for", |s| {
+        s.changes.of(&a()).0.is_some()
+    });
+    assert_eq!(owner.asked("block.diff"), 2);
 }
 
 /// Atlas's Board with a shell, which shows its screen instead of a conversation.

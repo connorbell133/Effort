@@ -29,6 +29,31 @@ fn setup_probes_only_executable_metadata() {
 }
 
 #[test]
+fn focusing_the_window_checks_setup_again_once_the_last_check_is_ten_seconds_old() {
+    let mut rt = window_sized((960.0, 600.0));
+    for (age, due) in [(9, false), (11, true)] {
+        let next = Instant::now() + STALE_AFTER - Duration::from_secs(age);
+        rt.update(|s, _| {
+            s.global_setup.probe = Some(|| Tools {
+                rex: true,
+                github: true,
+            });
+            s.global_setup.next_refresh = Some(next);
+        });
+        rt.window_focus(false);
+        rt.window_focus(true);
+        rt.frame(0.0);
+        // A check puts the next one a minute on.
+        let now = crate::tests::read(&mut rt, |s| s.global_setup.next_refresh);
+        assert_eq!(now != Some(next), due, "{age} s after the last check");
+        assert!(crate::tests::read(&mut rt, |s| s
+            .terminal
+            .core
+            .window_focused));
+    }
+}
+
+#[test]
 fn sidebar_setup_guide_shares_required_status_and_opens_setup() {
     use crate::tests::{press, read};
     use rune::Key;

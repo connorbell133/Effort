@@ -145,7 +145,7 @@ fn code_font(s: &Shell) -> TextStyle {
 fn prose(body: &str, key: String, p: &Palette) -> El {
     text(body.to_owned())
         .key(key)
-        .wrap()
+        .wrap_anywhere()
         .selectable(true)
         .font(theme::MESSAGE)
         .color(p.fg)
@@ -328,7 +328,7 @@ pub(crate) fn block(
             viewport.scroll_x()
         }
     } else if wrapped {
-        col().px(14.4).py(12.8).child(ink.wrap())
+        col().px(14.4).py(12.8).child(ink.wrap_anywhere())
     } else {
         col()
             .key(format!("{key}:scroll"))

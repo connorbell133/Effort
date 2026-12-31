@@ -58,17 +58,19 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     } else {
         &s.grain
     };
+    s.changes.shown.set(false); // Until `inspector_panel` is drawn.
     let mut shell = row()
         .key("effort-shell")
-        .on_window_focus(|s: &mut Shell, focused, _| s.refresh_setup_on_focus(focused))
         .w_full()
         .h_full()
         .fill(p.bg)
         .children(shown.map(|width| sidebar(s, grain, width, false, window, &p)))
         .on_window_focus(|s: &mut Shell, focused, tx| {
             s.terminal.core.window_focused = focused;
+            s.refresh_setup_on_focus(focused);
             if focused {
                 s.refresh_burst_profiles();
+                s.changes.refresh();
             }
             tx.request_poll();
         });
@@ -2942,13 +2944,13 @@ fn conversation(s: &Shell, docked: bool, inset: f32, window: f32, zoom: f32, p: 
         }
         Selection::Unresolved(target, error) => pane
             .child(header(
-                Some(breadcrumb(
+                Some(from_start(breadcrumb(
                     target_path(target),
                     target_path(target),
                     "Can't open this link",
                     None,
                     p,
-                )),
+                ))),
                 docked,
                 inset,
             ))
@@ -2970,31 +2972,22 @@ fn conversation(s: &Shell, docked: bool, inset: f32, window: f32, zoom: f32, p: 
             match s.nav.worker(target) {
                 Some(worker) => {
                     let shown = s.presentation.get(target);
-                    let mut bar = row()
-                        .gap(12.0) // ChatHeader's sm:gap-3
-                        .center_y()
-                        .child(
-                            breadcrumb(
-                                s.session_display_name(session).to_owned(),
-                                format!("{} · {}", s.session_display_name(session), session.host),
-                                if s.team_lead_worker(session)
-                                    .is_some_and(|lead| lead.id == worker.id)
-                                {
-                                    "Team Lead"
-                                } else {
-                                    &worker.name
-                                },
-                                shown.map(|shown| harness_label(target, worker, shown, p)),
-                                p,
-                            )
-                            // `flex-auto`: from its own width, so the chips after it give way
-                            // first. Rune's `grow` starts from none, hence the spacer instead.
-                            .shrink()
-                            .clip_corners([0.0; 4]),
-                        )
-                        .child(row().grow(1.0))
-                        .child(open_in_rex(s, target, session, worker, p))
-                        .children(crate::terminal::view::toggle(s, target, session, worker, p));
+                    let mut bar = from_start(breadcrumb(
+                        s.session_display_name(session).to_owned(),
+                        format!("{} · {}", s.session_display_name(session), session.host),
+                        if s.team_lead_worker(session)
+                            .is_some_and(|lead| lead.id == worker.id)
+                        {
+                            "Team Lead"
+                        } else {
+                            &worker.name
+                        },
+                        shown.map(|shown| harness_label(target, worker, shown, p)),
+                        p,
+                    ))
+                    .child(row().grow(1.0))
+                    .child(open_in_rex(s, target, session, worker, p))
+                    .children(crate::terminal::view::toggle(s, target, session, worker, p));
                     if let Some(shown) = shown {
                         bar = bar.child(checkout_chip(target, worker, shown, p));
                     }
@@ -3039,7 +3032,13 @@ fn conversation(s: &Shell, docked: bool, inset: f32, window: f32, zoom: f32, p: 
                                     .truncate(),
                             )
                             .child(toggle),
-                        None => breadcrumb(display_name.to_owned(), named, "Dashboard", None, p),
+                        None => from_start(breadcrumb(
+                            display_name.to_owned(),
+                            named,
+                            "Dashboard",
+                            None,
+                            p,
+                        )),
                     };
                     if session.kind == SessionKind::Plain {
                         // ChatView's badge for a plain session (`bg-muted/60 px-1 text-xs`).
@@ -3319,6 +3318,15 @@ pub(crate) fn breadcrumb(
                 .child(extra),
             None => title,
         })
+}
+
+/// A header bar (ChatHeader's `sm:gap-3`) that starts with `crumbs`. Their own row is end-aligned,
+/// so it keeps its width (`flex-auto`) instead of growing, and what follows gives way first.
+pub(crate) fn from_start(crumbs: El) -> El {
+    row()
+        .gap(12.0)
+        .center_y()
+        .child(crumbs.shrink().clip_corners([0.0; 4]))
 }
 
 fn target_path(target: &Target) -> String {
@@ -3676,6 +3684,24 @@ fn deliveries(s: &Shell, target: &Target, worker: &Worker, mut lane: El, p: &Pal
             }
             State::Settled(_) | State::Refused(_) => continue,
             State::Sending => ("Sending", "Sending…".to_owned()),
+            // The model picker's own line: it never had a bubble.
+            _ if s.composer.chose(&entry.id) => (
+                "Delivery not confirmed",
+                format!(
+                    "Delivery not confirmed for a model or effort choice. {}Check {}'s conversation or terminal before choosing again.",
+                    entry.reason().map_or(String::new(), |why| why + " "),
+                    worker.name
+                ),
+            ),
+            // The journal keeps no words, so nothing is left to show after a restart but this.
+            _ if sent.is_none() => (
+                "Delivery not confirmed",
+                format!(
+                    "Delivery not confirmed for a message sent before Effort restarted. Its text was not kept. {}Check {}'s conversation or terminal for it before sending it again.",
+                    entry.reason().map_or(String::new(), |why| why + " "),
+                    worker.name
+                ),
+            ),
             _ => (
                 "Delivery not confirmed",
                 format!(
@@ -3700,11 +3726,7 @@ fn deliveries(s: &Shell, target: &Target, worker: &Worker, mut lane: El, p: &Pal
             .key(status)
             .role("status")
             .label(label)
-            .description(if sent.is_none() && uncertain {
-                format!("{line} Sent before Effort restarted; its text is not kept.")
-            } else {
-                line.clone()
-            })
+            .description(line.clone())
             .live_region(LiveRegion::Polite)
             .justify_end()
             .gap(8.0)
@@ -3764,7 +3786,7 @@ fn deliveries(s: &Shell, target: &Target, worker: &Worker, mut lane: El, p: &Pal
 fn text_owned(line: &str, key: String, p: &Palette) -> El {
     text(line.to_owned())
         .key(key)
-        .wrap()
+        .wrap_anywhere()
         .font(theme::MESSAGE)
         .color(p.fg)
 }
@@ -3830,6 +3852,7 @@ fn composer(
         })
         .no_focus_ring()
         .w_full()
+        .wrap_anywhere()
         .min_h(50.0) // 2lh + --spacing(2)
         .padding(4.0)
         .color(p.fg);
@@ -4589,8 +4612,11 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
                 .child(surface),
         )
     };
+    s.changes.shown.set(true);
     let panel = col()
         .key(target.key("inspector"))
+        // What went unread while it was hidden is read now.
+        .on_mount(|_: &mut Shell, tx: &mut Tx| tx.request_poll())
         .w(width)
         .h_full()
         .shrink_by(0.0)

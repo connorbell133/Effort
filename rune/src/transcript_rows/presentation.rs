@@ -253,7 +253,7 @@ pub fn special<S: 'static>(
             text(line.body.to_string())
                 .font(theme::SM)
                 .color(p.muted)
-                .wrap()
+                .wrap_anywhere()
         })),
         Kind::Raw => text(line.body.to_string())
             .font(MONO)
@@ -377,7 +377,7 @@ pub fn cards<S: 'static>(
         }
         if let Some(body) = card.text {
             let description = text(body.to_owned())
-                .wrap()
+                .wrap_anywhere()
                 .font(theme::XS)
                 .color(p.muted)
                 .px(10.0);
@@ -475,7 +475,9 @@ fn note_destination<S: 'static>(card: &Card<'_>, press: &Press<S>, p: &Palette) 
             text(label)
                 .font(CARD_TITLE)
                 .color(p.fg)
+                .wrap_anywhere()
                 .max_lines(2)
+                .min_w(0.0)
                 .grow(1.0),
         );
     if let Some(link) = card.link() {
@@ -572,7 +574,7 @@ fn send_text<S: 'static>(
     let Some(body) = card.text else {
         return meta;
     };
-    let text = text(body).wrap().font(theme::XS).color(p.muted);
+    let text = text(body).wrap_anywhere().font(theme::XS).color(p.muted);
     if let Some(control) = card.text_disclosure(open, context) {
         let disclosure = button(meta, &control.id, control.name, &control.help, p)
             .focus_ring(2.0, -2.0, summary_ring(p))

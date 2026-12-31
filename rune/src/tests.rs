@@ -2734,6 +2734,8 @@ fn an_away_hosts_dashboard_keeps_its_last_board_without_actions() {
     act(&mut rt, &atlas.key("session"), Action::Focus);
     press(&mut rt, Key::Enter);
     assert!(node(&tree(&rt), &atlas.key("dashboard-away")).is_none());
+    let engine = |rt: &Runtime<Shell>| node(&tree(rt), &atlas.key("metric-engine")).unwrap();
+    assert_eq!(engine(&rt)["name"], "Engine: Running");
     rt.update(|s, _| {
         for (host, state) in &mut s.nav.hosts {
             if host == "local" {
@@ -2746,6 +2748,7 @@ fn an_away_hosts_dashboard_keeps_its_last_board_without_actions() {
     let away = node(&nodes, &atlas.key("dashboard-away")).expect("the away alert");
     assert_eq!(away["role"], "alert");
     assert_eq!(away["name"], "Showing the last Board of Atlas");
+    assert_eq!(engine(&rt)["name"], "Engine: Not answering");
     for gone in ["dashboard-more", "dashboard-burst", "dashboard-sweep"] {
         assert!(
             node(&nodes, &atlas.key(gone)).is_none(),
@@ -2764,6 +2767,37 @@ fn an_away_hosts_dashboard_keeps_its_last_board_without_actions() {
         node(&nodes, &lane).is_some(),
         "the map keeps the sibling's lane"
     );
+}
+
+#[test]
+fn the_dashboard_breadcrumb_starts_at_the_same_place_without_an_orchestrator() {
+    let mut rt = window_sized((1280.0, 800.0));
+    let mut left = |target: Target, orchestrator: bool| {
+        rt.update(|s, tx| {
+            let key = (target.host.clone(), target.session.clone());
+            if let Some(home) = s.dashboard.homes.get_mut(&key)
+                && !orchestrator
+            {
+                home.orchestrator = None;
+            }
+            s.open(target.clone(), tx);
+        });
+        rt.frame(0.0);
+        let tabs = node(&tree(&rt), &target.key("dashboard-tabs"));
+        assert_eq!(tabs.is_some(), orchestrator);
+        rect(&rt, "conversation-subtitle")[0]
+    };
+    let atlas = Target::session("local", "atlas");
+    let with = left(atlas.clone(), true);
+    // A name too short for the breadcrumb's 60-point group sits at that group's end.
+    for target in [
+        atlas,
+        Target::session("local", "scratch"),
+        Target::session("local", "gone"),
+    ] {
+        let x = left(target.clone(), false);
+        assert!((with..with + 5.0).contains(&x), "{target:?} at {x}");
+    }
 }
 
 /// Identical labels and IDs are deliberately projected on two hosts. The active dashboard's
@@ -2997,8 +3031,12 @@ for line in sys.stdin:
             out.write(json.dumps(params, sort_keys=True) + "\n")
         if "typed-queue" in log and params.get("after"):
             answer({"phase":"queued","requestId":params["requestId"],"effort":params["effort"],"name":params["name"],"queueId":"fixture-queue-1","after":"owner-resolved-a","afterName":"Resolved Worker A"})
+        elif "failed-burst" in log:
+            answer({"phase":"failed","requestId":params["requestId"],"effort":params["effort"],"message":"Fixture refusal"})
+        elif params.get("after"):
+            answer({"phase":"queued","requestId":params["requestId"],"effort":params["effort"]})
         else:
-            answer({"phase": "queued" if params.get("after") else "started", "requestId": params["requestId"], "effort": params["effort"]})
+            answer({"phase":"started","requestId":params["requestId"],"effort":params["effort"],"name":"fixture-worker","harness":"waiting" if "waiting-burst" in log else "ready"})
     elif op == "operation.lookup":
         if "restored-queue" in log:
             answer({"operation":"burst.create","host":"owner-machine.local","result":{"phase":"queued","requestId":params["requestId"],"effort":params["effort"],"name":"restored-proof","queueId":"fixture-restored-queue","after":"owner-resolved-a","afterName":"Resolved Worker A"}})
@@ -3842,6 +3880,7 @@ fn the_dashboard_shows_owners_and_binds_archive_to_its_preview() {
 
 mod approvals;
 mod attachments;
+mod burst_outcomes;
 mod closing;
 mod control_operability;
 mod conversation;
@@ -3851,6 +3890,7 @@ mod send_outcomes;
 mod sidebar;
 mod sidebar_attention;
 mod start;
+mod upkeep_dialog;
 mod work_review;
 
 /// Workers `a` and `b` change the same file name; `a`'s first diff is answered only after `b`'s

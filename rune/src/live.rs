@@ -532,11 +532,23 @@ impl Shell {
                 std::time::Duration::from_secs_f64(every),
             );
         }
-        // `useDiffState`: the open worker's changes, read on selection and when its row changes.
-        if self.changes.stale {
+        // `useDiffState`: the open worker's changes, read on selection, on window focus and when
+        // its row or its conversation changes.
+        if live.client.take_followed() {
+            self.changes.refresh();
+        }
+        // Only while the panel shows, as `ChatRightPanel` holds it: each read is several git
+        // processes. A panel that shows later polls as it mounts. Dictation wants the changed
+        // files' names whether it shows or not, and any diff has them.
+        let dictating = || {
+            let target = self.nav.open_target();
+            self.changes.diff.is_none() && target.is_some_and(|t| self.mic.recording(t))
+        };
+        if self.changes.stale && (self.changes.shown.get() || dictating()) {
             let (asked, read) = live.client.read_diff(self.changes.recorded);
             self.changes.stale = !asked;
-            updates.extend(read);
+            // A host that cannot read them refuses at once, each time: once is enough to say.
+            updates.extend(read.into_iter().filter(|u| self.changes.news(u)));
         }
         let (due, next) = live.client.tick(now);
         updates.extend(due);
@@ -545,11 +557,12 @@ impl Shell {
             tx.wake_after_key(Wake::Reads.into(), wait);
         }
         crate::transcript_view::hold_reading(self, &updates, tx);
-        // The same screen again, or the same failure, changes nothing to draw.
-        let changed = self
-            .live
-            .as_ref()
-            .is_some_and(|live| updates.iter().any(|u| live.news(u) && self.asking.news(u)));
+        // The same screen or changes again, or the same failure, are nothing new to draw.
+        let changed = self.live.as_ref().is_some_and(|live| {
+            updates
+                .iter()
+                .any(|u| live.news(u) && self.asking.news(u) && self.changes.news(u))
+        });
         self.apply(updates);
         let changed = changed | (shown && self.visit_open()) | self.poll_approvals(now, tx);
         let changed = if let Some(live) = &mut self.live
