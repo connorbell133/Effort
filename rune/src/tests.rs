@@ -5654,6 +5654,7 @@ for line in sys.stdin:
         for (worker, effort) in [(&aw, &a), (&bw, &b)] {
             live.transcript_pages.insert(worker.clone(), engine::TranscriptPage {
                 records: vec![serde_json::json!({"id":"fixture","role":"assistant","text":"Private fixture"})],
+                start: 0,
                 whole: true,
             });
             live.action_boards.insert(effort.clone(),serde_json::json!({"actions":[]}));

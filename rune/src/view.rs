@@ -3448,8 +3448,9 @@ fn deliveries(s: &Shell, target: &Target, worker: &Worker, mut lane: El, p: &Pal
         let sent = s
             .operator
             .sent
-            .get(&entry.id)
-            .map(|(_, text)| text.as_str());
+            .iter()
+            .find(|sent| sent.id == entry.id)
+            .map(|sent| sent.text.as_str());
         let (label, line) = match &entry.state {
             State::Settled(_) if sent.is_some() => (
                 "Sent",

@@ -14,6 +14,7 @@ use crate::integrations::{attachments, notes};
 use crate::model::{
     Author, HostState, Line, Navigator, Selection, Session, SessionKind, Target, Worker,
 };
+use crate::operator::Sent;
 use crate::{Panel, Shell};
 
 pub struct Live {
@@ -206,6 +207,7 @@ impl Shell {
                 messages,
                 page: crate::engine::TranscriptPage {
                     records,
+                    start: 0,
                     whole: true,
                 },
             }],
@@ -343,7 +345,18 @@ impl Shell {
                     .sent_at
                     .insert(target.clone(), std::time::SystemTime::now());
                 self.operator.refused.remove(target);
-                self.operator.sent.insert(id, (target.clone(), text));
+                // Its own line comes after what the conversation holds now.
+                let after = live
+                    .transcript_pages
+                    .get(target)
+                    .map_or(0, |page| page.start + page.records.len());
+                self.operator.sent.push(Sent {
+                    id,
+                    target: target.clone(),
+                    text,
+                    after,
+                    at: std::time::SystemTime::now(),
+                });
             }
             Err(Rejected::Unconfirmed(_)) => {
                 self.operator.refused.insert(
@@ -387,7 +400,7 @@ impl Shell {
         if let Some(live) = &mut self.live
             && live.client.dismiss(id).is_ok()
         {
-            self.operator.sent.remove(id);
+            self.operator.sent.retain(|sent| sent.id != id);
         }
     }
 
@@ -679,8 +692,12 @@ impl Shell {
         let Some(live) = &mut self.live else { return };
         // A send settles off screen: a refusal gives the text back to an empty draft, and a
         // delivered one leaves once the conversation shows it.
+        let recorded = self.operator.recorded(&live.transcript_pages);
         let mut done = vec![];
-        for (id, (target, text)) in &self.operator.sent {
+        for (i, sent) in self.operator.sent.iter().enumerate() {
+            let Sent {
+                id, target, text, ..
+            } = sent;
             let state = live
                 .client
                 .submissions()
@@ -705,13 +722,10 @@ impl Shell {
                 // by its screen has no conversation to record it, so the receipt retires it.
                 // Its terminal text is never taken as an acknowledgement.
                 Some(State::Settled(_)) => {
-                    let shown = self.nav.worker(target).is_some_and(|w| {
-                        w.shows_screen()
-                            || w.output
-                                .iter()
-                                .any(|l| l.author == Author::You && l.text == *text)
-                    });
-                    if shown {
+                    if recorded[i].is_some()
+                        || sent.expired()
+                        || self.nav.worker(target).is_some_and(Worker::shows_screen)
+                    {
                         done.push(id.clone());
                     }
                 }
@@ -722,9 +736,7 @@ impl Shell {
                 }
             }
         }
-        for id in done {
-            self.operator.sent.remove(&id);
-        }
+        self.operator.retire(&done, &recorded);
         // `ChatView`: looking at a worker reads its reports, also those that arrive while open.
         // shortcut: read even while the window is hidden; check its visibility if Rune exposes it.
         if let Some(open) = self.nav.open_target().cloned()
