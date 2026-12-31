@@ -3807,6 +3807,7 @@ fn the_dashboard_shows_owners_and_binds_archive_to_its_preview() {
 mod control_operability;
 mod navigation;
 mod sidebar;
+mod sidebar_attention;
 mod work_review;
 
 /// Workers `a` and `b` change the same file name; `a`'s first diff is answered only after `b`'s

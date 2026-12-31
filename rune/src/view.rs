@@ -1272,7 +1272,6 @@ fn sidebar_list(s: &Shell, p: &Palette) -> El {
                 open,
                 s.menu.as_ref() == Some(&target),
                 folder,
-                &s.operator,
                 p,
             ));
             if folder {
@@ -1338,6 +1337,118 @@ fn shelf(host: &str, count: usize, expanded: bool, p: &Palette) -> El {
         )
 }
 
+/// What an effort's row says is waiting: `effortAttentionSummary` and the effort's problems.
+struct Attention<'a> {
+    /// Questions and current merge decisions. Archiving one here does not answer it.
+    actionable: usize,
+    /// Completion reports not read on this Mac.
+    unread: usize,
+    problems: &'a [String],
+}
+
+impl<'a> Attention<'a> {
+    fn of(s: &'a Shell, session: &'a Session) -> Self {
+        let target = Target::session(&session.host, &session.id);
+        let signals = s.dashboard.listing(&target).map(|row| &row.signals);
+        // An effort whose Board is not read yet has only what the portfolio says of it.
+        let listed = signals.filter(|_| s.dashboard.home(&target).is_none());
+        let inbox = listed
+            .and_then(|signals| signals.inbox.as_deref())
+            .unwrap_or(&session.inbox);
+        Self {
+            actionable: match listed {
+                Some(signals) => signals.actionable() as usize,
+                None => inbox
+                    .iter()
+                    .filter(|i| i.kind != InboxKind::Done && i.actionable)
+                    .count(),
+            },
+            unread: inbox
+                .iter()
+                .filter(|i| i.kind == InboxKind::Done && !s.operator.is_read(session, i))
+                .count(),
+            problems: signals.map_or(&[], |signals| &signals.problems),
+        }
+    }
+
+    /// Whether no count shows.
+    fn is_clear(&self) -> bool {
+        self.actionable == 0 && self.unread == 0
+    }
+
+    /// The same in words, after the row's own description.
+    fn said(&self) -> String {
+        let mut said = vec![];
+        if self.actionable > 0 {
+            said.push(format!("{} needs you.", self.actionable));
+        }
+        if self.unread > 0 {
+            said.push(format!("{} unread completions.", self.unread));
+        }
+        if !self.problems.is_empty() {
+            said.push(format!("Has problems: {}", self.problems.join(" ")));
+        }
+        said.join(" ")
+    }
+
+    /// `attentionStatus`' dot and, on a closed folder or a row without one, the counts.
+    fn show(&self, mut row_el: El, target: &Target, counts: bool, p: &Palette) -> El {
+        let dot = if self.actionable > 0 {
+            Some(p.warning)
+        } else if !self.problems.is_empty() {
+            Some(p.destructive)
+        } else {
+            (self.unread > 0).then_some(p.success)
+        };
+        let failed = self.actionable == 0 && !self.problems.is_empty();
+        if let Some(color) = dot
+            && (failed || !counts || self.is_clear())
+        {
+            let said = if self.actionable > 0 {
+                "Needs you"
+            } else if failed {
+                "Has problems"
+            } else {
+                "Unread completions"
+            };
+            row_el = row_el.child(
+                row() // size-1.5 rounded-full
+                    .key(target.key("folder-status"))
+                    .label(said)
+                    .size(6.0, 6.0)
+                    .radius(3.0)
+                    .fill(color),
+            );
+        }
+        let count = |purpose: &str, n: usize, said: &str, glyph, color| {
+            (counts && n > 0).then(|| {
+                row()
+                    .key(target.key(purpose))
+                    .label(format!("{n} {said}"))
+                    .gap(4.0)
+                    .center_y()
+                    .child(icon(glyph, 12.0).color(color))
+                    .child(text(n.to_string()).font(XS).color(color))
+            })
+        };
+        row_el
+            .children(count(
+                "needs-you",
+                self.actionable,
+                "needs you",
+                &theme::CIRCLE_HELP,
+                p.warning_fg,
+            ))
+            .children(count(
+                "unread-completions",
+                self.unread,
+                "unread completions",
+                &theme::MAIL,
+                p.success_fg,
+            ))
+    }
+}
+
 /// A session's folder row (`SidebarProjectFolderHeader`): the effort or terminal icon, its name,
 /// and the collapse chevron with the hidden row menu's place beside it (`end-1.5`, two size-6).
 fn session_row(
@@ -1346,7 +1457,6 @@ fn session_row(
     open: Option<&Target>,
     menu_open: bool,
     folder: bool,
-    op: &Operator,
     p: &Palette,
 ) -> El {
     let target = Target::session(&session.host, &session.id);
@@ -1405,6 +1515,15 @@ fn session_row(
         )
     };
     let selected = matches!((&s.nav.selection, &project), (Selection::Project(shown, false), Some(project)) if shown == project);
+    let attention = s
+        .team_lead_worker(session)
+        .is_none()
+        .then(|| Attention::of(s, session));
+    let attention = attention.as_ref();
+    let description = match attention.map(Attention::said) {
+        Some(said) if !said.is_empty() => format!("{description} {said}"),
+        _ => description,
+    };
     let mut option = nav_row(
         target.clone(),
         name,
@@ -1428,26 +1547,17 @@ fn session_row(
             .min_w(0.0)
             .truncate(),
     );
-    if !folder {
-        // A closed folder says what it hides: the questions waiting, else its blocks' count.
-        let asks = session
-            .inbox
-            .iter()
-            .filter(|i| i.kind == InboxKind::Ask && i.actionable && !op.is_archived(session, i))
-            .count();
-        option = option.child(if asks > 0 {
-            row()
-                .key(target.key("needs-you"))
-                .label(format!("{asks} needs you"))
-                .gap(4.0)
-                .center_y()
-                .child(icon(&theme::CIRCLE_HELP, 12.0).color(p.warning_fg))
-                .child(text(asks.to_string()).font(XS).color(p.warning_fg))
-        } else {
+    option = match attention {
+        // The Team Lead row beside a project's dashboard says it for both.
+        Some(attention) => attention.show(option, &target, !folder, p),
+        None => option,
+    };
+    if !folder && attention.is_none_or(Attention::is_clear) && !session.workers.is_empty() {
+        option = option.child(
             text(session.workers.len().to_string())
                 .font(XS)
-                .color(p.muted)
-        });
+                .color(p.muted),
+        );
     }
     let fold_key = target.key("session");
     let mut trailing = row()
@@ -2416,33 +2526,33 @@ fn team_lead_row(
 ) -> El {
     let target = Target::worker(&session.host, &session.id, &worker.id);
     let status = session.status_of(worker);
-    nav_row(
-        target,
-        "Team Lead",
-        format!(
-            "Open the Team Lead conversation (worker {}) for {} on host {}. Status: {}.",
-            worker.id,
-            s.session_display_name(session),
-            session.host,
-            status.label()
-        ),
-        open,
-        8.0,
-        p,
-    )
-    .w_full()
-    .h(32.0)
-    .pl(10.0)
-    .gap(10.0)
-    .center_y()
-    .child(icon(&theme::BOT, 12.0).color(p.muted.alpha(0.6)))
-    .child(
-        text("Team Lead")
-            .font(SM_MEDIUM)
-            .color(p.fg)
-            .grow(1.0)
-            .truncate(),
-    )
+    let attention = Attention::of(s, session);
+    let mut description = format!(
+        "Open the Team Lead conversation (worker {}) for {} on host {}. Status: {}.",
+        worker.id,
+        s.session_display_name(session),
+        session.host,
+        status.label()
+    );
+    let said = attention.said();
+    if !said.is_empty() {
+        description = format!("{description} {said}");
+    }
+    let row = nav_row(target.clone(), "Team Lead", description, open, 8.0, p)
+        .w_full()
+        .h(32.0)
+        .pl(10.0)
+        .gap(10.0)
+        .center_y()
+        .child(icon(&theme::BOT, 12.0).color(p.muted.alpha(0.6)))
+        .child(
+            text("Team Lead")
+                .font(SM_MEDIUM)
+                .color(p.fg)
+                .grow(1.0)
+                .truncate(),
+        );
+    attention.show(row, &target, true, p)
 }
 
 /// `SidebarThreadRow`: bot icon, name and status, its title past the folder's icon (`ps-9`).
