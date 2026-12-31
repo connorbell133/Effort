@@ -311,12 +311,8 @@ impl Shell {
             .filter(|t| t.worker.is_some())
             .cloned()
         {
-            self.drafts.entry(open.clone()).or_default();
-            if let (Some(session), Some(worker)) =
-                (self.nav.session(&open.host, &open.session), &open.worker)
-            {
-                self.operator.visit(session, worker);
-            }
+            self.drafts.entry(open).or_default();
+            self.visit_open();
         }
     }
 }

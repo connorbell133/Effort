@@ -87,7 +87,10 @@ impl Shell {
 
     /// Whether `target`'s conversation shows its terminal now.
     pub fn terminal_shown(&self, target: &Target) -> bool {
-        self.terminal.chosen.contains(target) && self.terminal_offer(target) != Offer::Hidden
+        self.terminal.chosen.contains(target)
+            && self.terminal_offer(target) != Offer::Hidden
+            // `ChatView` returns to the conversation, as history, when the host goes away.
+            && !self.nav.away(&target.host)
     }
 
     /// Chat or Terminal for `target`, as the toggle's buttons choose. Chat retires the attachment

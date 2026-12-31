@@ -1,0 +1,398 @@
+//! What the window shows as efforts, sessions and hosts come, go and fail elsewhere. The relay
+//! says and answers exactly what each test writes to its pipe, so nothing here waits on a race.
+
+use std::io::Write as _;
+use std::path::PathBuf;
+
+use rune::Runtime;
+use rune::a11y::Action;
+use serde_json::{Value, json};
+
+use super::{act, labelled, node, pump, read, tree};
+use crate::Shell;
+use crate::model::Target;
+
+/// Answers `ping`; everything else comes from the replies the pipe has set, by operation (and
+/// effort for a Board). A line `{"say": FRAME}` is written as is and `{"exit": true}` ends the
+/// relay. While `PIPE.down` exists a new relay ends at once.
+const RELAY: &str = r#"
+import json, os, sys, threading
+pipe, log = sys.argv[1], sys.argv[1] + ".log"
+if os.path.exists(pipe + ".down"):
+    sys.exit()
+replies = json.load(open(pipe + ".replies"))
+def say(frame):
+    sys.stdout.write(json.dumps(frame) + "\n")
+    sys.stdout.flush()
+def drive():
+    while True:
+        with open(pipe) as lines:
+            for line in lines:
+                step = json.loads(line)
+                replies.update(step.get("replies", {}))
+                for frame in step.get("say", []):
+                    say(frame)
+                if step.get("exit"):
+                    os._exit(0)
+threading.Thread(target=drive, daemon=True).start()
+say({"version": 1, "engine": "typescript", "link": "up"})
+for line in sys.stdin:
+    request = json.loads(line)
+    op = request["op"]
+    with open(log, "a") as out:
+        out.write(op + "\n")
+    if op == "ping":
+        ops = ["portfolio", "board", "transcript.slice"]
+        say({"id": request["id"], "result": {"runtime": "typescript", "protocol": {"version": 1, "operations": ops}}})
+        continue
+    effort = request.get("params", {}).get("effort")
+    reply = replies.get(f"{op} {effort}", replies.get(op))
+    answer = {"code": "operation_failed", "error": "fixture"} if reply is None else {"result": reply}
+    say({"version": 1, "id": request["id"], **answer})
+"#;
+
+struct Owner {
+    pipe: PathBuf,
+}
+
+impl Owner {
+    fn start(rt: &mut Runtime<Shell>, name: &str, replies: Value) -> Self {
+        let dir = std::env::temp_dir().join(format!("rune-fresh-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pipe = dir.join("pipe");
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.unwrap().success());
+        std::fs::write(dir.join("pipe.replies"), replies.to_string()).unwrap();
+        let relay = ["python3", "-c", RELAY, pipe.to_str().unwrap()].map(String::from);
+        rt.update(|s, _| {
+            s.connect(
+                vec![("local".into(), relay.to_vec())],
+                std::sync::Arc::new(|| {}),
+            );
+            s.sidebar.scope = None;
+        });
+        Self { pipe }
+    }
+
+    /// Hands the relay one step; it has the step when this returns.
+    fn step(&self, step: Value) {
+        let mut pipe = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&self.pipe)
+            .unwrap();
+        writeln!(pipe, "{step}").unwrap();
+    }
+
+    fn say(&self, frame: Value) {
+        let mut frame = frame;
+        frame["version"] = json!(1);
+        self.step(json!({"say": [frame]}));
+    }
+
+    fn asked(&self, op: &str) -> usize {
+        let log = std::fs::read_to_string(self.pipe.with_extension("log"));
+        let log = log.unwrap_or_default();
+        log.lines().filter(|line| *line == op).count()
+    }
+}
+
+impl Drop for Owner {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(self.pipe.parent().unwrap());
+    }
+}
+
+fn row(name: &str, inbox: Value) -> Value {
+    json!({"name": name, "effort": true, "live": true, "session": name, "inbox": inbox})
+}
+
+fn ask(id: &str) -> Value {
+    json!({"id": id, "kind": "ask", "block": "block:a", "title": "ASK a", "text": "Which port?",
+        "generation": id, "actionable": true})
+}
+
+fn done(id: &str) -> Value {
+    json!({"id": id, "kind": "done", "block": "block:a", "title": "DONE a", "text": "Finished.",
+        "generation": id})
+}
+
+fn stamp(sequence: u64) -> Value {
+    json!({"host": "local", "epoch": "one", "sequence": sequence, "observedAt": "2026-12-13T10:00:00Z"})
+}
+
+fn board(state: &str) -> Value {
+    json!({"name": "Atlas", "host": "local", "revision": stamp(1), "inbox": [], "blocks": [
+        {"id": "block:a", "name": "Worker a", "state": state, "role": "agent", "transcript": "t"},
+    ]})
+}
+
+fn replies() -> Value {
+    json!({
+        "portfolio": [row("Atlas", json!([]))],
+        "board Atlas": board("working"),
+        "transcript.slice": {"start": 0, "total": 1, "messages": [
+            {"id": "m", "role": "assistant", "text": "Kept line"},
+        ]},
+    })
+}
+
+fn a() -> Target {
+    Target::worker("local", "Atlas", "block:a")
+}
+
+/// A window with Atlas's worker open and its conversation read.
+fn opened(name: &str) -> (Runtime<Shell>, Owner) {
+    let mut rt = super::window_sized((1280.0, 800.0));
+    let owner = Owner::start(&mut rt, name, replies());
+    pump(&mut rt, "Atlas", |_| true);
+    let start = std::time::Instant::now();
+    while read(&mut rt, |s| s.nav.worker(&a()).is_none()) {
+        assert!(start.elapsed().as_secs() < 20, "never listed Atlas");
+        pump(&mut rt, "a frame", |_| true);
+    }
+    rt.update(|s, tx| s.open(a(), tx));
+    pump(&mut rt, "the conversation", |n| {
+        Value::from(n).to_string().contains("Kept line")
+    });
+    (rt, owner)
+}
+
+fn clickable(node: &Value) -> bool {
+    let actions = node["actions"].as_array();
+    actions.is_some_and(|all| all.iter().any(|action| action == "click"))
+}
+
+/// Polls until `done` holds of the window's state.
+fn until(rt: &mut Runtime<Shell>, what: &str, done: impl Fn(&Shell) -> bool) {
+    let start = std::time::Instant::now();
+    loop {
+        let mut met = false;
+        rt.update(|s, tx| {
+            s.poll(start.elapsed().as_secs_f64(), tx);
+            met = done(s);
+        });
+        rt.frame(0.0);
+        if met {
+            return;
+        }
+        assert!(start.elapsed().as_secs() < 20, "never saw {what}");
+        std::thread::yield_now();
+    }
+}
+
+#[test]
+fn an_effort_started_elsewhere_appears_notifies_counts_and_leaves() {
+    let (mut rt, owner) = opened("started");
+    // Its Board cannot be read, so only its summary says what it needs.
+    owner.step(json!({
+        "replies": {"portfolio": [row("Atlas", json!([])), row("Borealis", json!([]))]},
+        "say": [{"version": 1, "patch": {"summary": row("Borealis", json!([]))}}],
+    }));
+    until(&mut rt, "Borealis", |s| {
+        s.nav.session("local", "Borealis").is_some()
+    });
+    assert_eq!(read(&mut rt, |s| s.notes.badge), Some(0));
+
+    owner.say(json!({"patch": {"summary": row("Borealis", json!([ask("q1")]))}}));
+    until(&mut rt, "its question", |s| s.notes.badge == Some(1));
+    let queued = read(&mut rt, |s| s.notes.raised.clone());
+    assert_eq!(queued, [Target::worker("local", "Borealis", "block:a")]);
+    let listing = Target::session("local", "Borealis");
+    let waiting = read(&mut rt, |s| {
+        s.dashboard
+            .listing(&listing)
+            .map(|row| row.signals.actionable())
+    });
+    assert_eq!(waiting, Some(1), "project attention reads the same row");
+
+    let mut gone = row("Borealis", json!([]));
+    gone["live"] = json!(false);
+    owner.say(json!({"patch": {"summary": gone}}));
+    until(&mut rt, "Borealis ended", |s| {
+        s.nav.session("local", "Borealis").is_none()
+    });
+    assert_eq!(read(&mut rt, |s| s.notes.badge), Some(0));
+    assert!(
+        read(&mut rt, |s| s.nav.open_target() == Some(&a())),
+        "the open worker stays open"
+    );
+}
+
+#[test]
+fn a_plain_session_created_or_renamed_elsewhere_is_listed_after_rex_settles() {
+    let (mut rt, owner) = opened("plain");
+    let plain = |name: &str| json!({"name": name, "effort": false, "live": true, "session": name});
+    let before = owner.asked("portfolio");
+    let created = json!({"version": 1, "event": {"event": "session_created", "session": "s2"}});
+    owner.step(json!({
+        "replies": {"portfolio": [row("Atlas", json!([])), plain("scratch")]},
+        "say": [created, created, created],
+    }));
+    until(&mut rt, "scratch", |s| {
+        s.nav.session("local", "scratch").is_some()
+    });
+    assert_eq!(
+        owner.asked("portfolio"),
+        before + 1,
+        "a burst of events reads the list once"
+    );
+    owner.step(json!({
+        "replies": {"portfolio": [row("Atlas", json!([])), plain("renamed")]},
+        "say": [{"version": 1, "event": {"event": "session_label_changed", "session": "s2"}}],
+    }));
+    until(&mut rt, "the new name", |s| {
+        s.nav.session("local", "renamed").is_some() && s.nav.session("local", "scratch").is_none()
+    });
+}
+
+#[test]
+fn a_report_that_arrives_while_the_window_is_hidden_stays_unread_until_it_shows() {
+    let (mut rt, owner) = opened("hidden");
+    let unread = |s: &Shell| {
+        let session = s.nav.session("local", "Atlas").unwrap();
+        s.operator.unread_report(session, "block:a")
+    };
+    let report = |sequence: u64, items: Value| json!({"patch": {"effort": "Atlas", "fields": {"inbox": items}, "revision": stamp(sequence)}});
+    let reports = |n: usize| {
+        move |s: &Shell| {
+            s.nav
+                .session("local", "Atlas")
+                .is_some_and(|s| s.inbox.len() == n)
+        }
+    };
+    // Closing the window hides it: the app runs on, and nobody has read what comes meanwhile.
+    rt.set_live_visible(false);
+    owner.say(report(2, json!([done("r1")])));
+    until(&mut rt, "the report", reports(1));
+    assert!(read(&mut rt, unread));
+    assert_eq!(
+        read(&mut rt, |s| s.notes.raised.clone()),
+        [a()],
+        "the open worker's report notifies"
+    );
+    // Opening it by a link while still hidden reads nothing either.
+    rt.update(|s, tx| s.open(a(), tx));
+    assert!(read(&mut rt, unread));
+
+    rt.set_live_visible(true);
+    until(&mut rt, "it is read once visible", |s| !unread(s));
+    // Visible and open: read as it arrives, without a notification.
+    owner.say(report(3, json!([done("r1"), done("r2")])));
+    until(&mut rt, "the second report", reports(2));
+    assert!(!read(&mut rt, unread));
+    assert_eq!(
+        read(&mut rt, |s| s.notes.raised.clone()),
+        [a()],
+        "what the visible window has open does not notify"
+    );
+}
+
+#[test]
+fn rex_going_down_keeps_the_last_status_and_says_it_is_not_current() {
+    let (mut rt, owner) = opened("rex-down");
+    owner.say(json!({"engine": "typescript", "link": "down"}));
+    pump(&mut rt, "rex-down", |n| {
+        labelled(n, "conversation-status", "rex-down")
+    });
+    let nodes = tree(&rt);
+    let status = read(&mut rt, |s| {
+        let session = s.nav.session("local", "Atlas").unwrap();
+        session.status_of(&session.workers[0])
+    });
+    assert_eq!(
+        status,
+        crate::model::Status::Working,
+        "the last Board said so"
+    );
+    let notice = node(&nodes, &a().key("conversation-away")).expect("the notice");
+    assert_eq!(notice["role"], "alert");
+    assert!(
+        notice["description"]
+            .as_str()
+            .unwrap()
+            .contains("can't reach Rex")
+    );
+    assert!(node(&nodes, "sessions-error:local").is_some());
+    assert!(
+        node(&nodes, "sessions-retry:local").is_none(),
+        "Rex coming back reads it again"
+    );
+
+    owner.say(json!({"engine": "typescript", "link": "up"}));
+    pump(&mut rt, "Rex again", |n| {
+        labelled(n, "conversation-status", "working") && node(n, "sessions-error:local").is_none()
+    });
+}
+
+#[test]
+fn a_failed_list_read_shows_on_its_host_and_retry_clears_it() {
+    let (mut rt, owner) = opened("list-failed");
+    let created = json!({"version": 1, "event": {"event": "session_created", "session": "s2"}});
+    owner.step(json!({"replies": {"portfolio": null}, "say": [created]}));
+    pump(&mut rt, "the failure", |n| {
+        node(n, "sessions-error:local").is_some()
+    });
+    let nodes = tree(&rt);
+    let error = node(&nodes, "sessions-error:local").unwrap();
+    assert_eq!(error["role"], "alert");
+    assert_eq!(error["name"], "Could not list efforts on This Mac");
+    let retry = node(&nodes, "sessions-retry:local").unwrap();
+    assert!(clickable(&retry) && retry["name"] == "Retry");
+    assert!(
+        read(&mut rt, |s| s.nav.worker(&a()).is_some()),
+        "the last list stays"
+    );
+    let failed = owner.asked("portfolio");
+    // Polling on does not ask again by itself.
+    for _ in 0..20 {
+        pump(&mut rt, "a frame", |_| true);
+    }
+    assert_eq!(owner.asked("portfolio"), failed);
+
+    owner.step(json!({"replies": {"portfolio": [row("Atlas", json!([]))]}}));
+    act(&mut rt, "sessions-retry:local", Action::Click);
+    pump(&mut rt, "the list again", |n| {
+        node(n, "sessions-error:local").is_none()
+    });
+    assert_eq!(owner.asked("portfolio"), failed + 1);
+}
+
+#[test]
+fn a_host_drop_keeps_the_known_conversation_as_history() {
+    let (mut rt, owner) = opened("host-drop");
+    rt.update(|s, _| s.drafts.entry(a()).or_default().text = "half a thought".into());
+    std::fs::write(owner.pipe.with_extension("down"), "").unwrap();
+    owner.step(json!({"exit": true}));
+    pump(&mut rt, "the lost host", |n| {
+        labelled(n, "conversation-status", "host-unavailable")
+    });
+    let nodes = tree(&rt);
+    assert!(Value::from(nodes.clone()).to_string().contains("Kept line"));
+    assert!(node(&nodes, "link-error").is_none());
+    let notice = node(&nodes, &a().key("conversation-away")).expect("the notice");
+    assert!(
+        notice["description"]
+            .as_str()
+            .unwrap()
+            .contains("stopped answering")
+    );
+    assert_eq!(
+        node(&nodes, &a().key("composer")).unwrap()["value"],
+        "half a thought"
+    );
+    assert!(!clickable(&node(&nodes, &a().key("send")).unwrap()));
+    assert!(read(&mut rt, |s| s.send_blocked(&a()).is_some()));
+
+    // What the host never reported is still a link error, not an empty conversation.
+    rt.update(|s, tx| s.open(Target::worker("local", "Atlas", "block:z"), tx));
+    rt.frame(0.0);
+    assert!(node(&tree(&rt), "link-error").is_some());
+    rt.update(|s, tx| s.open(a(), tx));
+
+    std::fs::remove_file(owner.pipe.with_extension("down")).unwrap();
+    pump(&mut rt, "the host again", |n| {
+        labelled(n, "conversation-status", "working")
+            && node(n, &a().key("conversation-away")).is_none()
+    });
+}

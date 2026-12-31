@@ -65,6 +65,9 @@ pub struct Notes {
     wake: Option<rune::Waker>,
     /// The last permission status logged.
     logged: Option<Permission>,
+    /// Where each note queued so far leads: posting needs a Mac's permission.
+    #[cfg(test)]
+    pub raised: Vec<Target>,
 }
 
 struct Pending {
@@ -146,6 +149,8 @@ impl Notes {
                     body: item.text.clone(),
                     target: Some(target),
                 };
+                #[cfg(test)]
+                self.raised.extend(note.target.clone());
                 self.pending.push(Pending {
                     note: note.clone(),
                     generation: item.generation.clone(),
@@ -360,13 +365,19 @@ impl Notes {
     }
 }
 
-/// The `(host, effort)` whose Board `updates` carry, so their inboxes are observed once applied.
-pub fn boards(updates: &[Update]) -> Vec<(String, String)> {
+/// The `(host, effort)` whose inbox `updates` carry, in a Board or in the host's list, so each is
+/// observed once applied. A listed effort whose summary names no inbox is not known yet.
+pub fn inboxes(updates: &[Update]) -> Vec<(String, String)> {
     updates
         .iter()
-        .filter_map(|u| match u {
-            Update::Workers { host, session, .. } => Some((host.clone(), session.clone())),
-            _ => None,
+        .flat_map(|u| match u {
+            Update::Workers { host, session, .. } => vec![(host.clone(), session.clone())],
+            Update::Sessions { host, sessions } => sessions
+                .iter()
+                .filter(|row| row.live && row.signals.inbox.is_some())
+                .map(|row| (host.clone(), row.id.clone()))
+                .collect(),
+            _ => vec![],
         })
         .collect()
 }

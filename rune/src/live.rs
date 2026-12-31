@@ -32,7 +32,13 @@ pub struct Live {
     screen: Option<Screen>,
     /// When the screen was last asked for (the poll clock), `None` to ask at once.
     screen_at: Option<f64>,
+    /// Hosts whose Rex sessions changed, and when to read their list again (the poll clock).
+    settling: HashMap<String, f64>,
 }
+
+/// Rex reports a new session before the engine has listed it, so the list is read this long after
+/// the first report: the desktop's debounce (`rexConnection.ts`).
+const SETTLE_SECS: f64 = 0.3;
 
 struct Screen {
     target: Target,
@@ -199,6 +205,7 @@ impl Shell {
             journal: Ok(()),
             screen: None,
             screen_at: None,
+            settling: HashMap::new(),
         });
         live.apply(
             &mut self.nav,
@@ -268,20 +275,18 @@ impl Shell {
             journal,
             screen: None,
             screen_at: None,
+            settling: HashMap::new(),
         });
     }
 
     /// What would make the open worker's changes differ, as far as the window is told.
-    fn open_worker_state(&self) -> Option<(HostState, String, Option<String>, Option<String>)> {
-        let target = self.nav.open_target()?;
-        let worker = self.nav.worker(target)?;
-        let host = self.nav.hosts.iter().find(|(id, _)| *id == target.host)?.1;
-        Some((
-            host,
-            worker.state.clone(),
+    fn open_worker_state(&self) -> Option<[Option<String>; 3]> {
+        let worker = self.nav.worker(self.nav.open_target()?)?;
+        Some([
+            self.nav.status().map(str::to_owned),
             worker.since.clone(),
             worker.cwd.clone(),
-        ))
+        ])
     }
 
     /// Why the draft for `target` cannot be sent now, or `None` when it can.
@@ -445,7 +450,22 @@ impl Shell {
         if self.inspector.target().is_some() {
             tx.wake_after(std::time::Duration::from_secs(30));
         }
-        self.notes.visible = tx.window_visible();
+        for host in live.client.take_unsettled() {
+            live.settling.entry(host).or_insert(now + SETTLE_SECS);
+        }
+        let settled: Vec<String> = live
+            .settling
+            .extract_if(|_, at| now >= *at)
+            .map(|(host, _)| host)
+            .collect();
+        for host in settled {
+            updates.extend(live.client.refresh_portfolio(&host));
+        }
+        if let Some(at) = live.settling.values().copied().reduce(f64::min) {
+            tx.wake_after(std::time::Duration::from_secs_f64(at - now));
+        }
+        let shown =
+            !std::mem::replace(&mut self.notes.visible, tx.window_visible()) && self.notes.visible;
         // A host that cannot read screens says so once; asking again would only repeat it.
         if screen && !live.screen_unsupported() {
             let every = if tx.window_visible() { 0.25 } else { 1.0 };
@@ -464,6 +484,7 @@ impl Shell {
         // The same screen again, or the same failure, changes nothing to draw.
         let changed = updates.iter().any(|u| live.news(u));
         self.apply(updates);
+        let changed = changed | (shown && self.visit_open());
         let changed = if let Some(live) = &mut self.live
             && let Some(editor) = &mut live.connection_editor
         {
@@ -513,6 +534,13 @@ impl Shell {
         let Some(live) = &mut self.live else { return };
         self.inspector.refreshing_work(target.clone());
         let updates = live.client.refresh_board(target);
+        self.apply(updates);
+    }
+
+    /// Retry on a host's list that could not be read.
+    pub fn retry_list(&mut self, host: &str) {
+        let Some(live) = &mut self.live else { return };
+        let updates = live.client.refresh_portfolio(host);
         self.apply(updates);
     }
 
@@ -681,7 +709,7 @@ impl Shell {
         }
         let before = self.open_worker_state();
         let Some(live) = &mut self.live else { return };
-        let boards = notes::boards(&updates);
+        let inboxes = notes::inboxes(&updates);
         live.apply(&mut self.nav, updates);
         self.retire_batch_follow_up();
         self.settings_follow_efforts();
@@ -737,16 +765,21 @@ impl Shell {
             }
         }
         self.operator.retire(&done, &recorded);
-        // `ChatView`: looking at a worker reads its reports, also those that arrive while open.
-        // shortcut: read even while the window is hidden; check its visibility if Rune exposes it.
-        if let Some(open) = self.nav.open_target().cloned()
-            && let (Some(session), Some(worker)) =
-                (self.nav.session(&open.host, &open.session), &open.worker)
-        {
-            self.operator.visit(session, worker);
-        }
-        self.notify(&boards);
+        self.visit_open();
+        self.notify(&inboxes);
         self.update_badge();
+    }
+
+    /// `ChatView`: looking at a worker reads its reports, also those that arrive while it is
+    /// open. A window nobody can see reads nothing; the next poll that finds it visible does.
+    pub(crate) fn visit_open(&mut self) -> bool {
+        self.notes.visible
+            && self.nav.open_target().cloned().is_some_and(|open| {
+                match (self.nav.session(&open.host, &open.session), &open.worker) {
+                    (Some(session), Some(worker)) => self.operator.visit(session, worker),
+                    _ => false,
+                }
+            })
     }
 }
 
@@ -872,13 +905,12 @@ impl Live {
                         self.screen = None;
                         self.screen_at = None;
                     }
-                    // Without Rex the last board is history, so it must not read as current.
+                    // Without Rex the last Board is history: its workers keep the state it gave
+                    // them, and every view of the host says so.
                     if status == HostStatus::RexDown {
-                        for session in nav.sessions.iter_mut().filter(|s| s.host == host) {
-                            for worker in &mut session.workers {
-                                worker.state = "rex-down".into();
-                            }
-                        }
+                        nav.rex_down.insert(host);
+                    } else {
+                        nav.rex_down.remove(&host);
                     }
                 }
                 Update::Sessions { host, sessions } => {
@@ -890,10 +922,13 @@ impl Live {
                                 .session(&host, &row.id)
                                 .map(|s| s.workers.clone())
                                 .unwrap_or_default(),
-                            inbox: nav
-                                .session(&host, &row.id)
-                                .map(|s| s.inbox.clone())
-                                .unwrap_or_default(),
+                            // Its Board's inbox once that is read; until then the summary's, so
+                            // an effort nobody opened still notifies and counts.
+                            inbox: match (nav.session(&host, &row.id), row.signals.inbox) {
+                                (Some(s), _) if !s.workers.is_empty() => s.inbox.clone(),
+                                (_, Some(inbox)) => inbox,
+                                (s, None) => s.map(|s| s.inbox.clone()).unwrap_or_default(),
+                            },
                             host: host.clone(),
                             name: row
                                 .label

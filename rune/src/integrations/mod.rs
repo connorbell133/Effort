@@ -66,10 +66,10 @@ impl Shell {
         true
     }
 
-    /// Queues what is new in the inboxes of `boards`, just applied.
-    pub(crate) fn notify(&mut self, boards: &[(String, String)]) {
+    /// Queues what is new in the inboxes of `efforts`, just applied.
+    pub(crate) fn notify(&mut self, efforts: &[(String, String)]) {
         let open = self.nav.open_target();
-        for (host, effort) in boards {
+        for (host, effort) in efforts {
             if let Some(session) = self.nav.session(host, effort) {
                 self.notes.observe(session, open);
             }
