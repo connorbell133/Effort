@@ -58,6 +58,7 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     } else {
         &s.grain
     };
+    s.changes.shown.set(false); // Until `inspector_panel` is drawn.
     let mut shell = row()
         .key("effort-shell")
         .w_full()
@@ -4611,8 +4612,11 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
                 .child(surface),
         )
     };
+    s.changes.shown.set(true);
     let panel = col()
         .key(target.key("inspector"))
+        // What went unread while it was hidden is read now.
+        .on_mount(|_: &mut Shell, tx: &mut Tx| tx.request_poll())
         .w(width)
         .h_full()
         .shrink_by(0.0)

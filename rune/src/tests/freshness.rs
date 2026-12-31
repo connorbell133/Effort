@@ -550,6 +550,101 @@ fn quiet(rt: &mut Runtime<Shell>, owner: &Owner) {
     });
 }
 
+/// A `width` point window with worker a's conversation and changes read, and how many diffs that took.
+fn with_changes(name: &str, width: f32) -> (Runtime<Shell>, Owner, usize) {
+    let mut rt = super::window_sized((width, 900.0));
+    let mut answers = replies();
+    answers["offers"] = json!(["portfolio", "board", "transcript.slice", "block.diff"]);
+    answers["block.diff"] = json!({"status": "ready", "diff": {"source": "checkout", "files": []}});
+    let owner = Owner::start(&mut rt, name, answers);
+    until(&mut rt, "Atlas", |s| s.nav.worker(&a()).is_some());
+    rt.update(|s, tx| s.open(a(), tx));
+    until(&mut rt, "the conversation", |_| {
+        owner.asked("transcript.slice") > 0
+    });
+    quiet(&mut rt, &owner);
+    let asked = owner.asked("block.diff");
+    (rt, owner, asked)
+}
+
+/// Worker a's conversation changes `times` times, each read before the next.
+fn conversation_changes(rt: &mut Runtime<Shell>, owner: &Owner, times: usize) {
+    for _ in 0..times {
+        let slices = owner.asked("transcript.slice");
+        owner.say(json!({"event": {"event": "transcript.changed", "effort": "Atlas", "block": "block:a"}}));
+        until(rt, "the conversation again", |_| {
+            owner.asked("transcript.slice") > slices
+        });
+    }
+    quiet(rt, owner);
+}
+
+#[test]
+fn changes_are_read_only_while_the_workspace_panel_shows() {
+    let (mut rt, owner, asked) = with_changes("changes-hidden", 1440.0);
+    assert!(asked > 0);
+    // The Session tab polls as it mounts; this one does not.
+    rt.update(|s, _| s.panel = crate::Panel::Changes);
+    rt.frame(0.0);
+    // Every frame polls first, so after the one that shows the panel run only frames now due.
+    let at_once = |rt: &mut Runtime<Shell>| {
+        while rt.next_wake().is_some_and(|wait| wait.is_zero()) {
+            rt.frame(0.0);
+        }
+        assert!(!rt.state.changes.stale, "read as the panel shows");
+    };
+    let toggle = "right-panel-toggle";
+
+    act(&mut rt, toggle, Action::Click);
+    conversation_changes(&mut rt, &owner, 4);
+    assert_eq!(owner.asked("block.diff"), asked, "the panel is closed");
+    act(&mut rt, toggle, Action::Click);
+    at_once(&mut rt);
+    quiet(&mut rt, &owner);
+    assert_eq!(
+        owner.asked("block.diff"),
+        asked + 1,
+        "opening it reads once"
+    );
+
+    rt.update(|s, tx| s.open_settings("settings", tx));
+    rt.frame(0.0);
+    conversation_changes(&mut rt, &owner, 4);
+    assert_eq!(owner.asked("block.diff"), asked + 1, "Settings covers it");
+    rt.update(|s, tx| s.close_settings(tx));
+    rt.frame(0.0);
+    at_once(&mut rt);
+    quiet(&mut rt, &owner);
+    assert_eq!(
+        owner.asked("block.diff"),
+        asked + 2,
+        "closing it reads once"
+    );
+}
+
+#[test]
+fn a_narrow_windows_closed_sheet_reads_no_changes_until_it_opens() {
+    let (mut rt, owner, asked) = with_changes("changes-sheet", 700.0);
+    conversation_changes(&mut rt, &owner, 3);
+    assert_eq!((asked, owner.asked("block.diff")), (0, 0));
+    act(&mut rt, "right-panel-toggle", Action::Click);
+    quiet(&mut rt, &owner);
+    assert_eq!(owner.asked("block.diff"), 1);
+}
+
+#[test]
+fn dictation_reads_the_changed_files_once_while_the_panel_is_closed() {
+    let (mut rt, owner, asked) = with_changes("changes-mic", 700.0);
+    assert_eq!(asked, 0);
+    let _mic = super::speak(&mut rt, &a());
+    conversation_changes(&mut rt, &owner, 3);
+    assert_eq!(
+        owner.asked("block.diff"),
+        1,
+        "its file names are vocabulary"
+    );
+}
+
 #[test]
 fn a_reported_change_waits_for_the_changes_read_in_flight() {
     let mut rt = super::window_sized((1440.0, 900.0));

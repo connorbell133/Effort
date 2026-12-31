@@ -537,7 +537,14 @@ impl Shell {
         if live.client.take_followed() {
             self.changes.refresh();
         }
-        if self.changes.stale {
+        // Only while the panel shows, as `ChatRightPanel` holds it: each read is several git
+        // processes. A panel that shows later polls as it mounts. Dictation wants the changed
+        // files' names whether it shows or not, and any diff has them.
+        let dictating = || {
+            let target = self.nav.open_target();
+            self.changes.diff.is_none() && target.is_some_and(|t| self.mic.recording(t))
+        };
+        if self.changes.stale && (self.changes.shown.get() || dictating()) {
             let (asked, read) = live.client.read_diff(self.changes.recorded);
             self.changes.stale = !asked;
             updates.extend(read);

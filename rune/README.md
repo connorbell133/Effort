@@ -95,7 +95,7 @@ Archive, Sweep, Retire and Burst follow the effort's own host, this Mac or anoth
 
 ## Changes
 
-A live window's workspace panel adds **Changes** after Bursts, as `ChatRightPanel` does, once the open worker's `block.diff` names a source or a Jujutsu project. `src/changes/` holds it. The engine attributes and computes the diff; a configured host is asked through its relay as the desktop's `diff` call. The window reads it when the worker is opened, when that worker's board row, host or conversation changes, when the window gains focus, when the tab is opened and when the comparison changes. One read runs at a time, and changes that arrive meanwhile ask for one more. A reply is shown only for the worker and comparison now asked for.
+A live window's workspace panel adds **Changes** after Bursts, as `ChatRightPanel` does, once the open worker's `block.diff` names a source or a Jujutsu project. `src/changes/` holds it. The engine attributes and computes the diff; a configured host is asked through its relay as the desktop's `diff` call. The window reads it when the worker is opened, when that worker's board row, host or conversation changes, when the window gains focus, when the tab is opened and when the comparison changes. It is read only while the panel shows: what changes while the panel is closed or Settings covers it is read once, when it shows again. Dictation alone reads it with the panel closed, once, for the changed files' names. One read runs at a time, and changes that arrive meanwhile ask for one more. A reply is shown only for the worker and comparison now asked for.
 
 As in Effort, a Changes pick belongs to that worker: opening another worker returns to Session.
 

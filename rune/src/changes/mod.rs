@@ -12,6 +12,7 @@ mod tests;
 
 pub use view::{page_hunk, surface};
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -157,6 +158,8 @@ pub struct Changes {
     pub recorded: bool,
     /// The diff must be read (again).
     pub stale: bool,
+    /// The window as last drawn has the workspace panel in it, docked or as a sheet.
+    pub shown: Cell<bool>,
     pub open: HashSet<String>,
     pub split: bool,
     pub wrap: bool,
@@ -214,6 +217,7 @@ impl Changes {
                 target: Some(target.clone()),
                 filter_shown: self.filter.active(),
                 filter: std::mem::take(&mut self.filter),
+                shown: self.shown.take().into(),
                 ..Self::default()
             };
         }
