@@ -24,7 +24,7 @@ pub struct History {
     forward: Vec<Entry>,
     next: u64,
     /// Session folders opened or closed here, by session key (`Sidebar.tsx`'s `expanded`).
-    folders: std::collections::HashMap<String, bool>,
+    pub(crate) folders: std::collections::HashMap<String, bool>,
 }
 
 impl History {

@@ -14,11 +14,11 @@ mod tests;
 
 use std::path::PathBuf;
 
-use rune::{FileDialogOptions, Tx};
+use rune::{ClipboardContent, FileDialogOptions, Tx};
 
 use crate::Shell;
 use crate::model::{InboxKind, Navigator, Target};
-use attachments::Attachment;
+use attachments::{Attachment, paste_attaches};
 
 /// `needsYouTotal`: the questions and merge decisions still waiting, across every effort on
 /// every host. A completion report, and a merge decision whose readiness could not be refreshed,
@@ -54,17 +54,22 @@ impl Shell {
         let Some(clicked) = self.notes.take_clicked().pop() else {
             return false;
         };
-        rune_notify::bring_to_front();
+        // `open` also shows a window its close button hid, which AppKit alone would bring forward
+        // without Rune drawing it.
+        match crate::WINDOW.get() {
+            Some(window) => window.open(),
+            None => rune_notify::bring_to_front(),
+        }
         if let Some(target) = clicked {
             self.open(target, tx);
         }
         true
     }
 
-    /// Queues what is new in the inboxes of `boards`, just applied.
-    pub(crate) fn notify(&mut self, boards: &[(String, String)]) {
+    /// Queues what is new in the inboxes of `efforts`, just applied.
+    pub(crate) fn notify(&mut self, efforts: &[(String, String)]) {
         let open = self.nav.open_target();
-        for (host, effort) in boards {
+        for (host, effort) in efforts {
             if let Some(session) = self.nav.session(host, effort) {
                 self.notes.observe(session, open);
             }
@@ -114,6 +119,47 @@ impl Shell {
                 .refused
                 .insert(target.clone(), refused.join(" "));
         }
+    }
+
+    /// A paste into the draft for `target`, which macOS lets Effort read because the person asked
+    /// for it: copied files and a copied image attach, as the paperclip does. True when taken;
+    /// text, and anything a draft without a paperclip cannot take, pastes as text.
+    pub fn paste(&mut self, target: &Target, content: &ClipboardContent) -> bool {
+        if !self.can_attach(target) {
+            return false;
+        }
+        if paste_attaches(content.files(), content.text()) {
+            self.attach(target, content.files().to_vec());
+            return true;
+        }
+        let Some(image) = content
+            .image()
+            .filter(|_| content.files().is_empty() && content.text().is_empty())
+        else {
+            return false;
+        };
+        let list = self.attachments.entry(target.clone()).or_default();
+        let id = list.last().map_or(0, |a| a.id + 1);
+        let name = (1..)
+            .map(|n| match n {
+                1 => "image.png".to_owned(),
+                n => format!("image-{n}.png"),
+            })
+            .find(|name| list.iter().all(|a| a.name() != *name))
+            .expect("some number is free");
+        match Attachment::paste(id, name, image.png().into()) {
+            Ok(a) => list.push(a),
+            Err(why) => {
+                self.operator.refused.insert(target.clone(), why);
+            }
+        }
+        true
+    }
+
+    /// Files dropped on the composer for `target`; the caret goes to its draft.
+    pub fn drop_attachments(&mut self, target: &Target, files: &[PathBuf], tx: &mut Tx) {
+        self.attach(target, files.to_vec());
+        tx.focus(target.key("composer"), false);
     }
 
     pub fn detach(&mut self, target: &Target, id: u64) {

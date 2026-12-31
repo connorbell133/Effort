@@ -730,7 +730,8 @@ impl Shell {
                 self.provision.submission_adopt = None;
                 self.provision.receipt_problem = None;
                 if complete && let Some(live) = &mut self.live {
-                    live.client.refresh_portfolio(&host);
+                    let updates = live.client.refresh_portfolio(&host);
+                    self.apply(updates);
                 }
                 if let Some(target) = target {
                     if origin == self.nav.selection && same_add {

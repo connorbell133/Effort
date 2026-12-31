@@ -136,7 +136,7 @@ test("namesakes stay on their own owner, with ids and text as the owner wrote th
   // The owner's events come back under the names Rune asked by.
   attic.push({ patch: { effort: "Atlas", block: "block:a", fields: {} } });
   attic.push({ block: "block:a" });
-  assert.deepEqual((await b.until(f => f.patch)).patch, { effort: "Atlas" });
+  assert.deepEqual((await b.until(f => f.patch)).patch, { effort: "Atlas", block: "block:a", fields: {} });
   assert.deepEqual((await b.until(f => f.event)).event, { event: "transcript.changed", effort: "Atlas", block: "block:a" });
   assert.equal(a.frames.some(f => f.patch || f.event), false);
 });
@@ -602,4 +602,52 @@ test("the archived report is read only through the explicitly capable owner of t
   assert.equal((await a.ask("archived.report", request)).code, "unavailable");
   assert.equal(calls.length, 1);
   assert.ok(!attic.calls.some(([method]) => ["archived", "readFile"].includes(method)));
+});
+
+test("a Board's patches and an effort's summary cross whole, as their owner wrote them", { timeout: 5000 }, async t => {
+  const studio = await owner("studio");
+  t.after(() => studio.close());
+  const a = start("studio", studio);
+  t.after(() => a.end());
+  await a.greeted();
+  const revision = sequence => ({ host: "local", epoch: "one", sequence, observedAt: "2026-12-13T10:00:00Z" });
+  const project = JSON.stringify(["local", "/Users/x/a"]);
+  const home = {
+    name: "Atlas", host: "local", projectKey: project, revision: revision(1),
+    blocks: [{ id: "block:a", text: "mail me@studio", settings: { model: "m", effort: "high" } }],
+    actions: [{ effort: "Atlas", block: "block:a" }],
+  };
+  const patches = [
+    { effort: "Atlas", home, revision: revision(1) },
+    { effort: "Atlas", block: "block:a", fields: { predecessor: "block:b" }, revision: revision(2) },
+    { effort: "Atlas", prs: [{ n: 1, blocks: ["block:a"] }], revision: revision(3) },
+    { effort: "Atlas", fields: { at: "2026-12-13T10:00:01Z", owners: { "block:a": 1 } }, revision: revision(4) },
+    { summary: { name: "Borealis", effort: true, live: true, session: "Borealis", projectKey: project,
+      inbox: [{ id: "q", kind: "ask", block: "block:a" }] }, boardRevision: revision(5) },
+  ];
+  for (const patch of patches) studio.push({ patch });
+  await a.until(f => f.patch?.summary);
+  assert.deepEqual(a.frames.filter(f => f.patch).map(f => f.patch), patches);
+  // A summary is its own row: the list is not read again for it.
+  assert.equal(a.frames.some(f => f.event), false);
+});
+
+test("a list that changed on the host is announced once, after this side has read it", { timeout: 5000 }, async t => {
+  const studio = await owner("studio");
+  t.after(() => studio.close());
+  const a = start("studio", studio);
+  t.after(() => a.end());
+  await a.greeted();
+  const reads = () => studio.calls.filter(([method]) => method === "portfolio").length;
+  const announced = () => a.frames.filter(f => f.event?.event === "portfolio.changed").length;
+  // {}: a plain session came or went; the other is what the gateway's own service says.
+  for (const [i, change] of [{}, { host: "local", setup: true, portfolio: true }].entries()) {
+    const before = reads();
+    studio.push(change);
+    while (announced() <= i) await a.until(f => f.event && announced() > i);
+    // Whatever the first notice still causes comes before the answer to a later request.
+    await a.ask("board", { effort: "Atlas" });
+    assert.equal(reads(), before + 1);
+    assert.equal(announced(), i + 1);
+  }
 });

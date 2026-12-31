@@ -427,6 +427,18 @@ impl Client {
         self.reads.board_epoch(target)
     }
 
+    /// See [`Reads::earlier`].
+    pub fn earlier(&self, target: &Target) -> Option<super::Earlier> {
+        self.reads.earlier(target)
+    }
+
+    /// See [`Reads::read_earlier`].
+    pub fn read_earlier(&mut self) -> Vec<Update> {
+        let updates = self.reads.read_earlier();
+        self.flush();
+        updates
+    }
+
     /// See [`Reads::read_screen`].
     pub fn read_screen(&mut self) -> Vec<Update> {
         let updates = self.reads.read_screen();
@@ -609,9 +621,26 @@ impl Client {
         self.reads.submissions()
     }
 
-    pub fn refresh_portfolio(&mut self, host: &str) {
-        self.reads.refresh_portfolio(host);
+    /// See [`Reads::refresh_portfolio`].
+    pub fn refresh_portfolio(&mut self, host: &str) -> Vec<Update> {
+        let updates = self.reads.refresh_portfolio(host);
         self.flush();
+        updates
+    }
+
+    /// See [`Reads::has_board`].
+    pub fn has_board(&self, host: &str, session: &str) -> bool {
+        self.reads.has_board(host, session)
+    }
+
+    /// See [`Reads::list_error`].
+    pub fn list_error(&self, host: &str) -> Option<&str> {
+        self.reads.list_error(host)
+    }
+
+    /// See [`Reads::take_unsettled`].
+    pub fn take_unsettled(&mut self) -> Vec<String> {
+        self.reads.take_unsettled()
     }
 
     pub fn usable(&self, host: &str, op: &str, needs_rex: bool) -> Result<(), &'static str> {

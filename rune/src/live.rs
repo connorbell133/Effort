@@ -14,6 +14,7 @@ use crate::integrations::{attachments, notes};
 use crate::model::{
     Author, HostState, Line, Navigator, Selection, Session, SessionKind, Target, Worker,
 };
+use crate::operator::Sent;
 use crate::{Panel, Shell};
 
 pub struct Live {
@@ -30,8 +31,15 @@ pub struct Live {
     /// The open worker's screen, kept for the target it was read for.
     screen: Option<Screen>,
     /// When the screen was last asked for (the poll clock), `None` to ask at once.
-    screen_at: Option<f64>,
+    pub(crate) screen_at: Option<f64>,
+    /// Hosts whose Rex sessions changed, and when to read their list again (the poll clock).
+    settling: HashMap<String, f64>,
 }
+
+/// Rex reports a new session before the engine has listed it, so the list is read this long after
+/// the first report. The desktop waits as long, but after the last one (`changed`,
+/// `rexConnection.ts`); counted from the first, steady changes cannot hold the read back.
+const SETTLE_SECS: f64 = 0.3;
 
 struct Screen {
     target: Target,
@@ -198,6 +206,7 @@ impl Shell {
             journal: Ok(()),
             screen: None,
             screen_at: None,
+            settling: HashMap::new(),
         });
         live.apply(
             &mut self.nav,
@@ -206,6 +215,7 @@ impl Shell {
                 messages,
                 page: crate::engine::TranscriptPage {
                     records,
+                    start: 0,
                     whole: true,
                 },
             }],
@@ -251,7 +261,7 @@ impl Shell {
         }
         self.operator.use_marks(dir.join("inbox.json"));
         self.changes.use_filter(dir.join("changes-filter.json"));
-        self.sidebar.use_saved(dir.join("sidebar.json"));
+        self.use_saved_sidebar(dir.join("sidebar.json"));
         self.appearance.use_saved(dir.join("client-settings.json"));
         self.global_setup.load_reminders(self.appearance.saved());
         let notify = crate::settings::notifications::Prefs::read(self.appearance.saved());
@@ -266,20 +276,18 @@ impl Shell {
             journal,
             screen: None,
             screen_at: None,
+            settling: HashMap::new(),
         });
     }
 
     /// What would make the open worker's changes differ, as far as the window is told.
-    fn open_worker_state(&self) -> Option<(HostState, String, Option<String>, Option<String>)> {
-        let target = self.nav.open_target()?;
-        let worker = self.nav.worker(target)?;
-        let host = self.nav.hosts.iter().find(|(id, _)| *id == target.host)?.1;
-        Some((
-            host,
-            worker.state.clone(),
+    fn open_worker_state(&self) -> Option<[Option<String>; 3]> {
+        let worker = self.nav.worker(self.nav.open_target()?)?;
+        Some([
+            self.nav.status().map(str::to_owned),
             worker.since.clone(),
             worker.cwd.clone(),
-        ))
+        ])
     }
 
     /// Why the draft for `target` cannot be sent now, or `None` when it can.
@@ -344,7 +352,18 @@ impl Shell {
                     .insert(target.clone(), std::time::SystemTime::now());
                 self.operator.refused.remove(target);
                 self.operator.last_send.insert(target.clone(), id.clone());
-                self.operator.sent.insert(id, (target.clone(), text));
+                // Its own line comes after what the conversation holds now.
+                let after = live
+                    .transcript_pages
+                    .get(target)
+                    .map_or(0, |page| page.start + page.records.len());
+                self.operator.sent.push(Sent {
+                    id,
+                    target: target.clone(),
+                    text,
+                    after,
+                    at: std::time::SystemTime::now(),
+                });
             }
             Err(Rejected::Unconfirmed(_)) => {
                 self.operator.refused.insert(
@@ -388,7 +407,7 @@ impl Shell {
         if let Some(live) = &mut self.live
             && live.client.dismiss(id).is_ok()
         {
-            self.operator.sent.remove(id);
+            self.operator.sent.retain(|sent| sent.id != id);
         }
     }
 
@@ -417,6 +436,8 @@ impl Shell {
             .nav
             .open_target()
             .filter(|t| self.nav.worker(t).is_some_and(Worker::shows_screen))
+            // A host that is away or without Rex has no screen to read; its return reads it.
+            .filter(|t| self.nav.stale_reason(&t.host).is_none())
             // `BlockScreen` pauses while the live terminal covers it.
             .is_some_and(|t| !self.terminal_shown(t));
         let Some(live) = &mut self.live else {
@@ -433,7 +454,22 @@ impl Shell {
         if self.inspector.target().is_some() {
             tx.wake_after(std::time::Duration::from_secs(30));
         }
-        self.notes.visible = tx.window_visible();
+        for host in live.client.take_unsettled() {
+            live.settling.entry(host).or_insert(now + SETTLE_SECS);
+        }
+        let settled: Vec<String> = live
+            .settling
+            .extract_if(|_, at| now >= *at)
+            .map(|(host, _)| host)
+            .collect();
+        for host in settled {
+            updates.extend(live.client.refresh_portfolio(&host));
+        }
+        if let Some(at) = live.settling.values().copied().reduce(f64::min) {
+            tx.wake_after(std::time::Duration::from_secs_f64(at - now));
+        }
+        let shown =
+            !std::mem::replace(&mut self.notes.visible, tx.window_visible()) && self.notes.visible;
         // A host that cannot read screens says so once; asking again would only repeat it.
         if screen && !live.screen_unsupported() {
             let every = if tx.window_visible() { 0.25 } else { 1.0 };
@@ -449,9 +485,14 @@ impl Shell {
             self.changes.stale = !asked;
             updates.extend(read);
         }
+        crate::transcript_view::hold_reading(self, &updates, tx);
         // The same screen again, or the same failure, changes nothing to draw.
-        let changed = updates.iter().any(|u| live.news(u));
+        let changed = self
+            .live
+            .as_ref()
+            .is_some_and(|live| updates.iter().any(|u| live.news(u)));
         self.apply(updates);
+        let changed = changed | (shown && self.visit_open());
         let changed = if let Some(live) = &mut self.live
             && let Some(editor) = &mut live.connection_editor
         {
@@ -501,6 +542,13 @@ impl Shell {
         let Some(live) = &mut self.live else { return };
         self.inspector.refreshing_work(target.clone());
         let updates = live.client.refresh_board(target);
+        self.apply(updates);
+    }
+
+    /// Retry on a host's list that could not be read.
+    pub fn retry_list(&mut self, host: &str) {
+        let Some(live) = &mut self.live else { return };
+        let updates = live.client.refresh_portfolio(host);
         self.apply(updates);
     }
 
@@ -669,7 +717,7 @@ impl Shell {
         }
         let before = self.open_worker_state();
         let Some(live) = &mut self.live else { return };
-        let boards = notes::boards(&updates);
+        let inboxes = notes::inboxes(&updates);
         live.apply(&mut self.nav, updates);
         self.retire_batch_follow_up();
         self.settings_follow_efforts();
@@ -680,8 +728,20 @@ impl Shell {
         let Some(live) = &mut self.live else { return };
         // A send settles off screen: a refusal gives the text back to an empty draft, and a
         // delivered one leaves once the conversation shows it.
+        let recorded = self.operator.recorded(&live.transcript_pages, |id| {
+            let entry = live.client.submissions().iter().find(|e| e.id == id);
+            !entry.is_some_and(|e| {
+                matches!(
+                    e.state,
+                    State::Sending | State::Checking | State::Settled(_)
+                )
+            })
+        });
         let mut done = vec![];
-        for (id, (target, text)) in &self.operator.sent {
+        for (i, sent) in self.operator.sent.iter().enumerate() {
+            let Sent {
+                id, target, text, ..
+            } = sent;
             let state = live
                 .client
                 .submissions()
@@ -709,13 +769,10 @@ impl Shell {
                 // by its screen has no conversation to record it, so the receipt retires it.
                 // Its terminal text is never taken as an acknowledgement.
                 Some(State::Settled(_)) => {
-                    let shown = self.nav.worker(target).is_some_and(|w| {
-                        w.shows_screen()
-                            || w.output
-                                .iter()
-                                .any(|l| l.author == Author::You && l.text == *text)
-                    });
-                    if shown {
+                    if recorded[i].is_some()
+                        || sent.expired()
+                        || self.nav.worker(target).is_some_and(Worker::shows_screen)
+                    {
                         done.push(id.clone());
                     }
                 }
@@ -727,19 +784,22 @@ impl Shell {
                 Some(_) => {}
             }
         }
-        for id in done {
-            self.operator.sent.remove(&id);
-        }
-        // `ChatView`: looking at a worker reads its reports, also those that arrive while open.
-        // shortcut: read even while the window is hidden; check its visibility if Rune exposes it.
-        if let Some(open) = self.nav.open_target().cloned()
-            && let (Some(session), Some(worker)) =
-                (self.nav.session(&open.host, &open.session), &open.worker)
-        {
-            self.operator.visit(session, worker);
-        }
-        self.notify(&boards);
+        self.operator.retire(&done, &recorded);
+        self.visit_open();
+        self.notify(&inboxes);
         self.update_badge();
+    }
+
+    /// `ChatView`: looking at a worker reads its reports, also those that arrive while it is
+    /// open. A window nobody can see reads nothing; the next poll that finds it visible does.
+    pub(crate) fn visit_open(&mut self) -> bool {
+        self.notes.visible
+            && self.nav.open_target().cloned().is_some_and(|open| {
+                match (self.nav.session(&open.host, &open.session), &open.worker) {
+                    (Some(session), Some(worker)) => self.operator.visit(session, worker),
+                    _ => false,
+                }
+            })
     }
 }
 
@@ -860,18 +920,18 @@ impl Live {
                             *at = state;
                         }
                     }
-                    // What the host offers is negotiated afresh: ask for its screen again.
-                    if self.screen.as_ref().is_some_and(|s| s.target.host == host) {
-                        self.screen = None;
+                    // What the host offers is negotiated afresh: ask for its screen again, and
+                    // keep the last one until it answers.
+                    if let Some(screen) = self.screen.as_mut().filter(|s| s.target.host == host) {
+                        screen.error = None;
                         self.screen_at = None;
                     }
-                    // Without Rex the last board is history, so it must not read as current.
+                    // Without Rex the last Board is history: its workers keep the state it gave
+                    // them, and every view of the host says so.
                     if status == HostStatus::RexDown {
-                        for session in nav.sessions.iter_mut().filter(|s| s.host == host) {
-                            for worker in &mut session.workers {
-                                worker.state = "rex-down".into();
-                            }
-                        }
+                        nav.rex_down.insert(host);
+                    } else {
+                        nav.rex_down.remove(&host);
                     }
                 }
                 Update::Sessions { host, sessions } => {
@@ -883,10 +943,15 @@ impl Live {
                                 .session(&host, &row.id)
                                 .map(|s| s.workers.clone())
                                 .unwrap_or_default(),
-                            inbox: nav
-                                .session(&host, &row.id)
-                                .map(|s| s.inbox.clone())
-                                .unwrap_or_default(),
+                            // Its Board's inbox while that is current; else the summary's, so an
+                            // effort whose Board is not read still notifies and counts.
+                            inbox: match (nav.session(&host, &row.id), row.signals.inbox) {
+                                (Some(s), _) if self.client.has_board(&host, &row.id) => {
+                                    s.inbox.clone()
+                                }
+                                (_, Some(inbox)) => inbox,
+                                (s, None) => s.map(|s| s.inbox.clone()).unwrap_or_default(),
+                            },
                             host: host.clone(),
                             name: row
                                 .label

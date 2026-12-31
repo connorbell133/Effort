@@ -7,6 +7,7 @@
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 /// `MAX_UPLOAD_BYTES`: the largest file one upload takes.
@@ -21,6 +22,15 @@ pub struct Attachment {
     pub source: PathBuf,
     pub size: u64,
     pub saved: Option<PathBuf>,
+    /// A pasted image has no file: its PNG is held here until a send writes it.
+    pub pasted: Option<Arc<[u8]>>,
+}
+
+fn too_large(name: &str) -> String {
+    format!(
+        "Files over {} cannot be attached: {name}.",
+        format_size(MAX_UPLOAD_BYTES)
+    )
 }
 
 impl Attachment {
@@ -32,16 +42,28 @@ impl Attachment {
             return Err(format!("{name} is not a file."));
         }
         if meta.len() > MAX_UPLOAD_BYTES {
-            return Err(format!(
-                "Files over {} cannot be attached: {name}.",
-                format_size(MAX_UPLOAD_BYTES)
-            ));
+            return Err(too_large(&name));
         }
         Ok(Self {
             id,
             source,
             size: meta.len(),
             saved: None,
+            pasted: None,
+        })
+    }
+
+    /// An image pasted into the draft, named as Chromium names one, or why it is refused.
+    pub fn paste(id: u64, name: String, png: Arc<[u8]>) -> Result<Self, String> {
+        if png.len() as u64 > MAX_UPLOAD_BYTES {
+            return Err(too_large(&name));
+        }
+        Ok(Self {
+            id,
+            source: name.into(),
+            size: png.len() as u64,
+            saved: None,
+            pasted: Some(png),
         })
     }
 
@@ -133,7 +155,10 @@ pub fn save(
         io::ErrorKind::NotFound => format!("{name} is no longer available."),
         kind => format!("{name} cannot be read ({kind})."),
     };
-    let bytes = fs::read(&a.source).map_err(unavailable)?;
+    let bytes = match &a.pasted {
+        Some(png) => png.to_vec(),
+        None => fs::read(&a.source).map_err(unavailable)?,
+    };
     if bytes.len() as u64 > MAX_UPLOAD_BYTES {
         return Err(format!("{name}: larger than {} MB", MAX_UPLOAD_BYTES >> 20));
     }
@@ -196,6 +221,17 @@ pub fn compose_message(text: &str, paths: &[PathBuf]) -> String {
         .filter(|l| !l.is_empty())
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// `pasteAttaches`: a paste attaches its files when it has no text, or text that only names them
+/// (a Finder copy). Some sources write the paths themselves as that text.
+pub fn paste_attaches(files: &[PathBuf], text: &str) -> bool {
+    !files.is_empty()
+        && text.lines().filter(|line| !line.is_empty()).all(|line| {
+            files
+                .iter()
+                .any(|f| f.as_os_str() == line || file_name(f) == line)
+        })
 }
 
 /// `formatSize`: KB rounded up, MB with one decimal.

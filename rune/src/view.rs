@@ -13,8 +13,8 @@ use rune::{
     text, text_input,
 };
 
-use crate::components::icon_button;
 pub(crate) use crate::components::{harness_mark, harness_name, small_button};
+use crate::components::{icon_button, load_error};
 use crate::engine::recovery::State;
 use crate::fixture::Presentation;
 use crate::integrations::attachments::{Attachment, format_size};
@@ -1219,6 +1219,9 @@ fn sidebar_list(s: &Shell, p: &Palette) -> El {
         list = list.child(project_shortcut_row(s, project, &name, lead, p));
     }
     let hosts = s.sidebar_hosts(&filtered);
+    for (host, _) in &s.nav.hosts {
+        list = list.children(list_error(s, host, p));
+    }
     for host in &hosts {
         let sessions: Vec<&Session> = filtered
             .iter()
@@ -1290,6 +1293,40 @@ fn sidebar_list(s: &Shell, p: &Palette) -> El {
         );
     }
     list
+}
+
+/// `LoadError title="Could not list efforts"`: why one host's list may be out of date, over the
+/// rows it last sent. A host that is away has its shelf's dot and its own pages' notice instead.
+fn list_error(s: &Shell, host: &str, p: &Palette) -> Option<El> {
+    let live = s.live.as_ref()?;
+    if s.nav.away(host) {
+        return None;
+    }
+    let at = host_label(host);
+    let (why, retry) = match live.client.list_error(host) {
+        Some("ambiguous_session") => (
+            "Several sessions share a name there, so they are left out. Rename them, then retry."
+                .to_owned(),
+            true,
+        ),
+        Some(code) => (format!("The list could not be read ({code})."), true),
+        // It is read again by itself as soon as Rex answers.
+        None => (s.nav.stale_reason(host)?, false),
+    };
+    let retry = retry.then(|| {
+        let host = host.to_owned();
+        small_button(
+            host_key("sessions-retry", &host),
+            "Retry",
+            format!("Reads the efforts and sessions on host {host} again."),
+            None,
+            p,
+        )
+        .press_on_return()
+        .on_press(move |s: &mut Shell, _: &mut Tx| s.retry_list(&host))
+    });
+    let title = format!("Could not list efforts on {at}");
+    Some(load_error(host_key("sessions-error", host), title, why, retry, p).mb(8.0))
 }
 
 /// A host shelf (`CollapsibleSectionHeader tone="muted"`, `mx-0.5 h-8`).
@@ -2815,6 +2852,14 @@ fn conversation(s: &Shell, docked: bool, inset: f32, window: f32, zoom: f32, p: 
                     if s.terminal_shown(target) {
                         return pane.child(crate::terminal::view::surface(s, target, worker, p));
                     }
+                    // The renderer keeps the conversation it holds when its host cannot be read.
+                    let pane = pane.children(s.nav.stale_reason(&target.host).map(|why| {
+                        let title = format!("Showing the last conversation with {}", worker.name);
+                        row().px(theme::CHAT_LANE_INSET).pt(8.0).child(
+                            load_error(target.key("conversation-away"), title, why, None, p)
+                                .grow(1.0),
+                        )
+                    }));
                     let body = if s.live.is_some() && worker.shows_screen() {
                         screen(s, target, session, worker, p)
                     } else {
@@ -3251,7 +3296,7 @@ fn transcript(
     lane = deliveries(s, target, worker, lane, p);
     // An unreported worker state has no status line in the renderer. Even an empty
     // padded row would move all bottom-aligned transcript content above the composer.
-    if !worker.state.is_empty() {
+    if s.nav.status().is_some_and(|state| !state.is_empty()) {
         lane = lane.child(status(s, p));
     }
     let lane = crate::transcript_view::watch_scrollbar(lane, target);
@@ -3270,6 +3315,7 @@ fn transcript(
             stick_bottom: !s.scroll.contains_key(target),
         })
         .child(row().h(24.0)) // --workspace-titlebar-scroll-fade-height
+        .children(crate::transcript_view::earlier(s, target, worker, p))
         .child(lane)
         // ChatView's composer overlay adds pt-1.5 sm:pt-2 (6/8 pt), and
         // MessagesTimeline's footer adds h-3 sm:h-4 (12/16 pt). The native
@@ -3280,7 +3326,7 @@ fn transcript(
         log = log
             .on_mount(move |_: &mut Shell, tx: &mut Tx| tx.scroll_to_instant(key.clone(), 0.0, y));
     }
-    crate::transcript_view::watch_scrollbar(log, target)
+    crate::transcript_view::watch_scrollbar(crate::transcript_view::read_back(log), target)
 }
 
 /// `BlockScreen`, which `ChatView` shows for a worker with no conversation: its state, role and
@@ -3289,11 +3335,11 @@ fn transcript(
 /// This window's unsettled sends stay under it, so a lost reply can still be checked here.
 fn screen(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &Palette) -> El {
     let (text_now, error) = s.screen(target);
-    let state = if worker.state.is_empty() {
-        "idle"
-    } else {
-        worker.state.as_str()
-    };
+    let state = s
+        .nav
+        .status()
+        .filter(|state| !state.is_empty())
+        .unwrap_or("idle");
     let said = match &worker.role {
         Some(role) => format!("{state} · {role}"),
         None => state.to_owned(),
@@ -3361,6 +3407,8 @@ fn screen(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &Pa
         .child(
             text(text_now.unwrap_or(if error.is_some() {
                 ""
+            } else if s.nav.stale_reason(&target.host).is_some() {
+                "This screen has not been read."
             } else {
                 "Reading the screen…"
             }))
@@ -3448,8 +3496,9 @@ fn deliveries(s: &Shell, target: &Target, worker: &Worker, mut lane: El, p: &Pal
         let sent = s
             .operator
             .sent
-            .get(&entry.id)
-            .map(|(_, text)| text.as_str());
+            .iter()
+            .find(|sent| sent.id == entry.id)
+            .map(|sent| sent.text.as_str());
         let (label, line) = match &entry.state {
             State::Settled(_) if sent.is_some() => (
                 "Sent",
@@ -3573,6 +3622,10 @@ fn composer(
             let target = target.clone();
             move |s: &mut Shell, event: &KeyEvent, tx: &mut Tx| s.composer_key(&target, event, tx)
         })
+        .on_input_paste({
+            let target = target.clone();
+            move |s: &mut Shell, content, _: &mut Tx| s.paste(&target, content)
+        })
         // Return sends, Shift+Return starts a new line, as in `ChatComposer`. While the mic
         // records, Return stops it instead (`DictateButton`); while macOS asks for the
         // microphone, it does nothing. Neither sends.
@@ -3653,9 +3706,26 @@ fn composer(
                 }
             }
         })
+        // A drop takes what the paperclip takes, where the paperclip is.
+        .on_drop_files({
+            let target = target.clone();
+            move |s: &mut Shell, files, tx: &mut Tx| s.drop_attachments(&target, files, tx)
+        })
+        .accepts_drag({
+            let target = target.clone();
+            move |s: &Shell, _| s.can_attach(&target)
+        })
+        .on_drop_hover({
+            let target = target.clone();
+            move |s: &mut Shell, over, _: &mut Tx| s.drop_over = over.then(|| target.clone())
+        })
         .w_full()
         .radius(16.0)
-        .fill(p.composer)
+        .fill(if s.drop_over.as_ref() == Some(target) {
+            theme::over(p.accent, 0.6, p.composer) // bg-accent/60 while files are over it
+        } else {
+            p.composer
+        })
         .border(1.0, p.composer_outline)
         .padding(1.0)
         // body: px-4 pt-4 pb-2, less the textarea's -m-1
@@ -4053,9 +4123,11 @@ fn attachment_rows(target: &Target, attached: &[Attachment], p: &Palette) -> El 
                     .key(item_key("attachment-remove", &target, &id.to_string()))
                     .role("button")
                     .label(format!("Remove {name}"))
-                    .description(
-                        "Takes this file out of the draft. The file itself stays where it is.",
-                    )
+                    .description(if a.pasted.is_some() {
+                        "Takes this pasted image out of the draft."
+                    } else {
+                        "Takes this file out of the draft. The file itself stays where it is."
+                    })
                     .focusable(true)
                     .focus_ring(2.0, -2.0, p.ring)
                     .hover_fill(p.accent)
@@ -4065,11 +4137,10 @@ fn attachment_rows(target: &Target, attached: &[Attachment], p: &Palette) -> El 
                 .key(item_key("attachment", target, &id.to_string()))
                 .role("listitem")
                 .label(name.clone())
-                .description(format!(
-                    "{} from {}",
-                    format_size(a.size),
-                    a.source.display()
-                ))
+                .description(match &a.pasted {
+                    Some(_) => format!("{} pasted image", format_size(a.size)),
+                    None => format!("{} from {}", format_size(a.size), a.source.display()),
+                })
                 .gap(8.0)
                 .py(4.0)
                 .center_y()

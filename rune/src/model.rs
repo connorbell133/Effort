@@ -3,6 +3,7 @@
 //! Pure and toolkit-free. The engine owns identity; this module only resolves a
 //! host-qualified [`Target`] against what the board reported and never matches by name.
 
+use std::collections::HashSet;
 use std::fmt;
 
 #[path = "model/transcript_tool.rs"]
@@ -388,6 +389,8 @@ pub struct Navigator {
     pub hosts: Vec<(String, HostState)>,
     pub sessions: Vec<Session>,
     pub selection: Selection,
+    /// Hosts whose engine answers but cannot reach Rex: their sessions are as last observed.
+    pub rex_down: HashSet<String>,
 }
 
 impl Navigator {
@@ -396,6 +399,7 @@ impl Navigator {
             hosts,
             sessions,
             selection: Selection::None,
+            rex_down: HashSet::new(),
         }
     }
 
@@ -418,20 +422,44 @@ impl Navigator {
     }
 
     /// Checks a target against the host inventory first, so an unreachable host is never
-    /// reported as a missing session.
+    /// reported as a missing session. What the host reported before it went away still opens, as
+    /// history ([`Navigator::away`]).
     pub fn resolve(&self, target: &Target) -> Result<(), LinkError> {
-        match self.hosts.iter().find(|(id, _)| *id == target.host) {
+        let missing = match self.hosts.iter().find(|(id, _)| *id == target.host) {
             None => return Err(LinkError::HostNotFound),
-            Some((_, HostState::Unavailable)) => return Err(LinkError::HostUnavailable),
-            Some((_, HostState::Available)) => {}
-        }
+            Some((_, HostState::Unavailable)) => Some(LinkError::HostUnavailable),
+            Some((_, HostState::Available)) => None,
+        };
         if self.session(&target.host, &target.session).is_none() {
-            return Err(LinkError::SessionNotFound);
+            return Err(missing.unwrap_or(LinkError::SessionNotFound));
         }
         if target.worker.is_some() && self.worker(target).is_none() {
-            return Err(LinkError::WorkerNotFound);
+            return Err(missing.unwrap_or(LinkError::WorkerNotFound));
         }
         Ok(())
+    }
+
+    /// Whether `host` is configured but not answering.
+    pub fn away(&self, host: &str) -> bool {
+        self.hosts
+            .iter()
+            .any(|(id, state)| id == host && *state == HostState::Unavailable)
+    }
+
+    /// Why what `host` reported may be out of date, as the gateway words it; `None` while the
+    /// host answers and reaches Rex.
+    pub fn stale_reason(&self, host: &str) -> Option<String> {
+        if self.away(host) {
+            Some(format!(
+                "Host {host} stopped answering. Nothing here is current until it is back."
+            ))
+        } else {
+            self.rex_down.contains(host).then(|| {
+                format!(
+                    "The Effort engine on host {host} can't reach Rex. Open Rex there; this updates when it answers."
+                )
+            })
+        }
     }
 
     pub fn open(&mut self, target: Target) {
@@ -448,7 +476,8 @@ impl Navigator {
         }
     }
 
-    /// The selected worker's state, or the link error. A session alone has none. The effort's
+    /// The selected worker's state, or what keeps it from being current: the host's state, or
+    /// the link error. A session alone has none. The effort's
     /// status (Needs you and the rest) shows on the worker's rows, as in the renderer.
     pub fn status(&self) -> Option<&str> {
         match &self.selection {
@@ -456,7 +485,15 @@ impl Navigator {
             | Selection::Project(..)
             | Selection::NewEffort(_)
             | Selection::AddProject => None,
-            Selection::Open(target) => self.worker(target).map(|w| w.state.as_str()),
+            Selection::Open(target) => self.worker(target).map(|w| {
+                if self.away(&target.host) {
+                    LinkError::HostUnavailable.code()
+                } else if self.rex_down.contains(&target.host) {
+                    "rex-down"
+                } else {
+                    w.state.as_str()
+                }
+            }),
             Selection::Unresolved(_, error) => Some(error.code()),
         }
     }

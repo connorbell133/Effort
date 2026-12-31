@@ -15,6 +15,11 @@ const CODE: TextStyle = TextStyle::new(11.0, 400.0).lh(17.0).family(Family::Mono
 
 /// The tab's surface for the open worker.
 pub fn surface(s: &Shell, target: &Target, p: &Palette) -> El {
+    if s.nav.away(&target.host) {
+        // A diff names files a person may act on, so none is shown for a host that is away.
+        let line = format!("Changes are read again when host {} is back.", target.host);
+        return col().child(centered(target.key("inspector-away"), &line, p));
+    }
     let changes = &s.changes;
     let worker = s.nav.worker(target).map_or("", |w| w.name.as_str());
     let to = format!("{worker} in {} on host {}", target.session, target.host);
