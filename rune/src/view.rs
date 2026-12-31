@@ -3622,6 +3622,10 @@ fn composer(
             let target = target.clone();
             move |s: &mut Shell, event: &KeyEvent, tx: &mut Tx| s.composer_key(&target, event, tx)
         })
+        .on_input_paste({
+            let target = target.clone();
+            move |s: &mut Shell, content, _: &mut Tx| s.paste(&target, content)
+        })
         // Return sends, Shift+Return starts a new line, as in `ChatComposer`. While the mic
         // records, Return stops it instead (`DictateButton`); while macOS asks for the
         // microphone, it does nothing. Neither sends.
@@ -3702,9 +3706,26 @@ fn composer(
                 }
             }
         })
+        // A drop takes what the paperclip takes, where the paperclip is.
+        .on_drop_files({
+            let target = target.clone();
+            move |s: &mut Shell, files, tx: &mut Tx| s.drop_attachments(&target, files, tx)
+        })
+        .accepts_drag({
+            let target = target.clone();
+            move |s: &Shell, _| s.can_attach(&target)
+        })
+        .on_drop_hover({
+            let target = target.clone();
+            move |s: &mut Shell, over, _: &mut Tx| s.drop_over = over.then(|| target.clone())
+        })
         .w_full()
         .radius(16.0)
-        .fill(p.composer)
+        .fill(if s.drop_over.as_ref() == Some(target) {
+            theme::over(p.accent, 0.6, p.composer) // bg-accent/60 while files are over it
+        } else {
+            p.composer
+        })
         .border(1.0, p.composer_outline)
         .padding(1.0)
         // body: px-4 pt-4 pb-2, less the textarea's -m-1
@@ -4102,9 +4123,11 @@ fn attachment_rows(target: &Target, attached: &[Attachment], p: &Palette) -> El 
                     .key(item_key("attachment-remove", &target, &id.to_string()))
                     .role("button")
                     .label(format!("Remove {name}"))
-                    .description(
-                        "Takes this file out of the draft. The file itself stays where it is.",
-                    )
+                    .description(if a.pasted.is_some() {
+                        "Takes this pasted image out of the draft."
+                    } else {
+                        "Takes this file out of the draft. The file itself stays where it is."
+                    })
                     .focusable(true)
                     .focus_ring(2.0, -2.0, p.ring)
                     .hover_fill(p.accent)
@@ -4114,11 +4137,10 @@ fn attachment_rows(target: &Target, attached: &[Attachment], p: &Palette) -> El 
                 .key(item_key("attachment", target, &id.to_string()))
                 .role("listitem")
                 .label(name.clone())
-                .description(format!(
-                    "{} from {}",
-                    format_size(a.size),
-                    a.source.display()
-                ))
+                .description(match &a.pasted {
+                    Some(_) => format!("{} pasted image", format_size(a.size)),
+                    None => format!("{} from {}", format_size(a.size), a.source.display()),
+                })
                 .gap(8.0)
                 .py(4.0)
                 .center_y()

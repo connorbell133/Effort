@@ -76,6 +76,8 @@ pub struct Shell {
     notes: integrations::notes::Notes,
     /// The files attached to each draft, sent with it.
     attachments: HashMap<Target, Vec<integrations::attachments::Attachment>>,
+    /// The composer a drag of files is over.
+    drop_over: Option<Target>,
     /// The composer's mic: the installed app's transcriber and the recording.
     mic: integrations::mic::Mic,
     /// Each session's dashboard: Boards by host and effort, folds and the archive preview.
@@ -144,6 +146,7 @@ impl Shell {
             operator: operator::Operator::default(),
             notes: Default::default(),
             attachments: HashMap::new(),
+            drop_over: None,
             mic: Default::default(),
             dashboard: dashboard::Dashboard::from_fixture(),
             settings: None,

@@ -3804,6 +3804,7 @@ fn the_dashboard_shows_owners_and_binds_archive_to_its_preview() {
     }));
 }
 
+mod attachments;
 mod control_operability;
 mod conversation;
 mod freshness;
