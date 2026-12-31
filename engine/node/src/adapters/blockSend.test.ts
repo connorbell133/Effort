@@ -79,7 +79,7 @@ test("typing over someone's unsent text is refused before the work advances; a n
 
   // The harness's own server takes these, so the terminal's draft is left as it is.
   native.mock.mockImplementation(async () => true);
-  readiness.mock.mockImplementation(async () => "ready");
+  readiness.mock.mockImplementation(async () => "ready" as const);
   await codex.send(effort, block, text);
   const binding = { ...target, session: "thread-a", kind: "codex" } as const;
   await fixture({ ...overrides, leadBinding: async () => binding }).send(effort, block, text, binding);
