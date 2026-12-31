@@ -88,12 +88,14 @@ launch and wire behavior those interfaces cover.
 
 ### Runtime identity metadata
 
-Publish any new implementation name or build version as optional installation
-metadata, for example in the engine's artifact manifest. Package and
-diagnostic tooling can read it independently of the running connection.
-Launch and negotiation accept packages without this metadata. Keep the v1
-greeting and ping reply unchanged, including both `typescript` tags. Select
-compatible wire operations from the advertised protocol version and names.
+Publish any new implementation name or build version as optional metadata: in
+the engine's artifact manifest, and in the ping reply's `result.implementation`
+and `result.build`. `build` may carry the desktop `release` and source
+`revision` the running engine was built from, for people and diagnostic
+tooling. Launch and negotiation accept packages and owners without this
+metadata. Keep the rest of the v1 greeting and ping reply unchanged, including
+both `typescript` tags. Select compatible wire operations from the advertised
+protocol version and names, never from the build.
 
 ## Events and recovery
 
