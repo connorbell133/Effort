@@ -18,6 +18,7 @@ use super::connections::{
     editing::{self, Scope},
 };
 use super::connections::{Inventory, Selector};
+use super::identity::{Found, Owner, Upgrade};
 use super::recovery::{self, Rejected, Store, Submission};
 use super::{ConnectionState, ConnectionStatus, HostStatus, Reads, Update};
 use crate::model::Target;
@@ -30,6 +31,8 @@ enum Incoming {
         connection: Arc<Connection>,
         event: RelayEvent,
     },
+    /// What this Mac says about the owner with this process.
+    Found(Option<u32>, Found),
     /// The journal writer made this generation durable, or failed to.
     Saved(u64, bool),
 }
@@ -54,6 +57,8 @@ pub struct Client {
     incoming: Receiver<Incoming>,
     connections: HashMap<String, Arc<Connection>>,
     peers: Option<Peers>,
+    /// What this Mac says about the local owner, once read for this connection.
+    found: Option<Found>,
     /// For the journal writer's reports: the same queue and wake the relays use.
     report: Sender<Incoming>,
     wake: Arc<dyn Fn() + Send + Sync>,
@@ -121,6 +126,7 @@ impl Client {
             incoming,
             connections: HashMap::new(),
             peers: None,
+            found: None,
             report: send,
             wake,
         };
@@ -620,7 +626,7 @@ impl Client {
 
     /// Local port features require the owner to advertise their private capability contracts.
     /// A connected older owner can still serve the Board, so link health alone cannot establish compatibility.
-    pub fn local_owner_needs_upgrade(&self) -> bool {
+    fn local_owner_needs_upgrade(&self) -> bool {
         const PORT_CAPABILITIES: [&str; 5] = [
             "hosts.connections.read",
             "handoff.snapshot",
@@ -638,6 +644,37 @@ impl Client {
                     .iter()
                     .any(|op| !link.operations.iter().any(|item| item == op)))
         })
+    }
+
+    /// What fixes a connected engine that is too old for this preview.
+    pub fn local_owner_upgrade(&self) -> Option<Upgrade> {
+        self.local_owner_needs_upgrade().then(|| {
+            Upgrade::new(
+                self.owner().unwrap_or(&Owner::default()),
+                self.found.as_ref(),
+            )
+        })
+    }
+
+    /// The local engine this window is connected to.
+    pub fn owner(&self) -> Option<&Owner> {
+        self.reads.links.get("local")?.owner.as_ref()
+    }
+
+    pub fn owner_found(&self) -> Option<&Found> {
+        self.found.as_ref()
+    }
+
+    /// Asks this Mac about the owner that just answered. Reading a process and a file may be slow.
+    fn find_owner(&self) {
+        let pid = self.owner().and_then(|owner| owner.pid);
+        let (report, wake) = (self.report.clone(), self.wake.clone());
+        thread::spawn(move || {
+            let found = Found::read(pid, super::installed::desktop_app());
+            if report.send(Incoming::Found(pid, found)).is_ok() {
+                wake();
+            }
+        });
     }
 
     pub fn offers(&self, host: &str, op: &str) -> bool {
@@ -700,6 +737,9 @@ impl Client {
                     RelayEvent::Line(line) => self.reads.line(&host, &line),
                     RelayEvent::Closed => {
                         self.writers.remove(&host);
+                        if host == "local" {
+                            self.found = None;
+                        }
                         if host == "local"
                             && let Some(peers) = &mut self.peers
                         {
@@ -714,7 +754,20 @@ impl Client {
                 }
             }
             Incoming::Saved(generation, written) => self.reads.saved(generation, written),
+            Incoming::Found(pid, found) => {
+                // Only for the owner still connected: a replaced one has another process.
+                if self.owner().is_none_or(|owner| owner.pid != pid) {
+                    return vec![];
+                }
+                self.found = Some(found);
+                return vec![Update::OwnerFound];
+            }
         };
+        if self.found.is_none()
+            && updates.iter().any(|update| matches!(update, Update::Host { host, status: HostStatus::Ready | HostStatus::RexDown } if host == "local"))
+        {
+            self.find_owner();
+        }
         if updates.iter().any(|update| match update {
             Update::Host {
                 host,

@@ -134,7 +134,8 @@ pub fn modal(s: &Shell, state: &State, window: f32, p: &Palette) -> El {
             | Page::Setup
             | Page::Connections
             | Page::Agents
-            | Page::Archived(_) => None,
+            | Page::Archived(_)
+            | Page::About => None,
         })
 }
 
@@ -225,6 +226,7 @@ const SECTIONS: [(&str, &[NavItem]); 2] = [
             ("agents", "Agents", &theme::BOT_2),
             ("effort", "Effort", &theme::ZAP),
             ("archived", "Archived", &theme::ARCHIVE),
+            ("about", "About", &theme::INFO),
         ],
     ),
 ];
@@ -346,6 +348,9 @@ fn nav_item(
             Section::Archived => {
                 "The blocks each effort closed, read from the effort's own host and grouped by effort. Read-only."
             }
+            Section::About => {
+                "Which commit this preview was built from, and which Effort engine it is using. Read-only."
+            }
         })
         .focusable(true)
         .press_on_return()
@@ -377,6 +382,7 @@ fn body(s: &Shell, state: &State, compact: bool, p: &Palette) -> El {
         Page::Voice(page) => return super::voice::view::page(s, page, body, p),
         Page::Setup => return super::setup::view::page(&s.global_setup, body, p),
         Page::Connections => return body.child(super::connections::page(s, compact, p)),
+        Page::About => return super::about::page(s, body, p),
         Page::Archived(page) => return body.children(super::archived::view::page(s, page, p)),
         Page::Agents => {}
     }

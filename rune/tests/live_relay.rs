@@ -74,6 +74,7 @@ fn read_worker(client: &mut Client, block: &str) -> Value {
                 | Update::FileLookup { .. }
                 | Update::LiveFile { .. }
                 | Update::ComposerCommands { .. }
+                | Update::OwnerFound
                 | Update::ComposerModels { .. } => {}
             }
         }

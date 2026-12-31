@@ -9,6 +9,7 @@ pub mod archived;
 mod components;
 mod connections;
 pub(crate) use connections::editing as connection_editor;
+mod about;
 pub mod effort;
 pub mod notifications;
 pub mod setup;
@@ -287,6 +288,8 @@ pub enum Section {
     Effort,
     /// The blocks every effort closed, read-only.
     Archived,
+    /// Which builds of the preview and the engine are running.
+    About,
 }
 
 impl Section {
@@ -299,6 +302,7 @@ impl Section {
         Section::Agents,
         Section::Effort,
         Section::Archived,
+        Section::About,
     ];
 
     pub fn id(self) -> &'static str {
@@ -311,6 +315,7 @@ impl Section {
             Section::Voice => "voice",
             Section::Effort => "effort",
             Section::Archived => "archived",
+            Section::About => "about",
         }
     }
 
@@ -324,6 +329,7 @@ impl Section {
             Section::Voice => "Voice",
             Section::Effort => "Effort",
             Section::Archived => "Archived",
+            Section::About => "About",
         }
     }
 }
@@ -339,6 +345,7 @@ pub enum Page {
     Voice(voice::Page),
     Effort(effort::Page),
     Archived(archived::Page),
+    About,
 }
 
 /// The discard dialog's two buttons, `Keep editing` first as the renderer focuses it.
@@ -392,6 +399,7 @@ impl State {
             Page::Voice(_) => Section::Voice,
             Page::Effort(_) => Section::Effort,
             Page::Archived(_) => Section::Archived,
+            Page::About => Section::About,
         }
     }
 
@@ -542,6 +550,7 @@ impl Shell {
             Section::Setup => Page::Setup,
             Section::Effort => Page::Effort(effort::Page::default()),
             Section::Archived => Page::Archived(archived::Page::default()),
+            Section::About => Page::About,
         };
         let Some(state) = &mut self.settings else {
             return;

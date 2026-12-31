@@ -9,6 +9,7 @@ pub use burst::{BurstCheck, BurstSpec};
 pub mod composer;
 pub mod config;
 pub mod connections;
+pub mod identity;
 mod installed;
 pub mod recovery;
 pub mod run_window;
@@ -346,6 +347,8 @@ pub enum Update {
         status: Option<ConnectionStatus>,
     },
     ConnectionInventory(connections::Inventory),
+    /// What this Mac says about the local owner was read: [`transport::Client::owner_found`].
+    OwnerFound,
     PeerSetupReply {
         host: String,
         selector: connections::Selector,
@@ -486,6 +489,8 @@ struct Link {
     status: HostStatus,
     /// The id of the unanswered discovery ping.
     ping: Option<u64>,
+    /// The process and build that answered it, for this Mac's own engine.
+    owner: Option<identity::Owner>,
     /// Digest of the authenticated peer route. Only receipt reads may outlive its epoch.
     project_owner: Option<String>,
     /// 0 is the legacy flat dialect.
@@ -1132,6 +1137,7 @@ impl Reads {
             return vec![];
         };
         link.ping = None;
+        link.owner = None;
         link.run_epoch = link.run_epoch.wrapping_add(1);
         link.connection_inventory = None;
         link.project_owner = None;
@@ -1226,6 +1232,7 @@ impl Reads {
         link.project_owner = None;
         link.upkeep_finished_only = false;
         link.epoch = link.ping.take().expect("only a discovery ping negotiates");
+        link.owner = (host == "local").then(|| identity::Owner::reported(result));
         let protocol = &result["protocol"];
         let operations = protocol["operations"].as_array().and_then(|ops| {
             ops.iter()

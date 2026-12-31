@@ -109,6 +109,19 @@ fn bundled_node_helper(entry: &Path, apps: &[PathBuf]) -> Option<Vec<String>> {
     Some(runtime)
 }
 
+/// The `Contents` of the Effort app the packaged preview starts its engine from. `None` from a checkout,
+/// or when the environment names another engine.
+pub fn desktop_app() -> Option<PathBuf> {
+    let named = ["REX_EFFORT_ENGINE_EXECUTABLE", "REX_EFFORT_ENGINE_ENTRY"];
+    if !bundled() || named.iter().any(|name| var(name).is_some()) {
+        return None;
+    }
+    desktop_folders()
+        .into_iter()
+        .map(|apps| apps.join("Effort.app/Contents"))
+        .find(|contents| desktop_engine(contents).is_some())
+}
+
 /// Find the script and matching gateway used for peer relays.
 pub fn host_relay() -> Option<HostRelay> {
     let home = var("HOME").unwrap_or_default();

@@ -785,6 +785,8 @@ impl Live {
                         *row = peer_status(row, status.as_ref());
                     }
                 }
+                // Settings → About and the sidebar read it from the client.
+                Update::OwnerFound => {}
                 Update::PeerTopology { host, status } => {
                     if let Some(editor) = &mut self.connection_editor {
                         editor.peer_setup_disconnected(&host, &mut self.client);
