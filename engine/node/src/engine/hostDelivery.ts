@@ -7,7 +7,8 @@ import { UnknownDelivery, type DeliveryResult, type SignalOperations } from "../
 import {
   sessionRef, loadConfig, loadState, projectBlocks, stateDir, type Bag,
 } from "./core.ts";
-import { hostRex, lockDeliveryWork, sendFromCli } from "./signalDelivery.ts";
+import { sendGuard } from "./blockControl.ts";
+import { hostRex, lockDeliveryWork, promptHolds, sendFromCli } from "./signalDelivery.ts";
 
 type Link = { request(op: string, params?: Bag): Promise<Bag> };
 
@@ -42,6 +43,12 @@ export function hostDelivery(link: Link) {
     },
     recordedLog: block => recordedLog(stateDir, block),
     rex: hostRex,
+    guard: async (effort, block, signal) => {
+      const cfg = loadConfig(effort, { allowPath: false });
+      const row = (await snapshot(cfg, block)).find(row => row.id === block);
+      if (!row) throw Error("The block is no longer in " + cfg.session + ".");
+      await sendGuard(row, cfg.typing_marker, {}, promptHolds(hostRex, cfg.typing_marker), undefined, signal);
+    },
     changed: () => {},
     lockWork: async (effort, block, signal) => {
       const cfg = loadConfig(effort, { allowPath: false });

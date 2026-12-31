@@ -28,6 +28,10 @@ export function finishDelivery(store: DeliveryStore, p: LeadDelivery, state: "se
   else store.setItem(slot, JSON.stringify({ ...p, state }));
 }
 
+/** The engine refused before anything reached the conversation (blockSend.ts): the message can simply be sent again. */
+export const refusedUnsent = (error: unknown) =>
+  error instanceof Error && /Reconnect before sending|Nothing was sent\./i.test(error.message);
+
 export function deliveryRecorded(p: LeadDelivery, chat: Pick<Chat, "binding" | "continuity" | "start" | "messages">) {
   const b = chat.binding;
   return p.state === "sent" && b?.block === p.binding.block && b.session === p.binding.session &&

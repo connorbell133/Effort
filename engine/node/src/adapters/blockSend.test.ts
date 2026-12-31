@@ -20,6 +20,7 @@ function fixture(overrides: Partial<IO> = {}) {
     leadBinding: async () => assert.fail("terminal input requested a native binding"),
     recordedLog: async () => assert.fail("terminal input requested a transcript"),
     rex: async (...args) => { commands.push(args); },
+    guard: async () => {},
     changed: (...args) => { changes.push(args); },
     ...overrides,
   });
@@ -49,6 +50,25 @@ test("only an error before the input is attempted says nothing was sent", async 
   const locked = fixture({ lockWork: async () => { throw Error("The block is no longer in Atlas."); } });
   await assert.rejects(locked.send(effort, block, text, target), { name: "Error", message: "The block is no longer in Atlas." });
   assert.deepEqual(locked.commands, []);
+});
+
+test("typing over someone's unsent text is refused before the work advances; a native send never asks", async t => {
+  const draft = { name: "Error", message: "Worker has unsent text at its prompt." };
+  let marked = false;
+  const overrides: Partial<IO> = {
+    guard: async (...args) => { assert.deepEqual(args.slice(0, 2), [effort, block]); throw Error(draft.message); },
+    lockWork: async () => ({ mark: async () => (marked = true), release: () => {} }),
+  };
+  const lead = fixture(overrides);
+  await assert.rejects(lead.send(effort, block, text, target), draft);
+  const worker = fixture({ ...overrides, recordedLog: async () => null });
+  await assert.rejects(worker.send(effort, block, text), draft);
+  assert.deepEqual([lead.commands, worker.commands, marked], [[], [], false]);
+
+  // The harness's own server takes this one, so the terminal's draft is left as it is.
+  const binding = { ...target, session: "thread-a", kind: "codex" } as const;
+  t.mock.method(harnessFor("codex")!.server!, "send", async () => true);
+  await fixture({ ...overrides, leadBinding: async () => binding }).send(effort, block, text, binding);
 });
 
 test("a stale, unowned or differently occupied terminal rejects before either Rex command", async () => {

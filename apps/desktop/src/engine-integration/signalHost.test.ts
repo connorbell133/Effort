@@ -168,8 +168,12 @@ test("hosted signals retain caller context, timeouts and delivery boundaries", {
   await assert.rejects(run("send", "Recipient", "--queue", "--timeout", "0", "Unsent"), {
     code: 124, message: /unsent text.*nothing sent/,
   });
+  // The app's send refuses the same draft, as an error: a result would say it may have been sent.
+  await assert.rejects(connection.requestEngine("block.send", { effort, block: marked, text: "Over a draft" }), {
+    code: "operation_failed", message: /Recipient has unsent text/,
+  });
   assert.equal(sent().length, 0);
-  let checkpoint = lines(captures).length;
+  let checkpoint =lines(captures).length;
   const queued = spawn(node, args("send", "Recipient", "--queue", "--timeout", "30", "Cancelled send"), {
     env: agentEnv, stdio: "ignore",
   });
