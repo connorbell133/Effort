@@ -524,6 +524,45 @@ fn a_receipt_the_owner_will_never_settle_can_be_discarded_once_it_was_looked_up(
     pump(&mut rt, "the discard", |nodes| {
         node(nodes, &discard).is_some()
     });
+    let status = shown(&rt, "assign-project-status").to_string();
+    assert!(
+        status.contains("Synthetic crash. ") && status.contains("discard the request"),
+        "{status}"
+    );
     act(&mut rt, &discard, Action::Click);
     assert!(submissions(&mut rt).is_empty());
+    press(&mut rt, Key::Escape);
+    rt.frame(0.0);
+    assert!(node(&tree(&rt), &loose("local").key("assign-project")).is_none());
+    shown(&rt, &loose("local").key("make-effort"));
+}
+
+#[test]
+fn a_request_whose_receipt_the_owner_cannot_read_can_be_discarded() {
+    let mut rt = window("uncertain-lookup-fails", &["local"]);
+    let target = loose("local");
+    let confirm = choose(&mut rt);
+    act(&mut rt, &confirm, Action::Click);
+    let receipt = target.key("assign-project-receipt");
+    let discard = target.key("assign-project-discard");
+    pump(&mut rt, "the receipt check", |nodes| {
+        node(nodes, &receipt).is_some()
+    });
+    let status = shown(&rt, "assign-project-status").to_string();
+    assert!(
+        status.contains("Synthetic missing confirmation. ") && !status.contains("iscard"),
+        "{status}"
+    );
+    assert!(node(&tree(&rt), &discard).is_none());
+    act(&mut rt, &receipt, Action::Click);
+    pump(&mut rt, "the discard", |nodes| {
+        node(nodes, &discard).is_some()
+    });
+    let status = shown(&rt, "assign-project-status").to_string();
+    assert!(status.contains("discard the request"), "{status}");
+    act(&mut rt, &discard, Action::Click);
+    assert!(submissions(&mut rt).is_empty());
+    pump(&mut rt, "a fresh read", |nodes| {
+        node(nodes, "assign-project-problem").is_some() && node(nodes, &receipt).is_none()
+    });
 }

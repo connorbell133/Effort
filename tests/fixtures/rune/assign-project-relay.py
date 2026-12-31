@@ -95,6 +95,9 @@ for line in sys.stdin:
                 result = {**base, "phase": "uncertain", "message": "Synthetic missing confirmation"}
     elif op == "provisioning.lookup":
         looked_up = True
+        if mode == "uncertain-lookup-fails":
+            say({"version": 1, "id": request["id"], "code": "operation_failed"})
+            continue
         result = receipts.get(params["requestId"])
     else:
         say({"version": 1, "id": request["id"], "code": "unsupported_operation"})

@@ -640,18 +640,30 @@ fn effect_lines(effort: &str, project: &str, effect: &ProjectEffect) -> Vec<Stri
 /// What an unconfirmed request offers: read its receipt, or drop it once the owner has none.
 fn recovery(s: &Shell, target: &Target, entry: &Submission, p: &Palette) -> El {
     let checking = matches!(entry.state, State::Sending | State::Checking);
+    // The owner can hold a receipt it will never settle, as after a crash while assigning. It
+    // refuses a second assignment, so forgetting this one is safe once it has said so.
+    // So is one whose lookup the owner can only answer with an error.
+    let unsettled = entry.state == State::CheckReceipt
+        && entry.evidence.as_ref().is_some_and(|said| {
+            crate::engine::recovery::lookup_failed(said)
+                || (said["phase"] == "uncertain" && s.provision.assign.looked.contains(&entry.id))
+        });
+    let why = entry.reason().map_or(String::new(), |why| why + " ");
     let message = match entry.state {
-        State::Sending => "Waiting for the owner to save the assignment…",
-        State::Checking => "Checking the receipt with the owner…",
+        State::Sending => "Waiting for the owner to save the assignment…".into(),
+        State::Checking => "Checking the receipt with the owner…".into(),
         State::Missing => {
-            "The owner has no receipt for this request. Discard it to read the effort again; nothing is sent."
+            "The owner has no receipt for this request. Discard it to read the effort again; nothing is sent.".into()
         }
         State::InspectTarget => {
-            "The owner's answer does not match this request. Discard it to read the effort again; nothing is sent."
+            "The owner's answer does not match this request. Discard it to read the effort again; nothing is sent.".into()
         }
-        _ => {
-            "The owner has not confirmed the assignment. Check its receipt. The request is not sent again."
-        }
+        _ if unsettled => format!(
+            "The owner could not say whether it saved the assignment. {why}Check it again, or discard the request to read the effort again; nothing is sent."
+        ),
+        _ => format!(
+            "The owner has not confirmed the assignment. {why}Check its receipt. The request is not sent again."
+        ),
     };
     let mut layout = col().key("assign-project-recovery").gap(8.0).child(note(
         "assign-project-status",
@@ -689,14 +701,6 @@ fn recovery(s: &Shell, target: &Target, entry: &Submission, p: &Palette) -> El {
             }
         }),
     );
-    // The owner can hold a receipt it will never settle, as after a crash while assigning. It
-    // refuses a second assignment, so forgetting this one is safe once it has said so.
-    // So is one whose lookup the owner can only answer with an error.
-    let unsettled = entry.state == State::CheckReceipt
-        && entry.evidence.as_ref().is_some_and(|said| {
-            crate::engine::recovery::lookup_failed(said)
-                || (said["phase"] == "uncertain" && s.provision.assign.looked.contains(&entry.id))
-        });
     if unsettled || matches!(entry.state, State::Missing | State::InspectTarget) {
         actions = actions.child(
             action(
