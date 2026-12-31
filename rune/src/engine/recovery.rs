@@ -224,7 +224,9 @@ impl Submission {
     /// The owner's own words on a write that failed, as one sentence. For display only: what a
     /// failure means comes from its code, never from this text.
     pub fn reason(&self) -> Option<String> {
-        let said = self.evidence.as_ref()?.as_str()?.trim();
+        let evidence = self.evidence.as_ref()?;
+        // An error is its text; an answer that settles nothing carries it as `message`.
+        let said = evidence.as_str().or(evidence["message"].as_str())?.trim();
         let end = if said.ends_with(['.', '!', '?']) {
             ""
         } else {

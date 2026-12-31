@@ -10,7 +10,7 @@ use crate::Shell;
 use crate::model::Target;
 use crate::theme::Palette;
 
-/// `DIR/HOST.mode` says how the next send ends: `ok`, `exit` (no reply), else the owner's error.
+/// `DIR/HOST.mode` says how the next send ends: `ok`, `exit` (no reply), `unknown`, else the owner's error.
 /// Every send's parameters are appended to `DIR/HOST.sends`. A relay does not start while
 /// `DIR/HOST.down` exists, and one says Rex is down while `DIR/HOST.rexless` does.
 const RELAY: &str = r#"
@@ -47,6 +47,8 @@ for line in sys.stdin:
             say({"version": 1, "event": {"event": "transcript.changed", "effort": "Atlas", "block": "block:a"}})
         if mode == "ok":
             answer({"status": "delivered", "message": "Sent"})
+        elif mode == "unknown":
+            answer({"status": "unknown", "message": "Rex did not answer"})
         else:
             say({"version": 1, "id": request["id"], "code": "operation_failed", "error": mode})
 "#;
@@ -243,6 +245,23 @@ fn a_refused_text_is_not_dismissed_while_the_composer_holds_another() {
     assert!(!element(&rt, key).disabled);
     dismiss(&mut rt);
     assert_eq!(draft(&mut rt, "local"), "Ship it");
+    assert_eq!(hosts.sends("local"), 1);
+}
+
+#[test]
+fn an_owner_that_cannot_say_whether_it_arrived_is_quoted() {
+    let hosts = Hosts::new("unknown");
+    let mut rt = hosts.open(offer(true));
+    hosts.set("local.mode", "unknown");
+    send(&mut rt, "Ship it");
+    let said = noticed(&mut rt, "the doubt");
+    assert!(
+        said.starts_with(
+            "Delivery not confirmed: Delivery not confirmed. Rex did not answer. Check Worker A's"
+        ),
+        "{said}"
+    );
+    assert_eq!(draft(&mut rt, "local"), "");
     assert_eq!(hosts.sends("local"), 1);
 }
 
