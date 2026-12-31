@@ -7,6 +7,9 @@ on:
       - 'tests/fixtures/rune/**'
       - 'engine/protocol/operations-v1.json'
       - '.github/workflows/rune.yml'
+      # What the engine reports as its build, which the preview's checks compare.
+      - 'engine/node/src/engine/engineBuild.ts'
+      - 'engine/node/scripts/build.mjs'
       # What the preview bundles as its terminal and worker action helpers.
       - 'apps/desktop/src/main/rexTerminal.ts'
       - 'apps/desktop/src/main/openInRex.ts'
@@ -27,6 +30,9 @@ on:
       - 'tests/fixtures/rune/**'
       - 'engine/protocol/operations-v1.json'
       - '.github/workflows/rune.yml'
+      # What the engine reports as its build, which the preview's checks compare.
+      - 'engine/node/src/engine/engineBuild.ts'
+      - 'engine/node/scripts/build.mjs'
       # What the preview bundles as its terminal and worker action helpers.
       - 'apps/desktop/src/main/rexTerminal.ts'
       - 'apps/desktop/src/main/openInRex.ts'
@@ -78,9 +84,13 @@ jobs:
   preview:
     # A fresh hosted Mac: package the preview, then install, launch, quit and uninstall it, first
     # against a fixture engine and then against the engine in a pinned released Effort app (staged in
-    # a temporary folder). It does not run Rex or interact with a window.
+    # a temporary folder), and last against an Effort app packaged from the same commit, the pairing it is meant for.
+    # The rehearsals then drive its window, Effort's and a browser on one engine through a restart and the return to
+    # Effort. Rex is scripted: no step runs the real one. Nothing is uploaded: this repository is public, and neither
+    # the unsigned apps nor pictures with the runner's paths belong in a public artifact. The log has the DMG's SHA-256
+    # and both builds' commit.
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -107,9 +117,33 @@ jobs:
       - name: Package the preview
         run: bash rune/scripts/preview/package.sh
       - name: Install, launch, quit and uninstall
-        run: bash rune/scripts/preview/proof.sh rune/dist/*.dmg engine/node/dist
+        run: EXPECTED_REVISION="$(git rev-parse HEAD)" bash rune/scripts/preview/proof.sh rune/dist/*.dmg engine/node/dist
       - name: Install, launch and quit against the released Effort 0.1.4-rc.3 engine
         run: |
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/Effort-release.dmg" \
             https://github.com/connorbell133/Effort/releases/download/v0.1.4-rc.3/Effort-0.1.4-rc.3-arm64.dmg
           bash rune/scripts/preview/proof.sh rune/dist/*.dmg --released "$RUNNER_TEMP/Effort-release.dmg"
+      - name: Package Effort from the same commit
+        env:
+          # The ad hoc identity (-), as macos-preflight.yml: electron-builder otherwise skips signing on a pull request.
+          CSC_FOR_PULL_REQUEST: 'true'
+        run: |
+          for package in packages/ui apps/web packages/client-ts apps/cli; do pnpm --dir "$package" install --frozen-lockfile; done
+          cd apps/desktop
+          pnpm build:engine
+          pnpm build
+          # package:mac without its DMG and ZIP, which macos-preflight.yml checks.
+          pnpm exec electron-builder --mac dir --arm64 --publish never \
+            -c.mac.identity=- -c.mac.hardenedRuntime=false -c.mac.notarize=false
+      - name: Install, launch and quit against Effort from the same commit
+        run: bash rune/scripts/preview/proof.sh rune/dist/*.dmg --built apps/desktop/dist/mac-arm64/Effort.app
+      - name: Rehearse a restart and the return to the same Effort
+        timeout-minutes: 12
+        run: |
+          node apps/desktop/node_modules/playwright-core/cli.js install chromium
+          bash rune/scripts/dogfood/hosted.sh rune/dist/*.dmg "$PWD/apps/desktop/dist/mac-arm64/Effort.app" "$RUNNER_TEMP/rehearsal"
+      - name: Rehearse the return to the released Effort 0.1.4-rc.3
+        timeout-minutes: 12
+        run: |
+          bash rune/scripts/dogfood/hosted.sh rune/dist/*.dmg "$PWD/apps/desktop/dist/mac-arm64/Effort.app" \
+            "$RUNNER_TEMP/rehearsal-released" "$RUNNER_TEMP/Effort-release.dmg"
