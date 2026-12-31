@@ -1128,8 +1128,10 @@ impl Live {
                     nav.keep_closing(&host, &session, |id| {
                         rows.workers.iter().any(|row| row.id == id)
                     });
+                    // A late Board of a session that is not listed opens nothing in its place.
+                    let gone = nav.session(&host, &session).is_none();
                     nav.closed.retain(|t, _| {
-                        t.host != host
+                        gone || t.host != host
                             || t.session != session
                             || !rows
                                 .workers

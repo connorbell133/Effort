@@ -191,6 +191,17 @@ fn a_worker_that_closes_while_read_keeps_its_conversation_and_draft() {
     assert_eq!(says(&rt, "conversation-status"), "closed — ");
     assert!(says_anywhere(&rt, "Last words"));
     assert!(!has(&rt, &a.key("closed-open-effort")));
+
+    // A late Board that still names the worker does not bring back a session that is not listed.
+    board(&mut rt, vec![worker("block:a", "idle")]);
+    assert_eq!(says(&rt, "conversation-status"), "closed — ");
+    assert!(says_anywhere(&rt, "Last words"));
+    assert!(says(&rt, &a.key("closed-draft")).contains("half a thought"));
+    // Once the session is listed again, its Board does.
+    sessions(&mut rt, &["Atlas"]);
+    board(&mut rt, vec![worker("block:a", "idle")]);
+    assert!(read(&mut rt, |s| s.nav.open_target() == Some(&a)));
+    assert!(read(&mut rt, |s| s.nav.closed.is_empty()));
 }
 
 #[test]
