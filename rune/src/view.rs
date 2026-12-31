@@ -3683,6 +3683,15 @@ fn deliveries(s: &Shell, target: &Target, worker: &Worker, mut lane: El, p: &Pal
             }
             State::Settled(_) | State::Refused(_) => continue,
             State::Sending => ("Sending", "Sending…".to_owned()),
+            // The model picker's own line: it never had a bubble.
+            _ if s.composer.chose(&entry.id) => (
+                "Delivery not confirmed",
+                format!(
+                    "Delivery not confirmed for a model or effort choice. {}Check {}'s conversation or terminal before choosing again.",
+                    entry.reason().map_or(String::new(), |why| why + " "),
+                    worker.name
+                ),
+            ),
             // The journal keeps no words, so nothing is left to show after a restart but this.
             _ if sent.is_none() => (
                 "Delivery not confirmed",

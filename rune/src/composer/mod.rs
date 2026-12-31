@@ -155,6 +155,10 @@ impl Composer {
     pub fn leave(&mut self) {
         self.reset(None);
     }
+    /// Whether `id` is an unsettled model or effort choice made in this window.
+    pub(crate) fn chose(&self, id: &str) -> bool {
+        self.pending.contains_key(id)
+    }
     fn is_for(&self, target: &Target) -> bool {
         self.scope.as_ref().is_some_and(|s| s.target == *target)
     }

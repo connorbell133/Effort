@@ -324,6 +324,23 @@ fn actual_composer_controls_scope_draft_and_intents() {
     }
     assert!(!rt.accessibility_action(&high, Action::Click, None));
     press(&mut rt, Key::Escape);
+    // Made in this run: nothing restarted, and there was no message whose text could be lost.
+    let nodes = tree(&rt);
+    let notice = nodes
+        .iter()
+        .find(|n| n["name"] == "Delivery not confirmed")
+        .expect("the choice's notice");
+    let said = notice["description"].as_str().unwrap();
+    assert!(
+        said.starts_with("Delivery not confirmed for a model or effort choice."),
+        "{said}"
+    );
+    assert!(!said.contains("restarted"), "{said}");
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some(said))
+    );
     rt.update(|s, tx| s.open(old.clone(), tx));
     rt.frame(0.0);
     pump(&mut rt, "older worker composer", |n| {
