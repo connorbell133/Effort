@@ -174,7 +174,8 @@ export function relay({ config, password, selector, version = "", HostConnection
       if ((ownerOrigin && target.origin !== ownerOrigin) || !folderRouteCurrent())
         throw Error("The folder owner changed.");
       const response = await get(url, { ...init, redirect: "error" });
-      if (response.redirected || (project && response.status !== 200)) throw Error("Unconfirmed peer response.");
+      if (response.redirected || (project && response.status !== 200))
+        throw Object.assign(Error("Unconfirmed peer response."), { answered: !response.redirected && response.status === 500 });
       return response;
     }
     const response = await get(url, init);

@@ -1,12 +1,13 @@
 //! Applies the engine client's updates to the window state. Selection stays a host-qualified
 //! [`Target`](crate::model::Target): updates only change what it resolves to.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
 use rune::{Tx, Waker};
 use serde_json::json;
 
+use crate::engine::connections::Inventory;
 use crate::engine::recovery::{Rejected, State};
 use crate::engine::transport::Client;
 use crate::engine::{ConnectionState, ConnectionStatus, HostStatus, Message, Read, Update};
@@ -22,6 +23,8 @@ pub struct Live {
     pub(crate) connection_editor: Option<crate::settings::connection_editor::EditorState>,
     /// Only this device's configured peer relays. Staged overrides have no saved route here.
     pub connections: Option<BTreeMap<String, ConnectionStatus>>,
+    /// The peers the local owner's latest inventory names, once it has listed them.
+    pub(crate) saved_connections: Option<HashSet<String>>,
     /// The last conversation read per worker, which may arrive before its board row.
     transcripts: HashMap<Target, Vec<Line>>,
     pub(crate) transcript_pages: HashMap<Target, crate::engine::TranscriptPage>,
@@ -199,6 +202,7 @@ impl Shell {
         let live = self.live.get_or_insert_with(|| Live {
             client: Client::connect(Vec::new(), || {}),
             connections: None,
+            saved_connections: None,
             connection_editor: None,
             transcripts: HashMap::new(),
             transcript_pages: HashMap::new(),
@@ -244,7 +248,12 @@ impl Shell {
         live.client.enable_fixture_editor();
     }
 
-    fn connect_in(&mut self, hosts: Vec<(String, Vec<String>)>, wake: Waker, dir: PathBuf) {
+    pub(crate) fn connect_in(
+        &mut self,
+        hosts: Vec<(String, Vec<String>)>,
+        wake: Waker,
+        dir: PathBuf,
+    ) {
         let inventory = hosts
             .iter()
             .map(|(host, _)| (host.clone(), HostState::Unavailable))
@@ -269,6 +278,7 @@ impl Shell {
         self.live = Some(Live {
             client,
             connections: None,
+            saved_connections: None,
             connection_editor: None,
             transcripts: HashMap::new(),
             transcript_pages: HashMap::new(),
@@ -694,6 +704,7 @@ impl Shell {
                 _ => {}
             }
         }
+        self.retire_listed_creations();
         self.archive_follow_up();
         for update in &updates {
             self.burst_update(update);
@@ -883,6 +894,18 @@ impl Live {
                     }
                 }
                 Update::ConnectionInventory(inventory) => {
+                    self.saved_connections = match &inventory {
+                        // A removed connection keeps its revision there, without an address.
+                        Inventory::Ready(saved) => Some(
+                            saved
+                                .rows
+                                .iter()
+                                .filter(|(_, row)| row.url.is_some())
+                                .map(|(name, _)| name.clone())
+                                .collect(),
+                        ),
+                        Inventory::Disabled | Inventory::Unavailable => None,
+                    };
                     if let Some(editor) = &mut self.connection_editor {
                         editor.inventory(inventory, &mut self.client);
                     }
@@ -903,6 +926,9 @@ impl Live {
                     }
                 }
                 Update::Host { host, status } => {
+                    if host == "local" && status == HostStatus::Disconnected {
+                        self.saved_connections = None;
+                    }
                     if host == "local"
                         && matches!(status, HostStatus::Disconnected | HostStatus::Unsupported)
                         && let Some(editor) = &mut self.connection_editor

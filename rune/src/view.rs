@@ -605,7 +605,10 @@ fn scope_and_search(s: &Shell, p: &Palette) -> El {
         .find(|(scope, _)| chosen.is_some_and(|chosen| scope.matches(chosen)))
         .map(|(_, label)| label)
         .unwrap_or_else(|| {
-            if s.live.is_some() && chosen.is_none() {
+            // A project that has gone is no longer a choice; it never becomes "Other sessions".
+            if (s.live.is_some() && chosen.is_none())
+                || matches!(chosen, Some(Scope::Project { .. }))
+            {
                 "Choose project".into()
             } else {
                 "Other sessions".into()
@@ -866,8 +869,9 @@ fn sidebar_popup(s: &Shell, width: f32, p: &Palette) -> El {
         // actual 255pt trigger has 247pt item surfaces and 44pt namesake project options.
         popup = popup.w((width - 15.0).max(160.0));
         let projects = s.sidebar_projects();
+        let provisional = s.provisional_projects();
         let selected_scope = s.sidebar_effective_scope();
-        let activate = |row: El, scope: Scope| {
+        let activate = |row: El, scope: Scope, lead: bool| {
             row.on_press(move |s: &mut Shell, tx: &mut Tx| {
                 s.sidebar.scope = Some(scope.clone());
                 s.sidebar.search = TextEdit::default();
@@ -875,7 +879,7 @@ fn sidebar_popup(s: &Shell, width: f32, p: &Palette) -> El {
                 s.sidebar.scope_menu = false;
                 if let Some(project) = scope.project() {
                     let drawer_open = s.sidebar.drawer_open;
-                    s.open_provision_page(Selection::Project(project, false), tx);
+                    s.open_provision_page(Selection::Project(project, lead), tx);
                     if !drawer_open {
                         tx.focus("project-scope", false);
                     }
@@ -892,6 +896,10 @@ fn sidebar_popup(s: &Shell, width: f32, p: &Palette) -> El {
             let disambiguate =
                 host != "local" || projects.iter().filter(|(_, other)| other == label).count() > 1;
             let connected = sidebar_host_connected(s, host);
+            // No portfolio row: the renderer's `recovery.resume` returns to its Team Lead page.
+            let pending = provisional
+                .iter()
+                .any(|(project, _)| project.host == *host && project.key == *key);
             let name = if disambiguate {
                 format!("{label} · {}", host_label(host))
             } else {
@@ -903,7 +911,9 @@ fn sidebar_popup(s: &Shell, width: f32, p: &Palette) -> El {
                     |project| format!("project-open:{}", project.key()),
                 ),
                 name,
-                if scope.project().is_some() {
+                if pending {
+                    format!("Open the unfinished Team Lead for {label} at {location} on host {host}. Opening it sends nothing.")
+                } else if scope.project().is_some() {
                     format!("Open the dashboard for {label} at {location} on host {host}.")
                 } else {
                     format!("Shows project {label} on host {host}. Project location: {location}.")
@@ -933,7 +943,7 @@ fn sidebar_popup(s: &Shell, width: f32, p: &Palette) -> El {
                             .child(text(location).font(XS).color(p.muted).grow(1.0).truncate())
                     })),
             );
-            popup = popup.child(activate(option, scope.clone()));
+            popup = popup.child(activate(option, scope.clone(), pending));
         }
         let has_other = s.sidebar_has_other();
         if has_other {
@@ -947,6 +957,7 @@ fn sidebar_popup(s: &Shell, width: f32, p: &Palette) -> El {
                 .h(28.0)
                 .child(text("Other sessions").font(SM).color(p.fg).grow(1.0)),
                 Scope::Other,
+                false,
             ));
         }
         if !projects.is_empty() || has_other {
