@@ -1554,7 +1554,7 @@ pub fn archive_dialog(s: &Shell, p: &Palette, height: f32) -> Option<El> {
         .child(text(action_title).key(dialog_key(target,action,"title")).role("heading")
             .font(rune::tok::TextStyle::new(20.0, 600.0).lh(27.5)).color(p.fg))
         .child(
-            text(match action { Upkeep::Archive => "Write the final handoff, keep every block's chat in the archive and kill the Rex session (if it is still there). This ends every block in it and is not undone. The effort moves to Archived in the sidebar, its chats still readable. Its worktrees, branches and config file stay on disk, listed below.", Upkeep::Sweep => "Clear finished work: retire done blocks, remove merged worktrees and branches, update checkouts.", Upkeep::Retire => "Close blocks that are done.", Upkeep::Doctor => "What is broken in this effort." })
+            text(match action { Upkeep::Archive => "Write the final handoff, keep every block's chat in the archive and kill the Rex session (if it is still there). This ends every block in it and is not undone. The effort moves to Settings → Archived, its chats still readable. Its worktrees, branches and config file stay on disk, listed below.", Upkeep::Sweep => "Clear finished work: retire done blocks, remove merged worktrees and branches, update checkouts.", Upkeep::Retire => "Close blocks that are done.", Upkeep::Doctor => "What is broken in this effort." })
                 .key(dialog_key(target,action,"description")).font(SM).color(p.muted).wrap(),
         );
     let frame = frame.child(header);

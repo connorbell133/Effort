@@ -98,3 +98,10 @@ fn a_kept_rows_long_reason_leaves_its_name_whole() {
     assert!(reason.rect[0] >= name.rect[0] + name.rect[2]);
     assert_eq!(row(1)[3], 32.0);
 }
+
+#[test]
+fn archive_says_where_the_effort_goes() {
+    let rt = previewed(Upkeep::Archive, &["would close worker-b"], vec![]);
+    assert!(says(&rt, "moves to Settings → Archived"));
+    assert!(!says(&rt, "in the sidebar"));
+}
