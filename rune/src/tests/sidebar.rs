@@ -470,3 +470,124 @@ fn settings_opens_over_the_rail_and_returns_to_it_at_its_width() {
 fn rail_or_null(rt: &Runtime<Shell>) -> Value {
     node(&tree(rt), "sidebar-rail").unwrap_or_default()
 }
+
+fn relaunched(path: &std::path::Path) -> Runtime<Shell> {
+    let mut rt = observed((1280.0, 800.0));
+    let path = path.to_owned();
+    rt.update(move |s, _| s.use_saved_sidebar(path));
+    rt.frame(0.0);
+    rt
+}
+
+fn expanded(rt: &Runtime<Shell>, key: &str) -> bool {
+    let node = node(&tree(rt), key).unwrap_or_else(|| panic!("{key} is not drawn"));
+    has_state(&node, "expanded")
+}
+
+/// A relaunch draws the sidebar as it was left: Show, Sort, and each host's own folds.
+#[test]
+fn folds_show_and_sort_come_back_after_a_relaunch_for_each_host() {
+    let path = state_file("folds");
+    let (local, studio) = (
+        Target::session("local", "atlas"),
+        Target::session("studio", "atlas"),
+    );
+    let mut rt = relaunched(&path);
+    let bursts = local.key("bursts");
+    assert!(expanded(&rt, &bursts) && expanded(&rt, &studio.key("bursts")));
+    act(&mut rt, &bursts, Action::Click);
+    act(&mut rt, &local.key("bursts-menu"), Action::Click);
+    act(&mut rt, &local.key("bursts-show-Working"), Action::Click);
+    act(&mut rt, &local.key("bursts-menu"), Action::Click);
+    act(&mut rt, &local.key("bursts-sort-Name"), Action::Click);
+    let mut folded = relaunched(&path);
+    assert!(
+        !expanded(&folded, &bursts),
+        "the local session's fold came back"
+    );
+    assert!(
+        expanded(&folded, &studio.key("bursts")),
+        "the same session ID on another host keeps its own fold"
+    );
+    assert_eq!(
+        read(&mut folded, |s| (s.sidebar.show, s.sidebar.sort)),
+        (
+            Some(crate::sidebar::Show::Working),
+            Some(crate::sidebar::Sort::Name)
+        )
+    );
+
+    // A session's row, a host's shelf, the Completed fold and a block group.
+    let shelf = crate::model::host_key("shelf", "studio");
+    act(&mut folded, &shelf, Action::Click);
+    let row = local.key("session");
+    folded.update({
+        let (row, local) = (row.clone(), local.clone());
+        move |s, _| {
+            s.history.set_folder(row, false);
+            s.sidebar
+                .expanded_rest
+                .insert((local.clone(), crate::sidebar::Show::Working));
+            s.sidebar.block_groups_open.insert((local, "shell"), true);
+        }
+    });
+    folded.frame(0.0);
+    let mut rt = relaunched(&path);
+    assert!(!expanded(&rt, &shelf));
+    assert!(node(&tree(&rt), &bursts).is_none(), "its row is folded");
+    assert!(read(&mut rt, move |s| {
+        !s.history.folder_open(&row, false)
+            && s.sidebar
+                .expanded_rest
+                .contains(&(local.clone(), crate::sidebar::Show::Working))
+            && s.sidebar.block_groups_open.get(&(local, "shell")) == Some(&true)
+            && s.sidebar.folded_hosts.len() == 1
+    }));
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+/// An older file has no folds, and a damaged or newer one loses only what cannot be read.
+#[test]
+fn an_older_or_damaged_sidebar_file_keeps_what_it_can() {
+    let path = state_file("folds-damaged");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    for (view, show, hosts) in [
+        ("", None, 0),
+        (r#", "view": "gone""#, None, 0),
+        (r#", "view": [1, {}]"#, None, 0),
+        (
+            r#", "view": {"show": "later", "sort": 7, "foldedHosts": {"a": 1}}"#,
+            None,
+            0,
+        ),
+        (
+            r#", "view": {"show": "all", "foldedHosts": [null, "studio"], "foldedBursts": [["local"], 3],
+                "openRest": [["local", "atlas", "later"]], "groups": [["local", "atlas", "other", true],
+                ["local", "atlas", "shell"]], "sessions": {"session:local:atlas": "yes"}}"#,
+            Some(crate::sidebar::Show::All),
+            1,
+        ),
+    ] {
+        std::fs::write(
+            &path,
+            format!(r#"{{"chat_thread_sidebar_width": 300.0{view}}}"#),
+        )
+        .unwrap();
+        let mut rt = relaunched(&path);
+        assert_eq!(
+            read(&mut rt, |s| (
+                s.sidebar.width,
+                s.sidebar.show,
+                s.sidebar.sort,
+                s.sidebar.folded_hosts.len()
+            )),
+            (Some(300.0), show, None, hosts),
+            "{view}"
+        );
+        assert!(read(&mut rt, |s| s.sidebar.folded_bursts.is_empty()
+            && s.sidebar.expanded_rest.is_empty()
+            && s.sidebar.block_groups_open.is_empty()
+            && s.history.folders.is_empty()));
+    }
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}

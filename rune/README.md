@@ -36,7 +36,7 @@ A host that is configured but not answering shows `host-unavailable`, and the wi
 
 **Make this an effort** matches the local owner's `session.list` to one exact Rex session before sending `effort.init`. Repeated registration reuses the same existing owner; the confirmed control shows registration while the portfolio refreshes. Under Other sessions, registered unassigned efforts and unmanaged Rex sessions have separate headings, and shells, services and recorders retain their roles. A missing Team Lead can be started on this Mac with `project.lead.open` after the owner confirms the project. The write journal retains the request ID and offers a read-only receipt lookup when the outcome is unconfirmed. Navigation keeps the prior conversation and draft, and the synthetic provisioning relay verifies all three writes without creating an effort or touching user directories.
 
-A session's folder opens and closes from its chevron, or with Left and Right on its row (the sidebar's arrow keys move between rows, so the chevron is not in their order). Closed, it shows its questions waiting, else its count of blocks. A live window's folders start closed, as the renderer's do, and a link or an open reveals only its own folder. The fixture's scenes keep every folder open.
+A session's folder opens and closes from its chevron, or with Left and Right on its row (the sidebar's arrow keys move between rows, so the chevron is not in their order). Closed, it shows its questions waiting, else its count of blocks. A live window's folders start closed, as the renderer's do, and a link or an open reveals only its own folder. The fixture's scenes keep every folder open. A live window keeps the sidebar's folds, **Show** and **Sort** in `sidebar.json` in the app's local state folder, each fold under its own host and session, and a relaunch restores them. A missing, older or damaged file loses only what cannot be read.
 
 The **Open** bursts filter shows unfinished and idle work. **Working** focuses on observed running workers, retaining the current conversation, actionable decisions and unread reports. The other workers remain available in their fold. Each row exposes its status and the owner retains a current verified completion independently of its notification.
 
@@ -207,7 +207,7 @@ rm -rf ~/Library/Preferences/com.connorbell133.effort.rune-preview.plist \
   "$HOME/Library/Application Support/com.connorbell133.effort.rune-preview"
 ```
 
-The last folder is the preview's own state: its write journal and Inbox marks (**Answer a worker**). It writes no other settings, and nothing above belongs to Electron Effort. Do not remove `~/.rex-effort` or Effort's own data.
+The last folder is the preview's own state: its write journal, Inbox marks (**Answer a worker**) and `sidebar.json`. It writes no other settings, and nothing above belongs to Electron Effort. Do not remove `~/.rex-effort` or Effort's own data.
 
 **Which engine:** `REX_EFFORT_ENGINE_EXECUTABLE`, then `REX_EFFORT_ENGINE_ENTRY`, then `Effort.app` in `~/Applications` or `/Applications` (only with bundle identifier `com.connorbell133.effort`; its code signature is not checked), then `rex-effort-engine` on `PATH`. `EFFORT_RUNE_APPS=FOLDER` looks for `Effort.app` in that folder only, for checks. The relay, and any owner it starts, gets the login shell's `PATH`; a shell that gives no answer within 10 seconds is stopped and the usual folders are used.
 

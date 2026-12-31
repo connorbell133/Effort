@@ -386,6 +386,7 @@ fn shell() -> AppSpec<Shell> {
             }
         }),
         poll: Some(|s, now, tx| {
+            s.save_sidebar_view();
             s.poll_appearance(now, tx)
                 | s.follow_launch_link(tx)
                 | s.open_clicked(tx)

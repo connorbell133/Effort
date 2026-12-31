@@ -1,7 +1,8 @@
 //! The wide window's sidebar width and open state: `SidebarRail`'s drag, double-click reset and
 //! keyboard steps, and the `localStorage` keys Electron restores them from on the next launch
 //! (`chat_thread_sidebar_open`, `chat_thread_sidebar_width`). The narrow window's drawer is
-//! never saved, as `SidebarProvider` keeps `openMobile` apart from `open`.
+//! never saved, as `SidebarProvider` keeps `openMobile` apart from `open`. The folds, Show and
+//! Sort that `Sidebar.tsx` keeps in `localStorage` are saved beside them ([`View`]).
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -17,6 +18,7 @@ use crate::theme;
 
 const OPEN: &str = "chat_thread_sidebar_open";
 const WIDTH: &str = "chat_thread_sidebar_width";
+const VIEW: &str = "view";
 /// `SIDEBAR_COLLAPSE_DRAG_RATIO`: a drag that leaves under a quarter of the minimum collapses it.
 const COLLAPSE_BELOW: f32 = 0.25;
 /// One arrow key's step: `1rem`.
@@ -44,8 +46,82 @@ pub struct Sidebar {
     pub folded_bursts: HashSet<Target>,
     pub expanded_rest: HashSet<(Target, Show)>,
     pub block_groups_open: HashMap<(Target, &'static str), bool>,
+    /// The folds, Show and Sort as last saved.
+    view: View,
     /// Where the state is saved, once the window has a state folder.
     saved: Option<PathBuf>,
+}
+
+/// What `Sidebar.tsx` restores: Show and Sort for the whole sidebar, and the folds of each host's
+/// shelf, sessions and sections by the engine's IDs, so one host's never touch another's.
+#[derive(Clone, Default, PartialEq)]
+struct View {
+    show: Option<Show>,
+    sort: Option<Sort>,
+    hosts: HashSet<String>,
+    bursts: HashSet<Target>,
+    rest: HashSet<(Target, Show)>,
+    groups: HashMap<(Target, &'static str), bool>,
+    /// `History::folders`: a session's row by key, open or closed.
+    folders: HashMap<String, bool>,
+}
+
+const GROUPS: [(&str, &str); 3] = [
+    ("service", "Services"),
+    ("shell", "Shells"),
+    ("recorder", "Recorders"),
+];
+
+impl View {
+    /// Reads what [`View::data`] wrote. A value it does not know, from a damaged file or another
+    /// version, is left at its default without losing the others.
+    fn read(saved: &Value) -> Self {
+        let list = |key: &str| saved[key].as_array().into_iter().flatten();
+        let session = |row: &Value| {
+            let (host, id) = (row[0].as_str()?, row[1].as_str()?);
+            Some(Target::session(host, id))
+        };
+        let show = |v: &Value| Show::ALL.into_iter().find(|s| v == s.saved());
+        Self {
+            show: show(&saved["show"]),
+            sort: Sort::ALL.into_iter().find(|s| saved["sort"] == s.saved()),
+            hosts: list("foldedHosts")
+                .filter_map(|host| host.as_str().map(str::to_owned))
+                .collect(),
+            bursts: list("foldedBursts").filter_map(session).collect(),
+            rest: list("openRest")
+                .filter_map(|row| Some((session(row)?, show(&row[2])?)))
+                .collect(),
+            groups: list("groups")
+                .filter_map(|row| {
+                    let (role, _) = GROUPS.into_iter().find(|(role, _)| row[2] == *role)?;
+                    Some(((session(row)?, role), row[3].as_bool()?))
+                })
+                .collect(),
+            folders: saved["sessions"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(key, open)| Some((key.clone(), open.as_bool()?)))
+                .collect(),
+        }
+    }
+
+    fn data(&self) -> Value {
+        json!({
+            "show": self.show.map(Show::saved),
+            "sort": self.sort.map(Sort::saved),
+            "foldedHosts": self.hosts,
+            "foldedBursts": self.bursts.iter().map(|t| [&t.host, &t.session]).collect::<Vec<_>>(),
+            "openRest": self.rest.iter()
+                .map(|(t, show)| json!([t.host, t.session, show.saved()]))
+                .collect::<Vec<_>>(),
+            "groups": self.groups.iter()
+                .map(|((t, role), open)| json!([t.host, t.session, role, open]))
+                .collect::<Vec<_>>(),
+            "sessions": self.folders,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,11 +164,37 @@ pub enum Show {
     All,
 }
 
+impl Show {
+    const ALL: [Self; 4] = [Self::Active, Self::Working, Self::NeedsYou, Self::All];
+
+    /// `AgentShow`, as `Sidebar.tsx` saves it.
+    fn saved(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Working => "working",
+            Self::NeedsYou => "needs-you",
+            Self::All => "all",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sort {
     Status,
     Recent,
     Name,
+}
+
+impl Sort {
+    const ALL: [Self; 3] = [Self::Status, Self::Recent, Self::Name];
+
+    fn saved(self) -> &'static str {
+        match self {
+            Self::Status => "status",
+            Self::Recent => "recent",
+            Self::Name => "name",
+        }
+    }
 }
 
 impl Sidebar {
@@ -433,27 +535,23 @@ impl Shell {
         let all = self.sidebar_session_matches(session, &query);
         let team_lead = self.team_lead_worker(session);
         let orchestrator = self.sidebar_orchestrator(session);
-        [
-            ("service", "Services"),
-            ("shell", "Shells"),
-            ("recorder", "Recorders"),
-        ]
-        .into_iter()
-        .filter_map(|(role, label)| {
-            let rows: Vec<_> = session
-                .workers
-                .iter()
-                .filter(|worker| {
-                    worker.role.as_deref() == Some(role)
-                        && !team_lead.is_some_and(|lead| lead.id == worker.id)
-                        && !orchestrator.is_some_and(|lead| lead.id == worker.id)
-                        && !self.sidebar_burst_worker(session, worker)
-                        && (all || worker.name.to_lowercase().contains(&query))
-                })
-                .collect();
-            (!rows.is_empty()).then_some((role, label, rows))
-        })
-        .collect()
+        GROUPS
+            .into_iter()
+            .filter_map(|(role, label)| {
+                let rows: Vec<_> = session
+                    .workers
+                    .iter()
+                    .filter(|worker| {
+                        worker.role.as_deref() == Some(role)
+                            && !team_lead.is_some_and(|lead| lead.id == worker.id)
+                            && !orchestrator.is_some_and(|lead| lead.id == worker.id)
+                            && !self.sidebar_burst_worker(session, worker)
+                            && (all || worker.name.to_lowercase().contains(&query))
+                    })
+                    .collect();
+                (!rows.is_empty()).then_some((role, label, rows))
+            })
+            .collect()
     }
 
     pub(crate) fn sidebar_group_open(
@@ -631,6 +729,14 @@ impl Sidebar {
             .as_f64()
             .map(|w| w as f32)
             .filter(|w| w.is_finite() && *w > 0.0);
+        let view = View::read(&saved[VIEW]);
+        self.show = view.show;
+        self.sort = view.sort;
+        self.folded_hosts.clone_from(&view.hosts);
+        self.folded_bursts.clone_from(&view.bursts);
+        self.expanded_rest.clone_from(&view.rest);
+        self.block_groups_open.clone_from(&view.groups);
+        self.view = view;
         self.saved = Some(path);
     }
 
@@ -638,7 +744,10 @@ impl Sidebar {
         let Some(path) = &self.saved else {
             return;
         };
-        let data = json!({ OPEN: !self.closed, WIDTH: self.width });
+        let mut data = json!({ OPEN: !self.closed, WIDTH: self.width });
+        if self.view != View::default() {
+            data[VIEW] = self.view.data();
+        }
         // The journal's write: a uniquely named temporary file, synced, then renamed over the
         // old one, so two windows saving at once never share a half-written file.
         let written = path
@@ -668,6 +777,40 @@ impl Sidebar {
 }
 
 impl Shell {
+    /// [`Sidebar::use_saved`], and which sessions' rows were open.
+    pub fn use_saved_sidebar(&mut self, path: PathBuf) {
+        self.sidebar.use_saved(path);
+        self.history.folders.clone_from(&self.sidebar.view.folders);
+    }
+
+    /// Saves the folds, Show and Sort once a control, a key or a navigation changed any. Rune
+    /// polls after every handler, so one place covers them all.
+    pub fn save_sidebar_view(&mut self) {
+        let sidebar = &mut self.sidebar;
+        let old = &sidebar.view;
+        if sidebar.saved.is_none()
+            || (old.show == sidebar.show
+                && old.sort == sidebar.sort
+                && old.hosts == sidebar.folded_hosts
+                && old.bursts == sidebar.folded_bursts
+                && old.rest == sidebar.expanded_rest
+                && old.groups == sidebar.block_groups_open
+                && old.folders == self.history.folders)
+        {
+            return;
+        }
+        sidebar.view = View {
+            show: sidebar.show,
+            sort: sidebar.sort,
+            hosts: sidebar.folded_hosts.clone(),
+            bursts: sidebar.folded_bursts.clone(),
+            rest: sidebar.expanded_rest.clone(),
+            groups: sidebar.block_groups_open.clone(),
+            folders: self.history.folders.clone(),
+        };
+        sidebar.save();
+    }
+
     /// `SidebarRail`'s pointer drag: the width follows the pointer within the window's bounds,
     /// and a release commits it. Released past the collapse point, it collapses the sidebar; a
     /// cancelled drag puts the width back.
