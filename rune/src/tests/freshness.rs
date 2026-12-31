@@ -646,6 +646,50 @@ fn dictation_reads_the_changed_files_once_while_the_panel_is_closed() {
 }
 
 #[test]
+fn a_changes_read_that_says_nothing_new_draws_nothing() {
+    let (mut rt, owner, _) = with_changes("changes-same", 1440.0);
+    // Each read waits for the last one's answer, and no frame runs, so every poll is seen here.
+    let drew = |rt: &mut Runtime<Shell>| {
+        let mut drew = false;
+        for _ in 0..3 {
+            let asked = owner.asked("block.diff");
+            rt.update(|s, _| s.changes.refresh());
+            let start = std::time::Instant::now();
+            while owner.asked("block.diff") == asked {
+                assert!(start.elapsed().as_secs() < 20, "never read on focus");
+                let now = rt.clock();
+                rt.update(|s, tx| drew |= s.poll(now, tx));
+            }
+        }
+        drew
+    };
+    assert!(!drew(&mut rt), "the same diff");
+    owner.step(json!({"replies": {"block.diff": null}}));
+    assert!(drew(&mut rt), "the first refusal shows");
+    quiet(&mut rt, &owner);
+    assert!(!drew(&mut rt), "the same refusal");
+}
+
+#[test]
+fn a_host_that_cannot_read_changes_says_so_once() {
+    let mut rt = super::window_sized((1440.0, 900.0));
+    let owner = Owner::start(&mut rt, "changes-unsupported", replies());
+    until(&mut rt, "Atlas", |s| s.nav.worker(&a()).is_some());
+    rt.update(|s, tx| s.open(a(), tx));
+    until(&mut rt, "the refusal", |s| {
+        s.changes.error.as_deref() == Some("unsupported_operation")
+    });
+    quiet(&mut rt, &owner);
+    for _ in 0..3 {
+        let now = rt.clock();
+        rt.update(|s, tx| {
+            s.changes.refresh();
+            assert!(!s.poll(now, tx), "nothing new to draw or to log");
+        });
+    }
+}
+
+#[test]
 fn a_reported_change_waits_for_the_changes_read_in_flight() {
     let mut rt = super::window_sized((1440.0, 900.0));
     let mut answers = replies();

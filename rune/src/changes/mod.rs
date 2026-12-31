@@ -20,6 +20,7 @@ use rune::{TextEdit, Tx};
 use serde_json::Value;
 
 use crate::Shell;
+use crate::engine::{Read, Update};
 use crate::local_snapshot::SnapshotWriter;
 use crate::model::{ProjectRef, Selection, Target};
 
@@ -253,6 +254,42 @@ impl Changes {
 
     fn asked(&self, target: &Target, recorded: bool) -> bool {
         self.target.as_ref() == Some(target) && self.recorded == recorded
+    }
+
+    /// Whether `update` changes what the tab shows: the same diff or the same failure again, or a
+    /// reply no longer asked for, does not.
+    pub fn news(&self, update: &Update) -> bool {
+        match update {
+            Update::Diff {
+                target,
+                recorded,
+                diff,
+            } => {
+                self.asked(target, *recorded)
+                    && match Diff::parse(diff) {
+                        Some(diff) => {
+                            // Without Jujutsu the comparison goes back to Live files.
+                            let reset = *recorded && diff.jj.as_ref().is_some_and(|jj| !jj.enabled);
+                            reset || self.error.is_some() || self.diff.as_ref() != Some(&diff)
+                        }
+                        None => self.error.as_deref() != Some("invalid_result"),
+                    }
+            }
+            Update::Failed {
+                host,
+                read:
+                    Read::Diff {
+                        session,
+                        block,
+                        recorded,
+                    },
+                code,
+            } => {
+                self.asked(&Target::worker(host, session, block), *recorded)
+                    && self.error.as_deref() != Some(code.as_str())
+            }
+            _ => true,
+        }
     }
 
     /// A reply counts only for the worker and comparison now asked for.

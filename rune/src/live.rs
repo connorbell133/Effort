@@ -547,7 +547,8 @@ impl Shell {
         if self.changes.stale && (self.changes.shown.get() || dictating()) {
             let (asked, read) = live.client.read_diff(self.changes.recorded);
             self.changes.stale = !asked;
-            updates.extend(read);
+            // A host that cannot read them refuses at once, each time: once is enough to say.
+            updates.extend(read.into_iter().filter(|u| self.changes.news(u)));
         }
         let (due, next) = live.client.tick(now);
         updates.extend(due);
@@ -556,11 +557,12 @@ impl Shell {
             tx.wake_after_key(Wake::Reads.into(), wait);
         }
         crate::transcript_view::hold_reading(self, &updates, tx);
-        // The same screen again, or the same failure, changes nothing to draw.
-        let changed = self
-            .live
-            .as_ref()
-            .is_some_and(|live| updates.iter().any(|u| live.news(u) && self.asking.news(u)));
+        // The same screen or changes again, or the same failure, are nothing new to draw.
+        let changed = self.live.as_ref().is_some_and(|live| {
+            updates
+                .iter()
+                .any(|u| live.news(u) && self.asking.news(u) && self.changes.news(u))
+        });
         self.apply(updates);
         let changed = changed | (shown && self.visit_open()) | self.poll_approvals(now, tx);
         let changed = if let Some(live) = &mut self.live
