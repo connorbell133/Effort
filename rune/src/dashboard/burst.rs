@@ -580,44 +580,54 @@ impl Shell {
                 if let Some((title, text)) = self.queue_receipt(&target, &submission)
                     && self.dashboard.burst_presented.insert(submission.id.clone())
                 {
-                    self.dashboard.burst_drafts.remove(&target);
-                    self.dashboard.burst_notices.push(Notice {
-                        id: submission.id.clone(),
-                        target: target.clone(),
-                        title,
-                        text,
-                        since: None,
-                    });
-                    if self
-                        .dashboard
-                        .burst
-                        .as_ref()
-                        .is_some_and(|b| b.target == target)
-                    {
-                        self.dashboard.burst = None;
-                        if self.nav.open_target() == Some(&target) {
-                            self.dashboard.burst_focus = Some(target.clone());
-                        }
-                    }
+                    self.present_burst(&target, &submission.id, title, text);
                 }
                 continue;
             }
-            let success = match &submission.state {
-                State::Settled(value) => {
-                    value["phase"] == "started" || value["result"]["phase"] == "started"
-                }
-                _ => false,
+            let started = match &submission.state {
+                State::Settled(value) => [value, &value["result"]]
+                    .into_iter()
+                    .find(|result| result["phase"] == "started"),
+                _ => None,
             };
-            if success {
-                self.dashboard.burst_drafts.remove(&target);
-            }
-            if let Some(burst) = self.dashboard.burst.as_mut().filter(|b| b.target == target) {
+            if let Some(result) = started {
+                let name = [&result["name"], &submission.params["name"]]
+                    .into_iter()
+                    .find_map(|name| name.as_str());
+                let text = format!("started {}", name.unwrap_or("the worker"));
+                self.present_burst(&target, &submission.id, "Burst started", text);
+            } else if let Some(burst) = self.dashboard.burst.as_mut().filter(|b| b.target == target)
+            {
                 burst.check = None;
-                burst.error = Some(if success { "Burst started." } else { "The burst was not confirmed as started. Inspect the owner’s result before retrying." }.into());
+                burst.error = Some("The burst was not confirmed as started. Inspect the owner’s result before retrying.".into());
             }
             let _ = self.live.as_mut().unwrap().client.dismiss(&submission.id);
             self.dashboard.burst_submitted.remove(&target);
             self.dashboard.burst_presented.remove(&submission.id);
+        }
+    }
+
+    /// An accepted burst: its toast replaces its launch dialog and draft, as in Electron.
+    fn present_burst(&mut self, target: &Target, id: &str, title: &'static str, text: String) {
+        let dashboard = &mut self.dashboard;
+        dashboard.burst_drafts.remove(target);
+        dashboard.burst_notices.retain(|notice| notice.id != id);
+        dashboard.burst_notices.push(Notice {
+            id: id.into(),
+            target: target.clone(),
+            title,
+            text,
+            since: None,
+        });
+        if dashboard
+            .burst
+            .as_ref()
+            .is_some_and(|b| &b.target == target)
+        {
+            dashboard.burst = None;
+            if self.nav.open_target() == Some(target) {
+                dashboard.burst_focus = Some(target.clone());
+            }
         }
     }
 
