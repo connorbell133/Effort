@@ -223,6 +223,28 @@ fn the_terminal_attaches_to_the_open_local_worker_only_and_chat_returns_to_its_d
     );
     assert!(typed.contains(&json!({"type": "text", "data": "x", "token": token})));
 
+    // The keys a pager or an editor needs reach it as the desktop's DOM codes.
+    let keys = [
+        (Key::Home, "Home"),
+        (Key::End, "End"),
+        (Key::PageUp, "PageUp"),
+        (Key::PageDown, "PageDown"),
+        (Key::Insert, "Insert"),
+        (Key::Delete, "Delete"),
+    ];
+    for (key, _) in &keys {
+        rt.key(KeyEvent {
+            key: key.clone(),
+            mods: Default::default(),
+        });
+    }
+    let codes = |log: &Path| -> Vec<Value> {
+        let keys = records(log).into_iter().filter(|r| r["type"] == "key");
+        keys.map(|r| r["data"]["code"].clone()).collect()
+    };
+    pump(&mut rt, "the keys", |_| codes(&log).len() == keys.len());
+    assert_eq!(codes(&log), keys.map(|(_, code)| Value::from(code)));
+
     // Another worker retires A's helper; B never chose its terminal, so nothing attaches.
     let pid = first[0]["pid"].as_u64().unwrap();
     open(&mut rt, &b);
