@@ -265,7 +265,7 @@ impl Shell {
             self.sidebar.scope_menu = false;
             self.sidebar.bursts_menu = None;
             if let Selection::Project(project, _) | Selection::NewEffort(Some(project)) = &to {
-                self.sidebar.scope = Some(crate::sidebar::Scope::Project {
+                self.sidebar.choose_scope(crate::sidebar::Scope::Project {
                     host: project.host.clone(),
                     key: project.key.clone(),
                 });

@@ -49,23 +49,21 @@ impl Dir {
             .to_vec()
     }
 
-    /// An engine that is not there until [`Dir::install`] puts a relay with `replies` in its place.
+    /// An engine that is not there.
     fn uninstalled(&self) -> Vec<String> {
-        vec![self.0.join("engine").to_string_lossy().into_owned()]
+        vec![self.0.join("missing").to_string_lossy().into_owned()]
     }
 
-    fn prepare(&self, replies: Value) {
+    /// The path of an engine executable that relays `replies`.
+    fn install(&self, replies: Value) -> String {
         use std::os::unix::fs::PermissionsExt;
         let relay = self.relay(replies);
-        let (new, dir) = (self.0.join("engine.new"), self.0.display());
+        let (engine, dir) = (self.0.join("engine"), self.0.display());
         std::fs::write(self.0.join("relay.py"), &relay[2]).unwrap();
         let script = format!("#!/bin/sh\nexec python3 '{dir}/relay.py' '{dir}/replies.json'\n");
-        std::fs::write(&new, script).unwrap();
-        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-
-    fn install(&self) {
-        std::fs::rename(self.0.join("engine.new"), self.0.join("engine")).unwrap();
+        std::fs::write(&engine, script).unwrap();
+        std::fs::set_permissions(&engine, std::fs::Permissions::from_mode(0o755)).unwrap();
+        engine.to_string_lossy().into_owned()
     }
 
     pub(super) fn state(&self) -> PathBuf {
@@ -117,8 +115,23 @@ pub(super) fn has(rt: &Runtime<Shell>, key: &str) -> bool {
 
 #[test]
 fn a_missing_engine_is_explained_and_retry_finds_the_one_installed_since() {
+    // Which Effort is installed is read from the environment, so the test runs in a process with
+    // its own: never this Mac's engine.
     let dir = Dir::new("missing");
-    dir.prepare(json!({"portfolio": [listed("Atlas", None, 0)]}));
+    let Some(engine) = std::env::var("RUNE_TEST_INSTALLED").ok() else {
+        let engine = dir.install(json!({"portfolio": [listed("Atlas", None, 0)]}));
+        let name =
+            "tests::start::a_missing_engine_is_explained_and_retry_finds_the_one_installed_since";
+        let run = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name])
+            .env("RUNE_TEST_INSTALLED", &engine)
+            .env("REX_EFFORT_ENGINE_EXECUTABLE", &engine)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&run.stdout);
+        assert!(run.status.success() && said.contains("1 passed"), "{said}");
+        return;
+    };
     let mut rt = launch(dir.uninstalled(), &dir.state());
     pump(&mut rt, "why nothing is listed", |n| {
         node(n, "sessions-error:local").is_some()
@@ -130,17 +143,29 @@ fn a_missing_engine_is_explained_and_retry_finds_the_one_installed_since() {
     }
     assert!(!has(&rt, "conversation-empty") && !has(&rt, "sidebar-note"));
 
-    // Let its own attempts back off, so that only Retry can be what finds it at once.
-    std::thread::sleep(std::time::Duration::from_millis(1700));
-    dir.install();
-    let pressed = std::time::Instant::now();
+    // Its own attempts only ever start the engine it was launched with, which stays missing: what
+    // connects below is Retry, looking for the installed one again.
+    let helpers = |rt: &mut Runtime<Shell>| {
+        read(rt, |s| {
+            let a = Target::worker("local", "Atlas", "block:a");
+            let terminal = s.terminal.core.helper.as_ref();
+            (
+                terminal.and_then(|helper| helper.owner.clone()),
+                s.open_rex.refusal(&s.nav, &a)
+                    != Some("The local Open in Rex helper is unavailable."),
+            )
+        })
+    };
+    assert_eq!(helpers(&mut rt), (None, false));
+    rt.update(|s, _| s.live.as_mut().unwrap().installed = Some(Arc::new(|| {})));
     act(&mut rt, "engine-retry", Action::Click);
     assert!(!has(&rt, "engine-error"), "it is connecting again");
-    pump(&mut rt, "the effort", |_| true);
-    while read(&mut rt, |s| s.nav.session("local", "Atlas").is_none()) {
-        assert!(pressed.elapsed().as_secs() < 20, "never connected");
-        pump(&mut rt, "a frame", |_| true);
-    }
+    let owner = [engine.as_str(), "serve", "--connect"].map(String::from);
+    assert_eq!(helpers(&mut rt), (Some(owner.to_vec()), true));
+    pump(&mut rt, "the effort", |n| {
+        node(n, "conversation-start").is_some()
+    });
+    assert!(read(&mut rt, |s| s.nav.session("local", "Atlas").is_some()));
     assert!(!has(&rt, "sessions-error:local"));
 }
 
@@ -273,6 +298,39 @@ fn a_relaunch_returns_to_the_last_project_and_a_gone_one_falls_back() {
     std::fs::write(dir.state().join("sidebar.json"), saved.to_string()).unwrap();
     let mut rt = launch(dir.uninstalled(), &dir.state());
     assert_eq!(read(&mut rt, |s| s.sidebar.scope.clone()), None);
+}
+
+#[test]
+fn other_sessions_picked_again_after_a_relaunch_replaces_the_open_efforts_project() {
+    let dir = Dir::new("other");
+    std::fs::create_dir_all(dir.state()).unwrap();
+    let relay = dir.relay(json!({"portfolio": [
+        listed("Atlas", Some("/w/app"), 0),
+        listed("Loose", None, 0),
+    ]}));
+    let mut rt = launch(relay.clone(), &dir.state());
+    pump(&mut rt, "the projects", |n| {
+        node(n, "conversation-start").is_some()
+    });
+    act(&mut rt, "start-choose-project", Action::Click);
+    act(&mut rt, "sidebar-scope-other", Action::Click);
+    save(&mut rt);
+    drop(rt);
+
+    let mut rt = launch(relay, &dir.state());
+    pump(&mut rt, "the unassigned session", |n| {
+        node(n, "session:local:Loose").is_some()
+    });
+    rt.update(|s, tx| s.go(Selection::Open(Target::session("local", "Atlas")), tx));
+    rt.frame(0.0);
+    assert!(says(&rt, "project-scope").contains("Current: app"));
+    assert!(!has(&rt, "session:local:Loose"));
+
+    act(&mut rt, "project-scope", Action::Click);
+    act(&mut rt, "sidebar-scope-other", Action::Click);
+    assert!(says(&rt, "project-scope").contains("Current: Other sessions"));
+    assert!(has(&rt, "session:local:Loose"));
+    assert!(!has(&rt, "session:local:Atlas"));
 }
 
 #[test]

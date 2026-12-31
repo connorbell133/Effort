@@ -418,10 +418,23 @@ impl Shell {
         }
     }
 
+    /// Why a message that was not sent cannot be dismissed yet: its bubble is its only copy, and
+    /// the composer it would return to holds something else.
+    pub(crate) fn dismiss_blocked(&self, id: &str) -> Option<&'static str> {
+        let sent = self.operator.sent.iter().find(|sent| sent.id == id)?;
+        let mut entries = self.live.as_ref()?.client.submissions().iter();
+        let refused = entries.any(|e| e.id == id && matches!(e.state, State::Refused(_)));
+        (refused && !composer_empty(&self.drafts, &self.attachments, &sent.target))
+            .then_some("Send or clear what is in the composer before dismissing this.")
+    }
+
     /// The operator checked the worker after a send that failed: forget it, and give its text
     /// back to that worker's empty composer unless the conversation shows it arrived. Sends
     /// nothing.
     pub fn dismiss_delivery(&mut self, id: &str) {
+        if self.dismiss_blocked(id).is_some() {
+            return;
+        }
         let Some(live) = &mut self.live else { return };
         if live.client.dismiss(id).is_err() {
             return;
@@ -876,14 +889,22 @@ fn give_back(
     target: &Target,
     text: &str,
 ) -> bool {
-    let draft = drafts.entry(target.clone()).or_default();
-    let empty = draft.text.trim().is_empty()
-        && attachments.get(target).is_none_or(|files| files.is_empty());
+    let empty = composer_empty(drafts, attachments, target);
     if empty {
+        let draft = drafts.entry(target.clone()).or_default();
         draft.text = text.to_owned();
         draft.set_caret(text.len());
     }
     empty
+}
+
+fn composer_empty(
+    drafts: &HashMap<Target, rune::TextEdit>,
+    attachments: &HashMap<Target, Vec<attachments::Attachment>>,
+    target: &Target,
+) -> bool {
+    drafts.get(target).is_none_or(|d| d.text.trim().is_empty())
+        && attachments.get(target).is_none_or(Vec::is_empty)
 }
 
 /// What to say of a send known not to have reached the worker.
@@ -1107,8 +1128,10 @@ impl Live {
                     nav.keep_closing(&host, &session, |id| {
                         rows.workers.iter().any(|row| row.id == id)
                     });
+                    // A late Board of a session that is not listed opens nothing in its place.
+                    let gone = nav.session(&host, &session).is_none();
                     nav.closed.retain(|t, _| {
-                        t.host != host
+                        gone || t.host != host
                             || t.session != session
                             || !rows
                                 .workers
