@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -16,12 +16,18 @@ test("the owning host durably records normalized timing without writing on each 
   const timing = cfg.state + ".work-timing.json", status = join(dir, "status");
   const env = { HOME: dir, PATH: dir + ":" + process.env.PATH, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir };
   const startedAt = Date.now();
+  // A write in place truncates first, so the fake Rex could report an empty state, which timing
+  // correctly records as unknown. Replace the file whole: Rex only ever reports a complete state.
+  const setStatus = (state: string) => {
+    writeFileSync(status + ".next", state);
+    renameSync(status + ".next", status);
+  };
   mkdirSync(join(dir, "efforts"));
   writeFileSync(join(dir, "efforts", "Timing.json"), JSON.stringify({
     session: "Timing", state: cfg.state, interval: 600, auto_detach: false, notify_orchestrator: false, nudge_max: 0,
   }));
   writeFileSync(cfg.state, JSON.stringify({ spawned: { "block:worker": { at: new Date(startedAt).toISOString(), name: "Private worker" } } }));
-  writeFileSync(status, "working");
+  setStatus("working");
   writeFileSync(join(dir, "rex"), `#!${process.execPath}
     const fs = require("node:fs"), args = process.argv.slice(2), file = ${JSON.stringify(status)};
     const sid = "session:timing";
@@ -36,7 +42,8 @@ test("the owning host durably records normalized timing without writing on each 
     }] });
     if (args.includes("--all")) {
       const { fifo } = JSON.parse(args.at(-1));
-      fs.watch(file, () => send(fs.readFileSync(file, "utf8") === "unavailable"
+      const path = require("node:path");
+      fs.watch(path.dirname(file), (_, name) => name === path.basename(file) && send(fs.readFileSync(file, "utf8") === "unavailable"
         ? { event: "session_view_changed", session: sid }
         : { event: "terminal.program_status_changed", session: sid, block: "block:worker" }));
       require("node:readline").createInterface({ input: fs.createReadStream(fifo) }).on("line", line => {
@@ -80,16 +87,16 @@ test("the owning host durably records normalized timing without writing on each 
   }) + "\n");
   // Give the fixture a measured working interval before the next observation.
   await delay(100);
-  writeFileSync(status, "idle");
+  setStatus("idle");
   await until(async () => {
     const home = await board();
     return home.blocks[0]?.state === "idle" && home.inbox.some(item => item.kind === "ask" && item.text === "private question");
   });
   await delay(100);
-  writeFileSync(status, "working");
+  setStatus("working");
   await until(async () => (await board()).blocks[0]?.state === "working");
   await delay(100);
-  writeFileSync(status, "unavailable");
+  setStatus("unavailable");
   await until(async () => (await board()).blocks.length === 0);
   assert.equal(statSync(timing, { bigint: true }).mtimeNs, firstWrite, "Rex events share a batched write");
   daemon.kill("SIGTERM");
