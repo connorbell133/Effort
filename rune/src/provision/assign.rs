@@ -67,7 +67,7 @@ impl Assign {
             target.host != host
                 || rows
                     .iter()
-                    .any(|row| row.id == target.session && row.project.is_none())
+                    .any(|row| row.id == target.session && row.effort && row.project.is_none())
         });
     }
 
@@ -300,6 +300,25 @@ impl Shell {
             match &state {
                 State::Settled(receipt) if receipt["phase"] == "complete" => {
                     let open = shown.is_some();
+                    // Its config went since: no portfolio will ever show this assignment.
+                    if self
+                        .dashboard
+                        .listing(&target)
+                        .is_none_or(|row| !row.effort)
+                    {
+                        if open {
+                            assign.dialog = None;
+                            tx.focus_when_shown(target.key("session"), false);
+                        }
+                        self.provision.notice = Some((
+                            self.nav.selection.clone(),
+                            format!(
+                                "The owner saved the assignment, but {} is no longer an effort.",
+                                target.session
+                            ),
+                        ));
+                        continue;
+                    }
                     assign.confirmed.insert(
                         target.clone(),
                         Confirmed {

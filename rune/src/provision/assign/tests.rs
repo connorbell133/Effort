@@ -470,6 +470,51 @@ fn an_unconfirmed_request_stays_recoverable_when_its_effort_becomes_a_plain_sess
             && node(nodes, &loose("local").key("assign-project")).is_none()
     });
     assert!(submissions(&mut rt)[0].state.finished());
+    assert!(
+        read(&mut rt, |s| matches!(s.sidebar.scope, Some(Scope::Other))),
+        "the sidebar stays where the plain session is"
+    );
+    let said = shown(&rt, "provision-error").to_string();
+    assert!(said.contains("Loose is no longer an effort"), "{said}");
+    shown(&rt, &loose("local").key("make-effort"));
+
+    // Made an effort again, it has no project and no assignment on its way.
+    rt.update(|s, _| {
+        let updates = s.live.as_mut().unwrap().client.refresh_portfolio("local");
+        s.apply(updates);
+    });
+    let row = loose("local").key("assign-project");
+    pump(&mut rt, "the new effort", |nodes| {
+        node(nodes, &row).is_some()
+    });
+    assert_eq!(shown(&rt, &row)["name"], "Assign to project…");
+    assert!(clickable(&shown(&rt, &row)));
+}
+
+#[test]
+fn a_confirmed_assignment_is_forgotten_once_its_session_lists_as_plain() {
+    let row = |effort| crate::engine::SessionRow {
+        id: "Loose".into(),
+        label: None,
+        effort,
+        live: true,
+        project: None,
+        project_name: None,
+        last_activity: None,
+        project_lead: false,
+        project_lead_generation: 0,
+        signals: Default::default(),
+    };
+    let mut assign = Assign::default();
+    let confirmed = Confirmed {
+        refreshes: 0,
+        at: None,
+    };
+    assign.confirmed.insert(loose("local"), confirmed);
+    assign.observe_portfolio("local", &[row(true)]);
+    assert!(assign.confirmed.contains_key(&loose("local")));
+    assign.observe_portfolio("local", &[row(false)]);
+    assert!(assign.confirmed.is_empty());
 }
 
 #[test]

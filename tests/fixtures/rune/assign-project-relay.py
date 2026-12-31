@@ -32,6 +32,7 @@ def choices():
 
 receipts = {}
 stale_reads = 0
+looked_up = False
 revision = REVISION
 
 
@@ -48,8 +49,9 @@ for line in sys.stdin:
     elif op == "portfolio":
         result = rows if mode != "uncertain-gone" or not receipts else rows[:1]
         if mode in ("uncertain-plain", "never-settled") and receipts:
-            # The effort's config went; its Rex session is still there.
-            result = [rows[0], {"name": "Loose", "session": "Loose", "effort": False, "live": True}]
+            # The effort's config went; its Rex session is still there. Once the receipt was read, the
+            # session is made an effort again, without a project.
+            result = [rows[0], {"name": "Loose", "session": "Loose", "effort": looked_up and mode == "uncertain-plain", "live": True}]
         if stale_reads:
             stale_reads -= 1
             result = [{k: v for k, v in row.items() if row["name"] != "Loose" or not k.startswith("project")} for row in rows]
@@ -92,6 +94,7 @@ for line in sys.stdin:
             if mode.startswith("uncertain"):
                 result = {**base, "phase": "uncertain", "message": "Synthetic missing confirmation"}
     elif op == "provisioning.lookup":
+        looked_up = True
         result = receipts.get(params["requestId"])
     else:
         say({"version": 1, "id": request["id"], "code": "unsupported_operation"})
