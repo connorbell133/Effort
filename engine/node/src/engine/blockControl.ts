@@ -10,16 +10,32 @@ import type { Until } from "../shared/signalProtocol.ts";
 
 export { untils, type Until } from "../shared/signalProtocol.ts";
 
-/** Whether the last prompt line of a VT capture holds typed text (a placeholder is styled, so it starts with ESC). */
+/** Terminal escape sequences: CSI (colours are the ones ending in m) and OSC. */
+const ESCAPE = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))/g;
+
+/** Whether the last prompt line of a VT capture holds typed text (a placeholder is styled, typed text is not). */
 export function typingIn(vt: string, marker: string): boolean {
   const prefix = new RegExp("^(?:" + marker + ")");
   const line = vt
     .trimEnd()
     .split(/\r?\n/)
     .slice(-12)
-    .filter((s) => prefix.test(s))
+    // The raw line too: a user's own marker may spell out the escape sequences.
+    .filter((s) => prefix.test(s) || prefix.test(s.replace(ESCAPE, "")))
     .at(-1);
-  return !!line && new RegExp("^(?:" + marker + ") ?(?!\\x1b)\\S").test(line);
+  if (!line) return false;
+  const typed = new RegExp("^(?:" + marker + ")\\s*(?!\\x1b)\\S");
+  if (typed.test(line)) return true;
+  const start = typed.exec(line.replace(ESCAPE, ""));
+  if (!start) return false;
+  let left = start[0].length,
+    styled = false;
+  for (const [token] of line.matchAll(new RegExp(ESCAPE.source + "|[^]", "g"))) {
+    if (token.length === 1) {
+      if (!--left) break;
+    } else if (/^\x1b\[[\d;:]*m$/.test(token)) styled = !/^\x1b\[0*m$/.test(token);
+  }
+  return !styled;
 }
 export function typing(id: string, marker: string): boolean {
   return typingIn(rex("block", "capture", "-b", id, "--format=vt", "--trim"), marker);

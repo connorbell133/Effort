@@ -3020,6 +3020,9 @@ for line in sys.stdin:
         else:
             answer(profiles)
     elif op == "burst.check":
+        if "failed-burst-alone" in log:
+            with open(log + ".checks", "a") as out:
+                out.write("check\n")
         advanced = "advanced" in log
         skills = [{"name":"base-skill","path":"/fixture/base","source":"/fixture/base","scope":"repo","delivery":None,"others":[],"available":False,"reason":"Fixture unavailable"}] if advanced else []
         if "/fixture/extra" in params.get("skills", []):
