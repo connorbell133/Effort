@@ -13,7 +13,7 @@ export const operations = [
   "terminal.detach", "terminal.reopen", "port.lease", "service.start", "window.run", "window.run.lookup",
   "portfolio", "board", "board.details", "board.focus", "board.itemAction", "board.kickoff", "board.prDetails", "board.recordingHistory", "portfolio.programs", "archived.inventory", "archived.report", "archived", "handoff", "handoff.snapshot", "profiles",
   "settings", "settings.global", "project.config", "notes",
-  "effort.create", "effort.init", "project.inspect", "project.folders", "project.lead.open", "project.provider", "project.git", "project.lead.binding", "provisioning.lookup", "provisioning.resume", "burst.check",
+  "effort.create", "effort.init", "effort.project.inspect", "effort.project.assign", "project.inspect", "project.folders", "project.lead.open", "project.provider", "project.git", "project.lead.binding", "provisioning.lookup", "provisioning.resume", "burst.check",
   "burst.cli.resolve", "burst.cli.check", "burst.cli.create",
   "burst.caller.resolve", "burst.caller.check", "burst.caller.create",
   "upkeep.preview", "upkeep.apply", "operation.lookup", "caller.resolve", "checkout.hold", "checkout.tryHold", "checkout.release",

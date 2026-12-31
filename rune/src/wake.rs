@@ -13,6 +13,7 @@ pub enum Wake {
     Reads,
     Screen,
     Notes,
+    Assign,
     MicMeter,
     MicModel,
     MicSettings,

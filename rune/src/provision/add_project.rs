@@ -1056,7 +1056,10 @@ pub(super) fn view(s: &Shell, height: f32, p: &Palette) -> El {
             if browser.fixture.is_some() {
                 format!("Add {path} on {} as a project.", host_label(host))
             } else if available
-                || (scope.is_some() && (s.provision.busy() || browser.review.is_some()))
+                || (scope.is_some()
+                    && (s.provision_busy()
+                        || scope.as_ref().is_some_and(|scope| s.add_unresolved(scope))
+                        || browser.review.is_some()))
             {
                 format!(
                     "Add {path} on {} after checking its owning project.",
@@ -1100,7 +1103,7 @@ pub(super) fn view(s: &Shell, height: f32, p: &Palette) -> El {
             (confirm_path.is_some()
                 && browser.fixture.is_none()
                 && !available
-                && !s.provision.busy()
+                && !s.provision_busy()
                 && browser.review.is_none())
             .then(|| {
                 text("Adding projects is unavailable here.")

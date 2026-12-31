@@ -171,6 +171,9 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     if let Some(dialog) = crate::dashboard::archive_dialog(s, &p, height) {
         shell = shell.child(dialog);
     }
+    if let Some(dialog) = crate::provision::assign_dialog(s, height, &p) {
+        shell = shell.child(dialog);
+    }
     if !matches!(
         s.nav.selection,
         Selection::Project(..) | Selection::NewEffort(_) | Selection::AddProject
@@ -605,7 +608,10 @@ fn scope_and_search(s: &Shell, p: &Palette) -> El {
         .find(|(scope, _)| chosen.is_some_and(|chosen| scope.matches(chosen)))
         .map(|(_, label)| label)
         .unwrap_or_else(|| {
-            if s.live.is_some() && chosen.is_none() {
+            // A project that has gone is no longer a choice; it never becomes "Other sessions".
+            if (s.live.is_some() && chosen.is_none())
+                || matches!(chosen, Some(Scope::Project { .. }))
+            {
                 "Choose project".into()
             } else {
                 "Other sessions".into()
@@ -866,8 +872,9 @@ fn sidebar_popup(s: &Shell, width: f32, p: &Palette) -> El {
         // actual 255pt trigger has 247pt item surfaces and 44pt namesake project options.
         popup = popup.w((width - 15.0).max(160.0));
         let projects = s.sidebar_projects();
+        let provisional = s.provisional_projects();
         let selected_scope = s.sidebar_effective_scope();
-        let activate = |row: El, scope: Scope| {
+        let activate = |row: El, scope: Scope, lead: bool| {
             row.on_press(move |s: &mut Shell, tx: &mut Tx| {
                 s.sidebar.scope = Some(scope.clone());
                 s.sidebar.search = TextEdit::default();
@@ -875,7 +882,7 @@ fn sidebar_popup(s: &Shell, width: f32, p: &Palette) -> El {
                 s.sidebar.scope_menu = false;
                 if let Some(project) = scope.project() {
                     let drawer_open = s.sidebar.drawer_open;
-                    s.open_provision_page(Selection::Project(project, false), tx);
+                    s.open_provision_page(Selection::Project(project, lead), tx);
                     if !drawer_open {
                         tx.focus("project-scope", false);
                     }
@@ -892,6 +899,10 @@ fn sidebar_popup(s: &Shell, width: f32, p: &Palette) -> El {
             let disambiguate =
                 host != "local" || projects.iter().filter(|(_, other)| other == label).count() > 1;
             let connected = sidebar_host_connected(s, host);
+            // No portfolio row: the renderer's `recovery.resume` returns to its Team Lead page.
+            let pending = provisional
+                .iter()
+                .any(|(project, _)| project.host == *host && project.key == *key);
             let name = if disambiguate {
                 format!("{label} · {}", host_label(host))
             } else {
@@ -903,7 +914,9 @@ fn sidebar_popup(s: &Shell, width: f32, p: &Palette) -> El {
                     |project| format!("project-open:{}", project.key()),
                 ),
                 name,
-                if scope.project().is_some() {
+                if pending {
+                    format!("Open the unfinished Team Lead for {label} at {location} on host {host}. Opening it sends nothing.")
+                } else if scope.project().is_some() {
                     format!("Open the dashboard for {label} at {location} on host {host}.")
                 } else {
                     format!("Shows project {label} on host {host}. Project location: {location}.")
@@ -933,7 +946,7 @@ fn sidebar_popup(s: &Shell, width: f32, p: &Palette) -> El {
                             .child(text(location).font(XS).color(p.muted).grow(1.0).truncate())
                     })),
             );
-            popup = popup.child(activate(option, scope.clone()));
+            popup = popup.child(activate(option, scope.clone(), pending));
         }
         let has_other = s.sidebar_has_other();
         if has_other {
@@ -947,6 +960,7 @@ fn sidebar_popup(s: &Shell, width: f32, p: &Palette) -> El {
                 .h(28.0)
                 .child(text("Other sessions").font(SM).color(p.fg).grow(1.0)),
                 Scope::Other,
+                false,
             ));
         }
         if !projects.is_empty() || has_other {
@@ -1218,6 +1232,7 @@ fn sidebar_list(s: &Shell, p: &Palette) -> El {
     for (project, name, lead) in shortcuts {
         list = list.child(project_shortcut_row(s, project, &name, lead, p));
     }
+    list = list.children(crate::provision::orphaned_assignments(s, &filtered, p));
     let hosts = s.sidebar_hosts(&filtered);
     for (host, _) in &s.nav.hosts {
         list = list.children(list_error(s, host, p));
@@ -1275,7 +1290,6 @@ fn sidebar_list(s: &Shell, p: &Palette) -> El {
                 open,
                 s.menu.as_ref() == Some(&target),
                 folder,
-                &s.operator,
                 p,
             ));
             if folder {
@@ -1375,6 +1389,118 @@ fn shelf(host: &str, count: usize, expanded: bool, p: &Palette) -> El {
         )
 }
 
+/// What an effort's row says is waiting: `effortAttentionSummary` and the effort's problems.
+struct Attention<'a> {
+    /// Questions and current merge decisions. Archiving one here does not answer it.
+    actionable: usize,
+    /// Completion reports not read on this Mac.
+    unread: usize,
+    problems: &'a [String],
+}
+
+impl<'a> Attention<'a> {
+    fn of(s: &'a Shell, session: &'a Session) -> Self {
+        let target = Target::session(&session.host, &session.id);
+        let signals = s.dashboard.listing(&target).map(|row| &row.signals);
+        // An effort whose Board is not read yet has only what the portfolio says of it.
+        let listed = signals.filter(|_| s.dashboard.home(&target).is_none());
+        let inbox = listed
+            .and_then(|signals| signals.inbox.as_deref())
+            .unwrap_or(&session.inbox);
+        Self {
+            actionable: match listed {
+                Some(signals) => signals.actionable() as usize,
+                None => inbox
+                    .iter()
+                    .filter(|i| i.kind != InboxKind::Done && i.actionable)
+                    .count(),
+            },
+            unread: inbox
+                .iter()
+                .filter(|i| i.kind == InboxKind::Done && !s.operator.is_read(session, i))
+                .count(),
+            problems: signals.map_or(&[], |signals| &signals.problems),
+        }
+    }
+
+    /// Whether no count shows.
+    fn is_clear(&self) -> bool {
+        self.actionable == 0 && self.unread == 0
+    }
+
+    /// The same in words, after the row's own description.
+    fn said(&self) -> String {
+        let mut said = vec![];
+        if self.actionable > 0 {
+            said.push(format!("{} needs you.", self.actionable));
+        }
+        if self.unread > 0 {
+            said.push(format!("{} unread completions.", self.unread));
+        }
+        if !self.problems.is_empty() {
+            said.push(format!("Has problems: {}", self.problems.join(" ")));
+        }
+        said.join(" ")
+    }
+
+    /// `attentionStatus`' dot and, on a closed folder or a row without one, the counts.
+    fn show(&self, mut row_el: El, target: &Target, counts: bool, p: &Palette) -> El {
+        let dot = if self.actionable > 0 {
+            Some(p.warning)
+        } else if !self.problems.is_empty() {
+            Some(p.destructive)
+        } else {
+            (self.unread > 0).then_some(p.success)
+        };
+        let failed = self.actionable == 0 && !self.problems.is_empty();
+        if let Some(color) = dot
+            && (failed || !counts || self.is_clear())
+        {
+            let said = if self.actionable > 0 {
+                "Needs you"
+            } else if failed {
+                "Has problems"
+            } else {
+                "Unread completions"
+            };
+            row_el = row_el.child(
+                row() // size-1.5 rounded-full
+                    .key(target.key("folder-status"))
+                    .label(said)
+                    .size(6.0, 6.0)
+                    .radius(3.0)
+                    .fill(color),
+            );
+        }
+        let count = |purpose: &str, n: usize, said: &str, glyph, color| {
+            (counts && n > 0).then(|| {
+                row()
+                    .key(target.key(purpose))
+                    .label(format!("{n} {said}"))
+                    .gap(4.0)
+                    .center_y()
+                    .child(icon(glyph, 12.0).color(color))
+                    .child(text(n.to_string()).font(XS).color(color))
+            })
+        };
+        row_el
+            .children(count(
+                "needs-you",
+                self.actionable,
+                "needs you",
+                &theme::CIRCLE_HELP,
+                p.warning_fg,
+            ))
+            .children(count(
+                "unread-completions",
+                self.unread,
+                "unread completions",
+                &theme::MAIL,
+                p.success_fg,
+            ))
+    }
+}
+
 /// A session's folder row (`SidebarProjectFolderHeader`): the effort or terminal icon, its name,
 /// and the collapse chevron with the hidden row menu's place beside it (`end-1.5`, two size-6).
 fn session_row(
@@ -1383,7 +1509,6 @@ fn session_row(
     open: Option<&Target>,
     menu_open: bool,
     folder: bool,
-    op: &Operator,
     p: &Palette,
 ) -> El {
     let target = Target::session(&session.host, &session.id);
@@ -1442,6 +1567,15 @@ fn session_row(
         )
     };
     let selected = matches!((&s.nav.selection, &project), (Selection::Project(shown, false), Some(project)) if shown == project);
+    let attention = s
+        .team_lead_worker(session)
+        .is_none()
+        .then(|| Attention::of(s, session));
+    let attention = attention.as_ref();
+    let description = match attention.map(Attention::said) {
+        Some(said) if !said.is_empty() => format!("{description} {said}"),
+        _ => description,
+    };
     let mut option = nav_row(
         target.clone(),
         name,
@@ -1465,26 +1599,17 @@ fn session_row(
             .min_w(0.0)
             .truncate(),
     );
-    if !folder {
-        // A closed folder says what it hides: the questions waiting, else its blocks' count.
-        let asks = session
-            .inbox
-            .iter()
-            .filter(|i| i.kind == InboxKind::Ask && i.actionable && !op.is_archived(session, i))
-            .count();
-        option = option.child(if asks > 0 {
-            row()
-                .key(target.key("needs-you"))
-                .label(format!("{asks} needs you"))
-                .gap(4.0)
-                .center_y()
-                .child(icon(&theme::CIRCLE_HELP, 12.0).color(p.warning_fg))
-                .child(text(asks.to_string()).font(XS).color(p.warning_fg))
-        } else {
+    option = match attention {
+        // The Team Lead row beside a project's dashboard says it for both.
+        Some(attention) => attention.show(option, &target, !folder, p),
+        None => option,
+    };
+    if !folder && attention.is_none_or(Attention::is_clear) && !session.workers.is_empty() {
+        option = option.child(
             text(session.workers.len().to_string())
                 .font(XS)
-                .color(p.muted)
-        });
+                .color(p.muted),
+        );
     }
     let fold_key = target.key("session");
     let mut trailing = row()
@@ -1968,7 +2093,8 @@ fn worker_menu(s: &Shell, target: &Target, session: &Session, worker: &Worker, p
     menu
 }
 
-/// What `EffortFolderRows` lists under an open folder: a plain session's promotion, its Bursts
+/// What `EffortFolderRows` lists under an open folder: a plain session's promotion or an
+/// unassigned effort's project assignment (Rune only, EFT-400), its Bursts
 /// header and workers, or a line saying it has none.
 fn session_children(
     s: &Shell,
@@ -1979,8 +2105,10 @@ fn session_children(
     p: &Palette,
 ) -> El {
     let target = Target::session(&session.host, &session.id);
-    let make_effort = (session.kind == SessionKind::Plain)
-        .then(|| crate::provision::adopt_controls(s, &target, session, p));
+    let make_effort = match session.kind {
+        SessionKind::Plain => Some(crate::provision::adopt_controls(s, &target, session, p)),
+        SessionKind::Effort => crate::provision::assign_controls(s, &target, session, p),
+    };
     if session.workers.is_empty() {
         list = list.child(
             row()
@@ -2453,33 +2581,33 @@ fn team_lead_row(
 ) -> El {
     let target = Target::worker(&session.host, &session.id, &worker.id);
     let status = session.status_of(worker);
-    nav_row(
-        target,
-        "Team Lead",
-        format!(
-            "Open the Team Lead conversation (worker {}) for {} on host {}. Status: {}.",
-            worker.id,
-            s.session_display_name(session),
-            session.host,
-            status.label()
-        ),
-        open,
-        8.0,
-        p,
-    )
-    .w_full()
-    .h(32.0)
-    .pl(10.0)
-    .gap(10.0)
-    .center_y()
-    .child(icon(&theme::BOT, 12.0).color(p.muted.alpha(0.6)))
-    .child(
-        text("Team Lead")
-            .font(SM_MEDIUM)
-            .color(p.fg)
-            .grow(1.0)
-            .truncate(),
-    )
+    let attention = Attention::of(s, session);
+    let mut description = format!(
+        "Open the Team Lead conversation (worker {}) for {} on host {}. Status: {}.",
+        worker.id,
+        s.session_display_name(session),
+        session.host,
+        status.label()
+    );
+    let said = attention.said();
+    if !said.is_empty() {
+        description = format!("{description} {said}");
+    }
+    let row = nav_row(target.clone(), "Team Lead", description, open, 8.0, p)
+        .w_full()
+        .h(32.0)
+        .pl(10.0)
+        .gap(10.0)
+        .center_y()
+        .child(icon(&theme::BOT, 12.0).color(p.muted.alpha(0.6)))
+        .child(
+            text("Team Lead")
+                .font(SM_MEDIUM)
+                .color(p.fg)
+                .grow(1.0)
+                .truncate(),
+        );
+    attention.show(row, &target, true, p)
 }
 
 /// `SidebarThreadRow`: bot icon, name and status, its title past the folder's icon (`ps-9`).
@@ -3315,6 +3443,7 @@ fn transcript(
             stick_bottom: !s.scroll.contains_key(target),
         })
         .child(row().h(24.0)) // --workspace-titlebar-scroll-fade-height
+        .children(crate::transcript_view::earlier(s, target, worker, p))
         .child(lane)
         // ChatView's composer overlay adds pt-1.5 sm:pt-2 (6/8 pt), and
         // MessagesTimeline's footer adds h-3 sm:h-4 (12/16 pt). The native
@@ -3325,7 +3454,7 @@ fn transcript(
         log = log
             .on_mount(move |_: &mut Shell, tx: &mut Tx| tx.scroll_to_instant(key.clone(), 0.0, y));
     }
-    crate::transcript_view::watch_scrollbar(log, target)
+    crate::transcript_view::watch_scrollbar(crate::transcript_view::read_back(log), target)
 }
 
 /// `BlockScreen`, which `ChatView` shows for a worker with no conversation: its state, role and
@@ -3406,6 +3535,8 @@ fn screen(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &Pa
         .child(
             text(text_now.unwrap_or(if error.is_some() {
                 ""
+            } else if s.nav.stale_reason(&target.host).is_some() {
+                "This screen has not been read."
             } else {
                 "Reading the screen…"
             }))
@@ -3619,6 +3750,10 @@ fn composer(
             let target = target.clone();
             move |s: &mut Shell, event: &KeyEvent, tx: &mut Tx| s.composer_key(&target, event, tx)
         })
+        .on_input_paste({
+            let target = target.clone();
+            move |s: &mut Shell, content, _: &mut Tx| s.paste(&target, content)
+        })
         // Return sends, Shift+Return starts a new line, as in `ChatComposer`. While the mic
         // records, Return stops it instead (`DictateButton`); while macOS asks for the
         // microphone, it does nothing. Neither sends.
@@ -3699,9 +3834,26 @@ fn composer(
                 }
             }
         })
+        // A drop takes what the paperclip takes, where the paperclip is.
+        .on_drop_files({
+            let target = target.clone();
+            move |s: &mut Shell, files, tx: &mut Tx| s.drop_attachments(&target, files, tx)
+        })
+        .accepts_drag({
+            let target = target.clone();
+            move |s: &Shell, _| s.can_attach(&target)
+        })
+        .on_drop_hover({
+            let target = target.clone();
+            move |s: &mut Shell, over, _: &mut Tx| s.drop_over = over.then(|| target.clone())
+        })
         .w_full()
         .radius(16.0)
-        .fill(p.composer)
+        .fill(if s.drop_over.as_ref() == Some(target) {
+            theme::over(p.accent, 0.6, p.composer) // bg-accent/60 while files are over it
+        } else {
+            p.composer
+        })
         .border(1.0, p.composer_outline)
         .padding(1.0)
         // body: px-4 pt-4 pb-2, less the textarea's -m-1
@@ -4099,9 +4251,11 @@ fn attachment_rows(target: &Target, attached: &[Attachment], p: &Palette) -> El 
                     .key(item_key("attachment-remove", &target, &id.to_string()))
                     .role("button")
                     .label(format!("Remove {name}"))
-                    .description(
-                        "Takes this file out of the draft. The file itself stays where it is.",
-                    )
+                    .description(if a.pasted.is_some() {
+                        "Takes this pasted image out of the draft."
+                    } else {
+                        "Takes this file out of the draft. The file itself stays where it is."
+                    })
                     .focusable(true)
                     .focus_ring(2.0, -2.0, p.ring)
                     .hover_fill(p.accent)
@@ -4111,11 +4265,10 @@ fn attachment_rows(target: &Target, attached: &[Attachment], p: &Palette) -> El 
                 .key(item_key("attachment", target, &id.to_string()))
                 .role("listitem")
                 .label(name.clone())
-                .description(format!(
-                    "{} from {}",
-                    format_size(a.size),
-                    a.source.display()
-                ))
+                .description(match &a.pasted {
+                    Some(_) => format!("{} pasted image", format_size(a.size)),
+                    None => format!("{} from {}", format_size(a.size), a.source.display()),
+                })
                 .gap(8.0)
                 .py(4.0)
                 .center_y()
@@ -4521,6 +4674,7 @@ fn inbox_surface(s: &Shell, target: &Target, width: f32, p: &Palette) -> El {
         return surface.child(empty_row("inbox-empty", "No notifications yet.", p));
     };
     let shown = s.operator.shown(session);
+    surface = surface.children(crate::work_review::orphans(s, session, &shown, p));
     if shown.is_empty() {
         let line = if session.inbox.is_empty() {
             "No notifications yet."
@@ -4708,6 +4862,7 @@ fn inbox_item(s: &Shell, session: &Session, item: &InboxItem, p: &Palette) -> El
         .child(first)
         .child(second)
         .child(actions)
+        .children(crate::work_review::actions(s, session, item, p))
 }
 
 /// A filter's options (`SelectPopup`): each option checks the current one; choosing closes it

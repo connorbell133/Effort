@@ -1,0 +1,924 @@
+{
+  "reference": "@pierre/diffs 1.7.3 / @pierre/theme 2.1.0",
+  "words": [
+    {
+      "id": "two-separated-words",
+      "old": "\tlet count = 42; // blue",
+      "next": "\tlet count = 43; // green",
+      "mustMatch": true,
+      "deletion": [
+        [
+          13,
+          15
+        ],
+        [
+          20,
+          24
+        ]
+      ],
+      "addition": [
+        [
+          13,
+          15
+        ],
+        [
+          20,
+          25
+        ]
+      ]
+    },
+    {
+      "id": "unicode-emoji",
+      "old": "let café = \"🌙\";",
+      "next": "let café = \"⭐\";",
+      "mustMatch": true,
+      "deletion": [
+        [
+          13,
+          17
+        ]
+      ],
+      "addition": [
+        [
+          13,
+          16
+        ]
+      ]
+    },
+    {
+      "id": "single-word",
+      "old": "a b c",
+      "next": "a x c",
+      "mustMatch": true,
+      "deletion": [
+        [
+          2,
+          3
+        ]
+      ],
+      "addition": [
+        [
+          2,
+          3
+        ]
+      ]
+    },
+    {
+      "id": "indent",
+      "old": "\tlet x = 1;",
+      "next": "    let x = 1;",
+      "mustMatch": true,
+      "deletion": [
+        [
+          0,
+          1
+        ]
+      ],
+      "addition": [
+        [
+          0,
+          4
+        ]
+      ]
+    },
+    {
+      "id": "punctuation",
+      "old": "a += b",
+      "next": "a -= b",
+      "mustMatch": true,
+      "deletion": [
+        [
+          2,
+          3
+        ]
+      ],
+      "addition": [
+        [
+          2,
+          3
+        ]
+      ]
+    },
+    {
+      "id": "insert-word",
+      "old": "foo baz",
+      "next": "foo bar baz",
+      "mustMatch": false,
+      "deletion": [],
+      "addition": [
+        [
+          4,
+          8
+        ]
+      ]
+    },
+    {
+      "id": "delete-word",
+      "old": "foo bar baz",
+      "next": "foo baz",
+      "mustMatch": false,
+      "deletion": [
+        [
+          4,
+          8
+        ]
+      ],
+      "addition": []
+    },
+    {
+      "id": "cjk-identifier",
+      "old": "变量 = 1",
+      "next": "变量值 = 1",
+      "mustMatch": true,
+      "deletion": [],
+      "addition": [
+        [
+          6,
+          9
+        ]
+      ]
+    },
+    {
+      "id": "combining-mark",
+      "old": "let café = 1",
+      "next": "let café = 1",
+      "mustMatch": false,
+      "deletion": [
+        [
+          4,
+          10
+        ]
+      ],
+      "addition": [
+        [
+          4,
+          9
+        ]
+      ]
+    },
+    {
+      "id": "repeated-word",
+      "old": "a b a",
+      "next": "a a b",
+      "mustMatch": false,
+      "deletion": [
+        [
+          2,
+          4
+        ]
+      ],
+      "addition": [
+        [
+          3,
+          5
+        ]
+      ]
+    },
+    {
+      "id": "repeated-token-tie",
+      "old": "a a b",
+      "next": "b b a",
+      "mustMatch": false,
+      "deletion": [
+        [
+          0,
+          1
+        ],
+        [
+          2,
+          4
+        ]
+      ],
+      "addition": [
+        [
+          0,
+          1
+        ],
+        [
+          3,
+          5
+        ]
+      ]
+    },
+    {
+      "id": "repeated-punctuation",
+      "old": "fn f(a, a)",
+      "next": "fn f(b, a)",
+      "mustMatch": false,
+      "deletion": [
+        [
+          5,
+          6
+        ]
+      ],
+      "addition": [
+        [
+          5,
+          6
+        ]
+      ]
+    },
+    {
+      "id": "long-line-budget",
+      "old": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "next": "y",
+      "mustMatch": true,
+      "deletion": [],
+      "addition": []
+    }
+  ],
+  "syntax": [
+    {
+      "id": "rust",
+      "path": "src/main.rs",
+      "patch": "diff --git a/src/main.rs b/src/main.rs\n--- a/src/main.rs\n+++ b/src/main.rs\n@@ -1,3 +1,3 @@\n fn main() {\n-\tlet count = 42; // blue\n+\tlet count = 43; // green\n }\n@@ -9 +9 @@\n-let café = \"🌙\";\n+let café = \"⭐\";\n",
+      "rows": [
+        {
+          "side": "old",
+          "number": 1,
+          "source": "fn main() {",
+          "spans": [
+            {
+              "start": 0,
+              "end": 2,
+              "light": "#d32a61",
+              "dark": "#ff678d"
+            },
+            {
+              "start": 2,
+              "end": 7,
+              "light": "#693acf",
+              "dark": "#9d6afb"
+            },
+            {
+              "start": 7,
+              "end": 9,
+              "light": "#636363",
+              "dark": "#636363"
+            },
+            {
+              "start": 9,
+              "end": 11,
+              "light": "#636363",
+              "dark": "#636363"
+            }
+          ]
+        },
+        {
+          "side": "old",
+          "number": 2,
+          "source": "\tlet count = 42; // blue",
+          "spans": [
+            {
+              "start": 0,
+              "end": 4,
+              "light": "#a631be",
+              "dark": "#d568ea"
+            },
+            {
+              "start": 4,
+              "end": 10,
+              "light": "#d47628",
+              "dark": "#ffa359"
+            },
+            {
+              "start": 10,
+              "end": 12,
+              "light": "#08c0ef",
+              "dark": "#08c0ef"
+            },
+            {
+              "start": 12,
+              "end": 15,
+              "light": "#1ca1c7",
+              "dark": "#68cdf2"
+            },
+            {
+              "start": 15,
+              "end": 16,
+              "light": "#636363",
+              "dark": "#636363"
+            },
+            {
+              "start": 16,
+              "end": 24,
+              "light": "#737373",
+              "dark": "#737373"
+            }
+          ]
+        },
+        {
+          "side": "old",
+          "number": 3,
+          "source": "}",
+          "spans": [
+            {
+              "start": 0,
+              "end": 1,
+              "light": "#636363",
+              "dark": "#636363"
+            }
+          ]
+        },
+        {
+          "side": "old",
+          "number": 9,
+          "source": "let café = \"🌙\";",
+          "spans": [
+            {
+              "start": 0,
+              "end": 3,
+              "light": "#a631be",
+              "dark": "#d568ea"
+            },
+            {
+              "start": 3,
+              "end": 7,
+              "light": "#d47628",
+              "dark": "#ffa359"
+            },
+            {
+              "start": 7,
+              "end": 10,
+              "light": "#0a0a0a",
+              "dark": "#fafafa"
+            },
+            {
+              "start": 10,
+              "end": 11,
+              "light": "#08c0ef",
+              "dark": "#08c0ef"
+            },
+            {
+              "start": 11,
+              "end": 13,
+              "light": "#636363",
+              "dark": "#636363"
+            },
+            {
+              "start": 13,
+              "end": 17,
+              "light": "#199f43",
+              "dark": "#5ecc71"
+            },
+            {
+              "start": 17,
+              "end": 18,
+              "light": "#636363",
+              "dark": "#636363"
+            },
+            {
+              "start": 18,
+              "end": 19,
+              "light": "#636363",
+              "dark": "#636363"
+            }
+          ]
+        },
+        {
+          "side": "new",
+          "number": 1,
+          "source": "fn main() {",
+          "spans": [
+            {
+              "start": 0,
+              "end": 2,
+              "light": "#d32a61",
+              "dark": "#ff678d"
+            },
+            {
+              "start": 2,
+              "end": 7,
+              "light": "#693acf",
+              "dark": "#9d6afb"
+            },
+            {
+              "start": 7,
+              "end": 9,
+              "light": "#636363",
+              "dark": "#636363"
+            },
+            {
+              "start": 9,
+              "end": 11,
+              "light": "#636363",
+              "dark": "#636363"
+            }
+          ]
+        },
+        {
+          "side": "new",
+          "number": 2,
+          "source": "\tlet count = 43; // green",
+          "spans": [
+            {
+              "start": 0,
+              "end": 4,
+              "light": "#a631be",
+              "dark": "#d568ea"
+            },
+            {
+              "start": 4,
+              "end": 10,
+              "light": "#d47628",
+              "dark": "#ffa359"
+            },
+            {
+              "start": 10,
+              "end": 12,
+              "light": "#08c0ef",
+              "dark": "#08c0ef"
+            },
+            {
+              "start": 12,
+              "end": 15,
+              "light": "#1ca1c7",
+              "dark": "#68cdf2"
+            },
+            {
+              "start": 15,
+              "end": 16,
+              "light": "#636363",
+              "dark": "#636363"
+            },
+            {
+              "start": 16,
+              "end": 25,
+              "light": "#737373",
+              "dark": "#737373"
+            }
+          ]
+        },
+        {
+          "side": "new",
+          "number": 3,
+          "source": "}",
+          "spans": [
+            {
+              "start": 0,
+              "end": 1,
+              "light": "#636363",
+              "dark": "#636363"
+            }
+          ]
+        },
+        {
+          "side": "new",
+          "number": 9,
+          "source": "let café = \"⭐\";",
+          "spans": [
+            {
+              "start": 0,
+              "end": 3,
+              "light": "#a631be",
+              "dark": "#d568ea"
+            },
+            {
+              "start": 3,
+              "end": 7,
+              "light": "#d47628",
+              "dark": "#ffa359"
+            },
+            {
+              "start": 7,
+              "end": 10,
+              "light": "#0a0a0a",
+              "dark": "#fafafa"
+            },
+            {
+              "start": 10,
+              "end": 11,
+              "light": "#08c0ef",
+              "dark": "#08c0ef"
+            },
+            {
+              "start": 11,
+              "end": 13,
+              "light": "#636363",
+              "dark": "#636363"
+            },
+            {
+              "start": 13,
+              "end": 16,
+              "light": "#199f43",
+              "dark": "#5ecc71"
+            },
+            {
+              "start": 16,
+              "end": 17,
+              "light": "#636363",
+              "dark": "#636363"
+            },
+            {
+              "start": 17,
+              "end": 18,
+              "light": "#636363",
+              "dark": "#636363"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "typescript",
+      "path": "src/view.ts",
+      "patch": "diff --git a/src/view.ts b/src/view.ts\n--- a/src/view.ts\n+++ b/src/view.ts\n@@ -1,2 +1,2 @@\n-export const label = \"hello\"; // old\n+export const label = \"world\"; // new\n console.log(label);\n",
+      "rows": [
+        {
+          "side": "old",
+          "number": 1,
+          "source": "export const label = \"hello\"; // old",
+          "spans": [
+            {
+              "start": 0,
+              "end": 6,
+              "light": "#d32a61",
+              "dark": "#ff678d"
+            },
+            {
+              "start": 6,
+              "end": 12,
+              "light": "#a631be",
+              "dark": "#d568ea"
+            },
+            {
+              "start": 12,
+              "end": 18,
+              "light": "#d5901c",
+              "dark": "#ffab16"
+            },
+            {
+              "start": 18,
+              "end": 20,
+              "light": "#08c0ef",
+              "dark": "#08c0ef"
+            },
+            {
+              "start": 20,
+              "end": 28,
+              "light": "#199f43",
+              "dark": "#5ecc71"
+            },
+            {
+              "start": 28,
+              "end": 29,
+              "light": "#636363",
+              "dark": "#636363"
+            },
+            {
+              "start": 29,
+              "end": 36,
+              "light": "#737373",
+              "dark": "#737373"
+            }
+          ]
+        },
+        {
+          "side": "old",
+          "number": 2,
+          "source": "console.log(label);",
+          "spans": [
+            {
+              "start": 0,
+              "end": 7,
+              "light": "#d47628",
+              "dark": "#ffa359"
+            },
+            {
+              "start": 7,
+              "end": 8,
+              "light": "#636363",
+              "dark": "#636363"
+            },
+            {
+              "start": 8,
+              "end": 11,
+              "light": "#693acf",
+              "dark": "#9d6afb"
+            },
+            {
+              "start": 11,
+              "end": 12,
+              "light": "#636363",
+              "dark": "#636363"
+            },
+            {
+              "start": 12,
+              "end": 17,
+              "light": "#d47628",
+              "dark": "#ffa359"
+            },
+            {
+              "start": 17,
+              "end": 19,
+              "light": "#636363",
+              "dark": "#636363"
+            }
+          ]
+        },
+        {
+          "side": "new",
+          "number": 1,
+          "source": "export const label = \"world\"; // new",
+          "spans": [
+            {
+              "start": 0,
+              "end": 6,
+              "light": "#d32a61",
+              "dark": "#ff678d"
+            },
+            {
+              "start": 6,
+              "end": 12,
+              "light": "#a631be",
+              "dark": "#d568ea"
+            },
+            {
+              "start": 12,
+              "end": 18,
+              "light": "#d5901c",
+              "dark": "#ffab16"
+            },
+            {
+              "start": 18,
+              "end": 20,
+              "light": "#08c0ef",
+              "dark": "#08c0ef"
+            },
+            {
+              "start": 20,
+              "end": 28,
+              "light": "#199f43",
+              "dark": "#5ecc71"
+            },
+            {
+              "start": 28,
+              "end": 29,
+              "light": "#636363",
+              "dark": "#636363"
+            },
+            {
+              "start": 29,
+              "end": 36,
+              "light": "#737373",
+              "dark": "#737373"
+            }
+          ]
+        },
+        {
+          "side": "new",
+          "number": 2,
+          "source": "console.log(label);",
+          "spans": [
+            {
+              "start": 0,
+              "end": 7,
+              "light": "#d47628",
+              "dark": "#ffa359"
+            },
+            {
+              "start": 7,
+              "end": 8,
+              "light": "#636363",
+              "dark": "#636363"
+            },
+            {
+              "start": 8,
+              "end": 11,
+              "light": "#693acf",
+              "dark": "#9d6afb"
+            },
+            {
+              "start": 11,
+              "end": 12,
+              "light": "#636363",
+              "dark": "#636363"
+            },
+            {
+              "start": 12,
+              "end": 17,
+              "light": "#d47628",
+              "dark": "#ffa359"
+            },
+            {
+              "start": 17,
+              "end": 19,
+              "light": "#636363",
+              "dark": "#636363"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "python",
+      "path": "src/sample.py",
+      "patch": "diff --git a/src/sample.py b/src/sample.py\n--- a/src/sample.py\n+++ b/src/sample.py\n@@ -1,2 +1,2 @@\n def greet(value):\n-    return f\"🧪 {value}\" # old\n+    return f\"⭐ {value}\" # new\n",
+      "rows": [
+        {
+          "side": "old",
+          "number": 1,
+          "source": "def greet(value):",
+          "spans": [
+            {
+              "start": 0,
+              "end": 3,
+              "light": "#a631be",
+              "dark": "#d568ea"
+            },
+            {
+              "start": 3,
+              "end": 9,
+              "light": "#693acf",
+              "dark": "#9d6afb"
+            },
+            {
+              "start": 9,
+              "end": 10,
+              "light": "#636363",
+              "dark": "#636363"
+            },
+            {
+              "start": 10,
+              "end": 15,
+              "light": "#d5a910",
+              "dark": "#ffd452"
+            },
+            {
+              "start": 15,
+              "end": 17,
+              "light": "#636363",
+              "dark": "#636363"
+            }
+          ]
+        },
+        {
+          "side": "old",
+          "number": 2,
+          "source": "    return f\"🧪 {value}\" # old",
+          "spans": [
+            {
+              "start": 0,
+              "end": 10,
+              "light": "#d32a61",
+              "dark": "#ff678d"
+            },
+            {
+              "start": 10,
+              "end": 12,
+              "light": "#a631be",
+              "dark": "#d568ea"
+            },
+            {
+              "start": 12,
+              "end": 18,
+              "light": "#199f43",
+              "dark": "#5ecc71"
+            },
+            {
+              "start": 18,
+              "end": 19,
+              "light": "#d5a910",
+              "dark": "#ffd452"
+            },
+            {
+              "start": 19,
+              "end": 24,
+              "light": "#0a0a0a",
+              "dark": "#fafafa"
+            },
+            {
+              "start": 24,
+              "end": 25,
+              "light": "#d5a910",
+              "dark": "#ffd452"
+            },
+            {
+              "start": 25,
+              "end": 26,
+              "light": "#199f43",
+              "dark": "#5ecc71"
+            },
+            {
+              "start": 26,
+              "end": 32,
+              "light": "#737373",
+              "dark": "#737373"
+            }
+          ]
+        },
+        {
+          "side": "new",
+          "number": 1,
+          "source": "def greet(value):",
+          "spans": [
+            {
+              "start": 0,
+              "end": 3,
+              "light": "#a631be",
+              "dark": "#d568ea"
+            },
+            {
+              "start": 3,
+              "end": 9,
+              "light": "#693acf",
+              "dark": "#9d6afb"
+            },
+            {
+              "start": 9,
+              "end": 10,
+              "light": "#636363",
+              "dark": "#636363"
+            },
+            {
+              "start": 10,
+              "end": 15,
+              "light": "#d5a910",
+              "dark": "#ffd452"
+            },
+            {
+              "start": 15,
+              "end": 17,
+              "light": "#636363",
+              "dark": "#636363"
+            }
+          ]
+        },
+        {
+          "side": "new",
+          "number": 2,
+          "source": "    return f\"⭐ {value}\" # new",
+          "spans": [
+            {
+              "start": 0,
+              "end": 10,
+              "light": "#d32a61",
+              "dark": "#ff678d"
+            },
+            {
+              "start": 10,
+              "end": 12,
+              "light": "#a631be",
+              "dark": "#d568ea"
+            },
+            {
+              "start": 12,
+              "end": 17,
+              "light": "#199f43",
+              "dark": "#5ecc71"
+            },
+            {
+              "start": 17,
+              "end": 18,
+              "light": "#d5a910",
+              "dark": "#ffd452"
+            },
+            {
+              "start": 18,
+              "end": 23,
+              "light": "#0a0a0a",
+              "dark": "#fafafa"
+            },
+            {
+              "start": 23,
+              "end": 24,
+              "light": "#d5a910",
+              "dark": "#ffd452"
+            },
+            {
+              "start": 24,
+              "end": 25,
+              "light": "#199f43",
+              "dark": "#5ecc71"
+            },
+            {
+              "start": 25,
+              "end": 31,
+              "light": "#737373",
+              "dark": "#737373"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "unsupported",
+      "path": "src/note.unknown-fixture",
+      "patch": "diff --git a/src/note.unknown-fixture b/src/note.unknown-fixture\n--- a/src/note.unknown-fixture\n+++ b/src/note.unknown-fixture\n@@ -1 +1 @@\n-before plain 🌙\n+after plain ⭐\n",
+      "rows": [
+        {
+          "side": "old",
+          "number": 1,
+          "source": "before plain 🌙",
+          "spans": []
+        },
+        {
+          "side": "new",
+          "number": 1,
+          "source": "after plain ⭐",
+          "spans": []
+        }
+      ]
+    }
+  ]
+}

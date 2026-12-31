@@ -7,11 +7,7 @@ on:
         value: ${{ jobs.client.outputs.sdk-artifact-id }}
       cli-artifact-id:
         value: ${{ jobs.installed-cli.outputs.cli-artifact-id }}
-  pull_request:
-    paths: ['packages/client-ts/**', 'apps/cli/**', 'engine/protocol/**', 'engine/node/src/engine/commands.json', '.github/workflows/client-ts.yml', '.github/scripts/package-artifact-metadata*.mjs', '.github/scripts/verify-package-resources*.mjs']
-  push:
-    branches: [main]
-    paths: ['packages/client-ts/**', 'apps/cli/**', 'engine/protocol/**', 'engine/node/src/engine/commands.json', '.github/workflows/client-ts.yml', '.github/scripts/package-artifact-metadata*.mjs', '.github/scripts/verify-package-resources*.mjs']
+  # test.yml already runs these producers on qualifying PRs and main pushes.
 permissions:
   contents: read
 jobs:
@@ -19,6 +15,7 @@ jobs:
     outputs:
       sdk-artifact-id: ${{ steps.sdk-artifact.outputs.artifact-id }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { persist-credentials: false }
@@ -48,6 +45,7 @@ jobs:
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         id: sdk-artifact
         with:
+          retention-days: 7
           name: effort-sdk-${{ github.run_attempt }}
           path: ${{ runner.temp }}/effort-sdk-artifact/
           if-no-files-found: error
@@ -56,6 +54,7 @@ jobs:
       cli-artifact-id: ${{ steps.cli-artifact.outputs.artifact-id }}
     needs: client
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { persist-credentials: false }
@@ -111,6 +110,7 @@ jobs:
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         id: cli-artifact
         with:
+          retention-days: 7
           name: effort-cli-${{ github.run_attempt }}
           path: ${{ runner.temp }}/effort-cli-artifact/
           if-no-files-found: error

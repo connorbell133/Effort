@@ -49,6 +49,22 @@ class MacPreflightPaths(unittest.TestCase):
                 (repo / "docs" / f"{index}.md").touch()
             docs = commit()
             assert_selection(base, docs, "false")
+            (repo / "rune" / "src").mkdir(parents=True)
+            (repo / "rune" / "src" / "view.rs").touch()
+            (repo / "tests" / "fixtures" / "rune").mkdir(parents=True)
+            (repo / "tests" / "fixtures" / "rune" / "proof.json").touch()
+            native = commit()
+            assert_selection(base, native, "false")
+            (repo / "runtime.ts").rename(repo / "rune" / "runtime.ts")
+            assert_selection(base, commit(), "true")
+            git("reset", "--hard", native)
+            (repo / "rune" / "src" / "view.rs").rename(repo / "view.rs")
+            assert_selection(base, commit(), "true")
+            git("reset", "--hard", native)
+            (repo / "packages").mkdir()
+            (repo / "packages" / "shared.ts").touch()
+            assert_selection(base, commit(), "true")
+            git("reset", "--hard", docs)
             for path in (".github/workflows/macos-rc.yml", ".github/scripts/macos_release.py",
                          "apps/desktop/scripts/sign.sh", "apps/desktop/build/entitlements.mac.plist",
                          "apps/desktop/src/main/updater.ts", "skills/example/SKILL.md",

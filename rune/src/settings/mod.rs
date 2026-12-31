@@ -6,7 +6,7 @@
 
 pub mod appearance;
 pub mod archived;
-mod components;
+pub(crate) mod components;
 mod connections;
 pub(crate) use connections::editing as connection_editor;
 pub mod effort;
@@ -844,6 +844,7 @@ impl Shell {
             | Reply::SetupSkills { .. }
             | Reply::Inspected { .. }
             | Reply::SessionList { .. }
+            | Reply::EffortProject { .. }
             | Reply::LaunchAgents(_)
             | Reply::LaunchCatalog { .. }
             | Reply::ClosedHandoffSnapshot { .. } => {}
@@ -871,6 +872,7 @@ impl Shell {
                 | Call::DesktopFolders { .. }
                 | Call::ProjectFolders { .. }
                 | Call::SessionList { .. }
+                | Call::EffortProject { .. }
                 | Call::LaunchAgents
                 | Call::LaunchCatalog { .. }
                 | Call::ClosedHandoffSnapshot { .. } => {}
@@ -903,6 +905,7 @@ impl Shell {
                     | Call::DesktopFolders { .. }
                     | Call::ProjectFolders { .. }
                     | Call::SessionList { .. }
+                    | Call::EffortProject { .. }
                     | Call::LaunchAgents
                     | Call::LaunchCatalog { .. }
                     | Call::ClosedHandoffSnapshot { .. } => {}

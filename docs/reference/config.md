@@ -49,8 +49,8 @@ editor and project setup. An unknown key is refused with the settings its name i
 expected, and nothing is written. Counts and intervals are whole numbers: `nudge_after` 1 to 604800 seconds,
 `interval` 1 to 86400, `pr_poll_seconds` 0 to 86400, `since_days` 1 to 3650, `nudge_max` 0 to 1000; `ticket`,
 `typing_marker` and the `match` of `folders` and `roles` must be valid regular expressions. `session`, `name`,
-`state`, `archive`, `project`, `project_lead`, `project_lead_generation`, `own_checkout` and `_provisioning` are
-written by Effort and refused; `hosts` and `bridgeNames` are global only. `config set` takes JSON, or plain text
+`state`, `archive`, `project`, `project_lead`, `project_lead_generation`, `own_checkout`, `_provisioning` and
+`_project_assignment` are written by Effort and refused; `hosts` and `bridgeNames` are global only. `config set` takes JSON, or plain text
 for a key that takes text (`config set burst.profiles.ui.model 007`). A value already in a file that the table
 refuses, or a key that is no setting, is listed by `rex-effort settings` (`--problems` for only those) and by
 `doctor`; `config unset` removes it.

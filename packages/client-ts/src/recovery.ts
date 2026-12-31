@@ -73,6 +73,8 @@ const recoveryClasses = {
   "archived.screen": "read",
   "effort.create": "receipted-write",
   "effort.init": "receipted-write",
+  "effort.project.inspect": "read",
+  "effort.project.assign": "receipted-write",
   "project.inspect": "read",
   "project.folders": "read",
   "project.lead.open": "receipted-write",
@@ -171,7 +173,7 @@ function boardIsCurrent(op: "board" | "board.details", result: unknown, effort: 
   return !scope.revision || revision.epoch !== scope.revision.epoch || revision.sequence >= scope.revision.sequence;
 }
 
-const provisioning = new Set<EngineOperation>(["effort.create", "effort.init", "project.lead.open"]);
+const provisioning = new Set<EngineOperation>(["effort.create", "effort.init", "effort.project.assign", "project.lead.open"]);
 
 function receiptQuery(op: EngineOperation, { effort, block, requestId }: WireObject) {
   if (op === "burst.create" || isCallerBurstCreate(op))

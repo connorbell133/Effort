@@ -76,7 +76,7 @@ impl Reads {
             }
         }
         for host in hosts {
-            updates.extend(self.refresh_portfolio(&host));
+            updates.extend(self.read_portfolio(&host));
         }
         match self.follow_tail(now) {
             Ok(read) => updates.extend(read),
