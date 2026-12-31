@@ -10,7 +10,7 @@ import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { advanceWork, defaults, updateState } from "./core.ts";
+import { advanceWork, defaults, loadState, record, updateState } from "./core.ts";
 import { starter } from "./burst.ts";
 import { proofOf } from "./gitinfo.ts";
 import { checksReport, doneDefault, openBurstPr, openPr, postProof, proofComment } from "./finish.ts";
@@ -901,6 +901,38 @@ test("current durable completion survives an absent notification, but not newer 
   delete st.waited[id];
   advanceWork(st, id, "2026-12-16T06:00:00Z");
   assert.equal(status(true), "idle", "the durable new round outranks a stale Done notification");
+});
+
+test("work resumed directly in the terminal stays resumed through a later question, a rotated log and a repeated DONE", t => {
+  const f = fixture(t);
+  const id = "block:me";
+  const block: Record<string, any> = { id, name: "DEV-42", role: "agent", state: "", since: "", prs: [], spawn: { checks: [] } };
+  const at = (minute: number) => new Date(Date.now() + minute * 60_000).toISOString();
+  const observe = (state: string, since: string, log?: Record<string, any>[]) => {
+    Object.assign(block, { state, since });
+    const st = loadState(f.cfg);
+    signals(f.cfg, [block], st, true, log);
+    triage(f.cfg, [block], st, f.conf);
+    return blockStatus(block as StatusBlock, { asks: false });
+  };
+  const signalAs = (kind: string, text: string) => record(f.cfg, kind, { by: id, block: id, text });
+
+  signalAs("done", "Finished");
+  assert.equal(observe("idle", at(1)), "done");
+  assert.equal(observe("working", at(2)), "working", "you typed in its terminal, so no send is recorded");
+  const ask = JSON.parse(signalAs("ask", "Which path?"));
+  assert.equal(observe("idle", at(3)), "idle", "a later question supersedes the report");
+  assert.equal(observe("working", at(4)), "working", "you answered in its terminal");
+  assert.deepEqual(loadState(f.cfg).waited[id], { at: ask.at, over: true });
+  assert.equal(observe("idle", at(5)), "idle", "the answered question does not bring the old report back");
+  assert.equal(observe("idle", at(5), []), "idle", "nor does losing the audit log");
+  assert.equal(observe("idle", at(6), []), "idle");
+
+  signalAs("done", "Finished");
+  assert.equal(observe("idle", at(7)), "done", "the same words after new work are a new report");
+  const round = loadState(f.cfg).work_rounds[id].number;
+  signalAs("done", "Finished");
+  assert.equal(loadState(f.cfg).work_rounds[id].number, round, "a repeat without new work is not");
 });
 
 test("an accepted burst is not unfinished and gets no more nudges, until it does new work", (t) => {

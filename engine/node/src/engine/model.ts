@@ -32,6 +32,7 @@ import {
   sessions,
   stateDir,
   updateState,
+  reportSuperseded,
   workRound,
   type Bag,
   type DeliveryWatermark,
@@ -226,7 +227,9 @@ export function signals(cfg: Bag, bl: Bag[], st: Bag, write = false, log = actio
     let sig: Bag | null = mine.at(-1) ?? null;
     const w = st.waited[b.id] || {};
     // Watch the same durable report for a later Rex turn even after its audit entry rotates away.
-    const observed = sig ?? currentReport(st, b.id);
+    // A later signal already observed there outranks it: marking the report again would forget that signal.
+    const report = currentReport(st, b.id);
+    const observed = sig ?? (report && Date.parse(w.at) > Date.parse(report.at) ? undefined : report);
     if (observed && w.at === observed.at && (w.over || b.state === "working")) {
       if (!w.over) marks[b.id] = { at: observed.at, over: true };
       sig = null;
@@ -360,11 +363,10 @@ function applyTriage(cfg: Bag, b: Bag, st: Bag, left: [string, string][]) {
   const idle = ["idle", "done"].includes(b.state);
   const round = workRound(st, b.id);
   const done = currentReport(st, b.id);
-  const waited = st.waited?.[b.id];
   // DONE belongs to the current work round, not to a report path or a surviving inbox item.
-  // A new send clears the round's DONE; an observed new Rex turn can also supersede its signal.
+  // A new send clears the round's DONE; an observed new Rex turn or a later question also supersedes it.
   const reported = b.role === "agent" && (round.number > 0
-    ? !!done && !(waited?.at === done.at && waited.over)
+    ? !!done && !reportSuperseded(st, b.id)
       && !(b.signal?.action === "ask" && Date.parse(b.signal.at) >= Date.parse(done.at))
     : !!b.done);
   b.reported_done = reported && left.length === 0;
