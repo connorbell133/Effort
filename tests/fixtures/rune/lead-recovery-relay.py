@@ -4,8 +4,9 @@ Each request it accepts is appended to `log`, which also lets a later process fo
 answer for an earlier launch, as the engine's own receipts do. `plan` fixes every answer:
   rows          the portfolio before any launch
   launch        "uncertain" | "failed" | "exit" (the owner leaves without acknowledging)
-  lookup        "complete" | "missing" | "uncertain" | "in_progress" | "exit", or a list of
-                these for successive lookups
+  lookup        "complete" | "no_effort" (complete, naming no effort) | "missing" | "uncertain" |
+                "in_progress" | "exit" | "error:CODE", or a list of these for successive lookups
+  connections   offer hosts.connections.read: "ready" (none saved) | "hold" (never answered)
   owner         the authenticated peer owner a remote host reports
   catalog_exit  leave once, instead of answering the first harness.catalog
 """
@@ -18,6 +19,8 @@ operations = ["portfolio", "board", "transcript.slice", "project.inspect", "proj
               "provisioning.lookup", "settings.global", "harness.catalog", "effort.create"]
 if host != "local":
     operations.append("desktop.folders")
+if "connections" in plan:
+    operations.append("hosts.connections.read")
 
 
 def say(frame):
@@ -79,6 +82,9 @@ for line in sys.stdin:
             lookup = lookup[min(earlier, len(lookup) - 1)]
         if lookup == "exit":
             sys.exit()
+        if lookup.startswith("error:"):
+            say({"version": 1, "id": request["id"], "code": lookup[6:], "error": "Synthetic refusal"})
+            continue
         sent = [row for row in records()
                 if row[1] == "project.lead.open" and row[2]["requestId"] == params["requestId"]]
         result = None
@@ -88,9 +94,17 @@ for line in sys.stdin:
                       "phase": "complete", "effort": {
                           "host": host, "name": "Fixture lead", "session": "Fixture lead",
                           "path": "/fixture/lead.json", "orchestrator": "block:lead"}}
+        elif lookup == "no_effort":
+            result = {"requestId": params["requestId"], "operation": "project.lead.open",
+                      "phase": "complete"}
         elif lookup in ("uncertain", "in_progress"):
             result = {"requestId": params["requestId"], "operation": "project.lead.open",
                       "phase": lookup, "message": "Synthetic " + lookup}
+    elif operation == "hosts.connections.read":
+        record(operation, params)
+        if plan["connections"] == "hold":
+            continue
+        result = {"status": "ready", "ownerId": "00000000-0000-4000-8000-000000000001", "rows": []}
     elif operation == "settings.global":
         result = [{"key": "burst.agents.fixture-codex.kind", "value": "codex"},
                   {"key": "burst.agents.fixture-codex.cmd", "value": "fixture-codex"},

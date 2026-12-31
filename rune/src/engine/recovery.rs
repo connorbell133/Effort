@@ -342,6 +342,23 @@ pub(super) fn answered(submission: &Submission, result: &Value) -> State {
     }
 }
 
+/// An owner's error in answer to a lookup, held as evidence. `None` when the code says that the
+/// owner was not ready or never had the question, which tells nothing about the submission.
+pub(super) fn lookup_error(code: &str) -> Option<Value> {
+    matches!(code, "operation_failed" | "host_failed" | "invalid_request")
+        .then(|| json!({"lookupError": code}))
+}
+
+/// The connected owner answered the last lookup with an error instead of a receipt.
+pub fn lookup_failed(evidence: &Value) -> bool {
+    evidence["lookupError"].is_string()
+}
+
+/// The owner's own receipt last said that this submission is still running.
+pub fn running(submission: &Submission, evidence: &Value) -> bool {
+    evidence["phase"] == "in_progress" && evidence["requestId"] == submission.id.as_str()
+}
+
 /// What a looked-up receipt says. Anything that is not this submission's is never trusted.
 pub(super) fn looked_up(submission: &Submission, receipt: &Value) -> State {
     if receipt.is_null() {

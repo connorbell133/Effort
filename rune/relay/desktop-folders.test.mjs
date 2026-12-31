@@ -317,6 +317,27 @@ test("a lost remote lead response recovers by original request on the exact peer
   assert.equal(studio.state.publicCalls, 0);
 });
 
+test("a lost lookup reply is not reported as the owner's own error", { timeout: 5000 }, async t => {
+  const state = projectFixture();
+  const studio = await owner(t, "studio", true, state.peer);
+  let drop = true;
+  const client = reader(t, studio, { options: { fetch: async (url, init) => {
+    const result = await fetch(url, init);
+    if (!drop || !url.endsWith("/privateProvisioningLookup")) return result;
+    await result.text();
+    throw Error("reply dropped");
+  } } });
+  await client.greeted();
+  await client.ask("ping", {});
+  assert.equal((await client.ask(lookup, { requestId })).code, "unavailable");
+  drop = false;
+  state.current = false;
+  assert.equal((await client.ask(lookup, { requestId })).code, "unavailable");
+  state.current = true;
+  state.peer.handlers.privateProvisioningLookup = async () => { throw Error("Unreadable receipt"); };
+  assert.equal((await client.ask(lookup, { requestId })).code, "host_failed");
+});
+
 test("no launch on legacy discovery, a changed route or a redirected peer", { timeout: 5000 }, async t => {
   const state = projectFixture();
   const studio = await owner(t, "studio", true, state.peer);
@@ -383,7 +404,7 @@ test("a committed peer revision pins discovery, dispatch and receipt lookup to o
   assert.equal((await connect(1)).identity, original.identity);
   assert.equal((await original.client.ask(inspect, selection)).result.key, projectKey("studio"));
   assert.equal((await original.client.ask(launch, lead)).code, "host_failed");
-  assert.equal((await original.client.ask(lookup, { requestId })).code, "host_failed");
+  assert.equal((await original.client.ask(lookup, { requestId })).code, "unavailable");
   const changed = await connect(2);
   assert.match(changed.identity, /^[a-f0-9]{64}$/);
   assert.notEqual(changed.identity, original.identity);

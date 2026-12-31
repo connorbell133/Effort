@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use super::add_project::AddScope;
 use crate::Shell;
-use crate::engine::recovery::{State, Submission};
+use crate::engine::recovery::{State, Submission, lookup_failed, running};
 use crate::model::{HostState, ProjectRef, Selection};
 
 const OPEN_LEAD: &str = "project.lead.open";
@@ -39,13 +39,17 @@ pub(super) fn failure(entry: &Submission) -> Option<String> {
 }
 
 /// The owner's last word on this request was neither an outcome nor that it is still running.
+/// An answer lost on the way, or from an owner that was not ready, is no word at all.
 fn answered_without_confirming(entry: &Submission) -> bool {
-    matches!(entry.state, State::Missing)
-        || (entry.state == State::CheckReceipt
-            && entry
-                .evidence
-                .as_ref()
-                .is_some_and(|evidence| evidence["phase"] == "uncertain"))
+    let evidence = entry.evidence.as_ref();
+    match entry.state {
+        State::Missing => true,
+        State::InspectTarget => !evidence.is_some_and(|said| running(entry, said)),
+        State::CheckReceipt => {
+            evidence.is_some_and(|said| said["phase"] == "uncertain" || lookup_failed(said))
+        }
+        _ => false,
+    }
 }
 
 fn in_flight(entry: &Submission) -> bool {
@@ -274,13 +278,14 @@ impl Shell {
         });
     }
 
-    /// The connections are known and this request's host is no longer among them.
+    /// The owner listed its saved connections and this request's host is not among them.
     pub(super) fn host_removed(&self, entry: &Submission) -> bool {
         !self.host_configured(&entry.host)
             && self
                 .live
                 .as_ref()
-                .is_some_and(|live| live.connections.is_some())
+                .and_then(|live| live.saved_connections.as_ref())
+                .is_some_and(|saved| !saved.contains(&entry.host))
     }
 
     /// Offered for a creation that failed, and for an unresolved request once a lookup cannot

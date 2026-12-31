@@ -421,7 +421,11 @@ impl Reads {
     /// Looks the receipt up on the submission's own host. Sends no write.
     pub fn check_receipt(&mut self, id: &str) -> Result<(), &'static str> {
         let (host, lookup, params, needs_rex) = self.receipt_target(id)?;
-        self.update(id, |e| e.state = State::Checking);
+        self.update(id, |e| {
+            e.state = State::Checking;
+            // An earlier lookup's error says nothing once this one is lost.
+            e.evidence.take_if(|said| recovery::lookup_failed(said));
+        });
         let flight = Flight {
             submission: id.into(),
             needs_rex,
@@ -563,10 +567,16 @@ impl Reads {
                 (Kind::Lookup, Some(_)) => State::CheckReceipt,
             };
             if !state.finished() {
-                entry.evidence = result
-                    .or_else(|| frame.get("error"))
-                    .cloned()
-                    .or(entry.evidence.take());
+                let failed = matches!(flight.kind, Kind::Lookup)
+                    .then_some(code)
+                    .flatten();
+                let before = entry.evidence.take();
+                entry.evidence = match (failed, before) {
+                    // Only another receipt takes back that it is still running.
+                    (Some(_), Some(said)) if recovery::running(entry, &said) => Some(said),
+                    (Some(code), _) => recovery::lookup_error(code),
+                    (None, before) => result.or_else(|| frame.get("error")).cloned().or(before),
+                };
             }
             entry.state = state;
         });

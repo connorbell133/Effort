@@ -70,10 +70,13 @@ export async function projectCall(connection, currentOwner, op, params, password
     if (!input) return refusal("invalid_request");
     const wire = await connection.call(methods.get(op), [input]);
     const result = answer(op, input, wire, connection.name);
+    if (op === LOOKUP && currentOwner() !== owner) return refusal("unavailable");
     if (currentOwner() !== owner || result === undefined || (password && JSON.stringify(result).includes(password)))
       return refusal("host_failed");
     return { result };
-  } catch {
-    return refusal("host_failed");
+  } catch (error) {
+    // Only the bound owner's own failure answers a lookup. A lost reply, a refused password or a
+    // changed route says nothing about the receipt.
+    return refusal(op === LOOKUP && error?.cause?.answered !== true ? "unavailable" : "host_failed");
   }
 }

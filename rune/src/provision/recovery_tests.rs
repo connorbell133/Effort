@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use crate::Shell;
 use crate::engine::config::Reply;
+use crate::engine::connections::{Inventory, Row, Snapshot};
 use crate::engine::recovery::State;
 use crate::engine::{HostStatus, Rows, SessionRow, Update, WorkerRow};
 use crate::model::{ProjectRef, Selection, Target};
@@ -151,6 +152,23 @@ fn start(rt: &mut Runtime<Shell>, done: &str) {
     open_page(rt, &project("local", ROOT), true);
     act(rt, "project-lead-start", Action::Click);
     pump(rt, done, |nodes| node(nodes, done).is_some());
+}
+
+/// The saved connections the owner lists; a removed one keeps its revision but no address.
+fn inventory(rows: &[(&str, bool)]) -> Inventory {
+    let rows = rows.iter().map(|(name, saved)| {
+        let url = saved.then(|| "https://studio.test".to_owned());
+        let row = Row {
+            url,
+            revision: 1,
+            password_present: false,
+        };
+        (name.to_string(), row)
+    });
+    Inventory::Ready(Snapshot {
+        owner_id: "00000000-0000-4000-8000-000000000001".into(),
+        rows: rows.collect(),
+    })
 }
 
 fn row(project: &str) -> SessionRow {
@@ -376,7 +394,8 @@ fn a_peers_pending_project_belongs_to_its_host_and_its_original_owner() {
         s.apply(vec![Update::PeerTopology {
             host: "studio".into(),
             status: None,
-        }])
+        }]);
+        s.apply(vec![Update::ConnectionInventory(inventory(&[]))]);
     });
     open_page(&mut rt, &project("local", ROOT), true);
     act(&mut rt, "project-scope", Action::Click);
@@ -738,4 +757,91 @@ fn a_failure_in_a_listed_project_does_not_outlive_the_project() {
     start(&mut rt, "provision-error");
     list(&mut rt, vec![]);
     assert!(read(&mut rt, |s| s.sidebar_projects().is_empty()));
+}
+
+#[test]
+fn a_removed_peers_request_can_be_dismissed_once_the_saved_connections_are_known() {
+    let dismissible = |rt: &mut Runtime<Shell>| {
+        rt.frame(0.0);
+        let nodes = tree(rt);
+        assert!(node(&nodes, "provision-receipt").is_some());
+        node(&nodes, "provision-dismiss").is_some()
+    };
+    // The app starts with an empty status list, or with none when it could not be read.
+    for listed in [None, Some(Default::default())] {
+        for answer in ["hold", "ready"] {
+            let fixture = Fixture::new(&format!("removed-{answer}-{}", listed.is_some()));
+            journaled(&fixture, &"8".repeat(64));
+            let mut plan = plan("failed", "missing");
+            plan["connections"] = answer.into();
+            // Its only peer was removed before this launch.
+            let mut rt = fixture.launch(&fixture.state("first"), &["local"], &plan);
+            rt.update(|s, _| {
+                let live = s.live.as_mut().unwrap();
+                live.connections = listed.clone();
+                live.client.enable_fixture_editor();
+            });
+            ready(&mut rt);
+            open_page(&mut rt, &project("studio", ROOT), true);
+            if answer == "hold" {
+                assert!(!dismissible(&mut rt), "still loading");
+                for (inventory, removed) in [
+                    (Inventory::Unavailable, false),
+                    (inventory(&[("studio", true)]), false),
+                    (inventory(&[("studio", false)]), true),
+                    (Inventory::Unavailable, false),
+                ] {
+                    rt.update(|s, _| s.apply(vec![Update::ConnectionInventory(inventory.clone())]));
+                    assert_eq!(dismissible(&mut rt), removed, "{inventory:?}");
+                }
+                continue;
+            }
+            pump(&mut rt, "the empty list", |nodes| {
+                node(nodes, "provision-dismiss").is_some()
+            });
+            act(&mut rt, "provision-dismiss", Action::Click);
+            assert!(submissions(&mut rt).is_empty());
+            assert_eq!(fixture.count("provisioning.lookup"), 0);
+        }
+    }
+}
+
+#[test]
+fn only_an_owners_answer_that_settles_nothing_offers_dismiss() {
+    // Each lookup in turn, and whether the request can be let go after it.
+    for (name, steps) in [
+        ("no-effort", vec![("no_effort", true)]),
+        (
+            "error",
+            vec![
+                ("error:unavailable", false),
+                ("error:host_failed", true),
+                ("error:busy", false),
+                ("error:operation_failed", true),
+                ("exit", false),
+            ],
+        ),
+        (
+            "running",
+            vec![("in_progress", false), ("error:host_failed", false)],
+        ),
+    ] {
+        let fixture = Fixture::new(&format!("answers-{name}"));
+        let mut plan = plan("exit", "");
+        plan["lookup"] = steps.iter().map(|(lookup, _)| *lookup).collect();
+        let mut rt = fixture.launch(&fixture.state("first"), &["local"], &plan);
+        start(&mut rt, "provision-receipt");
+        for (lookup, dismiss) in steps {
+            pump(&mut rt, "the owner can be asked", |nodes| {
+                node(nodes, "provision-receipt").is_some_and(|n| !has_state(&n, "disabled"))
+            });
+            act(&mut rt, "provision-receipt", Action::Click);
+            pump(&mut rt, "the owner's answer, or its loss", |nodes| {
+                node(nodes, "provision-receipt").is_some()
+            });
+            let offered = node(&tree(&rt), "provision-dismiss").is_some();
+            assert_eq!(offered, dismiss, "{name}: {lookup}");
+        }
+        assert_eq!(fixture.count("project.lead.open"), 1);
+    }
 }
