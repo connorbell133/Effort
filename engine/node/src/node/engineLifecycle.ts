@@ -95,7 +95,8 @@ async function identify(socket: Socket, signal: AbortSignal) {
       reject(e);
     }
     function end() {
-      finish(foreign("The running rex-effort service closed during startup."));
+      // It ended, which says nothing of its version: an older service answers.
+      finish(new Error("The running rex-effort service closed during startup."));
     }
     function read(chunk: string) {
       carry += chunk;

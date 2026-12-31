@@ -146,6 +146,20 @@ test("a listener that never answers is reported as stuck, not as another version
     { code: 75, stderr: /did not identify itself/ });
 });
 
+test("a listener that closes before it answers is a failed start, not another version", { timeout: 10_000 }, async t => {
+  const dir = mkdtempSync("/tmp/effort-engine-closing-");
+  const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, PATH: "/usr/bin:/bin" };
+  const closing = createServer(peer => { peer.once("data", () => peer.end()); peer.on("error", () => {}); });
+  closing.listen(join(dir, "serve.sock"));
+  await once(closing, "listening");
+  t.after(() => {
+    closing.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  await assert.rejects(run(process.execPath, [entry, "serve", "--connect-only"], { env, timeout: 5_000 }),
+    { code: 1, stderr: /closed during startup/ });
+});
+
 /** A holder of serve.lock that never listens, as an owner from an older build left after SIGTERM. */
 async function holdLease(dir: string, script: string, args: string[], env: NodeJS.ProcessEnv) {
   const holder = spawn(process.execPath, [script, ...args], { env, stdio: ["ignore", "pipe", "inherit"] });
