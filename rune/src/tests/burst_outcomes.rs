@@ -3,7 +3,7 @@
 use rune::Runtime;
 use rune::a11y::Action;
 
-use super::{ARCHIVE_RELAY, act, has_state, node, pump, tree, window_sized};
+use super::{ARCHIVE_RELAY, act, has_state, node, pump, read, tree, window_sized};
 use crate::Shell;
 use crate::engine::Update;
 use crate::model::Target;
@@ -111,4 +111,29 @@ fn a_failed_launch_stays_in_the_dialog_through_a_recheck() {
     act(&mut rt, &atlas().key("burst-start"), Action::Click);
     assert!(!failure(&rt), "a new launch replaces the old one's warning");
     let _ = std::fs::remove_file(log);
+}
+
+#[test]
+fn a_started_bursts_toast_names_it_and_promises_no_receipt() {
+    for (name, title) in [
+        ("started-burst", "Burst started"),
+        ("waiting-burst", "Burst starting"),
+    ] {
+        let (mut rt, log) = launched(name);
+        pump(&mut rt, title, |n| {
+            n.iter()
+                .any(|x| x["role"] == "status" && x["name"] == title)
+        });
+        let nodes = tree(&rt);
+        assert!(nodes.iter().any(|x| x["name"] == "started fixture-worker"));
+        for x in &nodes {
+            let about = x["description"].as_str().unwrap_or_default();
+            assert!(!about.contains("receipt remains available"), "{about}");
+        }
+        assert!(read(&mut rt, |s| {
+            let client = &s.live.as_ref().unwrap().client;
+            !client.submissions().iter().any(|e| e.op == "burst.create")
+        }));
+        let _ = std::fs::remove_file(log);
+    }
 }
