@@ -325,7 +325,10 @@ export class HostConnection {
           if (this.stopped) return;
           if (!Array.isArray(raw)) continue; // its engine is starting: its own change event follows
           this.rows = raw.map((row) => summaryFromHost(row, this.name));
-          this.at = new Date().toISOString();
+          const now = new Date();
+          // Clients tell one read from the next by this time, so two in one millisecond must differ.
+          if (now.toISOString() === this.at) now.setMilliseconds(now.getMilliseconds() + 1);
+          this.at = now.toISOString();
           this.opts.emit({ portfolio: true });
           const file = this.snapshot;
           if (file) {

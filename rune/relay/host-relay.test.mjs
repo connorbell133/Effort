@@ -672,6 +672,8 @@ test("a Board's patches and an effort's summary cross whole, as their owner wrot
 });
 
 test("a list that changed on the host is announced once, after this side has read it", { timeout: 5000 }, async t => {
+  // Reads over loopback can finish within one millisecond of each other; here they always do.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-13T10:00:00Z") });
   const studio = await owner("studio");
   t.after(() => studio.close());
   const a = start("studio", studio);
