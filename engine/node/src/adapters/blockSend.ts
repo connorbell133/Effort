@@ -98,12 +98,14 @@ export function createBlockSender(io: SendIO) {
           if (currentKind !== initialKind || current?.kind !== known?.kind || current?.session !== known?.session)
             throw Error("The block's conversation changed. Reconnect before sending.");
         };
-        const server = known?.session && harnessFor(known.kind)?.server?.send;
-        if (server && harnessFor(kind) === harnessFor(known.kind)) {
+        const server = known?.session && harnessFor(known.kind)?.server;
+        // Asked before the work is marked: a thread its server cannot take is typed, which the guard may still refuse.
+        if (server && harnessFor(kind) === harnessFor(known.kind) &&
+            await server.readiness(homedir(), known.session!).catch(() => null) === "ready") {
           await prepare();
           await verifyRecipient();
           signal?.throwIfAborted();
-          if (await sendToHarness(server, known.session!)) {
+          if (await sendToHarness(server.send, known.session!)) {
             io.changed(effort, block);
             return;
           }
@@ -113,7 +115,7 @@ export function createBlockSender(io: SendIO) {
       await io.guard(effort, block, signal);
       await prepare();
       await verifyRecipient();
-      const session =terminalCodex ? ["-s", block] : [];
+      const session = terminalCodex ? ["-s", block] : [];
       const [, ...args] = sendArgs(block, text);
       const pause = harnessFor(kind)?.submitPause;
       signal?.throwIfAborted();
