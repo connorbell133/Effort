@@ -33,6 +33,7 @@ test("the Node owner preserves the v1 link greeting and unversioned ping exchang
       engine: [],
       runtime: "typescript",
       implementation: "effort-node",
+      build: {}, // run from source; a packaged engine names its release and commit
       protocol: {
         version: 1,
         operations: schema.request.properties.op.enum.filter(op => op !== "hosts.connections.edit" && op !== "hosts.connections.lookup"),

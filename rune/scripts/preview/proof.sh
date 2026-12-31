@@ -83,7 +83,7 @@ key() { plutil -extract "$1" raw -o - "$app/Contents/Info.plist"; }
 codesign --verify --deep --strict "$app"
 revision=$(key EffortSourceRevision) || fail "the package does not say which commit it was built from"
 [[ $revision =~ ^[0-9a-f]{40}(-dirty)?$ ]] || fail "source revision: $revision"
-[[ $(tr -c '[:print:]' '\n' < "$preview" | grep -cF "$revision") -gt 0 ]] || fail "the binary does not carry commit $revision"
+LC_ALL=C grep -aqF "$revision" "$preview" || fail "the binary does not carry commit $revision"
 [[ -z ${EXPECTED_REVISION:-} || $revision == "$EXPECTED_REVISION" ]] || fail "built from $revision, not $EXPECTED_REVISION"
 echo "PASS package: $id $(key CFBundleShortVersionString), commit $revision, arm64, signature verifies, copied from the DMG"
 
