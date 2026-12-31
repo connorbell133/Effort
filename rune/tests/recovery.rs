@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 const UP: &str = r#"{"version":1,"engine":"typescript","link":"up"}"#;
 const DOWN: &str = r#"{"version":1,"engine":"typescript","link":"down"}"#;
-const OPS: [&str; 12] = [
+const OPS: [&str; 14] = [
     "burst.create",
     "operation.lookup",
     "notes.append",
@@ -32,6 +32,8 @@ const OPS: [&str; 12] = [
     "window.run",
     "window.run.lookup",
     "checkout.action",
+    "verdict.accept",
+    "verdict.reject",
 ];
 
 /// A fresh journal path, removed with its directory when dropped.
@@ -1460,4 +1462,131 @@ fn guarded_retirement_cannot_dispatch_to_an_unnegotiated_or_replaced_owner() {
     let (_, frame) = one(&mut selected_reads);
     assert_eq!(frame["op"], "upkeep.apply");
     assert_eq!(frame["params"], selected);
+}
+
+fn verdict(round: u64, text: &str) -> Value {
+    json!({"effort": "Atlas", "block": "block:a", "text": text, "by": "app", "expectedRound": round,
+           "expectedCheckout": "/work/atlas", "expectedDone": "2026-12-13T10:00:00Z"})
+}
+
+/// The manifest makes both verdicts external effects without a receipt: a lost one is only ever
+/// inspected, and its journal record names the report but not what was missing.
+#[test]
+fn a_lost_verdict_is_inspected_and_never_sent_again() {
+    assert_eq!(
+        operation("verdict.accept"),
+        Some((Class::ExternalEffectUncertain, false))
+    );
+    assert_eq!(
+        operation("verdict.reject"),
+        Some((Class::ExternalEffectUncertain, true))
+    );
+    let journal = Journal::new("verdict");
+    let mut reads = client(&journal);
+    let params = verdict(3, "private missing tests");
+    let id = reads
+        .submit("studio", "verdict.reject", params.clone())
+        .unwrap();
+    let (host, frame) = one(&mut reads);
+    assert_eq!((host.as_str(), &frame["params"]), ("studio", &params));
+    let saved = journal.text();
+    assert!(
+        !saved.contains("private") && !saved.contains("/work/atlas"),
+        "{saved}"
+    );
+
+    reads.closed("studio");
+    assert_eq!(state(&reads, &id), State::InspectTarget);
+    connect(&mut reads, "studio");
+    assert!(sent(&mut reads).is_empty(), "a reconnect sends nothing");
+    // Neither the same verdict nor the other one leaves for that round meanwhile.
+    for op in ["verdict.reject", "verdict.accept"] {
+        assert_eq!(
+            reads.submit("studio", op, params.clone()),
+            Err(Rejected::Unconfirmed(id.clone())),
+            "{op}"
+        );
+    }
+    // The namesake on another host, and the next round there, are other work.
+    reads
+        .submit("local", "verdict.accept", verdict(3, ""))
+        .unwrap();
+    reads
+        .submit(
+            "studio",
+            "verdict.reject",
+            verdict(4, "private missing tests"),
+        )
+        .unwrap();
+    drop(reads);
+
+    let reads = client(&journal);
+    let entry = reads.submissions().iter().find(|e| e.id == id).unwrap();
+    assert_eq!(entry.state, State::InspectTarget);
+    assert_eq!(
+        entry.params,
+        json!({"effort": "Atlas", "block": "block:a", "expectedRound": 3,
+               "expectedDone": "2026-12-13T10:00:00Z"})
+    );
+}
+
+#[test]
+fn a_verdict_settles_only_on_the_owners_own_record_of_it() {
+    let journal = Journal::new("verdict-answers");
+    let mut reads = client(&journal);
+    for (round, op, result, settled) in [
+        (1, "verdict.accept", json!("accepted Worker A"), true),
+        (
+            2,
+            "verdict.reject",
+            json!("rejected Worker A: tests (sent to the block)"),
+            true,
+        ),
+        (
+            3,
+            "verdict.accept",
+            json!("rejected Worker A: tests"),
+            false,
+        ),
+        (4, "verdict.reject", json!({"status": "delivered"}), false),
+        (5, "verdict.accept", Value::Null, false),
+    ] {
+        let id = reads.submit("local", op, verdict(round, "tests")).unwrap();
+        let (_, frame) = one(&mut reads);
+        reply(&mut reads, "local", &frame, result);
+        assert_eq!(
+            matches!(state(&reads, &id), State::Settled(_)),
+            settled,
+            "round {round}"
+        );
+        if !settled {
+            assert_eq!(state(&reads, &id), State::InspectTarget);
+        }
+    }
+    // Refused before it started: known not to have run. Any other error is not.
+    for (round, code, want) in [
+        (6, "busy", State::Refused("busy".into())),
+        (7, "operation_failed", State::InspectTarget),
+    ] {
+        let id = reads
+            .submit("local", "verdict.reject", verdict(round, "tests"))
+            .unwrap();
+        let (_, frame) = one(&mut reads);
+        refuse(&mut reads, "local", &frame, code);
+        assert_eq!(state(&reads, &id), want);
+    }
+}
+
+#[test]
+fn without_rex_work_can_be_accepted_but_not_rejected() {
+    let journal = Journal::new("verdict-rex-down");
+    let mut reads = client(&journal);
+    reads.line("local", DOWN);
+    sent(&mut reads);
+    assert_eq!(reads.writable("local", "verdict.accept"), Ok(()));
+    assert_eq!(
+        reads.submit("local", "verdict.reject", verdict(1, "tests")),
+        Err(Rejected::NotSent("unavailable"))
+    );
+    assert!(sent(&mut reads).is_empty());
 }

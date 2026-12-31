@@ -286,6 +286,40 @@ test("a host is offered only what its bridge lists", { timeout: 5000 }, async t 
   assert.equal(studio.calls.some(([method]) => method === "archived"), false);
 });
 
+test("a verdict reaches its own host's reviewAction once, as shown, and only a bridge that lists it offers one", { timeout: 5000 }, async t => {
+  const [studio, attic] = [await owner("studio"), await owner("attic")];
+  t.after(() => (studio.close(), attic.close()));
+  let outcome = "rejected Worker A";
+  studio.handlers.reviewAction = async (...args) => {
+    studio.calls.push(["reviewAction", ...args]);
+    if (outcome instanceof Error) throw outcome;
+    return outcome;
+  };
+  const a = start("studio", studio);
+  const b = start("attic", attic);
+  t.after(() => (a.end(), b.end()));
+  await Promise.all([a.greeted(), b.greeted()]);
+  const offered = async relay => (await relay.ask("ping")).result.protocol.operations.filter(op => op.startsWith("verdict."));
+  assert.deepEqual(await offered(a), ["verdict.accept", "verdict.reject"]);
+  assert.deepEqual(await offered(b), []);
+
+  const exact = { block: "block:a", text: "No tests", expectedRound: 3, expectedCheckout: "/work/atlas", expectedDone: "2026-12-16T09:00:00Z" };
+  const verdict = (op = "verdict.reject") => a.ask(op, { effort: "Atlas", by: "app", ...exact });
+  assert.equal((await verdict()).result, "rejected Worker A");
+  assert.deepEqual(studio.calls.filter(([m]) => m === "reviewAction"), [["reviewAction", "Atlas", { op: "verdict.reject", ...exact }]]);
+  // No answer that is not the owner's own words is a recorded verdict, and none is asked again.
+  for (const [answer, code] of [
+    [{ status: "delivered" }, "host_failed"],
+    [PENDING, "unavailable"],
+    [Object.assign(Error("lost"), { name: "EngineError", code: "timeout" }), "host_failed"],
+  ]) {
+    outcome = answer;
+    const reply = await verdict("verdict.accept");
+    assert.deepEqual([reply.code, reply.result], [code, undefined]);
+  }
+  assert.equal(studio.calls.filter(([m]) => m === "reviewAction").length, 4);
+});
+
 test("an effort's settings are read from its own host only, as asked, and nothing is written", { timeout: 5000 }, async t => {
   const [studio, attic] = [await owner("studio"), await owner("attic")];
   t.after(() => (studio.close(), attic.close()));

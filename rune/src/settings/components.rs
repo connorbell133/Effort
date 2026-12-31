@@ -77,7 +77,7 @@ pub(super) fn line(key: String, role: &'static str, words: String, color: rune::
 }
 
 /// `Input`: a rounded field with the input border, red while its value is refused.
-pub(super) fn input(field: El, w: f32, h: f32, invalid: bool, p: &Palette) -> El {
+pub(crate) fn input(field: El, w: f32, h: f32, invalid: bool, p: &Palette) -> El {
     // An `<input>`: one line, centred in the field.
     field
         .single_line()

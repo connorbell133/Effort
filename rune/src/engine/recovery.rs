@@ -18,7 +18,7 @@ const BUDGET: usize = 1024 * 1024;
 /// The only writes Rune may make this way, each with the fields kept to inspect it. Every other
 /// input is private: the journal holds its digest alone. Anything not listed is refused, which
 /// keeps terminal input on its attachment and settings payloads off disk.
-const JOURNALED: [(&str, &[&str]); 10] = [
+const JOURNALED: [(&str, &[&str]); 12] = [
     ("block.send", &["effort", "block"]),
     ("burst.create", &["effort", "name"]),
     ("notes.append", &["effort"]),
@@ -42,7 +42,16 @@ const JOURNALED: [(&str, &[&str]); 10] = [
     ("effort.create", &["name"]),
     ("effort.init", &["session"]),
     ("project.lead.open", &["projectOwner"]),
+    ("verdict.accept", &VERDICT),
+    ("verdict.reject", &VERDICT),
 ];
+
+/// Which report a verdict judged. What was missing stays out of the journal.
+const VERDICT: [&str; 4] = ["effort", "block", "expectedRound", "expectedDone"];
+
+pub(super) fn verdict(op: &str) -> bool {
+    matches!(op, "verdict.accept" | "verdict.reject")
+}
 
 pub fn provisioning(op: &str) -> bool {
     matches!(op, "effort.create" | "effort.init" | "project.lead.open")
@@ -100,7 +109,8 @@ pub(super) fn inspect_fields(op: &str, params: &Map<String, Value>) -> Value {
                 {
                     return retain_exact.then(|| (f.to_owned(), value.clone()));
                 }
-                value.is_string().then(|| (f.to_owned(), value.clone()))
+                (value.is_string() || (f == "expectedRound" && value.is_u64()))
+                    .then(|| (f.to_owned(), value.clone()))
             })
             .collect(),
     )
@@ -267,6 +277,9 @@ pub(super) fn answered(submission: &Submission, result: &Value) -> State {
         "block.send" => result["status"] == "delivered",
         "notes.append" => result.is_array(),
         "queue.start" => result.is_string(),
+        // `verdictCommand` answers with what it recorded: "accepted NAME" or "rejected NAME: …".
+        "verdict.accept" => result.as_str().is_some_and(|t| t.starts_with("accepted ")),
+        "verdict.reject" => result.as_str().is_some_and(|t| t.starts_with("rejected ")),
         // Exact retirement can settle only the one owner resource the original preview selected.
         "upkeep.apply" if submission.params["exactBlock"] == true => {
             let expected = submission

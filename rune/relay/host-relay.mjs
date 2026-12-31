@@ -24,7 +24,14 @@ const OPERATIONS = {
   archived: ["archived", p => [p.effort]],
   // Read only: the effort's own rows, never the global ones, and no settings write is mapped.
   settings: ["settings", p => [p.effort]],
+  "verdict.accept": ["reviewAction", p => verdictArgs("verdict.accept", p)],
+  "verdict.reject": ["reviewAction", p => verdictArgs("verdict.reject", p)],
 };
+
+// The owner's desktop names itself as the reviewer and rechecks this exact report against its own state.
+const verdictArgs = (op, { effort, block, text, expectedRound, expectedCheckout, expectedDone }) =>
+  [effort, { op, block, text, expectedRound, expectedCheckout, expectedDone }];
+const VERDICTS = ["verdict.accept", "verdict.reject"];
 
 // File destinations stay on the configured owner. Both desktop methods must be explicit
 // capabilities before this private relay offers lookup or preview.
@@ -253,7 +260,9 @@ export function relay({ config, password, selector, version = "", HostConnection
   async function answer({ id, op, params = {}, archiveTranscript = false }) {
     if (op === "ping") {
       // Only what this host's bridge lists, as the desktop checks before a call. A bridge too old to list is not limited.
-      const offered = Object.keys(OPERATIONS).filter(name => connection.methods?.has(OPERATIONS[name][0]) ?? true);
+      // A verdict is offered only where the bridge says so: an older one would fail it after the press.
+      const offered = Object.keys(OPERATIONS)
+        .filter(name => connection.methods?.has(OPERATIONS[name][0]) ?? !VERDICTS.includes(name));
       if (offersFolders()) offered.push(DESKTOP_FOLDERS);
       if (offersReport()) offered.push(ARCHIVE_REPORT);
       if (offersLiveFiles()) offered.push(...Object.keys(LIVE_FILE_METHODS));
@@ -328,6 +337,7 @@ export function relay({ config, password, selector, version = "", HostConnection
         : args(params));
       if (op === "block.send") return write({ version: 1, id, result: { status: "delivered" } });
       if (result === null) return refuse("unavailable", `${config.name} is still starting.`);
+      if (VERDICTS.includes(op) && typeof result !== "string") return refuse("host_failed", `${config.name} did not confirm ${op}.`);
       // The bridge answers the renderer's BlockDiff; the engine's operation wraps it.
       write({ version: 1, id, result: op === "block.diff" ? { status: "ready", diff: result } : result });
     } catch (error) {

@@ -4475,6 +4475,7 @@ fn inbox_surface(s: &Shell, target: &Target, width: f32, p: &Palette) -> El {
         return surface.child(empty_row("inbox-empty", "No notifications yet.", p));
     };
     let shown = s.operator.shown(session);
+    surface = surface.children(crate::work_review::orphans(s, session, &shown, p));
     if shown.is_empty() {
         let line = if session.inbox.is_empty() {
             "No notifications yet."
@@ -4662,6 +4663,7 @@ fn inbox_item(s: &Shell, session: &Session, item: &InboxItem, p: &Palette) -> El
         .child(first)
         .child(second)
         .child(actions)
+        .children(crate::work_review::actions(s, session, item, p))
 }
 
 /// A filter's options (`SelectPopup`): each option checks the current one; choosing closes it
