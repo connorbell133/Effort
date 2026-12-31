@@ -427,6 +427,18 @@ impl Client {
         self.reads.board_epoch(target)
     }
 
+    /// See [`Reads::earlier`].
+    pub fn earlier(&self, target: &Target) -> Option<super::Earlier> {
+        self.reads.earlier(target)
+    }
+
+    /// See [`Reads::read_earlier`].
+    pub fn read_earlier(&mut self) -> Vec<Update> {
+        let updates = self.reads.read_earlier();
+        self.flush();
+        updates
+    }
+
     /// See [`Reads::read_screen`].
     pub fn read_screen(&mut self) -> Vec<Update> {
         let updates = self.reads.read_screen();

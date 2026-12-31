@@ -9,6 +9,8 @@ pub use burst::{BurstCheck, BurstSpec};
 pub mod composer;
 pub mod config;
 pub mod connections;
+pub mod conversation;
+pub use conversation::Earlier;
 mod installed;
 pub mod recovery;
 pub mod run_window;
@@ -96,6 +98,12 @@ pub enum Read {
         session: String,
         block: String,
     },
+    /// The page of the open conversation before message `before`.
+    EarlierTranscript {
+        session: String,
+        block: String,
+        before: u64,
+    },
     /// One archived conversation, correlated separately from the live selection.
     ArchiveTranscript {
         target: Target,
@@ -160,6 +168,7 @@ impl Read {
             Self::Board { session }
             | Self::RetireBatchBoard { session, .. }
             | Self::Transcript { session, .. }
+            | Self::EarlierTranscript { session, .. }
             | Self::Session { session, .. }
             | Self::Screen { session, .. }
             | Self::Preview { session, .. }
@@ -183,7 +192,9 @@ impl Read {
             Self::ComposerCommands(_) => "harness.commands",
             Self::ComposerModels(_) => "harness.models",
             Self::Board { .. } | Self::RetireBatchBoard { .. } => "board",
-            Self::Transcript { .. } | Self::ArchiveTranscript { .. } => "transcript.slice",
+            Self::Transcript { .. }
+            | Self::EarlierTranscript { .. }
+            | Self::ArchiveTranscript { .. } => "transcript.slice",
             Self::Session { .. } => "transcript.session",
             Self::FileLookup { .. } => "file.find",
             Self::LiveFile { .. } => "file.read",
@@ -580,6 +591,7 @@ pub struct Reads {
     /// new owner even if removal and reconnection happen within one UI poll.
     retired_request_id: u64,
     selection: Option<Target>,
+    conversation: Option<conversation::Held>,
     composer_scope: Option<Scope>,
     inspected: Option<(Target, Read)>,
     /// Bumped on every selection, and captured by each request as it starts.
@@ -668,8 +680,9 @@ impl Reads {
         }
         self.generation += 1;
         self.composer_scope = None;
+        let mut updates: Vec<_> = self.leave_conversation(&target).into_iter().collect();
         self.selection = Some(target);
-        let mut updates = self.load_selection();
+        updates.extend(self.load_selection());
         updates.extend(self.read_inspected());
         updates
     }
@@ -850,6 +863,7 @@ impl Reads {
         if matches!(
             read,
             Read::ArchiveTranscript { .. }
+                | Read::EarlierTranscript { .. }
                 | Read::ArchiveReport { .. }
                 | Read::FileLookup { .. }
                 | Read::LiveFile { .. }
@@ -903,14 +917,19 @@ impl Reads {
             return updates;
         }
         let target = match &read {
-            Read::Transcript { session, block }
-            | Read::Session { session, block }
+            Read::Session { session, block }
             | Read::Screen { session, block }
             | Read::Diff { session, block, .. } => Some(Target::worker(host, session, block)),
             _ => None,
         };
         if let Some(code) = frame["code"].as_str() {
             return vec![failed(host, read, code)];
+        }
+        if matches!(
+            read,
+            Read::Transcript { .. } | Read::EarlierTranscript { .. }
+        ) {
+            return self.conversation_reply(host, read, &frame["result"]);
         }
         if matches!(read, Read::ComposerCommands(_) | Read::ComposerModels(_))
             && frame.get("result").is_none()
@@ -974,17 +993,11 @@ impl Reads {
                     checked,
                 })
             }
-            Read::Transcript { .. } => {
-                messages(result)
-                    .zip(target)
-                    .map(|((messages, page), target)| Update::Transcript {
-                        target,
-                        messages,
-                        page,
-                    })
+            Read::Transcript { .. } | Read::EarlierTranscript { .. } => {
+                unreachable!("conversation replies are joined above")
             }
             Read::ArchiveTranscript { target, generation } => {
-                messages(result).map(|(messages, _page)| Update::ArchiveTranscript {
+                messages(result).map(|messages| Update::ArchiveTranscript {
                     target: target.clone(),
                     generation: *generation,
                     messages,
@@ -1350,6 +1363,7 @@ impl Reads {
             self.retired_request_id = self.retired_request_id.max(link.last_id);
         }
         self.outgoing.retain(|(owner, _)| owner != host);
+        self.forget_conversation(host);
         if self.refuse_undispatched(host) {
             updates.push(Update::Submissions);
         }
@@ -1382,6 +1396,7 @@ impl Reads {
                     !matches!(
                         read,
                         Read::Transcript { .. }
+                            | Read::EarlierTranscript { .. }
                             | Read::ArchiveTranscript { .. }
                             | Read::ArchiveReport { .. }
                             | Read::Session { .. }
@@ -1922,11 +1937,20 @@ impl Reads {
 
     /// Queues a read if the host can answer it. A missing capability is reported with no frame.
     fn request(&mut self, host: &str, read: Read) -> Option<Update> {
+        let query = match &read {
+            Read::Transcript { session, block }
+            | Read::EarlierTranscript { session, block, .. } => self.transcript_query(
+                &Target::worker(host, session, block),
+                matches!(read, Read::EarlierTranscript { .. }),
+            ),
+            _ => Value::Null,
+        };
         let link = self.links.get_mut(host)?;
         // The owner can serve these saved reads without Rex.
         let without_rex = matches!(
             read,
             Read::Transcript { .. }
+                | Read::EarlierTranscript { .. }
                 | Read::ArchiveTranscript { .. }
                 | Read::ArchiveReport { .. }
                 | Read::Session { .. }
@@ -1956,8 +1980,9 @@ impl Reads {
                 link.boards.entry(session.clone()).or_default();
                 json!({"effort": session})
             }
-            Read::Transcript { session, block } => {
-                json!({"effort": session, "block": block, "query": {"limit": 100}})
+            Read::Transcript { session, block }
+            | Read::EarlierTranscript { session, block, .. } => {
+                json!({"effort": session, "block": block, "query": query})
             }
             Read::ArchiveTranscript { target, .. } => {
                 json!({"effort": target.session, "block": target.worker, "query": {"limit": 100}})
@@ -2062,6 +2087,7 @@ impl Link {
             && (!matches!(
                 read,
                 Read::Transcript { .. }
+                    | Read::EarlierTranscript { .. }
                     | Read::Session { .. }
                     | Read::FileLookup { .. }
                     | Read::LiveFile { .. }
@@ -2315,21 +2341,12 @@ pub(crate) fn transcript_message(m: &Value) -> Option<Message> {
     })
 }
 
-fn messages(result: &Value) -> Option<(Vec<Message>, TranscriptPage)> {
-    let (messages, records) = result["messages"]
-        .as_array()?
-        .iter()
-        .filter_map(|record| Some((transcript_message(record)?, record.clone())))
-        .unzip();
-    Some((
-        messages,
-        TranscriptPage {
-            records,
-            start: result["start"]
-                .as_u64()
-                .and_then(|n| n.try_into().ok())
-                .unwrap_or_default(),
-            whole: result["start"].as_u64() == Some(0),
-        },
-    ))
+fn messages(result: &Value) -> Option<Vec<Message>> {
+    Some(
+        result["messages"]
+            .as_array()?
+            .iter()
+            .filter_map(transcript_message)
+            .collect(),
+    )
 }

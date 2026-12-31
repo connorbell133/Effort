@@ -484,8 +484,12 @@ impl Shell {
             self.changes.stale = !asked;
             updates.extend(read);
         }
+        crate::transcript_view::hold_reading(self, &updates, tx);
         // The same screen again, or the same failure, changes nothing to draw.
-        let changed = updates.iter().any(|u| live.news(u));
+        let changed = self
+            .live
+            .as_ref()
+            .is_some_and(|live| updates.iter().any(|u| live.news(u)));
         self.apply(updates);
         let changed = changed | (shown && self.visit_open());
         let changed = if let Some(live) = &mut self.live

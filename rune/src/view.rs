@@ -3315,6 +3315,7 @@ fn transcript(
             stick_bottom: !s.scroll.contains_key(target),
         })
         .child(row().h(24.0)) // --workspace-titlebar-scroll-fade-height
+        .children(crate::transcript_view::earlier(s, target, worker, p))
         .child(lane)
         // ChatView's composer overlay adds pt-1.5 sm:pt-2 (6/8 pt), and
         // MessagesTimeline's footer adds h-3 sm:h-4 (12/16 pt). The native
@@ -3325,7 +3326,7 @@ fn transcript(
         log = log
             .on_mount(move |_: &mut Shell, tx: &mut Tx| tx.scroll_to_instant(key.clone(), 0.0, y));
     }
-    crate::transcript_view::watch_scrollbar(log, target)
+    crate::transcript_view::watch_scrollbar(crate::transcript_view::read_back(log), target)
 }
 
 /// `BlockScreen`, which `ChatView` shows for a worker with no conversation: its state, role and

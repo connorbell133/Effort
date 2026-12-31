@@ -13,7 +13,7 @@ mod model;
 use std::time::{Duration, Instant};
 
 use engine::transport::Client;
-use engine::{HostStatus, Read, Reads, Rows, Update};
+use engine::{Earlier, HostStatus, Read, Reads, Rows, Update};
 use model::Target;
 use serde_json::{Value, json};
 
@@ -2164,4 +2164,313 @@ fn a_doubled_name_is_an_error_only_while_the_list_has_it() {
     reply(&mut reads, "local", id, json!([effort("Borealis", true)]));
     assert_eq!(reads.list_error("local"), None);
     assert!(refused(&mut reads));
+}
+
+/// One transcript as the owner serves it (`chatSlice`): `log`, numbered messages, and the
+/// revision each was born and last changed at.
+struct Transcript {
+    log: &'static str,
+    rows: Vec<(u64, u64, String)>,
+    rev: u64,
+}
+
+impl Transcript {
+    fn new(log: &'static str, count: usize) -> Self {
+        let rows = (0..count).map(|i| (1, 1, format!("{log} {i}"))).collect();
+        Self { log, rows, rev: 1 }
+    }
+
+    fn say(&mut self, count: usize) {
+        self.rev += 1;
+        for _ in 0..count {
+            let text = format!("{} {}", self.log, self.rows.len());
+            self.rows.push((self.rev, self.rev, text));
+        }
+    }
+
+    fn change(&mut self, i: usize, text: &str) {
+        self.rev += 1;
+        self.rows[i] = (self.rows[i].0, self.rev, text.to_owned());
+    }
+
+    fn answer(&self, query: &Value) -> Value {
+        let total = self.rows.len();
+        let row = |i: usize| {
+            json!({"id": format!("m{i}"), "role": if i.is_multiple_of(2) { "user" } else { "assistant" },
+                   "text": self.rows[i].2})
+        };
+        let known = query["log"] == self.log;
+        let (start, changed) = match query["before"].as_u64() {
+            None if known => {
+                let since = query["rev"].as_u64().unwrap();
+                let start = total - self.rows.iter().rev().take_while(|r| r.0 > since).count();
+                let changed = (0..start)
+                    .filter(|i| self.rows[*i].1 > since)
+                    .map(|i| json!([i, row(i)]))
+                    .collect();
+                (start..total, changed)
+            }
+            before => {
+                let end = before.filter(|_| known).map_or(total, |b| b as usize);
+                let limit = query["limit"].as_u64().unwrap() as usize;
+                (end.saturating_sub(limit)..end, vec![])
+            }
+        };
+        json!({"log": self.log, "rev": self.rev, "total": total, "start": start.start,
+               "messages": start.map(row).collect::<Vec<_>>(), "changed": changed,
+               "continuity": {"history": "h", "offset": total, "digest": "d"}})
+    }
+}
+
+/// The one transcript read just sent, as `(id, query)`.
+fn asked(reads: &mut Reads) -> (u64, Value) {
+    let sent = sent(reads);
+    let id = id_of(&sent, "transcript.slice");
+    let frame = sent.iter().find(|(_, f)| f["id"] == id).unwrap();
+    (id, frame.1["params"]["query"].clone())
+}
+
+/// What the window shows after `updates`: the texts, and the number of the first.
+fn window(updates: &[Update]) -> Option<(u64, Vec<String>)> {
+    updates.iter().rev().find_map(|u| match u {
+        Update::Transcript { messages, page, .. } => {
+            assert_eq!(page.whole, page.start == 0);
+            assert_eq!(page.records.len(), messages.len());
+            Some((
+                page.start as u64,
+                messages.iter().map(|m| m.text.clone()).collect(),
+            ))
+        }
+        _ => None,
+    })
+}
+
+fn numbered(log: &str, range: std::ops::Range<usize>) -> Option<(u64, Vec<String>)> {
+    Some((
+        range.start as u64,
+        range.map(|i| format!("{log} {i}")).collect(),
+    ))
+}
+
+fn changed(reads: &mut Reads) {
+    reads.line(
+        "local",
+        r#"{"version":1,"event":{"event":"transcript.changed","effort":"Atlas","block":"block:a"}}"#,
+    );
+}
+
+/// `a` open on `transcript`, with its first read answered.
+fn conversation(transcript: &Transcript) -> (Reads, Target) {
+    let mut reads = Reads::new(["local".to_owned()]);
+    connect(&mut reads, "local", &ALL);
+    let a = Target::worker("local", "Atlas", "block:a");
+    reads.select(a.clone());
+    let (id, query) = asked(&mut reads);
+    assert_eq!(query, json!({"limit": 100}));
+    let total = transcript.rows.len();
+    let updates = reply(&mut reads, "local", id, transcript.answer(&query));
+    assert_eq!(
+        window(&updates),
+        numbered(transcript.log, total.saturating_sub(100)..total)
+    );
+    (reads, a)
+}
+
+/// EFT-403: page after page to the first message, while new and changed messages keep landing.
+#[test]
+fn earlier_pages_join_without_gaps_or_duplicates_and_live_updates_keep_arriving() {
+    let mut log = Transcript::new("t", 250);
+    let (mut reads, a) = conversation(&log);
+    assert_eq!(reads.earlier(&a), Some(Earlier::Offered));
+    assert!(reads.read_earlier().is_empty());
+    let (page, query) = asked(&mut reads);
+    assert_eq!(
+        (&query["before"], &query["log"]),
+        (&json!(150), &json!("t"))
+    );
+    assert_eq!(reads.earlier(&a), Some(Earlier::Loading));
+    reads.read_earlier();
+    assert!(sent(&mut reads).is_empty(), "one page at a time");
+
+    // A message arrives and one inside the page changes before the page itself does.
+    let early = log.answer(&query);
+    log.say(3);
+    log.change(60, "edited");
+    changed(&mut reads);
+    let (live, query) = asked(&mut reads);
+    assert_eq!((&query["rev"], &query["start"]), (&json!(1), &json!(150)));
+    let updates = reply(&mut reads, "local", live, log.answer(&query));
+    assert_eq!(window(&updates), numbered("t", 150..253));
+    let updates = reply(&mut reads, "local", page, early);
+    assert_eq!(window(&updates), numbered("t", 50..253));
+    assert_eq!(reads.earlier(&a), Some(Earlier::Offered));
+    // The page was read before that change, so the change is asked for again.
+    let (again, query) = asked(&mut reads);
+    assert_eq!(query["rev"], 1);
+    let updates = reply(&mut reads, "local", again, log.answer(&query));
+    let (start, texts) = window(&updates).unwrap();
+    assert_eq!((start, texts.len()), (50, 203));
+    assert_eq!((texts[9].as_str(), texts[10].as_str()), ("t 59", "edited"));
+
+    reads.read_earlier();
+    let (page, query) = asked(&mut reads);
+    let updates = reply(&mut reads, "local", page, log.answer(&query));
+    let (start, texts) = window(&updates).unwrap();
+    assert_eq!((start, texts.len()), (0, 253));
+    assert_eq!(reads.earlier(&a), None, "the start of the conversation");
+    reads.read_earlier();
+    assert!(sent(&mut reads).is_empty());
+    // A changed message keeps its place and everything around it.
+    log.change(0, "first, edited");
+    changed(&mut reads);
+    let (live, query) = asked(&mut reads);
+    let (start, texts) = window(&reply(&mut reads, "local", live, log.answer(&query))).unwrap();
+    assert_eq!((start, texts.len()), (0, 253));
+    assert_eq!(
+        (texts[0].as_str(), texts[1].as_str()),
+        ("first, edited", "t 1")
+    );
+}
+
+#[test]
+fn a_failed_page_can_be_asked_for_again() {
+    let log = Transcript::new("t", 120);
+    let (mut reads, a) = conversation(&log);
+    reads.read_earlier();
+    let (page, _) = asked(&mut reads);
+    let updates = reads.line(
+        "local",
+        &json!({"version": 1, "id": page, "code": "read_failed", "error": "no"}).to_string(),
+    );
+    assert!(matches!(
+        &updates[..],
+        [Update::Failed {
+            read: Read::EarlierTranscript { before: 20, .. },
+            ..
+        }]
+    ));
+    assert_eq!(reads.earlier(&a), Some(Earlier::Failed));
+    reads.read_earlier();
+    let (page, query) = asked(&mut reads);
+    assert_eq!(reads.earlier(&a), Some(Earlier::Loading));
+    let updates = reply(&mut reads, "local", page, log.answer(&query));
+    assert_eq!(window(&updates), numbered("t", 0..120));
+
+    // A host that cannot be asked says so at once.
+    let (mut reads, a) = conversation(&log);
+    reads.closed("local");
+    reads.read_earlier();
+    assert!(sent(&mut reads).is_empty());
+    assert_eq!(reads.earlier(&a), Some(Earlier::Failed));
+}
+
+/// Switching workers, losing the connection, or a new transcript retires the page in flight.
+#[test]
+fn a_late_page_never_lands_in_another_conversation() {
+    let log = Transcript::new("t", 250);
+    let (mut reads, a) = conversation(&log);
+    let b = Target::worker("local", "Atlas", "block:b");
+    let ask = |reads: &mut Reads| {
+        reads.read_earlier();
+        asked(reads)
+    };
+    // Away and back: neither B nor the fresh A takes it.
+    let (late, query) = ask(&mut reads);
+    let answer = log.answer(&query);
+    reads.select(b.clone());
+    let (other, _) = asked(&mut reads);
+    assert_eq!(reads.earlier(&a), None);
+    assert!(reply(&mut reads, "local", late, answer.clone()).is_empty());
+    let bee = Transcript::new("b", 3);
+    let updates = reply(
+        &mut reads,
+        "local",
+        other,
+        bee.answer(&json!({"limit": 100})),
+    );
+    assert_eq!(window(&updates), numbered("b", 0..3));
+    reads.select(a.clone());
+    let (id, query) = asked(&mut reads);
+    assert_eq!(query, json!({"limit": 100}));
+    reply(&mut reads, "local", id, log.answer(&query));
+
+    // Choosing the same worker again retires it too, and offers the page once more.
+    let (late, _) = ask(&mut reads);
+    reads.select(a.clone());
+    let (id, query) = asked(&mut reads);
+    assert!(reply(&mut reads, "local", late, answer.clone()).is_empty());
+    assert_eq!(reads.earlier(&a), Some(Earlier::Offered));
+    reply(&mut reads, "local", id, log.answer(&query));
+
+    // A reconnect: the page is lost, and the conversation is read again from what is held.
+    let (late, _) = ask(&mut reads);
+    reads.closed("local");
+    assert_eq!(reads.earlier(&a), Some(Earlier::Failed));
+    let frames = connect(&mut reads, "local", &ALL);
+    let id = id_of(&frames, "transcript.slice");
+    assert!(reply(&mut reads, "local", late, answer.clone()).is_empty());
+    let mut kept = log.answer(&json!({"limit": 100}));
+    kept["log"] = "restarted".into();
+    kept["restored"] = true.into();
+    let updates = reply(&mut reads, "local", id, kept);
+    assert_eq!(window(&updates), numbered("t", 150..250));
+
+    // A new transcript while the page is out: the old page is dropped.
+    let mut new = Transcript::new("n", 130);
+    let (late, _) = ask(&mut reads);
+    changed(&mut reads);
+    let (id, query) = asked(&mut reads);
+    let updates = reply(&mut reads, "local", id, new.answer(&query));
+    assert_eq!(window(&updates), numbered("n", 30..130));
+    assert_eq!(window(&reply(&mut reads, "local", late, answer)), None);
+    let (id, query) = asked(&mut reads);
+    assert_eq!(query["log"], "n");
+    new.say(1);
+    let updates = reply(&mut reads, "local", id, new.answer(&query));
+    assert_eq!(window(&updates).unwrap().1.last().unwrap(), "n 130");
+
+    // The page itself answers from a newer transcript: read that one's end instead.
+    let newest = Transcript::new("z", 110);
+    let (late, query) = ask(&mut reads);
+    assert_eq!(
+        window(&reply(&mut reads, "local", late, newest.answer(&query))),
+        None
+    );
+    let (id, query) = asked(&mut reads);
+    let updates = reply(&mut reads, "local", id, newest.answer(&query));
+    assert_eq!(window(&updates), numbered("z", 10..110));
+}
+
+/// Only what the reader asked for is held, and leaving lets it go.
+#[test]
+fn a_conversation_holds_its_tail_until_it_is_paged_back() {
+    let mut log = Transcript::new("t", 100);
+    let (mut reads, a) = conversation(&log);
+    let live = |reads: &mut Reads, log: &Transcript| {
+        changed(reads);
+        let (id, query) = asked(reads);
+        window(&reply(reads, "local", id, log.answer(&query)))
+    };
+    log.say(30);
+    assert_eq!(live(&mut reads, &log), numbered("t", 30..130));
+    reads.read_earlier();
+    let (id, query) = asked(&mut reads);
+    let updates = reply(&mut reads, "local", id, log.answer(&query));
+    assert_eq!(window(&updates), numbered("t", 0..130));
+    log.say(2000);
+    assert_eq!(live(&mut reads, &log), numbered("t", 130..2130));
+    assert_eq!(reads.earlier(&a), Some(Earlier::Offered));
+    let left = reads.select(Target::session("local", "Atlas"));
+    assert_eq!(window(&left), numbered("t", 2030..2130));
+
+    // A reply that would leave a gap is not joined: the end is read again.
+    let log = Transcript::new("t", 100);
+    let (mut reads, _) = conversation(&log);
+    changed(&mut reads);
+    let (id, query) = asked(&mut reads);
+    let mut gap = log.answer(&query);
+    gap["start"] = 105.into();
+    gap["total"] = 105.into();
+    assert_eq!(window(&reply(&mut reads, "local", id, gap)), None);
+    assert_eq!(asked(&mut reads).1, json!({"limit": 100}));
 }

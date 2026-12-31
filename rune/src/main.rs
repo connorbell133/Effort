@@ -202,9 +202,15 @@ impl Shell {
             .filter(|t| t.worker.is_some() && Some(*t) != staying)
             .cloned()
         {
+            // Pages read back go when it is left, and its offset with them.
+            let paged = self
+                .live
+                .as_ref()
+                .and_then(|live| live.transcript_pages.get(&left))
+                .is_some_and(|page| page.records.len() > engine::conversation::TRANSCRIPT_PAGE);
             tx.read_scroll_offset(left.key("transcript"), move |s: &mut Shell, at, _| {
                 // A transcript left at its end reopens there and keeps following new output.
-                match at.filter(|at| at.offset[1] < at.max[1] - 1.0) {
+                match at.filter(|at| !paged && at.offset[1] < at.max[1] - 1.0) {
                     Some(at) => s.scroll.insert(left, at.offset[1]),
                     None => s.scroll.remove(&left),
                 };
