@@ -906,7 +906,7 @@ fn unscoped_startup_chooses_an_owner_project_and_prefills_new_effort_from_the_wo
         node(&nodes, "project-scope").unwrap()["description"]
             .as_str()
             .unwrap()
-            .contains("Choose project")
+            .contains("Choose a project")
     );
     act(&mut rt, &option, Action::Click);
     assert!(node(&tree(&rt), "project-dashboard-page").is_some());

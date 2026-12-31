@@ -3847,6 +3847,7 @@ mod freshness;
 mod navigation;
 mod sidebar;
 mod sidebar_attention;
+mod start;
 mod work_review;
 
 /// Workers `a` and `b` change the same file name; `a`'s first diff is answered only after `b`'s

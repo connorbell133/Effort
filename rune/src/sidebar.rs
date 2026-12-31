@@ -37,6 +37,9 @@ pub struct Sidebar {
     pub collapsing: bool,
     /// Explicit sidebar scope, retained when the current route has no project.
     pub scope: Option<Scope>,
+    /// The scope the last launch left, until another is chosen. A link or notification that opens
+    /// something shows that thing's own scope over it.
+    restored: Option<Scope>,
     pub search: TextEdit,
     pub scope_menu: bool,
     pub bursts_menu: Option<Target>,
@@ -56,6 +59,7 @@ pub struct Sidebar {
 /// shelf, sessions and sections by the engine's IDs, so one host's never touch another's.
 #[derive(Clone, Default, PartialEq)]
 struct View {
+    scope: Option<Scope>,
     show: Option<Show>,
     sort: Option<Sort>,
     hosts: HashSet<String>,
@@ -83,6 +87,7 @@ impl View {
         };
         let show = |v: &Value| Show::ALL.into_iter().find(|s| v == s.saved());
         Self {
+            scope: Scope::read(&saved["scope"]),
             show: show(&saved["show"]),
             sort: Sort::ALL.into_iter().find(|s| saved["sort"] == s.saved()),
             hosts: list("foldedHosts")
@@ -109,6 +114,7 @@ impl View {
 
     fn data(&self) -> Value {
         json!({
+            "scope": self.scope.as_ref().map(Scope::saved),
             "show": self.show.map(Show::saved),
             "sort": self.sort.map(Sort::saved),
             "foldedHosts": self.hosts,
@@ -131,6 +137,25 @@ pub enum Scope {
 }
 
 impl Scope {
+    /// `"other"`, or a project's host and its owner's key.
+    fn saved(&self) -> Value {
+        match self {
+            Self::Other => json!("other"),
+            Self::Project { host, key } => json!([host, key]),
+        }
+    }
+
+    fn read(saved: &Value) -> Option<Self> {
+        if saved == "other" {
+            return Some(Self::Other);
+        }
+        let scope = Self::Project {
+            host: saved[0].as_str()?.to_owned(),
+            key: saved[1].as_str()?.to_owned(),
+        };
+        scope.project().is_some().then_some(scope)
+    }
+
     pub fn project(&self) -> Option<ProjectRef> {
         match self {
             Self::Project { host, key } => ProjectRef::from_key(host, key),
@@ -239,7 +264,16 @@ impl Shell {
     }
 
     pub fn sidebar_effective_scope(&self) -> Option<Scope> {
-        self.sidebar.scope.clone().or_else(|| {
+        let sidebar = &self.sidebar;
+        // What is open beats a scope no one has chosen since the last launch.
+        if sidebar.scope.is_some()
+            && sidebar.scope == sidebar.restored
+            && let Some(target) = self.nav.open_target()
+            && self.dashboard.listing(target).is_some()
+        {
+            return Some(self.sidebar_scope_for(target));
+        }
+        sidebar.scope.clone().or_else(|| {
             self.shown_project()
                 .map(|project| Scope::Project {
                     host: project.host.clone(),
@@ -252,6 +286,56 @@ impl Shell {
                         .map(|target| self.sidebar_scope_for(target))
                 })
         })
+    }
+
+    /// Whether what the scope names is gone: its host has listed what it has, and that is not
+    /// there. Until then nothing is known, so a restored scope waits.
+    fn sidebar_scope_gone(&self, scope: &Scope) -> bool {
+        let Some(live) = &self.live else {
+            return matches!(scope, Scope::Project { .. })
+                && self.sidebar_scope_name(scope).is_none();
+        };
+        match scope {
+            Scope::Other => live.client.listed("local") && !self.sidebar_has_other(),
+            Scope::Project { host, .. } => {
+                // A connection's name is known once this Mac's engine has listed its own.
+                let known = self.nav.hosts.iter().any(|(id, _)| id == host);
+                live.client.listed(if known { host } else { "local" })
+                    && self.sidebar_scope_name(scope).is_none()
+            }
+        }
+    }
+
+    /// The effective scope while it can still be shown: what the sidebar says is chosen.
+    pub fn sidebar_chosen_scope(&self) -> Option<Scope> {
+        self.sidebar_effective_scope()
+            .filter(|scope| !self.sidebar_scope_gone(scope))
+    }
+
+    fn sidebar_scope_name(&self, scope: &Scope) -> Option<String> {
+        self.sidebar_projects()
+            .into_iter()
+            .find(|(other, _)| other.matches(scope))
+            .map(|(_, name)| name)
+    }
+
+    /// What the project select shows for the chosen scope.
+    pub fn sidebar_scope_label(&self) -> String {
+        match self.sidebar_chosen_scope() {
+            Some(Scope::Other) => "Other sessions".into(),
+            // Not listed yet after a relaunch: its folder's name stands in.
+            Some(scope @ Scope::Project { .. }) => {
+                self.sidebar_scope_name(&scope).unwrap_or_else(|| {
+                    let root = scope.project().map(|project| project.root);
+                    let folder = root.as_deref().and_then(|root| root.rsplit('/').next());
+                    folder.unwrap_or_default().to_owned()
+                })
+            }
+            None if self.live.is_none() && self.sidebar_effective_scope().is_none() => {
+                "Other sessions".into()
+            }
+            None => "Choose a project".into(),
+        }
     }
 
     pub fn sidebar_project(&self) -> Option<ProjectRef> {
@@ -738,6 +822,8 @@ impl Sidebar {
             .map(|w| w as f32)
             .filter(|w| w.is_finite() && *w > 0.0);
         let view = View::read(&saved[VIEW]);
+        self.scope.clone_from(&view.scope);
+        self.restored.clone_from(&view.scope);
         self.show = view.show;
         self.sort = view.sort;
         self.folded_hosts.clone_from(&view.hosts);
@@ -791,13 +877,14 @@ impl Shell {
         self.history.folders.clone_from(&self.sidebar.view.folders);
     }
 
-    /// Saves the folds, Show and Sort once a control, a key or a navigation changed any. Rune
+    /// Saves the scope, folds, Show and Sort once a control, a key or a navigation changed any. Rune
     /// polls after every handler, so one place covers them all.
     pub fn save_sidebar_view(&mut self) {
         let sidebar = &mut self.sidebar;
         let old = &sidebar.view;
         if sidebar.saved.is_none()
-            || (old.show == sidebar.show
+            || (old.scope == sidebar.scope
+                && old.show == sidebar.show
                 && old.sort == sidebar.sort
                 && old.hosts == sidebar.folded_hosts
                 && old.bursts == sidebar.folded_bursts
@@ -808,6 +895,7 @@ impl Shell {
             return;
         }
         sidebar.view = View {
+            scope: sidebar.scope.clone(),
             show: sidebar.show,
             sort: sidebar.sort,
             hosts: sidebar.folded_hosts.clone(),

@@ -21,6 +21,8 @@ use crate::{Panel, Shell};
 
 pub struct Live {
     pub client: Client,
+    /// Set when the local relay is the installed Effort's, looked for again on Retry.
+    pub(crate) installed: Option<Waker>,
     pub(crate) connection_editor: Option<crate::settings::connection_editor::EditorState>,
     /// Only this device's configured peer relays. Staged overrides have no saved route here.
     pub connections: Option<BTreeMap<String, ConnectionStatus>>,
@@ -202,6 +204,7 @@ impl Shell {
             .collect();
         let live = self.live.get_or_insert_with(|| Live {
             client: Client::connect(Vec::new(), || {}),
+            installed: None,
             connections: None,
             saved_connections: None,
             connection_editor: None,
@@ -278,6 +281,7 @@ impl Shell {
         self.notes.set_prefs(notify);
         self.live = Some(Live {
             client,
+            installed: None,
             connections: None,
             saved_connections: None,
             connection_editor: None,
@@ -569,6 +573,20 @@ impl Shell {
         let Some(live) = &mut self.live else { return };
         self.inspector.refreshing_work(target.clone());
         let updates = live.client.refresh_board(target);
+        self.apply(updates);
+    }
+
+    /// Retry on This Mac's engine: another relay at once, to the Effort installed now. A window
+    /// that found none at launch gets the installed app's helpers with it.
+    pub fn reconnect_local(&mut self) {
+        let Some(live) = &mut self.live else { return };
+        let argv = live.installed.clone().map(|wake| {
+            let owner = crate::engine::transport::installed_relay();
+            self.use_installed_helpers(&owner, wake);
+            owner
+        });
+        let Some(live) = &mut self.live else { return };
+        let updates = live.client.reconnect_local(argv);
         self.apply(updates);
     }
 

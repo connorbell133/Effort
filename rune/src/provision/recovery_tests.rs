@@ -349,7 +349,7 @@ fn a_failed_creation_keeps_its_project_until_the_portfolio_has_spoken_for_it() {
         scope["description"]
             .as_str()
             .unwrap()
-            .contains("Current: Choose project"),
+            .contains("Current: Choose a project"),
         "a deleted project is not Other sessions: {scope}"
     );
 }

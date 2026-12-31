@@ -64,7 +64,31 @@ enum RelayEvent {
     /// The queue of lines for this relay's writer thread.
     Opened(Sender<String>),
     Line(String),
-    Closed,
+    /// The relay ended, with its exit code when it left by itself. One that could not be started
+    /// ends as a shell says it: [`NOT_FOUND`].
+    Closed(Option<i32>),
+}
+
+/// The shell's and [`run_relay`]'s exit code for a command that is not there.
+const NOT_FOUND: i32 = 127;
+/// `relayExit.ts`: an engine that never listens holds the lock and could not be stopped.
+const STUCK_OWNER: i32 = 75;
+/// `relayExit.ts`: an older rex-effort service owns the socket, or the engine is damaged.
+const FOREIGN_OWNER: i32 = 78;
+
+/// Why this Mac's engine is not answering. Nothing while it does, with or without Rex.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocalEngine {
+    /// Its relay is on its way, for the first time or after it was last connected.
+    Starting,
+    /// No engine is installed where this window looks for one.
+    Missing,
+    /// It speaks a protocol this window does not, or is an older service altogether.
+    Incompatible,
+    /// An earlier engine process holds the lock without answering.
+    Stuck,
+    /// It was started and ended without a greeting.
+    Failed,
 }
 
 // The protocol tests build this module without the app.
@@ -86,6 +110,10 @@ pub struct Client {
     found_asked: Option<f64>,
     /// Where the installed Effort is, for [`Found::read`].
     desktop: fn() -> Option<PathBuf>,
+    /// How the local relay is started, for [`Client::reconnect_local`].
+    local: Vec<String>,
+    /// Why the local relay last ended without reaching its engine; kept until one greets.
+    local_failure: Option<LocalEngine>,
     /// For the journal writer's reports: the same queue and wake the relays use.
     report: Sender<Incoming>,
     wake: Arc<dyn Fn() + Send + Sync>,
@@ -121,6 +149,21 @@ impl Connection {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// The exit code of a relay that has closed its output, given a moment to leave by itself.
+    fn ended(&self) -> Option<i32> {
+        for _ in 0..20 {
+            let mut process = self.lock();
+            let status = process.child.as_mut()?.try_wait().ok()?;
+            if let Some(status) = status {
+                process.child = None;
+                return status.code();
+            }
+            drop(process);
+            thread::sleep(Duration::from_millis(25));
+        }
+        None
+    }
+
     /// Kills and reaps the relay. A stalled one would never notice its stdin closing.
     fn stop(process: &mut Process) {
         if let Some(mut child) = process.child.take() {
@@ -147,6 +190,8 @@ impl Client {
         let (send, incoming) = channel();
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
         let reads = Reads::new(hosts.iter().map(|(host, _)| host.clone()));
+        let local = hosts.iter().find(|(host, _)| host == "local");
+        let local = local.map(|(_, argv)| argv.clone()).unwrap_or_default();
         let mut client = Self {
             reads,
             writers: HashMap::new(),
@@ -156,6 +201,8 @@ impl Client {
             found: None,
             found_asked: None,
             desktop: super::installed::desktop_app,
+            local,
+            local_failure: None,
             report: send,
             wake,
         };
@@ -323,6 +370,59 @@ impl Client {
         }
         let (send, wake) = (self.report.clone(), self.wake.clone());
         thread::spawn(move || relay(host, argv, &connection, send, &*wake));
+    }
+
+    /// What keeps this Mac's engine from answering; `None` while it answers or is not one of the
+    /// window's hosts.
+    pub fn local_engine(&self) -> Option<LocalEngine> {
+        match self.reads.links.get("local")?.status {
+            HostStatus::Ready | HostStatus::RexDown => None,
+            HostStatus::Unsupported => Some(LocalEngine::Incompatible),
+            HostStatus::Disconnected => Some(self.local_failure.unwrap_or(LocalEngine::Starting)),
+        }
+    }
+
+    /// Whether `host` has answered with its list of efforts and sessions.
+    pub fn listed(&self, host: &str) -> bool {
+        self.reads
+            .links
+            .get(host)
+            .is_some_and(|link| link.list.rows.is_some())
+    }
+
+    /// Retry: ends the local relay and starts another at once, as `argv` when the installed
+    /// Effort may have changed. An engine that is answering is left alone.
+    pub fn reconnect_local(&mut self, argv: Option<Vec<String>>) -> Vec<Update> {
+        if !self.connections.contains_key("local")
+            || self
+                .reads
+                .links
+                .get("local")
+                .is_none_or(|link| link.status == HostStatus::Ready)
+        {
+            return vec![];
+        }
+        if let Some(argv) = argv {
+            self.local = argv;
+        }
+        // The old relay's events no longer count, its end included.
+        self.start_relay("local".into(), self.local.clone());
+        self.local_failure = None;
+        let updates = self.relay_closed("local");
+        self.flush();
+        updates
+    }
+
+    /// The host's relay is gone: what it was asked is lost, and its engine is not known again.
+    fn relay_closed(&mut self, host: &str) -> Vec<Update> {
+        self.writers.remove(host);
+        if host == "local" {
+            self.found = None;
+            if let Some(peers) = &mut self.peers {
+                peers.owner_id = None;
+            }
+        }
+        self.reads.closed(host)
     }
 
     fn retire_peer(&mut self, host: &str) -> Vec<Update> {
@@ -816,17 +916,22 @@ impl Client {
                         vec![]
                     }
                     RelayEvent::Line(line) => self.reads.line(&host, &line),
-                    RelayEvent::Closed => {
-                        self.writers.remove(&host);
+                    RelayEvent::Closed(code) => {
                         if host == "local" {
-                            self.found = None;
+                            self.local_failure = match (self.local_engine(), code) {
+                                // One that had reached its engine is only on its way back.
+                                (None, _) => None,
+                                (_, Some(NOT_FOUND)) => Some(LocalEngine::Missing),
+                                (_, Some(STUCK_OWNER)) => Some(LocalEngine::Stuck),
+                                (_, Some(FOREIGN_OWNER)) | (Some(LocalEngine::Incompatible), _) => {
+                                    Some(LocalEngine::Incompatible)
+                                }
+                                _ => Some(LocalEngine::Failed),
+                            };
                         }
-                        if host == "local"
-                            && let Some(peers) = &mut self.peers
-                        {
-                            peers.owner_id = None;
-                        }
-                        let mut updates = self.reads.closed(&host);
+                        // Why it is away may have changed with nothing else.
+                        let mut updates = self.relay_closed(&host);
+                        updates.extend((host == "local").then_some(Update::OwnerFound));
                         if host != "local" {
                             updates.push(Update::Connection { host, status: None });
                         }
@@ -939,7 +1044,7 @@ fn relay(
                     (stdin, stdout)
                 })
         };
-        match pipes {
+        let code = match pipes {
             Ok((stdin, stdout)) => {
                 if deliver(RelayEvent::Opened(write_lines(stdin))) {
                     for line in BufReader::new(stdout).lines() {
@@ -950,12 +1055,18 @@ fn relay(
                         }
                     }
                 }
+                let code = connection.ended();
                 Connection::stop(&mut connection.lock());
+                code
             }
-            // Never its path or arguments: they name this person's folders and hosts.
-            Err(error) => eprintln!("could not start an engine relay: {error}"),
-        }
-        if !deliver(RelayEvent::Closed) {
+            Err(error) => {
+                // Never its path or arguments: they name this person's folders and hosts.
+                eprintln!("could not start an engine relay: {error}");
+                use std::io::ErrorKind::{NotFound, PermissionDenied};
+                matches!(error.kind(), NotFound | PermissionDenied).then_some(NOT_FOUND)
+            }
+        };
+        if !deliver(RelayEvent::Closed(code)) {
             return;
         }
         thread::sleep(reconnect.wait());
@@ -1184,7 +1295,7 @@ for line in sys.stdin:
         for event in [
             RelayEvent::Line(r#"{"connectionStatus":{"state":"up"}}"#.into()),
             RelayEvent::Opened(channel().0),
-            RelayEvent::Closed,
+            RelayEvent::Closed(None),
         ] {
             assert!(
                 client
