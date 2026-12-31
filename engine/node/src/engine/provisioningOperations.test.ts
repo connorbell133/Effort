@@ -157,10 +157,17 @@ test("typed provisioning deduplicates effort and project ownership and never res
   const manual = { label: "Manual Effort", session_id: "session:manual-fixture", block: "block:manual-fixture" };
   writeFileSync(rexDB, JSON.stringify([...rows(), manual]));
   const registration = { host: "local" as const, requestId: "register-effort", session: manual.session_id };
+  // A damaged config stops a registration only when it may own that session.
+  const damaged = join(dir, "efforts", "Unrelated.json");
+  writeFileSync(damaged, `{ "session_id": "${manual.session_id}", `);
+  const refused = await send(after, "effort.init", { ...registration, requestId: "register-claimed" });
+  assert.equal(refused.phase, "failed", JSON.stringify(refused));
+  writeFileSync(damaged, "{ damaged");
   const registered = await send(after, "effort.init", registration);
   assert.equal(registered.phase, "complete", JSON.stringify(registered));
   assert.deepEqual(await send(after, "provisioning.lookup", { requestId: registration.requestId }), registered);
   assert.deepEqual(rows().filter(row => row.label === manual.label), [manual]);
+  rmSync(damaged);
 
   // EFT-400: over the owner's socket, an explicit assignment regroups the portfolio every client reads.
   const effort = "Manual-Effort";

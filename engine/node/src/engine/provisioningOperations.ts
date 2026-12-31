@@ -1,12 +1,14 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { DamagedFileError } from "../shared/damagedFile.ts";
 import { EngineError } from "../shared/engineProtocol.ts";
 import { effortKey } from "../shared/effort.ts";
 import type {
   EffortCreate, EffortInit, EffortProjectAssign, LocalProjectSelection, ProjectLeadOpen, ProvisionedEffort,
   ProvisioningId, ProvisioningOperation, ProvisioningReceipt, ProjectGitSetup, ProjectLeadBindingRequest,
 } from "../shared/provisioning.ts";
-import { acquireLock, configFiles, effortHome, initConfig, loadConfig, loadState, recordedSession, rex, sessions } from "./core.ts";
+import { acquireLock, configFiles, effortHome, initConfig, loadConfig, loadState, recordedSession, rex, sessions, type Bag } from "./core.ts";
 import { resolveLeadBinding } from "../adapters/leadBinding.ts";
 import { holdEffortName, inspectProject, inspectProjectProvider, newEffort, openProjectLead, projectSetupGit, resumeProvisionedLead } from "./launch.ts";
 import { operationFingerprint, operationJournal } from "./operationJournal.ts";
@@ -71,7 +73,7 @@ function evidence(saved: Saved): ProvisioningReceipt {
   if (intent.operation === "effort.init") {
     // Registration can be recovered from exact durable ownership even if the host stopped
     // before journaling a retry's reused receipt. A label alone cannot establish ownership.
-    const owners = configFiles().map(file => loadConfig(file)).filter(cfg => recordedSession(cfg) === intent.session);
+    const owners = readableConfigs().configs.filter(cfg => recordedSession(cfg) === intent.session);
     if (owners.length > 1) return unknown(saved, "Multiple effort configs claim the selected Rex session.");
     if (owners.length === 1) {
       const owner = owners[0]!;
@@ -121,6 +123,19 @@ async function existing(id: string, resume: boolean): Promise<ProvisioningReceip
   } finally { release(); }
 }
 
+/** Every effort config, with those that cannot be read apart. */
+function readableConfigs(): { configs: Bag[]; damaged: Array<{ file: string; text: string; error: unknown }> } {
+  const configs: Bag[] = [], damaged: Array<{ file: string; text: string; error: unknown }> = [];
+  for (const file of configFiles()) {
+    try { configs.push(loadConfig(file)); }
+    catch (error) {
+      if (!(error instanceof DamagedFileError)) throw error;
+      damaged.push({ file, text: readFileSync(file, "utf8"), error });
+    }
+  }
+  return { configs, damaged };
+}
+
 async function initialize(intent: Extract<Intent, { operation: "effort.init" }>, requestId: string, signal?: AbortSignal): Promise<ProvisionedEffort> {
   const releaseSession = await acquireLock(join(effortHome, "effort-registration", createHash("sha256").update(intent.session).digest("hex") + ".lock"), false, signal);
   try {
@@ -131,7 +146,11 @@ async function initialize(intent: Extract<Intent, { operation: "effort.init" }>,
       if (matches.length !== 1 || matches[0]!.label !== intent.label)
         throw Error("The selected Rex session changed. Inspect it again.");
       signal?.throwIfAborted();
-      const configs = configFiles().map(file => loadConfig(file));
+      const { configs, damaged } = readableConfigs();
+      // A damaged config of another effort is no reason to refuse. One that may own this session or its name is.
+      const claimed = damaged.find(({ file, text }) => effortKey(basename(file, ".json")) === effortKey(intent.effort) ||
+        text.includes(intent.session) || text.includes(JSON.stringify(intent.label)));
+      if (claimed) throw claimed.error;
       const uniqueLabel = live.filter(session => session.label === intent.label).length === 1;
       const owners = configs.filter(cfg => recordedSession(cfg) === intent.session ||
         (!recordedSession(cfg) && uniqueLabel && cfg.session === intent.label));
