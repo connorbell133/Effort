@@ -18,8 +18,9 @@ const SYNTAX_BYTES_PER_SIDE: usize = 128 * 1024;
 const WORD_CELLS_PER_FILE: usize = 128 * 1024;
 const WORD_CELLS_PER_PAIR: usize = 16 * 1024;
 const MAX_WORD_LINE: usize = 1000; // Pierre's maxLineDiffLength (UTF-16 units).
-const MAX_CACHED_FILES: usize = 4;
-const MAX_CACHE_PATCH: usize = 2 * SYNTAX_BYTES_PER_SIDE;
+// Every open file is painted on every render, so the memo must hold all of them: bound it by
+// recorded patch bytes, not by a file count that Expand all would cycle through.
+const MAX_CACHE_PATCHES: usize = 4 * 1024 * 1024;
 
 #[derive(Default)]
 pub(super) struct Cache(RefCell<VecDeque<Cached>>);
@@ -85,9 +86,12 @@ impl Cache {
             })
             .collect::<Vec<_>>()
             .into();
-        if file.patch.len() <= MAX_CACHE_PATCH {
-            if recent.len() == MAX_CACHED_FILES {
-                recent.pop_front();
+        // A changed patch replaces its own entry.
+        recent.retain(|cached| cached.path != file.path || cached.dark != dark);
+        if file.patch.len() <= MAX_CACHE_PATCHES {
+            let mut held: usize = recent.iter().map(|cached| cached.patch.len()).sum();
+            while held + file.patch.len() > MAX_CACHE_PATCHES {
+                held -= recent.pop_front().expect("held patch").patch.len();
             }
             recent.push_back(Cached {
                 path: file.path.clone(),
@@ -427,6 +431,56 @@ mod tests {
                 added
             );
         }
+    }
+
+    #[test]
+    fn every_open_file_keeps_its_paint_between_renders_within_the_byte_bound() {
+        let shell = Shell::from_fixture();
+        let cache = Cache::default();
+        let file = |path: String, patch: String| File {
+            path,
+            old_path: None,
+            status: crate::changes::Status::Modified,
+            additions: 1,
+            deletions: 1,
+            binary: false,
+            truncated: false,
+            patch,
+        };
+        let paint =
+            |file: &File| cache.paint(&shell, file, &super::super::hunks(&file.patch), true);
+        let files: Vec<_> = (0..40)
+            .map(|n| {
+                file(
+                    format!("src/file{n}.rs"),
+                    format!("@@ -1 +1 @@\n-let a = {n};\n+let b = {n};\n"),
+                )
+            })
+            .collect();
+        let first: Vec<_> = files.iter().map(paint).collect();
+        for (file, first) in files.iter().zip(&first) {
+            assert!(
+                Rc::ptr_eq(&paint(file), first),
+                "{} was painted again",
+                file.path
+            );
+        }
+
+        let mut changed = files[0].clone();
+        changed.patch = "@@ -1 +1 @@\n-old\n+new\n".into();
+        assert!(!Rc::ptr_eq(&paint(&changed), &first[0]));
+        assert_eq!(
+            cache.0.borrow().len(),
+            files.len(),
+            "a changed patch replaces its entry"
+        );
+
+        for n in 0..3 {
+            let line = format!("+{}\n", "x".repeat(MAX_CACHE_PATCHES / 2));
+            paint(&file(format!("large{n}"), format!("@@ -0,0 +1 @@\n{line}")));
+        }
+        let held: usize = cache.0.borrow().iter().map(|c| c.patch.len()).sum();
+        assert!(held <= MAX_CACHE_PATCHES);
     }
 
     #[test]
