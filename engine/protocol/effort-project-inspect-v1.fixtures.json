@@ -18,17 +18,51 @@
           "effort": "Fixture",
           "label": "Fixture",
           "session": "session:session-1",
-          "revision": "0123456789abcdef",
           "project": null,
           "projects": [
             {
               "key": "[\"local\",\"/tmp/fixture\"]",
               "name": "Fixture project",
-              "root": "/tmp/fixture"
+              "root": "/tmp/fixture",
+              "revision": "0123456789abcdef",
+              "effect": {
+                "adopted": [
+                  "burst.profiles.api.model"
+                ],
+                "changed": [
+                  {
+                    "key": "burst.default",
+                    "from": "backend",
+                    "to": "ui"
+                  },
+                  {
+                    "key": "burst.profiles.docs.model",
+                    "from": null,
+                    "to": "sonnet"
+                  }
+                ],
+                "dropped": [
+                  "burst.profiles.orchestrator.model"
+                ],
+                "checkout": [
+                  {
+                    "key": "burst.checkout_policy.max_checkouts",
+                    "from": "0",
+                    "to": "2"
+                  }
+                ]
+              }
+            },
+            {
+              "key": "[\"local\",\"/tmp/other\"]",
+              "name": "Other project",
+              "root": "/tmp/other",
+              "revision": "fedcba9876543210",
+              "problem": {
+                "code": "settings_conflict",
+                "message": "Joining Other project would leave its efforts disagreeing on burst.default (Fixture, Other). Set the project's own value or make them the same first."
+              }
             }
-          ],
-          "settings": [
-            "burst.default"
           ]
         }
       }
@@ -51,13 +85,11 @@
           "effort": "Fixture",
           "label": "Fixture",
           "session": "session:session-1",
-          "revision": "0123456789abcdef",
           "project": {
             "key": "[\"local\",\"/tmp/fixture\"]",
             "name": "Fixture project"
           },
           "projects": [],
-          "settings": [],
           "problem": {
             "code": "already_assigned",
             "message": "This effort already belongs to Fixture project."
@@ -99,34 +131,107 @@
       "effort": "Fixture",
       "label": "Fixture",
       "session": "session:session-1",
-      "revision": "latest",
       "project": null,
       "projects": [
         {
           "key": "[\"local\",\"/tmp/fixture\"]",
           "name": "Fixture project",
-          "root": "/tmp/fixture"
+          "root": "/tmp/fixture",
+          "revision": "latest",
+          "effect": {
+            "adopted": [
+              "burst.profiles.api.model"
+            ],
+            "changed": [
+              {
+                "key": "burst.default",
+                "from": "backend",
+                "to": "ui"
+              },
+              {
+                "key": "burst.profiles.docs.model",
+                "from": null,
+                "to": "sonnet"
+              }
+            ],
+            "dropped": [
+              "burst.profiles.orchestrator.model"
+            ],
+            "checkout": [
+              {
+                "key": "burst.checkout_policy.max_checkouts",
+                "from": "0",
+                "to": "2"
+              }
+            ]
+          }
         }
-      ],
-      "settings": [
-        "burst.default"
       ]
     },
     {
       "host": "local",
       "effort": "Fixture",
       "label": "Fixture",
-      "revision": "0123456789abcdef",
+      "session": "session:session-1",
       "project": null,
       "projects": [
         {
           "key": "[\"local\",\"/tmp/fixture\"]",
           "name": "Fixture project",
-          "root": "/tmp/fixture"
+          "root": "/tmp/fixture",
+          "revision": "0123456789abcdef"
         }
-      ],
-      "settings": [
-        "burst.default"
+      ]
+    },
+    {
+      "host": "local",
+      "effort": "Fixture",
+      "label": "Fixture",
+      "project": null,
+      "projects": [
+        {
+          "key": "[\"local\",\"/tmp/fixture\"]",
+          "name": "Fixture project",
+          "root": "/tmp/fixture",
+          "revision": "0123456789abcdef",
+          "effect": {
+            "adopted": [
+              "burst.profiles.api.model"
+            ],
+            "changed": [
+              {
+                "key": "burst.default",
+                "from": "backend",
+                "to": "ui"
+              },
+              {
+                "key": "burst.profiles.docs.model",
+                "from": null,
+                "to": "sonnet"
+              }
+            ],
+            "dropped": [
+              "burst.profiles.orchestrator.model"
+            ],
+            "checkout": [
+              {
+                "key": "burst.checkout_policy.max_checkouts",
+                "from": "0",
+                "to": "2"
+              }
+            ]
+          }
+        },
+        {
+          "key": "[\"local\",\"/tmp/other\"]",
+          "name": "Other project",
+          "root": "/tmp/other",
+          "revision": "fedcba9876543210",
+          "problem": {
+            "code": "settings_conflict",
+            "message": "Joining Other project would leave its efforts disagreeing on burst.default (Fixture, Other). Set the project's own value or make them the same first."
+          }
+        }
       ]
     }
   ]

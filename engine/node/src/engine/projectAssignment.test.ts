@@ -35,7 +35,8 @@ process.env.REX_EFFORT_HOME = join(scratch, "config");
 process.env.REX_EFFORT_STATE = join(scratch, "state");
 const { runWorkflowOperation } = await import("./provisioningOperations.ts");
 const { assignEffortProject } = await import("./projectAssignment.ts");
-const { projectConfig, projectConfigUpdate } = await import("./projectConfig.ts");
+const { projectConfigUpdate, withProjectResolution } = await import("./projectConfig.ts");
+const { loadBurst } = await import("./burst.ts");
 const { acquireLock, loadConfig } = await import("./core.ts");
 const { portfolio } = await import("./model.ts");
 test.after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -72,9 +73,11 @@ function fixture() {
   rex([["session:atlas", "Atlas"], ["session:beacon", "Beacon"], ["session:loose", "Loose"]], { "session:loose": [atlas] });
   return { atlas, beacon };
 }
+const choiceFor = (shown: EffortProject, root: string) => shown.projects.find(project => project.key === keyOf(root));
+const revisionFor = (shown: EffortProject, root: string) => choiceFor(shown, root)?.revision ?? "0".repeat(16);
 async function selection(name: string, root: string, requestId: string): Promise<Omit<EffortProjectAssign, "host">> {
   const shown = await inspect(name);
-  return { requestId, effort: name, session: shown.session!, revision: shown.revision, project: keyOf(root) };
+  return { requestId, effort: name, session: shown.session!, revision: revisionFor(shown, root), project: keyOf(root) };
 }
 
 test("an assignment writes only the association, regroups the portfolio and leaves sessions, checkouts and history alone", async () => {
@@ -100,7 +103,7 @@ test("an assignment writes only the association, regroups the portfolio and leav
   assert.equal((await grouped()).Loose, undefined);
 
   rmSync(calls);
-  const result = await assign({ requestId: "assign-1", effort: "Loose", session: shown.session!, revision: shown.revision, project: keyOf(beacon) });
+  const result = await assign({ requestId: "assign-1", effort: "Loose", session: shown.session!, revision: revisionFor(shown, beacon), project: keyOf(beacon) });
   assert.equal(result.phase, "complete", JSON.stringify(result));
   if (result.phase === "complete") assert.deepEqual(result.effort.project, { key: keyOf(beacon), name: shown.projects[1]!.name });
   assert.deepEqual([...new Set(readFileSync(calls, "utf8").trim().split("\n"))], ["session list"], "Rex is only read");
@@ -131,7 +134,8 @@ test("a lost reply replays to the same result, and a second request for the same
 test("only one of two different concurrent assignments wins and the other changes nothing", async () => {
   const { atlas, beacon } = fixture();
   const params = await selection("Loose", atlas, "race-1");
-  const results = await Promise.all([assign(params), assign({ ...params, requestId: "race-2", project: keyOf(beacon) })]);
+  const other = await selection("Loose", beacon, "race-2");
+  const results = await Promise.all([assign(params), assign(other)]);
   assert.deepEqual(results.map(problem).sort(), ["already_assigned", "complete"]);
   const winner = results.find(r => r.phase === "complete")!;
   if (winner.phase === "complete") assert.equal(keyOf(saved("Loose").project.root), winner.effort.project!.key);
@@ -144,7 +148,7 @@ test("a stale revision, another project and an unknown or deleted project are re
   effort("Loose", { ...saved("Loose"), orchestrator: "Lead" });
   assert.equal(problem(await assign(params)), "revision_conflict");
   effort("Loose", { ...saved("Loose"), orchestrator: null, nudge_max: 9 });
-  assert.equal((await inspect("Loose")).revision, params.revision, "an unrelated setting is not a conflict");
+  assert.equal(revisionFor(await inspect("Loose"), atlas), params.revision, "an unrelated setting is not a conflict");
 
   const before = readFileSync(file("Loose"), "utf8");
   assert.equal(problem(await assign({ ...params, requestId: "missing-1", project: keyOf(join(scratch, "nowhere")) })), "project_missing");
@@ -186,7 +190,7 @@ test("a project already shown through the orchestrator's folder counts, and an u
   const shown = await inspect("Loose");
   assert.equal(shown.project?.key, keyOf(atlas));
   assert.equal(shown.problem?.code, "already_assigned");
-  const params = { effort: "Loose", session: "session:loose", revision: shown.revision };
+  const params = { effort: "Loose", session: "session:loose", revision: "0".repeat(16) };
   assert.equal(problem(await assign({ ...params, requestId: "inferred", project: keyOf(beacon) })), "already_assigned");
   rex([["session:loose", "Loose"]], null);
   assert.equal((await assign({ ...params, requestId: "offline", project: keyOf(beacon) })).phase, "failed", "an unread folder is not proof of no project");
@@ -215,7 +219,7 @@ test("an interrupted request settles from the one atomic config write", async ()
   assert.equal(lost.phase, "failed");
   if (lost.phase === "failed") assert.match(lost.message, /changed nothing/);
   assert.equal(saved("Loose").project, undefined, "a lookup never repeats the write");
-  assert.equal((await assign({ ...params, requestId: "crash-2", project: keyOf(beacon) })).phase, "complete");
+  assert.equal((await assign(await selection("Loose", beacon, "crash-2"))).phase, "complete");
   assert.equal((await lookup("crash-1")).phase, "uncertain", "another request's assignment is not this one's");
 
   effort("Loose", unassigned);
@@ -238,16 +242,112 @@ test("a cancelled request waiting for the projects lock writes nothing", async (
   assert.equal(saved("Loose").project, undefined);
 });
 
-test("a saved project is offered by its own name, and held settings are named before they join it", async () => {
+test("a saved project is offered by its own name, and joining does exactly what the owner said", async () => {
   const { atlas } = fixture();
-  projectConfigUpdate(loadConfig("Atlas"), { name: "Atlas project" });
-  effort("Loose", { ...saved("Loose"), burst: { default: "ui", profiles: { ui: { level: "high" } }, nudges: false } });
+  projectConfigUpdate(loadConfig("Atlas"), { name: "Atlas project", "burst.default": "docs", "burst.profiles.docs.model": "sonnet",
+    "burst.checkout_policy.max_checkouts": "2" });
+  effort("Loose", { ...saved("Loose"), burst: {
+    default: "ui", nudges: false, checkout_policy: { mode: "ask" },
+    profiles: { docs: { model: "opus", effort: "low" }, api: { model: "opus" }, orchestrator: { model: "opus" }, project_lead: { model: "opus" } },
+  } });
   const shown = await inspect("Loose");
-  assert.deepEqual(shown.settings, ["burst.default", "burst.profiles.ui.level"]);
-  assert.equal(shown.projects[0]!.name, "Atlas project");
+  const choice = choiceFor(shown, atlas)!;
+  assert.equal(choice.name, "Atlas project");
+  assert.deepEqual(choice.effect, {
+    adopted: ["burst.profiles.api.model", "burst.profiles.docs.effort"],
+    changed: [
+      { key: "burst.default", from: "ui", to: "docs" },
+      { key: "burst.profiles.api.agent", from: null, to: "claude" },
+      { key: "burst.profiles.docs.agent", from: null, to: "claude" },
+      { key: "burst.profiles.docs.model", from: "opus", to: "sonnet" },
+    ],
+    dropped: ["burst.profiles.orchestrator.model", "burst.profiles.project_lead.model"],
+    checkout: [{ key: "burst.checkout_policy.max_checkouts", from: "0", to: "2" }],
+  });
   const result = await assign(await selection("Loose", atlas, "named-1"));
   assert.equal(result.phase, "complete", JSON.stringify(result));
   if (result.phase === "complete") assert.equal(result.effort.project!.name, "Atlas project");
-  assert.equal(projectConfig(loadConfig("Atlas")).burst.default, "ui");
-  assert.deepEqual(saved("Loose").burst, { default: "ui", profiles: { ui: { level: "high" } }, nudges: false });
+  const conf = loadBurst(loadConfig("Loose"));
+  assert.equal(conf.default, "docs");
+  assert.deepEqual(conf.profiles.docs, { model: "sonnet", effort: "low", agent: "claude" });
+  assert.equal(conf.profiles.orchestrator, undefined);
+  assert.equal(conf.checkout_policy.max_checkouts, 2);
+  assert.equal(conf.checkout_policy.mode, "ask", "the effort's own policy field still wins");
+  assert.equal(loadBurst(loadConfig("Atlas")).profiles.api.model, "opus", "an adopted setting reaches every effort in the project");
+});
+
+test("a value the project has retired is not called adopted, and an effort without settings still learns what changes", async () => {
+  const { atlas, beacon } = fixture();
+  effort("Atlas", { ...saved("Atlas"), burst: { default: "ui" } });
+  projectConfigUpdate(loadConfig("Atlas"), { "burst.default": "docs" });
+  projectConfigUpdate(loadConfig("Atlas"), { "burst.default": null });
+  effort("Loose", { ...saved("Loose"), burst: { default: "ui" } });
+  const choice = choiceFor(await inspect("Loose"), atlas)!;
+  assert.deepEqual(choice.effect, { adopted: [], changed: [{ key: "burst.default", from: "ui", to: "backend" }], dropped: [], checkout: [] });
+
+  const { burst: _burst, ...bare } = saved("Loose");
+  effort("Loose", bare);
+  effort("Beacon", { ...saved("Beacon"), burst: { default: "ui" } });
+  assert.deepEqual(choiceFor(await inspect("Loose"), beacon)!.effect,
+    { adopted: [], changed: [{ key: "burst.default", from: "backend", to: "ui" }], dropped: [], checkout: [] });
+});
+
+test("joining is refused when the project's efforts would disagree, and both keep working", async () => {
+  const { atlas, beacon } = fixture();
+  effort("Atlas", { ...saved("Atlas"), burst: { default: "ui" } });
+  effort("Loose", { ...saved("Loose"), burst: { default: "backend" } });
+  const shown = await inspect("Loose");
+  const choice = choiceFor(shown, atlas)!;
+  const before = readFileSync(file("Loose"), "utf8");
+  const result = await assign(await selection("Loose", atlas, "conflict-1"));
+  assert.equal(problem(result), "settings_conflict", JSON.stringify(result));
+  assert.equal(choice.problem?.code, "settings_conflict");
+  assert.match(choice.problem!.message, /burst\.default \(Atlas, Loose\)/);
+  assert.equal(readFileSync(file("Loose"), "utf8"), before);
+  assert.equal(loadBurst(loadConfig("Atlas")).default, "ui");
+  assert.equal(loadBurst(loadConfig("Loose")).default, "backend");
+  assert.ok(choiceFor(shown, beacon)!.effect, "only the conflicting project is refused");
+
+  projectConfigUpdate(loadConfig("Atlas"), { "burst.default": "ui" });
+  assert.equal((await assign(await selection("Loose", atlas, "conflict-2"))).phase, "complete", "the project's own value settles it");
+  assert.equal(loadBurst(loadConfig("Loose")).default, "ui");
+});
+
+test("a conflict the project already had is named as its own, and no other effort is broken by joining it", async () => {
+  const { atlas } = fixture();
+  effort("Atlas", { ...saved("Atlas"), burst: { default: "ui" } });
+  effort("Second", { session: "Second", session_id: "session:second", project: { host: "local", root: atlas }, burst: { default: "docs" } });
+  for (const burst of [undefined, { default: "backend" }]) {
+    effort("Loose", { ...saved("Loose"), burst });
+    const choice = choiceFor(await inspect("Loose"), atlas)!;
+    assert.equal(choice.problem?.code, "settings_conflict");
+    assert.match(choice.problem!.message, /already disagree on burst\.default \(Atlas, Second\).*did not cause it/);
+    assert.equal(problem(await assign(await selection("Loose", atlas, "prior-" + (burst?.default ?? "none")))), "settings_conflict");
+    assert.equal(loadBurst(loadConfig("Loose")).default, "backend");
+  }
+});
+
+test("a changed effect is a revision conflict even though the effort itself did not change", async () => {
+  const { atlas } = fixture();
+  const params = await selection("Loose", atlas, "effect-1");
+  projectConfigUpdate(loadConfig("Atlas"), { "burst.checkout_policy.max_checkouts": "2" });
+  assert.equal(problem(await assign(params)), "revision_conflict");
+  assert.equal(saved("Loose").project, undefined);
+  const again = await selection("Loose", atlas, "effect-2");
+  assert.equal((await assign(again)).phase, "complete");
+});
+
+test("a project known only from another effort's block folder is not offered, but that effort still counts as a member", async () => {
+  const { atlas } = fixture();
+  const inferred = folder("inferred-" + sequence);
+  effort("Drifter", { session: "Drifter", session_id: "session:drifter", orchestrator: "Orchestrator", burst: { default: "docs" } });
+  effort("Loose", { ...saved("Loose"), burst: { default: "backend" } });
+  const live: [string, string][] = [["session:atlas", "Atlas"], ["session:loose", "Loose"], ["session:drifter", "Drifter"]];
+  rex(live, { "session:drifter": [inferred] });
+  assert.equal(choiceFor(await inspect("Loose"), inferred), undefined);
+  assert.equal(problem(await assign(await selection("Loose", inferred, "inferred-1"))), "project_missing");
+  // As the owner's workers run it: one resolution for the whole request.
+  rex(live, { "session:drifter": [atlas] });
+  const choice = choiceFor(await withProjectResolution(() => inspect("Loose")), atlas)!;
+  assert.match(choice.problem?.message ?? "", /burst\.default \(Drifter, Loose\)/);
 });

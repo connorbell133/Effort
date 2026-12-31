@@ -11,19 +11,32 @@ export type EffortCreate = ProvisioningId & {
 };
 export type EffortInit = ProvisioningId & { host: "local"; session: string };
 export type ProjectLeadOpen = LocalProjectSelection & ProvisioningId & { expectedProject: string; agent?: string };
-/** The owner's current answer for one registered effort. `revision` covers its session and project association only. */
+/** What joining a project does to the settings in effect. Keys are dotted, values are as text. */
+export type EffortProjectEffect = {
+  /** Settings the project takes from this effort, for every effort in it. */
+  adopted: string[];
+  /** Project-owned settings whose value changes for this effort; `from` is null where it had none. */
+  changed: { key: string; from: string | null; to: string }[];
+  /** Project-owned settings in effect for this effort now that nothing would set after it joins. */
+  dropped: string[];
+  /** Checkout policy fields that change for this effort. A field the effort sets itself keeps its own value. */
+  checkout: { key: string; from: string; to: string }[];
+};
+/** One existing project. `revision` covers the effort's association and the effect shown: an assignment sends it back. */
+export type EffortProjectChoice = { key: string; name: string; root: string; revision: string } & (
+  | { effect: EffortProjectEffect; problem?: undefined }
+  | { effect?: undefined; problem: { code: EffortProjectProblem; message: string } });
+/** The owner's current answer for one registered effort. */
 export type EffortProject = {
-  host: "local"; effort: string; label: string; session: string | null; revision: string;
+  host: "local"; effort: string; label: string; session: string | null;
   project: { key: string; name: string } | null;
-  /** The owner's existing projects this effort may join, each with its folder still present. */
-  projects: { key: string; name: string; root: string }[];
-  /** Project settings the effort's own file still holds: the project takes each one it has not set itself. */
-  settings: string[];
-  /** Why the owner would refuse an assignment now. */
+  /** The owner's projects with a saved root whose folder is still present. Empty when `problem` refuses them all. */
+  projects: EffortProjectChoice[];
+  /** Why the owner would refuse any assignment of this effort now. */
   problem?: { code: EffortProjectProblem; message: string };
 };
 export type EffortProjectProblem = "session_unrecorded" | "session_changed" | "session_shared" | "already_assigned"
-  | "project_unusable" | "project_missing" | "revision_conflict";
+  | "project_unusable" | "project_missing" | "settings_conflict" | "revision_conflict";
 export type EffortProjectAssign = ProvisioningId & {
   host: "local"; effort: string; session: string; revision: string; project: string;
 };

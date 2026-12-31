@@ -168,7 +168,7 @@ test("typed provisioning deduplicates effort and project ownership and never res
   assert.equal((await row())?.projectKey, undefined);
   const shown = await send(after, "effort.project.inspect", { host: "local", effort });
   assert.equal(shown.problem, undefined, JSON.stringify(shown));
-  const assignment = { host: "local" as const, effort, requestId: "assign-effort", session: shown.session!, revision: shown.revision, project: project.key };
+  const assignment = { host: "local" as const, effort, requestId: "assign-effort", session: shown.session!, revision: shown.projects.find(choice => choice.key === project.key)!.revision, project: project.key };
   await assert.rejects(send(after, "effort.project.assign", { ...assignment, host: "studio" as "local" }), /Invalid engine operation parameters/);
   const assigned = await send(after, "effort.project.assign", assignment);
   assert.equal(assigned.phase, "complete", JSON.stringify(assigned));
