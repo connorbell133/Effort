@@ -40,7 +40,8 @@ using the new CLI. For a launchd installation run `rex-effort serve --install` f
 
 A standalone installation runs `bin/rex-effort-engine serve --daemon` from the engine artifact. The artifact's
 manifest identifies its runtime resources, Node version and the commit it was built from (`sourceRevision`, ending in
-`-dirty` when tracked files had uncommitted changes). A private relay and harness helpers use the same
+`-dirty` when a tracked file had uncommitted changes or an untracked one was copied in; absent when it was not built
+from the top of a Git checkout). A private relay and harness helpers use the same
 executable. The existing public CLI and launchd paths continue to work. [Engine installation](../../engine/node/README.md)
 
 Use `pnpm --dir engine/node build --engine-only` for the engine and its private helpers. It builds from the engine sources and declared Rex, hook and skill resources. The public CLI ships as a separate artifact.

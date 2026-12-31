@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -12,11 +12,19 @@ const integrationFiles = ["LICENSE", "rex", "skills", ".claude-plugin", "hooks",
 const args = process.argv.slice(2);
 const [desktopRelease] = args.filter(arg => arg !== "--engine-only");
 if (desktopRelease !== undefined && !/^\d+\.\d+\.\d+(?:[-+][\da-z.+-]{1,64})?$/i.test(desktopRelease)) throw Error("Invalid desktop release");
-/** The commit this is built from, `-dirty` when tracked files have uncommitted changes. None outside a Git checkout. */
+const copied = path => basename(path) !== "fixtures" && !basename(path).endsWith(".test.ts");
+/**
+ * The commit this is built from. `-dirty` when a tracked file has uncommitted changes or a file Git does not know
+ * would be copied into the engine. None outside a Git checkout, or when the checkout is a folder of another one.
+ */
 function sourceRevision() {
   const git = (...args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   try {
-    return git("rev-parse", "HEAD") + (git("status", "--porcelain", "--untracked-files=no") ? "-dirty" : "");
+    if (realpathSync(git("rev-parse", "--show-toplevel")) !== realpathSync(repo)) return undefined;
+    const paths = [...packageFiles.map(path => "engine/node/" + path), ...integrationFiles];
+    const added = git("ls-files", "-z", "--others", "--exclude-standard", "--", ...paths).split("\0")
+      .filter(path => path && (!path.startsWith("engine/node/") || path.split("/").every(copied)));
+    return git("rev-parse", "HEAD") + (added.length || git("status", "--porcelain", "--untracked-files=no") ? "-dirty" : "");
   } catch {
     return undefined;
   }
@@ -26,7 +34,7 @@ try {
   for (const path of packageFiles) {
     cpSync(join(project, path), join(stage, path), {
       recursive: true,
-      filter: path => basename(path) !== "fixtures" && !basename(path).endsWith(".test.ts"),
+      filter: copied,
     });
   }
   for (const path of integrationFiles) {

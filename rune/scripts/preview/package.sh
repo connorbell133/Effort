@@ -8,13 +8,15 @@ set -euo pipefail
 trap 'status=$?; echo "FAIL: line $LINENO exited $status: $BASH_COMMAND" >&2' ERR
 cd "$(dirname "$0")/../.."
 source scripts/preview/disk-image.sh
+source scripts/preview/revision.sh
 [[ $(uname -m) == arm64 ]] || { echo "Build the preview on an Apple Silicon Mac." >&2; exit 1; }
 
 version=$(plutil -extract version raw -o - ../apps/desktop/package.json)
-# Which source this is: the version alone is the same for every commit. "-dirty" marks uncommitted changes to
-# tracked files. The binary (Settings, About), Info.plist (EffortSourceRevision) and the DMG's name all carry it.
-revision=$(git rev-parse HEAD)
-[[ -z $(git status --porcelain --untracked-files=no) ]] || revision+=-dirty
+# Which source this is: the version alone is the same for every commit. "-dirty" marks uncommitted changes, and new
+# files where the package takes its files from. The binary (Settings, About), Info.plist (EffortSourceRevision) and
+# the DMG's name all carry it.
+revision=$(source_revision .. LICENSE rune tests/fixtures/rune engine/protocol apps/desktop/src \
+  packages/{client-ts,gateway,ui}/{src,package.json,index.ts,node.ts,public})
 EFFORT_SOURCE_REVISION="$revision" MACOSX_DEPLOYMENT_TARGET=13.0 cargo build --locked --release
 
 name="Effort Rune Preview"

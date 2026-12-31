@@ -52,6 +52,10 @@ for resource in engine/node/starter/prompts/backend.md engine/node/rex_effort/{l
   .claude-plugin/{plugin,marketplace}.json hooks/hooks.json app/out/{main/index.js,preload/index.cjs,renderer/index.html,renderer/artifact-preview.html}; do
   test -s "$res/$resource" || { echo "Missing $resource" >&2; exit 1; }
 done
+# Settings, About in the Rune preview compares this commit, so it has to be the one checked out here.
+revision=$(jq -r '.sourceRevision // "none"' "$res/engine/node/engine-artifact.json")
+test "${revision%-dirty}" = "$(git rev-parse HEAD)" || { echo "The engine names commit $revision, not $(git rev-parse HEAD)" >&2; exit 1; }
+echo "Engine built from commit $revision"
 for alias in mac-app/src/{engine,node,shared} starter rex_effort; do
   test -L "$res/$alias" && test -d "$res/$alias" || { echo "Missing compatibility path $alias" >&2; exit 1; }
 done
