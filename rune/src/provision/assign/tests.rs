@@ -470,6 +470,51 @@ fn an_unconfirmed_request_stays_recoverable_when_its_effort_becomes_a_plain_sess
             && node(nodes, &loose("local").key("assign-project")).is_none()
     });
     assert!(submissions(&mut rt)[0].state.finished());
+    assert!(
+        read(&mut rt, |s| matches!(s.sidebar.scope, Some(Scope::Other))),
+        "the sidebar stays where the plain session is"
+    );
+    let said = shown(&rt, "provision-error").to_string();
+    assert!(said.contains("Loose is no longer an effort"), "{said}");
+    shown(&rt, &loose("local").key("make-effort"));
+
+    // Made an effort again, it has no project and no assignment on its way.
+    rt.update(|s, _| {
+        let updates = s.live.as_mut().unwrap().client.refresh_portfolio("local");
+        s.apply(updates);
+    });
+    let row = loose("local").key("assign-project");
+    pump(&mut rt, "the new effort", |nodes| {
+        node(nodes, &row).is_some()
+    });
+    assert_eq!(shown(&rt, &row)["name"], "Assign to project…");
+    assert!(clickable(&shown(&rt, &row)));
+}
+
+#[test]
+fn a_confirmed_assignment_is_forgotten_once_its_session_lists_as_plain() {
+    let row = |effort| crate::engine::SessionRow {
+        id: "Loose".into(),
+        label: None,
+        effort,
+        live: true,
+        project: None,
+        project_name: None,
+        last_activity: None,
+        project_lead: false,
+        project_lead_generation: 0,
+        signals: Default::default(),
+    };
+    let mut assign = Assign::default();
+    let confirmed = Confirmed {
+        refreshes: 0,
+        at: None,
+    };
+    assign.confirmed.insert(loose("local"), confirmed);
+    assign.observe_portfolio("local", &[row(true)]);
+    assert!(assign.confirmed.contains_key(&loose("local")));
+    assign.observe_portfolio("local", &[row(false)]);
+    assert!(assign.confirmed.is_empty());
 }
 
 #[test]
@@ -479,6 +524,45 @@ fn a_receipt_the_owner_will_never_settle_can_be_discarded_once_it_was_looked_up(
     pump(&mut rt, "the discard", |nodes| {
         node(nodes, &discard).is_some()
     });
+    let status = shown(&rt, "assign-project-status").to_string();
+    assert!(
+        status.contains("Synthetic crash. ") && status.contains("discard the request"),
+        "{status}"
+    );
     act(&mut rt, &discard, Action::Click);
     assert!(submissions(&mut rt).is_empty());
+    press(&mut rt, Key::Escape);
+    rt.frame(0.0);
+    assert!(node(&tree(&rt), &loose("local").key("assign-project")).is_none());
+    shown(&rt, &loose("local").key("make-effort"));
+}
+
+#[test]
+fn a_request_whose_receipt_the_owner_cannot_read_can_be_discarded() {
+    let mut rt = window("uncertain-lookup-fails", &["local"]);
+    let target = loose("local");
+    let confirm = choose(&mut rt);
+    act(&mut rt, &confirm, Action::Click);
+    let receipt = target.key("assign-project-receipt");
+    let discard = target.key("assign-project-discard");
+    pump(&mut rt, "the receipt check", |nodes| {
+        node(nodes, &receipt).is_some()
+    });
+    let status = shown(&rt, "assign-project-status").to_string();
+    assert!(
+        status.contains("Synthetic missing confirmation. ") && !status.contains("iscard"),
+        "{status}"
+    );
+    assert!(node(&tree(&rt), &discard).is_none());
+    act(&mut rt, &receipt, Action::Click);
+    pump(&mut rt, "the discard", |nodes| {
+        node(nodes, &discard).is_some()
+    });
+    let status = shown(&rt, "assign-project-status").to_string();
+    assert!(status.contains("discard the request"), "{status}");
+    act(&mut rt, &discard, Action::Click);
+    assert!(submissions(&mut rt).is_empty());
+    pump(&mut rt, "a fresh read", |nodes| {
+        node(nodes, "assign-project-problem").is_some() && node(nodes, &receipt).is_none()
+    });
 }

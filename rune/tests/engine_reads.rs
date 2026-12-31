@@ -2175,7 +2175,19 @@ fn a_failed_read_of_the_last_change_is_tried_again() {
     assert_eq!(asked, 7);
     changed_a(&mut reads);
     reads.tick(400.0);
-    assert!(tail(&mut reads).is_some());
+    let id = tail(&mut reads).expect("the next change is read");
+
+    // An answer that cannot be used is a failure too, with the same growing waits.
+    reply(&mut reads, "local", id, json!("nonsense"));
+    let mut asked = vec![];
+    for second in 401..800 {
+        reads.tick(f64::from(second));
+        if let Some(id) = tail(&mut reads) {
+            asked.push(second);
+            reply(&mut reads, "local", id, json!("nonsense"));
+        }
+    }
+    assert_eq!(asked, [402, 405, 410, 419, 436, 467]);
 }
 
 #[test]

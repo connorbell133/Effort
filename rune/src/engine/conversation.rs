@@ -239,8 +239,14 @@ impl Reads {
             block: block.clone(),
         };
         let Some(mut slice) = Held::read(&target, result) else {
+            if page.is_none() {
+                self.tail.failed();
+            }
             return vec![failed(host, read, "invalid_result")];
         };
+        if page.is_none() {
+            self.tail.answered();
+        }
         let restored = result["restored"] == true;
         let mut again = false;
         match self.conversation.as_mut().filter(|h| h.target == target) {
