@@ -394,3 +394,79 @@ fn an_unconfirmed_verdict_wraps_inside_the_narrowest_panel() {
         assert!(y + h <= notice[1] + notice[3] + 0.5);
     }
 }
+
+#[test]
+fn the_dashboard_judges_an_unread_report_beside_the_inbox() {
+    let mut owner = Owner::start(
+        "dashboard",
+        &EXACT,
+        board(3.into(), Value::Null, Some(DONE)),
+    );
+    let scope = Target::session("local", "Atlas");
+    let section = scope.key("dashboard-unread-reports");
+    let inbox: Vec<_> = tree(&owner.rt)
+        .iter()
+        .filter_map(|n| n["key"].as_str().map(str::to_owned))
+        .filter(|k| k.starts_with("inbox-") || k.starts_with("work-"))
+        .collect();
+    owner.rt.update({
+        let scope = scope.clone();
+        move |s, tx| s.open(scope, tx)
+    });
+    owner.rt.frame(0.0);
+    let nodes = tree(&owner.rt);
+    assert_eq!(node(&nodes, &section).unwrap()["name"], "Unread reports, 1");
+    let item = model::item_key("dashboard-inbox-item", &scope, "done:block:a");
+    assert_eq!(node(&nodes, &item).unwrap()["name"], "DONE Worker A");
+    // Nothing here answers to an Inbox control's name.
+    assert!(inbox.contains(&a("work-accept")));
+    assert!(inbox.iter().all(|k| node(&nodes, k).is_none()), "{inbox:?}");
+
+    // Rejecting from here is the same verdict on the same report.
+    owner.mode("Worker A's checkout changed. Check the Board and try again.");
+    act(&mut owner.rt, &a("dashboard-work-reject"), Action::Click);
+    owner.rt.frame(0.0);
+    assert!(owner.rt.accessibility_action(
+        &a("dashboard-work-reject-text"),
+        Action::SetValue,
+        Some(rune::a11y::ActionData::Value("No tests".into()))
+    ));
+    owner.rt.frame(0.0);
+    act(
+        &mut owner.rt,
+        &a("dashboard-work-reject-send"),
+        Action::Click,
+    );
+    assert!(has_state(
+        &node(&tree(&owner.rt), &item).unwrap(),
+        "focused"
+    ));
+    let nodes = owner.see("the failure", |n| {
+        !verdicts(n, "dashboard-work-verdict").is_empty()
+    });
+    let said = verdicts(&nodes, "dashboard-work-verdict")[0]["name"].to_string();
+    assert!(said.contains("checkout changed"), "{said}");
+    assert_eq!(
+        owner.asked(),
+        [serde_json::json!(["verdict.reject", {
+            "effort": "Atlas", "block": "block:a", "text": "No tests", "by": "app", "expectedRound": 3,
+            "expectedCheckout": "/work/atlas", "expectedDone": DONE}])]
+    );
+    // The report leaves; what was not confirmed keeps its place until dismissed.
+    owner.board(board(4.into(), Value::Null, None));
+    let nodes = owner.see("the report leaving", |n| node(n, &item).is_none());
+    let dismiss = verdicts(&nodes, "dashboard-work-verdict-dismiss")[0]["key"].clone();
+    act(&mut owner.rt, dismiss.as_str().unwrap(), Action::Click);
+    assert!(
+        node(&tree(&owner.rt), &section).is_none(),
+        "nothing to judge"
+    );
+    assert_eq!(owner.asked().len(), 1);
+
+    // A report read on this Mac is not unread.
+    owner.board(board(4.into(), Value::Null, Some("2026-12-16T11:00:00Z")));
+    owner.see("the next report", |n| node(n, &section).is_some());
+    let read = model::item_key("dashboard-inbox-read", &scope, "done:block:a");
+    act(&mut owner.rt, &read, Action::Click);
+    assert!(node(&tree(&owner.rt), &section).is_none());
+}

@@ -26,6 +26,7 @@ use crate::model::{
 use crate::operator::{FILTERS, Operator};
 use crate::sidebar::{Scope, Show, Sort};
 use crate::theme::{self, Palette, SM, SM_MEDIUM, XS, XS_MEDIUM};
+use crate::work_review::Place;
 use crate::{Panel, Shell};
 
 pub(crate) const UNAVAILABLE: &str = "Unavailable in this build, so nothing is sent.";
@@ -4707,7 +4708,13 @@ fn inbox_surface(s: &Shell, target: &Target, width: f32, p: &Palette) -> El {
         return surface.child(empty_row("inbox-empty", "No notifications yet.", p));
     };
     let shown = s.operator.shown(session);
-    surface = surface.children(crate::work_review::orphans(s, session, &shown, p));
+    surface = surface.children(crate::work_review::orphans(
+        s,
+        session,
+        &shown,
+        Place::Inbox,
+        p,
+    ));
     if shown.is_empty() {
         let line = if session.inbox.is_empty() {
             "No notifications yet."
@@ -4728,7 +4735,7 @@ fn inbox_surface(s: &Shell, target: &Target, width: f32, p: &Palette) -> El {
         }
         let mut section = panel_section(scope.key(&format!("inbox-{id}")), title, p);
         for item in items {
-            section = section.child(inbox_item(s, session, item, p));
+            section = section.child(inbox_item(s, session, item, Place::Inbox, p));
         }
         surface = surface.child(section);
     }
@@ -4736,10 +4743,16 @@ fn inbox_surface(s: &Shell, target: &Target, width: f32, p: &Palette) -> El {
 }
 
 /// One notification: its title (opening the worker it names), its text, Read or Unread, and
-/// `InboxNotificationActions`. Keys carry the host, effort and the engine's item ID.
-fn inbox_item(s: &Shell, session: &Session, item: &InboxItem, p: &Palette) -> El {
+/// `InboxNotificationActions`. Keys carry the place, host, effort and the engine's item ID.
+pub(crate) fn inbox_item(
+    s: &Shell,
+    session: &Session,
+    item: &InboxItem,
+    place: Place,
+    p: &Palette,
+) -> El {
     let scope = Target::session(&session.host, &session.id);
-    let key = |purpose: &str| item_key(purpose, &scope, &item.id);
+    let key = |purpose: &str| item_key(&place.purpose(purpose), &scope, &item.id);
     let read = s.operator.is_read(session, item);
     let archived = s.operator.is_archived(session, item);
     let markable = item.key(&session.host, &session.id).is_some();
@@ -4895,7 +4908,7 @@ fn inbox_item(s: &Shell, session: &Session, item: &InboxItem, p: &Palette) -> El
         .child(first)
         .child(second)
         .child(actions)
-        .children(crate::work_review::actions(s, session, item, p))
+        .children(crate::work_review::actions(s, session, item, place, p))
 }
 
 /// A filter's options (`SelectPopup`): each option checks the current one; choosing closes it

@@ -9,9 +9,10 @@ use super::map::{self, AgentState, Lane, Origin, RowKind, Trouble};
 use super::metrics::{ago, metrics};
 use super::{Upkeep, archive, upkeeps};
 use crate::Shell;
-use crate::model::{Session, SessionKind, Status, Target, item_key};
+use crate::model::{InboxKind, Session, SessionKind, Status, Target, item_key};
 use crate::theme::{self, Palette, SM, SM_MEDIUM, XS, XS_MEDIUM};
 use crate::view::{UNAVAILABLE, small_button, status_dot};
+use crate::work_review::Place;
 
 #[cfg(test)]
 pub use super::metrics::grid_columns;
@@ -564,6 +565,7 @@ pub fn page(s: &Shell, target: &Target, session: &Session, window: f32, p: &Pale
                 );
             }
             body = body.child(needs_you(target, home, p));
+            body = body.children(unread_reports(s, target, session, p));
             body = body.child(blocks(s, target, home, p));
             if home.checkouts.is_some() {
                 body = body.child(checkout_map(s, target, p));
@@ -727,6 +729,39 @@ fn needs_you(target: &Target, home: &super::home::Home, p: &Palette) -> El {
         );
     }
     out.child(group(items, p))
+}
+
+/// `InboxSection` with `reports`: the completion reports not read on this Mac, each with the
+/// Inbox's actions and its verdict. A verdict left unconfirmed shows here too once its report is
+/// gone. Nothing to judge draws no section.
+fn unread_reports(s: &Shell, target: &Target, session: &Session, p: &Palette) -> Option<El> {
+    let reports: Vec<_> = session
+        .inbox
+        .iter()
+        .filter(|item| item.kind == InboxKind::Done && !s.operator.is_read(session, item))
+        .collect();
+    let rows: Vec<_> = crate::work_review::orphans(s, session, &reports, Place::Dashboard, p)
+        .into_iter()
+        .map(|row| row.pb(6.0))
+        .chain(
+            reports
+                .iter()
+                .map(|item| crate::view::inbox_item(s, session, item, Place::Dashboard, p)),
+        )
+        .collect();
+    if rows.is_empty() {
+        return None;
+    }
+    Some(
+        section(
+            target.key("dashboard-unread-reports"),
+            "Unread reports",
+            None,
+            p,
+        )
+        .label(format!("Unread reports, {}", reports.len()))
+        .child(group(rows, p)),
+    )
 }
 
 /// `SettingsGroup` (grouped, divided): `rounded-xl border border-border/60 bg-card/40`, each row
