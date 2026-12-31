@@ -274,8 +274,12 @@ fn lane() -> El {
         .center_y()
 }
 
+/// Its own column, not a `lane`: a wrapping row lets a long line run past the panel's edge.
 fn notice(key: String, line: String, warn: bool, p: &Palette) -> El {
-    lane()
+    col()
+        .pl(36.0)
+        .pr(10.0)
+        .pt(6.0)
         .key(key)
         .role("status")
         .label(line.clone())
@@ -285,6 +289,7 @@ fn notice(key: String, line: String, warn: bool, p: &Palette) -> El {
                 .font(XS)
                 .color(if warn { p.warning_fg } else { p.muted })
                 .wrap()
+                .max_w_frac(1.0)
                 .min_w(0.0),
         )
 }

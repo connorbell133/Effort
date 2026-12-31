@@ -346,3 +346,51 @@ fn an_owner_without_exact_verdicts_shows_no_control() {
         assert!(keyed(&nodes, "work-").is_empty(), "{name}");
     }
 }
+
+/// The narrowest inspector (`min-w-80`), a sheet over a small window: every line of the reason and
+/// what to do about it stays inside it.
+#[test]
+fn an_unconfirmed_verdict_wraps_inside_the_narrowest_panel() {
+    let mut owner = Owner::start("narrow", &EXACT, board(3.into(), Value::Null, Some(DONE)));
+    owner.mode("Worker A's checkout changed from the one this report was made in. Check the Board and try again.");
+    act(&mut owner.rt, &a("work-accept"), Action::Click);
+    owner.see("the failure", |n| !verdicts(n, "work-verdict").is_empty());
+    owner.rt.set_viewport((761.0, 800.0), 1.0);
+    owner.rt.update(|s, _| s.sheet_open = true);
+    owner.rt.frame(1.0);
+    owner.rt.frame(1.0);
+    // Once with its report, once at the top of the Inbox after the report has gone.
+    for gone in [false, true] {
+        if gone {
+            owner.board(board(4.into(), Value::Null, None));
+            owner.see("the report leaving", |n| keyed(n, "inbox-item:").is_empty());
+        }
+        let nodes = tree(&owner.rt);
+        let key = verdicts(&nodes, "work-verdict")[0]["key"].clone();
+        let notice = element(&owner.rt, key.as_str().unwrap()).rect;
+        assert!(notice[2] <= 320.0, "{notice:?}");
+        let line = owner
+            .rt
+            .elements()
+            .into_iter()
+            .find(|e| {
+                e.text
+                    .as_deref()
+                    .is_some_and(|t| t.contains("was not confirmed"))
+            })
+            .unwrap();
+        let said = line.text.unwrap();
+        assert!(
+            said.ends_with("Check the worker before recording another verdict."),
+            "{said}"
+        );
+        let [x, y, w, h] = line.rect;
+        // Inside the notice's own `ps-9 pe-2.5`, and tall enough to have wrapped.
+        assert!(
+            x >= notice[0] + 36.0 && x + w <= notice[0] + notice[2] - 10.0 + 0.5,
+            "{x} {w} in {notice:?}"
+        );
+        assert!(x + w <= 761.0 && h > 40.0, "{h} tall");
+        assert!(y + h <= notice[1] + notice[3] + 0.5);
+    }
+}
