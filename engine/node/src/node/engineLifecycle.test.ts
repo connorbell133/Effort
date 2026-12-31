@@ -147,7 +147,7 @@ test("a listener that never answers is reported as stuck, not as another version
 });
 
 test("a listener that closes before it answers is a failed start, not another version", { timeout: 10_000 }, async t => {
-  const dir = mkdtempSync("/tmp/effort-engine-closing-");
+  const dir = mkdtempSync("/tmp/effort-engine-closing-"); // a socket path has room for about 100 characters
   const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, PATH: "/usr/bin:/bin" };
   const closing = createServer(peer => { peer.once("data", () => peer.end()); peer.on("error", () => {}); });
   closing.listen(join(dir, "serve.sock"));
