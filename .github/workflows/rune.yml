@@ -84,8 +84,9 @@ jobs:
   preview:
     # A fresh hosted Mac: package the preview, then install, launch, quit and uninstall it, first
     # against a fixture engine and then against the engine in a pinned released Effort app (staged in
-    # a temporary folder), and last against an Effort app packaged from the same commit, the pairing it is meant for.
-    # The rehearsals then drive its window, Effort's and a browser on one engine through a restart and the return to
+    # a temporary folder). On main, by hand, and on a pull request that changes these scripts it also packages an
+    # Effort app from the same commit, the pairing the preview is meant for, checks the preview against that, and
+    # rehearses: the preview's window, Effort's and a browser on one engine through a restart and the return to
     # Effort. Rex is scripted: no step runs the real one. Nothing is uploaded: this repository is public, and neither
     # the unsigned apps nor pictures with the runner's paths belong in a public artifact. The log has the DMG's SHA-256
     # and both builds' commit.
@@ -95,6 +96,19 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          # A pull request is checked out as its merge commit; the first parent is what it changes.
+          fetch-depth: 2
+      - name: Choose the checks
+        id: checks
+        run: |
+          rehearse=true
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+            changed=0
+            git diff --quiet HEAD^1 HEAD -- rune/scripts .github/workflows/rune.yml || changed=$?
+            [[ $changed -le 1 ]] || exit "$changed"
+            [[ $changed == 1 ]] || rehearse=false
+          fi
+          echo "rehearse=$rehearse" | tee -a "$GITHUB_OUTPUT"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 24 }
       - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
@@ -114,6 +128,8 @@ jobs:
         run: rustup install --no-self-update
       - name: Verify the private Open in Rex helper
         run: node --test rune/scripts/worker-actions/*.test.ts apps/desktop/src/main/openInRex.test.ts
+      - name: Verify the rehearsal's own scripts
+        run: node --test rune/scripts/dogfood/*.test.mjs
       - name: Package the preview
         run: bash rune/scripts/preview/package.sh
       - name: Install, launch, quit and uninstall
@@ -124,6 +140,7 @@ jobs:
             https://github.com/connorbell133/Effort/releases/download/v0.1.4-rc.3/Effort-0.1.4-rc.3-arm64.dmg
           bash rune/scripts/preview/proof.sh rune/dist/*.dmg --released "$RUNNER_TEMP/Effort-release.dmg"
       - name: Package Effort from the same commit
+        if: steps.checks.outputs.rehearse == 'true'
         env:
           # The ad hoc identity (-), as macos-preflight.yml: electron-builder otherwise skips signing on a pull request.
           CSC_FOR_PULL_REQUEST: 'true'
@@ -136,13 +153,16 @@ jobs:
           pnpm exec electron-builder --mac dir --arm64 --publish never \
             -c.mac.identity=- -c.mac.hardenedRuntime=false -c.mac.notarize=false
       - name: Install, launch and quit against Effort from the same commit
+        if: steps.checks.outputs.rehearse == 'true'
         run: bash rune/scripts/preview/proof.sh rune/dist/*.dmg --built apps/desktop/dist/mac-arm64/Effort.app
       - name: Rehearse a restart and the return to the same Effort
+        if: steps.checks.outputs.rehearse == 'true'
         timeout-minutes: 12
         run: |
           node apps/desktop/node_modules/playwright-core/cli.js install chromium
           bash rune/scripts/dogfood/hosted.sh rune/dist/*.dmg "$PWD/apps/desktop/dist/mac-arm64/Effort.app" "$RUNNER_TEMP/rehearsal"
       - name: Rehearse the return to the released Effort 0.1.4-rc.3
+        if: steps.checks.outputs.rehearse == 'true'
         timeout-minutes: 12
         run: |
           bash rune/scripts/dogfood/hosted.sh rune/dist/*.dmg "$PWD/apps/desktop/dist/mac-arm64/Effort.app" \
