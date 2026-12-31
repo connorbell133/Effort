@@ -90,7 +90,7 @@ impl OpenRex {
         if self.helper.is_none() {
             return Some("The local Open in Rex helper is unavailable.");
         }
-        if nav.resolve(target).is_err() || nav.worker(target).is_none() {
+        if nav.away(&target.host) || nav.worker(target).is_none() {
             return Some("This worker is no longer on the connected local Board.");
         }
         if self.pending.is_some() {

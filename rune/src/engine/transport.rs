@@ -23,9 +23,30 @@ use super::recovery::{self, Rejected, Store, Submission};
 use super::{ConnectionState, ConnectionStatus, HostStatus, Reads, Update};
 use crate::model::Target;
 
-const RECONNECT: Duration = Duration::from_millis(500);
 /// How often the installed Effort is looked at again while the running engine needs an upgrade.
 pub const OWNER_AGAIN: Duration = Duration::from_secs(10);
+
+/// The wait before a relay is started again: doubled, up to 8 s, until one reaches its engine.
+struct Reconnect(Duration);
+
+impl Reconnect {
+    const FIRST: Duration = Duration::from_millis(500);
+    const LONGEST: Duration = Duration::from_secs(8);
+
+    /// Its greeting says the relay reached the engine; its own status lines do not.
+    fn heard(&mut self, line: &str) {
+        if self.0 > Self::FIRST
+            && serde_json::from_str::<Value>(line).is_ok_and(|frame| frame["link"].is_string())
+        {
+            self.0 = Self::FIRST;
+        }
+    }
+
+    fn wait(&mut self) -> Duration {
+        let next = (self.0 * 2).min(Self::LONGEST);
+        std::mem::replace(&mut self.0, next)
+    }
+}
 
 enum Incoming {
     Relay {
@@ -441,6 +462,18 @@ impl Client {
         self.reads.board_epoch(target)
     }
 
+    /// See [`Reads::earlier`].
+    pub fn earlier(&self, target: &Target) -> Option<super::Earlier> {
+        self.reads.earlier(target)
+    }
+
+    /// See [`Reads::read_earlier`].
+    pub fn read_earlier(&mut self) -> Vec<Update> {
+        let updates = self.reads.read_earlier();
+        self.flush();
+        updates
+    }
+
     /// See [`Reads::read_screen`].
     pub fn read_screen(&mut self) -> Vec<Update> {
         let updates = self.reads.read_screen();
@@ -623,9 +656,33 @@ impl Client {
         self.reads.submissions()
     }
 
-    pub fn refresh_portfolio(&mut self, host: &str) {
-        self.reads.refresh_portfolio(host);
+    /// See [`Reads::refresh_portfolio`].
+    pub fn refresh_portfolio(&mut self, host: &str) -> Vec<Update> {
+        let updates = self.reads.refresh_portfolio(host);
         self.flush();
+        updates
+    }
+
+    /// See [`Reads::has_board`].
+    pub fn has_board(&self, host: &str, session: &str) -> bool {
+        self.reads.has_board(host, session)
+    }
+
+    /// See [`Reads::list_error`].
+    pub fn list_error(&self, host: &str) -> Option<&str> {
+        self.reads.list_error(host)
+    }
+
+    /// See [`Reads::tick`].
+    pub fn tick(&mut self, now: f64) -> (Vec<Update>, Option<f64>) {
+        let ticked = self.reads.tick(now);
+        self.flush();
+        ticked
+    }
+
+    /// See [`Reads::take_unsettled`].
+    pub fn take_unsettled(&mut self) -> Vec<String> {
+        self.reads.take_unsettled()
     }
 
     pub fn usable(&self, host: &str, op: &str, needs_rex: bool) -> Result<(), &'static str> {
@@ -862,6 +919,7 @@ fn relay(
         wake();
         delivered
     };
+    let mut reconnect = Reconnect(Reconnect::FIRST);
     loop {
         // Spawned under the lock, so a shutdown can never miss a new child.
         let pipes = {
@@ -886,6 +944,7 @@ fn relay(
                 if deliver(RelayEvent::Opened(write_lines(stdin))) {
                     for line in BufReader::new(stdout).lines() {
                         let Ok(line) = line else { break };
+                        reconnect.heard(&line);
                         if !deliver(RelayEvent::Line(line)) {
                             break;
                         }
@@ -893,12 +952,13 @@ fn relay(
                 }
                 Connection::stop(&mut connection.lock());
             }
-            Err(error) => eprintln!("{host}: could not start {}: {error}", argv[0]),
+            // Never its path or arguments: they name this person's folders and hosts.
+            Err(error) => eprintln!("could not start an engine relay: {error}"),
         }
         if !deliver(RelayEvent::Closed) {
             return;
         }
-        thread::sleep(RECONNECT);
+        thread::sleep(reconnect.wait());
     }
 }
 
@@ -906,6 +966,24 @@ fn relay(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_relay_that_never_reaches_its_engine_is_started_ever_less_often() {
+        let mut reconnect = Reconnect(Reconnect::FIRST);
+        let mut waits = |line: &str, times: usize| -> Vec<u128> {
+            let next = |_| {
+                reconnect.heard(line);
+                reconnect.wait().as_millis()
+            };
+            (0..times).map(next).collect()
+        };
+        let status = r#"{"connectionStatus":{"state":"offline"}}"#;
+        assert_eq!(waits("", 3), [500, 1000, 2000]);
+        assert_eq!(waits(status, 3), [4000, 8000, 8000]);
+        let up = r#"{"version":1,"engine":"typescript","link":"up"}"#;
+        assert_eq!(waits(up, 2), [500, 500]);
+        assert_eq!(waits("", 2), [1000, 2000]);
+    }
 
     const OWNER: &str = "11111111-1111-4111-8111-111111111111";
     const OTHER: &str = "22222222-2222-4222-8222-222222222222";

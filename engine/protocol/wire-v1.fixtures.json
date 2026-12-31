@@ -26,6 +26,8 @@
             "operation.lookup",
             "effort.create",
             "effort.init",
+            "effort.project.inspect",
+            "effort.project.assign",
             "project.inspect",
             "project.lead.open",
             "provisioning.lookup",

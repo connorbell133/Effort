@@ -1,7 +1,11 @@
 //! Native project routes and owner-validated effort provisioning.
 
 mod add_project;
+mod assign;
 mod overview;
+mod recovery;
+#[cfg(test)]
+mod recovery_tests;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -17,10 +21,11 @@ use crate::engine::config::{Call, Reply};
 use crate::engine::recovery::{Rejected, State};
 use crate::model::{ProjectRef, Selection, SessionKind, Target};
 
+pub use assign::{assign_controls, dialog as assign_dialog, orphaned_assignments};
 pub use view::{adopt_controls, page, status};
 
 impl ProjectRef {
-    fn same_project(&self, other: &Self) -> bool {
+    pub(crate) fn same_project(&self, other: &Self) -> bool {
         self.host == other.host && self.root == other.root
     }
 
@@ -61,6 +66,7 @@ struct Catalog {
 pub struct Provision {
     form: Form,
     add_project: add_project::Browser,
+    assign: assign::Assign,
     recent_menu: bool,
     sequence: u64,
     inspection: Option<(u64, Intent)>,
@@ -68,9 +74,13 @@ pub struct Provision {
     submission_add: Option<(AddScope, String)>,
     submission_adopt: Option<Target>,
     confirmed_adoptions: HashMap<Target, Target>,
+    /// Finished Team Lead creations that no longer speak for their project: its portfolio lists
+    /// it, or a later request or the operator replaced them.
+    retired_creations: HashSet<String>,
     notice: Option<(Selection, String)>,
     add_outcome: Option<String>,
-    receipt_problem: Option<String>,
+    /// The submission whose lookup or dismissal could not be made, and why.
+    receipt_problem: Option<(String, String)>,
     asked_agents: bool,
     agents: Vec<(String, String)>,
     waiting_catalogs: Vec<String>,
@@ -93,6 +103,7 @@ struct Intent {
 
 impl Provision {
     pub(crate) fn observe_portfolio(&mut self, host: &str, rows: &[crate::engine::SessionRow]) {
+        self.assign.observe_portfolio(host, rows);
         self.confirmed_adoptions.retain(|source, registered| {
             source.host != host
                 || (!rows
@@ -125,12 +136,9 @@ impl Provision {
 
     pub fn selection_changed(&mut self) {
         self.add_project.close();
+        self.assign.close();
         self.recent_menu = false;
         self.inspection = None;
-    }
-
-    fn busy(&self) -> bool {
-        self.inspection.is_some() || self.submission.is_some()
     }
 
     pub fn read_reply(&mut self, reply: &Reply) {
@@ -190,8 +198,16 @@ impl Provision {
                 );
                 return;
             }
+            // The owner left before answering: the open form asks again once it is back.
+            Reply::Lost {
+                call: Call::LaunchAgents | Call::LaunchCatalog { .. },
+            } => {
+                self.asked_agents = false;
+                return;
+            }
             _ => {}
         }
+        self.assign.read_reply(reply);
         self.record_inspection("local", reply);
     }
 
@@ -318,7 +334,7 @@ impl Shell {
     }
 
     fn launch_problem(&self, op: &str, read: &str) -> Option<&'static str> {
-        if self.provision.busy() {
+        if self.provision_busy() {
             return Some("An effort or project launch is already in progress.");
         }
         let Some(live) = self.live.as_ref() else {
@@ -356,13 +372,7 @@ impl Shell {
                 "Start with a letter or digit. Use at most 64 letters, digits, spaces, _ . or -.",
             );
         }
-        let key = |s: &str| {
-            s.split(|c: char| !c.is_ascii_alphanumeric())
-                .filter(|part| !part.is_empty())
-                .collect::<Vec<_>>()
-                .join("-")
-                .to_ascii_lowercase()
-        };
+        let key = crate::model::effort_key;
         let candidate = key(name);
         let portfolio_takes_name = self.dashboard.portfolio.iter().any(|e| {
             e.host == "local" && (key(&e.name) == candidate || key(&e.label) == candidate)
@@ -438,7 +448,7 @@ impl Shell {
     }
 
     fn pick_recent_folder(&mut self, path: &str, tx: &mut Tx) {
-        if self.provision.busy() || !self.recent_folders().contains(&path) {
+        if self.provision_busy() || !self.recent_folders().contains(&path) {
             return;
         }
         self.provision.form.folder = TextEdit::new(path);
@@ -495,7 +505,10 @@ impl Shell {
     }
 
     fn start_project_lead(&mut self, project: ProjectRef) {
-        if project.host != "local" || !self.launch_capable("project.lead.open", "project.inspect") {
+        if project.host != "local"
+            || self.unresolved_lead(&project).is_some()
+            || !self.launch_capable("project.lead.open", "project.inspect")
+        {
             return;
         }
         let params = json!({"host":"local","checkout":project.root});
@@ -503,7 +516,8 @@ impl Shell {
     }
 
     fn add_capable(&self, scope: &AddScope) -> bool {
-        !self.provision.busy()
+        !self.provision_busy()
+            && !self.add_unresolved(scope)
             && self.live.as_ref().is_some_and(|live| {
                 live.client
                     .writable(&scope.host, "project.lead.open")
@@ -674,7 +688,7 @@ impl Shell {
         let add_scope = self.provision.submission_add.clone();
         let host = add_scope
             .as_ref()
-            .map_or("local", |(scope, _)| scope.host.as_str())
+            .map_or(entry.host.as_str(), |(scope, _)| scope.host.as_str())
             .to_owned();
         if entry.host != host || (add_scope.is_some() && entry.op != "project.lead.open") {
             return false;
@@ -695,12 +709,14 @@ impl Shell {
                         {
                             return None;
                         }
-                        receipt["effort"]["orchestrator"]
-                            .as_str()
-                            .filter(|block| crate::engine::valid_block_id(block))
+                        recovery::receipt_lead(receipt)
                             .map(|block| Target::worker(&host, name, block))
                     } else {
-                        Some(Target::session("local", name))
+                        // `projectLeadRoute`: a Team Lead opens as its own conversation.
+                        recovery::receipt_lead(receipt)
+                            .filter(|_| entry.op == "project.lead.open")
+                            .map(|block| Target::worker(&host, name, block))
+                            .or_else(|| Some(Target::session(&host, name)))
                     }
                 });
                 let problem = receipt["message"]
@@ -712,6 +728,13 @@ impl Shell {
                     })
                     .to_owned();
                 let complete = receipt["phase"] == "complete";
+                if complete
+                    && entry.op == "effort.create"
+                    && entry.params["name"] == self.provision.form.name.text.as_str()
+                {
+                    // The name is taken now. The kept form must not offer it again.
+                    self.provision.form.name = TextEdit::default();
+                }
                 if complete
                     && entry.op == "effort.init"
                     && let (Some(source), Some(registered)) =
@@ -730,7 +753,8 @@ impl Shell {
                 self.provision.submission_adopt = None;
                 self.provision.receipt_problem = None;
                 if complete && let Some(live) = &mut self.live {
-                    live.client.refresh_portfolio(&host);
+                    let updates = live.client.refresh_portfolio(&host);
+                    self.apply(updates);
                 }
                 if let Some(target) = target {
                     if origin == self.nav.selection && same_add {
@@ -917,6 +941,7 @@ impl Shell {
         let Some(live) = &mut self.live else { return };
         match live.client.submit(&host, op, params) {
             Ok(id) | Err(Rejected::Unconfirmed(id)) => {
+                self.retire_finished_beside(&id);
                 self.provision.submission = Some((id, origin));
                 self.provision.submission_add = add_submission;
                 self.provision.submission_adopt = adoption;

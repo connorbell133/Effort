@@ -20,6 +20,7 @@ use crate::engine::config::{Call, IncidentSummary, Reply};
 use crate::engine::{HostStatus, Update};
 use crate::integrations::setup_read::Status;
 use crate::integrations::setup_read_process::{Adapter, Found, find};
+use crate::wake::Wake;
 
 const FRESH_ON_OPEN: Duration = Duration::from_secs(10);
 const STALE_AFTER: Duration = Duration::from_secs(60);
@@ -279,7 +280,7 @@ impl State {
             changed |= stale != self.github_stale;
             self.github_stale = stale;
             if !stale {
-                tx.wake_after(remaining);
+                tx.wake_after_key(Wake::SetupGithubStale.into(), remaining);
             }
         }
         if let Some((reply, deadline)) = &self.load {
@@ -288,7 +289,9 @@ impl State {
                     self.settle(now, Some(tools));
                     changed = true;
                 }
-                Err(TryRecvError::Empty) if now < *deadline => tx.wake_after(POLL),
+                Err(TryRecvError::Empty) if now < *deadline => {
+                    tx.wake_after_key(Wake::SetupLoad.into(), POLL)
+                }
                 Err(_) => {
                     self.settle(now, None);
                     changed = true;
@@ -301,7 +304,7 @@ impl State {
             changed |= stale != self.stale;
             self.stale = stale;
             if !stale {
-                tx.wake_after(remaining);
+                tx.wake_after_key(Wake::SetupToolsStale.into(), remaining);
             }
         }
         if let Some(History::Loading { deadline, .. }) = self.history {
@@ -447,7 +450,7 @@ impl Shell {
             .is_ok()
         {
             state.load = Some((receive, Instant::now() + TIMEOUT));
-            tx.wake_after(POLL);
+            tx.wake_after_key(Wake::SetupLoad.into(), POLL);
         } else {
             state.settle(Instant::now(), None);
         }
@@ -467,7 +470,7 @@ impl Shell {
                     return true;
                 }
             } else {
-                tx.wake_after(next - now);
+                tx.wake_after_key(Wake::SetupRefresh.into(), next - now);
             }
         }
         // The fixture can still exercise metadata alone.

@@ -12,6 +12,7 @@ use crate::settings::setup_action_client::ActionClient;
 use crate::settings::setup_action_process::{ActionRunner, find};
 use crate::settings::setup_action_receipt::{Failure, Identity, Outcome, Source};
 use crate::settings::setup_actions::{KeyEditor, SavedKey, TerminalAction, TerminalPreview};
+use crate::wake::Wake;
 
 pub(super) struct Actions {
     pub client: ActionClient,
@@ -245,7 +246,7 @@ impl Actions {
                 // Known optional readiness also appears in the sidebar guide.
                 changed = true;
             } else {
-                tx.wake_after(remaining);
+                tx.wake_after_key(Wake::SetupLinearStale.into(), remaining);
             }
         }
         if !self.runner.running() {

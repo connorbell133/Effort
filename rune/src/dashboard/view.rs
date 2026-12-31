@@ -474,40 +474,14 @@ pub fn page(s: &Shell, target: &Target, session: &Session, window: f32, p: &Pale
             ),
         );
     }
-    if away(s, &session.host) && s.dashboard.home(target).is_some() {
+    if let Some(why) = s.nav.stale_reason(&session.host)
+        && s.dashboard.home(target).is_some()
+    {
         // `LoadError` over the last Board when its host stops answering (EFT-277, EFT-373).
+        let title = format!("Showing the last Board of {}", session.name);
         body = body.child(
-            col()
-                .key(target.key("dashboard-away"))
-                .role("alert")
-                .label(format!("Showing the last Board of {}", session.name))
-                .description(format!(
-                    "Host {} stopped answering. Nothing here is current until it is back.",
-                    session.host
-                ))
-                .mx(16.0)
-                .px(14.0)
-                .py(12.0)
-                .gap(2.0)
-                .radius(10.0)
-                .border(1.0, p.warning.alpha(0.32))
-                .fill(p.warning.alpha(0.04))
-                .child(
-                    text(format!("Showing the last Board of {}", session.name))
-                        .font(SM_MEDIUM)
-                        .color(p.fg)
-                        .a11y_hidden(),
-                )
-                .child(
-                    text(format!(
-                        "Host {} stopped answering. Nothing here is current until it is back.",
-                        session.host
-                    ))
-                    .font(XS)
-                    .color(p.muted)
-                    .wrap()
-                    .a11y_hidden(),
-                ),
+            crate::components::load_error(target.key("dashboard-away"), title, why, None, p)
+                .mx(16.0),
         );
     }
     let listing = s.dashboard.listing(target);
@@ -608,10 +582,7 @@ pub fn page(s: &Shell, target: &Target, session: &Session, window: f32, p: &Pale
 
 /// Its host stopped answering: what the dashboard shows is the last Board it sent.
 pub(super) fn away(s: &Shell, host: &str) -> bool {
-    s.nav
-        .hosts
-        .iter()
-        .any(|(h, state)| h == host && *state == crate::model::HostState::Unavailable)
+    s.nav.away(host)
 }
 
 /// The effort's lead and what the Board says of it.

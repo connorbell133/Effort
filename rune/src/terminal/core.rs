@@ -444,6 +444,12 @@ impl Terminal {
             Key::Down => "ArrowDown".into(),
             Key::Left => "ArrowLeft".into(),
             Key::Right => "ArrowRight".into(),
+            Key::Home => "Home".into(),
+            Key::End => "End".into(),
+            Key::PageUp => "PageUp".into(),
+            Key::PageDown => "PageDown".into(),
+            Key::Insert => "Insert".into(),
+            Key::Delete => "Delete".into(),
             _ => return false,
         };
         self.send(json!({ "type": "key", "data": { "code": code, "modifiers": modifiers } }));

@@ -1,0 +1,149 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 53,
+        "op": "effort.project.assign",
+        "params": {
+          "host": "local",
+          "requestId": "assign-1",
+          "effort": "Fixture",
+          "session": "session:session-1",
+          "revision": "0123456789abcdef",
+          "project": "[\"local\",\"/tmp/fixture\"]"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 53,
+        "result": {
+          "requestId": "assign-1",
+          "operation": "effort.project.assign",
+          "phase": "complete",
+          "effort": {
+            "host": "local",
+            "name": "Fixture",
+            "session": "Fixture",
+            "path": "/tmp/config/efforts/Fixture.json",
+            "project": {
+              "key": "[\"local\",\"/tmp/fixture\"]",
+              "name": "Fixture project"
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 54,
+        "op": "effort.project.assign",
+        "params": {
+          "host": "local",
+          "requestId": "assign-2",
+          "effort": "Fixture",
+          "session": "session:session-1",
+          "revision": "0123456789abcdef",
+          "project": "[\"local\",\"/tmp/fixture\"]"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 54,
+        "result": {
+          "requestId": "assign-2",
+          "operation": "effort.project.assign",
+          "phase": "failed",
+          "message": "This effort changed after it was shown. Review it and choose the project again.",
+          "problem": {
+            "code": "revision_conflict",
+            "message": "This effort changed after it was shown. Review it and choose the project again."
+          }
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 53,
+        "op": "effort.project.assign",
+        "params": {
+          "host": "studio",
+          "requestId": "assign-1",
+          "effort": "Fixture",
+          "session": "session:session-1",
+          "revision": "0123456789abcdef",
+          "project": "[\"local\",\"/tmp/fixture\"]"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 53,
+        "op": "effort.project.assign",
+        "params": {
+          "host": "local",
+          "requestId": "assign-1",
+          "effort": "Fixture",
+          "revision": "0123456789abcdef",
+          "project": "[\"local\",\"/tmp/fixture\"]"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 53,
+        "op": "effort.project.assign",
+        "params": {
+          "host": "local",
+          "requestId": "assign-1",
+          "effort": "Fixture",
+          "session": "session:session-1",
+          "project": "[\"local\",\"/tmp/fixture\"]"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 53,
+        "op": "effort.project.assign",
+        "params": {
+          "host": "local",
+          "requestId": "assign-1",
+          "effort": "Fixture",
+          "session": "session:session-1",
+          "revision": "0123456789abcdef",
+          "project": "[\"local\",\"/tmp/fixture\"]",
+          "checkout": "/tmp/fixture"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "phase": "complete"
+    },
+    {
+      "requestId": "assign-1",
+      "operation": "effort.project.assign",
+      "phase": "complete",
+      "effort": {
+        "host": "local",
+        "name": "Fixture",
+        "session": "Fixture",
+        "path": "/tmp/config/efforts/Fixture.json",
+        "project": "[\"local\",\"/tmp/fixture\"]"
+      }
+    }
+  ]
+}

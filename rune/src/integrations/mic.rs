@@ -19,6 +19,7 @@ use crate::Shell;
 use crate::engine::Update;
 use crate::engine::config::{Call, Reply, SettingRow};
 use crate::model::Target;
+use crate::wake::Wake;
 
 /// How long a segment waits for its effort's settings before it goes with the defaults, as the
 /// desktop's glossary leaves out a part that takes over 3 s.
@@ -585,7 +586,7 @@ impl Shell {
                 }
             }
             // The timer and the level ring, as the renderer's 100 ms tick.
-            tx.wake_after(Duration::from_millis(100));
+            tx.wake_after_key(Wake::MicMeter.into(), Duration::from_millis(100));
             changed = true;
         }
         if let Some(open) = &open {
@@ -618,7 +619,7 @@ impl Shell {
                 }
             }
             if matches!(mic.model, Some((_, Model::Downloading { .. }, _))) {
-                tx.wake_after(Duration::from_secs(1));
+                tx.wake_after_key(Wake::MicModel.into(), Duration::from_secs(1));
             }
         }
         changed
@@ -675,7 +676,7 @@ impl Shell {
             (None, _) => Some(WHISPER.into()),
         };
         let (Some(model), Some(vocabulary)) = (model, vocabulary) else {
-            tx.wake_after(Duration::from_millis(250));
+            tx.wake_after_key(Wake::MicSettings.into(), Duration::from_millis(250));
             return false;
         };
         let files: Vec<String> = match self.changes.of(&target) {

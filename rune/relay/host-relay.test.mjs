@@ -136,7 +136,7 @@ test("namesakes stay on their own owner, with ids and text as the owner wrote th
   // The owner's events come back under the names Rune asked by.
   attic.push({ patch: { effort: "Atlas", block: "block:a", fields: {} } });
   attic.push({ block: "block:a" });
-  assert.deepEqual((await b.until(f => f.patch)).patch, { effort: "Atlas" });
+  assert.deepEqual((await b.until(f => f.patch)).patch, { effort: "Atlas", block: "block:a", fields: {} });
   assert.deepEqual((await b.until(f => f.event)).event, { event: "transcript.changed", effort: "Atlas", block: "block:a" });
   assert.equal(a.frames.some(f => f.patch || f.event), false);
 });
@@ -284,6 +284,40 @@ test("a host is offered only what its bridge lists", { timeout: 5000 }, async t 
   // Rune does not ask a host for what it was not offered; asked anyway, the read fails and reaches no handler.
   assert.equal((await b.ask("archived", { effort: "Atlas" })).code, "host_failed");
   assert.equal(studio.calls.some(([method]) => method === "archived"), false);
+});
+
+test("a verdict reaches its own host's reviewAction once, as shown, and only a bridge that lists it offers one", { timeout: 5000 }, async t => {
+  const [studio, attic] = [await owner("studio"), await owner("attic")];
+  t.after(() => (studio.close(), attic.close()));
+  let outcome = "rejected Worker A";
+  studio.handlers.reviewAction = async (...args) => {
+    studio.calls.push(["reviewAction", ...args]);
+    if (outcome instanceof Error) throw outcome;
+    return outcome;
+  };
+  const a = start("studio", studio);
+  const b = start("attic", attic);
+  t.after(() => (a.end(), b.end()));
+  await Promise.all([a.greeted(), b.greeted()]);
+  const offered = async relay => (await relay.ask("ping")).result.protocol.operations.filter(op => op.startsWith("verdict."));
+  assert.deepEqual(await offered(a), ["verdict.accept", "verdict.reject"]);
+  assert.deepEqual(await offered(b), []);
+
+  const exact = { block: "block:a", text: "No tests", expectedRound: 3, expectedCheckout: "/work/atlas", expectedDone: "2026-12-16T09:00:00Z" };
+  const verdict = (op = "verdict.reject") => a.ask(op, { effort: "Atlas", by: "app", ...exact });
+  assert.equal((await verdict()).result, "rejected Worker A");
+  assert.deepEqual(studio.calls.filter(([m]) => m === "reviewAction"), [["reviewAction", "Atlas", { op: "verdict.reject", ...exact }]]);
+  // No answer that is not the owner's own words is a recorded verdict, and none is asked again.
+  for (const [answer, code] of [
+    [{ status: "delivered" }, "host_failed"],
+    [PENDING, "unavailable"],
+    [Object.assign(Error("lost"), { name: "EngineError", code: "timeout" }), "host_failed"],
+  ]) {
+    outcome = answer;
+    const reply = await verdict("verdict.accept");
+    assert.deepEqual([reply.code, reply.result], [code, undefined]);
+  }
+  assert.equal(studio.calls.filter(([m]) => m === "reviewAction").length, 4);
 });
 
 test("an effort's settings are read from its own host only, as asked, and nothing is written", { timeout: 5000 }, async t => {
@@ -602,4 +636,52 @@ test("the archived report is read only through the explicitly capable owner of t
   assert.equal((await a.ask("archived.report", request)).code, "unavailable");
   assert.equal(calls.length, 1);
   assert.ok(!attic.calls.some(([method]) => ["archived", "readFile"].includes(method)));
+});
+
+test("a Board's patches and an effort's summary cross whole, as their owner wrote them", { timeout: 5000 }, async t => {
+  const studio = await owner("studio");
+  t.after(() => studio.close());
+  const a = start("studio", studio);
+  t.after(() => a.end());
+  await a.greeted();
+  const revision = sequence => ({ host: "local", epoch: "one", sequence, observedAt: "2026-12-13T10:00:00Z" });
+  const project = JSON.stringify(["local", "/Users/x/a"]);
+  const home = {
+    name: "Atlas", host: "local", projectKey: project, revision: revision(1),
+    blocks: [{ id: "block:a", text: "mail me@studio", settings: { model: "m", effort: "high" } }],
+    actions: [{ effort: "Atlas", block: "block:a" }],
+  };
+  const patches = [
+    { effort: "Atlas", home, revision: revision(1) },
+    { effort: "Atlas", block: "block:a", fields: { predecessor: "block:b" }, revision: revision(2) },
+    { effort: "Atlas", prs: [{ n: 1, blocks: ["block:a"] }], revision: revision(3) },
+    { effort: "Atlas", fields: { at: "2026-12-13T10:00:01Z", owners: { "block:a": 1 } }, revision: revision(4) },
+    { summary: { name: "Borealis", effort: true, live: true, session: "Borealis", projectKey: project,
+      inbox: [{ id: "q", kind: "ask", block: "block:a" }] }, boardRevision: revision(5) },
+  ];
+  for (const patch of patches) studio.push({ patch });
+  await a.until(f => f.patch?.summary);
+  assert.deepEqual(a.frames.filter(f => f.patch).map(f => f.patch), patches);
+  // A summary is its own row: the list is not read again for it.
+  assert.equal(a.frames.some(f => f.event), false);
+});
+
+test("a list that changed on the host is announced once, after this side has read it", { timeout: 5000 }, async t => {
+  const studio = await owner("studio");
+  t.after(() => studio.close());
+  const a = start("studio", studio);
+  t.after(() => a.end());
+  await a.greeted();
+  const reads = () => studio.calls.filter(([method]) => method === "portfolio").length;
+  const announced = () => a.frames.filter(f => f.event?.event === "portfolio.changed").length;
+  // {}: a plain session came or went; the other is what the gateway's own service says.
+  for (const [i, change] of [{}, { host: "local", setup: true, portfolio: true }].entries()) {
+    const before = reads();
+    studio.push(change);
+    while (announced() <= i) await a.until(f => f.event && announced() > i);
+    // Whatever the first notice still causes comes before the answer to a later request.
+    await a.ask("board", { effort: "Atlas" });
+    assert.equal(reads(), before + 1);
+    assert.equal(announced(), i + 1);
+  }
 });

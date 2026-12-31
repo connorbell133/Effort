@@ -4,7 +4,7 @@ import {
 } from "./protocol.js";
 export * from "./protocol.js";
 export * from "./board.js";
-export { managedLaunches, type ProvisioningAttempt } from "./burstWorkflow.js";
+export { managedLaunches, type ManagedProvisioning, type ProvisioningAttempt } from "./burstWorkflow.js";
 export { EngineRecoveryError, recoveryClassFor, type RecoveryClass, type RecoveryOptions, type RecoveryOutcome } from "./recovery.js";
 export { EngineContractError } from "./resultValidation.js";
 export type { EngineDiagnostic } from "./eventValidation.js";
@@ -79,6 +79,10 @@ export interface Client {
   ready(op: EngineOperation): boolean;
   createEffort(params: EngineParams<"effort.create">, signal?: AbortSignal, options?: RequestOptions): Promise<EngineResult<"effort.create">>;
   registerEffort(params: EngineParams<"effort.init">, signal?: AbortSignal, options?: RequestOptions): Promise<EngineResult<"effort.init">>;
+  /** The owner's current project, revision and choices for one registered effort. */
+  inspectEffortProject(params: EngineParams<"effort.project.inspect">, signal?: AbortSignal, options?: RequestOptions): Promise<EngineResult<"effort.project.inspect">>;
+  /** Assign an unassigned effort to an existing project, bound to the inspected session and revision. */
+  assignEffortProject(params: EngineParams<"effort.project.assign">, signal?: AbortSignal, options?: RequestOptions): Promise<EngineResult<"effort.project.assign">>;
   inspectProject(params: EngineParams<"project.inspect">, signal?: AbortSignal, options?: RequestOptions): Promise<EngineResult<"project.inspect">>;
   openProjectLead(params: EngineParams<"project.lead.open">, signal?: AbortSignal, options?: RequestOptions): Promise<EngineResult<"project.lead.open">>;
   lookupProvisioning(params: EngineParams<"provisioning.lookup">, signal?: AbortSignal, options?: RequestOptions): Promise<EngineResult<"provisioning.lookup">>;
@@ -494,6 +498,8 @@ export function createClient(opts: ClientOptions): Client {
     ready,
     createEffort: (params, signal, options) => client.requestEngine("effort.create", params, signal, options),
     registerEffort: (params, signal, options) => client.requestEngine("effort.init", params, signal, options),
+    inspectEffortProject: (params, signal, options) => client.requestEngine("effort.project.inspect", params, signal, options),
+    assignEffortProject: (params, signal, options) => client.requestEngine("effort.project.assign", params, signal, options),
     inspectProject: (params, signal, options) => client.requestEngine("project.inspect", params, signal, options),
     openProjectLead: (params, signal, options) => client.requestEngine("project.lead.open", params, signal, options),
     lookupProvisioning: (params, signal, options) => client.requestEngine("provisioning.lookup", params, signal, options),

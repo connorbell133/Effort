@@ -154,7 +154,7 @@ type Operations = ConnectionOperations & DiagnosticsRequests & TranscriptRequest
 } & { [O in ReviewOperation]: [ReviewParams<O>, string] };
 export type EngineOperation = keyof Operations;
 export type EngineRead = Exclude<EngineOperation, "poll" | "linear-credential-changed" | "burst.create"
-  | "burst.cli.create" | "burst.caller.create" | "effort.create" | "effort.init" | "project.lead.open" | "project.git" | "provisioning.resume"
+  | "burst.cli.create" | "burst.caller.create" | "effort.create" | "effort.init" | "effort.project.assign" | "project.lead.open" | "project.git" | "provisioning.resume"
   | "settings.set" | "settings.patch" | "settings.unset" | "project.config.update" | "prompt.write" | "notes.append"
   | "settings.editor.set" | "settings.editor.patch" | "settings.editor.unset" | "hosts.routes.set" | "hosts.connections.edit"
   | "checkout.hold" | "checkout.tryHold" | "checkout.release" | "checkout.writer" | "checkout.touched"
@@ -415,6 +415,12 @@ const validators: Validators = {
   "effort.init": {
     host: value => value === "local", requestId: validOperationId,
     session: value => typeof value === "string" && /^session:[A-Za-z0-9_-]{1,128}$/.test(value),
+  },
+  "effort.project.inspect": { host: value => value === "local", effort: validEffort },
+  "effort.project.assign": {
+    host: value => value === "local", requestId: validOperationId, effort: validEffort, project: nonempty,
+    session: value => typeof value === "string" && /^session:[A-Za-z0-9_-]{1,128}$/.test(value),
+    revision: value => typeof value === "string" && /^[0-9a-f]{16}$/.test(value),
   },
   "project.inspect": { host: value => value === "local", checkout: optional(exactPath), effort: optional(validEffort) },
   "project.folders": { path: value => value === null || exactPath(value) },

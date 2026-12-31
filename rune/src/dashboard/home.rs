@@ -44,6 +44,10 @@ pub struct Home {
     pub needs: Vec<Need>,
     /// What the Blocks table says of each block beyond its row: its parent, task and `now`.
     pub details: HashMap<String, Detail>,
+    /// Each block's work round, checkout and rejection, which a verdict binds to.
+    pub work: HashMap<String, crate::work_review::Work>,
+    /// When each completion report (`InboxItem.id`) was made: the DONE a verdict judges.
+    pub reported_at: HashMap<String, String>,
 }
 
 /// One `needsYou` row.
@@ -229,6 +233,16 @@ impl Home {
             .flat_map(|k| inbox.iter().filter(move |i| i["kind"] == *k))
             .filter_map(item)
             .collect();
+        let work = board["blocks"]
+            .as_array()?
+            .iter()
+            .filter_map(|b| Some((string(&b["id"])?, crate::work_review::Work::parse(b)?)))
+            .collect();
+        let reported_at = inbox
+            .iter()
+            .filter(|i| i["kind"] == "done")
+            .filter_map(|i| string(&i["id"]).zip(string(&i["at"]).filter(|at| !at.is_empty())))
+            .collect();
         let mut asks = HashSet::new();
         let mut reported = HashSet::new();
         let mut needs_you = 0;
@@ -314,6 +328,8 @@ impl Home {
                 .zip(string(&board["revision"]["observedAt"])),
             needs,
             details,
+            work,
+            reported_at,
         })
     }
 

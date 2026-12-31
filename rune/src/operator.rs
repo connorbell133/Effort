@@ -13,6 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
+use crate::engine::TranscriptPage;
 use crate::local_snapshot::SnapshotWriter;
 use crate::model::{InboxItem, InboxKind, Session, Target};
 
@@ -58,15 +59,49 @@ pub struct Operator {
     pub filters: [usize; 3],
     /// The filter whose options are open.
     pub filter_menu: Option<usize>,
-    /// This window's sends by submission ID: their worker and text, never written to disk.
-    pub sent: HashMap<String, (Target, String)>,
+    /// This window's sends in the order they were sent, never written to disk.
+    pub sent: Vec<Sent>,
     /// Why the worker's last send was not dispatched, until the next attempt.
     pub refused: HashMap<Target, String>,
     /// When each worker was last sent something from this window (`markSent`), in memory only.
     pub sent_at: HashMap<Target, SystemTime>,
+    /// The submission `sent_at` is about: an older send that failed leaves a newer one's mark alone.
+    pub last_send: HashMap<Target, String>,
 }
 
-/// `SENT_FOR_MS`: how long a send shows Working when Rex has reported nothing since.
+/// `PendingSend`: a message this window sent, until the conversation shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sent {
+    /// Its submission ID.
+    pub id: String,
+    pub target: Target,
+    pub text: String,
+    /// The conversation's message count when it was sent: its own line comes after.
+    pub after: usize,
+    pub at: SystemTime,
+}
+
+/// A message the conversation never records (a picker's command) is not shown for longer.
+const UNRECORDED_FOR: Duration = Duration::from_secs(600);
+
+impl Sent {
+    pub fn expired(&self) -> bool {
+        self.at.elapsed().is_ok_and(|e| e >= UNRECORDED_FOR)
+    }
+}
+
+/// `chat.logic.ts`'s `same`: the transcript's line for a sent text is the same text, or (attachments,
+/// a long paste) one that starts the same.
+fn same(sent: &str, line: &str) -> bool {
+    let norm = |s: &str| -> Vec<u16> {
+        let words: Vec<_> = s.split_whitespace().collect();
+        words.join(" ").encode_utf16().collect()
+    };
+    let (a, b) = (norm(sent), norm(line));
+    a == b || (a.len() > 40 && b.starts_with(&a[..40]))
+}
+
+/// `SENT_FOR_MS`: how long a send shows Sent when Rex has reported nothing since.
 const SENT_FOR: Duration = Duration::from_secs(60);
 
 /// Milliseconds since the epoch of an RFC 3339 time, `YYYY-MM-DDTHH:MM:SS[.fff]` then `Z` or a
@@ -125,6 +160,55 @@ fn digest(key: &str) -> String {
 }
 
 impl Operator {
+    /// `unrecorded`, the other way round: where each send's own line is in its conversation. Sends
+    /// are matched in order to the first user message after their `after` and after the previous
+    /// match, so two equal texts sent in a row take two lines. One that `failed` (by submission
+    /// ID) may never have arrived: it takes no line from those after it.
+    pub fn recorded(
+        &self,
+        pages: &HashMap<Target, TranscriptPage>,
+        failed: impl Fn(&str) -> bool,
+    ) -> Vec<Option<usize>> {
+        let mut from = HashMap::<&Target, usize>::new();
+        self.sent
+            .iter()
+            .map(|sent| {
+                let page = pages.get(&sent.target).filter(|_| !failed(&sent.id))?;
+                let from = from.entry(&sent.target).or_default();
+                let first = sent.after.max(*from).max(page.start);
+                let hit = page
+                    .records
+                    .iter()
+                    .enumerate()
+                    .skip(first - page.start)
+                    .find(|(_, record)| {
+                        record["role"] == "user"
+                            && record["text"]
+                                .as_str()
+                                .is_some_and(|line| same(&sent.text, line))
+                    })?;
+                let at = page.start + hit.0;
+                *from = at + 1;
+                Some(at)
+            })
+            .collect()
+    }
+
+    /// Forgets the sends in `done`. A line one of them took (`recorded`) stays taken, so a later
+    /// send of the same text still waits for its own.
+    pub fn retire(&mut self, done: &[String], recorded: &[Option<usize>]) {
+        for (i, hit) in recorded.iter().enumerate() {
+            let Some(hit) = hit.filter(|_| done.contains(&self.sent[i].id)) else {
+                continue;
+            };
+            let (before, later) = self.sent.split_at_mut(i + 1);
+            for sent in later.iter_mut().filter(|s| s.target == before[i].target) {
+                sent.after = sent.after.max(hit + 1);
+            }
+        }
+        self.sent.retain(|sent| !done.contains(&sent.id));
+    }
+
     /// Loads the marks kept at `path`. A missing file is empty; an unreadable one is ignored and
     /// not overwritten until the operator marks something.
     pub fn use_marks(&mut self, path: PathBuf) {
@@ -212,21 +296,23 @@ impl Operator {
     }
 
     /// Opening a worker's conversation reads its completion reports, as visiting it does in
-    /// the desktop. Questions stay unread until marked.
-    pub fn visit(&mut self, session: &Session, worker: &str) {
+    /// the desktop. Questions stay unread until marked. Returns whether that read anything new.
+    pub fn visit(&mut self, session: &Session, worker: &str) -> bool {
         let reports: Vec<_> = session
             .inbox
             .iter()
             .filter(|i| i.kind == InboxKind::Done && i.block.as_deref() == Some(worker))
             .filter_map(|i| i.key(&session.host, &session.id))
             .collect();
-        if reports.is_empty() {
-            return;
+        let before = self.marks.read.len();
+        self.marks
+            .read
+            .extend(reports.iter().map(|key| digest(key)));
+        let new = self.marks.read.len() > before;
+        if new {
+            self.save();
         }
-        for key in reports {
-            self.marks.read.insert(digest(&key));
-        }
-        self.save();
+        new
     }
 
     /// `filterNotifications` with the chosen filters, in the inbox's order.
@@ -303,6 +389,112 @@ mod tests {
                 item("r1", InboxKind::Done, "block:a", "g1"),
             ],
         }
+    }
+
+    fn page(start: usize, lines: &[(&str, &str)]) -> TranscriptPage {
+        TranscriptPage {
+            records: lines
+                .iter()
+                .map(|(role, text)| json!({"role": role, "text": text}))
+                .collect(),
+            start,
+            whole: start == 0,
+        }
+    }
+
+    fn sent(id: &str, text: &str, after: usize) -> Sent {
+        Sent {
+            id: id.into(),
+            target: Target::worker("local", "Atlas", "block:a"),
+            text: text.into(),
+            after,
+            at: SystemTime::now(),
+        }
+    }
+
+    /// Mirrors `chat.logic.test.ts`'s `unrecorded`.
+    #[test]
+    fn a_send_is_matched_to_its_own_line_only() {
+        let target = Target::worker("local", "Atlas", "block:a");
+        let recorded = |sent: Vec<Sent>, page: TranscriptPage| {
+            let op = Operator {
+                sent,
+                ..Operator::default()
+            };
+            op.recorded(&HashMap::from([(target.clone(), page)]), |_| false)
+        };
+        let user = |text: &'static str| ("user", text);
+        // An earlier line with the same words is not this one.
+        let before = page(0, &[user("continue"), ("assistant", "ok")]);
+        assert_eq!(recorded(vec![sent("1", "continue", 2)], before), [None]);
+        let after = page(
+            0,
+            &[user("continue"), ("assistant", "ok"), user("continue")],
+        );
+        assert_eq!(recorded(vec![sent("1", "continue", 2)], after), [Some(2)]);
+        // The recorder may rewrap it, or add to a long paste or attachments.
+        let long = "Please look at the failing upload test and say why it fails";
+        let wrapped = page(7, &[user("one\n  two")]);
+        assert_eq!(
+            recorded(vec![sent("1", " one two ", 7)], wrapped),
+            [Some(7)]
+        );
+        let added = page(0, &[("user", &*format!("{long}\n/tmp/shot.png"))]);
+        assert_eq!(recorded(vec![sent("1", long, 0)], added), [Some(0)]);
+        let short = page(0, &[user("continue please")]);
+        assert_eq!(recorded(vec![sent("1", "continue", 0)], short), [None]);
+        // What the worker says is never the person's line.
+        let quoted = page(0, &[("assistant", "continue")]);
+        assert_eq!(recorded(vec![sent("1", "continue", 0)], quoted), [None]);
+    }
+
+    #[test]
+    fn two_equal_sends_wait_for_two_lines_also_after_the_first_has_left() {
+        let target = Target::worker("local", "Atlas", "block:a");
+        let mut op = Operator {
+            sent: vec![sent("1", "continue", 0), sent("2", "continue", 0)],
+            ..Operator::default()
+        };
+        let one = HashMap::from([(target.clone(), page(0, &[("user", "continue")]))]);
+        let hits = op.recorded(&one, |_| false);
+        assert_eq!(hits, [Some(0), None]);
+        op.retire(&["1".into()], &hits);
+        assert_eq!(
+            op.recorded(&one, |_| false),
+            [None],
+            "that line was the first one's"
+        );
+        let two = page(0, &[("user", "continue"), ("user", "continue")]);
+        assert_eq!(
+            op.recorded(&HashMap::from([(target, two)]), |_| false),
+            [Some(1)]
+        );
+    }
+
+    #[test]
+    fn a_send_that_may_not_have_arrived_takes_no_line_from_a_later_one() {
+        let target = Target::worker("local", "Atlas", "block:a");
+        let long = "Please look at the failing upload test and say why it fails";
+        let op = Operator {
+            sent: vec![
+                sent("lost", long, 0),
+                sent("2", &format!("{long} on CI"), 0),
+            ],
+            ..Operator::default()
+        };
+        let text = format!("{long} on CI");
+        let one = HashMap::from([(target, page(0, &[("user", text.as_str())]))]);
+        assert_eq!(op.recorded(&one, |id| id == "lost"), [None, Some(0)]);
+        // One still on its way keeps its place, as `unrecorded` keeps `sending`.
+        assert_eq!(op.recorded(&one, |_| false), [Some(0), None]);
+    }
+
+    #[test]
+    fn a_message_the_conversation_never_records_leaves_after_ten_minutes() {
+        let mut command = sent("1", "/model", 0);
+        assert!(!command.expired());
+        command.at = SystemTime::now() - UNRECORDED_FOR;
+        assert!(command.expired());
     }
 
     #[test]

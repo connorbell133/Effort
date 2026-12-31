@@ -205,7 +205,7 @@ impl Board {
         let Some(updated) = apply(home, patch) else {
             return Patch::Refresh(next);
         };
-        let rows = if updated["blocks"] == home["blocks"] && updated["inbox"] == home["inbox"] {
+        let rows = if same_content(home, &updated) {
             None
         } else {
             let Some(rows) = rows(&updated) else {
@@ -217,6 +217,19 @@ impl Board {
         self.revision = next;
         Patch::Applied(rows)
     }
+}
+
+/// Whether two Boards differ in nothing but when they were made. The dashboard reads more than
+/// the rows: pull requests, tasks and work items change on their own.
+fn same_content(old: &Value, new: &Value) -> bool {
+    let (Some(old), Some(new)) = (old.as_object(), new.as_object()) else {
+        return false;
+    };
+    let made = |key: &&String| matches!(key.as_str(), "revision" | "at");
+    old.keys()
+        .chain(new.keys())
+        .filter(|key| !made(key))
+        .all(|key| old.get(key) == new.get(key))
 }
 
 fn apply(home: &Value, patch: &Value) -> Option<Value> {
@@ -357,6 +370,27 @@ mod tests {
             .unwrap()
             .remove("reported_done");
         assert_eq!(rows(&legacy).unwrap().workers[0].reported_done, None);
+    }
+
+    #[test]
+    fn a_patch_is_published_unless_only_its_time_changed() {
+        let mut board = Board::default();
+        let home = serde_json::json!({"name": "Atlas", "host": "local", "blocks": [], "inbox": [],
+            "at": "10:00", "prs": [], "tasks": []});
+        board.snapshot("Atlas", home, true).unwrap().unwrap();
+        let mut published = |patch: Value| match board.patch("Atlas", &patch) {
+            Patch::Applied(rows) => rows.map(|rows| rows.board),
+            _ => panic!("not applied"),
+        };
+        let quiet = serde_json::json!({"effort": "Atlas", "fields": {"at": "10:01"}});
+        assert!(published(quiet).is_none());
+        let prs = serde_json::json!({"effort": "Atlas", "prs": [{"number": 7}]});
+        assert_eq!(published(prs.clone()).unwrap()["prs"][0]["number"], 7);
+        assert!(published(prs).is_none(), "the same pull requests again");
+        let tasks = serde_json::json!({"effort": "Atlas", "fields": {"tasks": [{"id": "t"}]}});
+        let shown = published(tasks).unwrap();
+        assert_eq!(shown["tasks"][0]["id"], "t");
+        assert_eq!(shown["at"], "10:01");
     }
 
     #[test]

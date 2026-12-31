@@ -1561,8 +1561,18 @@ fn needs_you_answer_and_a_lost_acknowledgement_agree_everywhere() {
     );
     assert_eq!(pending[0]["name"], answer.as_str());
 
+    // A failed send no longer shows Sent, but it never clears the mark of a newer one.
+    assert!(read(&mut rt, |s| !s.operator.sent_at.contains_key(&a)));
+    let newer = a.clone();
+    rt.update(move |s, _| {
+        let now = std::time::SystemTime::now();
+        s.operator.sent_at.insert(newer.clone(), now);
+        s.operator.last_send.insert(newer, "newer-send".into());
+    });
+
     // The engine got it after all: the question resolves, the uncertainty stays for inspection.
     check(&mut rt, "answer");
+    assert!(read(&mut rt, |s| s.operator.sent_at.contains_key(&a)));
     assert!(
         keyed(&tree(&rt), "delivery:")
             .iter()
@@ -2156,6 +2166,32 @@ fn dictation_types_into_its_own_draft_and_drops_an_answer_from_before_a_switch()
     });
     assert_eq!(draft(&mut rt, &a), "Note: heard 1 heard 3");
     assert_eq!(draft(&mut rt, &b), "", "B's draft never takes A's words");
+}
+
+/// Closing the window only hides it, but the microphone does not go on hearing the room.
+#[test]
+fn closing_the_window_stops_a_recording() {
+    let (mut rt, log, a, _) = dictating("rune-dictate-close", integrations::dictation::PROTOCOL);
+    pump_mic(&mut rt, "the mic", |_, n| {
+        node(n, &a.key("dictate")).is_some()
+    });
+    let feeder = speak(&mut rt, &a);
+    pump_mic(&mut rt, "the first text", |s, _| {
+        s.drafts.get(&a).is_some_and(|d| d.text == "heard 1")
+    });
+    rt.request_close();
+    assert!(!read(&mut rt, |s| s.mic.recording(&a)));
+    feeder.push_sine(440.0, 0.2, 40_000);
+    feeder.push_samples(&[0.0; 11_200]);
+    let start = std::time::Instant::now();
+    while start.elapsed().as_millis() < 300 {
+        rt.update(|s, tx| {
+            s.poll_mic(100.0 + start.elapsed().as_secs_f64(), tx);
+        });
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(transcribed(&log), 1);
+    assert_eq!(draft(&mut rt, &a), "heard 1", "the draft stays");
 }
 
 /// The shared mic's task destination is the mounted Burst generation, never the session's
@@ -3804,9 +3840,14 @@ fn the_dashboard_shows_owners_and_binds_archive_to_its_preview() {
     }));
 }
 
+mod attachments;
 mod control_operability;
+mod conversation;
+mod freshness;
 mod navigation;
 mod sidebar;
+mod sidebar_attention;
+mod work_review;
 
 /// Workers `a` and `b` change the same file name; `a`'s first diff is answered only after `b`'s
 /// has been, and the Board patch that follows shows the window has taken both replies. `e` has no
@@ -5654,6 +5695,7 @@ for line in sys.stdin:
         for (worker, effort) in [(&aw, &a), (&bw, &b)] {
             live.transcript_pages.insert(worker.clone(), engine::TranscriptPage {
                 records: vec![serde_json::json!({"id":"fixture","role":"assistant","text":"Private fixture"})],
+                start: 0,
                 whole: true,
             });
             live.action_boards.insert(effort.clone(),serde_json::json!({"actions":[]}));

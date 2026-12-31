@@ -5,7 +5,9 @@ import { PROVISIONING_REPLY_TIMEOUT_MS, type ProvisionedEffort, type Provisionin
 type BurstCheck = EngineParams<"burst.check">;
 type BurstOptions = Omit<BurstCheck, "effort">;
 type LaunchOptions = BurstOptions & Pick<EngineParams<"burst.create">, "task"> & { requestId?: string };
-type ManagedOperation = "burst.check" | "burst.create" | "operation.lookup" | ProvisioningOperation | "provisioning.resume";
+/** What an older desktop helper can also launch. A project assignment belongs to the owner alone. */
+export type ManagedProvisioning = Exclude<ProvisioningOperation, "effort.project.assign">;
+type ManagedOperation = "burst.check" | "burst.create" | "operation.lookup" | ManagedProvisioning | "provisioning.resume";
 type OwnerRequest = Pick<Client, "requestEngine">["requestEngine"];
 type LocalCompatibility = <K extends ManagedOperation>(op: K, params: EngineParams<K>, options?: RequestOptions) => Promise<EngineResult<K>>;
 
@@ -81,7 +83,7 @@ export function managedLaunches(request: OwnerRequest, makeId: () => string, com
         throw Error("The engine returned a different burst receipt.");
       return result;
     },
-    async provision<K extends ProvisioningOperation>(
+    async provision<K extends ManagedProvisioning>(
       op: K, attempt: ProvisioningAttempt, prepare: () => Promise<Omit<EngineParams<K>, "requestId">>,
       formatProblem: (problem: Record<string, unknown>) => string = problem => String(problem.message), signal?: AbortSignal,
     ): Promise<ProvisionedEffort> {

@@ -256,6 +256,18 @@ macro_rules! lucide {
     };
 }
 
+/// `top` at `k` of its own opacity, drawn over the opaque `base`.
+pub fn over(top: Color, k: f32, base: Color) -> Color {
+    let k = top.a * k;
+    let mix = |top: f32, base: f32| base + (top - base) * k;
+    Color {
+        r: mix(top.r, base.r),
+        g: mix(top.g, base.g),
+        b: mix(top.b, base.b),
+        ..base
+    }
+}
+
 lucide!(
     INFO,
     "info",
