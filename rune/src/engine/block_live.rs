@@ -60,6 +60,12 @@ impl Reads {
             .then_some((host, Read::Live { session, block }))
     }
 
+    /// Whether the selected worker's live state may have changed since it was last read.
+    pub fn live_unread(&self) -> bool {
+        self.live_read()
+            .is_some_and(|(host, read)| self.live.unread() || self.asking(&host, &read))
+    }
+
     /// As [`Reads::follow_tail`], for the live state: each piece of a reply written is a change.
     pub(super) fn follow_live(&mut self, now: f64) -> Result<Vec<Update>, f64> {
         let Some((host, read)) = self.live_read() else {

@@ -4018,8 +4018,13 @@ fn composer(
     col()
         .key(target.key("composer-lane"))
         .px(theme::CHAT_LANE_INSET)
+        // In a short window the approval cards give way, never the composer.
+        .shrink()
+        .min_h(0.0)
         .child(
             col()
+                .shrink()
+                .min_h(0.0)
                 .w_full()
                 .max_w(s.appearance.prefs.chat_width.max_w())
                 .self_center()

@@ -28,6 +28,10 @@ impl Tail {
         }
     }
 
+    pub(super) fn unread(&self) -> bool {
+        self.changed
+    }
+
     /// The conversation's read ended without an answer, so what it was to show is still unread.
     pub(super) fn failed(&mut self) {
         self.retry.failed(true);

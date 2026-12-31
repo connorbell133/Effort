@@ -538,7 +538,7 @@ impl Shell {
             .as_ref()
             .is_some_and(|live| updates.iter().any(|u| live.news(u) && self.asking.news(u)));
         self.apply(updates);
-        let changed = changed | (shown && self.visit_open());
+        let changed = changed | (shown && self.visit_open()) | self.poll_approvals(now, tx);
         let changed = if let Some(live) = &mut self.live
             && let Some(editor) = &mut live.connection_editor
         {
