@@ -2943,13 +2943,13 @@ fn conversation(s: &Shell, docked: bool, inset: f32, window: f32, zoom: f32, p: 
         }
         Selection::Unresolved(target, error) => pane
             .child(header(
-                Some(breadcrumb(
+                Some(from_start(breadcrumb(
                     target_path(target),
                     target_path(target),
                     "Can't open this link",
                     None,
                     p,
-                )),
+                ))),
                 docked,
                 inset,
             ))
@@ -2971,31 +2971,22 @@ fn conversation(s: &Shell, docked: bool, inset: f32, window: f32, zoom: f32, p: 
             match s.nav.worker(target) {
                 Some(worker) => {
                     let shown = s.presentation.get(target);
-                    let mut bar = row()
-                        .gap(12.0) // ChatHeader's sm:gap-3
-                        .center_y()
-                        .child(
-                            breadcrumb(
-                                s.session_display_name(session).to_owned(),
-                                format!("{} · {}", s.session_display_name(session), session.host),
-                                if s.team_lead_worker(session)
-                                    .is_some_and(|lead| lead.id == worker.id)
-                                {
-                                    "Team Lead"
-                                } else {
-                                    &worker.name
-                                },
-                                shown.map(|shown| harness_label(target, worker, shown, p)),
-                                p,
-                            )
-                            // `flex-auto`: from its own width, so the chips after it give way
-                            // first. Rune's `grow` starts from none, hence the spacer instead.
-                            .shrink()
-                            .clip_corners([0.0; 4]),
-                        )
-                        .child(row().grow(1.0))
-                        .child(open_in_rex(s, target, session, worker, p))
-                        .children(crate::terminal::view::toggle(s, target, session, worker, p));
+                    let mut bar = from_start(breadcrumb(
+                        s.session_display_name(session).to_owned(),
+                        format!("{} · {}", s.session_display_name(session), session.host),
+                        if s.team_lead_worker(session)
+                            .is_some_and(|lead| lead.id == worker.id)
+                        {
+                            "Team Lead"
+                        } else {
+                            &worker.name
+                        },
+                        shown.map(|shown| harness_label(target, worker, shown, p)),
+                        p,
+                    ))
+                    .child(row().grow(1.0))
+                    .child(open_in_rex(s, target, session, worker, p))
+                    .children(crate::terminal::view::toggle(s, target, session, worker, p));
                     if let Some(shown) = shown {
                         bar = bar.child(checkout_chip(target, worker, shown, p));
                     }
@@ -3040,7 +3031,13 @@ fn conversation(s: &Shell, docked: bool, inset: f32, window: f32, zoom: f32, p: 
                                     .truncate(),
                             )
                             .child(toggle),
-                        None => breadcrumb(display_name.to_owned(), named, "Dashboard", None, p),
+                        None => from_start(breadcrumb(
+                            display_name.to_owned(),
+                            named,
+                            "Dashboard",
+                            None,
+                            p,
+                        )),
                     };
                     if session.kind == SessionKind::Plain {
                         // ChatView's badge for a plain session (`bg-muted/60 px-1 text-xs`).
@@ -3320,6 +3317,15 @@ pub(crate) fn breadcrumb(
                 .child(extra),
             None => title,
         })
+}
+
+/// A header bar (ChatHeader's `sm:gap-3`) that starts with `crumbs`. Their own row is end-aligned,
+/// so it keeps its width (`flex-auto`) instead of growing, and what follows gives way first.
+pub(crate) fn from_start(crumbs: El) -> El {
+    row()
+        .gap(12.0)
+        .center_y()
+        .child(crumbs.shrink().clip_corners([0.0; 4]))
 }
 
 fn target_path(target: &Target) -> String {

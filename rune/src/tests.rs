@@ -2769,6 +2769,37 @@ fn an_away_hosts_dashboard_keeps_its_last_board_without_actions() {
     );
 }
 
+#[test]
+fn the_dashboard_breadcrumb_starts_at_the_same_place_without_an_orchestrator() {
+    let mut rt = window_sized((1280.0, 800.0));
+    let mut left = |target: Target, orchestrator: bool| {
+        rt.update(|s, tx| {
+            let key = (target.host.clone(), target.session.clone());
+            if let Some(home) = s.dashboard.homes.get_mut(&key)
+                && !orchestrator
+            {
+                home.orchestrator = None;
+            }
+            s.open(target.clone(), tx);
+        });
+        rt.frame(0.0);
+        let tabs = node(&tree(&rt), &target.key("dashboard-tabs"));
+        assert_eq!(tabs.is_some(), orchestrator);
+        rect(&rt, "conversation-subtitle")[0]
+    };
+    let atlas = Target::session("local", "atlas");
+    let with = left(atlas.clone(), true);
+    // A name too short for the breadcrumb's 60-point group sits at that group's end.
+    for target in [
+        atlas,
+        Target::session("local", "scratch"),
+        Target::session("local", "gone"),
+    ] {
+        let x = left(target.clone(), false);
+        assert!((with..with + 5.0).contains(&x), "{target:?} at {x}");
+    }
+}
+
 /// Identical labels and IDs are deliberately projected on two hosts. The active dashboard's
 /// contextual help and navigation targets must both follow its exact host/effort/worker.
 #[test]

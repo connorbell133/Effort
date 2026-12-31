@@ -31,13 +31,13 @@ pub(crate) fn page(
         .px(4.0)
         .radius(2.0)
         .fill(p.muted_surface);
-    let bar = crate::view::breadcrumb(
+    let bar = crate::view::from_start(crate::view::breadcrumb(
         name.to_owned(),
         format!("{name} · {}", target.host),
         &worker.name,
         Some(badge),
         p,
-    );
+    ));
     let body = if s.live.is_some() && worker.shows_screen() {
         crate::view::screen(s, target, last, worker, p)
     } else {
