@@ -439,6 +439,8 @@ fn app() -> rune::App<Shell> {
         // As Electron's `window-all-closed` on a Mac: closing the window hides it with its drafts
         // and connections. The Dock icon shows it again; Cmd-Q and the Dock's Quit still quit.
         .keep_running()
+        // A window nobody can see does not go on listening.
+        .on_close(|s, _| s.mic.cancel())
 }
 
 /// The running app's window, for a notification click to show.

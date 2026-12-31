@@ -2168,6 +2168,32 @@ fn dictation_types_into_its_own_draft_and_drops_an_answer_from_before_a_switch()
     assert_eq!(draft(&mut rt, &b), "", "B's draft never takes A's words");
 }
 
+/// Closing the window only hides it, but the microphone does not go on hearing the room.
+#[test]
+fn closing_the_window_stops_a_recording() {
+    let (mut rt, log, a, _) = dictating("rune-dictate-close", integrations::dictation::PROTOCOL);
+    pump_mic(&mut rt, "the mic", |_, n| {
+        node(n, &a.key("dictate")).is_some()
+    });
+    let feeder = speak(&mut rt, &a);
+    pump_mic(&mut rt, "the first text", |s, _| {
+        s.drafts.get(&a).is_some_and(|d| d.text == "heard 1")
+    });
+    rt.request_close();
+    assert!(!read(&mut rt, |s| s.mic.recording(&a)));
+    feeder.push_sine(440.0, 0.2, 40_000);
+    feeder.push_samples(&[0.0; 11_200]);
+    let start = std::time::Instant::now();
+    while start.elapsed().as_millis() < 300 {
+        rt.update(|s, tx| {
+            s.poll_mic(100.0 + start.elapsed().as_secs_f64(), tx);
+        });
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(transcribed(&log), 1);
+    assert_eq!(draft(&mut rt, &a), "heard 1", "the draft stays");
+}
+
 /// The shared mic's task destination is the mounted Burst generation, never the session's
 /// worker composer. Cancel/reopen drops a late transcript even while the same effort stays open.
 #[test]

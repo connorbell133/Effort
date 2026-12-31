@@ -2676,6 +2676,32 @@ fn a_page_that_lands_during_a_tail_read_loses_no_change() {
     assert_eq!(texts[10], "edited");
 }
 
+/// A reader at the start of a long conversation keeps it as messages arrive.
+#[test]
+fn new_messages_do_not_push_out_the_start_of_a_long_conversation_one_by_one() {
+    let mut log = Transcript::new("t", 2150);
+    let (mut reads, a) = conversation(&log);
+    while reads.earlier(&a).is_some() {
+        reads.read_earlier();
+        let (id, query) = asked(&mut reads);
+        reply(&mut reads, "local", id, log.answer(&query));
+    }
+    let mut start = None;
+    for more in 1..=101 {
+        log.say(1);
+        changed_a(&mut reads);
+        reads.tick(more as f64);
+        let (id, query) = asked(&mut reads);
+        let updates = reply(&mut reads, "local", id, log.answer(&query));
+        start = window(&updates).map(|(start, _)| start);
+        if more <= 100 {
+            assert_eq!(start, Some(0), "after {more}");
+        }
+    }
+    // Memory stays bounded: a page's worth goes at once.
+    assert_eq!(start, Some(101));
+}
+
 /// Only what the reader asked for is held, and leaving lets it go.
 #[test]
 fn a_conversation_holds_its_tail_until_it_is_paged_back() {

@@ -101,7 +101,17 @@ impl Held {
     }
 
     fn trim(&mut self) -> bool {
-        let over = self.records.len().saturating_sub(self.keep);
+        // A conversation paged back lets go of a page at a time: letting go of one message for each
+        // new one would have a reader at its start read that message again every time.
+        let slack = if self.keep > TRANSCRIPT_PAGE {
+            TRANSCRIPT_PAGE
+        } else {
+            0
+        };
+        if self.records.len() <= self.keep + slack {
+            return false;
+        }
+        let over = self.records.len() - self.keep;
         self.records.drain(..over);
         self.start = self.start.map(|start| start + over as u64);
         over > 0
