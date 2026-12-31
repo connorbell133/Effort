@@ -743,6 +743,16 @@ fn a_dismissed_failure_takes_its_earlier_attempts_with_it() {
     pump(&mut rt, "a third failure", |nodes| {
         node(nodes, "provision-error").is_some()
     });
+    // A finished request leaves the journal on its writer thread, after the window shows it.
+    let journal = fixture.state("first").join("requests.json");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while std::fs::read_to_string(&journal)
+        .unwrap()
+        .contains("project.lead.open")
+    {
+        assert!(std::time::Instant::now() < deadline, "still journaled");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     drop(rt);
     let mut rt = fixture.relaunch(&["local"], &plan);
     assert!(read(&mut rt, |s| s.provisional_projects().is_empty()));
