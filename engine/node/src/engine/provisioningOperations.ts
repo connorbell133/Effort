@@ -124,8 +124,8 @@ async function existing(id: string, resume: boolean): Promise<ProvisioningReceip
 }
 
 /** Every effort config, with those that cannot be read apart. */
-function readableConfigs(): { configs: Bag[]; damaged: Array<{ file: string; text: string; error: unknown }> } {
-  const configs: Bag[] = [], damaged: Array<{ file: string; text: string; error: unknown }> = [];
+function readableConfigs(): { configs: Bag[]; damaged: Array<{ file: string; text: string; error: DamagedFileError }> } {
+  const configs: Bag[] = [], damaged: Array<{ file: string; text: string; error: DamagedFileError }> = [];
   for (const file of configFiles()) {
     try { configs.push(loadConfig(file)); }
     catch (error) {
@@ -147,10 +147,12 @@ async function initialize(intent: Extract<Intent, { operation: "effort.init" }>,
         throw Error("The selected Rex session changed. Inspect it again.");
       signal?.throwIfAborted();
       const { configs, damaged } = readableConfigs();
-      // A damaged config of another effort is no reason to refuse. One that may own this session or its name is.
+      // A damaged config that names another session is no reason to refuse. One that may own this session or its name is,
+      // and one that names no session may be this session's effort under an earlier label.
       const claimed = damaged.find(({ file, text }) => effortKey(basename(file, ".json")) === effortKey(intent.effort) ||
-        text.includes(intent.session) || text.includes(JSON.stringify(intent.label)));
-      if (claimed) throw claimed.error;
+        text.includes(intent.session) || text.includes(JSON.stringify(intent.label)) || !/"session_id"\s*:\s*"session:[^"]+"/.test(text));
+      if (claimed) throw new DamagedFileError(claimed.error.path, claimed.error.reason,
+        `cannot tell whether an effort already runs in ${intent.label}: the effort config ${claimed.error.path} is damaged (${claimed.error.reason}). Repair or remove it, then try again.`);
       const uniqueLabel = live.filter(session => session.label === intent.label).length === 1;
       const owners = configs.filter(cfg => recordedSession(cfg) === intent.session ||
         (!recordedSession(cfg) && uniqueLabel && cfg.session === intent.label));
