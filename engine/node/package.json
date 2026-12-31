@@ -9,7 +9,7 @@
   },
   "scripts": {
     "typecheck": "node scripts/check-boundary.mjs && tsc --noEmit",
-    "test": "node --import ./src/engine/fixtures/scratchHome.ts --test --test-concurrency=3'src/**/*.test.ts'",
+    "test": "node --import ./src/engine/fixtures/scratchHome.ts --test --test-concurrency=3 'src/**/*.test.ts'",
     "build": "node scripts/build.mjs",
     "smoke": "node scripts/smoke.mjs"
   },
