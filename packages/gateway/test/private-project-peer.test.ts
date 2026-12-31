@@ -106,8 +106,12 @@ test("the private owner methods accept only checkout selection and exact lead re
   assert.deepEqual(calls[1], ["project.lead.open", lead]);
   assert.deepEqual(await peer.handlers.privateProvisioningLookup({ requestId: "request-1" }), result);
   assert.deepEqual(calls[2], ["provisioning.lookup", { requestId: "request-1" }]);
-  result = { operation: "effort.create", requestId: "request-1", phase: "complete" };
-  assert.equal(await peer.handlers.privateProvisioningLookup({ requestId: "request-1" }), null);
+  assert.deepEqual(Object.keys(peer.handlers).sort(), ["privateProjectInspect", "privateProjectLeadOpen", "privateProvisioningLookup"],
+    "a peer cannot assign an effort to a project");
+  for (const operation of ["effort.create", "effort.project.assign"]) {
+    result = { operation, requestId: "request-1", phase: "complete" };
+    assert.equal(await peer.handlers.privateProvisioningLookup({ requestId: "request-1" }), null);
+  }
   const before = calls.length;
   for (const args of [
     { ...params, effort: "other" }, { host: "studio", checkout: "/fixture/project" },

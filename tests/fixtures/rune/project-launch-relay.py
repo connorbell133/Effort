@@ -15,6 +15,7 @@ rows = [
 ]
 receipts = {}
 deferred = set()
+stale_portfolio = None
 adding = mode.startswith("add-")
 checkout = root + "/nested" if adding else root
 
@@ -31,7 +32,10 @@ for line in sys.stdin:
     if op == "ping":
         result = {"runtime": "typescript", "protocol": {"version": 1, "audiences": ["app"], "operations": ops}}
     elif op == "portfolio":
-        result = rows
+        if stale_portfolio is not None:
+            result, stale_portfolio = stale_portfolio, None
+        else:
+            result = rows
     elif op == "board":
         result = {"name": params["effort"], "host": "local", "revision": {
             "host": "local", "epoch": "fixture", "sequence": 1, "observedAt": "2026-12-17T00:00:00Z"
@@ -66,6 +70,9 @@ for line in sys.stdin:
         assert params["requestId"] not in receipts, "unexpected retry"
         if op == "effort.init":
             assert params["session"] == "session:scratch-test", params
+            if mode == "adopt-stale":
+                assert not receipts, "registration was dispatched twice"
+                stale_portfolio = rows.copy()
             name = "Scratch"
             rows = [row for row in rows if row["name"] != name]
         else:

@@ -9,9 +9,10 @@ use super::map::{self, AgentState, Lane, Origin, RowKind, Trouble};
 use super::metrics::{ago, metrics};
 use super::{Upkeep, archive, upkeeps};
 use crate::Shell;
-use crate::model::{Session, SessionKind, Status, Target, item_key};
+use crate::model::{InboxKind, Session, SessionKind, Status, Target, item_key};
 use crate::theme::{self, Palette, SM, SM_MEDIUM, XS, XS_MEDIUM};
 use crate::view::{UNAVAILABLE, small_button, status_dot};
+use crate::work_review::Place;
 
 #[cfg(test)]
 pub use super::metrics::grid_columns;
@@ -295,7 +296,14 @@ pub(crate) fn worker_close_unavailable(
             "The owning Board does not confirm this exact worker. Refresh the effort and try again.",
         );
     }
-    upkeep_unavailable(s, &close.target, Upkeep::Retire)
+    upkeep_unavailable(s, &close.target, Upkeep::Retire).or_else(|| {
+        s.live
+            .as_ref()
+            .is_some_and(|live| !live.client.exact_upkeep(&close.target.host))
+            .then_some(
+                "This host does not offer closing one worker from another host. Update Effort there.",
+            )
+    })
 }
 
 /// A sidebar activation opens a preview, not a write. Re-resolve the visible recipient and
@@ -430,8 +438,10 @@ pub fn page(s: &Shell, target: &Target, session: &Session, window: f32, p: &Pale
         .pt(24.0)
         .pb(48.0)
         .gap(32.0);
+    let refreshing = s.adoption_refreshing(target);
     let intro = match session.kind {
         SessionKind::Effort => "Effort dashboard · Current work toward this outcome.",
+        SessionKind::Plain if refreshing => "Registered as an effort. Refreshing the session list…",
         SessionKind::Plain => "Not an effort: Effort doesn't manage this Rex session.",
     };
     let mut head = section(
@@ -447,11 +457,20 @@ pub fn page(s: &Shell, target: &Target, session: &Session, window: f32, p: &Pale
             row().px(16.0).child(
                 small_button(
                     target.key("dashboard-make-effort"),
-                    "Make this an effort",
-                    format!(
-                        "Register the exact Rex session {} on host {} as an effort.",
-                        session.name, session.host
-                    ),
+                    if refreshing {
+                        "Registered · refreshing…"
+                    } else {
+                        "Make this an effort"
+                    },
+                    if refreshing {
+                        "The owner confirmed registration; waiting for its session list to refresh."
+                            .into()
+                    } else {
+                        format!(
+                            "Register the exact Rex session {} on host {} as an effort.",
+                            session.name, session.host
+                        )
+                    },
                     None,
                     p,
                 )
@@ -463,40 +482,40 @@ pub fn page(s: &Shell, target: &Target, session: &Session, window: f32, p: &Pale
             ),
         );
     }
-    if away(s, &session.host) && s.dashboard.home(target).is_some() {
+    if let Some(why) = s.nav.stale_reason(&session.host)
+        && s.dashboard.home(target).is_some()
+    {
         // `LoadError` over the last Board when its host stops answering (EFT-277, EFT-373).
+        let title = format!("Showing the last Board of {}", session.name);
         body = body.child(
-            col()
-                .key(target.key("dashboard-away"))
-                .role("alert")
-                .label(format!("Showing the last Board of {}", session.name))
-                .description(format!(
-                    "Host {} stopped answering. Nothing here is current until it is back.",
-                    session.host
-                ))
-                .mx(16.0)
-                .px(14.0)
-                .py(12.0)
-                .gap(2.0)
-                .radius(10.0)
-                .border(1.0, p.warning.alpha(0.32))
-                .fill(p.warning.alpha(0.04))
-                .child(
-                    text(format!("Showing the last Board of {}", session.name))
-                        .font(SM_MEDIUM)
-                        .color(p.fg)
-                        .a11y_hidden(),
-                )
-                .child(
-                    text(format!(
-                        "Host {} stopped answering. Nothing here is current until it is back.",
-                        session.host
-                    ))
-                    .font(XS)
-                    .color(p.muted)
-                    .wrap()
-                    .a11y_hidden(),
-                ),
+            crate::components::load_error(target.key("dashboard-away"), title, why, None, p)
+                .mx(16.0),
+        );
+    }
+    if session.kind == SessionKind::Effort
+        && let Some(why) = s.burst_profiles_problem(target)
+    {
+        let again = target.clone();
+        let retry = small_button(
+            target.key("dashboard-burst-retry"),
+            "Retry",
+            format!(
+                "Read the burst profiles of {} on host {} again.",
+                session.name, session.host
+            ),
+            None,
+            p,
+        )
+        .on_press(move |s: &mut Shell, _: &mut Tx| s.retry_burst_profiles(&again));
+        body = body.child(
+            crate::components::load_error(
+                target.key("dashboard-burst-unavailable"),
+                "Burst is unavailable".into(),
+                why.into(),
+                Some(retry),
+                p,
+            )
+            .mx(16.0),
         );
     }
     let listing = s.dashboard.listing(target);
@@ -567,7 +586,15 @@ pub fn page(s: &Shell, target: &Target, session: &Session, window: f32, p: &Pale
         }
         Some(home) => {
             let last = listing.and_then(|l| l.last_activity.as_deref());
-            body = body.child(metrics(target, home, last, session.kind, window, p));
+            body = body.child(metrics(
+                target,
+                home,
+                last,
+                session.kind,
+                away(s, &target.host),
+                window,
+                p,
+            ));
             if let Some((host, at)) = &home.observed {
                 let place = if host == "local" { "this Mac" } else { host };
                 body = body.child(
@@ -579,6 +606,7 @@ pub fn page(s: &Shell, target: &Target, session: &Session, window: f32, p: &Pale
                 );
             }
             body = body.child(needs_you(target, home, p));
+            body = body.children(unread_reports(s, target, session, p));
             body = body.child(blocks(s, target, home, p));
             if home.checkouts.is_some() {
                 body = body.child(checkout_map(s, target, p));
@@ -597,10 +625,7 @@ pub fn page(s: &Shell, target: &Target, session: &Session, window: f32, p: &Pale
 
 /// Its host stopped answering: what the dashboard shows is the last Board it sent.
 pub(super) fn away(s: &Shell, host: &str) -> bool {
-    s.nav
-        .hosts
-        .iter()
-        .any(|(h, state)| h == host && *state == crate::model::HostState::Unavailable)
+    s.nav.away(host)
 }
 
 /// The effort's lead and what the Board says of it.
@@ -745,6 +770,39 @@ fn needs_you(target: &Target, home: &super::home::Home, p: &Palette) -> El {
         );
     }
     out.child(group(items, p))
+}
+
+/// `InboxSection` with `reports`: the completion reports not read on this Mac, each with the
+/// Inbox's actions and its verdict. A verdict left unconfirmed shows here too once its report is
+/// gone. Nothing to judge draws no section.
+fn unread_reports(s: &Shell, target: &Target, session: &Session, p: &Palette) -> Option<El> {
+    let reports: Vec<_> = session
+        .inbox
+        .iter()
+        .filter(|item| item.kind == InboxKind::Done && !s.operator.is_read(session, item))
+        .collect();
+    let rows: Vec<_> = crate::work_review::orphans(s, session, &reports, Place::Dashboard, p)
+        .into_iter()
+        .map(|row| row.pb(6.0))
+        .chain(
+            reports
+                .iter()
+                .map(|item| crate::view::inbox_item(s, session, item, Place::Dashboard, p)),
+        )
+        .collect();
+    if rows.is_empty() {
+        return None;
+    }
+    Some(
+        section(
+            target.key("dashboard-unread-reports"),
+            "Unread reports",
+            None,
+            p,
+        )
+        .label(format!("Unread reports, {}", reports.len()))
+        .child(group(rows, p)),
+    )
 }
 
 /// `SettingsGroup` (grouped, divided): `rounded-xl border border-border/60 bg-card/40`, each row
@@ -1496,7 +1554,7 @@ pub fn archive_dialog(s: &Shell, p: &Palette, height: f32) -> Option<El> {
         .child(text(action_title).key(dialog_key(target,action,"title")).role("heading")
             .font(rune::tok::TextStyle::new(20.0, 600.0).lh(27.5)).color(p.fg))
         .child(
-            text(match action { Upkeep::Archive => "Write the final handoff, keep every block's chat in the archive and kill the Rex session (if it is still there). This ends every block in it and is not undone. The effort moves to Archived in the sidebar, its chats still readable. Its worktrees, branches and config file stay on disk, listed below.", Upkeep::Sweep => "Clear finished work: retire done blocks, remove merged worktrees and branches, update checkouts.", Upkeep::Retire => "Close blocks that are done.", Upkeep::Doctor => "What is broken in this effort." })
+            text(match action { Upkeep::Archive => "Write the final handoff, keep every block's chat in the archive and kill the Rex session (if it is still there). This ends every block in it and is not undone. The effort moves to Settings → Archived, its chats still readable. Its worktrees, branches and config file stay on disk, listed below.", Upkeep::Sweep => "Clear finished work: retire done blocks, remove merged worktrees and branches, update checkouts.", Upkeep::Retire => "Close blocks that are done.", Upkeep::Doctor => "What is broken in this effort." })
                 .key(dialog_key(target,action,"description")).font(SM).color(p.muted).wrap(),
         );
     let frame = frame.child(header);
@@ -1767,10 +1825,13 @@ pub fn archive_dialog(s: &Shell, p: &Palette, height: f32) -> Option<El> {
     } else {
         action_title.to_owned()
     };
-    if let Some(Err(refusal)) = request
-        .as_ref()
-        .filter(|r| !matches!(r, Err(archive::Refusal::Reading)))
-    {
+    // A plan with nothing to do already says so; only a plan with work it cannot apply is an alert.
+    let nothing = plan_count == 0 && matches!(action, Upkeep::Sweep | Upkeep::Retire);
+    if let Some(Err(refusal)) = request.as_ref().filter(|r| match r {
+        Err(archive::Refusal::Reading) => false,
+        Err(archive::Refusal::Empty) => !nothing,
+        _ => true,
+    }) {
         panel = panel.child(
             text(refusal.text())
                 .key(dialog_key(target, action, "stale"))
@@ -2279,16 +2340,33 @@ fn upkeep_plan_view(
             } else {
                 p.fg
             };
+            // `flex-wrap gap-x-3 wrap-anywhere`: a reason too long to sit beside the name goes under
+            // it. The space is the name's margin, since a gap would also part the two lines.
+            let name = text(item.name.clone())
+                .font(SM_MEDIUM)
+                .color(color)
+                .wrap_anywhere()
+                .shrink();
+            let detail = item.detail.clone().map(|detail| {
+                text(detail)
+                    .font(XS)
+                    .color(p.muted)
+                    .wrap_anywhere()
+                    .shrink()
+            });
             row_el = row_el.child(
-                text(item.name.clone())
-                    .font(SM_MEDIUM)
-                    .color(color)
-                    .wrap()
-                    .shrink(),
+                row()
+                    .flex_wrap()
+                    .center_y()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .child(if detail.is_some() {
+                        name.mr(12.0)
+                    } else {
+                        name
+                    })
+                    .children(detail),
             );
-            if let Some(detail) = &item.detail {
-                row_el = row_el.child(text(detail.clone()).font(XS).color(p.muted).wrap().shrink());
-            }
             if index > 0 {
                 list = list.child(
                     row()

@@ -184,6 +184,17 @@ test("Finished works for an exact agent in an unconfigured plain Rex session", a
   assert.deepEqual(f.closes().map(args => args.at(-1)), [guarded.block]);
 });
 
+test("Finished follows a durable current DONE when the Rex state is blank and its Inbox item is gone", async t => {
+  const f = fixture(t);
+  f.setBlocks([f.worker(guarded.block, "DEV-77", "")]);
+  const at = "2026-12-16T05:00:00Z";
+  updateState(f.cfg, st => { advanceWork(st, guarded.block, at, "Completed this round"); });
+  assert.equal((await f.preview()).resources.length, 1, "durable DONE survives an absent action log and inbox");
+  updateState(f.cfg, st => { advanceWork(st, guarded.block, "2026-12-16T06:00:00Z"); });
+  assert.equal((await f.preview()).resources.length, 0, "new work makes its old report historical");
+  assert.deepEqual(f.closes(), []);
+});
+
 test("Sweep retains live workers and cleans only gone records when GitHub is unavailable", async t => {
   const f = fixture(t);
   f.cfg.pr_poll_seconds = 0;

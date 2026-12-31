@@ -412,6 +412,28 @@ fn settings_follow_the_hosts_capabilities_and_never_overwrite_a_newer_save() {
     });
     assert_eq!(value(&tree(&rt), &cap), "7", "the saved value stays");
 
+    // A save nobody confirmed is read back from the host, not sent again.
+    act(&mut rt, &cap, Action::Focus);
+    set_value(&mut rt, &cap, "14");
+    press(&mut rt, Key::Enter);
+    act(&mut rt, &local.key("cap-reset"), Action::Focus);
+    pump(&mut rt, "the unconfirmed save read again", |n| {
+        value(n, &cap) == "14"
+            && name(n, &problem)
+                .is_some_and(|t| t.starts_with("The host did not confirm this change."))
+    });
+    assert_eq!(writes(&log)[3..], [set("14")]);
+    act(&mut rt, &cap, Action::Focus);
+    set_value(&mut rt, &cap, "15");
+    press(&mut rt, Key::Enter);
+    act(&mut rt, &local.key("cap-reset"), Action::Focus);
+    pump(&mut rt, "a refusal's value read again", |n| {
+        value(n, &cap) == "15"
+            && name(n, &problem).is_some_and(|t| t.starts_with("Could not change"))
+            && node(n, &local.key("cap-elsewhere")).is_none()
+    });
+    assert_eq!(writes(&log)[4..], [set("15")]);
+
     // Reset removes this effort's own value.
     act(&mut rt, &local.key("cap-reset"), Action::Click);
     pump(&mut rt, "the reset", |n| value(n, &cap).is_empty());
@@ -872,4 +894,113 @@ fn settings_focus_stays_in_the_modal_and_returns_after_a_keyboard_close() {
         assert!(read(&mut rt, |s| s.settings.is_none()), "{at:?}");
         assert!(!ring(&rt), "{at:?}");
     }
+}
+
+/// A local engine whose discovery reply is this test's own process and the given fields.
+fn engine_with(rt: &mut Runtime<Shell>, result: Value) {
+    const RELAY: &str = r#"
+import json, sys
+print(json.dumps({"link": "up", "engine": "typescript", "version": 1}), flush=True)
+for line in sys.stdin:
+    frame = json.loads(line)
+    if frame.get("op") == "ping":
+        print(json.dumps({"id": frame["id"], "result": json.loads(sys.argv[1])}), flush=True)
+"#;
+    let argv = ["python3", "-c", RELAY, &result.to_string()].map(String::from);
+    rt.update(|s, _| {
+        s.connect(
+            vec![("local".into(), argv.to_vec())],
+            std::sync::Arc::new(|| {}),
+        );
+    });
+}
+
+#[test]
+fn about_names_the_preview_and_the_engine_that_answers() {
+    let mut rt = window_sized((1280.0, 800.0));
+    act(&mut rt, "settings", Action::Click);
+    act(&mut rt, "settings-section-about", Action::Click);
+    let nodes = tree(&rt);
+    assert_eq!(
+        name(&nodes, "about-preview-commit").unwrap(),
+        "Commit: Not recorded"
+    );
+    assert_eq!(
+        name(&nodes, "about-engine-status").unwrap(),
+        "Status: Not connected"
+    );
+
+    let revision = "0123456789abcdef0123456789abcdef01234567";
+    engine_with(
+        &mut rt,
+        json!({
+            "runtime": "typescript", "pid": std::process::id(),
+            "build": {"release": "0.1.3", "revision": revision},
+            "protocol": {"version": 1, "audiences": ["app"], "upkeepFinishedOnly": true, "operations": [
+                "portfolio", "board", "hosts.connections.read", "handoff.snapshot", "project.folders",
+                "archived.report", "window.run.lookup"
+            ]},
+        }),
+    );
+    let process = format!("(process {})", std::process::id());
+    pump(&mut rt, "the engine's own process", |n| {
+        name(n, "about-engine-path").is_some_and(|path| path.contains(&process))
+    });
+    let nodes = tree(&rt);
+    assert_eq!(
+        name(&nodes, "about-engine-commit").unwrap(),
+        format!("Commit: {revision}")
+    );
+    assert_eq!(
+        name(&nodes, "about-engine-version").unwrap(),
+        "Version: 0.1.3"
+    );
+    assert_eq!(
+        name(&nodes, "about-engine-status").unwrap(),
+        "Status: Has everything this preview uses"
+    );
+    assert!(node(&nodes, "local-owner-upgrade-needed").is_none());
+}
+
+#[test]
+fn an_engine_too_old_for_the_preview_is_told_apart_from_one_to_restart() {
+    let mut rt = window_sized((1280.0, 800.0));
+    // What 0.1.4-rc.3 answers: no build, and none of the newer operations.
+    engine_with(
+        &mut rt,
+        json!({
+            "runtime": "typescript", "pid": std::process::id(),
+            "protocol": {"version": 1, "operations": ["portfolio", "board"]},
+        }),
+    );
+    let fix = "Install the Effort build from the same commit as this preview.";
+    // The notice comes first without a fix, until this Mac says which Effort is installed.
+    pump(&mut rt, "the notice", |n| {
+        node(n, "local-owner-upgrade-needed").is_some()
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while read(&mut rt, |s| {
+        s.live.as_ref().unwrap().client.owner_found().is_none()
+    }) {
+        assert!(std::time::Instant::now() < deadline, "never looked");
+        rt.update(|s, tx| {
+            s.poll(0.0, tx);
+        });
+        std::thread::yield_now();
+    }
+    rt.frame(0.0);
+    let words = read(&mut rt, |s| {
+        let client = &s.live.as_ref().unwrap().client;
+        client.local_owner_upgrade().unwrap().message()
+    });
+    assert!(words.contains(fix), "{words}");
+    assert!(!words.contains("estart"), "{words}");
+    act(&mut rt, "settings", Action::Click);
+    act(&mut rt, "settings-section-about", Action::Click);
+    let nodes = tree(&rt);
+    assert!(name(&nodes, "about-engine-status").unwrap().contains(fix));
+    assert_eq!(
+        name(&nodes, "about-engine-commit").unwrap(),
+        "Commit: Not reported"
+    );
 }

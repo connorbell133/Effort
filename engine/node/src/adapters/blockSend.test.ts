@@ -20,6 +20,7 @@ function fixture(overrides: Partial<IO> = {}) {
     leadBinding: async () => assert.fail("terminal input requested a native binding"),
     recordedLog: async () => assert.fail("terminal input requested a transcript"),
     rex: async (...args) => { commands.push(args); },
+    guard: async () => {},
     changed: (...args) => { changes.push(args); },
     ...overrides,
   });
@@ -38,6 +39,51 @@ test("the main send handler types into the exact OpenCode lead and presses Enter
     assert.deepEqual(commands, [["send", "-b", block, "--", text], ["send-key", "-b", block, "enter"]]);
     assert.deepEqual(changes, [[effort, block]]);
   }
+});
+
+test("only an error before the input is attempted says nothing was sent", async () => {
+  const unlocked = { mark: async () => true, release: () => { throw Error("The lock file is gone."); } };
+  // Released after the text was typed: the send may have landed, so it is not a refusal.
+  const typed = fixture({ lockWork: async () => unlocked });
+  await assert.rejects(typed.send(effort, block, text, target), { name: "UnknownDelivery" });
+  assert.equal(typed.commands.length, 2);
+  const locked = fixture({ lockWork: async () => { throw Error("The block is no longer in Atlas."); } });
+  await assert.rejects(locked.send(effort, block, text, target), { name: "Error", message: "The block is no longer in Atlas." });
+  assert.deepEqual(locked.commands, []);
+});
+
+test("typing over someone's unsent text is refused before the work advances; a native send never asks", async t => {
+  const draft = { name: "Error", message: "Worker has unsent text at its prompt." };
+  let marked = false;
+  const overrides: Partial<IO> = {
+    guard: async (...args) => { assert.deepEqual(args.slice(0, 2), [effort, block]); throw Error(draft.message); },
+    lockWork: async () => ({ mark: async () => (marked = true), release: () => {} }),
+  };
+  const lead = fixture(overrides);
+  await assert.rejects(lead.send(effort, block, text, target), draft);
+  const worker = fixture({ ...overrides, recordedLog: async () => null });
+  await assert.rejects(worker.send(effort, block, text), draft);
+  assert.deepEqual([lead.commands, worker.commands, marked], [[], [], false]);
+
+  // A recorded Codex thread that its server does not hold is typed too, so the draft refuses it as well.
+  const server = harnessFor("codex")!.server!;
+  const native = t.mock.method(server, "send", async () => false);
+  const readiness = t.mock.method(server, "readiness", async (): Promise<"ready" | "notLoaded" | "unavailable"> => "notLoaded");
+  const codex = fixture({
+    ...overrides, foreground: async () => ({ argv0: "codex" }), recordedLog: async () => ({ kind: "codex", session: "thread-a" }),
+  });
+  await assert.rejects(codex.send(effort, block, text), draft);
+  readiness.mock.mockImplementation(async () => { throw Error("disconnected"); });
+  await assert.rejects(codex.send(effort, block, text), draft);
+  assert.deepEqual([codex.commands, marked], [[], false]);
+
+  // The harness's own server takes these, so the terminal's draft is left as it is.
+  native.mock.mockImplementation(async () => true);
+  readiness.mock.mockImplementation(async () => "ready" as const);
+  await codex.send(effort, block, text);
+  const binding = { ...target, session: "thread-a", kind: "codex" } as const;
+  await fixture({ ...overrides, leadBinding: async () => binding }).send(effort, block, text, binding);
+  assert.deepEqual([codex.commands, marked], [[], true]);
 });
 
 test("a stale, unowned or differently occupied terminal rejects before either Rex command", async () => {
@@ -164,6 +210,7 @@ test("unbound input checks its thread after the work lock and before dispatch", 
       return { mark: async () => { thread = "thread-after"; return true; }, release: () => { locked = false; } };
     },
   });
+  t.mock.method(harnessFor("codex")!.server!, "readiness", async () => "ready" as const);
   const native = t.mock.method(harnessFor("codex")!.server!, "send", async () => assert.fail("a stale thread received the message"));
   await assert.rejects(send(effort, block, text), /conversation changed/);
   assert.deepEqual(observed, ["thread-before", "thread-after"]);

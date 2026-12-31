@@ -16,7 +16,7 @@ import { memo, type CSSProperties, type KeyboardEvent, type MouseEvent } from "r
 
 import type { ActivityBlock, Block, InboxItem } from "../../shared/effort";
 import { isBurst, rowPr } from "../../lib/blocks";
-import { blockStatus } from "../../shared/blockStatus";
+import { blockStatus, STATUS_LABEL } from "../../shared/blockStatus";
 import { blockChip } from "../../shared/checkoutMap";
 import { sentAt, useSeenVersion, visitedAt } from "../../lib/blockSeen";
 import { sentPending, unreadCompletion } from "../../lib/blockSeen.logic";
@@ -44,16 +44,16 @@ type TopStatus = { label: string; icon: keyof typeof TOP_STATUS_ICONS; className
 
 /**
  * The block's status (shared/blockStatus, the same one every view reads) → t3code's run status pill. `needsYou` is an
- * actionable inbox item for it (see `needsYou` in Sidebar.logic). Idle shows nothing, and so does finished work you
- * have read: Done or Accepted, with its report seen.
+ * actionable inbox item for it (see `needsYou` in Sidebar.logic). Idle and read Done or Accepted return no icon;
+ * sidebar rows still spell those states out.
  */
 export function useBlockTopStatus(block: RowBlock, needsYou = false, report?: InboxItem): TopStatus | null {
   const gt = useGT();
   useSeenVersion();
   const status = blockStatus(block, { asks: needsYou, reported: !!report });
-  // You just sent it something: working, before Rex says so.
-  if (sentPending(block.since, sentAt(block.id), Date.now()))
-    return { label: gt({ context: "thread status" })`Working`, icon: "working", className: "text-info-foreground" };
+  // A just-sent message is pending until Rex actually reports work, and never hides a question.
+  if (sentPending(block.since, sentAt(block.id), Date.now(), status))
+    return { label: gt({ context: "thread status" })`Sent`, icon: "working", className: "text-info-foreground" };
   switch (status) {
     case "needs-you":
       return { label: gt`Needs you`, icon: "input", className: "text-warning-foreground" };
@@ -99,8 +99,16 @@ type SidebarThreadRowProps = {
 
 export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowProps) {
   const { block } = props;
+  const gt = useGT();
   const topStatus = useBlockTopStatus(block, props.needsYou, props.report);
-  const shouldRecede = ((block.state === "idle" && !props.needsYou) || !!props.receded) && !props.isActive;
+  const workerStatus = blockStatus(block, { asks: !!props.needsYou, reported: !!props.report });
+  const sent = topStatus?.icon === "working" && workerStatus !== "working";
+  const statusLabel = topStatus?.icon === "done" ? STATUS_LABEL[workerStatus]
+    : topStatus?.label ?? STATUS_LABEL[workerStatus];
+  const statusDetail = sent ? gt`Sent · awaiting worker status`
+    : workerStatus === "idle" ? gt`Idle · no completion reported`
+    : topStatus?.icon === "done" ? `${statusLabel} · ${topStatus.label}` : statusLabel;
+  const shouldRecede = ((block.state === "idle" && !props.needsYou && !sent) || !!props.receded) && !props.isActive;
   const rowSurfaceClassName = cn(
     "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-md text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
     props.isActive
@@ -114,7 +122,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const title = (
     <span
       className={cn(
-        "min-w-0 flex-1 truncate text-start text-sm transition-opacity motion-reduce:transition-none",
+        "min-w-12 flex-1 truncate text-start text-sm transition-opacity motion-reduce:transition-none",
         shouldRecede ? "font-normal" : "font-medium",
         shouldRecede &&
           "text-foreground/75 group-hover/sidebar-row:text-foreground group-focus-visible/sidebar-row:text-foreground",
@@ -149,8 +157,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         data-sidebar-parent={props.navigationParent}
         aria-current={props.isActive ? "page" : undefined}
         aria-selected={props.selected || undefined}
-        aria-label={`${block.name}${props.ownerLabel ? `, ${props.ownerLabel}` : ""}${harness ? `, ${harness}` : ""}${topStatus ? `, ${topStatus.label}` : ""}${prLabel ? `, ${prLabel}` : ""}${checkoutLabel ? `, ${checkoutLabel}` : ""}`}
-        title={[block.name, props.ownerLabel, harness, block.now || block.task, prLabel, checkoutLabel].filter(Boolean).join(" · ")}
+        aria-label={`${block.name}${props.ownerLabel ? `, ${props.ownerLabel}` : ""}${harness ? `, ${harness}` : ""}, ${statusDetail}${prLabel ? `, ${prLabel}` : ""}${checkoutLabel ? `, ${checkoutLabel}` : ""}`}
+        title={[block.name, props.ownerLabel, harness, statusDetail, block.now || block.task, prLabel, checkoutLabel].filter(Boolean).join(" · ")}
         data-testid="sidebar-row-folder"
         className={cn(rowSurfaceClassName, "flex h-9 items-center gap-2.5 px-2.5 ps-(--row-start) [-webkit-touch-callout:none]")}
         // Lines titles up with the folder name, past its chevron and icon; each nesting level indents once more.
@@ -171,28 +179,24 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         {title}
         <span
           className={cn(
-            "relative ml-auto flex h-6 shrink-0 items-center justify-end gap-1.5 text-xs tabular-nums text-sidebar-muted-foreground",
+            "relative ml-auto flex h-6 min-w-0 shrink items-center justify-end gap-1.5 overflow-hidden text-xs tabular-nums text-sidebar-muted-foreground",
             // the ⋯ button takes this place while the row is hovered
             actions.length > 0 && "pointer-fine:group-hover/block-row:invisible pointer-fine:group-has-data-popup-open/block-row:invisible",
           )}
         >
-          {props.ownerLabel ? <span className="max-w-24 truncate">{props.ownerLabel}</span> : null}
-          {burst && !harness && !props.ownerLabel ? <span className="max-w-16 truncate">{block.profile}</span> : null}
-          {pr ? <span className={cn("font-mono", status?.color)}>#{pr.n}</span> : null}
-          {!burst && !!block.ports?.length ? <span className="font-mono">:{block.ports.join(" :")}</span> : null}
+          {props.ownerLabel ? <span className="min-w-0 max-w-24 truncate">{props.ownerLabel}</span> : null}
+          {burst && !harness && !props.ownerLabel ? <span className="min-w-0 max-w-16 truncate">{block.profile}</span> : null}
+          {pr ? <span className={cn("min-w-0 truncate font-mono", status?.color)}>#{pr.n}</span> : null}
+          {!burst && !!block.ports?.length ? <span className="min-w-0 truncate font-mono">:{block.ports.join(" :")}</span> : null}
           {harness && block.harness ? (
             <span title={harness} className="inline-flex shrink-0 text-sidebar-muted-foreground/65 [&>svg]:fill-current">
               <HarnessIcon harness={block.harness} className="size-3" />
             </span>
           ) : null}
-          {topStatus ? (
-            <span title={topStatus.label} className={cn("inline-flex", topStatus.className)}>
-              <TopStatusIcon
-                icon={topStatus.icon}
-                className={cn("size-3", topStatus.icon === "working" && "animate-[spin_3s_linear_infinite]")}
-              />
-            </span>
-          ) : null}
+          <span title={statusDetail} className={cn("inline-flex shrink-0 items-center gap-1 whitespace-nowrap", topStatus?.className)}>
+            {topStatus ? <TopStatusIcon icon={topStatus.icon} className={cn("size-3", topStatus.icon === "working" && "animate-[spin_3s_linear_infinite]")} /> : null}
+            {statusLabel}
+          </span>
         </span>
       </div>
       </RowContextMenu>

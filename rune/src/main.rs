@@ -1,7 +1,9 @@
 #![forbid(unsafe_code)]
 
+mod approvals;
 mod archived_chat;
 mod changes;
+mod closed_worker;
 mod code_block;
 mod components;
 mod composer;
@@ -21,6 +23,7 @@ mod provision;
 mod route;
 mod settings;
 mod sidebar;
+mod start;
 mod terminal;
 mod theme;
 mod tool_rows;
@@ -28,6 +31,8 @@ mod transcript_markdown;
 mod transcript_rows;
 mod transcript_view;
 mod view;
+mod wake;
+mod work_review;
 mod worker_actions;
 
 use std::collections::HashMap;
@@ -72,10 +77,16 @@ pub struct Shell {
     changes: changes::Changes,
     /// Inbox marks and filters, and what this window sent.
     operator: operator::Operator,
+    /// Rejections being written on completion reports.
+    reviews: work_review::Reviews,
+    /// What the open worker's harness asks and writes now, and the answers given here.
+    asking: approvals::Asking,
     /// Inbox items shown as macOS notifications, and their clicks.
     notes: integrations::notes::Notes,
     /// The files attached to each draft, sent with it.
     attachments: HashMap<Target, Vec<integrations::attachments::Attachment>>,
+    /// The composer a drag of files is over.
+    drop_over: Option<Target>,
     /// The composer's mic: the installed app's transcriber and the recording.
     mic: integrations::mic::Mic,
     /// Each session's dashboard: Boards by host and effort, folds and the archive preview.
@@ -142,8 +153,11 @@ impl Shell {
             live_files: Default::default(),
             changes: changes::Changes::default(),
             operator: operator::Operator::default(),
+            reviews: Default::default(),
+            asking: Default::default(),
             notes: Default::default(),
             attachments: HashMap::new(),
+            drop_over: None,
             mic: Default::default(),
             dashboard: dashboard::Dashboard::from_fixture(),
             settings: None,
@@ -202,9 +216,15 @@ impl Shell {
             .filter(|t| t.worker.is_some() && Some(*t) != staying)
             .cloned()
         {
+            // Pages read back go when it is left, and its offset with them.
+            let paged = self
+                .live
+                .as_ref()
+                .and_then(|live| live.transcript_pages.get(&left))
+                .is_some_and(|page| page.records.len() > engine::conversation::TRANSCRIPT_PAGE);
             tx.read_scroll_offset(left.key("transcript"), move |s: &mut Shell, at, _| {
                 // A transcript left at its end reopens there and keeps following new output.
-                match at.filter(|at| at.offset[1] < at.max[1] - 1.0) {
+                match at.filter(|at| !paged && at.offset[1] < at.max[1] - 1.0) {
                     Some(at) => s.scroll.insert(left, at.offset[1]),
                     None => s.scroll.remove(&left),
                 };
@@ -249,7 +269,7 @@ impl Shell {
             self.sidebar.scope_menu = false;
             self.sidebar.bursts_menu = None;
             if let Selection::Project(project, _) | Selection::NewEffort(Some(project)) = &to {
-                self.sidebar.scope = Some(crate::sidebar::Scope::Project {
+                self.sidebar.choose_scope(crate::sidebar::Scope::Project {
                     host: project.host.clone(),
                     key: project.key.clone(),
                 });
@@ -311,13 +331,25 @@ impl Shell {
             .filter(|t| t.worker.is_some())
             .cloned()
         {
-            self.drafts.entry(open.clone()).or_default();
-            if let (Some(session), Some(worker)) =
-                (self.nav.session(&open.host, &open.session), &open.worker)
-            {
-                self.operator.visit(session, worker);
-            }
+            self.drafts.entry(open).or_default();
+            self.visit_open();
         }
+    }
+}
+
+impl Shell {
+    /// What the installed Effort app runs for this window besides the engine.
+    fn use_installed_helpers(&mut self, owner: &[String], wake: rune::Waker) {
+        self.terminal.core.helper =
+            engine::transport::terminal_helper().map(|argv| terminal::core::Helper {
+                argv,
+                owner: Some(owner.to_vec()),
+            });
+        self.open_rex.enable(
+            engine::transport::worker_actions_helper(),
+            owner.to_vec(),
+            wake,
+        );
     }
 }
 
@@ -365,18 +397,10 @@ fn shell() -> AppSpec<Shell> {
                 let staged_names: Vec<_> = staged.iter().map(|(host, _)| host.clone()).collect();
                 hosts.extend(staged);
                 s.terminal.core.wake = Some(wake.clone());
-                s.terminal.core.helper =
-                    engine::transport::terminal_helper().map(|argv| terminal::core::Helper {
-                        argv,
-                        owner: Some(owner.clone()),
-                    });
-                s.open_rex.enable(
-                    engine::transport::worker_actions_helper(),
-                    owner,
-                    wake.clone(),
-                );
-                s.connect(hosts, wake);
+                s.use_installed_helpers(&owner, wake.clone());
+                s.connect(hosts, wake.clone());
                 if let Some(live) = &mut s.live {
+                    live.installed = Some(wake);
                     if let Some(launcher) = launcher {
                         live.connection_editor = Some(Default::default());
                         live.client.manage_peers(
@@ -390,6 +414,7 @@ fn shell() -> AppSpec<Shell> {
             }
         }),
         poll: Some(|s, now, tx| {
+            s.save_sidebar_view();
             s.poll_appearance(now, tx)
                 | s.follow_launch_link(tx)
                 | s.open_clicked(tx)
@@ -420,11 +445,20 @@ fn shell() -> AppSpec<Shell> {
 
 fn app() -> rune::App<Shell> {
     // Keep AppKit's standard titled window above the content, including native controls and drag behavior.
-    rune::App::new(shell()).chrome(rune::Chrome {
-        full_size_content: false,
-        ..rune::Chrome::DEFAULT
-    })
+    rune::App::new(shell())
+        .chrome(rune::Chrome {
+            full_size_content: false,
+            ..rune::Chrome::DEFAULT
+        })
+        // As Electron's `window-all-closed` on a Mac: closing the window hides it with its drafts
+        // and connections. The Dock icon shows it again; Cmd-Q and the Dock's Quit still quit.
+        .keep_running()
+        // A window nobody can see does not go on listening.
+        .on_close(|s, _| s.mic.cancel())
 }
+
+/// The running app's window, for a notification click to show.
+static WINDOW: std::sync::OnceLock<rune::AppHandle<Shell>> = std::sync::OnceLock::new();
 
 fn main() {
     let mut args = std::env::args_os().skip(1);
@@ -436,7 +470,9 @@ fn main() {
     }
     // Rune handles windowed launch and headless CLI flags from the same app specification.
     // Chromium's page text, which Effort's renderer is, measures closest to unsmoothed glyphs.
-    app().font_smoothing(rune::FontSmoothing::Off).run();
+    let app = app().font_smoothing(rune::FontSmoothing::Off);
+    let _ = WINDOW.set(app.handle());
+    app.run();
 }
 
 #[cfg(test)]

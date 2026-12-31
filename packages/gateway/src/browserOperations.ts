@@ -23,7 +23,8 @@ type BurstOptions = Omit<BurstParams, "effort" | "requestId" | "task"> & { reque
 const scope = (effort: string, global?: boolean): EngineParams<"settings.unset">["scope"] =>
   global ? { kind: "global" } : { kind: "effort", effort };
 
-export function browserSdkHandlers(client: Client, changed: () => void, setupAttempt?: ProvisioningJournal, probe: RunProbe = runProbe) {
+export function browserSdkHandlers(client: Client, changed: () => void, setupAttempt?: ProvisioningJournal, probe: RunProbe = runProbe,
+  blockChanged: (block: string) => void = () => {}) {
   const launches = managedLaunches((...args) => client.requestEngine(...args), randomUUID);
   const reserveSetup: ProvisioningJournal = setupAttempt ?? (() => { throw Error("The gateway setup recovery journal is unavailable."); });
   type Inventory = { effort: string; archived: Set<string>; live: Set<string> };
@@ -112,6 +113,41 @@ export function browserSdkHandlers(client: Client, changed: () => void, setupAtt
     return null;
   }
 
+  // Blocks read on the current engine connection, told to read again when that connection is replaced. The engine
+  // holds one watch for each, up to the same 64, and closes them with the connection.
+  let watching: { generation: symbol; blocks: Set<string> } | undefined;
+  // A turn being written changes its file many times a second: at most one event each 250 ms, as the desktop sends.
+  const changing = new Map<string, ReturnType<typeof setTimeout>>();
+  function transcriptChanged(block: string) {
+    if (changing.has(block)) return;
+    changing.set(block, setTimeout(() => { changing.delete(block); blockChanged(block); }, 250).unref());
+  }
+  /** The transcript page, watched as the desktop app's own is (desktopTranscript.ts): each later change is a `{block}` event. */
+  async function watchedSlice(effort: string, block: string, query?: TranscriptQuery): Promise<TranscriptSlice> {
+    const owner = await client.ownerLink();
+    if (!owner.operations.includes("transcript.slice")) return client.requestEngine("terminal.history", { effort, block, query });
+    if (watching?.generation !== owner.generation) {
+      const blocks = new Set<string>();
+      watching = { generation: owner.generation, blocks };
+      owner.subscribeTranscript({
+        changed: event => { if (blocks.has(event.block)) transcriptChanged(event.block); },
+        disconnected() {
+          // The next connection watches nothing until each block is read again.
+          const off = client.subscribe({ onConnectionState: state => {
+            if (state === "disconnected") return;
+            if (state === "ready") off();
+            blocks.forEach(transcriptChanged);
+          } });
+        },
+      });
+    }
+    const { blocks } = watching;
+    blocks.delete(block);
+    if (blocks.size >= 64) blocks.delete(blocks.values().next().value!);
+    blocks.add(block);
+    return owner.requestEngine("transcript.slice", { effort, block, query });
+  }
+
   const portfolio = () => client.requestEngine("portfolio", {});
   const read = (operation: "handoff" | "profiles" | "notes") => (effort: string) =>
     client.requestEngine(operation, { effort });
@@ -129,8 +165,10 @@ export function browserSdkHandlers(client: Client, changed: () => void, setupAtt
       return null;
     }
   };
-  const previewUpkeep = (effort: string, action: UpkeepAction, skip?: string[]) =>
-    client.requestEngine("upkeep.preview", { effort, action, ...(skip?.length ? { skip } : {}) }, undefined, upkeepTimeout);
+  const upkeepRequest = (effort: string, action: UpkeepAction, skip?: string[], block?: string): UpkeepRequest =>
+    ({ effort, action, ...(skip?.length ? { skip } : {}), ...(block === undefined ? {} : { block, exactBlock: true }) });
+  const previewUpkeep = (effort: string, action: UpkeepAction, skip?: string[], block?: string) =>
+    client.requestEngine("upkeep.preview", upkeepRequest(effort, action, skip, block), undefined, upkeepTimeout);
   async function applyUpkeep(params: UpkeepRequest, expected?: UpkeepSelection[]) {
     const result = await client.requestEngine("upkeep.apply", { ...params, expected }, undefined, upkeepTimeout);
     changed();
@@ -203,7 +241,7 @@ export function browserSdkHandlers(client: Client, changed: () => void, setupAtt
       const effort = await transcriptOwner(target);
       if (effort === undefined) throw new NotFoundError("No configured effort owns block " + target + " on this host.");
       if (effort === null) return { log: "", rev: 0, total: 0, start: 0, messages: [], changed: [] } satisfies TranscriptSlice;
-      return client.requestEngine("terminal.history", { effort, block: target, query });
+      return watchedSlice(effort, target, query);
     },
     poll: async (effort?: string) => { await client.requestEngine("poll", { effort }); },
     operationLookup: (effort: string, requestId: string) => launches.lookup(effort, requestId),
@@ -216,8 +254,8 @@ export function browserSdkHandlers(client: Client, changed: () => void, setupAtt
       if (result.status !== "delivered") throw Error(result.message ?? "The engine did not confirm delivery. Check the block before retrying.");
     },
     upkeepPreview: previewUpkeep,
-    upkeepApply: (effort: string, action: UpkeepAction, expected: UpkeepSelection[], skip?: string[]) =>
-      applyUpkeep({ effort, action, ...(skip?.length ? { skip } : {}) }, expected),
+    upkeepApply: (effort: string, action: UpkeepAction, expected: UpkeepSelection[], skip?: string[], block?: string) =>
+      applyUpkeep(upkeepRequest(effort, action, skip, block), expected),
     sweep: async (effort: string, _dry: true, skip?: string[]) => (await previewUpkeep(effort, "sweep", skip)).lines,
     retire: async (effort: string) => (await previewUpkeep(effort, "retire")).lines,
     closeEffort: async (effort: string) => (await previewUpkeep(effort, "close")).lines,

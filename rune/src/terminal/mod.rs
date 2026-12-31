@@ -87,7 +87,10 @@ impl Shell {
 
     /// Whether `target`'s conversation shows its terminal now.
     pub fn terminal_shown(&self, target: &Target) -> bool {
-        self.terminal.chosen.contains(target) && self.terminal_offer(target) != Offer::Hidden
+        self.terminal.chosen.contains(target)
+            && self.terminal_offer(target) != Offer::Hidden
+            // `ChatView` returns to the conversation, as history, when the host goes away.
+            && !self.nav.away(&target.host)
     }
 
     /// Chat or Terminal for `target`, as the toggle's buttons choose. Chat retires the attachment
@@ -138,9 +141,9 @@ impl Shell {
             .open_target()
             .filter(|t| t.worker.is_some() && self.terminal_shown(t))
             .cloned();
-        // The attached worker's own offer changed (its host went away), not the navigation.
+        // The attached worker's own offer changed (its host went away), not the navigation. Its
+        // helper may have failed first, on the same loss, so an attachment need not be left.
         if let Some(t) = self.terminal.target.clone()
-            && self.terminal.core.token().is_some()
             && self.terminal.chosen.contains(&t)
             && self.terminal_offer(&t) != Offer::Ready
         {

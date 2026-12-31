@@ -1,5 +1,6 @@
 import type { CommittedConnection } from "./committedConnections.ts";
 import type { CreatedEffort, HostStatus, RoutedEvent, RoutedSummary } from "./wireTypes.ts";
+import { BadRequest } from "./badRequest.ts";
 import { checkHostUrl, parseHosts, type HostConfig } from "./hostAddress.ts";
 import { callHost, hostOf, validHostName } from "./hostIds.ts";
 import { PENDING, type Handlers } from "./bridgePolicy.ts";
@@ -167,6 +168,9 @@ export function routeHosts<T extends Handlers>(local: T, opts: RouterOptions) {
   const route = (method: string) => async (...args: unknown[]) => {
     const host = target(method, args);
     if (host === "local") return local[method]!(...args);
+    // An older host ignores the block, and would act on every finished one.
+    if (args[({ upkeepPreview: 3, upkeepApply: 4 } as Record<string, number>)[method] ?? -1] !== undefined)
+      throw new BadRequest("Retiring one block is available only on that block's own host.");
     const connection = on(host);
     const value = await connection.call(method, args);
     if (method === "board" && connections.get(host) !== connection) return null;

@@ -63,9 +63,9 @@ echo complete > "$image"
 
 
 class RunePreviewDiskImage(unittest.TestCase):
-    def package(self, failures=0, relay=True, bundle_fails=False, worker_helper=True, worker_bundle_fails=False, **signing):
+    def package(self, failures=0, relay=True, change=None, inside=False, bundle_fails=False, worker_helper=True, worker_bundle_fails=False, **signing):
         with tempfile.TemporaryDirectory() as tmp:
-            repo = Path(tmp)
+            repo = Path(tmp) / "around/checkout" if inside else Path(tmp)
             shutil.copytree(ROOT / "rune/scripts/preview", repo / "rune/scripts/preview")
             (repo / "rune/scripts/terminal").mkdir()
             shutil.copy(ROOT / "rune/scripts/terminal/bundle.mjs", repo / "rune/scripts/terminal/bundle.mjs")
@@ -84,6 +84,14 @@ class RunePreviewDiskImage(unittest.TestCase):
             for name, body in TOOLS.items():
                 (repo / "bin" / name).write_text(f"#!/usr/bin/env bash\n{body}\n")
                 (repo / "bin" / name).chmod(0o755)
+            git = ["git", "-c", "user.name=Package", "-c", "user.email=package@example.invalid"]
+            (repo / ".gitignore").write_text("/rune/target/\n/rune/dist/\n")
+            for command in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "source"]):
+                subprocess.run([*git, *command], cwd=repo.parent if inside else repo, check=True)
+            self.revision = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+            if change:
+                (repo / change).parent.mkdir(parents=True, exist_ok=True)
+                (repo / change).write_text("not committed")
             tries = repo / "tries"
             env = {"PATH": f"{repo / 'bin'}:/usr/bin:/bin", "TRIES": str(tries), "FAILURES": str(failures),
                    "XCRUN": str(repo / "xcrun.log"), "BUNDLER": str(repo / "bundler.log"), **signing}
@@ -95,6 +103,9 @@ class RunePreviewDiskImage(unittest.TestCase):
                 ["bash", str(repo / "rune/scripts/preview/package.sh")],
                 env=env, capture_output=True, text=True, timeout=60,
             )
+            self.images = sorted(p.name for p in (repo / "rune/dist").glob("*.dmg"))
+            plist = repo / "rune/dist/Effort Rune Preview.app/Contents/Info.plist"
+            self.plist = plist.read_text() if plist.exists() else ""
             log = repo / "xcrun.log"
             self.xcrun = log.read_text().splitlines() if log.exists() else []
             bundled = repo / "rune/dist/Effort Rune Preview.app/Contents/Resources/host-relay.mjs"
@@ -116,7 +127,28 @@ class RunePreviewDiskImage(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(tries, 2)
         self.assertIn("hdiutil create failed (try 1 of 3, exit 1): Resource busy", result.stderr)
-        self.assertEqual(result.stdout.strip(), "complete")
+        self.assertEqual(result.stdout.splitlines(), [f"built from commit {self.revision}", "complete"])
+        self.assertEqual(self.images, [self.image()])
+
+    def image(self, dirty=""):
+        return f"Effort-Rune-Preview-1.2.3-{self.revision[:12]}{dirty}-arm64.dmg"
+
+    def test_names_the_commit_and_marks_what_it_does_not_cover(self):
+        # The untracked files the test itself adds (bin/, tries) are not in the package.
+        for change, dirty in ((None, ""), ("notes.txt", ""), ("LICENSE", "-dirty"), ("rune/src/new.rs", "-dirty"),
+                              ("packages/ui/src/new.ts", "-dirty")):
+            with self.subTest(change):
+                result, _ = self.package(change=change)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"built from commit {self.revision}{dirty}\n", result.stdout)
+                self.assertEqual(self.images, [self.image(dirty)])
+                self.assertIn(f"<key>EffortSourceRevision</key><string>{self.revision}{dirty}</string>", self.plist)
+
+    def test_refuses_to_borrow_the_commit_of_a_repository_around_it(self):
+        result, tries = self.package(inside=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((tries, self.images), (0, []))
+        self.assertIn("is not a checkout of its own", result.stderr)
 
     def test_bundles_the_host_relay_and_stops_without_it(self):
         result, _ = self.package()
@@ -167,8 +199,8 @@ class RunePreviewDiskImage(unittest.TestCase):
     def test_staples_and_checksums_an_accepted_dmg(self):
         result = self.notarized_package("Accepted")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), "complete")
-        self.assertIn("stapler staple dist/Effort-Rune-Preview-1.2.3-arm64.dmg", self.xcrun)
+        self.assertEqual(result.stdout.splitlines()[-1], "complete")
+        self.assertIn(f"stapler staple dist/{self.image()}", self.xcrun)
 
     def test_stops_when_dmg_notarization_fails(self):
         # Rejected: notarytool exits 0 with another status. Error: notarytool itself fails.
@@ -177,7 +209,7 @@ class RunePreviewDiskImage(unittest.TestCase):
                 result = self.notarized_package(status)
                 self.assertNotEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout, "")
-                self.assertNotIn("stapler staple dist/Effort-Rune-Preview-1.2.3-arm64.dmg", self.xcrun)
+                self.assertNotIn(f"stapler staple dist/{self.image()}", self.xcrun)
 
 
 class DiskImageAttach(unittest.TestCase):

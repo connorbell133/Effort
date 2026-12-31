@@ -38,6 +38,7 @@
         "role": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/role" },
         "needsLeadCheck": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/needsLeadCheck" },
         "state": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/state" },
+        "reported_done": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/reported_done" },
         "folder": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/folder" },
         "placed": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/placed" },
         "host": { "$ref": "operations-v1.schema.json#/$defs/boardBlock/properties/host" },

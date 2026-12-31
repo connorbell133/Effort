@@ -5,12 +5,14 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
-use rune::{El, LocalTime, Tx, col};
+use rune::{El, LiveRegion, LocalTime, Tx, col, row, text};
 use serde_json::Value;
 
 use crate::Shell;
-use crate::model::{Author, HostState, Line, Session, Target, Worker};
-use crate::theme::{APP_SCROLLBAR_W, Palette};
+use crate::components::small_button;
+use crate::engine::{Earlier, Update};
+use crate::model::{Author, HostState, Line, Session, Target, Worker, item_key};
+use crate::theme::{self, APP_SCROLLBAR_W, Palette};
 use crate::transcript_rows::{
     ControlTarget, Kind, Message, Timeline, Width, placement,
     presentation::{self, Press, Prose},
@@ -71,6 +73,120 @@ pub fn watch_scrollbar(el: El, target: &Target) -> El {
     })
 }
 
+/// How near the top a scroll back reads the page before (`EARLIER_PX`).
+const EARLIER_PT: f32 = 600.0;
+
+fn read_earlier(s: &mut Shell) {
+    if let Some(live) = &mut s.live {
+        let updates = live.client.read_earlier();
+        s.apply(updates);
+    }
+}
+
+/// Reads the page before as the reader nears the top, and holds what they see when messages
+/// above it come or go. A page that failed waits for its button.
+pub fn read_back(log: El) -> El {
+    log.scroll_anchor()
+        .on_near_top_if(EARLIER_PT, |s: &mut Shell, near| {
+            let offered = s
+                .nav
+                .open_target()
+                .zip(s.live.as_ref())
+                .is_some_and(|(open, live)| live.client.earlier(open) == Some(Earlier::Offered));
+            if near && offered {
+                read_earlier(s);
+            }
+            near && offered
+        })
+}
+
+/// Before a page lands above the open conversation: its first message stays where it shows. The
+/// viewport's own anchor holds only once it is scrolled off its top.
+pub fn hold_reading(s: &Shell, updates: &[Update], tx: &mut Tx) {
+    let Some((open, live)) = s.nav.open_target().zip(s.live.as_ref()) else {
+        return;
+    };
+    let Some(held) = live.transcript_pages.get(open) else {
+        return;
+    };
+    let grew = updates.iter().any(|update| {
+        matches!(update, Update::Transcript { target, page, .. }
+            if target == open && page.start < held.start)
+    });
+    let first = held.records.iter().find_map(|record| {
+        let prose =
+            record["role"] == "assistant" || record["role"] == "user" && record["sender"].is_null();
+        record["id"].as_str().filter(|id| prose && !id.is_empty())
+    });
+    if let Some(id) = first.filter(|_| grew) {
+        tx.keep_on_screen(format!("{}:row", item_key("message", open, id)));
+    }
+}
+
+/// The top of the conversation: a way to the messages before it, or where it starts
+/// (`historyMarker`).
+pub fn earlier(s: &Shell, target: &Target, worker: &Worker, p: &Palette) -> Option<El> {
+    let live = s.live.as_ref()?;
+    let line = |what: &'static str| text(what).font(theme::XS).color(p.muted).wrap();
+    let top = row()
+        .key(target.key("transcript-top"))
+        .justify_center()
+        .center_y()
+        .gap(8.0)
+        .pb(16.0)
+        .no_scroll_anchor();
+    let Some(state) = live.client.earlier(target) else {
+        let page = live.transcript_pages.get(target)?;
+        let first = page
+            .records
+            .iter()
+            .find(|m| matches!(m["role"].as_str(), Some("user" | "assistant")));
+        if !page.whole || page.records.is_empty() {
+            return None;
+        }
+        let what = if first.is_some_and(|m| m["role"] == "user") {
+            "Start of the conversation"
+        } else {
+            "Earlier history isn’t available"
+        };
+        return Some(top.child(line(what).key(target.key("transcript-start"))));
+    };
+    let (status, action) = match state {
+        Earlier::Offered => (None, Some("Earlier messages")),
+        Earlier::Loading => (Some("Loading earlier messages…"), None),
+        Earlier::Failed => (
+            Some("Earlier messages could not be read."),
+            Some("Try again"),
+        ),
+    };
+    let mut top = top.min_h(24.0 + 16.0);
+    if let Some(status) = status {
+        top = top.child(
+            line(status)
+                .key(target.key("transcript-earlier-status"))
+                .role("status")
+                .label(status)
+                .live_region(LiveRegion::Polite),
+        );
+    }
+    if let Some(action) = action {
+        top = top.child(
+            small_button(
+                target.key("transcript-earlier"),
+                action,
+                format!(
+                    "Reads the messages before these in the conversation with {}.",
+                    worker.name
+                ),
+                None,
+                p,
+            )
+            .on_press(|s: &mut Shell, _: &mut Tx| read_earlier(s)),
+        );
+    }
+    Some(top)
+}
+
 fn records<'a>(s: &'a Shell, target: &Target) -> Option<Cow<'a, [Value]>> {
     let live = s.live.as_ref()?;
     let page = live.transcript_pages.get(target)?;
@@ -126,14 +242,14 @@ fn available_targets(s: &Shell) -> HashSet<Target> {
 }
 
 fn activate(s: &mut Shell, event: ControlTarget, tx: &mut Tx) {
-    if s.nav.open_target() != Some(&event.scope)
+    if s.nav.read_worker(&event.scope).is_none()
         || event.generation != s.transcript_controls.generation
-        || s.terminal_shown(&event.scope)
+        || s.nav.open_target() == Some(&event.scope) && s.terminal_shown(&event.scope)
         || s.settings.is_some()
     {
         return;
     }
-    let Some(worker) = s.nav.worker(&event.scope) else {
+    let Some(worker) = s.nav.read_worker(&event.scope) else {
         return;
     };
     let records = records(s, &event.scope);
@@ -152,7 +268,7 @@ fn activate(s: &mut Shell, event: ControlTarget, tx: &mut Tx) {
     {
         tx.copy_then(copy.text.to_owned(), move |s: &mut Shell, result, tx| {
             if result.is_ok()
-                && s.nav.open_target() == Some(&event.scope)
+                && s.nav.read_worker(&event.scope).is_some()
                 && s.transcript_controls.generation == event.generation
             {
                 s.transcript_controls

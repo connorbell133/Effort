@@ -632,7 +632,11 @@ function recordAction(cfg: Bag, action: string, fields: Bag, workRecorded: boole
     item.at = new Date().toISOString();
     if (action === "ask") return append();
     const done = action === "done" ? String(item.text ?? "") : undefined;
-    const fresh = updateState(cfg, (st) => advanceWork(st, worked, item.at, done));
+    const fresh = updateState(cfg, (st) => {
+      // The same words after the block worked again report the new work. A marker still on screen does not.
+      if (done !== undefined && fields.via !== "screen" && reportSuperseded(st, worked)) advanceWork(st, worked, item.at);
+      return advanceWork(st, worked, item.at, done);
+    });
     return fresh ? append() : JSON.stringify(item);
   };
   return workLocked ? recordWork() : withLock(workLockPath(cfg, worked), recordWork);
@@ -651,6 +655,15 @@ export function workLockPath(cfg: Bag, block: string): string {
   const identity = workIdentity(loadState(cfg), block);
   const key = createHash("sha256").update(identity).digest("hex");
   return join(dirname(cfg.state), "work-locks", key + ".lock");
+}
+
+/** Whether something newer than this round's DONE was observed on the block (`waited`): a later question, or a Rex
+ * turn you started in its terminal, which no send records. */
+export function reportSuperseded(st: Bag, block: string): boolean {
+  const done = workRound(st, block).done, waited = st.waited?.[block];
+  if (!done || !waited) return false;
+  const after = Date.parse(waited.at) - Date.parse(done.at);
+  return after > 0 || (after === 0 && !!waited.over);
 }
 
 export function advanceWork(st: Bag, block: string, at: string, done?: string): boolean {

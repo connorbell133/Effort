@@ -1,10 +1,16 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, rm, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { text } from "node:stream/consumers";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { frame, ghostty, restore } from "./bridge.mjs";
 
 const bridge = fileURLToPath(new URL("bridge.mjs", import.meta.url));
+const wire = fileURLToPath(new URL("../../../engine/protocol/wire-v1.fixtures.json", import.meta.url));
 
 test("a host-qualified remote target never starts the local relay", () => {
   const result = spawnSync(process.execPath, [bridge, "studio", "Proof", "session:fixture", "block:fixture"], {
@@ -12,6 +18,40 @@ test("a host-qualified remote target never starts the local relay", () => {
   });
   assert.equal(result.status, 1);
   assert.match(JSON.parse(result.stdout).message, /exact local effort, session and block/);
+});
+
+test("a bridge started through a symlinked path runs", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "rune-bridge-link-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await symlink(dirname(bridge), join(dir, "terminal"));
+  const result = spawnSync(process.execPath, [join(dir, "terminal", "bridge.mjs"), "studio", "Proof", "session:fixture", "block:fixture"], {
+    env: { ...process.env, REX_EFFORT_ENGINE_EXECUTABLE: "/must-not-run" }, encoding: "utf8", timeout: 2000,
+  });
+  assert.equal(result.status, 1);
+  assert.match(JSON.parse(result.stdout).message, /exact local effort, session and block/);
+});
+
+test("an owner that goes away ends the attachment with its reason, not a crash", { timeout: 10_000 }, async t => {
+  // Greets, negotiates, and exits instead of answering the attach.
+  const owner = `
+    const say = frame => process.stdout.write(JSON.stringify(frame) + "\\n");
+    const { result } = JSON.parse(require("fs").readFileSync(${JSON.stringify(wire)}, "utf8")).discovery[1];
+    result.protocol.operations.push("terminal.attach");
+    say({ version: 1, engine: "typescript", link: "up" });
+    require("readline").createInterface({ input: process.stdin }).on("line", line => {
+      const { id, op } = JSON.parse(line);
+      if (op === "ping") say({ id, result });
+      else process.exit(0);
+    });`;
+  const child = spawn(process.execPath, [bridge, "local", "Proof", "", "block:fixture", "token-1"], {
+    env: { ...process.env, RUNE_TERMINAL_OWNER: JSON.stringify([process.execPath, "-e", owner]) },
+  });
+  t.after(() => child.kill());
+  const [stdout, stderr, [status]] = await Promise.all([text(child.stdout), text(child.stderr), once(child, "exit")]);
+  const last = JSON.parse(stdout.trim().split("\n").at(-1));
+  assert.deepEqual([last.kind, last.token, last.code], ["error", "token-1", "disconnected"]);
+  assert.match(last.message, /Lost the Effort owner connection/);
+  assert.equal(status, 0, stderr);
 });
 
 test("Ghostty retains the normal screen behind a snapshot of a full-screen harness", async () => {

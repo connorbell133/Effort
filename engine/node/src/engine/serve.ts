@@ -1,4 +1,5 @@
 import { connectionOwner } from "./connectionOwner.ts";
+import { engineBuild } from "./engineBuild.ts";
 import { withAudience } from "./audience.ts";
 import { projectFolders } from "./projectFolders.ts";
 import { itemAction, jump, sendKickoff } from "./boardActions.ts";
@@ -73,6 +74,7 @@ import {
   configFiles,
   effortHome,
   effortSession,
+  rawBlocks,
   engineOf,
   followSession,
   loadConfig,
@@ -351,6 +353,8 @@ class Live {
   cfg: Bag;
   sid: string;
   d: Bag | null = null;
+  /** The session's blocks as last read, kept before the Board built from them is ready. */
+  blocks?: Bag[];
   page: (EffortHome & { revision: BoardRevision }) | null = null;
   details: BoardDetails | null = null;
   checkoutLanes: ReturnType<typeof boardCheckoutLanes> = [];
@@ -496,7 +500,7 @@ class Live {
     } catch { /* A window can close while the Board updates. */ }
   }
   async step(layout: boolean, full: boolean, ids: Set<string>) {
-    return withProjectResolution(() => this.resolvedStep(layout,full,ids));
+    return withProjectResolution(() => this.resolvedStep(layout,full,ids), this.model.observedBlocks);
   }
   private async resolvedStep(layout: boolean, full: boolean, ids: Set<string>) {
     const cfg = this.cfg;
@@ -544,6 +548,8 @@ class Live {
         }
         full = true;
       }
+      // Before the state file is read: a damaged one must not keep where its blocks were.
+      this.blocks = bl;
       roles(cfg, bl);
     }
     if (this.retired) return;
@@ -646,6 +652,14 @@ export class ServiceModel {
     this.push = push;
     this.scheduleQueue = scheduleQueue;
   }
+  /** What project resolution needs of an effort's session: Rex is asked at most once, before its first Board. */
+  readonly observedBlocks = (cfg: Bag): Bag[] | undefined => {
+    if (!this.ready) return undefined;
+    const session = effortSession(cfg, this.sessionRows);
+    if (!session) return [];
+    const live = this.lives.get(session.session_id);
+    return live && (live.blocks ??= rawBlocks(live.sid, live.cfg));
+  };
   publishBoard(next: EffortHome): EffortHome & { revision: BoardRevision } {
     const previous = this.boards.get(next.name) ?? null;
     const updates = patches(next.name, previous, next);
@@ -890,6 +904,7 @@ export class ServiceModel {
             .sort(),
           runtime: "typescript",
           implementation: "effort-node",
+          build: engineBuild,
           protocol: connectionCapabilities(),
           pid: process.pid,
         };
@@ -948,7 +963,7 @@ export class ServiceModel {
             ...out.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, s]) => s),
             ...this.plain.map((label) => summary(plainSessionConfig(label), true)),
           ];
-        });
+        }, this.observedBlocks);
       }
       case "board.prDetails": {
         const live = this.find(q.effort);
@@ -1166,12 +1181,18 @@ export async function serveCommand(args: string[]) {
               return runWorkflowInWorker(new URL("./provisioningOperations.ts", import.meta.url), request.op, request.params, {
                 pool: "provisioning", timeoutMs: PROVISIONING_TIMEOUT_MS,
               });
+            // A short config write behind the same durable receipts: it never waits for a launch, and a lost caller
+            // does not cancel it.
+            case "effort.project.assign":
+              return runWorkflowInWorker(new URL("./provisioningOperations.ts", import.meta.url), request.op, request.params,
+                { pool: "configuration" });
             case "project.folders": return projectFolders(request.params);
             case "project.git":
               return runWorkflowInWorker(new URL("./provisioningOperations.ts", import.meta.url), request.op, request.params,
                 { pool: "configuration" });
             case "provisioning.lookup":
             case "project.inspect":
+            case "effort.project.inspect":
             case "project.provider":
             case "project.lead.binding":
             case "provisioning.resume":

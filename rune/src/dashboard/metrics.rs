@@ -17,6 +17,7 @@ pub(super) fn metrics(
     home: &super::home::Home,
     last: Option<&str>,
     kind: SessionKind,
+    away: bool,
     window: f32,
     p: &Palette,
 ) -> El {
@@ -49,6 +50,12 @@ pub(super) fn metrics(
         cells.push(("PRs checked", ago(at.as_deref()), None));
     }
     if let Some((value, warn)) = engine_metric(home, kind) {
+        // The last Board's word for the engine is out of date once its host stops answering.
+        let (value, warn) = if away {
+            ("Not answering", true)
+        } else {
+            (value, warn)
+        };
         cells.push(("Engine", value.into(), warn.then_some(p.warning_fg)));
     }
     let mut grid = col()

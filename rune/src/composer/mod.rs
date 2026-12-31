@@ -17,6 +17,7 @@ use crate::engine::{
     recovery::{Rejected, State as Delivery},
 };
 use crate::model::Target;
+use crate::wake::Wake;
 
 pub use view::{command_menu, model_control};
 
@@ -153,6 +154,10 @@ impl Composer {
     }
     pub fn leave(&mut self) {
         self.reset(None);
+    }
+    /// Whether `id` is an unsettled model or effort choice made in this window.
+    pub(crate) fn chose(&self, id: &str) -> bool {
+        self.pending.contains_key(id)
     }
     fn is_for(&self, target: &Target) -> bool {
         self.scope.as_ref().is_some_and(|s| s.target == *target)
@@ -360,10 +365,10 @@ impl Shell {
             for update in &updates {
                 self.composer.update(update);
             }
-            tx.wake_after(std::time::Duration::from_secs(3));
+            tx.wake_after_key(Wake::Composer.into(), std::time::Duration::from_secs(3));
             return changed || favorites_changed || news || !completed.is_empty();
         }
-        tx.wake_after(std::time::Duration::from_secs(3));
+        tx.wake_after_key(Wake::Composer.into(), std::time::Duration::from_secs(3));
         changed || favorites_changed || !completed.is_empty()
     }
 

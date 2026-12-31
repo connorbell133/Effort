@@ -6,9 +6,10 @@
 
 pub mod appearance;
 pub mod archived;
-mod components;
+pub(crate) mod components;
 mod connections;
 pub(crate) use connections::editing as connection_editor;
+mod about;
 pub mod effort;
 pub mod notifications;
 pub mod setup;
@@ -287,6 +288,8 @@ pub enum Section {
     Effort,
     /// The blocks every effort closed, read-only.
     Archived,
+    /// Which builds of the preview and the engine are running.
+    About,
 }
 
 impl Section {
@@ -299,6 +302,7 @@ impl Section {
         Section::Agents,
         Section::Effort,
         Section::Archived,
+        Section::About,
     ];
 
     pub fn id(self) -> &'static str {
@@ -311,6 +315,7 @@ impl Section {
             Section::Voice => "voice",
             Section::Effort => "effort",
             Section::Archived => "archived",
+            Section::About => "about",
         }
     }
 
@@ -324,6 +329,7 @@ impl Section {
             Section::Voice => "Voice",
             Section::Effort => "Effort",
             Section::Archived => "Archived",
+            Section::About => "About",
         }
     }
 }
@@ -339,6 +345,7 @@ pub enum Page {
     Voice(voice::Page),
     Effort(effort::Page),
     Archived(archived::Page),
+    About,
 }
 
 /// The discard dialog's two buttons, `Keep editing` first as the renderer focuses it.
@@ -392,6 +399,7 @@ impl State {
             Page::Voice(_) => Section::Voice,
             Page::Effort(_) => Section::Effort,
             Page::Archived(_) => Section::Archived,
+            Page::About => Section::About,
         }
     }
 
@@ -542,6 +550,7 @@ impl Shell {
             Section::Setup => Page::Setup,
             Section::Effort => Page::Effort(effort::Page::default()),
             Section::Archived => Page::Archived(archived::Page::default()),
+            Section::About => Page::About,
         };
         let Some(state) = &mut self.settings else {
             return;
@@ -811,6 +820,7 @@ impl Shell {
     }
 
     fn config_reply(&mut self, id: u64, reply: Reply) {
+        let readable = self.settings_offer("settings");
         let Some(state) = &mut self.settings else {
             return;
         };
@@ -844,6 +854,7 @@ impl Shell {
             | Reply::SetupSkills { .. }
             | Reply::Inspected { .. }
             | Reply::SessionList { .. }
+            | Reply::EffortProject { .. }
             | Reply::LaunchAgents(_)
             | Reply::LaunchCatalog { .. }
             | Reply::ClosedHandoffSnapshot { .. } => {}
@@ -871,12 +882,15 @@ impl Shell {
                 | Call::DesktopFolders { .. }
                 | Call::ProjectFolders { .. }
                 | Call::SessionList { .. }
+                | Call::EffortProject { .. }
                 | Call::LaunchAgents
                 | Call::LaunchCatalog { .. }
                 | Call::ClosedHandoffSnapshot { .. } => {}
                 Call::Project => state.project_error = Some(message),
                 Call::Set { .. } | Call::Unset { .. } => {
                     state.cap_refused = Some(format!("Could not change {CAP_TITLE}: {message}"));
+                    // An older host's bridge words a lost reply as a failure: the change may be saved.
+                    reread = readable;
                 }
                 Call::Setup => {
                     state.setup.busy = false;
@@ -886,9 +900,13 @@ impl Shell {
                 }
             },
             Reply::Lost { call } => {
-                let lost = "The host went away before confirming this change. It may have been saved: the saved value is read again, and nothing is sent again by itself.";
+                let lost = "The host did not confirm this change. It may have been saved: the saved value is read again, and nothing is sent again by itself.";
                 match call {
-                    Call::Set { .. } | Call::Unset { .. } => state.cap_refused = Some(lost.into()),
+                    Call::Set { .. } | Call::Unset { .. } => {
+                        state.cap_refused = Some(lost.into());
+                        // Another host can lose one reply and stay connected.
+                        reread = readable;
+                    }
                     Call::Setup => {
                         state.setup.busy = false;
                         state.setup.error = Some(lost.into());
@@ -903,11 +921,12 @@ impl Shell {
                     | Call::DesktopFolders { .. }
                     | Call::ProjectFolders { .. }
                     | Call::SessionList { .. }
+                    | Call::EffortProject { .. }
                     | Call::LaunchAgents
                     | Call::LaunchCatalog { .. }
                     | Call::ClosedHandoffSnapshot { .. } => {}
                 }
-                // The host is gone; it is read again when it comes back.
+                // A host that is gone is read again when it comes back.
             }
         }
         if let Some(next) = commit {

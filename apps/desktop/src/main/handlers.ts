@@ -194,9 +194,12 @@ async function effortBlock(effort: string, id: string) {
 const screenTail = (blockId: string): Promise<string> => rex.ownerRead("screen", { block: blockId, bytes: 65536 });
 
 const upkeepTimeout = { timeoutMs: UPKEEP_TIMEOUT_MS + 2000 };
-const upkeepRequest = (effort: string, action: UpkeepAction, skip?: string[]): UpkeepRequest => {
+/** `block`: retire exactly that one, as another host's Rune asks (bridgeServer.ts says so with `exactUpkeep`). */
+export const upkeepRequest = (effort: string, action: UpkeepAction, skip?: string[], block?: string): UpkeepRequest => {
   if (!validUpkeepAction(action) || !validUpkeepSkip(skip)) throw Error("Invalid upkeep action or skip list.");
-  return { effort: effortArg(effort), action, ...(skip?.length ? { skip } : {}) };
+  if (block !== undefined && (action !== "retire" || typeof block !== "string" || !/^block:[\w-]{1,64}$/.test(block)))
+    throw Error("Only retire takes a block, by its Rex block ID.");
+  return { effort: effortArg(effort), action, ...(skip?.length ? { skip } : {}), ...(block === undefined ? {} : { block, exactBlock: true }) };
 };
 const readUpkeep = (params: UpkeepRequest) =>
   rex.viaEngineMutation("upkeep.preview", params, engineRequired, undefined, upkeepTimeout);
@@ -420,10 +423,10 @@ export const handlers = {
   operationLookup,
   reviewAction,
   burst,
-  upkeepPreview: (effort: string, action: UpkeepAction, skip?: string[]) => readUpkeep(upkeepRequest(effort, action, skip)),
-  upkeepApply: (effort: string, action: UpkeepAction, expected: UpkeepSelection[], skip?: string[]) => {
+  upkeepPreview: (effort: string, action: UpkeepAction, skip?: string[], block?: string) => readUpkeep(upkeepRequest(effort, action, skip, block)),
+  upkeepApply: (effort: string, action: UpkeepAction, expected: UpkeepSelection[], skip?: string[], block?: string) => {
     if (!validUpkeepSelection(expected) || !expected.length) throw Error("Confirm a current cleanup preview before applying it.");
-    return writeUpkeep(upkeepRequest(effort, action, skip), expected);
+    return writeUpkeep(upkeepRequest(effort, action, skip, block), expected);
   },
   sweep: (effort: string, dry: boolean, skip?: string[]) => legacyUpkeep(effort, "sweep", dry, skip),
   retire: (effort: string, dry: boolean) => legacyUpkeep(effort, "retire", dry),

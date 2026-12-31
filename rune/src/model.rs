@@ -3,6 +3,7 @@
 //! Pure and toolkit-free. The engine owns identity; this module only resolves a
 //! host-qualified [`Target`] against what the board reported and never matches by name.
 
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 #[path = "model/transcript_tool.rs"]
@@ -81,6 +82,15 @@ pub(crate) fn encode_key(purpose: &str, ids: impl IntoIterator<Item = impl AsRef
     key
 }
 
+/// `effortKey`: the engine treats effort names that differ only in case and separators as one.
+pub fn effort_key(name: &str) -> String {
+    name.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
+        .to_ascii_lowercase()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HostState {
     Available,
@@ -121,6 +131,8 @@ pub struct Worker {
     pub accepted: bool,
     /// It stopped with checks of its finish mode unmet.
     pub unfinished: bool,
+    /// The owner's current reported completion. Legacy owners omit this projection.
+    pub reported_done: Option<bool>,
     /// When Rex last reported a change (ISO 8601), if the engine said.
     pub since: Option<String>,
     pub output: Vec<Line>,
@@ -200,7 +212,7 @@ impl Status {
             _ if worker.accepted => Self::Accepted,
             _ if worker.unfinished => Self::Unfinished,
             "done" => Self::Done,
-            _ if reported => Self::Done,
+            _ if worker.reported_done.unwrap_or(reported) => Self::Done,
             "exited" => Self::Exited,
             _ => Self::Idle,
         }
@@ -386,6 +398,18 @@ pub struct Navigator {
     pub hosts: Vec<(String, HostState)>,
     pub sessions: Vec<Session>,
     pub selection: Selection,
+    /// Hosts whose engine answers but cannot reach Rex: their sessions are as last observed.
+    pub rex_down: HashSet<String>,
+    /// Workers that left their host's Board while open here, as they last were. Each is dropped
+    /// when its ID is listed again.
+    pub closed: HashMap<Target, Closed>,
+}
+
+/// A worker that closed while it was read, and its session as last listed (without workers).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Closed {
+    pub session: Session,
+    pub worker: Worker,
 }
 
 impl Navigator {
@@ -394,6 +418,8 @@ impl Navigator {
             hosts,
             sessions,
             selection: Selection::None,
+            rex_down: HashSet::new(),
+            closed: HashMap::new(),
         }
     }
 
@@ -416,20 +442,44 @@ impl Navigator {
     }
 
     /// Checks a target against the host inventory first, so an unreachable host is never
-    /// reported as a missing session.
+    /// reported as a missing session. What the host reported before it went away still opens, as
+    /// history ([`Navigator::away`]).
     pub fn resolve(&self, target: &Target) -> Result<(), LinkError> {
-        match self.hosts.iter().find(|(id, _)| *id == target.host) {
+        let missing = match self.hosts.iter().find(|(id, _)| *id == target.host) {
             None => return Err(LinkError::HostNotFound),
-            Some((_, HostState::Unavailable)) => return Err(LinkError::HostUnavailable),
-            Some((_, HostState::Available)) => {}
-        }
+            Some((_, HostState::Unavailable)) => Some(LinkError::HostUnavailable),
+            Some((_, HostState::Available)) => None,
+        };
         if self.session(&target.host, &target.session).is_none() {
-            return Err(LinkError::SessionNotFound);
+            return Err(missing.unwrap_or(LinkError::SessionNotFound));
         }
         if target.worker.is_some() && self.worker(target).is_none() {
-            return Err(LinkError::WorkerNotFound);
+            return Err(missing.unwrap_or(LinkError::WorkerNotFound));
         }
         Ok(())
+    }
+
+    /// Whether `host` is configured but not answering.
+    pub fn away(&self, host: &str) -> bool {
+        self.hosts
+            .iter()
+            .any(|(id, state)| id == host && *state == HostState::Unavailable)
+    }
+
+    /// Why what `host` reported may be out of date, as the gateway words it; `None` while the
+    /// host answers and reaches Rex.
+    pub fn stale_reason(&self, host: &str) -> Option<String> {
+        if self.away(host) {
+            Some(format!(
+                "Host {host} stopped answering. Nothing here is current until it is back."
+            ))
+        } else {
+            self.rex_down.contains(host).then(|| {
+                format!(
+                    "The Effort engine on host {host} can't reach Rex. Open Rex there; this updates when it answers."
+                )
+            })
+        }
     }
 
     pub fn open(&mut self, target: Target) {
@@ -439,6 +489,52 @@ impl Navigator {
         };
     }
 
+    /// The open worker is about to leave `session`: keeps what is shown of it. Called before the
+    /// rows that no longer name it replace those that do.
+    pub fn keep_closing(&mut self, host: &str, session: &str, still: impl Fn(&str) -> bool) {
+        let Some(target) = self
+            .open_target()
+            .filter(|t| t.host == host && t.session == session)
+            .filter(|t| t.worker.as_deref().is_some_and(|id| !still(id)))
+            .cloned()
+        else {
+            return;
+        };
+        let (Some(session), Some(worker)) =
+            (self.session(host, session), self.worker(&target).cloned())
+        else {
+            return;
+        };
+        let session = Session {
+            workers: vec![],
+            inbox: vec![],
+            host: session.host.clone(),
+            id: session.id.clone(),
+            name: session.name.clone(),
+            label: session.label.clone(),
+            kind: session.kind,
+        };
+        self.closed.insert(target, Closed { session, worker });
+    }
+
+    /// The selected worker, when it closed while it was open here.
+    pub fn closed_selection(&self) -> Option<(&Target, &Closed)> {
+        match &self.selection {
+            Selection::Unresolved(target, _) => Some((target, self.closed.get(target)?)),
+            _ => None,
+        }
+    }
+
+    /// The worker whose conversation is on screen, closed or not.
+    pub fn read_worker(&self, target: &Target) -> Option<&Worker> {
+        match self.closed_selection() {
+            Some((shown, closed)) if shown == target => Some(&closed.worker),
+            _ => self
+                .worker(target)
+                .filter(|_| self.open_target() == Some(target)),
+        }
+    }
+
     pub fn open_target(&self) -> Option<&Target> {
         match &self.selection {
             Selection::Open(target) => Some(target),
@@ -446,7 +542,8 @@ impl Navigator {
         }
     }
 
-    /// The selected worker's state, or the link error. A session alone has none. The effort's
+    /// The selected worker's state, or what keeps it from being current: the host's state, or
+    /// the link error. A session alone has none. The effort's
     /// status (Needs you and the rest) shows on the worker's rows, as in the renderer.
     pub fn status(&self) -> Option<&str> {
         match &self.selection {
@@ -454,8 +551,24 @@ impl Navigator {
             | Selection::Project(..)
             | Selection::NewEffort(_)
             | Selection::AddProject => None,
-            Selection::Open(target) => self.worker(target).map(|w| w.state.as_str()),
-            Selection::Unresolved(_, error) => Some(error.code()),
+            Selection::Open(target) => self.worker(target).map(|w| {
+                if self.away(&target.host) {
+                    LinkError::HostUnavailable.code()
+                } else if self.rex_down.contains(&target.host) {
+                    "rex-down"
+                } else {
+                    w.state.as_str()
+                }
+            }),
+            // Its host's state still comes first, as for an open worker.
+            Selection::Unresolved(target, error) => Some(match error {
+                LinkError::WorkerNotFound | LinkError::SessionNotFound
+                    if self.closed.contains_key(target) =>
+                {
+                    "closed"
+                }
+                error => error.code(),
+            }),
         }
     }
 

@@ -161,6 +161,38 @@ fn adoption_and_team_lead_use_exact_owner_identities() {
 }
 
 #[test]
+fn confirmed_registration_cannot_be_repeated_while_portfolio_is_stale() {
+    let (mut rt, _) = window("adopt-stale");
+    let source = Target::session("local", "Scratch");
+    rt.update(|s, tx| s.open(source.clone(), tx));
+    rt.frame(0.0);
+    let button = source.key("dashboard-make-effort");
+    act(&mut rt, &button, Action::Click);
+    pump(
+        &mut rt,
+        "registration receipt supersedes stale portfolio",
+        |nodes| node(nodes, &button).is_some_and(|row| row["name"] == "Registered · refreshing…"),
+    );
+    let stale = node(&tree(&rt), &button).unwrap();
+    assert!(
+        !stale["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|action| action == "click")
+    );
+    rt.update(|s, _| {
+        assert!(!s.can_adopt_session(&source));
+        s.adopt_session(source.clone());
+        s.live.as_mut().unwrap().client.refresh_portfolio("local");
+    });
+    pump(&mut rt, "owner portfolio confirms registration", |nodes| {
+        node(nodes, &button).is_none()
+    });
+    assert!(!read(&mut rt, |s| s.adoption_refreshing(&source)));
+}
+
+#[test]
 fn remote_project_never_prefills_a_remote_filesystem_path() {
     let mut rt = window_sized((1280.0, 900.0));
     let key = json!(["studio", json!(["local", "/remote/project"]).to_string()]).to_string();
@@ -609,7 +641,7 @@ fn local_add_project_confirms_the_owner_root_then_recovers_one_exact_lead() {
     act(&mut rt, "add-project-native-choose", Action::Click);
     rt.resolve_file_dialog(Some(path.clone().into())).unwrap();
     rt.frame(0.0);
-    assert!(read(&mut rt, |s| !s.provision.busy()));
+    assert!(read(&mut rt, |s| !s.provision_busy()));
     let action = node(&tree(&rt), &confirm).unwrap();
     assert!(!crate::tests::has_state(&action, "disabled"));
     assert_eq!(
@@ -702,7 +734,7 @@ fn local_add_project_requires_receipt_lookup_from_the_same_owner() {
         action["description"],
         format!("Selected {path} on This Mac. Adding projects is unavailable here.")
     );
-    assert!(read(&mut rt, |s| !s.provision.busy()));
+    assert!(read(&mut rt, |s| !s.provision_busy()));
 }
 
 #[test]
@@ -874,7 +906,7 @@ fn unscoped_startup_chooses_an_owner_project_and_prefills_new_effort_from_the_wo
         node(&nodes, "project-scope").unwrap()["description"]
             .as_str()
             .unwrap()
-            .contains("Choose project")
+            .contains("Choose a project")
     );
     act(&mut rt, &option, Action::Click);
     assert!(node(&tree(&rt), "project-dashboard-page").is_some());
@@ -1291,4 +1323,34 @@ fn remote_add_project_requires_exact_authenticated_owner_and_recovers_one_launch
         drop(rt);
         let _ = std::fs::remove_file(&log);
     }
+}
+
+#[test]
+fn a_started_efforts_name_is_not_offered_again_but_an_abandoned_one_is_kept() {
+    let (mut rt, root) = window("complete");
+    dashboard(&mut rt, &root);
+    act(&mut rt, "project-new-effort", Action::Click);
+    act(&mut rt, "new-effort-name", Action::Focus);
+    rt.paste("Synthetic launch");
+    rt.frame(0.0);
+    let name = |rt: &Runtime<Shell>| {
+        node(&tree(rt), "new-effort-name").unwrap()["value"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    rt.update(|s, tx| {
+        s.back(tx);
+        s.forward(tx);
+    });
+    rt.frame(0.0);
+    assert_eq!(name(&rt), "Synthetic launch");
+    act(&mut rt, "new-effort-start", Action::Click);
+    let launched = Target::session("local", "Synthetic launch");
+    pump(&mut rt, "the started effort", |nodes| {
+        node(nodes, &launched.key("session")).is_some()
+    });
+    dashboard(&mut rt, &root);
+    act(&mut rt, "project-new-effort", Action::Click);
+    assert_eq!(name(&rt), "");
 }

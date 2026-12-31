@@ -39,7 +39,7 @@ Every config key, project settings and dedicated leads, remote hosts, and where 
 | `burst` | this effort's overrides of `~/.rex-effort/burst.json`, see Burst config |
 | `done_marker` | the printed line read off a screen as the fallback for `rex-effort done` (Signals), default `DONE:` |
 | `notify_orchestrator` | default `true`: each new signal of an agent (Signals) is typed into the orchestrator once by the engine (serve, or a Board), as `texts.notice_done` / `notice_ask` (default `DONE {name}: {what}` / `ASK {name}: {what}`; `board --json` gives both as `notices`, so the app's chat shows that line as the signal's card). The engine waits while someone has typed, unsent text in that prompt, and the same goes for nudges |
-| `typing_marker` | how a harness's prompt line starts (a regular expression, default Claude's `❯` and Codex's `›`); a prompt it doesn't match is treated as empty. The engine never nudges over typed text there, and `send` refuses it (`--queue` waits for it to clear, `--force` sends anyway) |
+| `typing_marker` | how a harness's prompt line starts (a regular expression, default Claude's `❯` and Codex's `›`); a prompt it doesn't match is treated as empty. The engine never nudges over typed text there, and `send` refuses it (`--queue` waits for it to clear, `--force` sends anyway). A message from the app that would be typed there is refused too, and says nothing was sent |
 | `screen_chrome` | default `["Jump to bottom"]`: text a terminal draws over its own screen (the hint shown while scrolled up). A screen line containing one has lost the agent's words, so a block's status line (`now`) skips it |
 
 Every write of a setting is checked against one table of known keys, types and ranges
@@ -49,8 +49,8 @@ editor and project setup. An unknown key is refused with the settings its name i
 expected, and nothing is written. Counts and intervals are whole numbers: `nudge_after` 1 to 604800 seconds,
 `interval` 1 to 86400, `pr_poll_seconds` 0 to 86400, `since_days` 1 to 3650, `nudge_max` 0 to 1000; `ticket`,
 `typing_marker` and the `match` of `folders` and `roles` must be valid regular expressions. `session`, `name`,
-`state`, `archive`, `project`, `project_lead`, `project_lead_generation`, `own_checkout` and `_provisioning` are
-written by Effort and refused; `hosts` and `bridgeNames` are global only. `config set` takes JSON, or plain text
+`state`, `archive`, `project`, `project_lead`, `project_lead_generation`, `own_checkout`, `_provisioning` and
+`_project_assignment` are written by Effort and refused; `hosts` and `bridgeNames` are global only. `config set` takes JSON, or plain text
 for a key that takes text (`config set burst.profiles.ui.model 007`). A value already in a file that the table
 refuses, or a key that is no setting, is listed by `rex-effort settings` (`--problems` for only those) and by
 `doctor`; `config unset` removes it.
@@ -134,7 +134,10 @@ host's efforts is stored on the client except its last portfolio.
   then every 30 seconds, and a stream silent for 70 seconds (it pings every 25) counts as lost.
 - **Versions.** A connection reads `GET /bridge/info`. Another version still connects and is marked in Connections;
   a method the host lacks fails with "update Effort there". A bridge from before `/bridge/info` is used through its
-  method list.
+  method list. `exactUpkeep: true` in `info` says `upkeepPreview(effort, action, skip?, block?)` and
+  `upkeepApply(effort, action, expected, skip?, block?)` take the one block a `retire` is for. A client that wants
+  only that block must not ask a bridge that does not say so. A bridge takes it for its own host only: a call that
+  names a block on a connection is refused (400), because that host may ignore the block.
 - **No chains.** A request from another Effort carries the `x-effort-via` header and is answered for that host
   alone, with that host's own events. Two hosts that list each other never answer in circles, and a browser pointed
   at a host still sees everything that host is connected to.

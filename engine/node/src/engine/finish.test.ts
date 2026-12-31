@@ -1,3 +1,4 @@
+import "./fixtures/scratchHome.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn } from "node:child_process";
@@ -10,20 +11,21 @@ import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { advanceWork, defaults, updateState } from "./core.ts";
+import { advanceWork, defaults, loadState, record, updateState } from "./core.ts";
 import { starter } from "./burst.ts";
 import { proofOf } from "./gitinfo.ts";
 import { checksReport, doneDefault, openBurstPr, openPr, postProof, proofComment } from "./finish.ts";
 import { callerExecutionContext } from "./callerExecution.ts";
 import { runCallerFinishOperation, runFinishOperation } from "./finishOperations.ts";
 import { finishTexts, signal } from "./localCommands.ts";
-import { finishChecks, triage, unmet } from "./model.ts";
+import { finishChecks, signals, triage, unmet } from "./model.ts";
 import { checkoutStart } from "./checkoutStart.ts";
 import { dueNudges } from "./acting.ts";
 import { putVerdict } from "./verdicts.ts";
 import { freezeFinishContract, observeBoardWork, readWorkOutcomeEvidence, rememberWorkLaunch } from "./workOutcomeEvidence.ts";
 import { runSignal } from "./signalWorkflow.ts";
 import { CONVERSION_WINDOW_MS, workRoundOutcomes } from "../shared/workOutcomes.ts";
+import { blockStatus, type StatusBlock } from "../shared/blockStatus.ts";
 
 // A fake gh on PATH (as gitinfo.test.ts does) that keeps one PR in world.json, and a real Git
 // checkout whose origin reads as GitHub but pushes to a local bare repository.
@@ -866,6 +868,72 @@ test("a burst on the default profile in a repo with no remote finishes on its co
   assert.deepEqual(triage(f.cfg, [b], st, f.conf)[0], [], "no 'still unfinished after 3 nudges'");
   assert.equal(b.unfinished, "");
   assert.deepEqual(dueNudges(f.cfg, [b], { nudged: {} }, f.conf), []);
+});
+
+test("current durable completion survives an absent notification, but not newer work or an unmet report", t => {
+  const f = fixture(t);
+  mkdirSync(join(f.root, "reports"), { recursive: true });
+  writeFileSync(f.report, "synthetic report");
+  const id = "block:me", at = "2026-12-16T05:00:00Z";
+  const st: Record<string, any> = { nudged: {}, answered: {}, done_seen: {}, waited: {} };
+  const block: Record<string, any> = { id, name: "DEV-42", role: "agent", state: "", done: "", prs: [],
+    spawn: { checks: ["report"], report: f.report } };
+  const status = (reported = false) => {
+    triage(f.cfg, [block], st, f.conf);
+    return blockStatus(block as StatusBlock, { asks: false, reported });
+  };
+  assert.equal(status(), "idle", "a report file alone is not a current completion");
+  advanceWork(st, id, at, "finished");
+  assert.equal(status(), "done");
+  block.spawn.report = join(f.root, "missing-report");
+  assert.equal(status(), "unfinished", "unmet current finish checks still take precedence");
+  block.spawn.report = f.report;
+  block.state = "idle";
+  block.since = "2026-12-16T05:01:00Z";
+  signals(f.cfg, [block], st, true, []);
+  assert.deepEqual(st.waited[id], { at });
+  assert.equal(status(), "done");
+  block.state = "working";
+  signals(f.cfg, [block], st, true, []);
+  assert.deepEqual(st.waited[id], { at, over: true });
+  assert.equal(status(), "working");
+  block.state = "";
+  assert.equal(status(), "idle", "observed new Rex work supersedes the exact old DONE after its audit entry is gone");
+  delete st.waited[id];
+  advanceWork(st, id, "2026-12-16T06:00:00Z");
+  assert.equal(status(true), "idle", "the durable new round outranks a stale Done notification");
+});
+
+test("work resumed directly in the terminal stays resumed through a later question, a rotated log and a repeated DONE", t => {
+  const f = fixture(t);
+  const id = "block:me";
+  const block: Record<string, any> = { id, name: "DEV-42", role: "agent", state: "", since: "", prs: [], spawn: { checks: [] } };
+  const at = (minute: number) => new Date(Date.now() + minute * 60_000).toISOString();
+  const observe = (state: string, since: string, log?: Record<string, any>[]) => {
+    Object.assign(block, { state, since });
+    const st = loadState(f.cfg);
+    signals(f.cfg, [block], st, true, log);
+    triage(f.cfg, [block], st, f.conf);
+    return blockStatus(block as StatusBlock, { asks: false });
+  };
+  const signalAs = (kind: string, text: string) => record(f.cfg, kind, { by: id, block: id, text });
+
+  signalAs("done", "Finished");
+  assert.equal(observe("idle", at(1)), "done");
+  assert.equal(observe("working", at(2)), "working", "you typed in its terminal, so no send is recorded");
+  const ask = JSON.parse(signalAs("ask", "Which path?"));
+  assert.equal(observe("idle", at(3)), "idle", "a later question supersedes the report");
+  assert.equal(observe("working", at(4)), "working", "you answered in its terminal");
+  assert.deepEqual(loadState(f.cfg).waited[id], { at: ask.at, over: true });
+  assert.equal(observe("idle", at(5)), "idle", "the answered question does not bring the old report back");
+  assert.equal(observe("idle", at(5), []), "idle", "nor does losing the audit log");
+  assert.equal(observe("idle", at(6), []), "idle");
+
+  signalAs("done", "Finished");
+  assert.equal(observe("idle", at(7)), "done", "the same words after new work are a new report");
+  const round = loadState(f.cfg).work_rounds[id].number;
+  signalAs("done", "Finished");
+  assert.equal(loadState(f.cfg).work_rounds[id].number, round, "a repeat without new work is not");
 });
 
 test("an accepted burst is not unfinished and gets no more nudges, until it does new work", (t) => {

@@ -13,7 +13,7 @@ import { gatewayProvisioningJournal } from "./provisioningJournal.ts";
 import { browserCall, browserLocalOnly, browserResult, canForwardBrowserCall, isBrowserMethod, isBrowserWrite, isGlobalBrowserEdit, type BrowserMethod } from "./browserRoutes.ts";
 import { bridgeNames, createPassword, passwordFile, readPassword, removePassword, watchedPassword } from "./bridgeAuth.ts";
 import { PENDING, publicHandlers, readWhileAway, type Handlers } from "./bridgePolicy.ts";
-import { namedUnavailable, watchEngine, type EngineAvailability } from "./engineAvailability.ts";
+import { HostUnavailable, namedUnavailable, watchEngine, type EngineAvailability } from "./engineAvailability.ts";
 import { serveBridge } from "./http.ts";
 import { installGatewayLogin, removeGatewayLogin, requireMac } from "./launchAgent.ts";
 import { checkPassword, HostConnection, hostPasswords, PeerReplyUncertain } from "./peers.ts";
@@ -75,7 +75,8 @@ function httpSurface(router: ReturnType<typeof routeHosts<ReturnType<typeof brow
         if (!unconfirmed || !isBrowserWrite(name)) throw namedUnavailable(error, availability());
         const message = "The host did not confirm this operation. Check the Board before retrying.";
         if (burst) return { phase: "uncertain", effort: raw[0], requestId: burst.requestId, message };
-        throw Error(message, { cause: error });
+        // 503: a 500's text would read as this host's own refusal to another Effort.
+        throw new HostUnavailable("unresponsive", { message, cause: error });
       }
     };
     return [[name, run] as const];
@@ -156,7 +157,7 @@ export async function main(args: string[], version: string) {
     if (state === "rex-down") emit({ host: "local", setup: true, portfolio: true });
   } });
   const workflows = browserSdkHandlers(client, () => emit({ host: "local", setup: true, portfolio: true }),
-    gatewayProvisioningJournal(stateDir(), socket));
+    gatewayProvisioningJournal(stateDir(), socket), undefined, block => emit({ block }));
   const peerRouting = {
     version, preserveUncertainty: true,
     forwardArgs: (method: string, args: readonly unknown[], name: string) => browserCall(knownBrowserMethod(method), args, [name]).args,
@@ -188,8 +189,9 @@ export async function main(args: string[], version: string) {
   const server = serveBridge(httpSurface(router, client.up, engineWatch.availability, false), router.subscribe, undefined, assets && resolve(assets), {
     // settingsWrites: browser config writes go through the engine's scoped settings policy (browserOperations), so the
     // UI shows the keys it refuses, such as harness commands, as read-only instead of failing on save (EFT-280).
+    // exactUpkeep: upkeepPreview and upkeepApply take the one block a retire is for; an older bridge ignores or refuses it.
     // localOnly: what browserCall answers for this host only, so the UI hides those actions on a connection (EFT-326).
-    info: { version, artifactVersion: packageInfo.version, boardRevisions: true, settingsWrites: "scoped", localOnly: browserLocalOnly },
+    info: { version, artifactVersion: packageInfo.version, boardRevisions: true, exactUpkeep: true, settingsWrites: "scoped", localOnly: browserLocalOnly },
     own: { handlers: httpSurface(router, client.up, engineWatch.availability, true), subscribe },
     auth: () => ({ password: passwordNow(), names: allowedNames() }),
   });

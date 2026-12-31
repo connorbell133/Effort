@@ -157,10 +157,53 @@ test("typed provisioning deduplicates effort and project ownership and never res
   const manual = { label: "Manual Effort", session_id: "session:manual-fixture", block: "block:manual-fixture" };
   writeFileSync(rexDB, JSON.stringify([...rows(), manual]));
   const registration = { host: "local" as const, requestId: "register-effort", session: manual.session_id };
+  // A damaged config stops a registration only when it may own that session.
+  const damaged = join(dir, "efforts", "Unrelated.json");
+  writeFileSync(damaged, `{ "session_id": "${manual.session_id}", `);
+  const refused = await send(after, "effort.init", { ...registration, requestId: "register-claimed" });
+  assert.equal(refused.phase, "failed", JSON.stringify(refused));
+  // One that names no session could be this session's effort under an earlier label.
+  for (const [requestId, text] of [["register-empty", ""], ["register-cut", `{ "session": "Old Name", "session_id": "session:ma`]] as const) {
+    writeFileSync(damaged, text);
+    const unsure = await send(after, "effort.init", { ...registration, requestId });
+    assert.equal(unsure.phase, "failed", JSON.stringify(unsure));
+    if (unsure.phase === "failed") assert.ok(unsure.message.includes(damaged) && unsure.message.includes("Repair or remove"), unsure.message);
+    assert.equal(existsSync(join(dir, "efforts", "Manual-Effort.json")), false);
+    assert.equal(readFileSync(damaged, "utf8"), text);
+  }
+  writeFileSync(damaged, `{ "session_id": "session:another-fixture", `);
+  // As when the host died before it journaled an outcome: another effort's damaged config does not stop either lookup.
+  const forget = (requestId: string) => {
+    const path = join(dir, "state", "provisioning-receipts", requestId + ".json");
+    const record = JSON.parse(readFileSync(path, "utf8"));
+    delete record.outcome.result;
+    writeFileSync(path, JSON.stringify(record));
+  };
+  forget("register-empty");
+  assert.equal((await send(after, "provisioning.lookup", { requestId: "register-empty" }))?.phase, "uncertain");
+  forget(reopened.requestId);
+  assert.deepEqual(await send(after, "provisioning.lookup", { requestId: reopened.requestId }), { ...finished, effort: { ...(finished as { effort: object }).effort, disposition: "reused" } });
   const registered = await send(after, "effort.init", registration);
   assert.equal(registered.phase, "complete", JSON.stringify(registered));
   assert.deepEqual(await send(after, "provisioning.lookup", { requestId: registration.requestId }), registered);
   assert.deepEqual(rows().filter(row => row.label === manual.label), [manual]);
+  rmSync(damaged);
+
+  // EFT-400: over the owner's socket, an explicit assignment regroups the portfolio every client reads.
+  const effort = "Manual-Effort";
+  const row = async () => (await send(after, "portfolio", {})).find(entry => entry.name === effort);
+  assert.equal((await row())?.projectKey, undefined);
+  const shown = await send(after, "effort.project.inspect", { host: "local", effort });
+  assert.equal(shown.problem, undefined, JSON.stringify(shown));
+  const assignment = { host: "local" as const, effort, requestId: "assign-effort", session: shown.session!, revision: shown.projects.find(choice => choice.key === project.key)!.revision, project: project.key };
+  await assert.rejects(send(after, "effort.project.assign", { ...assignment, host: "studio" as "local" }), /Invalid engine operation parameters/);
+  const assigned = await send(after, "effort.project.assign", assignment);
+  assert.equal(assigned.phase, "complete", JSON.stringify(assigned));
+  assert.deepEqual(await send(after, "provisioning.lookup", { requestId: assignment.requestId }), assigned);
+  let regrouped = await row();
+  for (let i = 0; i < 100 && regrouped?.projectKey !== project.key; i++) { await delay(50); regrouped = await row(); }
+  assert.equal(regrouped?.projectKey, project.key);
+  assert.deepEqual(rows().filter(entry => entry.label === manual.label), [manual], "the session is untouched");
 
   const blocked = { label: "Blocked Effort", session_id: "session:blocked-fixture", block: "block:blocked-fixture" };
   writeFileSync(rexDB, JSON.stringify([...rows(), blocked]));

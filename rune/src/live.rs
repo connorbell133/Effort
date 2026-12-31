@@ -1,12 +1,13 @@
 //! Applies the engine client's updates to the window state. Selection stays a host-qualified
 //! [`Target`](crate::model::Target): updates only change what it resolves to.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
 use rune::{Tx, Waker};
 use serde_json::json;
 
+use crate::engine::connections::Inventory;
 use crate::engine::recovery::{Rejected, State};
 use crate::engine::transport::Client;
 use crate::engine::{ConnectionState, ConnectionStatus, HostStatus, Message, Read, Update};
@@ -14,13 +15,19 @@ use crate::integrations::{attachments, notes};
 use crate::model::{
     Author, HostState, Line, Navigator, Selection, Session, SessionKind, Target, Worker,
 };
+use crate::operator::Sent;
+use crate::wake::Wake;
 use crate::{Panel, Shell};
 
 pub struct Live {
     pub client: Client,
+    /// Set when the local relay is the installed Effort's, looked for again on Retry.
+    pub(crate) installed: Option<Waker>,
     pub(crate) connection_editor: Option<crate::settings::connection_editor::EditorState>,
     /// Only this device's configured peer relays. Staged overrides have no saved route here.
     pub connections: Option<BTreeMap<String, ConnectionStatus>>,
+    /// The peers the local owner's latest inventory names, once it has listed them.
+    pub(crate) saved_connections: Option<HashSet<String>>,
     /// The last conversation read per worker, which may arrive before its board row.
     transcripts: HashMap<Target, Vec<Line>>,
     pub(crate) transcript_pages: HashMap<Target, crate::engine::TranscriptPage>,
@@ -30,8 +37,15 @@ pub struct Live {
     /// The open worker's screen, kept for the target it was read for.
     screen: Option<Screen>,
     /// When the screen was last asked for (the poll clock), `None` to ask at once.
-    screen_at: Option<f64>,
+    pub(crate) screen_at: Option<f64>,
+    /// Hosts whose Rex sessions changed, and when to read their list again (the poll clock).
+    settling: HashMap<String, f64>,
 }
+
+/// Rex reports a new session before the engine has listed it, so the list is read this long after
+/// the first report. The desktop waits as long, but after the last one (`changed`,
+/// `rexConnection.ts`); counted from the first, steady changes cannot hold the read back.
+const SETTLE_SECS: f64 = 0.3;
 
 struct Screen {
     target: Target,
@@ -190,7 +204,9 @@ impl Shell {
             .collect();
         let live = self.live.get_or_insert_with(|| Live {
             client: Client::connect(Vec::new(), || {}),
+            installed: None,
             connections: None,
+            saved_connections: None,
             connection_editor: None,
             transcripts: HashMap::new(),
             transcript_pages: HashMap::new(),
@@ -198,6 +214,7 @@ impl Shell {
             journal: Ok(()),
             screen: None,
             screen_at: None,
+            settling: HashMap::new(),
         });
         live.apply(
             &mut self.nav,
@@ -206,6 +223,7 @@ impl Shell {
                 messages,
                 page: crate::engine::TranscriptPage {
                     records,
+                    start: 0,
                     whole: true,
                 },
             }],
@@ -234,7 +252,12 @@ impl Shell {
         live.client.enable_fixture_editor();
     }
 
-    fn connect_in(&mut self, hosts: Vec<(String, Vec<String>)>, wake: Waker, dir: PathBuf) {
+    pub(crate) fn connect_in(
+        &mut self,
+        hosts: Vec<(String, Vec<String>)>,
+        wake: Waker,
+        dir: PathBuf,
+    ) {
         let inventory = hosts
             .iter()
             .map(|(host, _)| (host.clone(), HostState::Unavailable))
@@ -251,14 +274,16 @@ impl Shell {
         }
         self.operator.use_marks(dir.join("inbox.json"));
         self.changes.use_filter(dir.join("changes-filter.json"));
-        self.sidebar.use_saved(dir.join("sidebar.json"));
+        self.use_saved_sidebar(dir.join("sidebar.json"));
         self.appearance.use_saved(dir.join("client-settings.json"));
         self.global_setup.load_reminders(self.appearance.saved());
         let notify = crate::settings::notifications::Prefs::read(self.appearance.saved());
         self.notes.set_prefs(notify);
         self.live = Some(Live {
             client,
+            installed: None,
             connections: None,
+            saved_connections: None,
             connection_editor: None,
             transcripts: HashMap::new(),
             transcript_pages: HashMap::new(),
@@ -266,20 +291,18 @@ impl Shell {
             journal,
             screen: None,
             screen_at: None,
+            settling: HashMap::new(),
         });
     }
 
     /// What would make the open worker's changes differ, as far as the window is told.
-    fn open_worker_state(&self) -> Option<(HostState, String, Option<String>, Option<String>)> {
-        let target = self.nav.open_target()?;
-        let worker = self.nav.worker(target)?;
-        let host = self.nav.hosts.iter().find(|(id, _)| *id == target.host)?.1;
-        Some((
-            host,
-            worker.state.clone(),
+    fn open_worker_state(&self) -> Option<[Option<String>; 3]> {
+        let worker = self.nav.worker(self.nav.open_target()?)?;
+        Some([
+            self.nav.status().map(str::to_owned),
             worker.since.clone(),
             worker.cwd.clone(),
-        ))
+        ])
     }
 
     /// Why the draft for `target` cannot be sent now, or `None` when it can.
@@ -343,7 +366,20 @@ impl Shell {
                     .sent_at
                     .insert(target.clone(), std::time::SystemTime::now());
                 self.operator.refused.remove(target);
-                self.operator.sent.insert(id, (target.clone(), text));
+                self.operator.last_send.insert(target.clone(), id.clone());
+                // Its own line comes after what the conversation holds now.
+                let after = live
+                    .transcript_pages
+                    .get(target)
+                    .map_or(0, |page| page.start + page.records.len());
+                self.operator.sent.push(Sent {
+                    id,
+                    target: target.clone(),
+                    text,
+                    after,
+                    at: std::time::SystemTime::now(),
+                    kept: false,
+                });
             }
             Err(Rejected::Unconfirmed(_)) => {
                 self.operator.refused.insert(
@@ -382,18 +418,46 @@ impl Shell {
         }
     }
 
-    /// The operator checked the worker after an unconfirmed send: forget it. Sends nothing.
+    /// Why a message that was not sent cannot be dismissed yet: its bubble is its only copy, and
+    /// the composer it would return to holds something else.
+    pub(crate) fn dismiss_blocked(&self, id: &str) -> Option<&'static str> {
+        let sent = self.operator.sent.iter().find(|sent| sent.id == id)?;
+        let mut entries = self.live.as_ref()?.client.submissions().iter();
+        let refused = entries.any(|e| e.id == id && matches!(e.state, State::Refused(_)));
+        (refused && !composer_empty(&self.drafts, &self.attachments, &sent.target))
+            .then_some("Send or clear what is in the composer before dismissing this.")
+    }
+
+    /// The operator checked the worker after a send that failed: forget it, and give its text
+    /// back to that worker's empty composer unless the conversation shows it arrived. Sends
+    /// nothing.
     pub fn dismiss_delivery(&mut self, id: &str) {
-        if let Some(live) = &mut self.live
-            && live.client.dismiss(id).is_ok()
-        {
-            self.operator.sent.remove(id);
+        if self.dismiss_blocked(id).is_some() {
+            return;
+        }
+        let Some(live) = &mut self.live else { return };
+        if live.client.dismiss(id).is_err() {
+            return;
+        }
+        let Some(at) = self.operator.sent.iter().position(|sent| sent.id == id) else {
+            return;
+        };
+        let arrived = self.operator.recorded(&live.transcript_pages, |_| false)[at].is_some();
+        let sent = self.operator.sent.remove(at);
+        if !arrived {
+            give_back(
+                &mut self.drafts,
+                &self.attachments,
+                &sent.target,
+                &sent.text,
+            );
         }
     }
 
     /// Tells the engine what is now selected, so it reads that and retires earlier reads.
     pub fn read_selection(&mut self, target: Target) {
         self.composer.leave();
+        self.asking.leave();
         if let Some(live) = &mut self.live {
             // The next poll reads the new selection's screen at once, from nothing.
             live.screen_at = None;
@@ -416,23 +480,46 @@ impl Shell {
             .nav
             .open_target()
             .filter(|t| self.nav.worker(t).is_some_and(Worker::shows_screen))
+            // A host that is away or without Rex has no screen to read; its return reads it.
+            .filter(|t| self.nav.stale_reason(&t.host).is_none())
             // `BlockScreen` pauses while the live terminal covers it.
             .is_some_and(|t| !self.terminal_shown(t));
         let Some(live) = &mut self.live else {
             // No engine (the fixture), but Settings' test still waits for permission and posts.
             if self.notes.deliver(now, &self.nav) {
-                tx.wake_after(std::time::Duration::from_secs(1));
+                tx.wake_after_key(Wake::Notes.into(), std::time::Duration::from_secs(1));
             }
             return self.poll_checkout_success(now, tx) | self.poll_burst_success(now, tx);
         };
         let mut updates = live.client.poll();
+        if live.client.watch_owner(now) {
+            tx.wake_after_key(Wake::Owner.into(), crate::engine::transport::OWNER_AGAIN);
+        }
         if self.inspector.elapsed(now) {
             updates.extend(live.client.inspect_session(self.inspector.target(), true));
         }
         if self.inspector.target().is_some() {
-            tx.wake_after(std::time::Duration::from_secs(30));
+            tx.wake_after_key(Wake::Inspector.into(), std::time::Duration::from_secs(30));
         }
-        self.notes.visible = tx.window_visible();
+        for host in live.client.take_unsettled() {
+            live.settling.entry(host).or_insert(now + SETTLE_SECS);
+        }
+        let settled: Vec<String> = live
+            .settling
+            .extract_if(|_, at| now >= *at)
+            .map(|(host, _)| host)
+            .collect();
+        for host in settled {
+            updates.extend(live.client.refresh_portfolio(&host));
+        }
+        if let Some(at) = live.settling.values().copied().reduce(f64::min) {
+            tx.wake_after_key(
+                Wake::Settling.into(),
+                std::time::Duration::from_secs_f64(at - now),
+            );
+        }
+        let shown =
+            !std::mem::replace(&mut self.notes.visible, tx.window_visible()) && self.notes.visible;
         // A host that cannot read screens says so once; asking again would only repeat it.
         if screen && !live.screen_unsupported() {
             let every = if tx.window_visible() { 0.25 } else { 1.0 };
@@ -440,17 +527,44 @@ impl Shell {
                 live.screen_at = Some(now);
                 updates.extend(live.client.read_screen());
             }
-            tx.wake_after(std::time::Duration::from_secs_f64(every));
+            tx.wake_after_key(
+                Wake::Screen.into(),
+                std::time::Duration::from_secs_f64(every),
+            );
         }
-        // `useDiffState`: the open worker's changes, read on selection and when its row changes.
-        if self.changes.stale {
+        // `useDiffState`: the open worker's changes, read on selection, on window focus and when
+        // its row or its conversation changes.
+        if live.client.take_followed() {
+            self.changes.refresh();
+        }
+        // Only while the panel shows, as `ChatRightPanel` holds it: each read is several git
+        // processes. A panel that shows later polls as it mounts. Dictation wants the changed
+        // files' names whether it shows or not, and any diff has them.
+        let dictating = || {
+            let target = self.nav.open_target();
+            self.changes.diff.is_none() && target.is_some_and(|t| self.mic.recording(t))
+        };
+        if self.changes.stale && (self.changes.shown.get() || dictating()) {
             let (asked, read) = live.client.read_diff(self.changes.recorded);
             self.changes.stale = !asked;
-            updates.extend(read);
+            // A host that cannot read them refuses at once, each time: once is enough to say.
+            updates.extend(read.into_iter().filter(|u| self.changes.news(u)));
         }
-        // The same screen again, or the same failure, changes nothing to draw.
-        let changed = updates.iter().any(|u| live.news(u));
+        let (due, next) = live.client.tick(now);
+        updates.extend(due);
+        if let Some(at) = next {
+            let wait = std::time::Duration::from_secs_f64((at - now).max(0.0));
+            tx.wake_after_key(Wake::Reads.into(), wait);
+        }
+        crate::transcript_view::hold_reading(self, &updates, tx);
+        // The same screen or changes again, or the same failure, are nothing new to draw.
+        let changed = self.live.as_ref().is_some_and(|live| {
+            updates
+                .iter()
+                .any(|u| live.news(u) && self.asking.news(u) && self.changes.news(u))
+        });
         self.apply(updates);
+        let changed = changed | (shown && self.visit_open()) | self.poll_approvals(now, tx);
         let changed = if let Some(live) = &mut self.live
             && let Some(editor) = &mut live.connection_editor
         {
@@ -467,9 +581,10 @@ impl Shell {
         };
         let changed = self.composer_tick(now, tx) || changed;
         if self.notes.deliver(now, &self.nav) {
-            tx.wake_after(std::time::Duration::from_secs(1));
+            tx.wake_after_key(Wake::Notes.into(), std::time::Duration::from_secs(1));
         }
         self.poll_provision(tx)
+            | self.poll_assign(now, tx)
             | changed
             | self.poll_burst_profiles()
             | self.poll_upkeep_success(now, tx)
@@ -503,6 +618,27 @@ impl Shell {
         self.apply(updates);
     }
 
+    /// Retry on This Mac's engine: another relay at once, to the Effort installed now. A window
+    /// that found none at launch gets the installed app's helpers with it.
+    pub fn reconnect_local(&mut self) {
+        let Some(live) = &mut self.live else { return };
+        let argv = live.installed.clone().map(|wake| {
+            let owner = crate::engine::transport::installed_relay();
+            self.use_installed_helpers(&owner, wake);
+            owner
+        });
+        let Some(live) = &mut self.live else { return };
+        let updates = live.client.reconnect_local(argv);
+        self.apply(updates);
+    }
+
+    /// Retry on a host's list that could not be read.
+    pub fn retry_list(&mut self, host: &str) {
+        let Some(live) = &mut self.live else { return };
+        let updates = live.client.refresh_portfolio(host);
+        self.apply(updates);
+    }
+
     /// Reads Archive's dry run for the dashboard dialog open on `target`.
     pub fn read_preview(&mut self, target: &Target) {
         self.dashboard.begin_preview(target);
@@ -523,6 +659,7 @@ impl Shell {
             self.archived_chat_update(update);
             self.archived_report_update(update);
             self.inspector.receive(update);
+            self.asking.receive(update);
             self.live_file_update(update);
             if self.retire_batch_update(update) {
                 continue;
@@ -539,7 +676,10 @@ impl Shell {
                         None => self.dashboard.homes.remove(&key),
                     };
                 }
-                Update::Sessions { host, sessions } => self.dashboard.listed(host, sessions),
+                Update::Sessions { host, sessions } => {
+                    self.provision.observe_portfolio(host, sessions);
+                    self.dashboard.listed(host, sessions);
+                }
                 Update::PeerTopology { host, .. } => {
                     self.dashboard.listed(host, &[]);
                     self.dashboard.homes.retain(|(owner, _), _| owner != host);
@@ -567,6 +707,7 @@ impl Shell {
                         selection.host == *host && selection.session == *session
                     }) {
                         self.transcript_controls.leave();
+                        self.asking.leave();
                     }
                     if self
                         .menu
@@ -642,6 +783,7 @@ impl Shell {
                 _ => {}
             }
         }
+        self.retire_listed_creations();
         self.archive_follow_up();
         for update in &updates {
             self.burst_update(update);
@@ -664,9 +806,11 @@ impl Shell {
             self.settings_update(update);
         }
         let before = self.open_worker_state();
+        let closed = self.nav.closed_selection().map(|(t, _)| t.clone());
         let Some(live) = &mut self.live else { return };
-        let boards = notes::boards(&updates);
+        let inboxes = notes::inboxes(&updates);
         live.apply(&mut self.nav, updates);
+        let resumed = closed.filter(|t| self.nav.open_target() == Some(t));
         self.retire_batch_follow_up();
         self.settings_follow_efforts();
         // A board or host change for the open worker: its changes may be different now.
@@ -676,62 +820,114 @@ impl Shell {
         let Some(live) = &mut self.live else { return };
         // A send settles off screen: a refusal gives the text back to an empty draft, and a
         // delivered one leaves once the conversation shows it.
-        let mut done = vec![];
-        for (id, (target, text)) in &self.operator.sent {
-            let state = live
-                .client
-                .submissions()
-                .iter()
-                .find(|e| e.id == *id)
-                .map(|e| &e.state);
+        let recorded = self.operator.recorded(&live.transcript_pages, |id| {
+            let entry = live.client.submissions().iter().find(|e| e.id == id);
+            !entry.is_some_and(|e| {
+                matches!(
+                    e.state,
+                    State::Sending | State::Checking | State::Settled(_)
+                )
+            })
+        });
+        let (mut done, mut kept) = (vec![], vec![]);
+        for (i, sent) in self.operator.sent.iter().enumerate() {
+            let Sent {
+                id, target, text, ..
+            } = sent;
+            let entry = live.client.submissions().iter().find(|e| e.id == *id);
+            let state = entry.map(|e| &e.state);
+            let latest = self.operator.last_send.get(target) == Some(id);
             match state {
                 None => done.push(id.clone()),
+                Some(State::Refused(_)) if sent.kept => {}
                 Some(State::Refused(code)) => {
-                    let draft = self.drafts.entry(target.clone()).or_default();
-                    if draft.text.trim().is_empty() {
-                        draft.text.clone_from(text);
-                        draft.set_caret(text.len());
+                    if latest {
+                        self.operator.sent_at.remove(target);
                     }
-                    self.operator
-                        .refused
-                        .insert(target.clone(), format!("Not sent ({code})."));
-                    self.operator.sent_at.remove(target);
-                    done.push(id.clone());
+                    if give_back(&mut self.drafts, &self.attachments, target, text) {
+                        let why = not_sent(entry.and_then(|e| e.reason()), code);
+                        self.operator.refused.insert(target.clone(), why);
+                        done.push(id.clone());
+                    } else {
+                        kept.push(i);
+                    }
                 }
                 // The owner confirmed it. A conversation shows it once recorded; a worker shown
                 // by its screen has no conversation to record it, so the receipt retires it.
                 // Its terminal text is never taken as an acknowledgement.
                 Some(State::Settled(_)) => {
-                    let shown = self.nav.worker(target).is_some_and(|w| {
-                        w.shows_screen()
-                            || w.output
-                                .iter()
-                                .any(|l| l.author == Author::You && l.text == *text)
-                    });
-                    if shown {
+                    if recorded[i].is_some()
+                        || sent.expired()
+                        || self.nav.worker(target).is_some_and(Worker::shows_screen)
+                    {
                         done.push(id.clone());
                     }
                 }
                 Some(State::Sending | State::Checking) => {}
-                // `unmarkSent`: a send that failed does not show Working.
-                Some(_) => {
+                // `unmarkSent`: a send that failed does not show Sent.
+                Some(_) if latest => {
                     self.operator.sent_at.remove(target);
                 }
+                Some(_) => {}
             }
         }
-        for id in done {
-            self.operator.sent.remove(&id);
+        for i in kept {
+            self.operator.sent[i].kept = true;
         }
-        // `ChatView`: looking at a worker reads its reports, also those that arrive while open.
-        // shortcut: read even while the window is hidden; check its visibility if Rune exposes it.
-        if let Some(open) = self.nav.open_target().cloned()
-            && let (Some(session), Some(worker)) =
-                (self.nav.session(&open.host, &open.session), &open.worker)
-        {
-            self.operator.visit(session, worker);
-        }
-        self.notify(&boards);
+        self.operator.retire(&done, &recorded);
+        self.visit_open();
+        self.notify(&inboxes);
         self.update_badge();
+        // The worker came back under its ID: what it did meanwhile is read as when it is opened.
+        if let Some(target) = resumed {
+            self.drafts.entry(target.clone()).or_default();
+            self.read_selection(target);
+        }
+    }
+
+    /// `ChatView`: looking at a worker reads its reports, also those that arrive while it is
+    /// open. A window nobody can see reads nothing; the next poll that finds it visible does.
+    pub(crate) fn visit_open(&mut self) -> bool {
+        self.notes.visible
+            && self.nav.open_target().cloned().is_some_and(|open| {
+                match (self.nav.session(&open.host, &open.session), &open.worker) {
+                    (Some(session), Some(worker)) => self.operator.visit(session, worker),
+                    _ => false,
+                }
+            })
+    }
+}
+
+/// Puts `text` back in `target`'s composer if nothing is in it. False when it holds something.
+fn give_back(
+    drafts: &mut HashMap<Target, rune::TextEdit>,
+    attachments: &HashMap<Target, Vec<attachments::Attachment>>,
+    target: &Target,
+    text: &str,
+) -> bool {
+    let empty = composer_empty(drafts, attachments, target);
+    if empty {
+        let draft = drafts.entry(target.clone()).or_default();
+        draft.text = text.to_owned();
+        draft.set_caret(text.len());
+    }
+    empty
+}
+
+fn composer_empty(
+    drafts: &HashMap<Target, rune::TextEdit>,
+    attachments: &HashMap<Target, Vec<attachments::Attachment>>,
+    target: &Target,
+) -> bool {
+    drafts.get(target).is_none_or(|d| d.text.trim().is_empty())
+        && attachments.get(target).is_none_or(Vec::is_empty)
+}
+
+/// What to say of a send known not to have reached the worker.
+pub(crate) fn not_sent(reason: Option<String>, code: &str) -> String {
+    match reason {
+        Some(why) => format!("Not sent. {why}"),
+        None => format!("Not sent ({code})."),
     }
 }
 
@@ -782,11 +978,14 @@ impl Live {
                         *row = peer_status(row, status.as_ref());
                     }
                 }
+                // Settings → About and the sidebar read it from the client.
+                Update::OwnerFound => {}
                 Update::PeerTopology { host, status } => {
                     if let Some(editor) = &mut self.connection_editor {
                         editor.peer_setup_disconnected(&host, &mut self.client);
                     }
                     nav.sessions.retain(|session| session.host != host);
+                    nav.closed.retain(|target, _| target.host != host);
                     self.transcripts.retain(|target, _| target.host != host);
                     self.transcript_pages
                         .retain(|target, _| target.host != host);
@@ -815,6 +1014,18 @@ impl Live {
                     }
                 }
                 Update::ConnectionInventory(inventory) => {
+                    self.saved_connections = match &inventory {
+                        // A removed connection keeps its revision there, without an address.
+                        Inventory::Ready(saved) => Some(
+                            saved
+                                .rows
+                                .iter()
+                                .filter(|(_, row)| row.url.is_some())
+                                .map(|(name, _)| name.clone())
+                                .collect(),
+                        ),
+                        Inventory::Disabled | Inventory::Unavailable => None,
+                    };
                     if let Some(editor) = &mut self.connection_editor {
                         editor.inventory(inventory, &mut self.client);
                     }
@@ -835,6 +1046,9 @@ impl Live {
                     }
                 }
                 Update::Host { host, status } => {
+                    if host == "local" && status == HostStatus::Disconnected {
+                        self.saved_connections = None;
+                    }
                     if host == "local"
                         && matches!(status, HostStatus::Disconnected | HostStatus::Unsupported)
                         && let Some(editor) = &mut self.connection_editor
@@ -852,18 +1066,18 @@ impl Live {
                             *at = state;
                         }
                     }
-                    // What the host offers is negotiated afresh: ask for its screen again.
-                    if self.screen.as_ref().is_some_and(|s| s.target.host == host) {
-                        self.screen = None;
+                    // What the host offers is negotiated afresh: ask for its screen again, and
+                    // keep the last one until it answers.
+                    if let Some(screen) = self.screen.as_mut().filter(|s| s.target.host == host) {
+                        screen.error = None;
                         self.screen_at = None;
                     }
-                    // Without Rex the last board is history, so it must not read as current.
+                    // Without Rex the last Board is history: its workers keep the state it gave
+                    // them, and every view of the host says so.
                     if status == HostStatus::RexDown {
-                        for session in nav.sessions.iter_mut().filter(|s| s.host == host) {
-                            for worker in &mut session.workers {
-                                worker.state = "rex-down".into();
-                            }
-                        }
+                        nav.rex_down.insert(host);
+                    } else {
+                        nav.rex_down.remove(&host);
                     }
                 }
                 Update::Sessions { host, sessions } => {
@@ -875,12 +1089,21 @@ impl Live {
                                 .session(&host, &row.id)
                                 .map(|s| s.workers.clone())
                                 .unwrap_or_default(),
-                            inbox: nav
-                                .session(&host, &row.id)
-                                .map(|s| s.inbox.clone())
-                                .unwrap_or_default(),
+                            // Its Board's inbox while that is current; else the summary's, so an
+                            // effort whose Board is not read still notifies and counts.
+                            inbox: match (nav.session(&host, &row.id), row.signals.inbox) {
+                                (Some(s), _) if self.client.has_board(&host, &row.id) => {
+                                    s.inbox.clone()
+                                }
+                                (_, Some(inbox)) => inbox,
+                                (s, None) => s.map(|s| s.inbox.clone()).unwrap_or_default(),
+                            },
                             host: host.clone(),
-                            name: row.id.clone(),
+                            name: row
+                                .label
+                                .clone()
+                                .filter(|label| !label.is_empty())
+                                .unwrap_or_else(|| row.id.clone()),
                             label: row.label,
                             id: row.id,
                             kind: if row.effort {
@@ -890,6 +1113,12 @@ impl Live {
                             },
                         })
                         .collect();
+                    if let Some(open) = nav.open_target().filter(|t| t.host == host)
+                        && !fresh.iter().any(|s| s.id == open.session)
+                    {
+                        let session = open.session.clone();
+                        nav.keep_closing(&host, &session, |_| false);
+                    }
                     nav.sessions.retain(|s| s.host != host);
                     nav.sessions.extend(fresh);
                 }
@@ -912,6 +1141,19 @@ impl Live {
                     } else {
                         self.action_boards.remove(&effort);
                     }
+                    nav.keep_closing(&host, &session, |id| {
+                        rows.workers.iter().any(|row| row.id == id)
+                    });
+                    // A late Board of a session that is not listed opens nothing in its place.
+                    let gone = nav.session(&host, &session).is_none();
+                    nav.closed.retain(|t, _| {
+                        gone || t.host != host
+                            || t.session != session
+                            || !rows
+                                .workers
+                                .iter()
+                                .any(|row| Some(&row.id) == t.worker.as_ref())
+                    });
                     let workers = rows
                         .workers
                         .into_iter()
@@ -924,6 +1166,7 @@ impl Live {
                                 state: row.state,
                                 accepted: row.accepted,
                                 unfinished: row.unfinished,
+                                reported_done: row.reported_done,
                                 since: row.since,
                                 role: row.role,
                                 harness: row.harness,
@@ -946,6 +1189,10 @@ impl Live {
                     messages,
                     page,
                 } => {
+                    // A closed worker's owner may have nothing recorded: what was read stays.
+                    if messages.is_empty() && nav.closed.contains_key(&target) {
+                        continue;
+                    }
                     let session = nav.session(&target.host, &target.session);
                     let lines = messages.into_iter().map(|m| line(m, session)).collect();
                     self.transcript_pages.insert(target.clone(), page);
@@ -960,6 +1207,7 @@ impl Live {
                 }
                 // Settings applies the config ones ([`Shell::apply`]); the dashboard reads previews.
                 Update::Submissions
+                | Update::Live { .. }
                 | Update::ArchiveTranscript { .. }
                 | Update::ArchiveReport { .. }
                 | Update::Failed {
@@ -985,11 +1233,14 @@ impl Live {
                         read: read.clone(),
                         code: code.clone(),
                     }) {
-                        eprintln!("{host}: {read:?} failed: {code}");
+                        // Never the read itself: it names sessions, workers and files.
+                        eprintln!("{} failed: {code}", read.op());
                     }
                     if code == "ambiguous_session"
                         && let Read::Board { session } = &read
                     {
+                        nav.closed
+                            .retain(|t, _| t.host != host || t.session != *session);
                         self.transcripts
                             .retain(|t, _| t.host != host || t.session != *session);
                         // The projected transcript and action snapshots added by the row renderer
@@ -1052,6 +1303,8 @@ impl Live {
             .find(|w| Some(&w.id) == target.worker.as_ref());
         if let Some(worker) = worker {
             worker.output.clone_from(&lines);
+        } else if let Some(closed) = nav.closed.get_mut(&target) {
+            closed.worker.output.clone_from(&lines);
         }
         self.transcripts.insert(target, lines);
     }

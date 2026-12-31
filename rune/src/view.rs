@@ -13,8 +13,8 @@ use rune::{
     text, text_input,
 };
 
-use crate::components::icon_button;
 pub(crate) use crate::components::{harness_mark, harness_name, small_button};
+use crate::components::{icon_button, load_error};
 use crate::engine::recovery::State;
 use crate::fixture::Presentation;
 use crate::integrations::attachments::{Attachment, format_size};
@@ -26,6 +26,7 @@ use crate::model::{
 use crate::operator::{FILTERS, Operator};
 use crate::sidebar::{Scope, Show, Sort};
 use crate::theme::{self, Palette, SM, SM_MEDIUM, XS, XS_MEDIUM};
+use crate::work_review::Place;
 use crate::{Panel, Shell};
 
 pub(crate) const UNAVAILABLE: &str = "Unavailable in this build, so nothing is sent.";
@@ -57,17 +58,19 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     } else {
         &s.grain
     };
+    s.changes.shown.set(false); // Until `inspector_panel` is drawn.
     let mut shell = row()
         .key("effort-shell")
-        .on_window_focus(|s: &mut Shell, focused, _| s.refresh_setup_on_focus(focused))
         .w_full()
         .h_full()
         .fill(p.bg)
         .children(shown.map(|width| sidebar(s, grain, width, false, window, &p)))
         .on_window_focus(|s: &mut Shell, focused, tx| {
             s.terminal.core.window_focused = focused;
+            s.refresh_setup_on_focus(focused);
             if focused {
                 s.refresh_burst_profiles();
+                s.changes.refresh();
             }
             tx.request_poll();
         });
@@ -169,6 +172,9 @@ pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         shell = shell.child(options);
     }
     if let Some(dialog) = crate::dashboard::archive_dialog(s, &p, height) {
+        shell = shell.child(dialog);
+    }
+    if let Some(dialog) = crate::provision::assign_dialog(s, height, &p) {
         shell = shell.child(dialog);
     }
     if !matches!(
@@ -597,20 +603,9 @@ fn history_button(back: bool, can: bool, p: &Palette) -> El {
 
 /// The fixed group above the list (`SidebarGroup gap-1`): the project select and search.
 fn scope_and_search(s: &Shell, p: &Palette) -> El {
-    let effective_scope = s.sidebar_effective_scope();
-    let chosen = effective_scope.as_ref();
-    let label = s
-        .sidebar_projects()
-        .into_iter()
-        .find(|(scope, _)| chosen.is_some_and(|chosen| scope.matches(chosen)))
-        .map(|(_, label)| label)
-        .unwrap_or_else(|| {
-            if s.live.is_some() && chosen.is_none() {
-                "Choose project".into()
-            } else {
-                "Other sessions".into()
-            }
-        });
+    let chosen = s.sidebar_chosen_scope();
+    let chosen = chosen.as_ref();
+    let label = s.sidebar_scope_label();
     let scope_help = match chosen {
         Some(Scope::Project { host, key }) => format!("{label} (project {key}) on host {host}"),
         _ => label.clone(),
@@ -866,16 +861,17 @@ fn sidebar_popup(s: &Shell, width: f32, p: &Palette) -> El {
         // actual 255pt trigger has 247pt item surfaces and 44pt namesake project options.
         popup = popup.w((width - 15.0).max(160.0));
         let projects = s.sidebar_projects();
+        let provisional = s.provisional_projects();
         let selected_scope = s.sidebar_effective_scope();
-        let activate = |row: El, scope: Scope| {
+        let activate = |row: El, scope: Scope, lead: bool| {
             row.on_press(move |s: &mut Shell, tx: &mut Tx| {
-                s.sidebar.scope = Some(scope.clone());
+                s.sidebar.choose_scope(scope.clone());
                 s.sidebar.search = TextEdit::default();
                 s.clear_worker_selection();
                 s.sidebar.scope_menu = false;
                 if let Some(project) = scope.project() {
                     let drawer_open = s.sidebar.drawer_open;
-                    s.open_provision_page(Selection::Project(project, false), tx);
+                    s.open_provision_page(Selection::Project(project, lead), tx);
                     if !drawer_open {
                         tx.focus("project-scope", false);
                     }
@@ -892,6 +888,11 @@ fn sidebar_popup(s: &Shell, width: f32, p: &Palette) -> El {
             let disambiguate =
                 host != "local" || projects.iter().filter(|(_, other)| other == label).count() > 1;
             let connected = sidebar_host_connected(s, host);
+            let attention = Attention::in_scope(s, scope);
+            // No portfolio row: the renderer's `recovery.resume` returns to its Team Lead page.
+            let pending = provisional
+                .iter()
+                .any(|(project, _)| project.host == *host && project.key == *key);
             let name = if disambiguate {
                 format!("{label} · {}", host_label(host))
             } else {
@@ -903,11 +904,13 @@ fn sidebar_popup(s: &Shell, width: f32, p: &Palette) -> El {
                     |project| format!("project-open:{}", project.key()),
                 ),
                 name,
-                if scope.project().is_some() {
+                if pending {
+                    format!("Open the unfinished Team Lead for {label} at {location} on host {host}. Opening it sends nothing.")
+                } else if scope.project().is_some() {
                     format!("Open the dashboard for {label} at {location} on host {host}.")
                 } else {
                     format!("Shows project {label} on host {host}. Project location: {location}.")
-                },
+                } + &attention.after(),
                 selected_scope
                     .as_ref()
                     .is_some_and(|selected| selected.matches(scope)),
@@ -933,20 +936,25 @@ fn sidebar_popup(s: &Shell, width: f32, p: &Palette) -> El {
                             .child(text(location).font(XS).color(p.muted).grow(1.0).truncate())
                     })),
             );
-            popup = popup.child(activate(option, scope.clone()));
+            let option = attention.show(option, &Target::session(host, key), true, p);
+            popup = popup.child(activate(option, scope.clone(), pending));
         }
         let has_other = s.sidebar_has_other();
         if has_other {
+            let attention = Attention::in_scope(s, &Scope::Other);
+            let other = item(
+                "sidebar-scope-other".into(),
+                "Other sessions".into(),
+                "Shows sessions not assigned to a project on any connected host.".to_owned()
+                    + &attention.after(),
+                selected_scope == Some(Scope::Other),
+            )
+            .h(28.0)
+            .child(text("Other sessions").font(SM).color(p.fg).grow(1.0));
             popup = popup.child(activate(
-                item(
-                    "sidebar-scope-other".into(),
-                    "Other sessions".into(),
-                    "Shows sessions not assigned to a project on any connected host.".into(),
-                    selected_scope == Some(Scope::Other),
-                )
-                .h(28.0)
-                .child(text("Other sessions").font(SM).color(p.fg).grow(1.0)),
+                attention.show(other, &Target::session("scope", "other"), true, p),
                 Scope::Other,
+                false,
             ));
         }
         if !projects.is_empty() || has_other {
@@ -1005,17 +1013,34 @@ fn sidebar_popup(s: &Shell, width: f32, p: &Palette) -> El {
                 .a11y_hidden()
         };
         popup = popup.child(heading("Show"));
-        for (name, show) in [
-            ("Active", Show::Active),
-            ("Needs you", Show::NeedsYou),
-            ("All", Show::All),
+        for (name, show, detail) in [
+            (
+                "Open",
+                Show::Active,
+                "Show open bursts, including idle workers, and keep unread reports visible. Completed work remains in the fold.",
+            ),
+            (
+                "Working",
+                Show::Working,
+                "Show workers whose live status is Working. Needs you, unread reports and the current conversation stay visible; other workers remain in the fold.",
+            ),
+            (
+                "Needs you",
+                Show::NeedsYou,
+                "Show bursts with an open question or merge decision and keep the current conversation visible.",
+            ),
+            (
+                "All",
+                Show::All,
+                "Show all bursts, including idle and completed work.",
+            ),
         ] {
             let close = target.key("bursts-menu");
             popup = popup.child(
                 item(
                     target.key(&format!("bursts-show-{show:?}")),
                     name.into(),
-                    format!("Show {name} bursts across the sidebar."),
+                    format!("{detail} Applies across the sidebar."),
                     show == current_show,
                 )
                 .h(28.0)
@@ -1122,11 +1147,7 @@ fn sidebar_popup(s: &Shell, width: f32, p: &Palette) -> El {
                 p.muted,
                 p,
             );
-            if session
-                .workers
-                .iter()
-                .any(|worker| s.operator.unread_report(session, &worker.id))
-            {
+            if s.sidebar_has_unread_bursts(session) {
                 mark_read = mark_read
                     .aria_disabled(false)
                     .opacity(1.0)
@@ -1205,7 +1226,12 @@ fn sidebar_list(s: &Shell, p: &Palette) -> El {
     for (project, name, lead) in shortcuts {
         list = list.child(project_shortcut_row(s, project, &name, lead, p));
     }
+    list = list.children(crate::provision::orphaned_assignments(s, &filtered, p));
     let hosts = s.sidebar_hosts(&filtered);
+    for (host, _) in &s.nav.hosts {
+        list = list.children(list_error(s, host, p));
+    }
+    list = list.children(crate::start::sidebar_note(s, p));
     for host in &hosts {
         let sessions: Vec<&Session> = filtered
             .iter()
@@ -1219,7 +1245,25 @@ fn sidebar_list(s: &Shell, p: &Palette) -> El {
                 continue;
             }
         }
+        let mut kind = None;
         for session in sessions {
+            if s.sidebar_effective_scope() == Some(Scope::Other) && kind != Some(session.kind) {
+                kind = Some(session.kind);
+                let (purpose, title) = match session.kind {
+                    SessionKind::Effort => ("unassigned-efforts", "Unassigned efforts"),
+                    SessionKind::Plain => ("plain-sessions", "Rex sessions"),
+                };
+                list = list.child(
+                    text(title)
+                        .key(host_key(purpose, host))
+                        .role("heading")
+                        .font(XS_MEDIUM)
+                        .color(p.muted)
+                        .pl(10.0)
+                        .pt(8.0)
+                        .pb(2.0),
+                );
+            }
             let target = Target::session(&session.host, &session.id);
             let folder = searching
                 || s.history
@@ -1241,7 +1285,6 @@ fn sidebar_list(s: &Shell, p: &Palette) -> El {
                 open,
                 s.menu.as_ref() == Some(&target),
                 folder,
-                &s.operator,
                 p,
             ));
             if folder {
@@ -1259,6 +1302,43 @@ fn sidebar_list(s: &Shell, p: &Palette) -> El {
         );
     }
     list
+}
+
+/// `LoadError title="Could not list efforts"`: why one host's list may be out of date, over the
+/// rows it last sent. A host that is away has its shelf's dot and its own pages' notice instead,
+/// except This Mac: nothing works without its engine, so what stopped it shows here.
+fn list_error(s: &Shell, host: &str, p: &Palette) -> Option<El> {
+    let live = s.live.as_ref()?;
+    if s.nav.away(host) {
+        return (host == "local")
+            .then(|| crate::start::sidebar_engine_error(s, p))
+            .flatten();
+    }
+    let at = host_label(host);
+    let (why, retry) = match live.client.list_error(host) {
+        Some("ambiguous_session") => (
+            "Several sessions share a name there, so they are left out. Rename them, then retry."
+                .to_owned(),
+            true,
+        ),
+        Some(code) => (format!("The list could not be read ({code})."), true),
+        // It is read again by itself as soon as Rex answers.
+        None => (s.nav.stale_reason(host)?, false),
+    };
+    let retry = retry.then(|| {
+        let host = host.to_owned();
+        small_button(
+            host_key("sessions-retry", &host),
+            "Retry",
+            format!("Reads the efforts and sessions on host {host} again."),
+            None,
+            p,
+        )
+        .press_on_return()
+        .on_press(move |s: &mut Shell, _: &mut Tx| s.retry_list(&host))
+    });
+    let title = format!("Could not list efforts on {at}");
+    Some(load_error(host_key("sessions-error", host), title, why, retry, p).mb(8.0))
 }
 
 /// A host shelf (`CollapsibleSectionHeader tone="muted"`, `mx-0.5 h-8`).
@@ -1307,6 +1387,145 @@ fn shelf(host: &str, count: usize, expanded: bool, p: &Palette) -> El {
         )
 }
 
+/// What an effort's row says is waiting: `effortAttentionSummary` and the effort's problems.
+struct Attention<'a> {
+    /// Questions and current merge decisions. Archiving one here does not answer it.
+    actionable: usize,
+    /// Completion reports not read on this Mac.
+    unread: usize,
+    problems: &'a [String],
+}
+
+impl<'a> Attention<'a> {
+    fn of(s: &'a Shell, session: &'a Session) -> Self {
+        let target = Target::session(&session.host, &session.id);
+        let signals = s.dashboard.listing(&target).map(|row| &row.signals);
+        // An effort whose Board is not read yet has only what the portfolio says of it.
+        let listed = signals.filter(|_| s.dashboard.home(&target).is_none());
+        let inbox = listed
+            .and_then(|signals| signals.inbox.as_deref())
+            .unwrap_or(&session.inbox);
+        Self {
+            actionable: match listed {
+                Some(signals) => signals.actionable() as usize,
+                None => inbox
+                    .iter()
+                    .filter(|i| i.kind != InboxKind::Done && i.actionable)
+                    .count(),
+            },
+            unread: inbox
+                .iter()
+                .filter(|i| i.kind == InboxKind::Done && !s.operator.is_read(session, i))
+                .count(),
+            problems: signals.map_or(&[], |signals| &signals.problems),
+        }
+    }
+
+    /// The questions, merges and unread reports of everything a project choice lists
+    /// (`projectAttentionSummary`).
+    fn in_scope(s: &'a Shell, scope: &Scope) -> Self {
+        let mut all = Self {
+            actionable: 0,
+            unread: 0,
+            problems: &[],
+        };
+        for session in &s.nav.sessions {
+            let target = Target::session(&session.host, &session.id);
+            if s.sidebar_scope_for(&target).matches(scope) {
+                let one = Self::of(s, session);
+                all.actionable += one.actionable;
+                all.unread += one.unread;
+            }
+        }
+        all
+    }
+
+    /// [`Attention::said`] as the end of a description.
+    fn after(&self) -> String {
+        match self.said() {
+            said if said.is_empty() => said,
+            said => format!(" {said}"),
+        }
+    }
+
+    /// Whether no count shows.
+    fn is_clear(&self) -> bool {
+        self.actionable == 0 && self.unread == 0
+    }
+
+    /// The same in words, after the row's own description.
+    fn said(&self) -> String {
+        let mut said = vec![];
+        if self.actionable > 0 {
+            said.push(format!("{} needs you.", self.actionable));
+        }
+        if self.unread > 0 {
+            said.push(format!("{} unread completions.", self.unread));
+        }
+        if !self.problems.is_empty() {
+            said.push(format!("Has problems: {}", self.problems.join(" ")));
+        }
+        said.join(" ")
+    }
+
+    /// `attentionStatus`' dot and, on a closed folder or a row without one, the counts.
+    fn show(&self, mut row_el: El, target: &Target, counts: bool, p: &Palette) -> El {
+        let dot = if self.actionable > 0 {
+            Some(p.warning)
+        } else if !self.problems.is_empty() {
+            Some(p.destructive)
+        } else {
+            (self.unread > 0).then_some(p.success)
+        };
+        let failed = self.actionable == 0 && !self.problems.is_empty();
+        if let Some(color) = dot
+            && (failed || !counts || self.is_clear())
+        {
+            let said = if self.actionable > 0 {
+                "Needs you"
+            } else if failed {
+                "Has problems"
+            } else {
+                "Unread completions"
+            };
+            row_el = row_el.child(
+                row() // size-1.5 rounded-full
+                    .key(target.key("folder-status"))
+                    .label(said)
+                    .size(6.0, 6.0)
+                    .radius(3.0)
+                    .fill(color),
+            );
+        }
+        let count = |purpose: &str, n: usize, said: &str, glyph, color| {
+            (counts && n > 0).then(|| {
+                row()
+                    .key(target.key(purpose))
+                    .label(format!("{n} {said}"))
+                    .gap(4.0)
+                    .center_y()
+                    .child(icon(glyph, 12.0).color(color))
+                    .child(text(n.to_string()).font(XS).color(color))
+            })
+        };
+        row_el
+            .children(count(
+                "needs-you",
+                self.actionable,
+                "needs you",
+                &theme::CIRCLE_HELP,
+                p.warning_fg,
+            ))
+            .children(count(
+                "unread-completions",
+                self.unread,
+                "unread completions",
+                &theme::MAIL,
+                p.success_fg,
+            ))
+    }
+}
+
 /// A session's folder row (`SidebarProjectFolderHeader`): the effort or terminal icon, its name,
 /// and the collapse chevron with the hidden row menu's place beside it (`end-1.5`, two size-6).
 fn session_row(
@@ -1315,7 +1534,6 @@ fn session_row(
     open: Option<&Target>,
     menu_open: bool,
     folder: bool,
-    op: &Operator,
     p: &Palette,
 ) -> El {
     let target = Target::session(&session.host, &session.id);
@@ -1355,13 +1573,34 @@ fn session_row(
     } else {
         (
             format!(
-                "Open the {} {what} (session {}) on host {}.",
-                session.name, session.id, session.host
+                "Open the {} {what} (session {}) on host {}.{}",
+                session.name,
+                session.id,
+                session.host,
+                if s.sidebar_scope_for(&target) == Scope::Other {
+                    match session.kind {
+                        SessionKind::Effort => {
+                            " This effort is already registered and has no known project."
+                        }
+                        SessionKind::Plain => " This is an unmanaged Rex session, not an effort.",
+                    }
+                } else {
+                    ""
+                }
             ),
             glyph,
         )
     };
     let selected = matches!((&s.nav.selection, &project), (Selection::Project(shown, false), Some(project)) if shown == project);
+    let attention = s
+        .team_lead_worker(session)
+        .is_none()
+        .then(|| Attention::of(s, session));
+    let attention = attention.as_ref();
+    let description = match attention.map(Attention::said) {
+        Some(said) if !said.is_empty() => format!("{description} {said}"),
+        _ => description,
+    };
     let mut option = nav_row(
         target.clone(),
         name,
@@ -1385,26 +1624,17 @@ fn session_row(
             .min_w(0.0)
             .truncate(),
     );
-    if !folder {
-        // A closed folder says what it hides: the questions waiting, else its blocks' count.
-        let asks = session
-            .inbox
-            .iter()
-            .filter(|i| i.kind == InboxKind::Ask && i.actionable && !op.is_archived(session, i))
-            .count();
-        option = option.child(if asks > 0 {
-            row()
-                .key(target.key("needs-you"))
-                .label(format!("{asks} needs you"))
-                .gap(4.0)
-                .center_y()
-                .child(icon(&theme::CIRCLE_HELP, 12.0).color(p.warning_fg))
-                .child(text(asks.to_string()).font(XS).color(p.warning_fg))
-        } else {
+    option = match attention {
+        // The Team Lead row beside a project's dashboard says it for both.
+        Some(attention) => attention.show(option, &target, !folder, p),
+        None => option,
+    };
+    if !folder && attention.is_none_or(Attention::is_clear) && !session.workers.is_empty() {
+        option = option.child(
             text(session.workers.len().to_string())
                 .font(XS)
-                .color(p.muted)
-        });
+                .color(p.muted),
+        );
     }
     let fold_key = target.key("session");
     let mut trailing = row()
@@ -1888,7 +2118,8 @@ fn worker_menu(s: &Shell, target: &Target, session: &Session, worker: &Worker, p
     menu
 }
 
-/// What `EffortFolderRows` lists under an open folder: a plain session's promotion, its Bursts
+/// What `EffortFolderRows` lists under an open folder: a plain session's promotion or an
+/// unassigned effort's project assignment (Rune only, EFT-400), its Bursts
 /// header and workers, or a line saying it has none.
 fn session_children(
     s: &Shell,
@@ -1899,8 +2130,12 @@ fn session_children(
     p: &Palette,
 ) -> El {
     let target = Target::session(&session.host, &session.id);
-    let make_effort = (session.kind == SessionKind::Plain)
-        .then(|| crate::provision::adopt_controls(s, &target, session, p));
+    let make_effort = match session.kind {
+        SessionKind::Effort => crate::provision::assign_controls(s, &target, session, p),
+        // An effort whose config went keeps its session, and an unconfirmed assignment with it.
+        SessionKind::Plain => crate::provision::assign_controls(s, &target, session, p)
+            .or_else(|| Some(crate::provision::adopt_controls(s, &target, session, p))),
+    };
     if session.workers.is_empty() {
         list = list.child(
             row()
@@ -1920,27 +2155,33 @@ fn session_children(
         list = list.child(el);
     }
     let (rows, rest) = s.sidebar_worker_rows(session);
-    if rows.is_empty() && rest.is_empty() && !s.sidebar.query().is_empty() {
-        return list;
+    let groups = s.sidebar_block_groups(session);
+    let orchestrator = s.sidebar_orchestrator(session);
+    let ordered: Vec<_> = s
+        .sidebar_visible_workers(session)
+        .into_iter()
+        .map(|worker| worker.id.clone())
+        .collect();
+    if let Some(worker) = orchestrator {
+        list = list.child(worker_row(s, session, worker, open, op, p, &ordered));
     }
-    list = list.child(bursts_header(s, &target, session, rows.len(), p));
-    if s.sidebar.bursts_open(session) {
+    let show_bursts =
+        !rows.is_empty() || !rest.is_empty() || s.project_lead_scope(session).is_some();
+    if show_bursts {
+        list = list.child(bursts_header(s, &target, session, rows.len(), p));
+    }
+    if show_bursts && s.sidebar.bursts_open(session) {
         let show = s.sidebar_show();
         let rest_open = s.sidebar.rest_open(session, show);
-        let ordered: Vec<String> = rows
-            .iter()
-            .chain(rest.iter().filter(|_| rest_open))
-            .map(|worker| worker.id.clone())
-            .collect();
         for worker in rows {
             list = list.child(worker_row(s, session, worker, open, op, p, &ordered));
         }
         if !rest.is_empty() {
             let fold = (target.clone(), show);
-            let label = if show == Show::NeedsYou {
-                "Other"
-            } else {
+            let label = if show == Show::Active {
                 "Completed"
+            } else {
+                "Other"
             };
             list = list.child(
                 row()
@@ -1986,6 +2227,54 @@ fn session_children(
                 for worker in rest {
                     list = list.child(worker_row(s, session, worker, open, op, p, &ordered));
                 }
+            }
+        }
+    }
+    for (role, label, workers) in groups {
+        let expanded = s.sidebar_group_open(&target, role, workers.len());
+        let fold = (target.clone(), role);
+        let count = workers.len();
+        list = list.child(
+            row()
+                .key(target.key(&format!("sidebar-blocks-{role}")))
+                .role("button")
+                .label(format!("{label} {count}"))
+                .description(format!(
+                    "Shows or hides the {count} {label} of {} on host {}.",
+                    session.name, session.host
+                ))
+                .expanded(expanded)
+                .focusable(true)
+                .press_on_return()
+                .focus_ring(2.0, -2.0, p.ring)
+                .on_press(move |s: &mut Shell, _: &mut Tx| {
+                    s.sidebar.block_groups_open.insert(fold.clone(), !expanded);
+                })
+                .ml(28.0)
+                .h(32.0)
+                .pl(8.0)
+                .pr(10.0)
+                .gap(8.0)
+                .center_y()
+                .child(text(label).font(XS_MEDIUM).color(p.muted))
+                .child(row().grow(1.0))
+                .child(text(count.to_string()).font(XS).color(p.muted))
+                .child(
+                    icon(
+                        if expanded {
+                            &theme::CHEVRON_DOWN
+                        } else {
+                            &theme::CHEVRON_RIGHT
+                        },
+                        12.0,
+                    )
+                    .color(p.muted)
+                    .a11y_hidden(),
+                ),
+        );
+        if expanded {
+            for worker in workers {
+                list = list.child(worker_row(s, session, worker, open, op, p, &ordered));
             }
         }
     }
@@ -2147,10 +2436,7 @@ fn bursts_header(s: &Shell, target: &Target, session: &Session, count: usize, p:
         )
     };
     let expanded = s.sidebar.bursts_open(session);
-    let unread = session
-        .workers
-        .iter()
-        .any(|worker| s.operator.unread_report(session, &worker.id));
+    let unread = s.sidebar_has_unread_bursts(session);
     let fold = target.clone();
     let marks = target.clone();
     let menu = target.clone();
@@ -2322,33 +2608,33 @@ fn team_lead_row(
 ) -> El {
     let target = Target::worker(&session.host, &session.id, &worker.id);
     let status = session.status_of(worker);
-    nav_row(
-        target,
-        "Team Lead",
-        format!(
-            "Open the Team Lead conversation (worker {}) for {} on host {}. Status: {}.",
-            worker.id,
-            s.session_display_name(session),
-            session.host,
-            status.label()
-        ),
-        open,
-        8.0,
-        p,
-    )
-    .w_full()
-    .h(32.0)
-    .pl(10.0)
-    .gap(10.0)
-    .center_y()
-    .child(icon(&theme::BOT, 12.0).color(p.muted.alpha(0.6)))
-    .child(
-        text("Team Lead")
-            .font(SM_MEDIUM)
-            .color(p.fg)
-            .grow(1.0)
-            .truncate(),
-    )
+    let attention = Attention::of(s, session);
+    let mut description = format!(
+        "Open the Team Lead conversation (worker {}) for {} on host {}. Status: {}.",
+        worker.id,
+        s.session_display_name(session),
+        session.host,
+        status.label()
+    );
+    let said = attention.said();
+    if !said.is_empty() {
+        description = format!("{description} {said}");
+    }
+    let row = nav_row(target.clone(), "Team Lead", description, open, 8.0, p)
+        .w_full()
+        .h(32.0)
+        .pl(10.0)
+        .gap(10.0)
+        .center_y()
+        .child(icon(&theme::BOT, 12.0).color(p.muted.alpha(0.6)))
+        .child(
+            text("Team Lead")
+                .font(SM_MEDIUM)
+                .color(p.fg)
+                .grow(1.0)
+                .truncate(),
+        );
+    attention.show(row, &target, true, p)
 }
 
 /// `SidebarThreadRow`: bot icon, name and status, its title past the folder's icon (`ps-9`).
@@ -2364,15 +2650,15 @@ fn worker_row(
     ordered: &[String],
 ) -> El {
     let target = Target::worker(&session.host, &session.id, &worker.id);
-    // `useBlockTopStatus`: you just sent it something, so it is working before Rex says so.
-    let status = if op.sent_pending(&target, worker.since.as_deref()) {
-        Status::Working
-    } else {
-        session.status_of(worker)
-    };
+    let status = session.status_of(worker);
+    let sent = !matches!(status, Status::NeedsYou | Status::Working)
+        && op.sent_pending(&target, worker.since.as_deref());
+    let label = if sent { "Sent" } else { status.label() };
+    let unread =
+        matches!(status, Status::Done | Status::Accepted) && op.unread_report(session, &worker.id);
     let selecting = s.worker_selection.selecting(&target);
     let description = format!(
-        "{} {} (worker {}) in {} on host {}. Status: {}.",
+        "{} {} (worker {}) in {} on host {}.{} Status: {}.",
         if selecting {
             "Toggle selection for"
         } else {
@@ -2382,10 +2668,22 @@ fn worker_row(
         worker.id,
         session.name,
         session.host,
-        status.label()
+        if sent {
+            " A message was sent; awaiting a new worker status."
+        } else if status == Status::Idle {
+            " No completion has been reported."
+        } else if unread {
+            " Unread completion report."
+        } else {
+            ""
+        },
+        label
     );
-    // An idle row recedes unless it is open or needs you (`shouldRecede`).
-    let recede = worker.state == "idle" && status != Status::NeedsYou && open != Some(&target);
+    // Idle rows recede; a recent send, current work or real question remains prominent.
+    let recede = worker.state == "idle"
+        && !sent
+        && !matches!(status, Status::NeedsYou | Status::Working)
+        && open != Some(&target);
     let wrapper_key = target.key("worker-row-container");
     let menu_open = s.menu.as_ref() == Some(&target);
     let mut row = nav_row(target.clone(), &worker.name, description, open, 6.0, p)
@@ -2395,7 +2693,17 @@ fn worker_row(
         .pr(10.0)
         .gap(10.0)
         .center_y()
-        .child(icon(&theme::BOT, 12.0).color(p.muted.alpha(0.6)))
+        .child(
+            icon(
+                if s.sidebar_burst_worker(session, worker) {
+                    &theme::BOT
+                } else {
+                    &theme::TERMINAL_THIN
+                },
+                12.0,
+            )
+            .color(p.muted.alpha(0.6)),
+        )
         .child(
             text(worker.name.as_str())
                 .font(if recede { SM } else { SM_MEDIUM })
@@ -2408,32 +2716,35 @@ fn worker_row(
         Status::NeedsYou => Some((&theme::MESSAGE_CIRCLE_QUESTION, p.warning_fg)),
         Status::Unfinished => Some((&theme::CIRCLE_ALERT, p.warning_fg)),
         Status::Exited => Some((&theme::CIRCLE_ALERT, p.error_fg)),
-        Status::Done | Status::Accepted if op.unread_report(session, &worker.id) => {
-            Some((&theme::CIRCLE_CHECK, p.success_fg))
-        }
+        Status::Done | Status::Accepted if unread => Some((&theme::CIRCLE_CHECK, p.success_fg)),
         _ => None,
     };
-    if status == Status::Working {
-        row = row.child(
-            row_slot()
-                .group_opacity(if menu_open { 0.0 } else { 1.0 }, 0.0)
+    let mut indicator = row_slot()
+        .key(target.key("worker-status"))
+        .group_opacity(if menu_open { 0.0 } else { 1.0 }, 0.0)
+        .a11y_hidden();
+    let color = if sent || status == Status::Working {
+        indicator = indicator.child(
+            icon(&theme::CIRCLE_DASHED, 12.0)
+                .color(p.info)
                 // `animate-[spin_3s_linear_infinite]`, which has no reduced-motion override.
-                .child(
-                    icon(&theme::CIRCLE_DASHED, 12.0)
-                        .color(p.info)
-                        .looping(LoopSpec::rotation(3.0).essential(true)),
-                )
-                .a11y_hidden(),
+                .looping(LoopSpec::rotation(3.0).essential(true)),
         );
+        p.info
     } else if let Some((glyph, color)) = pill {
-        row = row.child(
-            row_slot()
-                .group_opacity(if menu_open { 0.0 } else { 1.0 }, 0.0)
-                .key(target.key("worker-status"))
-                .child(icon(glyph, 12.0).color(color))
-                .a11y_hidden(),
-        );
-    }
+        indicator = indicator.child(icon(glyph, 12.0).color(color));
+        color
+    } else {
+        p.muted
+    };
+    row = row.child(
+        indicator.child(
+            text(label)
+                .key(target.key("worker-status-label"))
+                .font(XS)
+                .color(color),
+        ),
+    );
     let selected = s.worker_selection.contains(&target);
     if s.worker_selection.active() {
         // Current::Page and the active row's focus/paint stay with navigation, even when it
@@ -2577,12 +2888,12 @@ fn sidebar_footer(s: &Shell, p: &Palette) -> El {
         .pt(4.0)
         .pb(8.0)
         .gap(8.0)
-        .children(s.live.as_ref().filter(|live| live.client.local_owner_needs_upgrade()).map(|_| {
-            text("Restart Effort to finish connecting this preview to the current engine.")
+        .children(s.live.as_ref().and_then(|live| live.client.local_owner_upgrade()).map(|upgrade| {
+            text(upgrade.message())
                 .key("local-owner-upgrade-needed")
                 .role("status")
                 .label("Effort engine update required")
-                .description("The current local Effort engine lacks capabilities required by this Rune preview. Restart Effort with the current build to enable all port features. Existing supported actions remain available.")
+                .description("The current local Effort engine lacks capabilities required by this Rune preview. Until then some features are unavailable; supported actions still work. Settings, About shows both builds.")
                 .live_region(rune::LiveRegion::Polite)
                 .font(XS)
                 .wrap()
@@ -2625,23 +2936,21 @@ fn conversation(s: &Shell, docked: bool, inset: f32, window: f32, zoom: f32, p: 
         Selection::Project(..) | Selection::NewEffort(_) => {
             crate::provision::page(s, pane, inset, window, p)
         }
-        Selection::None | Selection::AddProject => pane.child(header(None, docked, inset)).child(
-            col().grow(1.0).center().child(
-                text("Select a session or worker in the sidebar.")
-                    .key("conversation-empty")
-                    .font(SM)
-                    .color(p.muted),
-            ),
-        ),
+        Selection::None | Selection::AddProject => pane
+            .child(header(None, docked, inset))
+            .child(crate::start::page(s, window, p)),
+        Selection::Unresolved(target, _) if s.nav.closed.contains_key(target) => {
+            crate::closed_worker::page(s, pane, target, docked, inset, window, p)
+        }
         Selection::Unresolved(target, error) => pane
             .child(header(
-                Some(breadcrumb(
+                Some(from_start(breadcrumb(
                     target_path(target),
                     target_path(target),
                     "Can't open this link",
                     None,
                     p,
-                )),
+                ))),
                 docked,
                 inset,
             ))
@@ -2663,31 +2972,22 @@ fn conversation(s: &Shell, docked: bool, inset: f32, window: f32, zoom: f32, p: 
             match s.nav.worker(target) {
                 Some(worker) => {
                     let shown = s.presentation.get(target);
-                    let mut bar = row()
-                        .gap(12.0) // ChatHeader's sm:gap-3
-                        .center_y()
-                        .child(
-                            breadcrumb(
-                                s.session_display_name(session).to_owned(),
-                                format!("{} · {}", s.session_display_name(session), session.host),
-                                if s.team_lead_worker(session)
-                                    .is_some_and(|lead| lead.id == worker.id)
-                                {
-                                    "Team Lead"
-                                } else {
-                                    &worker.name
-                                },
-                                shown.map(|shown| harness_label(target, worker, shown, p)),
-                                p,
-                            )
-                            // `flex-auto`: from its own width, so the chips after it give way
-                            // first. Rune's `grow` starts from none, hence the spacer instead.
-                            .shrink()
-                            .clip_corners([0.0; 4]),
-                        )
-                        .child(row().grow(1.0))
-                        .child(open_in_rex(s, target, session, worker, p))
-                        .children(crate::terminal::view::toggle(s, target, session, worker, p));
+                    let mut bar = from_start(breadcrumb(
+                        s.session_display_name(session).to_owned(),
+                        format!("{} · {}", s.session_display_name(session), session.host),
+                        if s.team_lead_worker(session)
+                            .is_some_and(|lead| lead.id == worker.id)
+                        {
+                            "Team Lead"
+                        } else {
+                            &worker.name
+                        },
+                        shown.map(|shown| harness_label(target, worker, shown, p)),
+                        p,
+                    ))
+                    .child(row().grow(1.0))
+                    .child(open_in_rex(s, target, session, worker, p))
+                    .children(crate::terminal::view::toggle(s, target, session, worker, p));
                     if let Some(shown) = shown {
                         bar = bar.child(checkout_chip(target, worker, shown, p));
                     }
@@ -2696,6 +2996,14 @@ fn conversation(s: &Shell, docked: bool, inset: f32, window: f32, zoom: f32, p: 
                     if s.terminal_shown(target) {
                         return pane.child(crate::terminal::view::surface(s, target, worker, p));
                     }
+                    // The renderer keeps the conversation it holds when its host cannot be read.
+                    let pane = pane.children(s.nav.stale_reason(&target.host).map(|why| {
+                        let title = format!("Showing the last conversation with {}", worker.name);
+                        row().px(theme::CHAT_LANE_INSET).pt(8.0).child(
+                            load_error(target.key("conversation-away"), title, why, None, p)
+                                .grow(1.0),
+                        )
+                    }));
                     let body = if s.live.is_some() && worker.shows_screen() {
                         screen(s, target, session, worker, p)
                     } else {
@@ -2724,7 +3032,13 @@ fn conversation(s: &Shell, docked: bool, inset: f32, window: f32, zoom: f32, p: 
                                     .truncate(),
                             )
                             .child(toggle),
-                        None => breadcrumb(display_name.to_owned(), named, "Dashboard", None, p),
+                        None => from_start(breadcrumb(
+                            display_name.to_owned(),
+                            named,
+                            "Dashboard",
+                            None,
+                            p,
+                        )),
                     };
                     if session.kind == SessionKind::Plain {
                         // ChatView's badge for a plain session (`bg-muted/60 px-1 text-xs`).
@@ -2753,7 +3067,7 @@ fn conversation(s: &Shell, docked: bool, inset: f32, window: f32, zoom: f32, p: 
 /// The chat header (`h-[--workspace-topbar-height] px-5`), its content reserving room for the
 /// panel toggle: `pr-24`, or `pr-10` while the inspector is docked open. `inset` is its left
 /// padding ([`titlebar_inset`]).
-fn header(content: Option<El>, docked: bool, inset: f32) -> El {
+pub(crate) fn header(content: Option<El>, docked: bool, inset: f32) -> El {
     let bar = row()
         .key("conversation-header")
         .h(theme::TOPBAR_H)
@@ -2954,7 +3268,13 @@ fn panel_toggle(docked: Option<bool>, pressed: bool, p: &Palette) -> El {
 /// React's list is end-aligned and caps the current segment at `100% - 4.5rem`, so the earlier
 /// segment (`min-w-10`), the separator and both gaps always fill 72 points, pushed to the end:
 /// here, an end-aligned 60-point group before the last gap.
-fn breadcrumb(earlier: String, name: String, current: &str, extra: Option<El>, p: &Palette) -> El {
+pub(crate) fn breadcrumb(
+    earlier: String,
+    name: String,
+    current: &str,
+    extra: Option<El>,
+    p: &Palette,
+) -> El {
     let title = text(current.to_owned())
         .key("conversation-title")
         .role("heading")
@@ -3000,6 +3320,15 @@ fn breadcrumb(earlier: String, name: String, current: &str, extra: Option<El>, p
         })
 }
 
+/// A header bar (ChatHeader's `sm:gap-3`) that starts with `crumbs`. Their own row is end-aligned,
+/// so it keeps its width (`flex-auto`) instead of growing, and what follows gives way first.
+pub(crate) fn from_start(crumbs: El) -> El {
+    row()
+        .gap(12.0)
+        .center_y()
+        .child(crumbs.shrink().clip_corners([0.0; 4]))
+}
+
 fn target_path(target: &Target) -> String {
     let worker = target
         .worker
@@ -3032,7 +3361,8 @@ fn status(s: &Shell, p: &Palette) -> El {
         )
         .child(text("Working").font(XS_MEDIUM).color(p.fg.alpha(0.8)))
     } else {
-        line.child(text(state.to_owned()).font(XS_MEDIUM).color(p.muted))
+        let said = if state == "closed" { "Closed" } else { state };
+        line.child(text(said.to_owned()).font(XS_MEDIUM).color(p.muted))
     }
 }
 
@@ -3109,7 +3439,7 @@ pub(crate) fn transcript_messages(
 /// lane: the worker's as assistant rows, the person's as a `You` bubble, and a turn Effort or
 /// another block typed as a `SentMessageRow` card headed by its sender. Then this window's sends
 /// that the transcript does not show yet, and the working line.
-fn transcript(
+pub(crate) fn transcript(
     s: &Shell,
     target: &Target,
     session: &Session,
@@ -3132,7 +3462,7 @@ fn transcript(
     lane = deliveries(s, target, worker, lane, p);
     // An unreported worker state has no status line in the renderer. Even an empty
     // padded row would move all bottom-aligned transcript content above the composer.
-    if !worker.state.is_empty() {
+    if s.nav.status().is_some_and(|state| !state.is_empty()) {
         lane = lane.child(status(s, p));
     }
     let lane = crate::transcript_view::watch_scrollbar(lane, target);
@@ -3151,6 +3481,7 @@ fn transcript(
             stick_bottom: !s.scroll.contains_key(target),
         })
         .child(row().h(24.0)) // --workspace-titlebar-scroll-fade-height
+        .children(crate::transcript_view::earlier(s, target, worker, p))
         .child(lane)
         // ChatView's composer overlay adds pt-1.5 sm:pt-2 (6/8 pt), and
         // MessagesTimeline's footer adds h-3 sm:h-4 (12/16 pt). The native
@@ -3161,20 +3492,26 @@ fn transcript(
         log = log
             .on_mount(move |_: &mut Shell, tx: &mut Tx| tx.scroll_to_instant(key.clone(), 0.0, y));
     }
-    crate::transcript_view::watch_scrollbar(log, target)
+    crate::transcript_view::watch_scrollbar(crate::transcript_view::read_back(log), target)
 }
 
 /// `BlockScreen`, which `ChatView` shows for a worker with no conversation: its state, role and
 /// folder (`pb-2 gap-x-3 text-xs text-muted-foreground`), then its terminal text read-only in a
 /// `rounded-lg` panel (`bg-secondary border-border/70`, dark `bg-input/32`) that follows the end.
 /// This window's unsettled sends stay under it, so a lost reply can still be checked here.
-fn screen(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &Palette) -> El {
+pub(crate) fn screen(
+    s: &Shell,
+    target: &Target,
+    session: &Session,
+    worker: &Worker,
+    p: &Palette,
+) -> El {
     let (text_now, error) = s.screen(target);
-    let state = if worker.state.is_empty() {
-        "idle"
-    } else {
-        worker.state.as_str()
-    };
+    let state = s
+        .nav
+        .status()
+        .filter(|state| !state.is_empty())
+        .unwrap_or("idle");
     let said = match &worker.role {
         Some(role) => format!("{state} · {role}"),
         None => state.to_owned(),
@@ -3242,6 +3579,10 @@ fn screen(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &Pa
         .child(
             text(text_now.unwrap_or(if error.is_some() {
                 ""
+            } else if s.nav.open_target() != Some(target)
+                || s.nav.stale_reason(&target.host).is_some()
+            {
+                "This screen has not been read."
             } else {
                 "Reading the screen…"
             }))
@@ -3329,19 +3670,43 @@ fn deliveries(s: &Shell, target: &Target, worker: &Worker, mut lane: El, p: &Pal
         let sent = s
             .operator
             .sent
-            .get(&entry.id)
-            .map(|(_, text)| text.as_str());
+            .iter()
+            .find(|sent| sent.id == entry.id)
+            .map(|sent| sent.text.as_str());
         let (label, line) = match &entry.state {
             State::Settled(_) if sent.is_some() => (
                 "Sent",
                 "Delivered. It shows here once the conversation records it.".to_owned(),
             ),
+            // The composer held something else, so the text waits here.
+            State::Refused(code) if sent.is_some() => {
+                ("Not sent", crate::live::not_sent(entry.reason(), code))
+            }
             State::Settled(_) | State::Refused(_) => continue,
             State::Sending => ("Sending", "Sending…".to_owned()),
+            // The model picker's own line: it never had a bubble.
+            _ if s.composer.chose(&entry.id) => (
+                "Delivery not confirmed",
+                format!(
+                    "Delivery not confirmed for a model or effort choice. {}Check {}'s conversation or terminal before choosing again.",
+                    entry.reason().map_or(String::new(), |why| why + " "),
+                    worker.name
+                ),
+            ),
+            // The journal keeps no words, so nothing is left to show after a restart but this.
+            _ if sent.is_none() => (
+                "Delivery not confirmed",
+                format!(
+                    "Delivery not confirmed for a message sent before Effort restarted. Its text was not kept. {}Check {}'s conversation or terminal for it before sending it again.",
+                    entry.reason().map_or(String::new(), |why| why + " "),
+                    worker.name
+                ),
+            ),
             _ => (
                 "Delivery not confirmed",
                 format!(
-                    "Delivery not confirmed. Check {}'s conversation or terminal for this message before sending it again.",
+                    "Delivery not confirmed. {}Check {}'s conversation or terminal for this message before sending it again.",
+                    entry.reason().map_or(String::new(), |why| why + " "),
                     worker.name
                 ),
             ),
@@ -3356,15 +3721,12 @@ fn deliveries(s: &Shell, target: &Target, worker: &Worker, mut lane: El, p: &Pal
             );
         }
         let uncertain = !matches!(entry.state, State::Sending | State::Settled(_));
+        let blocked = s.dismiss_blocked(&entry.id);
         let mut meta = row()
             .key(status)
             .role("status")
             .label(label)
-            .description(if sent.is_none() && uncertain {
-                format!("{line} Sent before Effort restarted; its text is not kept.")
-            } else {
-                line.clone()
-            })
+            .description(line.clone())
             .live_region(LiveRegion::Polite)
             .justify_end()
             .gap(8.0)
@@ -3373,7 +3735,7 @@ fn deliveries(s: &Shell, target: &Target, worker: &Worker, mut lane: El, p: &Pal
             .pt(4.0)
             .pb(8.0)
             .child(
-                text(line)
+                text(blocked.map_or(line.clone(), |why| format!("{line} {why}")))
                     .font(XS)
                     .color(if uncertain { p.warning_fg } else { p.muted })
                     .wrap()
@@ -3383,19 +3745,35 @@ fn deliveries(s: &Shell, target: &Target, worker: &Worker, mut lane: El, p: &Pal
             );
         if uncertain {
             let id = entry.id.clone();
-            meta = meta.child(
-                small_button(
-                    item_key("delivery-dismiss", target, &entry.id),
-                    "Dismiss",
-                    format!(
-                        "Forget this unconfirmed message to {} after you checked its conversation. Sends nothing.",
-                        worker.name
-                    ),
-                    None,
-                    p,
+            let composer = target.key("composer");
+            let about = if matches!(entry.state, State::Refused(_)) {
+                format!("Close this message to {}, which was not sent.", worker.name)
+            } else {
+                format!(
+                    "Forget this unconfirmed message to {} after you checked its conversation.",
+                    worker.name
                 )
-                .on_press(move |s: &mut Shell, _: &mut Tx| s.dismiss_delivery(&id)),
+            };
+            let what = if sent.is_some() {
+                format!("{about} Its text returns to the composer if that is empty. Sends nothing.")
+            } else {
+                format!("{about} Sends nothing.")
+            };
+            let dismiss = small_button(
+                item_key("delivery-dismiss", target, &entry.id),
+                "Dismiss",
+                blocked.map_or(what.clone(), |why| format!("{what} {why}")),
+                None,
+                p,
             );
+            meta = meta.child(if blocked.is_some() {
+                dismiss.aria_disabled(true).opacity(0.64)
+            } else {
+                dismiss.on_press(move |s: &mut Shell, tx: &mut Tx| {
+                    s.dismiss_delivery(&id);
+                    tx.focus(composer.clone(), false);
+                })
+            });
         }
         lane = lane.child(meta);
     }
@@ -3408,7 +3786,7 @@ fn deliveries(s: &Shell, target: &Target, worker: &Worker, mut lane: El, p: &Pal
 fn text_owned(line: &str, key: String, p: &Palette) -> El {
     text(line.to_owned())
         .key(key)
-        .wrap()
+        .wrap_anywhere()
         .font(theme::MESSAGE)
         .color(p.fg)
 }
@@ -3454,6 +3832,10 @@ fn composer(
             let target = target.clone();
             move |s: &mut Shell, event: &KeyEvent, tx: &mut Tx| s.composer_key(&target, event, tx)
         })
+        .on_input_paste({
+            let target = target.clone();
+            move |s: &mut Shell, content, _: &mut Tx| s.paste(&target, content)
+        })
         // Return sends, Shift+Return starts a new line, as in `ChatComposer`. While the mic
         // records, Return stops it instead (`DictateButton`); while macOS asks for the
         // microphone, it does nothing. Neither sends.
@@ -3470,6 +3852,7 @@ fn composer(
         })
         .no_focus_ring()
         .w_full()
+        .wrap_anywhere()
         .min_h(50.0) // 2lh + --spacing(2)
         .padding(4.0)
         .color(p.fg);
@@ -3508,8 +3891,8 @@ fn composer(
                 .on_press(move |s: &mut Shell, _: &mut Tx| s.send(&target))
         }
     };
-    // Painted as the renderer paints it for this draft, whether or not it can be sent.
-    let send = if has_draft {
+    // The fixture paints it as the renderer paints it for this draft, which it can send.
+    let send = if has_draft && (fixture || blocked.is_none()) {
         send.fill(p.fg)
             .box_shadow(Shadow {
                 x: 0.0,
@@ -3534,11 +3917,41 @@ fn composer(
                 }
             }
         })
+        // A drop takes what the paperclip takes, where the paperclip is.
+        .on_drop_files({
+            let target = target.clone();
+            move |s: &mut Shell, files, tx: &mut Tx| s.drop_attachments(&target, files, tx)
+        })
+        .accepts_drag({
+            let target = target.clone();
+            move |s: &Shell, _| s.can_attach(&target)
+        })
+        .on_drop_hover({
+            let target = target.clone();
+            move |s: &mut Shell, over, _: &mut Tx| s.drop_over = over.then(|| target.clone())
+        })
         .w_full()
         .radius(16.0)
-        .fill(p.composer)
+        .fill(if s.drop_over.as_ref() == Some(target) {
+            theme::over(p.accent, 0.6, p.composer) // bg-accent/60 while files are over it
+        } else {
+            p.composer
+        })
         .border(1.0, p.composer_outline)
         .padding(1.0)
+        // `data-composer-reason` (`px-4 pt-3 text-xs text-muted-foreground`): why Send and
+        // Return do nothing.
+        .children(blocked.as_ref().filter(|_| !fixture).map(|why| {
+            text(why.clone())
+                .key(target.key("send-blocked"))
+                .role("status")
+                .live_region(LiveRegion::Polite)
+                .font(XS)
+                .color(p.muted)
+                .wrap()
+                .px(16.0)
+                .pt(12.0)
+        }))
         // body: px-4 pt-4 pb-2, less the textarea's -m-1
         .child(
             col()
@@ -3632,8 +4045,13 @@ fn composer(
     col()
         .key(target.key("composer-lane"))
         .px(theme::CHAT_LANE_INSET)
+        // In a short window the approval cards give way, never the composer.
+        .shrink()
+        .min_h(0.0)
         .child(
             col()
+                .shrink()
+                .min_h(0.0)
                 .w_full()
                 .max_w(s.appearance.prefs.chat_width.max_w())
                 .self_center()
@@ -3655,6 +4073,11 @@ fn composer(
                             .child(text("Terminal").font(XS_MEDIUM).color(p.muted)),
                         )
                     }),
+                )
+                .children(
+                    crate::approvals::cards(s, target, worker, p)
+                        .into_iter()
+                        .map(|card| card.mb(8.0)),
                 )
                 .child(card)
                 .children(crate::composer::command_menu(s, target, &to, p)),
@@ -3934,9 +4357,11 @@ fn attachment_rows(target: &Target, attached: &[Attachment], p: &Palette) -> El 
                     .key(item_key("attachment-remove", &target, &id.to_string()))
                     .role("button")
                     .label(format!("Remove {name}"))
-                    .description(
-                        "Takes this file out of the draft. The file itself stays where it is.",
-                    )
+                    .description(if a.pasted.is_some() {
+                        "Takes this pasted image out of the draft."
+                    } else {
+                        "Takes this file out of the draft. The file itself stays where it is."
+                    })
                     .focusable(true)
                     .focus_ring(2.0, -2.0, p.ring)
                     .hover_fill(p.accent)
@@ -3946,11 +4371,10 @@ fn attachment_rows(target: &Target, attached: &[Attachment], p: &Palette) -> El 
                 .key(item_key("attachment", target, &id.to_string()))
                 .role("listitem")
                 .label(name.clone())
-                .description(format!(
-                    "{} from {}",
-                    format_size(a.size),
-                    a.source.display()
-                ))
+                .description(match &a.pasted {
+                    Some(_) => format!("{} pasted image", format_size(a.size)),
+                    None => format!("{} from {}", format_size(a.size), a.source.display()),
+                })
                 .gap(8.0)
                 .py(4.0)
                 .center_y()
@@ -4188,8 +4612,11 @@ fn inspector_panel(s: &Shell, target: &Target, width: f32, sheet: bool, p: &Pale
                 .child(surface),
         )
     };
+    s.changes.shown.set(true);
     let panel = col()
         .key(target.key("inspector"))
+        // What went unread while it was hidden is read now.
+        .on_mount(|_: &mut Shell, tx: &mut Tx| tx.request_poll())
         .w(width)
         .h_full()
         .shrink_by(0.0)
@@ -4356,6 +4783,13 @@ fn inbox_surface(s: &Shell, target: &Target, width: f32, p: &Palette) -> El {
         return surface.child(empty_row("inbox-empty", "No notifications yet.", p));
     };
     let shown = s.operator.shown(session);
+    surface = surface.children(crate::work_review::orphans(
+        s,
+        session,
+        &shown,
+        Place::Inbox,
+        p,
+    ));
     if shown.is_empty() {
         let line = if session.inbox.is_empty() {
             "No notifications yet."
@@ -4376,7 +4810,7 @@ fn inbox_surface(s: &Shell, target: &Target, width: f32, p: &Palette) -> El {
         }
         let mut section = panel_section(scope.key(&format!("inbox-{id}")), title, p);
         for item in items {
-            section = section.child(inbox_item(s, session, item, p));
+            section = section.child(inbox_item(s, session, item, Place::Inbox, p));
         }
         surface = surface.child(section);
     }
@@ -4384,10 +4818,16 @@ fn inbox_surface(s: &Shell, target: &Target, width: f32, p: &Palette) -> El {
 }
 
 /// One notification: its title (opening the worker it names), its text, Read or Unread, and
-/// `InboxNotificationActions`. Keys carry the host, effort and the engine's item ID.
-fn inbox_item(s: &Shell, session: &Session, item: &InboxItem, p: &Palette) -> El {
+/// `InboxNotificationActions`. Keys carry the place, host, effort and the engine's item ID.
+pub(crate) fn inbox_item(
+    s: &Shell,
+    session: &Session,
+    item: &InboxItem,
+    place: Place,
+    p: &Palette,
+) -> El {
     let scope = Target::session(&session.host, &session.id);
-    let key = |purpose: &str| item_key(purpose, &scope, &item.id);
+    let key = |purpose: &str| item_key(&place.purpose(purpose), &scope, &item.id);
     let read = s.operator.is_read(session, item);
     let archived = s.operator.is_archived(session, item);
     let markable = item.key(&session.host, &session.id).is_some();
@@ -4543,6 +4983,7 @@ fn inbox_item(s: &Shell, session: &Session, item: &InboxItem, p: &Palette) -> El
         .child(first)
         .child(second)
         .child(actions)
+        .children(crate::work_review::actions(s, session, item, place, p))
 }
 
 /// A filter's options (`SelectPopup`): each option checks the current one; choosing closes it

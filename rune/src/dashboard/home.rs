@@ -44,6 +44,10 @@ pub struct Home {
     pub needs: Vec<Need>,
     /// What the Blocks table says of each block beyond its row: its parent, task and `now`.
     pub details: HashMap<String, Detail>,
+    /// Each block's work round, checkout and rejection, which a verdict binds to.
+    pub work: HashMap<String, crate::work_review::Work>,
+    /// When each completion report (`InboxItem.id`) was made: the DONE a verdict judges.
+    pub reported_at: HashMap<String, String>,
 }
 
 /// One `needsYou` row.
@@ -65,6 +69,8 @@ pub struct Detail {
     pub unfinished: Option<String>,
     /// The harness it runs (`claude`, `codex`, …), when the Board says.
     pub harness: Option<String>,
+    /// A profile identifies a burst even when it runs a plain command.
+    pub profile: Option<String>,
     /// Its checkout's path, the branch the Board saw it on and its role there (`writer`, `helper`).
     pub checkout: Option<String>,
     pub branch: Option<String>,
@@ -172,6 +178,7 @@ impl Home {
                     accepted: b["verdict"]["verdict"] == "accepted"
                         && b["verdict"]["stale_at"].is_null(),
                     unfinished: b["unfinished"].as_str().is_some_and(|u| !u.is_empty()),
+                    reported_done: b["reported_done"].as_bool(),
                     role: string(&b["role"]),
                     since: string(&b["since"]),
                     cwd: string(&b["cwd"]),
@@ -192,6 +199,7 @@ impl Home {
                         now: text("now"),
                         unfinished: string(&b["unfinished"]).filter(|u| !u.is_empty()),
                         harness: string(&b["harness"]).filter(|h| !h.is_empty()),
+                        profile: string(&b["profile"]),
                         checkout: string(&b["checkout"]).filter(|c| !c.is_empty()),
                         branch: string(&b["branch"]),
                         checkout_role: string(&b["checkout_role"]),
@@ -224,6 +232,16 @@ impl Home {
             .iter()
             .flat_map(|k| inbox.iter().filter(move |i| i["kind"] == *k))
             .filter_map(item)
+            .collect();
+        let work = board["blocks"]
+            .as_array()?
+            .iter()
+            .filter_map(|b| Some((string(&b["id"])?, crate::work_review::Work::parse(b)?)))
+            .collect();
+        let reported_at = inbox
+            .iter()
+            .filter(|i| i["kind"] == "done")
+            .filter_map(|i| string(&i["id"]).zip(string(&i["at"]).filter(|at| !at.is_empty())))
             .collect();
         let mut asks = HashSet::new();
         let mut reported = HashSet::new();
@@ -310,6 +328,8 @@ impl Home {
                 .zip(string(&board["revision"]["observedAt"])),
             needs,
             details,
+            work,
+            reported_at,
         })
     }
 

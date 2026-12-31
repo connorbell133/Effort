@@ -17,7 +17,7 @@ const effortRead = { min: 1, max: 1, first: "effort" } as const;
 const writes = {
   burst: { min: 2, max: 2, first: "effort", extra: "burst" },
   send: { min: 3, max: 4, first: "effort", extra: "send" },
-  upkeepApply: { min: 3, max: 4, first: "effort" },
+  upkeepApply: { min: 3, max: 5, first: "effort" },
   closeBlock: { min: 2, max: 2, first: "effort" },
   addNote: { min: 2, max: 3, first: "effort" },
   configSet: { min: 3, max: 4, first: "effort" },
@@ -48,7 +48,7 @@ const routes = {
   poll: { min: 0, max: 1, first: "effort" },
   operationLookup: { min: 2, max: 2, first: "effort" },
   burstCheck: { min: 1, max: 2, first: "effort", extra: "burst" },
-  upkeepPreview: { min: 2, max: 3, first: "effort" },
+  upkeepPreview: { min: 2, max: 4, first: "effort" },
   sweep: { min: 2, max: 3, first: "effort" },
   retire: { min: 2, max: 2, first: "effort" },
   closeEffort: { min: 2, max: 2, first: "effort" },
@@ -258,7 +258,12 @@ export function browserCall(method: BrowserMethod, raw: readonly unknown[], host
       if (args[1] !== "retire" && args[1] !== "sweep" && args[1] !== "close") throw invalid(method);
       const apply = method === "upkeepApply";
       if (apply) upkeepSelections(args[2], method);
-      upkeepSkip(args[apply ? 3 : 2], method);
+      const skip = apply ? 3 : 2;
+      upkeepSkip(args[skip], method);
+      if (args.length > skip + 1) { // exactly this block, not every finished one
+        if (args[1] !== "retire") throw invalid(method);
+        args[skip + 1] = identity(args[skip + 1], "block");
+      }
       break;
     }
     case "sweep":

@@ -86,6 +86,8 @@
             "notes",
             "effort.create",
             "effort.init",
+            "effort.project.inspect",
+            "effort.project.assign",
             "project.inspect",
             "project.folders",
             "project.lead.open",
@@ -369,6 +371,10 @@
           "const": true,
           "description": "The owner accepts finishedOnly on exact-block upkeep.preview/apply and verifies Finished eligibility before closing."
         },
+        "sendRefusals": {
+          "const": true,
+          "description": "The owner rejects block.send only when nothing reached the recipient. Every other doubt is a result with status unknown."
+        },
         "audiences": {
           "type": "array",
           "items": {
@@ -399,6 +405,23 @@
               "type": "string",
               "minLength": 1,
               "description": "Names the engine implementation, separately from the v1 dialect tag. The supplied Node engine reports effort-node. Other implementations report their own name. Owners released before this field report none."
+            },
+            "build": {
+              "type": "object",
+              "properties": {
+                "release": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The desktop release the engine was packaged for."
+                },
+                "revision": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The source commit it was built from. The supplied Node engine adds -dirty when the source had uncommitted changes."
+                }
+              },
+              "additionalProperties": true,
+              "description": "What the running engine was built from, for people and diagnostics. Clients select operations from protocol, never from this. An engine run from its source reports an empty object, and owners released before this field report none."
             },
             "protocol": {
               "$ref": "#/$defs/capabilities"

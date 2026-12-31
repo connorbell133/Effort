@@ -57,7 +57,7 @@ Every view reads one status per block (`engine/node/src/shared/blockStatus.ts`):
 and At a glance counts, the checkout map, the right panel's Bursts tab and the handoff. **Needs you** means an open ask
 or merge decision for it is in the inbox; Rex's blocked state alone is not (the engine makes it an ask unless that
 question was answered). Then **Working**, **Accepted** (the orchestrator accepted it and nothing new has happened since),
-**Unfinished** (finish checks unmet), **Done** (Rex's state or a DONE report), **Exited** and idle. **Done** counts Done
+**Unfinished** (finish checks unmet), **Done** (Rex's state or a verified DONE report for the current work round), **Exited** and idle. A report stays done when its notification is read or filtered; a newer work round can invalidate that completion. **Done** counts Done
 and Accepted bursts; **Live bursts** counts the rest that have not exited, a burst whose PR waits for your merge
 included, and the portfolio's `live_bursts` counts the same. A block row shows its open PR only (a merged
 one is under Work), and a **Changes** link points only at a block the Blocks table lists. Archive effort is an explicit action
@@ -97,7 +97,7 @@ effort's host, not the client: each connection keeps the `settingsWrites` its ho
 ask `useCanWriteSetting(effort)`. In the desktop app, an effort on a `serve --http` host shows its harness keys
 read-only; until the connections are known, nothing on another host is offered.
 
-While this host's engine is away, the bridge says why instead of leaving a browser waiting. For the first 5 seconds after the bridge starts or loses the engine, a Board or portfolio read answers 202 (loading) and other hosts' efforts still list. After that, reads and actions that need the engine answer 503 with `code` `engine_stopped` (no engine), `rex_unavailable` (an engine that can't reach Rex) or `engine_starting`, and a message the dashboard, the sidebar and the Team Lead page all show with Retry. The bridge sends a change event when the grace ends and when the engine returns, so open screens read again by themselves. An engine that took a call and gave no answer before the deadline (frozen, asleep, overloaded) answers 503 `engine_unresponsive`, and a call for an effort on another host that can't be reached answers 503 `host_unreachable` with that host's reason. The setup check's Rex link row says the engine is not running rather than pointing at Rex. `packages/gateway/src/engineAvailability.ts` holds the rule for the gateway and the desktop bridge.
+While this host's engine is away, the bridge says why instead of leaving a browser waiting. For the first 5 seconds after the bridge starts or loses the engine, a Board or portfolio read answers 202 (loading) and other hosts' efforts still list. After that, reads and actions that need the engine answer 503 with `code` `engine_stopped` (no engine), `rex_unavailable` (an engine that can't reach Rex) or `engine_starting`, and a message the dashboard, the sidebar and the Team Lead page all show with Retry. The bridge sends a change event when the grace ends and when the engine returns, so open screens read again by themselves. An engine that took a call and gave no answer before the deadline (frozen, asleep, overloaded), or dropped its link first, answers 503 `engine_unresponsive` (a change may have been made), and a call for an effort on another host that can't be reached answers 503 `host_unreachable` with that host's reason. The setup check's Rex link row says the engine is not running rather than pointing at Rex. `packages/gateway/src/engineAvailability.ts` holds the rule for the gateway and the desktop bridge.
 
 For a separate installation, set `REX_EFFORT_GATEWAY_ENTRY` to the mounted `rex-effort-gateway.mjs` executable.
 The desktop and standalone compatibility CLI resolve `rex-effort serve --http` and `serve --password` through
@@ -139,10 +139,17 @@ one effort on that host. A block no effort holds now, such as one in a plain Rex
 whose state recorded its transcript (the engine's `transcript.resolve`, as the desktop app reads it), and a block on
 the host that no effort recorded answers an empty chat, as in the desktop app.
 
+That block-only read also watches the conversation, as the desktop app does: each later change is a `{"block":…}`
+event on `GET /bridge/events`, at most one each 250 ms, and a relay passes it on. The engine keeps the 64 blocks read
+last on the gateway's connection and closes those watches with it. After the engine restarts, the gateway sends the
+event for each of them, so a reader reads again and is watched again. An engine without `transcript.slice` answers the
+read with no watch.
+
 On the standalone gateway, `POST /bridge/transcriptSlice` accepts
 `[{"effort":"main@studio","block":"block:agent@studio"},{"limit":20}]` and `POST /bridge/capture`
 accepts `[{"effort":"main@studio","block":"block:agent@studio"}]`. Both IDs select the same host.
 Use this form for recorded history or saved scrollback when the owner is running and Rex's archive inventory is unavailable.
+It reads once and sets no watch.
 The desktop bridge uses its existing block ID calls for these reads.
 
 `GET /bridge` lists the signed-in methods, `GET /bridge/info` reports the Effort version, password requirement
@@ -352,7 +359,7 @@ transcript records.
 
 The sidebar's project selector above Search uses real project identity, qualified by host. It shows one project
 without a project folder level; matching project names do not merge unrelated checkouts. Duplicate names show
-their host and checkout in the chooser. Other sessions and Archived remain accessible there. Each project has a
+their host and checkout in the chooser. Other sessions and Archived remain accessible there. Rune distinguishes configured unassigned efforts from unmanaged Rex sessions, keeps their display labels, and lists ordinary shells, services and recorders by role. Each project has a
 **Team lead** row: it opens the dedicated lead or starts one through the normal launch path. It is one agent leaf,
 with a Bot icon, no chevron and no children. An existing ordinary effort is never promoted to lead. The selected
 project shows Team lead, **Dashboard**, **Efforts**, then **Bursts** at the first depth. The two groups fold independently even
@@ -373,7 +380,7 @@ manage it); the same goes for a block that has left such a session. Its dashboar
 effort, and has no Sweep, Retire, Archive effort or Effort settings. Every view takes "effort or plain session" from the
 one answer the engine puts on the session's portfolio row (`effort`, read through `sessionKind` in
 `packages/ui/src/lib/effortState.logic.ts`), and offers neither the effort actions nor Make this an effort until the row
-is listed. The block breadcrumb (effort / parent / block)
+is listed. Repeating registration of the same recorded Rex session returns its existing effort. The **Open** sidebar filter includes idle and unfinished bursts; **Working** focuses on the running workers and keeps the current conversation, actionable decisions and unread reports accessible. Other workers remain in the fold. The block breadcrumb (effort / parent / block)
 keeps the current block whole: the effort and parent shrink first, to a few letters each, then the checkout chip and
 harness name give way; each segment keeps its full name in its tooltip and accessible label
 (`apps/desktop/scripts/sidebar-header.test.mjs` checks these at 1200 and 1440 px with the right panel open).

@@ -4,6 +4,7 @@ import { readFileSync, statSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { actions, findBlock, loadState, rawBlocks, rex, run, effortSessionId, sessions, successor, type Bag } from "./core.ts";
+import { worded } from "./audience.ts";
 import { fill } from "./burst.ts";
 import type { Until } from "../shared/signalProtocol.ts";
 
@@ -101,9 +102,11 @@ export async function sendGuard(
   signal?.throwIfAborted();
   if (opts.force || !await isTyping(b.id)) return;
   if (!opts.queue)
-    throw Error(
-      `${b.name} has unsent text at its prompt (someone is typing there). --queue waits until it is sent or cleared; --force sends anyway.`,
-    );
+    throw Error(`${b.name} has unsent text at its prompt (someone is typing there). ` + worded({
+      cli: "--queue waits until it is sent or cleared; --force sends anyway.",
+      // The renderer reads "Nothing was sent" as a refusal, not a doubt (leadDelivery.ts).
+      app: "Nothing was sent. Send or clear that text in its terminal, then send again.",
+    }));
   const deadline = Date.now() + (opts.timeout ?? 600) * 1000;
   while (await isTyping(b.id)) {
     signal?.throwIfAborted();

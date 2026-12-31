@@ -8,14 +8,22 @@ set -euo pipefail
 trap 'status=$?; echo "FAIL: line $LINENO exited $status: $BASH_COMMAND" >&2' ERR
 cd "$(dirname "$0")/../.."
 source scripts/preview/disk-image.sh
+source scripts/preview/revision.sh
 [[ $(uname -m) == arm64 ]] || { echo "Build the preview on an Apple Silicon Mac." >&2; exit 1; }
 
 version=$(plutil -extract version raw -o - ../apps/desktop/package.json)
-MACOSX_DEPLOYMENT_TARGET=13.0 cargo build --locked --release
+# Which source this is: the version alone is the same for every commit. "-dirty" marks uncommitted changes, and new
+# files where the package takes its files from. The binary (Settings, About), Info.plist (EffortSourceRevision) and
+# the DMG's name all carry it.
+revision=$(source_revision .. LICENSE rune tests/fixtures/rune engine/protocol apps/desktop/src \
+  packages/{client-ts,gateway,ui}/{src,package.json,index.ts,node.ts,public})
+EFFORT_SOURCE_REVISION="$revision" MACOSX_DEPLOYMENT_TARGET=13.0 cargo build --locked --release
 
 name="Effort Rune Preview"
 app="dist/$name.app"
-dmg="dist/Effort-Rune-Preview-$version-arm64.dmg"
+short=${revision:0:12}
+[[ $revision != *-dirty ]] || short+=-dirty
+dmg="dist/Effort-Rune-Preview-$version-$short-arm64.dmg"
 rm -rf dist
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp target/release/effort-rune "$app/Contents/MacOS/effort-rune"
@@ -40,6 +48,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$version</string>
+  <key>EffortSourceRevision</key><string>$revision</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSMicrophoneUsageDescription</key><string>Effort uses the microphone when you dictate a message.</string>
@@ -77,4 +86,5 @@ if [[ $identity != - ]]; then
     xcrun stapler staple "$dmg"
   fi
 fi
+echo "built from commit $revision"
 (cd dist && shasum -a 256 "${dmg#dist/}")

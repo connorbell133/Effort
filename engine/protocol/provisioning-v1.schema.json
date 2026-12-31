@@ -81,6 +81,293 @@
       ],
       "additionalProperties": false
     },
+    "effortProjectParams": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "const": "local"
+        },
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        }
+      },
+      "required": [
+        "host",
+        "effort"
+      ],
+      "additionalProperties": false
+    },
+    "assignParams": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "const": "local"
+        },
+        "requestId": {
+          "$ref": "#/$defs/requestId"
+        },
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "session": {
+          "type": "string",
+          "pattern": "^session:[A-Za-z0-9_-]{1,128}$"
+        },
+        "revision": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        },
+        "project": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        }
+      },
+      "required": [
+        "host",
+        "requestId",
+        "effort",
+        "session",
+        "revision",
+        "project"
+      ],
+      "additionalProperties": false
+    },
+    "projectName": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        }
+      },
+      "required": [
+        "key",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "effortProjectProblem": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "enum": [
+            "session_unrecorded",
+            "session_changed",
+            "session_shared",
+            "already_assigned",
+            "project_unusable",
+            "project_missing",
+            "settings_conflict",
+            "revision_conflict"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "effortProjectEffect": {
+      "type": "object",
+      "properties": {
+        "adopted": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "changed": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "minLength": 1
+              },
+              "from": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "to": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "from",
+              "to"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "dropped": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "checkout": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "minLength": 1
+              },
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "from",
+              "to"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "adopted",
+        "changed",
+        "dropped",
+        "checkout"
+      ],
+      "additionalProperties": false
+    },
+    "effortProject": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "const": "local"
+        },
+        "effort": {
+          "type": "string",
+          "minLength": 1
+        },
+        "label": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "session": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/projectName"
+            }
+          ]
+        },
+        "projects": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+                  },
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[^\\u0000]*$"
+                  },
+                  "root": {
+                    "type": "string",
+                    "pattern": "^/[^\\u0000]*$"
+                  },
+                  "revision": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{16}$"
+                  },
+                  "effect": {
+                    "$ref": "#/$defs/effortProjectEffect"
+                  }
+                },
+                "required": [
+                  "key",
+                  "name",
+                  "root",
+                  "revision",
+                  "effect"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+                  },
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[^\\u0000]*$"
+                  },
+                  "root": {
+                    "type": "string",
+                    "pattern": "^/[^\\u0000]*$"
+                  },
+                  "revision": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{16}$"
+                  },
+                  "problem": {
+                    "$ref": "#/$defs/effortProjectProblem"
+                  }
+                },
+                "required": [
+                  "key",
+                  "name",
+                  "root",
+                  "revision",
+                  "problem"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "problem": {
+          "$ref": "#/$defs/effortProjectProblem"
+        }
+      },
+      "required": [
+        "host",
+        "effort",
+        "label",
+        "session",
+        "project",
+        "projects"
+      ],
+      "additionalProperties": false
+    },
     "inspectParams": {
       "oneOf": [
         {
@@ -275,6 +562,9 @@
         },
         "terminalOnly": {
           "type": "boolean"
+        },
+        "project": {
+          "$ref": "#/$defs/projectName"
         }
       },
       "required": [
@@ -297,6 +587,7 @@
               "enum": [
                 "effort.create",
                 "effort.init",
+                "effort.project.assign",
                 "project.lead.open"
               ]
             },
@@ -325,6 +616,7 @@
               "enum": [
                 "effort.create",
                 "effort.init",
+                "effort.project.assign",
                 "project.lead.open"
               ]
             },

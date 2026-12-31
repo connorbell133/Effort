@@ -1,12 +1,16 @@
 //! Native project routes and owner-validated effort provisioning.
 
 mod add_project;
+mod assign;
 mod overview;
+mod recovery;
+#[cfg(test)]
+mod recovery_tests;
 #[cfg(test)]
 mod tests;
 mod view;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use add_project::{AddReview, AddScope, Browser};
 use rune::{El, TextEdit, Tx};
@@ -17,10 +21,11 @@ use crate::engine::config::{Call, Reply};
 use crate::engine::recovery::{Rejected, State};
 use crate::model::{ProjectRef, Selection, SessionKind, Target};
 
+pub use assign::{assign_controls, dialog as assign_dialog, orphaned_assignments};
 pub use view::{adopt_controls, page, status};
 
 impl ProjectRef {
-    fn same_project(&self, other: &Self) -> bool {
+    pub(crate) fn same_project(&self, other: &Self) -> bool {
         self.host == other.host && self.root == other.root
     }
 
@@ -61,14 +66,21 @@ struct Catalog {
 pub struct Provision {
     form: Form,
     add_project: add_project::Browser,
+    assign: assign::Assign,
     recent_menu: bool,
     sequence: u64,
     inspection: Option<(u64, Intent)>,
     submission: Option<(String, Selection)>,
     submission_add: Option<(AddScope, String)>,
+    submission_adopt: Option<Target>,
+    confirmed_adoptions: HashMap<Target, Target>,
+    /// Finished Team Lead creations that no longer speak for their project: its portfolio lists
+    /// it, or a later request or the operator replaced them.
+    retired_creations: HashSet<String>,
     notice: Option<(Selection, String)>,
     add_outcome: Option<String>,
-    receipt_problem: Option<String>,
+    /// The submission whose lookup or dismissal could not be made, and why.
+    receipt_problem: Option<(String, String)>,
     asked_agents: bool,
     agents: Vec<(String, String)>,
     waiting_catalogs: Vec<String>,
@@ -90,6 +102,19 @@ struct Intent {
 }
 
 impl Provision {
+    pub(crate) fn observe_portfolio(&mut self, host: &str, rows: &[crate::engine::SessionRow]) {
+        self.assign.observe_portfolio(host, rows);
+        self.confirmed_adoptions.retain(|source, registered| {
+            source.host != host
+                || (!rows
+                    .iter()
+                    .any(|row| row.id == registered.session && row.effort)
+                    && rows
+                        .iter()
+                        .any(|row| row.id == source.session && !row.effort))
+        });
+    }
+
     pub fn form_for(&mut self, project: Option<&ProjectRef>) {
         if self.form.project.as_ref() == project {
             return;
@@ -111,12 +136,9 @@ impl Provision {
 
     pub fn selection_changed(&mut self) {
         self.add_project.close();
+        self.assign.close();
         self.recent_menu = false;
         self.inspection = None;
-    }
-
-    fn busy(&self) -> bool {
-        self.inspection.is_some() || self.submission.is_some()
     }
 
     pub fn read_reply(&mut self, reply: &Reply) {
@@ -176,8 +198,16 @@ impl Provision {
                 );
                 return;
             }
+            // The owner left before answering: the open form asks again once it is back.
+            Reply::Lost {
+                call: Call::LaunchAgents | Call::LaunchCatalog { .. },
+            } => {
+                self.asked_agents = false;
+                return;
+            }
             _ => {}
         }
+        self.assign.read_reply(reply);
         self.record_inspection("local", reply);
     }
 
@@ -304,7 +334,7 @@ impl Shell {
     }
 
     fn launch_problem(&self, op: &str, read: &str) -> Option<&'static str> {
-        if self.provision.busy() {
+        if self.provision_busy() {
             return Some("An effort or project launch is already in progress.");
         }
         let Some(live) = self.live.as_ref() else {
@@ -342,13 +372,7 @@ impl Shell {
                 "Start with a letter or digit. Use at most 64 letters, digits, spaces, _ . or -.",
             );
         }
-        let key = |s: &str| {
-            s.split(|c: char| !c.is_ascii_alphanumeric())
-                .filter(|part| !part.is_empty())
-                .collect::<Vec<_>>()
-                .join("-")
-                .to_ascii_lowercase()
-        };
+        let key = crate::model::effort_key;
         let candidate = key(name);
         let portfolio_takes_name = self.dashboard.portfolio.iter().any(|e| {
             e.host == "local" && (key(&e.name) == candidate || key(&e.label) == candidate)
@@ -424,7 +448,7 @@ impl Shell {
     }
 
     fn pick_recent_folder(&mut self, path: &str, tx: &mut Tx) {
-        if self.provision.busy() || !self.recent_folders().contains(&path) {
+        if self.provision_busy() || !self.recent_folders().contains(&path) {
             return;
         }
         self.provision.form.folder = TextEdit::new(path);
@@ -481,7 +505,10 @@ impl Shell {
     }
 
     fn start_project_lead(&mut self, project: ProjectRef) {
-        if project.host != "local" || !self.launch_capable("project.lead.open", "project.inspect") {
+        if project.host != "local"
+            || self.unresolved_lead(&project).is_some()
+            || !self.launch_capable("project.lead.open", "project.inspect")
+        {
             return;
         }
         let params = json!({"host":"local","checkout":project.root});
@@ -489,7 +516,8 @@ impl Shell {
     }
 
     fn add_capable(&self, scope: &AddScope) -> bool {
-        !self.provision.busy()
+        !self.provision_busy()
+            && !self.add_unresolved(scope)
             && self.live.as_ref().is_some_and(|live| {
                 live.client
                     .writable(&scope.host, "project.lead.open")
@@ -527,7 +555,12 @@ impl Shell {
             params,
             Selection::AddProject,
             Some(review.scope),
+            None,
         );
+    }
+
+    pub(crate) fn adoption_refreshing(&self, target: &Target) -> bool {
+        self.provision.confirmed_adoptions.contains_key(target)
     }
 
     fn adopt_problem(&self, target: &Target) -> Option<&'static str> {
@@ -537,8 +570,16 @@ impl Shell {
         if target.worker.is_some() {
             return Some("Select the session to make it an effort.");
         }
+        if self.adoption_refreshing(target) {
+            return Some(
+                "Registration succeeded. Waiting for the owner to refresh its session list.",
+            );
+        }
         if let Some(reason) = self.launch_problem("effort.init", "call") {
             return Some(reason);
+        }
+        if self.dashboard.listing(target).is_some_and(|row| row.effort) {
+            return Some("The selected session is already an effort.");
         }
         match self.nav.session("local", &target.session) {
             None => Some("The selected session is no longer available."),
@@ -647,7 +688,7 @@ impl Shell {
         let add_scope = self.provision.submission_add.clone();
         let host = add_scope
             .as_ref()
-            .map_or("local", |(scope, _)| scope.host.as_str())
+            .map_or(entry.host.as_str(), |(scope, _)| scope.host.as_str())
             .to_owned();
         if entry.host != host || (add_scope.is_some() && entry.op != "project.lead.open") {
             return false;
@@ -668,12 +709,14 @@ impl Shell {
                         {
                             return None;
                         }
-                        receipt["effort"]["orchestrator"]
-                            .as_str()
-                            .filter(|block| crate::engine::valid_block_id(block))
+                        recovery::receipt_lead(receipt)
                             .map(|block| Target::worker(&host, name, block))
                     } else {
-                        Some(Target::session("local", name))
+                        // `projectLeadRoute`: a Team Lead opens as its own conversation.
+                        recovery::receipt_lead(receipt)
+                            .filter(|_| entry.op == "project.lead.open")
+                            .map(|block| Target::worker(&host, name, block))
+                            .or_else(|| Some(Target::session(&host, name)))
                     }
                 });
                 let problem = receipt["message"]
@@ -685,11 +728,33 @@ impl Shell {
                     })
                     .to_owned();
                 let complete = receipt["phase"] == "complete";
+                if complete
+                    && entry.op == "effort.create"
+                    && entry.params["name"] == self.provision.form.name.text.as_str()
+                {
+                    // The name is taken now. The kept form must not offer it again.
+                    self.provision.form.name = TextEdit::default();
+                }
+                if complete
+                    && entry.op == "effort.init"
+                    && let (Some(source), Some(registered)) =
+                        (self.provision.submission_adopt.take(), target.as_ref())
+                    && !self
+                        .dashboard
+                        .listing(registered)
+                        .is_some_and(|row| row.effort)
+                {
+                    self.provision
+                        .confirmed_adoptions
+                        .insert(source, registered.clone());
+                }
                 self.provision.submission = None;
                 self.provision.submission_add = None;
+                self.provision.submission_adopt = None;
                 self.provision.receipt_problem = None;
                 if complete && let Some(live) = &mut self.live {
-                    live.client.refresh_portfolio(&host);
+                    let updates = live.client.refresh_portfolio(&host);
+                    self.apply(updates);
                 }
                 if let Some(target) = target {
                     if origin == self.nav.selection && same_add {
@@ -698,7 +763,7 @@ impl Shell {
                             // The just-created lead may not yet be in the refreshed
                             // portfolio. Scope the sidebar to the same confirmed
                             // project instead of keeping the project we left.
-                            self.sidebar.scope = Some(crate::sidebar::Scope::Project {
+                            self.sidebar.choose_scope(crate::sidebar::Scope::Project {
                                 host: host.clone(),
                                 key,
                             });
@@ -738,6 +803,7 @@ impl Shell {
                 }
                 self.provision.submission = None;
                 self.provision.submission_add = None;
+                self.provision.submission_adopt = None;
                 self.provision.receipt_problem = None;
                 true
             }
@@ -746,6 +812,10 @@ impl Shell {
     }
 
     fn finish_inspection(&mut self, mut intent: Intent, reply: Reply, tx: &mut Tx) {
+        let adoption = match &intent.kind {
+            IntentKind::Adopt(target, _) => Some(target.clone()),
+            _ => None,
+        };
         let add_scope = match &intent.kind {
             IntentKind::Add(scope) => {
                 if Browser::project_scope(self).as_ref() != Some(scope) || !self.add_capable(scope)
@@ -807,11 +877,19 @@ impl Shell {
                 if self
                     .nav
                     .session("local", &target.session)
-                    .is_some_and(|s| s.kind == SessionKind::Plain) =>
+                    .is_some_and(|s| s.kind == SessionKind::Plain)
+                    && !self
+                        .dashboard
+                        .listing(&target)
+                        .is_some_and(|row| row.effort) =>
             {
-                let mut matches = sessions
-                    .iter()
-                    .filter(|(id, name)| id == &target.session || name == &label);
+                let mut matches = sessions.iter().filter(|(id, name)| {
+                    if exact_session(&target.session) {
+                        id == &target.session
+                    } else {
+                        id == &target.session || name == &label
+                    }
+                });
                 match (matches.next(), matches.next()) {
                     (Some((id, _)), None) if exact_session(id) => {
                         intent.params["session"] = id.clone().into();
@@ -827,7 +905,7 @@ impl Shell {
             _ => Err("The owner did not confirm the selected target.".into()),
         };
         match launch {
-            Ok(op) => self.submit_launch(op, intent.params, intent.origin, add_scope),
+            Ok(op) => self.submit_launch(op, intent.params, intent.origin, add_scope, adoption),
             Err(reason) => self.provision.notice = Some((intent.origin, reason)),
         }
     }
@@ -838,6 +916,7 @@ impl Shell {
         params: Value,
         origin: Selection,
         add_scope: Option<AddScope>,
+        adoption: Option<Target>,
     ) {
         let host = add_scope
             .as_ref()
@@ -862,8 +941,10 @@ impl Shell {
         let Some(live) = &mut self.live else { return };
         match live.client.submit(&host, op, params) {
             Ok(id) | Err(Rejected::Unconfirmed(id)) => {
+                self.retire_finished_beside(&id);
                 self.provision.submission = Some((id, origin));
                 self.provision.submission_add = add_submission;
+                self.provision.submission_adopt = adoption;
                 self.provision.receipt_problem = None;
             }
             Err(Rejected::NotSent(reason)) => {

@@ -11,7 +11,7 @@ export interface MapSource {
   effort: string;
   host?: string; // "local" when absent
   checkouts: Checkout[];
-  blocks: (Pick<Block, "id" | "name" | "role" | "state"> & Partial<Pick<Block, "unfinished" | "verdict">>)[];
+  blocks: (StatusBlock & Pick<Block, "name" | "role">)[];
   prs: { url: string; state: string; ci?: string | null; merge_ready?: boolean }[];
   asks: string[]; // ids of blocks that need the human (an open ask)
   reported?: string[]; // ids of blocks with a DONE report in the inbox

@@ -65,10 +65,11 @@ export function engineUnreachable(error: unknown): boolean {
   return false;
 }
 
-/** The SDK dispatched a call and the engine never answered it (`timeout_after_dispatch`). */
+/** The SDK dispatched a call and the engine never answered it: no reply in time, or its link dropped first. */
 export function engineSilent(error: unknown): boolean {
   for (let e = error, depth = 0; e && typeof e === "object" && depth < 5; e = (e as { cause?: unknown }).cause, depth++)
-    if ((e as { name?: unknown }).name === "EngineError" && (e as { code?: unknown }).code === "timeout_after_dispatch") return true;
+    if ((e as { name?: unknown }).name === "EngineError"
+      && ["timeout_after_dispatch", "disconnected_after_dispatch"].includes((e as { code?: string }).code ?? "")) return true;
   return false;
 }
 
@@ -136,7 +137,7 @@ const GENERIC_REFUSAL = "Engine unavailable";
 
 /** A call that failed because the engine was not there, named by its cause; any other failure as it was. */
 export function namedUnavailable(error: unknown, availability: EngineAvailability): unknown {
-  // The engine took the request and gave no answer before the SDK's deadline: the host, not the request, failed.
+  // The engine took the request and gave no answer: the host, not the request, failed.
   if (engineSilent(error)) return new HostUnavailable("unresponsive", { cause: error });
   if (!engineUnreachable(error) || availability === "ready") return error;
   const said = error instanceof Error ? error.message : "";

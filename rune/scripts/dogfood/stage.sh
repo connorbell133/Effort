@@ -3,20 +3,24 @@
 # Electron and a browser all use. Its Rex server, Effort config, state, Git checkouts and owner are its
 # own; the user's Rex sessions, ~/.rex-effort, daily Effort app and port 5199 are never read or touched.
 #
-#   scripts/dogfood/stage.sh /abs/Effort.app GATEWAY_PORT
+#   scripts/dogfood/stage.sh /abs/Effort.app GATEWAY_PORT [/abs/OtherEffort.app]
 #
 # Effort.app is a freshly packaged desktop (never an installed one). The stage keeps two APFS clones of it:
 # apps/Effort.app (Effort's identity, only run as Node for the engine, CLI and gateway) and
 # electron/Effort EFT368.app (a test bundle ID, so the disposable window shares no macOS state with the
-# daily app). Workers: A asks a question and waits for its answer, B keeps printing, C fails (exits 3).
+# daily app). OtherEffort.app is opened as that window instead, for a rollback to an older Effort while the newer
+# engine keeps running. Workers: A asks a question and waits for its answer, B keeps printing, C fails (exits 3).
 # A, B and C each have their own Git worktree of one repository. Prints the stage path; source env.sh.
 set -euo pipefail
 umask 077
 src="${1:?Pass a freshly packaged Effort.app}"
 port="${2:?Pass a leased gateway port}"
-[[ "$src" == /* && -d "$src/Contents" && "$port" =~ ^[0-9]+$ && "$port" != 5199 ]]
-[[ "$(plutil -extract CFBundleIdentifier raw -o - "$src/Contents/Info.plist")" == com.connorbell133.effort ]]
-case "$src" in /Applications/*|"$HOME"/Applications/*) echo "use a fresh build, never an installed app" >&2; exit 1 ;; esac
+window="${3:-$src}"
+[[ "$src" == /* && -d "$src/Contents" && "$window" == /* && "$port" =~ ^[0-9]+$ && "$port" != 5199 ]]
+for given in "$src" "$window"; do
+  [[ "$(plutil -extract CFBundleIdentifier raw -o - "$given/Contents/Info.plist")" == com.connorbell133.effort ]]
+  case "$given" in /Applications/*|"$HOME"/Applications/*) echo "use a fresh build, never an installed app" >&2; exit 1 ;; esac
+done
 here="$(cd -- "$(dirname -- "$0")" && pwd)"
 stage="$(cd "$(mktemp -d /tmp/eft368.XXXXXX)" && pwd -P)"
 mkdir -p "$stage"/{config/efforts,state,rex-state,bin,evidence,apps,electron,rune-state,electron-profile}
@@ -38,7 +42,7 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 # CFBundleName stays, because Electron finds its helper apps by that name.
 cp -cR "$src" "$stage/apps/Effort.app"
 eapp="$stage/electron/Effort EFT368.app"
-cp -cR "$src" "$eapp"
+cp -cR "$window" "$eapp"
 plutil -replace CFBundleIdentifier -string com.connorbell133.effort.eft368 "$eapp/Contents/Info.plist"
 codesign --force --sign - "$eapp" 2>/dev/null
 codesign --verify "$eapp"

@@ -20,6 +20,10 @@ export async function rexOutput(args: string[], signal?: AbortSignal) {
 }
 export const hostRex: Shell = (...args) => rexOutput(args);
 
+/** Whether a block's prompt holds typed text nobody sent, read from its screen now. */
+export const promptHolds = (shell: Shell, marker: string) => async (id: string) =>
+  typingIn(await shell("block", "capture", "-b", id, "--format=vt", "--trim"), marker);
+
 export async function lockDeliveryWork(cfg: Bag, block: string, signal?: AbortSignal) {
   const release = (await acquireLock(workLockPath(cfg, block), false, signal))!;
   return { release, mark: () => staleAcceptanceWhenUnlocked(cfg, block, signal) };
@@ -116,8 +120,7 @@ export async function sendFromCli(
   const block = findBlock(live, successor(loadState(cfg), input.target));
   const actor = await sender(cfg, live, shell, input.caller, origin);
   const deadline = Date.now() + input.timeout * 1000;
-  const isTyping = async (id: string) =>
-    typingIn(await shell("block", "capture", "-b", id, "--format=vt", "--trim"), cfg.typing_marker);
+  const isTyping = promptHolds(shell, cfg.typing_marker);
   try {
     for (;;) {
       await sendGuard(block, cfg.typing_marker, { ...input, timeout: (deadline - Date.now()) / 1000 }, isTyping, undefined, signal);

@@ -22,7 +22,11 @@ pub(crate) struct Burst {
     choices: Choices,
     requested: Option<BurstSpec>,
     inputs: Option<String>,
+    /// Why the plan cannot be checked now; the next check clears it.
     error: Option<String>,
+    /// Why the last launch did not start. Only a new launch or closing the dialog clears it, so a
+    /// recheck never invites a duplicate.
+    failure: Option<String>,
     popup: Option<PickerPopup>,
     recheck_due: Option<(BurstSpec, String, f64)>,
 }
@@ -39,6 +43,8 @@ pub(super) struct Notice {
     target: Target,
     title: &'static str,
     text: String,
+    /// A queued burst's receipt stays pending under Burst; a started one's is settled and gone.
+    receipt: bool,
     since: Option<f64>,
 }
 
@@ -60,6 +66,7 @@ impl Burst {
             requested: None,
             inputs: None,
             error: None,
+            failure: None,
             popup: None,
             recheck_due: None,
         }
@@ -143,6 +150,23 @@ impl Shell {
                 }
                 _ => Some("Reading available burst profiles from this owner."),
             })
+    }
+
+    /// Why the owner's profile list keeps Burst off, for the page to say: a disabled button alone
+    /// explains nothing.
+    pub(super) fn burst_profiles_problem(&self, target: &Target) -> Option<&'static str> {
+        let (scope, state) = self.dashboard.opener_profiles.as_ref()?;
+        let known = !matches!(state, ProfileState::Reading);
+        (scope == target && known && self.burst_unavailable(target).is_none())
+            .then(|| self.burst_opener_unavailable(target))
+            .flatten()
+    }
+
+    /// Reads the profiles again at the next poll.
+    pub(super) fn retry_burst_profiles(&mut self, target: &Target) {
+        self.dashboard
+            .opener_profiles
+            .take_if(|(scope, _)| scope == target);
     }
 
     pub(super) fn open_burst(&mut self, target: &Target, tx: &mut Tx) {
@@ -485,13 +509,15 @@ impl Shell {
         let task = self.dashboard.burst_drafts[target].text.trim();
         let params = spec.launch(&target.session, task, &without);
         let queued = params["after"].is_string();
-        match self
+        let sent = self
             .live
             .as_mut()
             .unwrap()
             .client
-            .submit(&target.host, "burst.create", params)
-        {
+            .submit(&target.host, "burst.create", params);
+        let burst = self.dashboard.burst.as_mut().unwrap();
+        burst.failure = None;
+        match sent {
             Ok(id) => {
                 self.dashboard.burst_submitted.insert(
                     target.clone(),
@@ -502,7 +528,9 @@ impl Shell {
                 );
             }
             Err(_) => {
-                self.dashboard.burst.as_mut().unwrap().error = Some("The burst was not sent. Inspect any existing recovery record before launching again.".into());
+                burst.failure = Some(
+                    "The burst was not sent. Inspect any existing recovery record before launching again.".into(),
+                );
             }
         }
     }
@@ -563,44 +591,78 @@ impl Shell {
                 if let Some((title, text)) = self.queue_receipt(&target, &submission)
                     && self.dashboard.burst_presented.insert(submission.id.clone())
                 {
-                    self.dashboard.burst_drafts.remove(&target);
-                    self.dashboard.burst_notices.push(Notice {
-                        id: submission.id.clone(),
-                        target: target.clone(),
-                        title,
-                        text,
-                        since: None,
-                    });
-                    if self
-                        .dashboard
-                        .burst
-                        .as_ref()
-                        .is_some_and(|b| b.target == target)
-                    {
-                        self.dashboard.burst = None;
-                        if self.nav.open_target() == Some(&target) {
-                            self.dashboard.burst_focus = Some(target.clone());
-                        }
-                    }
+                    self.present_burst(&target, &submission.id, title, text, true);
                 }
                 continue;
             }
-            let success = match &submission.state {
-                State::Settled(value) => {
-                    value["phase"] == "started" || value["result"]["phase"] == "started"
-                }
-                _ => false,
+            let started = match &submission.state {
+                State::Settled(value) => [value, &value["result"]]
+                    .into_iter()
+                    .find(|result| result["phase"] == "started"),
+                _ => None,
             };
-            if success {
-                self.dashboard.burst_drafts.remove(&target);
-            }
-            if let Some(burst) = self.dashboard.burst.as_mut().filter(|b| b.target == target) {
+            if let Some(result) = started {
+                let name = [&result["name"], &submission.params["name"]]
+                    .into_iter()
+                    .find_map(|name| name.as_str());
+                let text = format!("started {}", name.unwrap_or("the worker"));
+                let title = if result["harness"] == "waiting" {
+                    "Burst starting"
+                } else {
+                    "Burst started"
+                };
+                self.present_burst(&target, &submission.id, title, text, false);
+            } else if let Some(burst) = self.dashboard.burst.as_mut().filter(|b| b.target == target)
+            {
                 burst.check = None;
-                burst.error = Some(if success { "Burst started." } else { "The burst was not confirmed as started. Inspect the owner’s result before retrying." }.into());
+                // The record goes with this answer, so the owner's words are kept here.
+                let said = match &submission.state {
+                    State::Settled(value) => [&value["message"], &value["result"]["message"]]
+                        .into_iter()
+                        .find_map(|said| said.as_str())
+                        .map(str::to_owned),
+                    _ => submission.reason(),
+                };
+                burst.failure = Some(format!(
+                    "Could not start the burst. {}",
+                    said.unwrap_or_else(|| "The owner gave no reason.".into())
+                ));
             }
             let _ = self.live.as_mut().unwrap().client.dismiss(&submission.id);
             self.dashboard.burst_submitted.remove(&target);
             self.dashboard.burst_presented.remove(&submission.id);
+        }
+    }
+
+    /// An accepted burst: its toast replaces its launch dialog and draft, as in Electron.
+    fn present_burst(
+        &mut self,
+        target: &Target,
+        id: &str,
+        title: &'static str,
+        text: String,
+        receipt: bool,
+    ) {
+        let dashboard = &mut self.dashboard;
+        dashboard.burst_drafts.remove(target);
+        dashboard.burst_notices.retain(|notice| notice.id != id);
+        dashboard.burst_notices.push(Notice {
+            id: id.into(),
+            target: target.clone(),
+            title,
+            text,
+            receipt,
+            since: None,
+        });
+        if dashboard
+            .burst
+            .as_ref()
+            .is_some_and(|b| &b.target == target)
+        {
+            dashboard.burst = None;
+            if self.nav.open_target() == Some(target) {
+                dashboard.burst_focus = Some(target.clone());
+            }
         }
     }
 
@@ -647,30 +709,99 @@ impl Shell {
 
 pub(super) fn success_cards(s: &Shell, p: &Palette) -> Vec<El> {
     use rune::Shadow;
-    s.dashboard.burst_notices.iter().rev().map(|notice| {
-        let target = &notice.target;
-        let id = notice.id.clone();
-        let mut card = col()
-            .key(item_key("burst-submitted-toast", target, &notice.id))
-            .role("status").label(notice.title)
-            .description(format!("{} in {} on host {}. The original owner receipt remains available from Burst.", notice.title, target.session, target.host))
-            .padding(14.0).gap(2.0).radius(8.0).fill(p.popover).border(1.0, p.popover_border).border_layout()
-            .box_shadow(Shadow {x:0.0,y:10.0,blur:30.0,spread:0.0,color:rune::Color::BLACK.alpha(0.25),inset:false})
-            .child(row().gap(8.0).center_y()
-                .child(icon(&theme::CIRCLE_CHECK,16.0).color(p.success_fg))
-                .child(text(notice.title).font(SM_MEDIUM).color(p.fg)));
-        if s.nav.open_target()!=Some(target) {
-            card = card.child(text(format!("{} on host {}", target.session,target.host)).font(XS).color(p.muted));
-        }
-        card.child(text(notice.text.clone())
-            .key(item_key("burst-submitted-toast-item",target,&notice.id)).font(SM).color(p.muted).wrap())
-            .child(row().key(item_key("burst-submitted-toast-dismiss",target,&notice.id)).role("button").label("Dismiss")
-                .description(format!("Dismiss the Burst notification for {} on host {}. The original receipt remains available.", target.session,target.host))
-                .focusable(true).press_on_return().focus_ring(2.0,-2.0,p.ring).pin(None,Some(-6.0),Some(-6.0),None).size(22.0,22.0).center().radius(11.0)
-                .fill(p.popover).border(1.0,p.popover_border).hover_fill(p.accent)
-                .child(icon(&theme::X,12.0).color(p.muted))
-                .on_press(move |s:&mut Shell,_:&mut Tx|s.dashboard.burst_notices.retain(|n|n.id!=id)))
-    }).collect()
+    s.dashboard
+        .burst_notices
+        .iter()
+        .rev()
+        .map(|notice| {
+            let target = &notice.target;
+            let id = notice.id.clone();
+            let mut card = col()
+                .key(item_key("burst-submitted-toast", target, &notice.id))
+                .role("status")
+                .label(notice.title)
+                .description(format!(
+                    "{} in {} on host {}.{}",
+                    notice.title,
+                    target.session,
+                    target.host,
+                    if notice.receipt {
+                        " The original owner receipt remains available from Burst."
+                    } else {
+                        ""
+                    }
+                ))
+                .padding(14.0)
+                .gap(2.0)
+                .radius(8.0)
+                .fill(p.popover)
+                .border(1.0, p.popover_border)
+                .border_layout()
+                .box_shadow(Shadow {
+                    x: 0.0,
+                    y: 10.0,
+                    blur: 30.0,
+                    spread: 0.0,
+                    color: rune::Color::BLACK.alpha(0.25),
+                    inset: false,
+                })
+                .child(
+                    row()
+                        .gap(8.0)
+                        .center_y()
+                        .child(icon(&theme::CIRCLE_CHECK, 16.0).color(p.success_fg))
+                        .child(text(notice.title).font(SM_MEDIUM).color(p.fg)),
+                );
+            if s.nav.open_target() != Some(target) {
+                card = card.child(
+                    text(format!("{} on host {}", target.session, target.host))
+                        .font(XS)
+                        .color(p.muted),
+                );
+            }
+            card.child(
+                text(notice.text.clone())
+                    .key(item_key("burst-submitted-toast-item", target, &notice.id))
+                    .font(SM)
+                    .color(p.muted)
+                    .wrap(),
+            )
+            .child(
+                row()
+                    .key(item_key(
+                        "burst-submitted-toast-dismiss",
+                        target,
+                        &notice.id,
+                    ))
+                    .role("button")
+                    .label("Dismiss")
+                    .description(format!(
+                        "Dismiss the Burst notification for {} on host {}.{}",
+                        target.session,
+                        target.host,
+                        if notice.receipt {
+                            " The original receipt remains available."
+                        } else {
+                            ""
+                        }
+                    ))
+                    .focusable(true)
+                    .press_on_return()
+                    .focus_ring(2.0, -2.0, p.ring)
+                    .pin(None, Some(-6.0), Some(-6.0), None)
+                    .size(22.0, 22.0)
+                    .center()
+                    .radius(11.0)
+                    .fill(p.popover)
+                    .border(1.0, p.popover_border)
+                    .hover_fill(p.accent)
+                    .child(icon(&theme::X, 12.0).color(p.muted))
+                    .on_press(move |s: &mut Shell, _: &mut Tx| {
+                        s.dashboard.burst_notices.retain(|n| n.id != id)
+                    }),
+            )
+        })
+        .collect()
 }
 
 pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
@@ -1231,10 +1362,14 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
         );
     }
     panel = panel.child(skills);
-    if let Some(error) = &burst.error {
+    for (purpose, problem) in [
+        ("burst-failure", &burst.failure),
+        ("burst-error", &burst.error),
+    ] {
+        let Some(problem) = problem else { continue };
         panel = panel.child(
-            text(error.clone())
-                .key(target.key("burst-error"))
+            text(problem.to_owned())
+                .key(target.key(purpose))
                 .role("status")
                 .font(SM)
                 .color(p.muted)

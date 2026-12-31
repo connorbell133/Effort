@@ -109,6 +109,19 @@ fn bundled_node_helper(entry: &Path, apps: &[PathBuf]) -> Option<Vec<String>> {
     Some(runtime)
 }
 
+/// The `Contents` of the Effort app the packaged preview starts its engine from. `None` from a checkout,
+/// or when the environment names another engine.
+pub fn desktop_app() -> Option<PathBuf> {
+    let named = ["REX_EFFORT_ENGINE_EXECUTABLE", "REX_EFFORT_ENGINE_ENTRY"];
+    if !bundled() || named.iter().any(|name| var(name).is_some()) {
+        return None;
+    }
+    desktop_folders()
+        .into_iter()
+        .map(|apps| apps.join("Effort.app/Contents"))
+        .find(|contents| desktop_engine(contents).is_some())
+}
+
 /// Find the script and matching gateway used for peer relays.
 pub fn host_relay() -> Option<HostRelay> {
     let home = var("HOME").unwrap_or_default();
@@ -123,14 +136,13 @@ pub fn host_relay() -> Option<HostRelay> {
                     .find_map(|apps| {
                         let contents = apps.join("Effort.app/Contents");
                         let mut node = desktop_engine(&contents)?;
-                        let version = plist_value(&contents, "CFBundleShortVersionString")
-                            .filter(|version| reaches_hosts(version))?;
+                        let gateway = contents.join("Resources/node_modules/@effort/gateway");
+                        if !reaches_hosts(&gateway) {
+                            return None;
+                        }
+                        let version = plist_value(&contents, "CFBundleShortVersionString")?;
                         node.pop(); // the engine's entry: the same runtime runs the relay
-                        Some((
-                            node,
-                            contents.join("Resources/node_modules/@effort/gateway"),
-                            version,
-                        ))
+                        Some((node, gateway, version))
                     }),
             )
             .map(|(script, (node, gateway, version))| {
@@ -163,7 +175,7 @@ pub struct HostRelay {
 
 impl HostRelay {
     fn new(mut node: Vec<String>, script: &Path, gateway: &Path, version: &str) -> Option<Self> {
-        if !script.is_file() || !gateway.join("dist/peers.js").is_file() {
+        if !script.is_file() || !reaches_hosts(gateway) {
             return None;
         }
         node.extend([script, gateway].map(|path| path.to_string_lossy().into_owned()));
@@ -223,18 +235,15 @@ pub fn legacy_host_names() -> Vec<String> {
     host_names(&effort_home(var("REX_EFFORT_HOME"), &home))
 }
 
-/// The first Effort whose bundled gateway can forward ids and replies as they are, which the relay
-/// needs. An older app keeps This Mac only.
-const HOSTS_SINCE: (u32, u32, u32) = (0, 1, 4);
+/// The gateway options `host-relay.mjs` relies on: ids and replies forwarded as they are, and a reply
+/// that may have been lost reported as uncertain. A gateway without them would ignore them silently.
+const RELAY_OPTIONS: [&str; 3] = ["forwardArgs", "forwardResult", "preserveUncertainty"];
 
-/// A release candidate of `HOSTS_SINCE` counts: `0.1.4-rc.3` already has it.
-fn reaches_hosts(version: &str) -> bool {
-    let core = version.trim().split('-').next().unwrap_or_default();
-    let mut parts = core.split('.').map(|part| part.parse::<u32>().ok());
-    matches!(
-        (parts.next(), parts.next(), parts.next()),
-        (Some(Some(major)), Some(Some(minor)), Some(Some(patch))) if (major, minor, patch) >= HOSTS_SINCE
-    )
+/// Whether an app's own gateway takes the relay's options. An older app keeps This Mac only. The app's
+/// version cannot say: a build from `main` carries the last release's version until the next one.
+fn reaches_hosts(gateway: &Path) -> bool {
+    std::fs::read_to_string(gateway.join("dist/peers.js"))
+        .is_ok_and(|code| RELAY_OPTIONS.iter().all(|option| code.contains(option)))
 }
 
 fn effort_home(only: Option<String>, home: &str) -> PathBuf {
@@ -567,16 +576,6 @@ mod tests {
             r#"{"hosts":{"studio":"https://s.ts.net","local":"x","Bad Name":"x","-a":"x"}}"#,
         )
         .unwrap();
-        for (version, able) in [
-            ("0.1.4-rc.3", true),
-            ("0.1.4", true),
-            ("1.0.0", true),
-            ("0.1.3", false),
-            ("0.0.9", false),
-            ("", false),
-        ] {
-            assert_eq!(reaches_hosts(version), able, "{version}");
-        }
         assert_eq!(host_names(&home), ["studio"]);
         assert!(host_names(&root.join("none")).is_empty());
 
@@ -585,7 +584,14 @@ mod tests {
         let launcher = || HostRelay::new(vec!["node".into()], &script, &gateway, "0.1.4");
         assert!(launcher().is_none(), "an app from before the gateway");
         std::fs::create_dir_all(gateway.join("dist")).unwrap();
-        std::fs::write(gateway.join("dist/peers.js"), "").unwrap();
+        // 0.1.3 and earlier: the gateway is there, but would drop what the relay asks of it.
+        for old in ["", "this.opts.forwardArgs; this.opts.forwardResult"] {
+            std::fs::write(gateway.join("dist/peers.js"), old).unwrap();
+            assert!(launcher().is_none(), "{old:?}");
+        }
+        // The checkout's own gateway source: what the next app will carry, whatever its version says.
+        let current = include_str!("../../../packages/gateway/src/peers.ts");
+        std::fs::write(gateway.join("dist/peers.js"), current).unwrap();
         let legacy = launcher().unwrap();
         let argv = [
             "node".into(),

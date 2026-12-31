@@ -339,7 +339,7 @@ const UPKEEP: Record<Upkeep, { title: string; description: string; run?: string;
   close: {
     title: "Archive effort",
     description:
-      "Write the final handoff, keep every block's chat in the archive and kill the Rex session (if it is still there). This ends every block in it and is not undone. The effort moves to Archived in the sidebar, its chats still readable. Its worktrees, branches and config file stay on disk, listed below.",
+      "Write the final handoff, keep every block's chat in the archive and kill the Rex session (if it is still there). This ends every block in it and is not undone. The effort moves to Settings → Archived, its chats still readable. Its worktrees, branches and config file stay on disk, listed below.",
     run: "Archive effort",
     empty: "Nothing to archive.",
     destructive: true,

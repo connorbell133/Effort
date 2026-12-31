@@ -72,6 +72,9 @@ pub enum Call {
     ClosedHandoffSnapshot {
         request: u64,
     },
+    EffortProject {
+        request: u64,
+    },
     LaunchAgents,
     LaunchCatalog {
         kind: String,
@@ -95,6 +98,7 @@ impl Call {
             Self::ProjectFolders { .. } => PROJECT_FOLDERS,
             Self::SessionList { .. } => "call",
             Self::ClosedHandoffSnapshot { .. } => "handoff.snapshot",
+            Self::EffortProject { .. } => EFFORT_PROJECT,
             Self::LaunchAgents => "settings.global",
             Self::LaunchCatalog { .. } => "harness.catalog",
         }
@@ -147,6 +151,10 @@ pub enum Reply {
         request: u64,
         snapshot: ClosedHandoffSnapshot,
     },
+    EffortProject {
+        request: u64,
+        project: EffortProject,
+    },
     LaunchAgents(Vec<SettingRow>),
     LaunchCatalog {
         kind: String,
@@ -170,6 +178,43 @@ pub enum Reply {
 pub struct ClosedHandoffSnapshot {
     pub text: String,
     pub at: Option<String>,
+}
+
+/// `effort.project.inspect`: one effort, and the owner's own choices for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EffortProject {
+    pub effort: String,
+    pub session: Option<String>,
+    pub projects: Vec<ExistingProject>,
+    /// Why the owner would refuse any assignment now, in its words.
+    pub problem: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExistingProject {
+    pub key: String,
+    pub name: String,
+    pub root: String,
+    /// Covers the effort's association and `joining`: an assignment sends it back.
+    pub revision: String,
+    /// What joining does to the settings in effect, or why the owner refuses this project.
+    pub joining: Result<ProjectEffect, String>,
+}
+
+/// The owner's resolved difference; Rune only words it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProjectEffect {
+    pub adopted: Vec<String>,
+    pub changed: Vec<SettingChange>,
+    pub dropped: Vec<String>,
+    pub checkout: Vec<SettingChange>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SettingChange {
+    pub key: String,
+    pub from: Option<String>,
+    pub to: String,
 }
 
 /// A call in flight: the effort it is for and what it asked.
@@ -198,9 +243,11 @@ pub const SETUP_WRITE: &str = "project.config.update";
 /// Rune peer relay only. The local engine registry has no such operation.
 pub const DESKTOP_FOLDERS: &str = "desktop.folders";
 pub const PROJECT_FOLDERS: &str = "project.folders";
+pub const EFFORT_PROJECT: &str = "effort.project.inspect";
 /// Answered for the client's own host only, as the gateway's `browserLocalOnly` answers
 /// `projectConfig` and `projectConfigUpdate`: no client offers project setup on a connection (EFT-326).
-const OWN_HOST_ONLY: [&str; 4] = [
+const OWN_HOST_ONLY: [&str; 5] = [
+    EFFORT_PROJECT,
     "project.config",
     SETUP_WRITE,
     "diagnostics.incidents.read",
@@ -310,6 +357,16 @@ impl Reads {
             "",
             Call::SessionList { request },
             json!({"method":"session.list"}),
+        )
+    }
+
+    /// Read one registered effort's session, revision and the projects its local owner has.
+    pub fn effort_project(&mut self, effort: &str, request: u64) -> Option<Update> {
+        self.config_call(
+            "local",
+            effort,
+            Call::EffortProject { request },
+            json!({"host":"local","effort":effort}),
         )
     }
 
@@ -519,7 +576,10 @@ impl Reads {
     pub(super) fn config_frame(&mut self, host: &str, id: u64, frame: &Value) -> Option<Update> {
         let pending = self.links.get_mut(host)?.config.remove(&id)?;
         let Pending { session, call } = pending;
-        let reply = if frame.get("code").is_some() {
+        let reply = if frame["code"] == "unconfirmed" {
+            // A peer relay's own code: its host did not say whether the change was saved.
+            Reply::Lost { call }
+        } else if frame.get("code").is_some() {
             let message = frame["error"]
                 .as_str()
                 .filter(|m| !m.is_empty())
@@ -537,6 +597,9 @@ impl Reads {
                 Call::LaunchAgents => setting_rows(result).map(Reply::LaunchAgents),
                 Call::ClosedHandoffSnapshot { request } => closed_handoff_snapshot(result)
                     .map(|snapshot| Reply::ClosedHandoffSnapshot { request, snapshot }),
+                Call::EffortProject { request } => effort_project(result)
+                    .filter(|project| project.effort == session)
+                    .map(|project| Reply::EffortProject { request, project }),
                 Call::LaunchCatalog { ref kind } => catalog(kind, result),
                 Call::Set { .. } | Call::Unset { .. } => setting_rows(result).map(Reply::Written),
                 Call::Incidents { request } => Some(Reply::Incidents {
@@ -631,6 +694,58 @@ pub(crate) fn closed_handoff_snapshot(result: &Value) -> Option<ClosedHandoffSna
     Some(ClosedHandoffSnapshot {
         text: text.into(),
         at,
+    })
+}
+
+fn project_effect(value: &Value) -> Option<ProjectEffect> {
+    let keys = |name: &str| -> Option<Vec<String>> {
+        let rows = value[name].as_array()?.iter();
+        rows.map(|key| key.as_str().map(str::to_owned)).collect()
+    };
+    let changes = |name: &str| -> Option<Vec<SettingChange>> {
+        let rows = value[name].as_array()?.iter();
+        rows.map(|row| {
+            Some(SettingChange {
+                key: row["key"].as_str()?.into(),
+                from: row["from"].as_str().map(str::to_owned),
+                to: row["to"].as_str()?.into(),
+            })
+        })
+        .collect()
+    };
+    Some(ProjectEffect {
+        adopted: keys("adopted")?,
+        changed: changes("changed")?,
+        dropped: keys("dropped")?,
+        checkout: changes("checkout")?,
+    })
+}
+
+fn effort_project(result: &Value) -> Option<EffortProject> {
+    if result["host"] != "local" {
+        return None;
+    }
+    let text = |value: &Value| value.as_str().map(str::to_owned);
+    Some(EffortProject {
+        effort: text(&result["effort"])?,
+        session: text(&result["session"]),
+        projects: result["projects"]
+            .as_array()?
+            .iter()
+            .map(|row| {
+                Some(ExistingProject {
+                    key: text(&row["key"])?,
+                    name: text(&row["name"])?,
+                    root: text(&row["root"])?,
+                    revision: text(&row["revision"])?,
+                    joining: match text(&row["problem"]["message"]) {
+                        Some(problem) => Err(problem),
+                        None => Ok(project_effect(&row["effect"])?),
+                    },
+                })
+            })
+            .collect::<Option<_>>()?,
+        problem: text(&result["problem"]["message"]),
     })
 }
 

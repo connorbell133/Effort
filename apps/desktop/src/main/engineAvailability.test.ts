@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
-import type { AddressInfo } from "node:net";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer, type AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 import { EngineError } from "@effort/client-ts";
 import { httpHandlers } from "@effort/gateway";
 import { ENGINE_START_GRACE_MS, watchEngine, type EngineAvailability, type EngineLink } from "@effort/gateway/node";
@@ -135,4 +142,57 @@ test("an engine that took a call and never answered is a 503 engine_unresponsive
   assert.equal(frozen.status, 503);
   assert.equal(frozen.body.code, "engine_unresponsive");
   assert.match(frozen.body.error, /did not answer in time/);
+});
+
+test("a change whose engine dropped before answering is a 503, so another host does not read it as refused (EFT-407)", async t => {
+  const dropped = () => Promise.reject(new EngineError("disconnected_after_dispatch", "rex-effort serve: connection closed"));
+  const post = await bridge(t, httpHandlers({
+    setupStatus: async () => ({}), portfolio: dropped, board: dropped, configSet: dropped,
+  } as unknown as Parameters<typeof httpHandlers>[0], { ready: () => true, availability: () => "ready" }));
+  const lost = await post("configSet", "Demo", "interval", "9");
+  assert.equal(lost.status, 503);
+  assert.equal(lost.body.code, "engine_unresponsive");
+});
+
+test("the headless gateway answers such a change 503 too, and keeps an engine's refusal a 500 (EFT-407)", { timeout: 20_000 }, async t => {
+  const dir = mkdtempSync(join(tmpdir(), "effort-lost-"));
+  const socket = join(dir, "e.sock");
+  const engine = createServer(link => {
+    const send = (frame: object) => link.write(JSON.stringify(frame) + "\n");
+    link.on("error", () => {});
+    send({ version: 1, engine: "typescript", link: "up" });
+    createInterface({ input: link }).on("line", line => {
+      const { op, id, params } = JSON.parse(line);
+      if (op === "ping") send({ id, result: { runtime: "typescript", protocol: { version: 1, operations: ["portfolio", "settings.set"], audiences: ["app"] } } });
+      else if (op !== "settings.set") send({ version: 1, id, result: [] });
+      else if (params.value === "9") link.destroy();
+      else send({ version: 1, id, code: "operation_failed", error: "outside the selected scope" });
+    });
+  });
+  engine.listen(socket);
+  await once(engine, "listening");
+  const gateway = spawn(process.execPath, [
+    fileURLToPath(new URL("../bin/rex-effort-gateway.mjs", import.meta.resolve("@effort/gateway"))), "--socket", socket, "--port", "0",
+  ], { env: { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, SHELL: "/bin/sh", PATH: "/usr/bin:/bin" }, stdio: ["ignore", "ignore", "pipe"] });
+  t.after(async () => {
+    gateway.kill();
+    if (gateway.exitCode === null && gateway.signalCode === null) await once(gateway, "exit");
+    engine.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  let url: string | undefined;
+  for await (const line of createInterface({ input: gateway.stderr })) if ((url = /Effort bridge on (\S+)/.exec(line)?.[1])) break;
+  const set = async (value: string) => {
+    const res = await fetch(`${url}/bridge/configSet`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(["Demo", "interval", value]) });
+    return { status: res.status, body: await res.json() };
+  };
+  // The bridge listens before it has greeted the engine; until then nothing is sent to it.
+  let refused = await set("8");
+  while (refused.body.code === "engine_starting") {
+    await new Promise(resolve => setTimeout(resolve, 20));
+    refused = await set("8");
+  }
+  assert.deepEqual(refused, { status: 500, body: { error: "outside the selected scope" } });
+  assert.deepEqual(await set("9"), { status: 503, body: {
+    code: "engine_unresponsive", error: "The host did not confirm this operation. Check the Board before retrying." } });
 });

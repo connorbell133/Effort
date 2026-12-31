@@ -14,6 +14,8 @@ async function gateway(answers: Record<string, (params: any) => unknown>, ready 
   const calls: Calls = [];
   const client = {
     ready,
+    // An engine from before `transcript.slice`: gatewayWatch.test.ts covers one that offers it.
+    ownerLink: async () => ({ operations: ["terminal.history"] }),
     requestEngine: async (operation: string, params: any) => {
       calls.push({ operation, params });
       const answer = answers[operation];

@@ -129,6 +129,7 @@ export function upkeepPlan(lines: readonly string[]): PlanSection[] {
     else if ((m = line.match(/^kept (\/.+?): (.+)$/))) add("kept", { name: base(m[1]!), detail: m[2]!, title: m[1]! });
     else if ((m = line.match(/^kept (.+?): (.+)$/))) add("kept", { name: m[1]!, detail: m[2]! });
     else if ((m = line.match(/^(?:would )?forget \d+ finished bursts?: (.+)$/))) for (const n of m[1]!.split(", ")) add("forget", { name: n, id: n });
+    else if ((m = line.match(/^(\/.+?): (on .+, fetched only)$/))) add("kept", { name: base(m[1]!), detail: m[2]!, title: m[1]! });
     else if ((m = line.match(/^(\/\S+): (.+)$/))) add("update", { name: base(m[1]!), detail: m[2]!, title: m[1]! });
     // A line the plan does not know yet still reads as the app's own words, never the CLI's `would …`.
     else add("other", { name: upkeepSentence(line) });

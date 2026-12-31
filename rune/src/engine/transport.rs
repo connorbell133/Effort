@@ -18,11 +18,35 @@ use super::connections::{
     editing::{self, Scope},
 };
 use super::connections::{Inventory, Selector};
+use super::identity::{Found, Owner, Upgrade};
 use super::recovery::{self, Rejected, Store, Submission};
 use super::{ConnectionState, ConnectionStatus, HostStatus, Reads, Update};
 use crate::model::Target;
 
-const RECONNECT: Duration = Duration::from_millis(500);
+/// How often the installed Effort is looked at again while the running engine needs an upgrade.
+pub const OWNER_AGAIN: Duration = Duration::from_secs(10);
+
+/// The wait before a relay is started again: doubled, up to 8 s, until one reaches its engine.
+struct Reconnect(Duration);
+
+impl Reconnect {
+    const FIRST: Duration = Duration::from_millis(500);
+    const LONGEST: Duration = Duration::from_secs(8);
+
+    /// Its greeting says the relay reached the engine; its own status lines do not.
+    fn heard(&mut self, line: &str) {
+        if self.0 > Self::FIRST
+            && serde_json::from_str::<Value>(line).is_ok_and(|frame| frame["link"].is_string())
+        {
+            self.0 = Self::FIRST;
+        }
+    }
+
+    fn wait(&mut self) -> Duration {
+        let next = (self.0 * 2).min(Self::LONGEST);
+        std::mem::replace(&mut self.0, next)
+    }
+}
 
 enum Incoming {
     Relay {
@@ -30,6 +54,8 @@ enum Incoming {
         connection: Arc<Connection>,
         event: RelayEvent,
     },
+    /// What this Mac says about the owner with this process.
+    Found(Option<u32>, Found),
     /// The journal writer made this generation durable, or failed to.
     Saved(u64, bool),
 }
@@ -38,7 +64,32 @@ enum RelayEvent {
     /// The queue of lines for this relay's writer thread.
     Opened(Sender<String>),
     Line(String),
-    Closed,
+    /// The relay ended, with its exit code when it left by itself. One that could not be started
+    /// ends as a shell says it: [`NOT_FOUND`].
+    Closed(Option<i32>),
+}
+
+/// The shell's and [`run_relay`]'s exit code for a command that is not there.
+const NOT_FOUND: i32 = 127;
+/// `relayExit.ts`: an engine that never listens holds the lock and could not be stopped, or one
+/// that listens never answered a ping.
+const STUCK_OWNER: i32 = 75;
+/// `relayExit.ts`: an older rex-effort service owns the socket, or the engine is damaged.
+const FOREIGN_OWNER: i32 = 78;
+
+/// Why this Mac's engine is not answering. Nothing while it does, with or without Rex.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocalEngine {
+    /// Its relay is on its way, for the first time or after it was last connected.
+    Starting,
+    /// No engine is installed where this window looks for one.
+    Missing,
+    /// It speaks a protocol this window does not, or is an older service altogether.
+    Incompatible,
+    /// An earlier engine process holds the lock without answering.
+    Stuck,
+    /// It was started and ended without a greeting.
+    Failed,
 }
 
 // The protocol tests build this module without the app.
@@ -54,6 +105,16 @@ pub struct Client {
     incoming: Receiver<Incoming>,
     connections: HashMap<String, Arc<Connection>>,
     peers: Option<Peers>,
+    /// What this Mac says about the local owner, once read for this connection.
+    found: Option<Found>,
+    /// When it was last asked for, on the clock [`Client::watch_owner`] is given.
+    found_asked: Option<f64>,
+    /// Where the installed Effort is, for [`Found::read`].
+    desktop: fn() -> Option<PathBuf>,
+    /// How the local relay is started, for [`Client::reconnect_local`].
+    local: Vec<String>,
+    /// Why the local relay last ended without reaching its engine; kept until one greets.
+    local_failure: Option<LocalEngine>,
     /// For the journal writer's reports: the same queue and wake the relays use.
     report: Sender<Incoming>,
     wake: Arc<dyn Fn() + Send + Sync>,
@@ -89,6 +150,21 @@ impl Connection {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// The exit code of a relay that has closed its output, given a moment to leave by itself.
+    fn ended(&self) -> Option<i32> {
+        for _ in 0..20 {
+            let mut process = self.lock();
+            let status = process.child.as_mut()?.try_wait().ok()?;
+            if let Some(status) = status {
+                process.child = None;
+                return status.code();
+            }
+            drop(process);
+            thread::sleep(Duration::from_millis(25));
+        }
+        None
+    }
+
     /// Kills and reaps the relay. A stalled one would never notice its stdin closing.
     fn stop(process: &mut Process) {
         if let Some(mut child) = process.child.take() {
@@ -115,12 +191,19 @@ impl Client {
         let (send, incoming) = channel();
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
         let reads = Reads::new(hosts.iter().map(|(host, _)| host.clone()));
+        let local = hosts.iter().find(|(host, _)| host == "local");
+        let local = local.map(|(_, argv)| argv.clone()).unwrap_or_default();
         let mut client = Self {
             reads,
             writers: HashMap::new(),
             incoming,
             connections: HashMap::new(),
             peers: None,
+            found: None,
+            found_asked: None,
+            desktop: super::installed::desktop_app,
+            local,
+            local_failure: None,
             report: send,
             wake,
         };
@@ -290,6 +373,59 @@ impl Client {
         thread::spawn(move || relay(host, argv, &connection, send, &*wake));
     }
 
+    /// What keeps this Mac's engine from answering; `None` while it answers or is not one of the
+    /// window's hosts.
+    pub fn local_engine(&self) -> Option<LocalEngine> {
+        match self.reads.links.get("local")?.status {
+            HostStatus::Ready | HostStatus::RexDown => None,
+            HostStatus::Unsupported => Some(LocalEngine::Incompatible),
+            HostStatus::Disconnected => Some(self.local_failure.unwrap_or(LocalEngine::Starting)),
+        }
+    }
+
+    /// Whether `host` has answered with its list of efforts and sessions.
+    pub fn listed(&self, host: &str) -> bool {
+        self.reads
+            .links
+            .get(host)
+            .is_some_and(|link| link.list.rows.is_some())
+    }
+
+    /// Retry: ends the local relay and starts another at once, as `argv` when the installed
+    /// Effort may have changed. An engine that is answering is left alone.
+    pub fn reconnect_local(&mut self, argv: Option<Vec<String>>) -> Vec<Update> {
+        if !self.connections.contains_key("local")
+            || self
+                .reads
+                .links
+                .get("local")
+                .is_none_or(|link| link.status == HostStatus::Ready)
+        {
+            return vec![];
+        }
+        if let Some(argv) = argv {
+            self.local = argv;
+        }
+        // The old relay's events no longer count, its end included.
+        self.start_relay("local".into(), self.local.clone());
+        self.local_failure = None;
+        let updates = self.relay_closed("local");
+        self.flush();
+        updates
+    }
+
+    /// The host's relay is gone: what it was asked is lost, and its engine is not known again.
+    fn relay_closed(&mut self, host: &str) -> Vec<Update> {
+        self.writers.remove(host);
+        if host == "local" {
+            self.found = None;
+            if let Some(peers) = &mut self.peers {
+                peers.owner_id = None;
+            }
+        }
+        self.reads.closed(host)
+    }
+
     fn retire_peer(&mut self, host: &str) -> Vec<Update> {
         if let Some(connection) = self.connections.remove(host) {
             connection.shutdown();
@@ -427,11 +563,28 @@ impl Client {
         self.reads.board_epoch(target)
     }
 
+    /// See [`Reads::earlier`].
+    pub fn earlier(&self, target: &Target) -> Option<super::Earlier> {
+        self.reads.earlier(target)
+    }
+
+    /// See [`Reads::read_earlier`].
+    pub fn read_earlier(&mut self) -> Vec<Update> {
+        let updates = self.reads.read_earlier();
+        self.flush();
+        updates
+    }
+
     /// See [`Reads::read_screen`].
     pub fn read_screen(&mut self) -> Vec<Update> {
         let updates = self.reads.read_screen();
         self.flush();
         updates
+    }
+
+    /// See [`Reads::live_unread`].
+    pub fn live_unread(&self) -> bool {
+        self.reads.live_unread()
     }
 
     /// See [`Reads::read_diff`].
@@ -450,6 +603,11 @@ impl Client {
         let updates = self.reads.read_composer(scope, commands, models);
         self.flush();
         updates
+    }
+
+    /// See [`Reads::exact_upkeep`].
+    pub fn exact_upkeep(&self, host: &str) -> bool {
+        self.reads.exact_upkeep(host)
     }
 
     /// See [`Reads::read_preview`].
@@ -609,9 +767,38 @@ impl Client {
         self.reads.submissions()
     }
 
-    pub fn refresh_portfolio(&mut self, host: &str) {
-        self.reads.refresh_portfolio(host);
+    /// See [`Reads::refresh_portfolio`].
+    pub fn refresh_portfolio(&mut self, host: &str) -> Vec<Update> {
+        let updates = self.reads.refresh_portfolio(host);
         self.flush();
+        updates
+    }
+
+    /// See [`Reads::has_board`].
+    pub fn has_board(&self, host: &str, session: &str) -> bool {
+        self.reads.has_board(host, session)
+    }
+
+    /// See [`Reads::list_error`].
+    pub fn list_error(&self, host: &str) -> Option<&str> {
+        self.reads.list_error(host)
+    }
+
+    /// See [`Reads::tick`].
+    pub fn tick(&mut self, now: f64) -> (Vec<Update>, Option<f64>) {
+        let ticked = self.reads.tick(now);
+        self.flush();
+        ticked
+    }
+
+    /// See [`Reads::take_followed`].
+    pub fn take_followed(&mut self) -> bool {
+        self.reads.take_followed()
+    }
+
+    /// See [`Reads::take_unsettled`].
+    pub fn take_unsettled(&mut self) -> Vec<String> {
+        self.reads.take_unsettled()
     }
 
     pub fn usable(&self, host: &str, op: &str, needs_rex: bool) -> Result<(), &'static str> {
@@ -620,7 +807,7 @@ impl Client {
 
     /// Local port features require the owner to advertise their private capability contracts.
     /// A connected older owner can still serve the Board, so link health alone cannot establish compatibility.
-    pub fn local_owner_needs_upgrade(&self) -> bool {
+    fn local_owner_needs_upgrade(&self) -> bool {
         const PORT_CAPABILITIES: [&str; 5] = [
             "hosts.connections.read",
             "handoff.snapshot",
@@ -638,6 +825,53 @@ impl Client {
                     .iter()
                     .any(|op| !link.operations.iter().any(|item| item == op)))
         })
+    }
+
+    /// What fixes a connected engine that is too old for this preview.
+    pub fn local_owner_upgrade(&self) -> Option<Upgrade> {
+        self.local_owner_needs_upgrade().then(|| {
+            Upgrade::new(
+                self.owner().unwrap_or(&Owner::default()),
+                self.found.as_ref(),
+            )
+        })
+    }
+
+    /// The local engine this window is connected to.
+    pub fn owner(&self) -> Option<&Owner> {
+        self.reads.links.get("local")?.owner.as_ref()
+    }
+
+    pub fn owner_found(&self) -> Option<&Found> {
+        self.found.as_ref()
+    }
+
+    /// Asks this Mac about the owner that just answered. Reading a process and a file may be slow.
+    fn find_owner(&self) {
+        let pid = self.owner().and_then(|owner| owner.pid);
+        let (report, wake, desktop) = (self.report.clone(), self.wake.clone(), self.desktop);
+        thread::spawn(move || {
+            let found = Found::read(pid, desktop());
+            if report.send(Incoming::Found(pid, found)).is_ok() {
+                wake();
+            }
+        });
+    }
+
+    /// While the running engine needs an upgrade, looks again at which Effort is installed: installing it
+    /// leaves the old engine connected, and the fix is then to stop that. True while it wants another call
+    /// after [`OWNER_AGAIN`].
+    pub fn watch_owner(&mut self, now: f64) -> bool {
+        if !self.local_owner_needs_upgrade() {
+            self.found_asked = None;
+            return false;
+        }
+        let asked = *self.found_asked.get_or_insert(now);
+        if now - asked >= OWNER_AGAIN.as_secs_f64() {
+            self.found_asked = Some(now);
+            self.find_owner();
+        }
+        true
     }
 
     pub fn offers(&self, host: &str, op: &str) -> bool {
@@ -698,14 +932,26 @@ impl Client {
                         vec![]
                     }
                     RelayEvent::Line(line) => self.reads.line(&host, &line),
-                    RelayEvent::Closed => {
-                        self.writers.remove(&host);
-                        if host == "local"
-                            && let Some(peers) = &mut self.peers
-                        {
-                            peers.owner_id = None;
+                    RelayEvent::Closed(code) => {
+                        if host == "local" {
+                            self.local_failure = match (self.local_engine(), code) {
+                                // One that had reached its engine is only on its way back.
+                                (None, _) => None,
+                                (_, Some(NOT_FOUND)) => Some(LocalEngine::Missing),
+                                (_, Some(STUCK_OWNER)) => Some(LocalEngine::Stuck),
+                                (_, Some(FOREIGN_OWNER)) => Some(LocalEngine::Incompatible),
+                                // This relay greeted as another version, not an earlier one.
+                                _ if self.reads.links["local"].status
+                                    == HostStatus::Unsupported =>
+                                {
+                                    Some(LocalEngine::Incompatible)
+                                }
+                                _ => Some(LocalEngine::Failed),
+                            };
                         }
-                        let mut updates = self.reads.closed(&host);
+                        // Why it is away may have changed with nothing else.
+                        let mut updates = self.relay_closed(&host);
+                        updates.extend((host == "local").then_some(Update::OwnerFound));
                         if host != "local" {
                             updates.push(Update::Connection { host, status: None });
                         }
@@ -714,7 +960,23 @@ impl Client {
                 }
             }
             Incoming::Saved(generation, written) => self.reads.saved(generation, written),
+            Incoming::Found(pid, found) => {
+                // Only for the owner still connected: a replaced one has another process.
+                if self.owner().is_none_or(|owner| owner.pid != pid) {
+                    return vec![];
+                }
+                if self.found.as_ref() == Some(&found) {
+                    return vec![];
+                }
+                self.found = Some(found);
+                return vec![Update::OwnerFound];
+            }
         };
+        if self.found.is_none()
+            && updates.iter().any(|update| matches!(update, Update::Host { host, status: HostStatus::Ready | HostStatus::RexDown } if host == "local"))
+        {
+            self.find_owner();
+        }
         if updates.iter().any(|update| match update {
             Update::Host {
                 host,
@@ -782,6 +1044,7 @@ fn relay(
         wake();
         delivered
     };
+    let mut reconnect = Reconnect(Reconnect::FIRST);
     loop {
         // Spawned under the lock, so a shutdown can never miss a new child.
         let pipes = {
@@ -801,24 +1064,32 @@ fn relay(
                     (stdin, stdout)
                 })
         };
-        match pipes {
+        let code = match pipes {
             Ok((stdin, stdout)) => {
                 if deliver(RelayEvent::Opened(write_lines(stdin))) {
                     for line in BufReader::new(stdout).lines() {
                         let Ok(line) = line else { break };
+                        reconnect.heard(&line);
                         if !deliver(RelayEvent::Line(line)) {
                             break;
                         }
                     }
                 }
+                let code = connection.ended();
                 Connection::stop(&mut connection.lock());
+                code
             }
-            Err(error) => eprintln!("{host}: could not start {}: {error}", argv[0]),
-        }
-        if !deliver(RelayEvent::Closed) {
+            Err(error) => {
+                // Never its path or arguments: they name this person's folders and hosts.
+                eprintln!("could not start an engine relay: {error}");
+                use std::io::ErrorKind::{NotFound, PermissionDenied};
+                matches!(error.kind(), NotFound | PermissionDenied).then_some(NOT_FOUND)
+            }
+        };
+        if !deliver(RelayEvent::Closed(code)) {
             return;
         }
-        thread::sleep(RECONNECT);
+        thread::sleep(reconnect.wait());
     }
 }
 
@@ -826,6 +1097,53 @@ fn relay(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn an_old_engine_replaced_by_one_that_crashes_is_no_longer_called_another_version() {
+        let mut client = Client::connect(vec![], || {});
+        client.reads = Reads::new(["local".to_owned()]);
+        let local = Arc::new(Connection::default());
+        client.connections.insert("local".into(), local.clone());
+        let mut after = |event| {
+            client.apply(Incoming::Relay {
+                host: "local".into(),
+                connection: local.clone(),
+                event,
+            });
+            client.local_engine()
+        };
+        let old = r#"{"version":2,"engine":"python","link":"up"}"#;
+        assert_eq!(
+            after(RelayEvent::Line(old.into())),
+            Some(LocalEngine::Incompatible)
+        );
+        assert_eq!(
+            after(RelayEvent::Closed(None)),
+            Some(LocalEngine::Incompatible)
+        );
+        assert_eq!(
+            after(RelayEvent::Closed(Some(1))),
+            Some(LocalEngine::Failed)
+        );
+    }
+
+    #[test]
+    fn a_relay_that_never_reaches_its_engine_is_started_ever_less_often() {
+        let mut reconnect = Reconnect(Reconnect::FIRST);
+        let mut waits = |line: &str, times: usize| -> Vec<u128> {
+            let next = |_| {
+                reconnect.heard(line);
+                reconnect.wait().as_millis()
+            };
+            (0..times).map(next).collect()
+        };
+        let status = r#"{"connectionStatus":{"state":"offline"}}"#;
+        assert_eq!(waits("", 3), [500, 1000, 2000]);
+        assert_eq!(waits(status, 3), [4000, 8000, 8000]);
+        let up = r#"{"version":1,"engine":"typescript","link":"up"}"#;
+        assert_eq!(waits(up, 2), [500, 500]);
+        assert_eq!(waits("", 2), [1000, 2000]);
+    }
 
     const OWNER: &str = "11111111-1111-4111-8111-111111111111";
     const OTHER: &str = "22222222-2222-4222-8222-222222222222";
@@ -903,6 +1221,59 @@ mod tests {
     }
 
     #[test]
+    fn installing_the_named_effort_under_an_old_engine_changes_the_fix() {
+        fn app() -> PathBuf {
+            std::env::temp_dir().join(format!("rune-upgrade-{}/Effort.app", std::process::id()))
+        }
+        const COMMIT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        const RELAY: &str = r#"
+import json, sys
+print(json.dumps({"link": "up", "engine": "typescript", "version": 1}), flush=True)
+for line in sys.stdin:
+    frame = json.loads(line)
+    if frame.get("op") == "ping":
+        print(json.dumps({"id": frame["id"], "result": {"runtime": "typescript", "pid": int(sys.argv[1]),
+            "protocol": {"version": 1, "operations": ["portfolio", "board"]}}}), flush=True)
+"#;
+        let engine = app().join("Contents/Resources/engine/node");
+        std::fs::create_dir_all(&engine).unwrap();
+        let install = |manifest: Value| {
+            std::fs::write(engine.join("engine-artifact.json"), manifest.to_string()).unwrap();
+        };
+        install(json!({"desktopRelease": "0.1.4-rc.3"}));
+        let pid = std::process::id();
+        let argv = ["python3", "-c", RELAY, &pid.to_string()].map(String::from);
+        let mut client = Client::connect(vec![("local".into(), argv.to_vec())], || {});
+        client.desktop = || Some(app().join("Contents"));
+        let next = |client: &mut Client, what: &str, done: &dyn Fn(&Client) -> bool| {
+            let stop = std::time::Instant::now() + Duration::from_secs(20);
+            while !done(client) {
+                assert!(std::time::Instant::now() < stop, "never saw {what}");
+                let _ = client.wait(Duration::from_millis(20));
+            }
+        };
+        assert!(!client.watch_owner(0.0), "nothing to watch before a link");
+        next(&mut client, "an old engine", &|c| {
+            c.local_owner_upgrade().is_some()
+        });
+        next(&mut client, "what is installed", &|c| c.found.is_some());
+        assert_eq!(client.local_owner_upgrade(), Some(Upgrade::Install));
+
+        assert!(client.watch_owner(100.0));
+        install(json!({"desktopRelease": "0.1.3", "sourceRevision": COMMIT}));
+        // Not before the interval, and an unchanged answer is no news.
+        assert!(client.watch_owner(109.0));
+        assert_eq!(client.found_asked, Some(100.0));
+        assert!(client.watch_owner(110.0));
+        next(&mut client, "the new Effort", &|c| {
+            c.local_owner_upgrade() == Some(Upgrade::StopOld(Some(pid)))
+        });
+        let same = client.found.clone().unwrap();
+        assert!(client.apply(Incoming::Found(Some(pid), same)).is_empty());
+        std::fs::remove_dir_all(app().parent().unwrap()).unwrap();
+    }
+
+    #[test]
     fn replacing_or_readding_a_peer_never_reuses_its_reader_epoch() {
         let mut client = Client::connect(vec![], || {});
         client.manage_peers(HostRelay::fixture(true), [], []);
@@ -973,7 +1344,7 @@ mod tests {
         for event in [
             RelayEvent::Line(r#"{"connectionStatus":{"state":"up"}}"#.into()),
             RelayEvent::Opened(channel().0),
-            RelayEvent::Closed,
+            RelayEvent::Closed(None),
         ] {
             assert!(
                 client

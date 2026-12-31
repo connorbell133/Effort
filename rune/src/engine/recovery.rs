@@ -11,6 +11,7 @@ use std::sync::LazyLock;
 use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
 
+use super::block_live::APPROVE;
 use super::run_window;
 
 const BUDGET: usize = 1024 * 1024;
@@ -18,8 +19,10 @@ const BUDGET: usize = 1024 * 1024;
 /// The only writes Rune may make this way, each with the fields kept to inspect it. Every other
 /// input is private: the journal holds its digest alone. Anything not listed is refused, which
 /// keeps terminal input on its attachment and settings payloads off disk.
-const JOURNALED: [(&str, &[&str]); 10] = [
+const JOURNALED: [(&str, &[&str]); 14] = [
     ("block.send", &["effort", "block"]),
+    // Which request was answered, never how.
+    (APPROVE, &["effort", "block", "approvalId"]),
     ("burst.create", &["effort", "name"]),
     ("notes.append", &["effort"]),
     ("queue.start", &["effort", "name", "expectedQueueId"]),
@@ -41,11 +44,26 @@ const JOURNALED: [(&str, &[&str]); 10] = [
     ("checkout.action", &["effort", "action", "path", "name"]),
     ("effort.create", &["name"]),
     ("effort.init", &["session"]),
-    ("project.lead.open", &["projectOwner"]),
+    (ASSIGN_PROJECT, &["effort", "session", "project"]),
+    ("project.lead.open", &["projectOwner", "expectedProject"]),
+    ("verdict.accept", &VERDICT),
+    ("verdict.reject", &VERDICT),
 ];
 
+pub const ASSIGN_PROJECT: &str = "effort.project.assign";
+
+/// Which report a verdict judged. What was missing stays out of the journal.
+const VERDICT: [&str; 4] = ["effort", "block", "expectedRound", "expectedDone"];
+
+pub(super) fn verdict(op: &str) -> bool {
+    matches!(op, "verdict.accept" | "verdict.reject")
+}
+
 pub fn provisioning(op: &str) -> bool {
-    matches!(op, "effort.create" | "effort.init" | "project.lead.open")
+    matches!(
+        op,
+        "effort.create" | "effort.init" | ASSIGN_PROJECT | "project.lead.open"
+    )
 }
 
 pub(super) fn kept(op: &str) -> Option<&'static [&'static str]> {
@@ -100,14 +118,18 @@ pub(super) fn inspect_fields(op: &str, params: &Map<String, Value>) -> Value {
                 {
                     return retain_exact.then(|| (f.to_owned(), value.clone()));
                 }
-                value.is_string().then(|| (f.to_owned(), value.clone()))
+                (value.is_string()
+                    || (f == "expectedRound" && value.is_u64())
+                    || (f == "approvalId" && value.is_i64()))
+                .then(|| (f.to_owned(), value.clone()))
             })
             .collect(),
     )
 }
 
 /// Binds the exact inputs to one submission on one host without storing them. Salted by the ID,
-/// so equal inputs do not show as equal on disk.
+/// so equal inputs do not show as equal on disk. An approval's decision is left out: it is one of
+/// three, so a digest over it would tell which.
 pub(super) fn digest(id: &str, host: &str, op: &str, params: &Value) -> String {
     fn sorted(value: &Value) -> Value {
         match value {
@@ -122,7 +144,13 @@ pub(super) fn digest(id: &str, host: &str, op: &str, params: &Value) -> String {
             other => other.clone(),
         }
     }
-    let input = json!([id, host, op, sorted(params)]).to_string();
+    let mut params = params.clone();
+    if op == APPROVE
+        && let Some(fields) = params.as_object_mut()
+    {
+        fields.remove("decision");
+    }
+    let input = json!([id, host, op, sorted(&params)]).to_string();
     Sha256::digest(input)
         .iter()
         .map(|byte| format!("{byte:02x}"))
@@ -204,6 +232,22 @@ pub struct Submission {
     pub state: State,
 }
 
+impl Submission {
+    /// The owner's own words on a write that failed, as one sentence. For display only: what a
+    /// failure means comes from its code, never from this text.
+    pub fn reason(&self) -> Option<String> {
+        let evidence = self.evidence.as_ref()?;
+        // An error is its text; an answer that settles nothing carries it as `message`.
+        let said = evidence.as_str().or(evidence["message"].as_str())?.trim();
+        let end = if said.ends_with(['.', '!', '?']) {
+            ""
+        } else {
+            "."
+        };
+        (!said.is_empty()).then(|| format!("{said}{end}"))
+    }
+}
+
 /// Why nothing was dispatched.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Rejected {
@@ -265,8 +309,13 @@ pub(super) fn answered(submission: &Submission, result: &Value) -> State {
             };
         }
         "block.send" => result["status"] == "delivered",
+        // `applied: false` is an outcome too: that request was no longer open, so nothing was sent.
+        APPROVE => result["status"] == "done" && result["value"]["applied"].is_boolean(),
         "notes.append" => result.is_array(),
         "queue.start" => result.is_string(),
+        // `verdictCommand` answers with what it recorded: "accepted NAME" or "rejected NAME: …".
+        "verdict.accept" => result.as_str().is_some_and(|t| t.starts_with("accepted ")),
+        "verdict.reject" => result.as_str().is_some_and(|t| t.starts_with("rejected ")),
         // Exact retirement can settle only the one owner resource the original preview selected.
         "upkeep.apply" if submission.params["exactBlock"] == true => {
             let expected = submission
@@ -342,6 +391,23 @@ pub(super) fn answered(submission: &Submission, result: &Value) -> State {
     }
 }
 
+/// An owner's error in answer to a lookup, held as evidence. `None` when the code says that the
+/// owner was not ready or never had the question, which tells nothing about the submission.
+pub(super) fn lookup_error(code: &str) -> Option<Value> {
+    matches!(code, "operation_failed" | "host_failed" | "invalid_request")
+        .then(|| json!({"lookupError": code}))
+}
+
+/// The connected owner answered the last lookup with an error instead of a receipt.
+pub fn lookup_failed(evidence: &Value) -> bool {
+    evidence["lookupError"].is_string()
+}
+
+/// The owner's own receipt last said that this submission is still running.
+pub fn running(submission: &Submission, evidence: &Value) -> bool {
+    evidence["phase"] == "in_progress" && evidence["requestId"] == submission.id.as_str()
+}
+
 /// What a looked-up receipt says. Anything that is not this submission's is never trusted.
 pub(super) fn looked_up(submission: &Submission, receipt: &Value) -> State {
     if receipt.is_null() {
@@ -392,7 +458,11 @@ fn provisioning_receipt(submission: &Submission, receipt: &Value) -> State {
                         .is_some_and(super::valid_block_id))
                 && receipt["effort"]["name"]
                     .as_str()
-                    .is_some_and(|name| !name.is_empty()) =>
+                    .is_some_and(|name| !name.is_empty())
+                // An assignment settles only for the effort and project this request named.
+                && (submission.op != ASSIGN_PROJECT
+                    || (receipt["effort"]["name"] == submission.params["effort"]
+                        && receipt["effort"]["project"]["key"] == submission.params["project"])) =>
         {
             State::Settled(receipt.clone())
         }

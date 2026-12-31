@@ -5,8 +5,9 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
-use crate::model::Target;
+use crate::model::{Target, effort_key};
 
+use super::block_live::APPROVE;
 use super::recovery::{self, Class, Journal, Persisted, Rejected, State, Store, Submission};
 use super::{HostStatus, Link, Reads, Update, run_window};
 
@@ -269,7 +270,7 @@ impl Reads {
             })
         });
         let dedup = run_dedup.as_ref().unwrap_or(&params);
-        if let Some(open) = journal.entries.iter().find(|e| {
+        if let Some(open) = journal.entries.iter().position(|e| {
             !e.state.finished()
                 && (e.digest == recovery::digest(&e.id, host, op, dedup)
                     || run.as_ref().is_some_and(|(fence, _)| {
@@ -279,13 +280,53 @@ impl Reads {
                             && e.params["block"] == params["block"]
                             && e.params["fence"] == *fence
                     })
-                    || (op == "upkeep.apply"
+                    // One verdict per work round, whichever it was: a second waits for the first.
+                    || (recovery::verdict(op)
+                        && recovery::verdict(&e.op)
+                        && e.host == host
+                        && ["effort", "block", "expectedRound"]
+                            .iter()
+                            .all(|field| e.params[field] == inspect[field]))
+                    // One answer per approval request, whichever it was.
+                    || (op == APPROVE
+                        && e.op == op
+                        && e.host == host
+                        && ["effort", "block", "approvalId"]
+                            .iter()
+                            .all(|field| e.params[field] == inspect[field]))
+                    // One effort takes one unresolved cleanup or project assignment at a time.
+                    || (matches!(op, "upkeep.apply" | recovery::ASSIGN_PROJECT)
                         && e.op == op
                         && e.host == host
                         && inspect["effort"].is_string()
-                        && e.params["effort"] == inspect["effort"]))
+                        && e.params["effort"] == inspect["effort"])
+                    // One owner project, whichever of its folders was chosen, or one effort
+                    // name: a second request would ask for a replacement while the first is
+                    // unconfirmed. A re-addressed peer does not make it another project.
+                    || (op == OPEN_LEAD
+                        && e.op == op
+                        && e.host == host
+                        && inspect["expectedProject"].is_string()
+                        && e.params["expectedProject"] == inspect["expectedProject"])
+                    || (op == "effort.create"
+                        && e.op == op
+                        && e.host == host
+                        && matches!(
+                            (e.params["name"].as_str(), inspect["name"].as_str()),
+                            (Some(a), Some(b)) if effort_key(a) == effort_key(b)
+                        )))
         }) {
-            return Err(Rejected::Unconfirmed(open.id.clone()));
+            let id = journal.entries[open].id.clone();
+            // An entry from before the project was journaled: the same inputs identify it.
+            if op == OPEN_LEAD
+                && inspect["expectedProject"].is_string()
+                && journal.entries[open].params["expectedProject"].is_null()
+            {
+                journal.entries[open].params["expectedProject"] =
+                    inspect["expectedProject"].clone();
+                let _ = journal.persist();
+            }
+            return Err(Rejected::Unconfirmed(id));
         }
         let id = recovery::new_id().map_err(|_| not_sent("journal_failed"))?;
         let run_scope = run.map(|(fence, owner)| {
@@ -396,7 +437,11 @@ impl Reads {
     /// Looks the receipt up on the submission's own host. Sends no write.
     pub fn check_receipt(&mut self, id: &str) -> Result<(), &'static str> {
         let (host, lookup, params, needs_rex) = self.receipt_target(id)?;
-        self.update(id, |e| e.state = State::Checking);
+        self.update(id, |e| {
+            e.state = State::Checking;
+            // An earlier lookup's error says nothing once this one is lost.
+            e.evidence.take_if(|said| recovery::lookup_failed(said));
+        });
         let flight = Flight {
             submission: id.into(),
             needs_rex,
@@ -514,7 +559,10 @@ impl Reads {
         let Some(flight) = link.writes.remove(&id) else {
             return true;
         };
+        let send_refusals = link.send_refusals;
+        let mut approval = false;
         self.update(&flight.submission, |entry| {
+            approval = entry.op == APPROVE;
             let state = match (&flight.kind, code) {
                 (Kind::Write { .. }, None) => {
                     recovery::answered(entry, result.unwrap_or(&Value::Null))
@@ -530,6 +578,13 @@ impl Reads {
                         | "unsupported_version"),
                     ),
                 ) => State::Refused(code.into()),
+                // This owner fails a send only before anything reached the worker; it answers
+                // `unknown` for any other doubt. An owner that does not say so stays unconfirmed.
+                (Kind::Write { repeat: false }, Some(code @ "operation_failed"))
+                    if send_refusals && entry.op == "block.send" =>
+                {
+                    State::Refused(code.into())
+                }
                 (Kind::Write { .. }, Some(_)) => recovery::lost(entry),
                 (Kind::Lookup, None) => recovery::looked_up(entry, result.unwrap_or(&Value::Null)),
                 (Kind::Lookup, Some("unsupported_operation" | "unsupported_version")) => {
@@ -537,14 +592,25 @@ impl Reads {
                 }
                 (Kind::Lookup, Some(_)) => State::CheckReceipt,
             };
-            if !state.finished() {
-                entry.evidence = result
-                    .or_else(|| frame.get("error"))
-                    .cloned()
-                    .or(entry.evidence.take());
+            if matches!(state, State::Refused(_)) {
+                entry.evidence = frame.get("error").cloned();
+            } else if !state.finished() {
+                let failed = matches!(flight.kind, Kind::Lookup)
+                    .then_some(code)
+                    .flatten();
+                let before = entry.evidence.take();
+                entry.evidence = match (failed, before) {
+                    // Only another receipt takes back that it is still running.
+                    (Some(_), Some(said)) if recovery::running(entry, &said) => Some(said),
+                    (Some(code), _) => recovery::lookup_error(code),
+                    (None, before) => result.or_else(|| frame.get("error")).cloned().or(before),
+                };
             }
             entry.state = state;
         });
+        if approval {
+            self.live.changed(); // Whatever the answer says, the request may be gone or another now.
+        }
         true
     }
 

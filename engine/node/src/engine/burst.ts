@@ -70,8 +70,6 @@ export function loadBurst(
   }
   const identity = projectIdentity(cfg, undefined, readProjectBlocks), project = identity ? projectConfig(cfg, identity, true) : null;
   if (project?.conflicts.length) throw Error("Project configuration conflict: " + project.conflicts.map(c => c.key + " (" + c.efforts.join(", ") + ")").join("; ") + ". Set an explicit project override with project-config --update.");
-  const mine = structuredClone(cfg.burst || {});
-  if (project) { delete mine.profiles; delete mine.default; }
   let global: Bag;
   try {
     global = read(path);
@@ -80,12 +78,19 @@ export function loadBurst(
     global = {};
   }
   if (lstatSync(join(home, connectionStoreFile), { throwIfNoEntry: false })) delete global.hosts;
-  const conf = merge(merge(merge(starter, global), mine), project?.burst ?? {});
+  return { ...resolveBurst(cfg.burst, global, project?.burst), _home: home, _global: global, _project: project?.burst ?? {}, _projectKey: project?.key };
+}
+
+/** The settings in effect for one effort, from what it, burst.json and its project (if any) each set. */
+export function resolveBurst(own: Bag | undefined, global: Bag, project?: Bag): Bag {
+  const mine = structuredClone(own || {});
+  if (project) { delete mine.profiles; delete mine.default; }
+  const conf = merge(merge(merge(starter, global), mine), project ?? {});
   // The Checkout policy is per project and per effort: an effort's own setting is the more specific one.
   if (mine.checkout_policy) conf.checkout_policy = merge(conf.checkout_policy || {}, mine.checkout_policy);
   // Project profiles cannot inherit a different orchestrator harness from each member effort.
   if (project) for (const profile of Object.values<Bag>(conf.profiles)) profile.agent ??= "claude";
-  return { ...conf, _home: home, _global: global, _project: project?.burst ?? {}, _projectKey: project?.key };
+  return conf;
 }
 
 export function resolveProfile(

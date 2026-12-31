@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { test } from "node:test";
 
 test("one portfolio request resolves shared project config once and the next sees edits", (t) => {
@@ -44,6 +44,81 @@ test("one portfolio request resolves shared project config once and the next see
     env: { ...process.env, REX_EFFORT_HOME: root, REX_EFFORT_STATE: join(root, "state") },
     stdio: "pipe",
   });
+});
+
+test("resolving projects asks Rex about each effort at most once, however many efforts there are", (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "effort-service-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const names = Array.from({ length: 8 }, (_, index) => "effort-" + index);
+  mkdirSync(join(root, "efforts"));
+  mkdirSync(join(root, "elsewhere"));
+  // No project or checkout is recorded: only the orchestrator's folder says which project an effort belongs to.
+  for (const name of [...names, "ended"]) writeFileSync(join(root, "efforts", name + ".json"), JSON.stringify({
+    session: name, orchestrator: "Lead", ...(name === "effort-3" && { burst: { profiles: { legacy: { model: "kept" } } } }),
+  }));
+  const calls = join(root, "calls");
+  // A Rex that answers the same as the link, for whatever is still asked of a separate process.
+  writeFileSync(join(root, "rex"), `#!${process.execPath}
+    require("node:fs").appendFileSync(${JSON.stringify(calls)}, "call\\n");
+    const args = process.argv.slice(2), query = JSON.parse(args.at(-1).startsWith("{") ? args.at(-1) : "{}");
+    const { snap } = require(${JSON.stringify(join(root, "snap.cjs"))});
+    console.log(JSON.stringify(snap(query)));`, { mode: 0o755 });
+  writeFileSync(join(root, "snap.cjs"), `
+    const root = ${JSON.stringify(root)};
+    exports.snap = ({ sid, name }) => name !== undefined
+      ? { sid: name.startsWith("effort-") ? "session:" + name : name.startsWith("session:") ? name : null, label: name.replace("session:", "") }
+      : { view: { windows: [] }, blocks: [{
+          block: { creator_name: "com.superlogical.terminal", block_id: "block:" + sid.slice(8), label: "Lead" },
+          process: { foreground: { cwd: sid === "session:effort-7" || (sid === "session:effort-2" && require("node:fs").existsSync(root + "/moved")) ? root + "/elsewhere" : root } },
+        }] };`);
+  const program = `
+    import assert from "node:assert/strict";
+    import { createRequire } from "node:module";
+    import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+    import { dirname } from "node:path";
+    import { ServiceModel } from ${JSON.stringify(new URL("./serve.ts", import.meta.url).href)};
+    import { loadConfig } from ${JSON.stringify(new URL("./core.ts", import.meta.url).href)};
+    import { projectConfig, withProjectResolution } from ${JSON.stringify(new URL("./projectConfig.ts", import.meta.url).href)};
+    const { snap } = createRequire(import.meta.url)(${JSON.stringify(join(root, "snap.cjs"))});
+    const names = ${JSON.stringify(names)};
+    const calls = () => existsSync(${JSON.stringify(calls)}) ? readFileSync(${JSON.stringify(calls)}, "utf8").split("\\n").length - 1 : 0;
+    const model = new ServiceModel({ up: true, request: async (op, q) => op === "snap" ? snap(q.args)
+      : q.method === "session.list" ? { sessions: names.map(name => ({ session_id: "session:" + name, label: name })) } : {} }, () => {});
+    await model.tick();
+    await Promise.all([...model.lives.values()].map(live => live.running));
+    const rows = await model.query({ op: "portfolio" });
+    console.log(JSON.stringify({ calls: calls(), projects: Object.fromEntries(rows.map(r => [r.name, r.projectName ?? null])) }));
+    const before = calls();
+    for (const live of model.lives.values()) void live.mark(true, true);
+    await Promise.all([...model.lives.values()].map(live => live.running));
+    await model.query({ op: "portfolio" });
+    assert.equal(calls(), before, "later polls use what the owner observed");
+    // Asking Rex for everything, as a command does, infers the same project and the same settings.
+    const observed = withProjectResolution(() => projectConfig(loadConfig("effort-0")), model.observedBlocks);
+    const asked = withProjectResolution(() => projectConfig(loadConfig("effort-0")));
+    assert.deepEqual(observed, asked);
+    assert.equal(observed.burst.profiles.legacy.model, "kept");
+    // An effort whose state cannot be read is still seen where its orchestrator is now.
+    const moved = [...model.lives.values()].find(live => live.cfg.name === "effort-2");
+    mkdirSync(dirname(moved.cfg.state), { recursive: true });
+    writeFileSync(moved.cfg.state, "{ damaged");
+    writeFileSync(${JSON.stringify(join(root, "moved"))}, "");
+    await moved.mark(true, true).catch(() => {});
+    await moved.running?.catch?.(() => {});
+    assert.equal(model.observedBlocks(moved.cfg)[0].cwd, ${JSON.stringify(join(root, "elsewhere"))});
+    await model.close();
+    process.exit(0);
+  `;
+  const out = execFileSync(process.execPath, ["--input-type=module", "-e", program], {
+    env: { ...process.env, REX_EFFORT_HOME: root, REX_EFFORT_STATE: join(root, "state"), PATH: root + ":" + process.env.PATH },
+    encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+  });
+  const { calls: count, projects } = JSON.parse(out.trim().split("\n").at(-1)!);
+  t.diagnostic(`${count} Rex processes for ${names.length} efforts`);
+  assert.ok(count <= names.length, `${count} Rex processes for ${names.length} efforts`);
+  assert.equal(projects["effort-7"], "elsewhere");
+  assert.equal(projects["ended"], null);
+  for (const name of names.slice(0, 7)) assert.equal(projects[name], basename(root));
 });
 
 test("archive inventory distinguishes an observed empty session from a failed Rex inventory", async () => {

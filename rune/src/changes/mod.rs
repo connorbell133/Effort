@@ -2,13 +2,17 @@
 //! files / Recorded @ choice, and what the tab keeps open. The engine attributes and computes the
 //! diff; nothing here reads a checkout.
 
+mod patch_ink;
 mod view;
 
+#[cfg(test)]
+mod presentation_tests;
 #[cfg(test)]
 mod tests;
 
 pub use view::{page_hunk, surface};
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -16,6 +20,7 @@ use rune::{TextEdit, Tx};
 use serde_json::Value;
 
 use crate::Shell;
+use crate::engine::{Read, Update};
 use crate::local_snapshot::SnapshotWriter;
 use crate::model::{ProjectRef, Selection, Target};
 
@@ -154,9 +159,13 @@ pub struct Changes {
     pub recorded: bool,
     /// The diff must be read (again).
     pub stale: bool,
+    /// The window as last drawn has the workspace panel in it, docked or as a sheet.
+    pub shown: Cell<bool>,
     pub open: HashSet<String>,
     pub split: bool,
     pub wrap: bool,
+    // Memo of paint ranges for the owner-supplied patch bytes, independent of selection.
+    ink: patch_ink::Cache,
     filter_shown: bool,
     filter: FileFilter,
 }
@@ -209,6 +218,7 @@ impl Changes {
                 target: Some(target.clone()),
                 filter_shown: self.filter.active(),
                 filter: std::mem::take(&mut self.filter),
+                shown: self.shown.take().into(),
                 ..Self::default()
             };
         }
@@ -236,8 +246,50 @@ impl Changes {
         }
     }
 
+    /// The open worker's changes may be different now. Any number of calls while a read is in
+    /// flight ask for one more.
+    pub fn refresh(&mut self) {
+        self.stale |= self.target.as_ref().is_some_and(|t| t.worker.is_some());
+    }
+
     fn asked(&self, target: &Target, recorded: bool) -> bool {
         self.target.as_ref() == Some(target) && self.recorded == recorded
+    }
+
+    /// Whether `update` changes what the tab shows: the same diff or the same failure again, or a
+    /// reply no longer asked for, does not.
+    pub fn news(&self, update: &Update) -> bool {
+        match update {
+            Update::Diff {
+                target,
+                recorded,
+                diff,
+            } => {
+                self.asked(target, *recorded)
+                    && match Diff::parse(diff) {
+                        Some(diff) => {
+                            // Without Jujutsu the comparison goes back to Live files.
+                            let reset = *recorded && diff.jj.as_ref().is_some_and(|jj| !jj.enabled);
+                            reset || self.error.is_some() || self.diff.as_ref() != Some(&diff)
+                        }
+                        None => self.error.as_deref() != Some("invalid_result"),
+                    }
+            }
+            Update::Failed {
+                host,
+                read:
+                    Read::Diff {
+                        session,
+                        block,
+                        recorded,
+                    },
+                code,
+            } => {
+                self.asked(&Target::worker(host, session, block), *recorded)
+                    && self.error.as_deref() != Some(code.as_str())
+            }
+            _ => true,
+        }
     }
 
     /// A reply counts only for the worker and comparison now asked for.

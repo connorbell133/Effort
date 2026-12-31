@@ -13,7 +13,7 @@ mod model;
 use std::time::{Duration, Instant};
 
 use engine::transport::Client;
-use engine::{HostStatus, Read, Reads, Rows, Update};
+use engine::{Earlier, HostStatus, Read, Reads, Rows, Update};
 use model::Target;
 use serde_json::{Value, json};
 
@@ -238,7 +238,7 @@ fn a_screen_is_read_for_its_selection_alone_one_at_a_time() {
         asked[0].1["params"],
         json!({"block": "block:a", "bytes": 65536})
     );
-    // While A's capture is held, nothing more is asked, even for the next selection.
+    // While A's capture is held, nothing more is asked for A.
     reads.read_screen();
     assert!(
         sent(&mut reads).is_empty(),
@@ -246,12 +246,10 @@ fn a_screen_is_read_for_its_selection_alone_one_at_a_time() {
     );
     reads.select(b.clone());
     sent(&mut reads);
-    reads.read_screen();
-    assert!(sent(&mut reads).is_empty(), "B asked over A's held read");
-    // A's capture comes back outdated: it is dropped, and B is read next.
-    assert!(reply(&mut reads, "local", held, json!("A's screen")).is_empty());
+    // A's answer may never come, so B does not wait for it. If it comes, it is dropped.
     reads.read_screen();
     let b_read = id_of(&sent(&mut reads), "screen");
+    assert!(reply(&mut reads, "local", held, json!("A's screen")).is_empty());
     let tall: Vec<String> = (0..450).map(|i| format!("line {i}")).collect();
     let updates = reply(&mut reads, "local", b_read, json!(tall.join("\n")));
     let shown = screens(&updates);
@@ -376,13 +374,16 @@ fn rex_down_keeps_transcripts_and_a_reconnect_reads_afresh() {
     assert!(fresh > lost && fresh > portfolio);
     assert!(reply(&mut reads, "local", lost, slice("stale")).is_empty());
 
-    // A change event re-reads the open conversation, and the older read is then dropped.
-    reads.line(
-        "local",
-        r#"{"version":1,"event":{"event":"transcript.changed","effort":"Atlas","block":"block:a"}}"#,
+    // A change event re-reads the open conversation once the read in flight has landed.
+    changed_a(&mut reads);
+    reads.tick(0.0);
+    assert!(sent(&mut reads).is_empty());
+    assert_eq!(
+        texts(&reply(&mut reads, "local", fresh, slice("older"))),
+        ["older"]
     );
+    reads.tick(0.0);
     let changed = id_of(&sent(&mut reads), "transcript.slice");
-    assert!(reply(&mut reads, "local", fresh, slice("older")).is_empty());
     assert_eq!(
         texts(&reply(&mut reads, "local", changed, slice("newer"))),
         ["newer"]
@@ -731,10 +732,8 @@ fn transcript_tool_results_reuse_the_pending_call_id() {
         "Recorded legacy input."
     );
 
-    reads.line(
-        "local",
-        r#"{"version":1,"event":{"event":"transcript.changed","effort":"Atlas","block":"block:a"}}"#,
-    );
+    changed_a(&mut reads);
+    reads.tick(0.0);
     let refreshed = id_of(&sent(&mut reads), "transcript.slice");
     let mut updated = fixture["messages"].clone();
     updated[4] = fixture["result"].clone();
@@ -1856,4 +1855,939 @@ fn conditional_retirement_requires_a_current_negotiated_owner() {
     assert!(matches!(&reads.read_finished_preview(&target)[..],
         [Update::Failed { code, .. }] if code == "unsupported_operation"));
     assert!(sent(&mut reads).is_empty());
+}
+
+fn effort(name: &str, live: bool) -> Value {
+    json!({"name": name, "effort": true, "live": live, "session": name, "needs_you": 0, "inbox": []})
+}
+
+/// Names of the live sessions in the last inventory among `updates`.
+fn listed(updates: &[Update]) -> Option<Vec<&str>> {
+    updates.iter().rev().find_map(|update| match update {
+        Update::Sessions { sessions, .. } => Some(
+            sessions
+                .iter()
+                .filter(|row| row.live)
+                .map(|row| row.id.as_str())
+                .collect(),
+        ),
+        _ => None,
+    })
+}
+
+/// A connected host that listed Atlas and answered its Board.
+fn listing_atlas(host: &str) -> Reads {
+    let mut reads = Reads::new([host.to_owned()]);
+    let first = id_of(&connect(&mut reads, host, &ALL), "portfolio");
+    reply(&mut reads, host, first, json!([effort("Atlas", true)]));
+    let read = id_of(&sent(&mut reads), "board");
+    reply(&mut reads, host, read, board("one", 1, "working"));
+    reads
+}
+
+fn event(reads: &mut Reads, host: &str, event: Value) -> Vec<Update> {
+    reads.line(host, &json!({"version": 1, "event": event}).to_string())
+}
+
+#[test]
+fn an_effort_started_or_ended_elsewhere_is_listed_from_its_summary() {
+    let mut reads = listing_atlas("local");
+    let updates = patch(
+        &mut reads,
+        "local",
+        json!({"summary": effort("Borealis", true)}),
+    );
+    assert_eq!(listed(&updates).unwrap(), ["Atlas", "Borealis"]);
+    // Its Board is read, and the list is read once more: a new name may be a rename.
+    let asked = sent(&mut reads);
+    let portfolio = id_of(&asked, "portfolio");
+    assert_eq!(asked.iter().filter(|(_, f)| f["op"] == "board").count(), 1);
+    assert_eq!(
+        asked.iter().find(|(_, f)| f["op"] == "board").unwrap().1["params"]["effort"],
+        "Borealis"
+    );
+    let updates = reply(
+        &mut reads,
+        "local",
+        portfolio,
+        json!([effort("Borealis", true)]),
+    );
+    assert_eq!(listed(&updates).unwrap(), ["Borealis"]);
+
+    let updates = patch(
+        &mut reads,
+        "local",
+        json!({"summary": effort("Borealis", false)}),
+    );
+    assert_eq!(listed(&updates).unwrap(), Vec::<&str>::new());
+    assert!(sent(&mut reads).is_empty(), "an ended effort reads nothing");
+}
+
+#[test]
+fn a_summary_updates_attention_without_reading_any_board_again() {
+    let mut reads = listing_atlas("local");
+    let mut row = effort("Atlas", true);
+    row["problems"] = json!(["Rex lost a block"]);
+    row["needs_you"] = json!(1);
+    row["inbox"] = json!([{"id": "q", "kind": "ask", "block": "block:a", "title": "ASK a", "text": "Which?", "at": "2026-12-13T10:00:00Z", "actionable": true}]);
+    let updates = patch(&mut reads, "local", json!({"summary": row}));
+    let Some(Update::Sessions { sessions, .. }) = updates.first() else {
+        panic!("{updates:?}");
+    };
+    assert_eq!(sessions[0].signals.problems, ["Rex lost a block"]);
+    assert_eq!(sessions[0].signals.actionable(), 1);
+    assert!(sent(&mut reads).is_empty());
+}
+
+#[test]
+fn list_refreshes_are_coalesced_and_a_summary_outlives_an_older_reply() {
+    let mut reads = listing_atlas("local");
+    for _ in 0..5 {
+        reads.refresh_portfolio("local");
+    }
+    let first = id_of(&sent(&mut reads), "portfolio");
+    // It arrives while the read runs, so that reply may have been computed before it.
+    let updates = patch(
+        &mut reads,
+        "local",
+        json!({"summary": effort("Atlas", false)}),
+    );
+    assert_eq!(listed(&updates).unwrap(), Vec::<&str>::new());
+    let updates = reply(&mut reads, "local", first, json!([effort("Atlas", true)]));
+    assert_eq!(listed(&updates).unwrap(), Vec::<&str>::new());
+    let second = id_of(&sent(&mut reads), "portfolio");
+    // The queued read was asked for after the summary, so its answer stands.
+    let updates = reply(&mut reads, "local", second, json!([effort("Cirrus", true)]));
+    assert_eq!(listed(&updates).unwrap(), ["Cirrus"]);
+    assert!(
+        sent(&mut reads).iter().all(|(_, f)| f["op"] == "board"),
+        "five refreshes read twice"
+    );
+}
+
+#[test]
+fn a_failed_list_read_keeps_the_list_and_runs_only_the_refresh_already_queued() {
+    let mut reads = listing_atlas("local");
+    reads.refresh_portfolio("local");
+    reads.refresh_portfolio("local");
+    let first = id_of(&sent(&mut reads), "portfolio");
+    let refused =
+        |id| json!({"version": 1, "id": id, "code": "operation_failed", "error": "x"}).to_string();
+    let updates = reads.line("local", &refused(first));
+    assert!(
+        matches!(
+            &updates[..],
+            [Update::Failed {
+                read: Read::Portfolio,
+                ..
+            }]
+        ),
+        "{updates:?}"
+    );
+    let second = id_of(&sent(&mut reads), "portfolio");
+    reads.line("local", &refused(second));
+    assert!(
+        sent(&mut reads).is_empty(),
+        "a failure is not retried on its own"
+    );
+    let updates = patch(
+        &mut reads,
+        "local",
+        json!({"summary": effort("Atlas", true)}),
+    );
+    assert_eq!(listed(&updates).unwrap(), ["Atlas"]);
+}
+
+#[test]
+fn rex_session_events_ask_for_the_list_and_a_disconnect_forgets_them() {
+    let mut reads = listing_atlas("local");
+    for name in [
+        "session_created",
+        "session_destroyed",
+        "session_label_changed",
+    ] {
+        // Rex tells the client before the engine has listed its sessions again, so the read
+        // waits for the caller's settle time instead of leaving at once.
+        assert!(event(&mut reads, "local", json!({"event": name, "session": "s2"})).is_empty());
+        assert!(sent(&mut reads).is_empty());
+        assert_eq!(reads.take_unsettled(), ["local"], "{name}");
+        assert!(reads.take_unsettled().is_empty());
+    }
+    event(
+        &mut reads,
+        "local",
+        json!({"event": "block_state_changed", "session": "s1", "block": "block:a"}),
+    );
+    assert!(
+        reads.take_unsettled().is_empty(),
+        "the engine patches the Board for these"
+    );
+    event(
+        &mut reads,
+        "local",
+        json!({"event": "session_created", "session": "s3"}),
+    );
+    reads.closed("local");
+    assert!(reads.take_unsettled().is_empty());
+}
+
+#[test]
+fn a_plain_session_has_no_patches_so_each_list_reads_its_board() {
+    let mut reads = listing_atlas("local");
+    reads.refresh_portfolio("local");
+    let id = id_of(&sent(&mut reads), "portfolio");
+    let mut plain = effort("scratch", true);
+    plain["effort"] = json!(false);
+    let updates = reply(
+        &mut reads,
+        "local",
+        id,
+        json!([effort("Atlas", true), plain]),
+    );
+    assert_eq!(listed(&updates).unwrap(), ["Atlas", "scratch"]);
+    let asked = sent(&mut reads);
+    assert_eq!(
+        asked.len(),
+        1,
+        "Atlas keeps the Board its patches maintain: {asked:?}"
+    );
+    assert_eq!(asked[0].1["params"]["effort"], "scratch");
+}
+
+#[test]
+fn a_host_relay_says_when_its_list_changed() {
+    let mut reads = listing_atlas("studio");
+    event(&mut reads, "studio", json!({"event": "portfolio.changed"}));
+    let first = id_of(&sent(&mut reads), "portfolio");
+    event(&mut reads, "studio", json!({"event": "portfolio.changed"}));
+    event(&mut reads, "studio", json!({"event": "portfolio.changed"}));
+    assert!(sent(&mut reads).is_empty());
+    reply(&mut reads, "studio", first, json!([effort("Atlas", true)]));
+    let second = id_of(&sent(&mut reads), "portfolio");
+    let updates = reply(&mut reads, "studio", second, json!([]));
+    assert_eq!(listed(&updates).unwrap(), Vec::<&str>::new());
+    assert!(sent(&mut reads).is_empty());
+}
+
+fn changed_a(reads: &mut Reads) {
+    let event = json!({"event": "transcript.changed", "effort": "Atlas", "block": "block:a"});
+    let frame = json!({"version": 1, "event": event}).to_string();
+    assert!(reads.line("local", &frame).is_empty());
+}
+
+/// The one transcript read sent since the last look, if any.
+fn tail(reads: &mut Reads) -> Option<u64> {
+    let sent = sent(reads);
+    let all: Vec<_> = sent
+        .iter()
+        .filter(|(_, f)| f["op"] == "transcript.slice")
+        .collect();
+    assert!(all.len() < 2, "two reads at once");
+    Some(all.first()?.1["id"].as_u64().unwrap())
+}
+
+#[test]
+fn a_streaming_conversation_is_read_at_a_steady_rate_up_to_its_last_change() {
+    let mut reads = Reads::new(["local".to_owned()]);
+    connect(&mut reads, "local", &ALL);
+    reads.select(Target::worker("local", "Atlas", "block:a"));
+    let first = tail(&mut reads).unwrap();
+    reply(&mut reads, "local", first, slice("start"));
+
+    // Ten changes a second for ten seconds; the owner takes 100 ms over each read.
+    let (mut asked, mut flight, mut newest_read) = (0, None, 0);
+    for step in 0..=1000_u32 {
+        let now = f64::from(step) / 100.0;
+        if let Some((id, at, seen)) = flight
+            && now >= at
+        {
+            reply(&mut reads, "local", id, slice("more"));
+            newest_read = seen;
+            flight = None;
+        }
+        if step % 10 == 0 {
+            changed_a(&mut reads);
+        }
+        reads.tick(now);
+        if let Some(id) = tail(&mut reads) {
+            assert!(flight.is_none(), "a read while one is in flight");
+            flight = Some((id, now + 0.1, step));
+            asked += 1;
+        }
+    }
+    assert!((35..=41).contains(&asked), "{asked} reads in ten seconds");
+    // The last change came at 10 s, after what was read so far.
+    if let Some((id, _, seen)) = flight {
+        reply(&mut reads, "local", id, slice("almost"));
+        newest_read = seen;
+    }
+    if newest_read < 1000 {
+        let (_, next) = reads.tick(10.01);
+        let next = next.expect("the last change is still to be read");
+        assert!(next <= 10.26, "{next}");
+        reads.tick(next);
+        let last = tail(&mut reads).expect("the last change is read");
+        reply(&mut reads, "local", last, slice("end"));
+    }
+    // Then nothing more: only the unanswered Board and list are still timed.
+    let (updates, next) = reads.tick(20.0);
+    assert!(updates.is_empty() && tail(&mut reads).is_none());
+    assert_eq!(next, Some(30.0));
+}
+
+/// A lost or refused read of the last change must not leave the conversation quietly old.
+#[test]
+fn a_failed_read_of_the_last_change_is_tried_again() {
+    let mut reads = Reads::new(["local".to_owned()]);
+    connect(&mut reads, "local", &ALL);
+    reads.select(Target::worker("local", "Atlas", "block:a"));
+    let first = tail(&mut reads).unwrap();
+    reply(&mut reads, "local", first, slice("start"));
+    let refuse = |reads: &mut Reads, id: u64| {
+        let line = json!({"version": 1, "id": id, "code": "operation_failed"});
+        reads.line("local", &line.to_string());
+    };
+    changed_a(&mut reads);
+    reads.tick(1.0);
+    let id = tail(&mut reads).unwrap();
+    refuse(&mut reads, id);
+    // Not at once, and another change does not hurry it.
+    reads.tick(1.5);
+    changed_a(&mut reads);
+    assert_eq!(reads.tick(2.0).1, Some(2.5));
+    assert_eq!(tail(&mut reads), None);
+    reads.tick(2.5);
+    let id = tail(&mut reads).expect("the change is read again");
+    reply(&mut reads, "local", id, slice("end"));
+    reads.tick(10.0);
+    assert_eq!(tail(&mut reads), None, "answered: nothing left to read");
+
+    // An owner that keeps refusing is not asked forever; the next change starts over.
+    changed_a(&mut reads);
+    let mut asked = 0;
+    for second in 11..400 {
+        reads.tick(f64::from(second));
+        if let Some(id) = tail(&mut reads) {
+            asked += 1;
+            refuse(&mut reads, id);
+        }
+    }
+    assert_eq!(asked, 7);
+    changed_a(&mut reads);
+    reads.tick(400.0);
+    let id = tail(&mut reads).expect("the next change is read");
+
+    // An answer that cannot be used is a failure too, with the same growing waits.
+    reply(&mut reads, "local", id, json!("nonsense"));
+    let mut asked = vec![];
+    for second in 401..800 {
+        reads.tick(f64::from(second));
+        if let Some(id) = tail(&mut reads) {
+            asked.push(second);
+            reply(&mut reads, "local", id, json!("nonsense"));
+        }
+    }
+    assert_eq!(asked, [402, 405, 410, 419, 436, 467]);
+}
+
+#[test]
+fn a_change_does_not_outlive_its_selection_or_connection() {
+    let mut reads = Reads::new(["local".to_owned()]);
+    connect(&mut reads, "local", &ALL);
+    let select = |reads: &mut Reads, block: &str| {
+        reads.select(Target::worker("local", "Atlas", block));
+        tail(reads).unwrap()
+    };
+    select(&mut reads, "block:a");
+    changed_a(&mut reads);
+    // B's own first read is all B needs, also while A's is still out.
+    let b = select(&mut reads, "block:b");
+    reply(&mut reads, "local", b, slice("b"));
+    reads.tick(0.0);
+    assert!(tail(&mut reads).is_none(), "A's change read B");
+    // A change to a worker that is not open reads nothing.
+    changed_a(&mut reads);
+    reads.tick(1.0);
+    assert!(tail(&mut reads).is_none());
+
+    let a = select(&mut reads, "block:a");
+    changed_a(&mut reads);
+    reads.closed("local");
+    reads.tick(2.0);
+    assert!(tail(&mut reads).is_none(), "asked a closed relay");
+    let again = connect(&mut reads, "local", &ALL);
+    let fresh = id_of(&again, "transcript.slice");
+    assert!(fresh > a);
+    reply(&mut reads, "local", fresh, slice("fresh"));
+    reads.tick(2.0);
+    assert!(tail(&mut reads).is_none(), "the reconnect already read it");
+}
+
+#[test]
+fn a_read_without_an_answer_ends_and_a_late_answer_is_dropped() {
+    let mut reads = Reads::new(["local".to_owned()]);
+    connect(&mut reads, "local", &ALL);
+    reads.select(Target::worker("local", "Atlas", "block:a"));
+    let lost = tail(&mut reads).unwrap();
+    reads.read_screen();
+    let screen = id_of(&sent(&mut reads), "screen");
+    let (updates, next) = reads.tick(5.0);
+    assert!(updates.is_empty());
+    assert_eq!(next, Some(15.0), "the screen gives up first");
+    let ended = |updates: &[Update]| -> Vec<&'static str> {
+        updates
+            .iter()
+            .map(|u| match u {
+                Update::Failed { read, code, .. } if code == "timed_out" => read.op(),
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    };
+    let (updates, _) = reads.tick(15.0);
+    assert_eq!(ended(&updates), ["screen"]);
+    reads.read_screen();
+    assert!(id_of(&sent(&mut reads), "screen") > screen);
+    assert!(reply(&mut reads, "local", screen, json!("late")).is_empty());
+
+    // What changed while the lost read held the conversation is read soon after it ends.
+    changed_a(&mut reads);
+    reads.tick(34.9);
+    assert!(tail(&mut reads).is_none());
+    let (updates, _) = reads.tick(35.0);
+    assert!(ended(&updates).contains(&"transcript.slice"));
+    reads.tick(36.0);
+    let again = tail(&mut reads).expect("the change is read");
+    assert!(reply(&mut reads, "local", lost, slice("late")).is_empty());
+    let shown = reply(&mut reads, "local", again, slice("now"));
+    assert_eq!(texts(&shown), ["now"]);
+}
+
+#[test]
+fn a_first_list_that_failed_is_asked_for_again_ever_less_often() {
+    let mut reads = Reads::new(["local".to_owned()]);
+    let asked = connect(&mut reads, "local", &ALL);
+    let refuse = |reads: &mut Reads, id: u64| {
+        let refused = json!({"version": 1, "id": id, "code": "operation_failed"}).to_string();
+        reads.line("local", &refused);
+    };
+    refuse(&mut reads, id_of(&asked, "portfolio"));
+    let (mut now, mut waits) = (0.0, vec![]);
+    while let (_, Some(at)) = reads.tick(now) {
+        waits.push(at - now);
+        now = at;
+        reads.tick(now);
+        let id = id_of(&sent(&mut reads), "portfolio");
+        refuse(&mut reads, id);
+    }
+    assert_eq!(
+        waits,
+        [1.0, 2.0, 4.0, 8.0, 16.0, 30.0],
+        "then Retry is left"
+    );
+    assert!(sent(&mut reads).is_empty());
+
+    // Retry works, and once there is a list a later failure waits for it again.
+    reads.refresh_portfolio("local");
+    let id = id_of(&sent(&mut reads), "portfolio");
+    reply(&mut reads, "local", id, json!([effort("Atlas", true)]));
+    let board = id_of(&sent(&mut reads), "board");
+    reply(
+        &mut reads,
+        "local",
+        board,
+        json!({"name": "Atlas", "blocks": []}),
+    );
+    reads.refresh_portfolio("local");
+    let id = id_of(&sent(&mut reads), "portfolio");
+    refuse(&mut reads, id);
+    assert_eq!(reads.tick(now).1, None);
+}
+
+#[test]
+fn a_peers_summaries_read_neither_its_list_nor_its_boards() {
+    let mut reads = listing_atlas("studio");
+    let plain = |name: &str| {
+        let mut row = effort(name, true);
+        row["effort"] = json!(false);
+        row
+    };
+    let rows = json!([effort("Atlas", true), plain("one"), plain("two")]);
+    let changed = |reads: &mut Reads| {
+        event(reads, "studio", json!({"event": "portfolio.changed"}));
+        let list = id_of(&sent(reads), "portfolio");
+        reply(reads, "studio", list, rows.clone());
+        sent(reads)
+    };
+    let answer = |reads: &mut Reads, asked: Vec<(String, Value)>| {
+        for (_, frame) in asked {
+            let mut home = board("one", 1, "working");
+            home["name"] = frame["params"]["effort"].clone();
+            reply(reads, "studio", frame["id"].as_u64().unwrap(), home);
+        }
+    };
+    let first = changed(&mut reads);
+    assert_eq!(first.len(), 2, "new plain sessions: {first:?}");
+    answer(&mut reads, first);
+    for needs in 1..=10 {
+        let mut row = effort("Atlas", true);
+        row["needs_you"] = json!(needs);
+        patch(&mut reads, "studio", json!({"summary": row}));
+    }
+    assert!(sent(&mut reads).is_empty());
+    // A name the list does not have reads the list, but no plain Board that is already held.
+    patch(
+        &mut reads,
+        "studio",
+        json!({"summary": effort("Borealis", true)}),
+    );
+    let asked = sent(&mut reads);
+    let list = id_of(&asked, "portfolio");
+    let new: Vec<_> = asked
+        .into_iter()
+        .filter(|(_, f)| f["op"] == "board")
+        .collect();
+    assert_eq!(new.len(), 1, "only Borealis: {new:?}");
+    answer(&mut reads, new);
+    let mut now = rows.as_array().unwrap().clone();
+    now.push(effort("Borealis", true));
+    reply(&mut reads, "studio", list, json!(now));
+    assert!(sent(&mut reads).is_empty());
+    // The owner's own notice reads each plain Board once.
+    let again = changed(&mut reads);
+    assert_eq!(again.len(), 2, "{again:?}");
+}
+
+#[test]
+fn a_plain_boards_own_patch_does_not_read_it_again() {
+    let mut reads = listing_atlas("studio");
+    // Each read of a plain Board publishes at least its new time.
+    let updates = patch(
+        &mut reads,
+        "studio",
+        json!({"effort": "Atlas", "fields": {"at": "later"}, "revision": board_stamp("one", 2)}),
+    );
+    assert!(updates.is_empty(), "{updates:?}");
+    assert!(sent(&mut reads).is_empty());
+}
+
+#[test]
+fn a_doubled_name_is_an_error_only_while_the_list_has_it() {
+    let mut reads = listing_atlas("local");
+    let list = |reads: &mut Reads, rows: Value| {
+        reads.refresh_portfolio("local");
+        let id = id_of(&sent(reads), "portfolio");
+        reply(reads, "local", id, rows);
+        sent(reads);
+    };
+    let twice = json!([effort("Atlas", true), effort("Atlas", true)]);
+    let refused = |reads: &mut Reads| {
+        let updates = reads.refresh_board(&Target::session("local", "Atlas"));
+        matches!(&updates[..], [Update::Failed { code, .. }] if code == "ambiguous_session")
+    };
+    list(&mut reads, twice.clone());
+    assert_eq!(reads.list_error("local"), Some("ambiguous_session"));
+    // Both renamed or closed: nothing to act on, and the old name still routes nowhere.
+    list(&mut reads, json!([effort("Borealis", true)]));
+    assert_eq!(reads.list_error("local"), None);
+    assert!(refused(&mut reads));
+    // Also after a reconnect.
+    list(&mut reads, twice);
+    reads.closed("local");
+    let id = id_of(&connect(&mut reads, "local", &ALL), "portfolio");
+    reply(&mut reads, "local", id, json!([effort("Borealis", true)]));
+    assert_eq!(reads.list_error("local"), None);
+    assert!(refused(&mut reads));
+}
+
+/// One transcript as the owner serves it (`chatSlice`): `log`, numbered messages, and the
+/// revision each was born and last changed at.
+struct Transcript {
+    log: &'static str,
+    rows: Vec<(u64, u64, String)>,
+    rev: u64,
+}
+
+impl Transcript {
+    fn new(log: &'static str, count: usize) -> Self {
+        let rows = (0..count).map(|i| (1, 1, format!("{log} {i}"))).collect();
+        Self { log, rows, rev: 1 }
+    }
+
+    fn say(&mut self, count: usize) {
+        self.rev += 1;
+        for _ in 0..count {
+            let text = format!("{} {}", self.log, self.rows.len());
+            self.rows.push((self.rev, self.rev, text));
+        }
+    }
+
+    fn change(&mut self, i: usize, text: &str) {
+        self.rev += 1;
+        self.rows[i] = (self.rows[i].0, self.rev, text.to_owned());
+    }
+
+    fn answer(&self, query: &Value) -> Value {
+        let total = self.rows.len();
+        let row = |i: usize| {
+            json!({"id": format!("m{i}"), "role": if i.is_multiple_of(2) { "user" } else { "assistant" },
+                   "text": self.rows[i].2})
+        };
+        let known = query["log"] == self.log;
+        let (start, changed) = match query["before"].as_u64() {
+            None if known => {
+                let since = query["rev"].as_u64().unwrap();
+                let start = total - self.rows.iter().rev().take_while(|r| r.0 > since).count();
+                let changed = (0..start)
+                    .filter(|i| self.rows[*i].1 > since)
+                    .map(|i| json!([i, row(i)]))
+                    .collect();
+                (start..total, changed)
+            }
+            before => {
+                let end = before.filter(|_| known).map_or(total, |b| b as usize);
+                let limit = query["limit"].as_u64().unwrap() as usize;
+                (end.saturating_sub(limit)..end, vec![])
+            }
+        };
+        json!({"log": self.log, "rev": self.rev, "total": total, "start": start.start,
+               "messages": start.map(row).collect::<Vec<_>>(), "changed": changed,
+               "continuity": {"history": "h", "offset": total, "digest": "d"}})
+    }
+}
+
+/// The one transcript read just sent, as `(id, query)`.
+fn asked(reads: &mut Reads) -> (u64, Value) {
+    let sent = sent(reads);
+    let id = id_of(&sent, "transcript.slice");
+    let frame = sent.iter().find(|(_, f)| f["id"] == id).unwrap();
+    (id, frame.1["params"]["query"].clone())
+}
+
+/// What the window shows after `updates`: the texts, and the number of the first.
+fn window(updates: &[Update]) -> Option<(u64, Vec<String>)> {
+    updates.iter().rev().find_map(|u| match u {
+        Update::Transcript { messages, page, .. } => {
+            assert_eq!(page.whole, page.start == 0);
+            assert_eq!(page.records.len(), messages.len());
+            Some((
+                page.start as u64,
+                messages.iter().map(|m| m.text.clone()).collect(),
+            ))
+        }
+        _ => None,
+    })
+}
+
+fn numbered(log: &str, range: std::ops::Range<usize>) -> Option<(u64, Vec<String>)> {
+    Some((
+        range.start as u64,
+        range.map(|i| format!("{log} {i}")).collect(),
+    ))
+}
+
+/// `block:a` changes, and its tail is read as soon as it may be.
+fn changed(reads: &mut Reads) {
+    changed_a(reads);
+    if let (_, Some(at)) = reads.tick(0.0)
+        && at < 10.0
+    {
+        reads.tick(at);
+    }
+}
+
+/// `a` open on `transcript`, with its first read answered.
+fn conversation(transcript: &Transcript) -> (Reads, Target) {
+    let mut reads = Reads::new(["local".to_owned()]);
+    connect(&mut reads, "local", &ALL);
+    let a = Target::worker("local", "Atlas", "block:a");
+    reads.select(a.clone());
+    let (id, query) = asked(&mut reads);
+    assert_eq!(query, json!({"limit": 100}));
+    let total = transcript.rows.len();
+    let updates = reply(&mut reads, "local", id, transcript.answer(&query));
+    assert_eq!(
+        window(&updates),
+        numbered(transcript.log, total.saturating_sub(100)..total)
+    );
+    (reads, a)
+}
+
+/// EFT-403: page after page to the first message, while new and changed messages keep landing.
+#[test]
+fn earlier_pages_join_without_gaps_or_duplicates_and_live_updates_keep_arriving() {
+    let mut log = Transcript::new("t", 250);
+    let (mut reads, a) = conversation(&log);
+    assert_eq!(reads.earlier(&a), Some(Earlier::Offered));
+    assert!(reads.read_earlier().is_empty());
+    let (page, query) = asked(&mut reads);
+    assert_eq!(
+        (&query["before"], &query["log"]),
+        (&json!(150), &json!("t"))
+    );
+    assert_eq!(reads.earlier(&a), Some(Earlier::Loading));
+    reads.read_earlier();
+    assert!(sent(&mut reads).is_empty(), "one page at a time");
+
+    // A message arrives and one inside the page changes before the page itself does.
+    let early = log.answer(&query);
+    log.say(3);
+    log.change(60, "edited");
+    changed(&mut reads);
+    let (live, query) = asked(&mut reads);
+    assert_eq!((&query["rev"], &query["start"]), (&json!(1), &json!(150)));
+    let updates = reply(&mut reads, "local", live, log.answer(&query));
+    assert_eq!(window(&updates), numbered("t", 150..253));
+    let updates = reply(&mut reads, "local", page, early);
+    assert_eq!(window(&updates), numbered("t", 50..253));
+    assert_eq!(reads.earlier(&a), Some(Earlier::Offered));
+    // The page was read before that change, so the change is asked for again.
+    let (again, query) = asked(&mut reads);
+    assert_eq!(query["rev"], 1);
+    let updates = reply(&mut reads, "local", again, log.answer(&query));
+    let (start, texts) = window(&updates).unwrap();
+    assert_eq!((start, texts.len()), (50, 203));
+    assert_eq!((texts[9].as_str(), texts[10].as_str()), ("t 59", "edited"));
+
+    reads.read_earlier();
+    let (page, query) = asked(&mut reads);
+    let updates = reply(&mut reads, "local", page, log.answer(&query));
+    let (start, texts) = window(&updates).unwrap();
+    assert_eq!((start, texts.len()), (0, 253));
+    assert_eq!(reads.earlier(&a), None, "the start of the conversation");
+    reads.read_earlier();
+    assert!(sent(&mut reads).is_empty());
+    // A changed message keeps its place and everything around it.
+    log.change(0, "first, edited");
+    changed(&mut reads);
+    let (live, query) = asked(&mut reads);
+    let (start, texts) = window(&reply(&mut reads, "local", live, log.answer(&query))).unwrap();
+    assert_eq!((start, texts.len()), (0, 253));
+    assert_eq!(
+        (texts[0].as_str(), texts[1].as_str()),
+        ("first, edited", "t 1")
+    );
+}
+
+#[test]
+fn a_failed_page_can_be_asked_for_again() {
+    let log = Transcript::new("t", 120);
+    let (mut reads, a) = conversation(&log);
+    reads.read_earlier();
+    let (page, _) = asked(&mut reads);
+    let updates = reads.line(
+        "local",
+        &json!({"version": 1, "id": page, "code": "read_failed", "error": "no"}).to_string(),
+    );
+    assert!(matches!(
+        &updates[..],
+        [Update::Failed {
+            read: Read::EarlierTranscript { before: 20, .. },
+            ..
+        }]
+    ));
+    assert_eq!(reads.earlier(&a), Some(Earlier::Failed));
+    reads.read_earlier();
+    let (page, query) = asked(&mut reads);
+    assert_eq!(reads.earlier(&a), Some(Earlier::Loading));
+    let updates = reply(&mut reads, "local", page, log.answer(&query));
+    assert_eq!(window(&updates), numbered("t", 0..120));
+
+    // A host that cannot be asked says so at once.
+    let (mut reads, a) = conversation(&log);
+    reads.closed("local");
+    reads.read_earlier();
+    assert!(sent(&mut reads).is_empty());
+    assert_eq!(reads.earlier(&a), Some(Earlier::Failed));
+}
+
+/// Switching workers, losing the connection, or a new transcript retires the page in flight.
+#[test]
+fn a_late_page_never_lands_in_another_conversation() {
+    let log = Transcript::new("t", 250);
+    let (mut reads, a) = conversation(&log);
+    let b = Target::worker("local", "Atlas", "block:b");
+    let ask = |reads: &mut Reads| {
+        reads.read_earlier();
+        asked(reads)
+    };
+    // Away and back: neither B nor the fresh A takes it.
+    let (late, query) = ask(&mut reads);
+    let answer = log.answer(&query);
+    reads.select(b.clone());
+    let (other, _) = asked(&mut reads);
+    assert_eq!(reads.earlier(&a), None);
+    assert!(reply(&mut reads, "local", late, answer.clone()).is_empty());
+    let bee = Transcript::new("b", 3);
+    let updates = reply(
+        &mut reads,
+        "local",
+        other,
+        bee.answer(&json!({"limit": 100})),
+    );
+    assert_eq!(window(&updates), numbered("b", 0..3));
+    reads.select(a.clone());
+    let (id, query) = asked(&mut reads);
+    assert_eq!(query, json!({"limit": 100}));
+    reply(&mut reads, "local", id, log.answer(&query));
+
+    // Choosing the same worker again retires it too, and offers the page once more.
+    let (late, _) = ask(&mut reads);
+    reads.select(a.clone());
+    let (id, query) = asked(&mut reads);
+    assert!(reply(&mut reads, "local", late, answer.clone()).is_empty());
+    assert_eq!(reads.earlier(&a), Some(Earlier::Offered));
+    reply(&mut reads, "local", id, log.answer(&query));
+
+    // A reconnect: the page is lost, and the conversation is read again from what is held.
+    let (late, _) = ask(&mut reads);
+    reads.closed("local");
+    assert_eq!(reads.earlier(&a), Some(Earlier::Failed));
+    let frames = connect(&mut reads, "local", &ALL);
+    let id = id_of(&frames, "transcript.slice");
+    assert!(reply(&mut reads, "local", late, answer.clone()).is_empty());
+    let mut kept = log.answer(&json!({"limit": 100}));
+    kept["log"] = "restarted".into();
+    kept["restored"] = true.into();
+    let updates = reply(&mut reads, "local", id, kept);
+    assert_eq!(window(&updates), numbered("t", 150..250));
+
+    // A new transcript while the page is out: the old page is dropped.
+    let mut new = Transcript::new("n", 130);
+    let (late, _) = ask(&mut reads);
+    changed(&mut reads);
+    let (id, query) = asked(&mut reads);
+    let updates = reply(&mut reads, "local", id, new.answer(&query));
+    assert_eq!(window(&updates), numbered("n", 30..130));
+    assert_eq!(window(&reply(&mut reads, "local", late, answer)), None);
+    let (id, query) = asked(&mut reads);
+    assert_eq!(query["log"], "n");
+    new.say(1);
+    let updates = reply(&mut reads, "local", id, new.answer(&query));
+    assert_eq!(window(&updates).unwrap().1.last().unwrap(), "n 130");
+
+    // The page itself answers from a newer transcript: read that one's end instead.
+    let newest = Transcript::new("z", 110);
+    let (late, query) = ask(&mut reads);
+    assert_eq!(
+        window(&reply(&mut reads, "local", late, newest.answer(&query))),
+        None
+    );
+    let (id, query) = asked(&mut reads);
+    let updates = reply(&mut reads, "local", id, newest.answer(&query));
+    assert_eq!(window(&updates), numbered("z", 10..110));
+}
+
+/// EFT-408 with EFT-403: a page and the live tail each have their own request and time limit.
+#[test]
+fn a_lost_page_ends_while_the_tail_keeps_being_read() {
+    let mut log = Transcript::new("t", 250);
+    let (mut reads, a) = conversation(&log);
+    reads.read_earlier();
+    let (lost, query) = asked(&mut reads);
+    let late = log.answer(&query);
+    reads.tick(0.0);
+    log.say(1);
+    changed_a(&mut reads);
+    reads.tick(1.0);
+    let (live, query) = asked(&mut reads);
+    let updates = reply(&mut reads, "local", live, log.answer(&query));
+    assert_eq!(window(&updates), numbered("t", 150..251));
+    assert_eq!(reads.earlier(&a), Some(Earlier::Loading));
+
+    let (updates, _) = reads.tick(30.0);
+    assert!(updates.iter().any(|u| matches!(u,
+        Update::Failed { read: Read::EarlierTranscript { .. }, code, .. } if code == "timed_out")));
+    assert_eq!(reads.earlier(&a), Some(Earlier::Failed));
+    assert!(reply(&mut reads, "local", lost, late).is_empty());
+    reads.read_earlier();
+    let (page, query) = asked(&mut reads);
+    let updates = reply(&mut reads, "local", page, log.answer(&query));
+    assert_eq!(window(&updates), numbered("t", 50..251));
+}
+
+#[test]
+fn a_page_that_lands_during_a_tail_read_loses_no_change() {
+    let mut log = Transcript::new("t", 250);
+    let (mut reads, _) = conversation(&log);
+    reads.read_earlier();
+    let (page, query) = asked(&mut reads);
+    let early = log.answer(&query);
+    // A row of that page changes, and the tail moves past the change.
+    log.change(60, "edited");
+    changed(&mut reads);
+    let (live, query) = asked(&mut reads);
+    reply(&mut reads, "local", live, log.answer(&query));
+    log.say(1);
+    changed(&mut reads);
+    let (live, query) = asked(&mut reads);
+    let overtaken = log.answer(&query);
+    // The page asks from before the change, in place of the tail read in flight.
+    reply(&mut reads, "local", page, early);
+    let (again, query) = asked(&mut reads);
+    assert_eq!(query["rev"], 1);
+    assert!(reply(&mut reads, "local", live, overtaken).is_empty());
+    let updates = reply(&mut reads, "local", again, log.answer(&query));
+    let (start, texts) = window(&updates).unwrap();
+    assert_eq!((start, texts.len()), (50, 201));
+    assert_eq!(texts[10], "edited");
+}
+
+/// A reader at the start of a long conversation keeps it as messages arrive.
+#[test]
+fn new_messages_do_not_push_out_the_start_of_a_long_conversation_one_by_one() {
+    let mut log = Transcript::new("t", 2150);
+    let (mut reads, a) = conversation(&log);
+    while reads.earlier(&a).is_some() {
+        reads.read_earlier();
+        let (id, query) = asked(&mut reads);
+        reply(&mut reads, "local", id, log.answer(&query));
+    }
+    let mut start = None;
+    for more in 1..=101 {
+        log.say(1);
+        changed_a(&mut reads);
+        reads.tick(more as f64);
+        let (id, query) = asked(&mut reads);
+        let updates = reply(&mut reads, "local", id, log.answer(&query));
+        start = window(&updates).map(|(start, _)| start);
+        if more <= 100 {
+            assert_eq!(start, Some(0), "after {more}");
+        }
+    }
+    // Memory stays bounded: a page's worth goes at once.
+    assert_eq!(start, Some(101));
+}
+
+/// Only what the reader asked for is held, and leaving lets it go.
+#[test]
+fn a_conversation_holds_its_tail_until_it_is_paged_back() {
+    let mut log = Transcript::new("t", 100);
+    let (mut reads, a) = conversation(&log);
+    let live = |reads: &mut Reads, log: &Transcript| {
+        changed(reads);
+        let (id, query) = asked(reads);
+        window(&reply(reads, "local", id, log.answer(&query)))
+    };
+    log.say(30);
+    assert_eq!(live(&mut reads, &log), numbered("t", 30..130));
+    reads.read_earlier();
+    let (id, query) = asked(&mut reads);
+    let updates = reply(&mut reads, "local", id, log.answer(&query));
+    assert_eq!(window(&updates), numbered("t", 0..130));
+    log.say(2000);
+    assert_eq!(live(&mut reads, &log), numbered("t", 130..2130));
+    assert_eq!(reads.earlier(&a), Some(Earlier::Offered));
+    let left = reads.select(Target::session("local", "Atlas"));
+    assert_eq!(window(&left), numbered("t", 2030..2130));
+
+    // A reply that would leave a gap is not joined: the end is read again.
+    let log = Transcript::new("t", 100);
+    let (mut reads, _) = conversation(&log);
+    changed(&mut reads);
+    let (id, query) = asked(&mut reads);
+    let mut gap = log.answer(&query);
+    gap["start"] = 105.into();
+    gap["total"] = 105.into();
+    assert_eq!(window(&reply(&mut reads, "local", id, gap)), None);
+    assert_eq!(asked(&mut reads).1, json!({"limit": 100}));
 }

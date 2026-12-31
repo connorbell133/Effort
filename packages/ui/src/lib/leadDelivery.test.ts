@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { LeadBinding } from "../shared/projectOpen.ts";
-import { beginDelivery, deliveryRecorded, finishDelivery, readDelivery, type LeadDelivery } from "./leadDelivery.ts";
+import { beginDelivery, deliveryRecorded, finishDelivery, readDelivery, refusedUnsent, type LeadDelivery } from "./leadDelivery.ts";
+
+test("only the engine's refusals before it types are told from an unconfirmed delivery", () => {
+  assert.ok(refusedUnsent(Error("Error invoking remote method 'send': Error: Lead has unsent text at its prompt (someone is typing there). Nothing was sent. Send or clear that text in its terminal, then send again.")));
+  assert.ok(refusedUnsent(Error("The Team Lead conversation changed. Reconnect before sending.")));
+  assert.equal(refusedUnsent(Error("The host could not confirm delivery. Check the block before sending the message again.")), false);
+});
 
 test("reopening before native acknowledgement retains the exact submission and never replays or guesses from text", () => {
   const disk = new Map<string, string>();

@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { execFileSync, spawn } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -16,7 +17,7 @@ import { HostConnection } from "../../packages/gateway/src/peers.ts";
 import { openCommittedConnection } from "../../packages/gateway/src/committedConnections.ts";
 import { bare } from "../../packages/gateway/src/hostIds.ts";
 import { serveBridge } from "../../packages/gateway/src/http.ts";
-import { PENDING } from "../../packages/gateway/src/bridgePolicy.ts";
+import { namingUnavailable, PENDING } from "../../packages/gateway/src/bridgePolicy.ts";
 import { relay } from "./host-relay.mjs";
 
 // The gateway's handlers import the SDK by name; from the checkout that is `build:client`'s output.
@@ -28,7 +29,7 @@ registerHooks({
 const { browserSdkHandlers } = await import("../../packages/gateway/src/browserOperations.ts");
 
 // Each owner is the gateway's own HTTP bridge and its own `send` handler over a fake engine client.
-async function owner(label) {
+async function owner(label, info = {}) {
   const password = `secret-${label}`;
   const calls = [];
   const state = { send: { status: "delivered" }, slice: null, methods: null };
@@ -57,7 +58,7 @@ async function owner(label) {
   };
   const listeners = new Set();
   const server = serveBridge(handlers, listener => (listeners.add(listener), () => listeners.delete(listener)), undefined, undefined, {
-    info: { version: "0.1.4", boardRevisions: true },
+    info: { version: "0.1.4", boardRevisions: true, ...info },
     auth: () => ({ password, names: [] }),
   });
   await new Promise(done => server.listen(0, "127.0.0.1", done));
@@ -136,7 +137,7 @@ test("namesakes stay on their own owner, with ids and text as the owner wrote th
   // The owner's events come back under the names Rune asked by.
   attic.push({ patch: { effort: "Atlas", block: "block:a", fields: {} } });
   attic.push({ block: "block:a" });
-  assert.deepEqual((await b.until(f => f.patch)).patch, { effort: "Atlas" });
+  assert.deepEqual((await b.until(f => f.patch)).patch, { effort: "Atlas", block: "block:a", fields: {} });
   assert.deepEqual((await b.until(f => f.event)).event, { event: "transcript.changed", effort: "Atlas", block: "block:a" });
   assert.equal(a.frames.some(f => f.patch || f.event), false);
 });
@@ -248,6 +249,10 @@ test("only the bridge's positive answer is delivered; everything else is reporte
     const reply = await send(text);
     assert.deepEqual([reply.code, reply.result], ["host_failed", undefined], text);
   }
+  // The owner's own reason arrives in its words, and still is not a refusal: its bridge does not say which it was.
+  studio.state.send = Object.assign(Error("The block is no longer in Atlas."), { name: "EngineError", code: "operation_failed" });
+  assert.deepEqual(await send("reason").then(({ code, error }) => [code, error]), ["host_failed", "The block is no longer in Atlas."]);
+  assert.equal(a.logs.some(line => line.includes("no longer in Atlas")), false);
   // Refused before the engine, by the bridge's input check or the engine's: known not to have run.
   assert.equal((await a.ask("block.send", { effort: "Atlas", block: "not a block", text: "x" })).code, "invalid_request");
   studio.state.send = Object.assign(Error("no such field"), { name: "EngineError", code: "invalid_request" });
@@ -262,7 +267,7 @@ test("only the bridge's positive answer is delivered; everything else is reporte
   void send("lost");
   await a.gone;
 
-  assert.deepEqual(sends(studio).map(call => call[3]), ["delivered", "unknown", "timeout", "busy", "invalid", "lost"]);
+  assert.deepEqual(sends(studio).map(call => call[3]), ["delivered", "unknown", "timeout", "busy", "reason", "invalid", "lost"]);
   assert.equal(a.frames.filter(f => f.result?.status === "delivered").length, 1);
   assert.equal(JSON.stringify([a.frames, a.logs]).includes(studio.password), false);
 });
@@ -286,7 +291,313 @@ test("a host is offered only what its bridge lists", { timeout: 5000 }, async t 
   assert.equal(studio.calls.some(([method]) => method === "archived"), false);
 });
 
-test("an effort's settings are read from its own host only, as asked, and nothing is written", { timeout: 5000 }, async t => {
+test("a verdict reaches its own host's reviewAction once, as shown, and only a bridge that lists it offers one", { timeout: 5000 }, async t => {
+  const [studio, attic] = [await owner("studio"), await owner("attic")];
+  t.after(() => (studio.close(), attic.close()));
+  let outcome = "rejected Worker A";
+  studio.handlers.reviewAction = async (...args) => {
+    studio.calls.push(["reviewAction", ...args]);
+    if (outcome instanceof Error) throw outcome;
+    return outcome;
+  };
+  const a = start("studio", studio);
+  const b = start("attic", attic);
+  t.after(() => (a.end(), b.end()));
+  await Promise.all([a.greeted(), b.greeted()]);
+  const offered = async relay => (await relay.ask("ping")).result.protocol.operations.filter(op => op.startsWith("verdict."));
+  assert.deepEqual(await offered(a), ["verdict.accept", "verdict.reject"]);
+  assert.deepEqual(await offered(b), []);
+
+  const exact = { block: "block:a", text: "No tests", expectedRound: 3, expectedCheckout: "/work/atlas", expectedDone: "2026-12-16T09:00:00Z" };
+  const verdict = (op = "verdict.reject") => a.ask(op, { effort: "Atlas", by: "app", ...exact });
+  assert.equal((await verdict()).result, "rejected Worker A");
+  assert.deepEqual(studio.calls.filter(([m]) => m === "reviewAction"), [["reviewAction", "Atlas", { op: "verdict.reject", ...exact }]]);
+  // No answer that is not the owner's own words is a recorded verdict, and none is asked again.
+  for (const [answer, code] of [
+    [{ status: "delivered" }, "host_failed"],
+    [PENDING, "unavailable"],
+    [Error("Worker A's checkout changed. Check the Board and try again."), "host_failed"],
+  ]) {
+    outcome = answer;
+    const reply = await verdict("verdict.accept");
+    assert.deepEqual([reply.code, reply.result], [code, undefined]);
+    if (answer instanceof Error) assert.equal(reply.error, answer.message);
+  }
+  assert.equal(studio.calls.filter(([m]) => m === "reviewAction").length, 4);
+});
+
+// The owner's own gateway handlers for `methods`, over an engine that records what it is asked.
+function engine(host, methods, answer) {
+  const asked = [];
+  const { handlers } = browserSdkHandlers({
+    ready: () => true,
+    async requestEngine(op, params) {
+      asked.push([op, params]);
+      const result = await answer(op, params);
+      if (result instanceof Error) throw result;
+      return result;
+    },
+  }, () => {}, {});
+  // Named by cause, as both bridges serve them.
+  const served = namingUnavailable(handlers, () => "ready");
+  for (const method of methods) host.handlers[method] = served[method];
+  return asked;
+}
+const engineError = (code, message) => Object.assign(Error(message), { name: "EngineError", code });
+const REQUEST = `rune-${"a".repeat(32)}`;
+
+test("a burst is checked, launched and looked up on its own host, once", { timeout: 5000 }, async t => {
+  const [studio, attic] = [await owner("studio"), await owner("attic")];
+  t.after(() => (studio.close(), attic.close()));
+  const methods = ["profiles", "burstCheck", "burst", "operationLookup"];
+  const receipt = { phase: "started", effort: "Atlas", requestId: REQUEST, block: "block:new", name: "Fix" };
+  let create = receipt;
+  let found = null;
+  const asked = engine(studio, methods, op => ({
+    profiles: [{ name: "claude" }], "burst.check": { skills: [] }, "burst.create": create, "operation.lookup": found })[op]);
+  const elsewhere = engine(attic, methods, () => assert.fail("the other host was asked"));
+  const [a, b] = [start("studio", studio), start("attic", attic)];
+  t.after(() => (a.end(), b.end()));
+  await Promise.all([a.greeted(), b.greeted()]);
+  const offered = (await a.ask("ping")).result.protocol.operations;
+  for (const op of ["profiles", "burst.check", "burst.create", "operation.lookup"]) assert.ok(offered.includes(op), op);
+
+  const spec = { effort: "Atlas", profile: "claude", after: "block:old", skills: ["tdd"] };
+  assert.deepEqual((await a.ask("profiles", { effort: "Atlas" })).result, [{ name: "claude" }]);
+  assert.deepEqual((await a.ask("burst.check", spec)).result, { skills: [] });
+  const launch = { ...spec, task: "Fix the private thing", requestId: REQUEST };
+  assert.deepEqual((await a.ask("burst.create", launch)).result, receipt);
+  // JSON drops the options left unset.
+  assert.deepEqual(JSON.parse(JSON.stringify(asked)), [
+    ["profiles", { effort: "Atlas" }], ["burst.check", spec], ["burst.create", launch]]);
+
+  // No receipt is an answer; one whose reply never came is not, and neither is a bridge still starting.
+  const lookup = () => a.ask("operation.lookup", { effort: "Atlas", requestId: REQUEST });
+  assert.deepEqual(await lookup().then(f => [f.code, f.result]), [undefined, null]);
+  found = { operation: "burst.create", host: "studio.lan", effort: "Atlas", requestId: REQUEST, result: receipt };
+  assert.deepEqual((await lookup()).result, found);
+  found = engineError("operation_failed", "The receipt is damaged.");
+  assert.deepEqual(await lookup().then(f => [f.code, f.error]), ["host_failed", "The receipt is damaged."]);
+  studio.handlers.operationLookup = async () => PENDING;
+  assert.deepEqual(await lookup().then(f => [f.code, f.result]), ["unavailable", undefined]);
+
+  // The owner lost its own engine's reply: unconfirmed, never a receipt that says so.
+  create = engineError("disconnected_after_dispatch", "gone");
+  assert.equal((await a.ask("burst.create", launch)).code, "host_failed");
+  // Input the owner refuses never ran, and says why.
+  const refused = await a.ask("burst.create", { ...launch, skills: "tdd" });
+  assert.deepEqual([refused.code, refused.error], ["invalid_request", "Invalid parameters for burst."]);
+  assert.equal(asked.filter(([op]) => op === "burst.create").length, 2);
+  assert.deepEqual(elsewhere, []);
+  assert.equal(a.logs.some(line => line.includes("private thing")), false);
+});
+
+test("a launch whose host goes away ends the relay unanswered and is not sent again or elsewhere", { timeout: 5000 }, async t => {
+  const [studio, attic] = [await owner("studio"), await owner("attic")];
+  t.after(() => (studio.close(), attic.close()));
+  const launches = [];
+  for (const host of [studio, attic]) {
+    host.handlers.operationLookup = async () => null;
+    host.handlers.burst = async () => (launches.push(host === studio), host.drop(), new Promise(() => {}));
+  }
+  const [a, b] = [start("studio", studio), start("attic", attic)];
+  t.after(() => (a.end(), b.end()));
+  await Promise.all([a.greeted(), b.greeted()]);
+  void a.ask("burst.create", { effort: "Atlas", profile: "claude", task: "x", requestId: REQUEST });
+  await a.gone;
+  const again = start("studio", studio);
+  t.after(again.end);
+  await again.greeted();
+  await again.ask("ping");
+  assert.deepEqual(launches, [true]);
+  assert.equal(a.frames.some(f => f.result?.phase), false);
+});
+
+test("upkeep previews and applies the whole effort or exactly one worker, as asked", { timeout: 5000 }, async t => {
+  const [studio, older] = [await owner("studio", { exactUpkeep: true }), await owner("older")];
+  t.after(() => (studio.close(), older.close()));
+  const preview = { lines: ["would retire Later"], resources: [{ id: "a".repeat(64), fingerprint: "b".repeat(64), label: "Later" }] };
+  let applied = { lines: ["retired Later"], resources: [{ id: "a".repeat(64), label: "Later", status: "applied" }] };
+  const answer = op => op === "upkeep.preview" ? preview : applied;
+  const asked = engine(studio, ["upkeepPreview", "upkeepApply"], answer);
+  const old = engine(older, ["upkeepPreview", "upkeepApply"], answer);
+  const [a, b] = [start("studio", studio), start("older", older)];
+  t.after(() => (a.end(), b.end()));
+  await Promise.all([a.greeted(), b.greeted()]);
+  assert.equal((await a.ask("ping")).result.exactUpkeep, true);
+  assert.equal((await b.ask("ping")).result.exactUpkeep, false);
+
+  const expected = [{ id: "a".repeat(64), fingerprint: "b".repeat(64) }];
+  const exact = { effort: "Atlas", action: "retire", block: "block:later", exactBlock: true };
+  assert.deepEqual((await a.ask("upkeep.preview", { effort: "Atlas", action: "close" })).result, preview);
+  assert.deepEqual((await a.ask("upkeep.apply", { effort: "Atlas", action: "sweep", expected, skip: ["/work/keep"] })).result, applied);
+  assert.deepEqual((await a.ask("upkeep.preview", exact)).result, preview);
+  assert.deepEqual((await a.ask("upkeep.apply", { ...exact, expected })).result, applied);
+  assert.deepEqual(asked, [
+    ["upkeep.preview", { effort: "Atlas", action: "close" }],
+    ["upkeep.apply", { effort: "Atlas", action: "sweep", expected, skip: ["/work/keep"] }],
+    ["upkeep.preview", exact],
+    ["upkeep.apply", { ...exact, expected }],
+  ]);
+
+  // One worker is never widened to every finished one: not by an older bridge, nor by half a selection.
+  for (const op of ["upkeep.preview", "upkeep.apply"]) {
+    assert.equal((await b.ask(op, { ...exact, expected })).code, "unsupported_operation", op);
+    for (const part of [{ exactBlock: undefined }, { block: undefined }, { action: "close" }, { finishedOnly: true }])
+      assert.equal((await a.ask(op, { ...exact, expected, ...part })).code, "invalid_request", op);
+  }
+  assert.equal(asked.length, 4);
+  assert.deepEqual(old, []);
+  assert.equal((await b.ask("upkeep.apply", { effort: "Atlas", action: "close", expected })).result.lines[0], "retired Later");
+
+  // The owner's reason is shown but not logged, and never with the password in it.
+  applied = engineError("operation_failed", "Another upkeep of Atlas is running.");
+  const failed = await a.ask("upkeep.apply", { effort: "Atlas", action: "sweep", expected });
+  assert.deepEqual([failed.code, failed.error], ["host_failed", "Another upkeep of Atlas is running."]);
+  applied = engineError("operation_failed", `token ${studio.password}`);
+  assert.equal((await a.ask("upkeep.apply", { effort: "Atlas", action: "sweep", expected })).error, "studio did not confirm upkeep.apply.");
+  assert.equal(JSON.stringify(a.logs).includes("Another upkeep"), false);
+  assert.equal(JSON.stringify([a.frames, a.logs]).includes(studio.password), false);
+});
+
+test("a write, and a read that decides one, is not carried on to where a host redirects it", { timeout: 5000 }, async t => {
+  const studio = await owner("studio");
+  t.after(studio.close);
+  const methods = ["upkeepApply", "upkeepPreview", "burstCheck", "operationLookup"];
+  for (const method of methods) studio.handlers[method] = async () => ({});
+  const redirected = (url, init) => {
+    const method = String(url).split("/bridge/")[1];
+    return fetch(methods.includes(method) ? `${proxy}/bridge/${method}` : url, init);
+  };
+  const reached = [];
+  const server = createServer((req, res) => (reached.push(req.url), req.url === "/elsewhere"
+    ? res.end("null") : res.writeHead(307, { location: "/elsewhere" }).end()));
+  await new Promise(done => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const proxy = `http://127.0.0.1:${server.address().port}`;
+  const a = start("studio", studio, studio.password, { options: { retryMs: [10], fetch: redirected } });
+  t.after(a.end);
+  await a.greeted();
+  // Another server's `null` would read as "no receipt", and offer the launch again.
+  const lookup = await a.ask("operation.lookup", { effort: "Atlas", requestId: REQUEST });
+  assert.deepEqual([lookup.code, lookup.result], ["unavailable", undefined]);
+  const sweep = { effort: "Atlas", action: "sweep" };
+  assert.equal((await a.ask("upkeep.apply", { ...sweep, expected: [] })).code, "host_failed");
+  assert.equal((await a.ask("upkeep.preview", sweep)).code, "host_failed");
+  assert.equal((await a.ask("burst.check", { effort: "Atlas" })).code, "host_failed");
+  assert.deepEqual(reached, ["operationLookup", "upkeepApply", "upkeepPreview", "burstCheck"].map(method => `/bridge/${method}`));
+});
+
+test("a worker's commands and models are its own host's, and no model list is an answer", { timeout: 5000 }, async t => {
+  const studio = await owner("studio");
+  t.after(studio.close);
+  let models = { harness: "claude", models: [], efforts: [], current: {} };
+  studio.handlers.commands = async (...args) => (studio.calls.push(["commands", ...args]), [{ name: "clear" }]);
+  studio.handlers.models = async (...args) => (studio.calls.push(["models", ...args]), models);
+  const a = start("studio", studio);
+  t.after(a.end);
+  await a.greeted();
+  const params = { block: "block:a", harness: "claude" };
+  assert.deepEqual((await a.ask("harness.commands", params)).result, [{ name: "clear" }]);
+  assert.deepEqual((await a.ask("harness.models", params)).result, models);
+  models = null;
+  assert.deepEqual(await a.ask("harness.models", params).then(f => [f.code, f.result]), [undefined, null]);
+  models = PENDING;
+  assert.equal((await a.ask("harness.models", params)).code, "host_failed");
+  assert.deepEqual(studio.calls.find(([m]) => m === "models"), ["models", "block:a", "claude"]);
+});
+
+test("an effort's setting is saved on its own host and answered with the rows it changed", { timeout: 5000 }, async t => {
+  const [studio, attic] = [await owner("studio"), await owner("attic")];
+  t.after(() => (studio.close(), attic.close()));
+  const methods = ["settings", "configSet", "configUnset"];
+  const saved = [{ key: "interval", value: 9 }, { key: "burst.max", value: 4 }, { key: "burst.max.codex", value: 2 }, { key: "burst.maximum", value: 1 }];
+  let rows = saved, write = [];
+  const asked = engine(studio, methods, op => op === "settings" ? rows : write);
+  const elsewhere = engine(attic, methods, () => assert.fail("the other host was asked"));
+  const [a, b] = [start("studio", studio), start("attic", attic)];
+  t.after(() => (a.end(), b.end()));
+  await Promise.all([a.greeted(), b.greeted()]);
+  const scope = { kind: "effort", effort: "Atlas" };
+  const set = () => a.ask("settings.set", { scope, key: "burst.max", value: "4" });
+  assert.deepEqual((await set()).result, saved.slice(1, 3));
+  assert.deepEqual((await a.ask("settings.unset", { scope, key: "interval" })).result, saved.slice(0, 1));
+  assert.deepEqual(asked, [
+    ["settings.set", { scope, key: "burst.max", value: "4" }], ["settings", { effort: "Atlas" }],
+    ["settings.unset", { scope, key: "interval" }], ["settings", { effort: "Atlas" }],
+  ]);
+  // A refusal has the owner's reason. Without an answer, or the saved rows, it may have been saved.
+  write = engineError("operation_failed", "This setting is outside the selected scope.");
+  assert.deepEqual(await set().then(f => [f.code, f.error]), ["host_failed", "This setting is outside the selected scope."]);
+  // The engine took the change, and its reply never came.
+  for (const code of ["disconnected_after_dispatch", "timeout_after_dispatch"]) {
+    write = engineError(code, "rex-effort serve: connection closed");
+    assert.equal((await set()).code, "unconfirmed", code);
+  }
+  write = [];
+  rows = engineError("operation_failed", "no");
+  assert.equal((await set()).code, "unconfirmed");
+  studio.handlers.configSet = async () => PENDING;
+  assert.equal((await set()).code, "unconfirmed");
+  // The host's global settings are its own.
+  assert.equal((await a.ask("settings.set", { scope: { kind: "global" }, key: "burst.max", value: "4" })).code, "invalid_request");
+  for (const op of ["settings.patch", "settings.global"]) assert.equal((await a.ask(op, { scope })).code, "unsupported_operation", op);
+  assert.equal(asked.filter(([op]) => op === "settings.set").length, 5);
+  assert.deepEqual(elsewhere, []);
+});
+
+test("a host's changed settings are announced, for that host only", { timeout: 5000 }, async t => {
+  const [studio, attic] = [await owner("studio"), await owner("attic")];
+  t.after(() => (studio.close(), attic.close()));
+  const [a, b] = [start("studio", studio), start("attic", attic)];
+  t.after(() => (a.end(), b.end()));
+  await Promise.all([a.greeted(), b.greeted()]);
+  const changed = f => f.event?.event === "effort.config_changed";
+  studio.push({ host: "local", config: true });
+  // The Board's patch comes after it on the same stream, so what the event caused has been written.
+  studio.push({ patch: { effort: "Atlas" } });
+  await a.until(f => f.patch);
+  assert.deepEqual(a.frames.filter(changed), [{ version: 1, event: { event: "effort.config_changed" } }]);
+  await b.ask("board", { effort: "Atlas" });
+  assert.equal(b.frames.some(changed), false);
+});
+
+test("an approval is answered on its own host once, and only the bridge's positive answer counts", { timeout: 5000 }, async t => {
+  const [studio, attic] = [await owner("studio"), await owner("attic")];
+  t.after(() => (studio.close(), attic.close()));
+  const asked = { approvals: [{ id: 5, kind: "command", command: "ls", cwd: null, reason: null, files: [], at: null }], text: "Work" };
+  let outcome;
+  studio.handlers.live = async (...args) => (studio.calls.push(["live", ...args]), asked);
+  studio.handlers.approve = async (...args) => {
+    studio.calls.push(["approve", ...args]);
+    if (outcome instanceof Error) throw outcome;
+    return outcome;
+  };
+  const a = start("studio", studio);
+  const b = start("attic", attic);
+  t.after(() => (a.end(), b.end()));
+  await Promise.all([a.greeted(), b.greeted()]);
+  const offered = async relay => (await relay.ask("ping")).result.protocol.operations.filter(op => op.startsWith("terminal."));
+  assert.deepEqual(await offered(a), ["terminal.live", "terminal.approve"]);
+  assert.deepEqual(await offered(b), []);
+
+  assert.deepEqual((await a.ask("terminal.live", { block: "block:a" })).result, asked);
+  const approve = () => a.ask("terminal.approve",
+    { effort: "Atlas", block: "block:a", requestId: randomUUID(), approvalId: 5, decision: "acceptForSession" });
+  assert.deepEqual((await approve()).result, { status: "done", value: { applied: true } });
+  const answers = () => studio.calls.filter(([m]) => m === "approve");
+  assert.deepEqual(answers(), [["approve", "Atlas", "block:a", 5, "acceptForSession"]]);
+  // A bridge that is not loaded yet, or answers anything else, has confirmed nothing.
+  for (const answer of [{ applied: true }, PENDING, Error("approve: not an open question of this block")]) {
+    outcome = answer;
+    const reply = await approve();
+    assert.deepEqual([reply.code, reply.result], ["host_failed", undefined]);
+    if (answer instanceof Error) assert.equal(reply.error, answer.message);
+  }
+  assert.equal(answers().length, 4);
+});
+
+test("an effort's settings are read from its own host only, as asked, and a read writes nothing", { timeout: 5000 }, async t => {
   const [studio, attic] = [await owner("studio"), await owner("attic")];
   t.after(() => (studio.close(), attic.close()));
   const writes = [];
@@ -306,9 +617,6 @@ test("an effort's settings are read from its own host only, as asked, and nothin
   assert.equal((await b.ask("settings", { effort: "Atlas" })).result.rows[0].value, 5);
   assert.deepEqual(studio.calls.filter(([m]) => m === "settings"), [["settings", "Atlas"]]);
   assert.deepEqual(attic.calls.filter(([m]) => m === "settings"), [["settings", "Atlas"]]);
-  // No write reaches a host, even one whose bridge offers them.
-  for (const op of ["settings.set", "settings.unset", "settings.patch", "settings.global"])
-    assert.equal((await a.ask(op, { effort: "Atlas", key: "interval", value: "1" })).code, "unsupported_operation", op);
   assert.deepEqual(writes, []);
 });
 
@@ -602,4 +910,54 @@ test("the archived report is read only through the explicitly capable owner of t
   assert.equal((await a.ask("archived.report", request)).code, "unavailable");
   assert.equal(calls.length, 1);
   assert.ok(!attic.calls.some(([method]) => ["archived", "readFile"].includes(method)));
+});
+
+test("a Board's patches and an effort's summary cross whole, as their owner wrote them", { timeout: 5000 }, async t => {
+  const studio = await owner("studio");
+  t.after(() => studio.close());
+  const a = start("studio", studio);
+  t.after(() => a.end());
+  await a.greeted();
+  const revision = sequence => ({ host: "local", epoch: "one", sequence, observedAt: "2026-12-13T10:00:00Z" });
+  const project = JSON.stringify(["local", "/Users/x/a"]);
+  const home = {
+    name: "Atlas", host: "local", projectKey: project, revision: revision(1),
+    blocks: [{ id: "block:a", text: "mail me@studio", settings: { model: "m", effort: "high" } }],
+    actions: [{ effort: "Atlas", block: "block:a" }],
+  };
+  const patches = [
+    { effort: "Atlas", home, revision: revision(1) },
+    { effort: "Atlas", block: "block:a", fields: { predecessor: "block:b" }, revision: revision(2) },
+    { effort: "Atlas", prs: [{ n: 1, blocks: ["block:a"] }], revision: revision(3) },
+    { effort: "Atlas", fields: { at: "2026-12-13T10:00:01Z", owners: { "block:a": 1 } }, revision: revision(4) },
+    { summary: { name: "Borealis", effort: true, live: true, session: "Borealis", projectKey: project,
+      inbox: [{ id: "q", kind: "ask", block: "block:a" }] }, boardRevision: revision(5) },
+  ];
+  for (const patch of patches) studio.push({ patch });
+  await a.until(f => f.patch?.summary);
+  assert.deepEqual(a.frames.filter(f => f.patch).map(f => f.patch), patches);
+  // A summary is its own row: the list is not read again for it.
+  assert.equal(a.frames.some(f => f.event), false);
+});
+
+test("a list that changed on the host is announced once, after this side has read it", { timeout: 5000 }, async t => {
+  // Reads over loopback can finish within one millisecond of each other; here they always do.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-13T10:00:00Z") });
+  const studio = await owner("studio");
+  t.after(() => studio.close());
+  const a = start("studio", studio);
+  t.after(() => a.end());
+  await a.greeted();
+  const reads = () => studio.calls.filter(([method]) => method === "portfolio").length;
+  const announced = () => a.frames.filter(f => f.event?.event === "portfolio.changed").length;
+  // {}: a plain session came or went; the other is what the gateway's own service says.
+  for (const [i, change] of [{}, { host: "local", setup: true, portfolio: true }].entries()) {
+    const before = reads();
+    studio.push(change);
+    while (announced() <= i) await a.until(f => f.event && announced() > i);
+    // Whatever the first notice still causes comes before the answer to a later request.
+    await a.ask("board", { effort: "Atlas" });
+    assert.equal(reads(), before + 1);
+    assert.equal(announced(), i + 1);
+  }
 });

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile, execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -42,6 +42,14 @@ try {
   assert.equal(manifest.executable, "bin/rex-effort-engine");
   assert.equal(manifest.compatibilityExecutable, undefined, "the extracted artifact must be engine-only");
   for (const resource of manifest.resources) assert.ok(existsSync(join(artifact, resource)), resource);
+  if (engineOnlyArtifact === undefined) {
+    // The commit it reports is the one it was just built from. An unpacked source tree has none.
+    const repository = fileURLToPath(new URL("../../../", import.meta.url));
+    const head = spawnSync("git", ["-C", repository, "rev-parse", "--show-toplevel", "HEAD"], { encoding: "utf8" });
+    const [top, commit] = (head.stdout ?? "").trim().split("\n");
+    if (head.status === 0 && realpathSync(top) === realpathSync(repository))
+      assert.equal(manifest.sourceRevision?.replace(/-dirty$/, ""), commit, "the built engine names this checkout's commit");
+  }
   const entry = join(artifact, manifest.executable);
   const env = { HOME: temp, PATH: bin + ":/usr/bin:/bin", REX_EFFORT_HOME: home, REX_EFFORT_STATE: state,
     EFFORT_BURST_FIXTURE: temp, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };

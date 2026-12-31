@@ -468,7 +468,8 @@ export default function Sidebar() {
       value: agentsView.show,
       defaultValue: AGENTS_VIEW.show,
       options: [
-        { value: "active", label: "Active" },
+        { value: "active", label: "Open" },
+        { value: "working", label: "Working" },
         { value: "needs-you", label: "Needs you" },
         { value: "all", label: "All" },
       ],

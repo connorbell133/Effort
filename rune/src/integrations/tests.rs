@@ -608,7 +608,12 @@ for line in sys.stdin:
         )
         .unwrap();
         assert_eq!(answer(&h), (Some(3), Err("dictate: unknown op".into())));
-        assert!(wakes.load(Ordering::SeqCst) >= 3);
+        // Each answer is handed over just before its wake.
+        let start = std::time::Instant::now();
+        while wakes.load(Ordering::SeqCst) < 3 {
+            assert!(start.elapsed().as_secs() < 10, "a wake is missing");
+            std::thread::yield_now();
+        }
         // A helper from a newer or older app speaks another protocol: not used.
         let (mut newer, _) = fake(PROTOCOL + 1);
         newer.send(1, &Ask::Hello).unwrap();
