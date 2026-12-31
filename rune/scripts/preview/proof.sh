@@ -2,8 +2,8 @@
 # Installs the packaged preview from its DMG into a temporary folder, launches it through
 # LaunchServices against a controlled engine, quits it and uninstalls it. This opens a window.
 # The controlled engine is a fixture: a checkout-built engine laid out as Effort.app, with this
-# machine's node as its runtime. It is not the released Electron app. HOME stays the real one, and
-# the fixture owner gets its own config, state and a Rex address with no server behind it.
+# machine's node as its runtime. It is not the released Electron app. HOME stays the real one, and the preview
+# and the fixture owner get their own config, state and a Rex address with no server behind it.
 # The fixture folder is left in /private/tmp for inspection; only the launched processes are stopped.
 # With --released, the engine is instead the Effort.app inside the published release DMG pinned below,
 # run by its own runtime. It is staged in the fixture folder, never in an Applications folder, its
@@ -42,7 +42,8 @@ app="$apps/Effort Rune Preview.app"
 desktop="$apps/Effort.app/Contents"
 preview="$app/Contents/MacOS/effort-rune"
 fixture_env=(REX_EFFORT_HOME="$fixture/config" REX_EFFORT_STATE="$fixture/state"
-  REX_SERVER="unix://$fixture/no-rex.sock" EFFORT_RUNE_APPS="$apps")
+  REX_SERVER="unix://$fixture/no-rex.sock" EFFORT_RUNE_APPS="$apps"
+  EFFORT_RUNE_STATE="$fixture/rune-state")
 owner_env=(env -i HOME="$HOME" PATH=/usr/bin:/bin SHELL=/bin/zsh "${fixture_env[@]}")
 preview_pid='' relay_pid='' host_pid='' owner_pid='' mounted=false
 # Stops one recorded process: only a single numeric PID that still runs something of the fixture's.
@@ -135,6 +136,9 @@ if [[ -n $released$built ]]; then
   mkdir -p "$fixture/config"
   echo '{"hosts":{"proof":"https://rune-proof.invalid"}}' > "$fixture/config/burst.json"
 fi
+own_state="$HOME/Library/Application Support/$id"
+had_state=false
+[[ ! -e $own_state ]] || had_state=true
 ping >/dev/null && fail "an owner was already listening before the launch"
 open_env=()
 for pair in "${fixture_env[@]}" PATH=/usr/bin:/bin SHELL=/bin/zsh; do open_env+=(--env "$pair"); done
@@ -165,8 +169,15 @@ echo "PASS launch: preview $preview_pid started relay $relay_pid from the staged
 echo "engine build: ${engine_revision:-the engine does not report one}"
 if [[ $hosts == true ]]; then
   await host_started || fail "a saved host got no relay from the staged Effort.app"
-  echo "PASS hosts: a saved host's relay $host_pid runs over the staged app's gateway"
+  # A relay that dies at once is started again, so the same process has to be there a few seconds later.
+  started_host=$host_pid
+  sleep 5
+  host_started && [[ $host_pid == "$started_host" ]] || fail "the saved host's relay $started_host did not stay up"
+  echo "PASS hosts: a saved host's relay $host_pid runs over the staged app's gateway, and still does 5 s later"
 fi
+
+[[ $had_state == true || ! -e $own_state ]] || fail "the preview used its real state folder, not the fixture's"
+[[ -d $fixture/rune-state ]] || fail "the preview kept no state in the fixture"
 
 kill "$preview_pid"
 gone() { ! kill -0 "$1" 2>/dev/null; }
