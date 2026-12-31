@@ -405,7 +405,9 @@ fn an_unconfirmed_request_outlives_its_efforts_row() {
         node(nodes, &receipt).is_some()
     });
     press(&mut rt, Key::Escape);
-    rt.update(|s, _| s.live.as_mut().unwrap().client.refresh_portfolio("local"));
+    rt.update(|s, _| {
+        let _ = s.live.as_mut().unwrap().client.refresh_portfolio("local");
+    });
     let session = target.key("session");
     pump(&mut rt, "the effort to go", |nodes| {
         node(nodes, &session).is_none()
