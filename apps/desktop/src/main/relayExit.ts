@@ -1,6 +1,9 @@
 import type { ChildProcess } from "node:child_process";
 
-/** The relay's exit code when an engine lock is held by a process that never listens and could not be stopped. */
+/**
+ * The relay's exit code for a stuck engine: a process that holds the engine lock, never listens and could not be
+ * stopped, or an engine that accepts connections and never answers.
+ */
 export const STUCK_OWNER_EXIT = 75;
 /** The relay's exit code when an older rex-effort service owns the socket. */
 export const FOREIGN_OWNER_EXIT = 78;

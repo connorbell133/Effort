@@ -138,6 +138,10 @@ pid when `lsof` is missing), and stops it only when its command line is an engin
 standard error and then starts an owner as usual. When the holder is another process, cannot be found or does not
 stop, the starter exits with code 75 and a line beginning `The Effort engine cannot start:` that names the lock, the
 socket and the holder. The desktop shows that line in place of its reads until an owner connects.
+A relay also exits with 75 when an owner accepts its connection and does not answer within 7 s: it hangs, whatever
+its version, and must be restarted. Code 78 is kept for an older service, which does answer, and for a damaged engine
+installation. An owner that closes the connection before it answers has ended: the relay exits with 1 and its client
+connects again.
 
 ## `rex-effort serve`: the engine, and one long-lived link to Rex
 
