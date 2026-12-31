@@ -3854,6 +3854,7 @@ mod send_outcomes;
 mod sidebar;
 mod sidebar_attention;
 mod start;
+mod upkeep_dialog;
 mod work_review;
 
 /// Workers `a` and `b` change the same file name; `a`'s first diff is answered only after `b`'s

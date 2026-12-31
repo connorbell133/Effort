@@ -1825,10 +1825,13 @@ pub fn archive_dialog(s: &Shell, p: &Palette, height: f32) -> Option<El> {
     } else {
         action_title.to_owned()
     };
-    if let Some(Err(refusal)) = request
-        .as_ref()
-        .filter(|r| !matches!(r, Err(archive::Refusal::Reading)))
-    {
+    // A plan with nothing to do already says so; only a plan with work it cannot apply is an alert.
+    let nothing = plan_count == 0 && matches!(action, Upkeep::Sweep | Upkeep::Retire);
+    if let Some(Err(refusal)) = request.as_ref().filter(|r| match r {
+        Err(archive::Refusal::Reading) => false,
+        Err(archive::Refusal::Empty) => !nothing,
+        _ => true,
+    }) {
         panel = panel.child(
             text(refusal.text())
                 .key(dialog_key(target, action, "stale"))
