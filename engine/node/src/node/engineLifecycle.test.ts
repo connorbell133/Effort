@@ -132,6 +132,20 @@ test("local start refuses an incompatible listener without spawning a second ser
   assert.equal(existsSync(join(dir, "serve.log")), false);
 });
 
+test("a listener that never answers is reported as stuck, not as another version", { timeout: 15_000 }, async t => {
+  const dir = mkdtempSync("/tmp/effort-engine-silent-");
+  const env = { HOME: dir, REX_EFFORT_HOME: dir, REX_EFFORT_STATE: dir, PATH: "/usr/bin:/bin" };
+  const silent = createServer(peer => { peer.resume(); peer.on("error", () => {}); });
+  silent.listen(join(dir, "serve.sock"));
+  await once(silent, "listening");
+  t.after(() => {
+    silent.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  await assert.rejects(run(process.execPath, [entry, "serve", "--connect"], { env, timeout: 12_000 }),
+    { code: 75, stderr: /did not identify itself/ });
+});
+
 /** A holder of serve.lock that never listens, as an owner from an older build left after SIGTERM. */
 async function holdLease(dir: string, script: string, args: string[], env: NodeJS.ProcessEnv) {
   const holder = spawn(process.execPath, [script, ...args], { env, stdio: ["ignore", "pipe", "inherit"] });
