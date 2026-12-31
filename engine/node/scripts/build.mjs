@@ -12,6 +12,15 @@ const integrationFiles = ["LICENSE", "rex", "skills", ".claude-plugin", "hooks",
 const args = process.argv.slice(2);
 const [desktopRelease] = args.filter(arg => arg !== "--engine-only");
 if (desktopRelease !== undefined && !/^\d+\.\d+\.\d+(?:[-+][\da-z.+-]{1,64})?$/i.test(desktopRelease)) throw Error("Invalid desktop release");
+/** The commit this is built from, `-dirty` when tracked files have uncommitted changes. None outside a Git checkout. */
+function sourceRevision() {
+  const git = (...args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  try {
+    return git("rev-parse", "HEAD") + (git("status", "--porcelain", "--untracked-files=no") ? "-dirty" : "");
+  } catch {
+    return undefined;
+  }
+}
 mkdirSync(stage, { recursive: false });
 try {
   for (const path of packageFiles) {
@@ -26,6 +35,7 @@ try {
   const manifest = {
     format: 1,
     desktopRelease,
+    sourceRevision: sourceRevision(),
     node: ">=24",
     executable: "bin/rex-effort-engine",
     resources: [...packageFiles, ...integrationFiles, "node_modules"],

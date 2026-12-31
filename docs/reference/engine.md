@@ -39,7 +39,8 @@ transcripts and locks keep their paths and formats. If the previous service owns
 using the new CLI. For a launchd installation run `rex-effort serve --install` from the new checkout.
 
 A standalone installation runs `bin/rex-effort-engine serve --daemon` from the engine artifact. The artifact's
-manifest identifies its runtime resources and Node version. A private relay and harness helpers use the same
+manifest identifies its runtime resources, Node version and the commit it was built from (`sourceRevision`, ending in
+`-dirty` when tracked files had uncommitted changes). A private relay and harness helpers use the same
 executable. The existing public CLI and launchd paths continue to work. [Engine installation](../../engine/node/README.md)
 
 Use `pnpm --dir engine/node build --engine-only` for the engine and its private helpers. It builds from the engine sources and declared Rex, hook and skill resources. The public CLI ships as a separate artifact.
@@ -209,7 +210,9 @@ the launch agent. [Service installation](#rex-effort-serve-the-engine-and-one-lo
 The bridge uses a typed client on the private, owner-only `serve.sock` connection. It discovers the protocol
 version and supported operation names through the existing `ping` and caches them while the Rex link is up. An earlier
 TypeScript service that returns the original ping result receives the original request format for its existing
-operations. An older client can still send that format to a current service. Direct HTTP and Electron callers
+operations. The result's `pid` and `build` name the running process: `build.release` is the desktop release it was
+packaged for and `build.revision` its commit, read once as it starts. An engine run from source has an empty `build`,
+and one released before this field has none. An older client can still send that format to a current service. Direct HTTP and Electron callers
 continue to use the named bridge methods and their existing caller and host checks.
 
 **[Private edits and note recovery](#private-edits-and-note-recovery)** are available only when the engine advertises them.

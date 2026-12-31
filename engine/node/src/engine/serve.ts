@@ -1,4 +1,5 @@
 import { connectionOwner } from "./connectionOwner.ts";
+import { engineBuild } from "./engineBuild.ts";
 import { withAudience } from "./audience.ts";
 import { projectFolders } from "./projectFolders.ts";
 import { itemAction, jump, sendKickoff } from "./boardActions.ts";
@@ -890,6 +891,7 @@ export class ServiceModel {
             .sort(),
           runtime: "typescript",
           implementation: "effort-node",
+          build: engineBuild,
           protocol: connectionCapabilities(),
           pid: process.pid,
         };

@@ -8,7 +8,7 @@ import { STATE_DIR } from "../adapters/effortPaths.ts";
 import { EngineError, engineRecord } from "../shared/engineProtocol.ts";
 import { UnknownDelivery } from "../shared/signalProtocol.ts";
 import { schema } from "./args.ts";
-import { engineResources } from "./core.ts";
+import { engineBuild, version } from "./engineBuild.ts";
 
 const outcomes = ["succeeded", "failed", "denied", "cancelled", "uncertain", "unknown"] as const;
 const origins = ["interactive", "automation", "unknown"] as const;
@@ -17,18 +17,9 @@ const filename = /^\d{4}-\d{2}-\d{2}\.jsonl$/;
 const maxBytes = 1024 * 1024;
 const retentionMs = 42 * 86_400_000;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
-const version = /^\d+\.\d+\.\d+(?:[-+][\da-z.+-]{1,64})?$/i;
 
-function packagedRelease(): string {
-  try {
-    const { desktopRelease } = JSON.parse(readFileSync(join(engineResources, "engine-artifact.json"), "utf8"));
-    if (typeof desktopRelease === "string" && version.test(desktopRelease)) return desktopRelease;
-  } catch {
-    // Source and standalone builds use the engine's own release.
-  }
-  return pkg.version;
-}
-const release = packagedRelease();
+// Source and standalone builds use the engine's own release.
+const release = engineBuild.release ?? pkg.version;
 
 export interface CommandOutcome {
   kind: "command";
