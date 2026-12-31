@@ -3695,6 +3695,7 @@ fn deliveries(s: &Shell, target: &Target, worker: &Worker, mut lane: El, p: &Pal
             );
         }
         let uncertain = !matches!(entry.state, State::Sending | State::Settled(_));
+        let blocked = s.dismiss_blocked(&entry.id);
         let mut meta = row()
             .key(status)
             .role("status")
@@ -3712,7 +3713,7 @@ fn deliveries(s: &Shell, target: &Target, worker: &Worker, mut lane: El, p: &Pal
             .pt(4.0)
             .pb(8.0)
             .child(
-                text(line)
+                text(blocked.map_or(line.clone(), |why| format!("{line} {why}")))
                     .font(XS)
                     .color(if uncertain { p.warning_fg } else { p.muted })
                     .wrap()
@@ -3731,23 +3732,26 @@ fn deliveries(s: &Shell, target: &Target, worker: &Worker, mut lane: El, p: &Pal
                     worker.name
                 )
             };
-            meta = meta.child(
-                small_button(
-                    item_key("delivery-dismiss", target, &entry.id),
-                    "Dismiss",
-                    if sent.is_some() {
-                        format!("{about} Its text returns to the composer if that is empty. Sends nothing.")
-                    } else {
-                        format!("{about} Sends nothing.")
-                    },
-                    None,
-                    p,
-                )
-                .on_press(move |s: &mut Shell, tx: &mut Tx| {
+            let what = if sent.is_some() {
+                format!("{about} Its text returns to the composer if that is empty. Sends nothing.")
+            } else {
+                format!("{about} Sends nothing.")
+            };
+            let dismiss = small_button(
+                item_key("delivery-dismiss", target, &entry.id),
+                "Dismiss",
+                blocked.map_or(what.clone(), |why| format!("{what} {why}")),
+                None,
+                p,
+            );
+            meta = meta.child(if blocked.is_some() {
+                dismiss.aria_disabled(true).opacity(0.64)
+            } else {
+                dismiss.on_press(move |s: &mut Shell, tx: &mut Tx| {
                     s.dismiss_delivery(&id);
                     tx.focus(composer.clone(), false);
-                }),
-            );
+                })
+            });
         }
         lane = lane.child(meta);
     }

@@ -214,6 +214,39 @@ fn a_refused_text_waits_beside_a_newer_draft() {
 }
 
 #[test]
+fn a_refused_text_is_not_dismissed_while_the_composer_holds_another() {
+    let hosts = Hosts::new("occupied");
+    let mut rt = hosts.open(offer(true));
+    hosts.set("local.mode", GONE);
+    send(&mut rt, "Ship it");
+    write(&mut rt, "local", "A newer thought");
+    noticed(&mut rt, "the refusal");
+    let key = keyed(&tree(&rt), "delivery-dismiss:")[0]["key"].clone();
+    let key = key.as_str().unwrap();
+    let button = node(&tree(&rt), key).unwrap();
+    let why = "Send or clear what is in the composer before dismissing this.";
+    assert!(button["description"].as_str().unwrap().ends_with(why));
+    assert!(element(&rt, key).disabled);
+    assert!(rt.elements().iter().any(|e| {
+        e.text
+            .as_deref()
+            .is_some_and(|t| t == format!("Not sent. {GONE} {why}"))
+    }));
+    // Nor by any other way to it.
+    let id = read(&mut rt, |s| s.operator.sent[0].id.clone());
+    rt.update(|s, _| s.dismiss_delivery(&id));
+    rt.frame(0.0);
+    assert_eq!(keyed(&tree(&rt), "pending:")[0]["name"], "Ship it");
+    assert_eq!(draft(&mut rt, "local"), "A newer thought");
+
+    write(&mut rt, "local", "");
+    assert!(!element(&rt, key).disabled);
+    dismiss(&mut rt);
+    assert_eq!(draft(&mut rt, "local"), "Ship it");
+    assert_eq!(hosts.sends("local"), 1);
+}
+
+#[test]
 fn an_unconfirmed_send_says_why_and_dismissing_returns_its_text_to_that_worker_only() {
     let hosts = Hosts::new("unconfirmed");
     // An owner from before `sendRefusals`: its error may follow a delivery.
