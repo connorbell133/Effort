@@ -863,7 +863,7 @@ fn sidebar_popup(s: &Shell, width: f32, p: &Palette) -> El {
         let selected_scope = s.sidebar_effective_scope();
         let activate = |row: El, scope: Scope, lead: bool| {
             row.on_press(move |s: &mut Shell, tx: &mut Tx| {
-                s.sidebar.scope = Some(scope.clone());
+                s.sidebar.choose_scope(scope.clone());
                 s.sidebar.search = TextEdit::default();
                 s.clear_worker_selection();
                 s.sidebar.scope_menu = false;

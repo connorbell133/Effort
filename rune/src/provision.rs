@@ -763,7 +763,7 @@ impl Shell {
                             // The just-created lead may not yet be in the refreshed
                             // portfolio. Scope the sidebar to the same confirmed
                             // project instead of keeping the project we left.
-                            self.sidebar.scope = Some(crate::sidebar::Scope::Project {
+                            self.sidebar.choose_scope(crate::sidebar::Scope::Project {
                                 host: host.clone(),
                                 key,
                             });

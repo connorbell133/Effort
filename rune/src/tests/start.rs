@@ -276,6 +276,39 @@ fn a_relaunch_returns_to_the_last_project_and_a_gone_one_falls_back() {
 }
 
 #[test]
+fn other_sessions_picked_again_after_a_relaunch_replaces_the_open_efforts_project() {
+    let dir = Dir::new("other");
+    std::fs::create_dir_all(dir.state()).unwrap();
+    let relay = dir.relay(json!({"portfolio": [
+        listed("Atlas", Some("/w/app"), 0),
+        listed("Loose", None, 0),
+    ]}));
+    let mut rt = launch(relay.clone(), &dir.state());
+    pump(&mut rt, "the projects", |n| {
+        node(n, "conversation-start").is_some()
+    });
+    act(&mut rt, "start-choose-project", Action::Click);
+    act(&mut rt, "sidebar-scope-other", Action::Click);
+    save(&mut rt);
+    drop(rt);
+
+    let mut rt = launch(relay, &dir.state());
+    pump(&mut rt, "the unassigned session", |n| {
+        node(n, "session:local:Loose").is_some()
+    });
+    rt.update(|s, tx| s.go(Selection::Open(Target::session("local", "Atlas")), tx));
+    rt.frame(0.0);
+    assert!(says(&rt, "project-scope").contains("Current: app"));
+    assert!(!has(&rt, "session:local:Loose"));
+
+    act(&mut rt, "project-scope", Action::Click);
+    act(&mut rt, "sidebar-scope-other", Action::Click);
+    assert!(says(&rt, "project-scope").contains("Current: Other sessions"));
+    assert!(has(&rt, "session:local:Loose"));
+    assert!(!has(&rt, "session:local:Atlas"));
+}
+
+#[test]
 fn a_link_opened_before_the_list_arrives_shows_its_own_project() {
     let dir = Dir::new("link");
     std::fs::create_dir_all(dir.state()).unwrap();

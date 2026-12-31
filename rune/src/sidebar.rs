@@ -223,6 +223,12 @@ impl Sort {
 }
 
 impl Sidebar {
+    /// Shows `scope` from now on, also when it is the one the last launch left.
+    pub fn choose_scope(&mut self, scope: Scope) {
+        self.scope = Some(scope);
+        self.restored = None;
+    }
+
     pub fn query(&self) -> String {
         self.search.text.trim().to_lowercase()
     }

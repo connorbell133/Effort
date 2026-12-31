@@ -312,7 +312,7 @@ impl Shell {
                         assign.dialog = None;
                         // The operator is still here: follow the effort to its new group.
                         if let Some(key) = receipt["effort"]["project"]["key"].as_str() {
-                            self.sidebar.scope = Some(Scope::Project {
+                            self.sidebar.choose_scope(Scope::Project {
                                 host: target.host.clone(),
                                 key: key.into(),
                             });
