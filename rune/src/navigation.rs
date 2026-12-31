@@ -145,7 +145,37 @@ impl Shell {
             tx.scroll_to_instant("sidebar-list", 0.0, y);
         }
         if let Some(key) = entry.focus {
-            tx.focus_when_shown(key, true);
+            tx.focus_when_shown(self.reachable_row(key), true);
+        }
+    }
+
+    /// A worker's row that the sidebar no longer lists, by its key, gives way to what holds it:
+    /// the fold it moved into (Completed), else its session's row.
+    fn reachable_row(&self, key: String) -> String {
+        let row = |s: &crate::model::Session, id: &str| {
+            crate::model::Target::worker(&s.host, &s.id, id).key("worker")
+        };
+        let shown = self.sidebar_sessions();
+        let Some(session) = shown.iter().find(|s| key.starts_with(&row(s, ""))) else {
+            return key;
+        };
+        let listed = self.sidebar_result_targets();
+        if listed.iter().any(|target| target.key("worker") == key) {
+            return key;
+        }
+        let own = crate::model::Target::session(&session.host, &session.id);
+        let (_, rest) = self.sidebar_worker_rows(session);
+        let folded = rest.iter().any(|worker| row(session, &worker.id) == key);
+        if folded
+            && listed.contains(&own)
+            && self.sidebar.bursts_open(session)
+            && self
+                .history
+                .folder_open(&own.key("session"), self.live.is_some())
+        {
+            own.key("bursts-rest")
+        } else {
+            own.key("session")
         }
     }
 

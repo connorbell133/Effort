@@ -142,12 +142,17 @@ impl Upgrade {
             ),
             Self::Install => format!(
                 "This Effort is too old for the preview. Install the Effort build {}.",
-                match PREVIEW_REVISION {
-                    Some(revision) => format!("from commit {}", short(revision)),
-                    None => "from the same commit as this preview".into(),
-                }
+                matching_build()
             ),
         }
+    }
+}
+
+/// Which Effort build goes with this preview, after "the Effort build".
+pub fn matching_build() -> String {
+    match PREVIEW_REVISION {
+        Some(revision) => format!("from commit {}", short(revision)),
+        None => "from the same commit as this preview".into(),
     }
 }
 

@@ -21,6 +21,8 @@ use crate::{Panel, Shell};
 
 pub struct Live {
     pub client: Client,
+    /// Set when the local relay is the installed Effort's, looked for again on Retry.
+    pub(crate) installed: Option<Waker>,
     pub(crate) connection_editor: Option<crate::settings::connection_editor::EditorState>,
     /// Only this device's configured peer relays. Staged overrides have no saved route here.
     pub connections: Option<BTreeMap<String, ConnectionStatus>>,
@@ -202,6 +204,7 @@ impl Shell {
             .collect();
         let live = self.live.get_or_insert_with(|| Live {
             client: Client::connect(Vec::new(), || {}),
+            installed: None,
             connections: None,
             saved_connections: None,
             connection_editor: None,
@@ -278,6 +281,7 @@ impl Shell {
         self.notes.set_prefs(notify);
         self.live = Some(Live {
             client,
+            installed: None,
             connections: None,
             saved_connections: None,
             connection_editor: None,
@@ -572,6 +576,20 @@ impl Shell {
         self.apply(updates);
     }
 
+    /// Retry on This Mac's engine: another relay at once, to the Effort installed now. A window
+    /// that found none at launch gets the installed app's helpers with it.
+    pub fn reconnect_local(&mut self) {
+        let Some(live) = &mut self.live else { return };
+        let argv = live.installed.clone().map(|wake| {
+            let owner = crate::engine::transport::installed_relay();
+            self.use_installed_helpers(&owner, wake);
+            owner
+        });
+        let Some(live) = &mut self.live else { return };
+        let updates = live.client.reconnect_local(argv);
+        self.apply(updates);
+    }
+
     /// Retry on a host's list that could not be read.
     pub fn retry_list(&mut self, host: &str) {
         let Some(live) = &mut self.live else { return };
@@ -744,9 +762,11 @@ impl Shell {
             self.settings_update(update);
         }
         let before = self.open_worker_state();
+        let closed = self.nav.closed_selection().map(|(t, _)| t.clone());
         let Some(live) = &mut self.live else { return };
         let inboxes = notes::inboxes(&updates);
         live.apply(&mut self.nav, updates);
+        let resumed = closed.filter(|t| self.nav.open_target() == Some(t));
         self.retire_batch_follow_up();
         self.settings_follow_efforts();
         // A board or host change for the open worker: its changes may be different now.
@@ -816,6 +836,11 @@ impl Shell {
         self.visit_open();
         self.notify(&inboxes);
         self.update_badge();
+        // The worker came back under its ID: what it did meanwhile is read as when it is opened.
+        if let Some(target) = resumed {
+            self.drafts.entry(target.clone()).or_default();
+            self.read_selection(target);
+        }
     }
 
     /// `ChatView`: looking at a worker reads its reports, also those that arrive while it is
@@ -885,6 +910,7 @@ impl Live {
                         editor.peer_setup_disconnected(&host, &mut self.client);
                     }
                     nav.sessions.retain(|session| session.host != host);
+                    nav.closed.retain(|target, _| target.host != host);
                     self.transcripts.retain(|target, _| target.host != host);
                     self.transcript_pages
                         .retain(|target, _| target.host != host);
@@ -1012,6 +1038,12 @@ impl Live {
                             },
                         })
                         .collect();
+                    if let Some(open) = nav.open_target().filter(|t| t.host == host)
+                        && !fresh.iter().any(|s| s.id == open.session)
+                    {
+                        let session = open.session.clone();
+                        nav.keep_closing(&host, &session, |_| false);
+                    }
                     nav.sessions.retain(|s| s.host != host);
                     nav.sessions.extend(fresh);
                 }
@@ -1034,6 +1066,17 @@ impl Live {
                     } else {
                         self.action_boards.remove(&effort);
                     }
+                    nav.keep_closing(&host, &session, |id| {
+                        rows.workers.iter().any(|row| row.id == id)
+                    });
+                    nav.closed.retain(|t, _| {
+                        t.host != host
+                            || t.session != session
+                            || !rows
+                                .workers
+                                .iter()
+                                .any(|row| Some(&row.id) == t.worker.as_ref())
+                    });
                     let workers = rows
                         .workers
                         .into_iter()
@@ -1069,6 +1112,10 @@ impl Live {
                     messages,
                     page,
                 } => {
+                    // A closed worker's owner may have nothing recorded: what was read stays.
+                    if messages.is_empty() && nav.closed.contains_key(&target) {
+                        continue;
+                    }
                     let session = nav.session(&target.host, &target.session);
                     let lines = messages.into_iter().map(|m| line(m, session)).collect();
                     self.transcript_pages.insert(target.clone(), page);
@@ -1114,6 +1161,8 @@ impl Live {
                     if code == "ambiguous_session"
                         && let Read::Board { session } = &read
                     {
+                        nav.closed
+                            .retain(|t, _| t.host != host || t.session != *session);
                         self.transcripts
                             .retain(|t, _| t.host != host || t.session != *session);
                         // The projected transcript and action snapshots added by the row renderer
@@ -1176,6 +1225,8 @@ impl Live {
             .find(|w| Some(&w.id) == target.worker.as_ref());
         if let Some(worker) = worker {
             worker.output.clone_from(&lines);
+        } else if let Some(closed) = nav.closed.get_mut(&target) {
+            closed.worker.output.clone_from(&lines);
         }
         self.transcripts.insert(target, lines);
     }

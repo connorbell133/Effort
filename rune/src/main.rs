@@ -2,6 +2,7 @@
 
 mod archived_chat;
 mod changes;
+mod closed_worker;
 mod code_block;
 mod components;
 mod composer;
@@ -21,6 +22,7 @@ mod provision;
 mod route;
 mod settings;
 mod sidebar;
+mod start;
 mod terminal;
 mod theme;
 mod tool_rows;
@@ -331,6 +333,22 @@ impl Shell {
     }
 }
 
+impl Shell {
+    /// What the installed Effort app runs for this window besides the engine.
+    fn use_installed_helpers(&mut self, owner: &[String], wake: rune::Waker) {
+        self.terminal.core.helper =
+            engine::transport::terminal_helper().map(|argv| terminal::core::Helper {
+                argv,
+                owner: Some(owner.to_vec()),
+            });
+        self.open_rex.enable(
+            engine::transport::worker_actions_helper(),
+            owner.to_vec(),
+            wake,
+        );
+    }
+}
+
 fn shell() -> AppSpec<Shell> {
     AppSpec {
         // `--scene observed` starts from the trace's board observations, for scripted checks.
@@ -375,18 +393,10 @@ fn shell() -> AppSpec<Shell> {
                 let staged_names: Vec<_> = staged.iter().map(|(host, _)| host.clone()).collect();
                 hosts.extend(staged);
                 s.terminal.core.wake = Some(wake.clone());
-                s.terminal.core.helper =
-                    engine::transport::terminal_helper().map(|argv| terminal::core::Helper {
-                        argv,
-                        owner: Some(owner.clone()),
-                    });
-                s.open_rex.enable(
-                    engine::transport::worker_actions_helper(),
-                    owner,
-                    wake.clone(),
-                );
-                s.connect(hosts, wake);
+                s.use_installed_helpers(&owner, wake.clone());
+                s.connect(hosts, wake.clone());
                 if let Some(live) = &mut s.live {
+                    live.installed = Some(wake);
                     if let Some(launcher) = launcher {
                         live.connection_editor = Some(Default::default());
                         live.client.manage_peers(

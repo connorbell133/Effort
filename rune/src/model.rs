@@ -3,7 +3,7 @@
 //! Pure and toolkit-free. The engine owns identity; this module only resolves a
 //! host-qualified [`Target`] against what the board reported and never matches by name.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 #[path = "model/transcript_tool.rs"]
@@ -400,6 +400,16 @@ pub struct Navigator {
     pub selection: Selection,
     /// Hosts whose engine answers but cannot reach Rex: their sessions are as last observed.
     pub rex_down: HashSet<String>,
+    /// Workers that left their host's Board while open here, as they last were. Each is dropped
+    /// when its ID is listed again.
+    pub closed: HashMap<Target, Closed>,
+}
+
+/// A worker that closed while it was read, and its session as last listed (without workers).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Closed {
+    pub session: Session,
+    pub worker: Worker,
 }
 
 impl Navigator {
@@ -409,6 +419,7 @@ impl Navigator {
             sessions,
             selection: Selection::None,
             rex_down: HashSet::new(),
+            closed: HashMap::new(),
         }
     }
 
@@ -478,6 +489,52 @@ impl Navigator {
         };
     }
 
+    /// The open worker is about to leave `session`: keeps what is shown of it. Called before the
+    /// rows that no longer name it replace those that do.
+    pub fn keep_closing(&mut self, host: &str, session: &str, still: impl Fn(&str) -> bool) {
+        let Some(target) = self
+            .open_target()
+            .filter(|t| t.host == host && t.session == session)
+            .filter(|t| t.worker.as_deref().is_some_and(|id| !still(id)))
+            .cloned()
+        else {
+            return;
+        };
+        let (Some(session), Some(worker)) =
+            (self.session(host, session), self.worker(&target).cloned())
+        else {
+            return;
+        };
+        let session = Session {
+            workers: vec![],
+            inbox: vec![],
+            host: session.host.clone(),
+            id: session.id.clone(),
+            name: session.name.clone(),
+            label: session.label.clone(),
+            kind: session.kind,
+        };
+        self.closed.insert(target, Closed { session, worker });
+    }
+
+    /// The selected worker, when it closed while it was open here.
+    pub fn closed_selection(&self) -> Option<(&Target, &Closed)> {
+        match &self.selection {
+            Selection::Unresolved(target, _) => Some((target, self.closed.get(target)?)),
+            _ => None,
+        }
+    }
+
+    /// The worker whose conversation is on screen, closed or not.
+    pub fn read_worker(&self, target: &Target) -> Option<&Worker> {
+        match self.closed_selection() {
+            Some((shown, closed)) if shown == target => Some(&closed.worker),
+            _ => self
+                .worker(target)
+                .filter(|_| self.open_target() == Some(target)),
+        }
+    }
+
     pub fn open_target(&self) -> Option<&Target> {
         match &self.selection {
             Selection::Open(target) => Some(target),
@@ -503,7 +560,15 @@ impl Navigator {
                     w.state.as_str()
                 }
             }),
-            Selection::Unresolved(_, error) => Some(error.code()),
+            // Its host's state still comes first, as for an open worker.
+            Selection::Unresolved(target, error) => Some(match error {
+                LinkError::WorkerNotFound | LinkError::SessionNotFound
+                    if self.closed.contains_key(target) =>
+                {
+                    "closed"
+                }
+                error => error.code(),
+            }),
         }
     }
 
