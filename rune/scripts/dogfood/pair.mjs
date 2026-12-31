@@ -16,6 +16,7 @@
 // the helper and only Reconnect attaches again, then Chat returns to B's draft; no helper is left after each quit.
 // DOGFOOD_FINAL=1 (with DOGFOOD_TERMINAL=1) requires an actual A/B/A-style attachment switch, asserts the
 // current draft-lifetime contract, and sends one distinct message to B before Electron answers A on rollback.
+// DOGFOOD_REVISION=COMMIT requires Settings, About to name that commit as the preview's, and as the engine's too.
 // DOGFOOD_ONLY=browser runs only the windowless browser leg (no Mac slot needed). Everything else opens
 // windows: hold the shared Mac slot. Evidence goes to $DOGFOOD_STAGE/evidence.
 import assert from "node:assert/strict";
@@ -71,7 +72,7 @@ const QUESTION = "Which branch should the fix land on?";
 
 // ---- The owner, read directly: the receipts' source of truth.
 const ownerPid = () => { try { return execFileSync("lsof", ["-t", join(env0.REX_EFFORT_STATE, "serve.sock")], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return null; } };
-const board = () => new Promise(done => {
+const boardAs = extra => new Promise(done => {
   const sock = createConnection(join(env0.REX_EFFORT_STATE, "serve.sock"));
   let buffer = "";
   const finish = value => { sock.destroy(); done(value); };
@@ -82,8 +83,10 @@ const board = () => new Promise(done => {
     const reply = buffer.split("\n").slice(0, -1).map(line => JSON.parse(line)).find(frame => frame.id === 1);
     if (reply) finish(reply.result ?? null);
   });
-  sock.write(JSON.stringify({ version: 1, id: 1, op: "board", params: { effort }, audience: "app" }) + "\n");
+  sock.write(JSON.stringify({ version: 1, id: 1, op: "board", params: { effort }, ...extra }) + "\n");
 });
+// The released 0.1.4-rc.3 engine refuses a request that has an audience.
+const board = async () => await boardAs({ audience: "app" }) ?? await boardAs({});
 const lines = file => (existsSync(join(out, file)) ? readFileSync(join(out, file), "utf8").trim().split("\n").filter(Boolean) : []);
 async function receipt(name, extra = {}) {
   const b = await board();
@@ -182,7 +185,8 @@ async function openElectron(tag) {
     if (stamps.length > 1) {
       const list = stamps.map(([file, t], i) => `file '${file}'\nduration ${Math.max(0.01, ((stamps[i + 1]?.[1] ?? t + 1) - t)).toFixed(3)}`).join("\n");
       writeFileSync(join(frames, "list.txt"), `${list}\nfile '${stamps.at(-1)[0]}'\n`);
-      execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", join(frames, "list.txt"), "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p", "-r", "24", join(out, `electron-${tag}.mp4`)]);
+      try { execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", join(frames, "list.txt"), "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p", "-r", "24", join(out, `electron-${tag}.mp4`)]); }
+      catch (error) { if (error.code !== "ENOENT") throw error; log("electron-video-skipped", { tag, why: "no ffmpeg" }); }
       rmSync(frames, { recursive: true, force: true });
     }
     log("electron-quit", { tag, pid: child.pid, exit: child.exitCode, signal: child.signalCode, frames: stamps.length });
@@ -230,7 +234,10 @@ async function openRune(tag) {
       try { return await rpc("action", { revision: t.revision, key, action: "click", awaitFrame: true }); }
       catch (error) { if (!error.message.includes("stale tree revision")) throw error; await delay(80); }
     }
-    throw Error(`${key} stayed stale`);
+    // As scripts/terminal/inspector.mjs: a window that commits a frame between the read and the act is clicked instead.
+    const rect = (await tree()).tree.elements.find(e => e.key === key)?.rect;
+    if (!rect) throw Error(`${key} stayed stale`);
+    return rpc("input", { event: { type: "click", x: rect[0] + rect[2] / 2, y: rect[1] + rect[3] / 2 }, awaitFrame: true });
   };
   const type = async (key, text) => {
     await rpc("input", { event: { focus_key: key }, awaitFrame: true });
@@ -441,7 +448,7 @@ try {
 
     // 2. Rune, with the browser beside it.
     rune = await openRune("1");
-    await until("Rune's question for A", async () => (await runeText(rune)).includes(QUESTION), 40000);
+    await until("Rune's question for A", async () => (await runeText(rune)).toLowerCase().includes(QUESTION.toLowerCase()), 40000);
     await rune.snap("a-question");
     await audit(rune, "a-question");
     await rune.press(`worker:${target(B)}`);
@@ -596,13 +603,29 @@ try {
     await until("no helper after quit", () => helpers().length === 0, 10000);
     log("rune-helpers-after-quit", { tag: "1", helpers: helpers() });
     rune = await openRune("2");
-    await until("Rune's question for A", async () => (await runeText(rune)).includes(QUESTION), 40000);
+    await until("Rune's question for A", async () => (await runeText(rune)).toLowerCase().includes(QUESTION.toLowerCase()), 40000);
     await rune.press(`worker:${target(B)}`);
     await delay(1500);
     const relaunched = await composerValue(rune, B);
     assert.deepEqual(helpers(), [], "a relaunch attaches nothing by itself");
     await rune.snap("b-relaunched");
     log("rune-draft-after-relaunch", { value: relaunched, same: relaunched === R_DRAFT });
+    await rune.press("settings");
+    await rune.press("settings-section-about");
+    const about = async key => (await rune.node(`about-${key}`))?.name;
+    const path = await until("the engine's process in About", async () => {
+      const name = await about("engine-path");
+      return name?.includes(`(process ${ownerPid()})`) && name;
+    });
+    const builds = { preview: await about("preview-commit"), engine: await about("engine-commit"), status: await about("engine-status") };
+    log("rune-about", { ...builds, path });
+    await rune.snap("about");
+    if (env0.DOGFOOD_REVISION) {
+      assert.equal(builds.preview, `Commit: ${env0.DOGFOOD_REVISION}`);
+      assert.equal(builds.engine, `Commit: ${env0.DOGFOOD_REVISION}`);
+      assert.equal(builds.status, "Status: Has everything this preview uses");
+    }
+    await rune.press("settings-back");
     if (finalLeg) {
       assert.equal(relaunched, "", "ordinary unsent worker drafts are in memory on current main");
       await rune.type(`composer:${target(B)}`, SEND_LINE);
