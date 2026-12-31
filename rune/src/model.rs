@@ -81,6 +81,15 @@ pub(crate) fn encode_key(purpose: &str, ids: impl IntoIterator<Item = impl AsRef
     key
 }
 
+/// `effortKey`: the engine treats effort names that differ only in case and separators as one.
+pub fn effort_key(name: &str) -> String {
+    name.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
+        .to_ascii_lowercase()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HostState {
     Available,

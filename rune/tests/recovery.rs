@@ -1384,6 +1384,48 @@ fn peer_project_launch_recovers_only_on_the_original_owner_without_replay() {
 }
 
 #[test]
+fn an_unconfirmed_lead_guards_its_project_whatever_the_connection_or_journal_format() {
+    let journal = Journal::new("project-guard");
+    let open = "project.lead.open";
+    let mut reads = Reads::new(["studio".into()]);
+    reads.use_journal(journal.0.clone()).unwrap();
+    connect_project(&mut reads, &"a".repeat(64), true);
+    let id = reads.submit("studio", open, remote_folder()).unwrap();
+    sent(&mut reads);
+    reads.closed("studio");
+
+    // The connection's address was edited: the same host and project, another owner token.
+    connect_project(&mut reads, &"b".repeat(64), true);
+    let mut other_folder = remote_folder();
+    other_folder["checkout"] = "/fixture".into();
+    assert_eq!(
+        reads.submit("studio", open, other_folder.clone()),
+        Err(Rejected::Unconfirmed(id.clone()))
+    );
+    drop(reads);
+
+    // A journal from before the project was kept still loads, and still stops its exact repeat.
+    let mut records: Value = serde_json::from_str(&journal.text()).unwrap();
+    let params = records[0]["params"].as_object_mut().unwrap();
+    assert!(params.remove("expectedProject").is_some());
+    fs::write(&journal.0, records.to_string()).unwrap();
+    let mut reads = Reads::new(["studio".into()]);
+    reads.use_journal(journal.0.clone()).unwrap();
+    connect_project(&mut reads, &"a".repeat(64), true);
+    assert_eq!(
+        reads.submit("studio", open, remote_folder()),
+        Err(Rejected::Unconfirmed(id.clone()))
+    );
+    // That repeat proved which project it was for, so its other folders are guarded as well.
+    assert!(journal.text().contains("expectedProject"));
+    assert_eq!(
+        reads.submit("studio", open, other_folder),
+        Err(Rejected::Unconfirmed(id))
+    );
+    assert!(sent(&mut reads).is_empty());
+}
+
+#[test]
 fn pending_remote_project_write_cannot_cross_a_reconnection() {
     use engine::recovery::Store;
     let journal = Journal::new("project-held");

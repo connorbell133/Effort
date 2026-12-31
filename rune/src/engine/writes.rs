@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
-use crate::model::Target;
+use crate::model::{Target, effort_key};
 
 use super::recovery::{self, Class, Journal, Persisted, Rejected, State, Store, Submission};
 use super::{HostStatus, Link, Reads, Update, run_window};
@@ -269,7 +269,7 @@ impl Reads {
             })
         });
         let dedup = run_dedup.as_ref().unwrap_or(&params);
-        if let Some(open) = journal.entries.iter().find(|e| {
+        if let Some(open) = journal.entries.iter().position(|e| {
             !e.state.finished()
                 && (e.digest == recovery::digest(&e.id, host, op, dedup)
                     || run.as_ref().is_some_and(|(fence, _)| {
@@ -284,15 +284,33 @@ impl Reads {
                         && e.host == host
                         && inspect["effort"].is_string()
                         && e.params["effort"] == inspect["effort"])
-                    // One owner project, whichever of its folders was chosen: a second request
-                    // would ask for a replacement while the first is unconfirmed.
+                    // One owner project, whichever of its folders was chosen, or one effort
+                    // name: a second request would ask for a replacement while the first is
+                    // unconfirmed. A re-addressed peer does not make it another project.
                     || (op == OPEN_LEAD
                         && e.op == op
                         && e.host == host
                         && inspect["expectedProject"].is_string()
-                        && e.params == inspect))
+                        && e.params["expectedProject"] == inspect["expectedProject"])
+                    || (op == "effort.create"
+                        && e.op == op
+                        && e.host == host
+                        && matches!(
+                            (e.params["name"].as_str(), inspect["name"].as_str()),
+                            (Some(a), Some(b)) if effort_key(a) == effort_key(b)
+                        )))
         }) {
-            return Err(Rejected::Unconfirmed(open.id.clone()));
+            let id = journal.entries[open].id.clone();
+            // An entry from before the project was journaled: the same inputs identify it.
+            if op == OPEN_LEAD
+                && inspect["expectedProject"].is_string()
+                && journal.entries[open].params["expectedProject"].is_null()
+            {
+                journal.entries[open].params["expectedProject"] =
+                    inspect["expectedProject"].clone();
+                let _ = journal.persist();
+            }
+            return Err(Rejected::Unconfirmed(id));
         }
         let id = recovery::new_id().map_err(|_| not_sent("journal_failed"))?;
         let run_scope = run.map(|(fence, owner)| {
