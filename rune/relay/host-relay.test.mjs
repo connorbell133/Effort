@@ -248,6 +248,10 @@ test("only the bridge's positive answer is delivered; everything else is reporte
     const reply = await send(text);
     assert.deepEqual([reply.code, reply.result], ["host_failed", undefined], text);
   }
+  // The owner's own reason arrives in its words, and still is not a refusal: its bridge does not say which it was.
+  studio.state.send = Object.assign(Error("The block is no longer in Atlas."), { name: "EngineError", code: "operation_failed" });
+  assert.deepEqual(await send("reason").then(({ code, error }) => [code, error]), ["host_failed", "The block is no longer in Atlas."]);
+  assert.equal(a.logs.some(line => line.includes("no longer in Atlas")), false);
   // Refused before the engine, by the bridge's input check or the engine's: known not to have run.
   assert.equal((await a.ask("block.send", { effort: "Atlas", block: "not a block", text: "x" })).code, "invalid_request");
   studio.state.send = Object.assign(Error("no such field"), { name: "EngineError", code: "invalid_request" });
@@ -262,7 +266,7 @@ test("only the bridge's positive answer is delivered; everything else is reporte
   void send("lost");
   await a.gone;
 
-  assert.deepEqual(sends(studio).map(call => call[3]), ["delivered", "unknown", "timeout", "busy", "invalid", "lost"]);
+  assert.deepEqual(sends(studio).map(call => call[3]), ["delivered", "unknown", "timeout", "busy", "reason", "invalid", "lost"]);
   assert.equal(a.frames.filter(f => f.result?.status === "delivered").length, 1);
   assert.equal(JSON.stringify([a.frames, a.logs]).includes(studio.password), false);
 });
@@ -311,11 +315,12 @@ test("a verdict reaches its own host's reviewAction once, as shown, and only a b
   for (const [answer, code] of [
     [{ status: "delivered" }, "host_failed"],
     [PENDING, "unavailable"],
-    [Object.assign(Error("lost"), { name: "EngineError", code: "timeout" }), "host_failed"],
+    [Error("Worker A's checkout changed. Check the Board and try again."), "host_failed"],
   ]) {
     outcome = answer;
     const reply = await verdict("verdict.accept");
     assert.deepEqual([reply.code, reply.result], [code, undefined]);
+    if (answer instanceof Error) assert.equal(reply.error, answer.message);
   }
   assert.equal(studio.calls.filter(([m]) => m === "reviewAction").length, 4);
 });

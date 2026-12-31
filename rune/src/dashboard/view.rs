@@ -9,9 +9,10 @@ use super::map::{self, AgentState, Lane, Origin, RowKind, Trouble};
 use super::metrics::{ago, metrics};
 use super::{Upkeep, archive, upkeeps};
 use crate::Shell;
-use crate::model::{Session, SessionKind, Status, Target, item_key};
+use crate::model::{InboxKind, Session, SessionKind, Status, Target, item_key};
 use crate::theme::{self, Palette, SM, SM_MEDIUM, XS, XS_MEDIUM};
 use crate::view::{UNAVAILABLE, small_button, status_dot};
+use crate::work_review::Place;
 
 #[cfg(test)]
 pub use super::metrics::grid_columns;
@@ -484,6 +485,32 @@ pub fn page(s: &Shell, target: &Target, session: &Session, window: f32, p: &Pale
                 .mx(16.0),
         );
     }
+    if session.kind == SessionKind::Effort
+        && let Some(why) = s.burst_profiles_problem(target)
+    {
+        let again = target.clone();
+        let retry = small_button(
+            target.key("dashboard-burst-retry"),
+            "Retry",
+            format!(
+                "Read the burst profiles of {} on host {} again.",
+                session.name, session.host
+            ),
+            None,
+            p,
+        )
+        .on_press(move |s: &mut Shell, _: &mut Tx| s.retry_burst_profiles(&again));
+        body = body.child(
+            crate::components::load_error(
+                target.key("dashboard-burst-unavailable"),
+                "Burst is unavailable".into(),
+                why.into(),
+                Some(retry),
+                p,
+            )
+            .mx(16.0),
+        );
+    }
     let listing = s.dashboard.listing(target);
     if let Some(project) = listing.filter(|l| l.project.is_some()) {
         // `SettingsRow`: the project's name, then a way to its page, which Rune does not have yet.
@@ -564,6 +591,7 @@ pub fn page(s: &Shell, target: &Target, session: &Session, window: f32, p: &Pale
                 );
             }
             body = body.child(needs_you(target, home, p));
+            body = body.children(unread_reports(s, target, session, p));
             body = body.child(blocks(s, target, home, p));
             if home.checkouts.is_some() {
                 body = body.child(checkout_map(s, target, p));
@@ -727,6 +755,39 @@ fn needs_you(target: &Target, home: &super::home::Home, p: &Palette) -> El {
         );
     }
     out.child(group(items, p))
+}
+
+/// `InboxSection` with `reports`: the completion reports not read on this Mac, each with the
+/// Inbox's actions and its verdict. A verdict left unconfirmed shows here too once its report is
+/// gone. Nothing to judge draws no section.
+fn unread_reports(s: &Shell, target: &Target, session: &Session, p: &Palette) -> Option<El> {
+    let reports: Vec<_> = session
+        .inbox
+        .iter()
+        .filter(|item| item.kind == InboxKind::Done && !s.operator.is_read(session, item))
+        .collect();
+    let rows: Vec<_> = crate::work_review::orphans(s, session, &reports, Place::Dashboard, p)
+        .into_iter()
+        .map(|row| row.pb(6.0))
+        .chain(
+            reports
+                .iter()
+                .map(|item| crate::view::inbox_item(s, session, item, Place::Dashboard, p)),
+        )
+        .collect();
+    if rows.is_empty() {
+        return None;
+    }
+    Some(
+        section(
+            target.key("dashboard-unread-reports"),
+            "Unread reports",
+            None,
+            p,
+        )
+        .label(format!("Unread reports, {}", reports.len()))
+        .child(group(rows, p)),
+    )
 }
 
 /// `SettingsGroup` (grouped, divided): `rounded-xl border border-border/60 bg-card/40`, each row

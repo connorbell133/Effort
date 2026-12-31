@@ -40,6 +40,17 @@ test("the main send handler types into the exact OpenCode lead and presses Enter
   }
 });
 
+test("only an error before the input is attempted says nothing was sent", async () => {
+  const unlocked = { mark: async () => true, release: () => { throw Error("The lock file is gone."); } };
+  // Released after the text was typed: the send may have landed, so it is not a refusal.
+  const typed = fixture({ lockWork: async () => unlocked });
+  await assert.rejects(typed.send(effort, block, text, target), { name: "UnknownDelivery" });
+  assert.equal(typed.commands.length, 2);
+  const locked = fixture({ lockWork: async () => { throw Error("The block is no longer in Atlas."); } });
+  await assert.rejects(locked.send(effort, block, text, target), { name: "Error", message: "The block is no longer in Atlas." });
+  assert.deepEqual(locked.commands, []);
+});
+
 test("a stale, unowned or differently occupied terminal rejects before either Rex command", async () => {
   const valid = { project_lead: { block } };
   for (const state of [

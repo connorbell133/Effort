@@ -25,15 +25,17 @@ def say(frame):
     sys.stdout.write(json.dumps(frame) + "\n")
     sys.stdout.flush()
 def drive():
-    while True:
-        with open(pipe) as lines:
-            for line in lines:
-                step = json.loads(line)
-                replies.update(step.get("replies", {}))
-                for frame in step.get("say", []):
-                    say(frame)
-                if step.get("exit"):
-                    os._exit(0)
+    # Its own writer too, so the pipe never ends between two steps.
+    with os.fdopen(os.open(pipe, os.O_RDWR), "rb", buffering=0) as lines:
+        for line in lines:
+            step = json.loads(line)
+            replies.update(step.get("replies", {}))
+            for frame in step.get("say", []):
+                say(frame)
+            with open(pipe + ".steps", "a") as out:
+                out.write(".")
+            if step.get("exit"):
+                os._exit(0)
 threading.Thread(target=drive, daemon=True).start()
 say({"version": 1, "engine": "typescript", "link": "up"})
 for line in sys.stdin:
@@ -77,11 +79,22 @@ impl Owner {
 
     /// Hands the relay one step; it has the step when this returns.
     fn step(&self, step: Value) {
+        let steps = self.pipe.with_extension("steps");
+        let taken = || std::fs::metadata(&steps).map_or(0, |file| file.len());
+        let before = taken();
         let mut pipe = std::fs::OpenOptions::new()
             .write(true)
             .open(&self.pipe)
             .unwrap();
         writeln!(pipe, "{step}").unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while taken() == before {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the relay took {step}"
+            );
+            std::thread::yield_now();
+        }
     }
 
     fn say(&self, frame: Value) {
@@ -541,4 +554,61 @@ fn a_question_counts_and_notifies_once_while_the_board_cannot_be_read() {
         [a()],
         "it notifies once"
     );
+}
+
+#[test]
+fn a_failed_profile_read_says_why_burst_is_off_and_can_be_read_again() {
+    let mut rt = super::window_sized((1280.0, 800.0));
+    let mut first = replies();
+    first["offers"] = json!([
+        "portfolio",
+        "board",
+        "transcript.slice",
+        "profiles",
+        "burst.check",
+        "burst.create"
+    ]);
+    let owner = Owner::start(&mut rt, "profiles", first);
+    let atlas = Target::session("local", "Atlas");
+    until(&mut rt, "Atlas", |s| s.nav.worker(&a()).is_some());
+    rt.update(|s, tx| s.open(atlas.clone(), tx));
+    let (why, burst) = (
+        atlas.key("dashboard-burst-unavailable"),
+        atlas.key("dashboard-burst"),
+    );
+    pump(&mut rt, "the reason", |n| node(n, &why).is_some());
+    let nodes = tree(&rt);
+    let said = node(&nodes, &why).unwrap();
+    assert_eq!(said["name"], "Burst is unavailable");
+    assert_eq!(
+        said["description"],
+        "The owner could not read burst profiles."
+    );
+    let drawn = |rt: &Runtime<Shell>| {
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("The owner could not read burst profiles."))
+    };
+    assert!(drawn(&rt), "seen, not only described");
+    assert!(!clickable(&node(&nodes, &burst).unwrap()));
+    assert_eq!(
+        owner.asked("profiles"),
+        1,
+        "it does not ask again by itself"
+    );
+
+    // An empty list is no better, and says so.
+    owner.step(json!({"replies": {"profiles": []}}));
+    act(&mut rt, &atlas.key("dashboard-burst-retry"), Action::Click);
+    pump(&mut rt, "no profiles", |n| {
+        node(n, &why)
+            .is_some_and(|w| w["description"] == "The owner has no available burst profiles.")
+    });
+    owner.step(json!({"replies": {"profiles": [
+        {"name": "backend", "agent": "codex", "default": true, "until": "report", "place": "worktree"}]}}));
+    act(&mut rt, &atlas.key("dashboard-burst-retry"), Action::Click);
+    pump(&mut rt, "Burst", |n| {
+        node(n, &burst).is_some_and(|b| clickable(&b))
+    });
+    assert!(node(&tree(&rt), &why).is_none());
 }

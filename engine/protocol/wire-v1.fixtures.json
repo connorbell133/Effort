@@ -35,6 +35,7 @@
           ],
           "traceContext": "w3c",
           "upkeepFinishedOnly": true,
+          "sendRefusals": true,
           "audiences": [
             "app"
           ]

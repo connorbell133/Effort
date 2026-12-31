@@ -220,6 +220,20 @@ pub struct Submission {
     pub state: State,
 }
 
+impl Submission {
+    /// The owner's own words on a write that failed, as one sentence. For display only: what a
+    /// failure means comes from its code, never from this text.
+    pub fn reason(&self) -> Option<String> {
+        let said = self.evidence.as_ref()?.as_str()?.trim();
+        let end = if said.ends_with(['.', '!', '?']) {
+            ""
+        } else {
+            "."
+        };
+        (!said.is_empty()).then(|| format!("{said}{end}"))
+    }
+}
+
 /// Why nothing was dispatched.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Rejected {

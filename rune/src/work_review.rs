@@ -17,6 +17,24 @@ use crate::view::small_button;
 const ACCEPT: &str = "verdict.accept";
 const REJECT: &str = "verdict.reject";
 
+/// Where a report is judged. One report can show in both at once, so each keys its own controls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// The workspace panel's Inbox.
+    Inbox,
+    /// The effort dashboard's Unread reports.
+    Dashboard,
+}
+
+impl Place {
+    pub fn purpose(self, purpose: &str) -> String {
+        match self {
+            Self::Inbox => purpose.to_owned(),
+            Self::Dashboard => format!("dashboard-{purpose}"),
+        }
+    }
+}
+
 /// One block's work as its Board states it: what a verdict must still match on the owner.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Work {
@@ -274,8 +292,12 @@ fn lane() -> El {
         .center_y()
 }
 
+/// Its own column, not a `lane`: a wrapping row lets a long line run past the panel's edge.
 fn notice(key: String, line: String, warn: bool, p: &Palette) -> El {
-    lane()
+    col()
+        .pl(36.0)
+        .pr(10.0)
+        .pt(6.0)
         .key(key)
         .role("status")
         .label(line.clone())
@@ -285,6 +307,7 @@ fn notice(key: String, line: String, warn: bool, p: &Palette) -> El {
                 .font(XS)
                 .color(if warn { p.warning_fg } else { p.muted })
                 .wrap()
+                .max_w_frac(1.0)
                 .min_w(0.0),
         )
 }
@@ -295,11 +318,11 @@ fn ghost(button: El) -> El {
         .fill(rune::Color::TRANSPARENT)
 }
 
-fn dismiss(entry: &Submission, name: &str, p: &Palette) -> El {
+fn dismiss(entry: &Submission, name: &str, place: Place, p: &Palette) -> El {
     let id = entry.id.clone();
     let worker = entry_worker(entry);
     small_button(
-        crate::model::item_key("work-verdict-dismiss", &worker, &entry.id),
+        crate::model::item_key(&place.purpose("work-verdict-dismiss"), &worker, &entry.id),
         "Dismiss",
         format!(
             "Forget this unconfirmed verdict on {name}'s work after you checked the worker on host {}. Sends nothing.",
@@ -320,7 +343,7 @@ fn entry_worker(entry: &Submission) -> Target {
     Target::worker(&entry.host, id("effort"), id("block"))
 }
 
-fn unconfirmed(entry: &Submission, name: &str, p: &Palette) -> El {
+fn unconfirmed(entry: &Submission, name: &str, place: Place, p: &Palette) -> El {
     let worker = entry_worker(entry);
     let what = if entry.op == ACCEPT {
         "acceptance"
@@ -328,27 +351,34 @@ fn unconfirmed(entry: &Submission, name: &str, p: &Palette) -> El {
         "rejection"
     };
     let mut line = format!("The {what} of {name}'s work was not confirmed.");
-    if let Some(why) = entry.evidence.as_ref().and_then(Value::as_str) {
+    if let Some(why) = entry.reason() {
         line.push(' ');
-        line.push_str(why.trim());
+        line.push_str(&why);
     }
     line.push_str(" Check the worker before recording another verdict.");
-    let key = crate::model::item_key("work-verdict", &worker, &entry.id);
+    let key = crate::model::item_key(&place.purpose("work-verdict"), &worker, &entry.id);
     col()
         .child(notice(key, line, true, p))
-        .child(lane().child(dismiss(entry, name, p)))
+        .child(lane().child(dismiss(entry, name, place, p)))
 }
 
 /// The verdict controls under a completion report, or `None` where the owner offers none.
-pub fn actions(s: &Shell, session: &Session, item: &InboxItem, p: &Palette) -> Option<El> {
+pub fn actions(
+    s: &Shell,
+    session: &Session,
+    item: &InboxItem,
+    place: Place,
+    p: &Palette,
+) -> Option<El> {
     let (report, work) = report(s, session, item)?;
     let worker = &report.worker;
     let name = &s.nav.worker(worker)?.name;
+    let key = |purpose: &str| worker.key(&place.purpose(purpose));
     let on = format!(
         "{name}'s reported work in {} on host {}",
         session.name, worker.host
     );
-    let status = worker.key("work-review-status");
+    let status = key("work-review-status");
     let retry = match stage(s, &report, work) {
         Stage::Recording => {
             return Some(notice(status, "Recording the verdict…".into(), false, p));
@@ -358,10 +388,10 @@ pub fn actions(s: &Shell, session: &Session, item: &InboxItem, p: &Palette) -> O
             return Some(
                 col()
                     .child(notice(status, line.into(), false, p))
-                    .children(entry.map(|e| lane().child(dismiss(e, name, p)))),
+                    .children(entry.map(|e| lane().child(dismiss(e, name, place, p)))),
             );
         }
-        Stage::Unconfirmed(entry) => return Some(unconfirmed(entry, name, p)),
+        Stage::Unconfirmed(entry) => return Some(unconfirmed(entry, name, place, p)),
         Stage::Recorded { accepted } => {
             let line = if accepted {
                 "Work accepted"
@@ -386,15 +416,15 @@ pub fn actions(s: &Shell, session: &Session, item: &InboxItem, p: &Palette) -> O
         Some(Some(why)) => format!("{what} {why}"),
         _ => what,
     };
-    let mut controls = lane().key(worker.key("work-review"));
+    let mut controls = lane().key(key("work-review"));
     // The controls leave with the press; the report keeps the keyboard's place.
     let title = crate::model::item_key(
-        "inbox-item",
+        &place.purpose("inbox-item"),
         &Target::session(&session.host, &session.id),
         &item.id,
     );
     if rejecting {
-        let field_key = worker.key("work-reject-text");
+        let field_key = key("work-reject-text");
         let what = format!(
             "What is missing from {on}. It is recorded with the rejection and sent to {name}."
         );
@@ -443,7 +473,7 @@ pub fn actions(s: &Shell, session: &Session, item: &InboxItem, p: &Palette) -> O
             }
         };
         let send = small_button(
-            worker.key("work-reject-send"),
+            key("work-reject-send"),
             "Send rejection",
             explain(
                 format!(
@@ -460,10 +490,10 @@ pub fn actions(s: &Shell, session: &Session, item: &InboxItem, p: &Palette) -> O
             send.aria_disabled(true).opacity(0.64)
         });
         let closed = report.clone();
-        let back = worker.key("work-reject");
+        let back = key("work-reject");
         controls = controls.child(
             ghost(small_button(
-                worker.key("work-reject-cancel"),
+                key("work-reject-cancel"),
                 "Cancel",
                 "Closes the rejection. Sends nothing.".into(),
                 None,
@@ -477,7 +507,7 @@ pub fn actions(s: &Shell, session: &Session, item: &InboxItem, p: &Palette) -> O
     } else {
         if accept != Some(None) {
             let button = small_button(
-                worker.key("work-accept"),
+                key("work-accept"),
                 "Accept work",
                 explain(
                     format!(
@@ -501,7 +531,7 @@ pub fn actions(s: &Shell, session: &Session, item: &InboxItem, p: &Palette) -> O
         }
         if reject != Some(None) {
             let button = ghost(small_button(
-                worker.key("work-reject"),
+                key("work-reject"),
                 "Reject work",
                 explain(
                     format!("Opens a field to say what is missing from {on}. Sends nothing yet."),
@@ -511,7 +541,7 @@ pub fn actions(s: &Shell, session: &Session, item: &InboxItem, p: &Palette) -> O
                 p,
             ));
             let opened = report.clone();
-            let first = worker.key(if retry.is_some() {
+            let first = key(if retry.is_some() {
                 "work-reject-send"
             } else {
                 "work-reject-text"
@@ -549,7 +579,13 @@ pub fn actions(s: &Shell, session: &Session, item: &InboxItem, p: &Palette) -> O
 
 /// Verdicts that got no confirmation and whose report the Inbox does not show: a verdict that
 /// did land takes its report away, and its record still has to be checked and dismissed.
-pub fn orphans(s: &Shell, session: &Session, shown: &[&InboxItem], p: &Palette) -> Vec<El> {
+pub fn orphans(
+    s: &Shell,
+    session: &Session,
+    shown: &[&InboxItem],
+    place: Place,
+    p: &Palette,
+) -> Vec<El> {
     let reports: Vec<_> = shown
         .iter()
         .filter_map(|item| report(s, session, item))
@@ -572,7 +608,7 @@ pub fn orphans(s: &Shell, session: &Session, shown: &[&InboxItem], p: &Palette) 
                 .map_or(worker.worker.as_deref().unwrap_or("the worker"), |w| {
                     w.name.as_str()
                 });
-            unconfirmed(entry, name, p)
+            unconfirmed(entry, name, place, p)
         })
         .collect()
 }
