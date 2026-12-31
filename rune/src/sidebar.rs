@@ -177,6 +177,15 @@ impl Shell {
                 }
             }
         }
+        // `Sidebar.tsx` merges `recovery.selections` for projects with no portfolio row.
+        projects.extend(
+            self.provisional_projects()
+                .into_iter()
+                .map(|(project, name)| {
+                    let (host, key) = (project.host, project.key);
+                    (Scope::Project { host, key }, name)
+                }),
+        );
         projects.sort_by(|(a, label_a), (b, label_b)| {
             label_a
                 .to_lowercase()
@@ -271,17 +280,16 @@ impl Shell {
         if self.current_project_lead(&project).is_some() {
             return Vec::new();
         }
-        let Some(member) = self
-            .dashboard
-            .portfolio
-            .iter()
-            .find(|row| !row.signals.archived && project.contains(row))
-        else {
+        if !self.portfolio_lists(&project)
+            && !self
+                .provisional_projects()
+                .iter()
+                .any(|(own, _)| own.same_project(&project))
+        {
             return Vec::new();
-        };
-        let name = member
-            .project_name
-            .clone()
+        }
+        let name = self
+            .project_name(&project)
             .unwrap_or_else(|| project.root.clone());
         let query = self.sidebar.query();
         [(true, "team lead"), (false, "dashboard")]

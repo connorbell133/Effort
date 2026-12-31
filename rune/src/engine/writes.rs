@@ -283,7 +283,14 @@ impl Reads {
                         && e.op == op
                         && e.host == host
                         && inspect["effort"].is_string()
-                        && e.params["effort"] == inspect["effort"]))
+                        && e.params["effort"] == inspect["effort"])
+                    // One owner project, whichever of its folders was chosen: a second request
+                    // would ask for a replacement while the first is unconfirmed.
+                    || (op == OPEN_LEAD
+                        && e.op == op
+                        && e.host == host
+                        && inspect["expectedProject"].is_string()
+                        && e.params == inspect))
         }) {
             return Err(Rejected::Unconfirmed(open.id.clone()));
         }

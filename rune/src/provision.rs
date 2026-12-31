@@ -2,6 +2,9 @@
 
 mod add_project;
 mod overview;
+mod recovery;
+#[cfg(test)]
+mod recovery_tests;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -20,7 +23,7 @@ use crate::model::{ProjectRef, Selection, SessionKind, Target};
 pub use view::{adopt_controls, page, status};
 
 impl ProjectRef {
-    fn same_project(&self, other: &Self) -> bool {
+    pub(crate) fn same_project(&self, other: &Self) -> bool {
         self.host == other.host && self.root == other.root
     }
 
@@ -68,6 +71,8 @@ pub struct Provision {
     submission_add: Option<(AddScope, String)>,
     submission_adopt: Option<Target>,
     confirmed_adoptions: HashMap<Target, Target>,
+    /// Finished Team Lead creations whose project the owner's portfolio has listed since.
+    listed_creations: HashSet<String>,
     notice: Option<(Selection, String)>,
     add_outcome: Option<String>,
     receipt_problem: Option<String>,
@@ -495,7 +500,10 @@ impl Shell {
     }
 
     fn start_project_lead(&mut self, project: ProjectRef) {
-        if project.host != "local" || !self.launch_capable("project.lead.open", "project.inspect") {
+        if project.host != "local"
+            || self.unresolved_lead(&project).is_some()
+            || !self.launch_capable("project.lead.open", "project.inspect")
+        {
             return;
         }
         let params = json!({"host":"local","checkout":project.root});
@@ -674,7 +682,7 @@ impl Shell {
         let add_scope = self.provision.submission_add.clone();
         let host = add_scope
             .as_ref()
-            .map_or("local", |(scope, _)| scope.host.as_str())
+            .map_or(entry.host.as_str(), |(scope, _)| scope.host.as_str())
             .to_owned();
         if entry.host != host || (add_scope.is_some() && entry.op != "project.lead.open") {
             return false;
@@ -695,12 +703,14 @@ impl Shell {
                         {
                             return None;
                         }
-                        receipt["effort"]["orchestrator"]
-                            .as_str()
-                            .filter(|block| crate::engine::valid_block_id(block))
+                        recovery::receipt_lead(receipt)
                             .map(|block| Target::worker(&host, name, block))
                     } else {
-                        Some(Target::session("local", name))
+                        // `projectLeadRoute`: a Team Lead opens as its own conversation.
+                        recovery::receipt_lead(receipt)
+                            .filter(|_| entry.op == "project.lead.open")
+                            .map(|block| Target::worker(&host, name, block))
+                            .or_else(|| Some(Target::session(&host, name)))
                     }
                 });
                 let problem = receipt["message"]

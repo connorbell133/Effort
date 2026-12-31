@@ -63,14 +63,11 @@ pub fn page(s: &Shell, pane: El, inset: f32, window: f32, p: &Palette) -> El {
     };
     let project_name = s.shown_project().and_then(|project| {
         matches!(s.nav.selection, Selection::Project(..)).then(|| {
-            s.dashboard
-                .portfolio
-                .iter()
-                .find(|member| project.contains(member))
-                .and_then(|member| member.project_name.as_deref())
-                .unwrap_or(&project.root)
+            s.project_name(project)
+                .unwrap_or_else(|| project.root.clone())
         })
     });
+    let titled = project_name.is_some();
     pane.child(
         row()
             .key("conversation-header")
@@ -81,10 +78,8 @@ pub fn page(s: &Shell, pane: El, inset: f32, window: f32, p: &Palette) -> El {
             .center_y()
             .border_sides([0.0, 0.0, 1.0, 0.0], p.border)
             .border_layout()
-            .children(
-                project_name.map(|name| text(name.to_owned()).font(SM).color(p.muted).truncate()),
-            )
-            .children(project_name.map(|_| {
+            .children(project_name.map(|name| text(name).font(SM).color(p.muted).truncate()))
+            .children(titled.then(|| {
                 icon(&theme::CHEVRON_RIGHT, 12.0)
                     .color(p.muted)
                     .a11y_hidden()
@@ -564,10 +559,10 @@ fn project_page(s: &Shell, project: &ProjectRef, lead: bool, narrow: bool, p: &P
         .iter()
         .filter(|member| project.contains(member))
         .collect();
-    let name = members
-        .iter()
-        .find_map(|member| member.project_name.as_deref())
-        .unwrap_or(&project.root);
+    let name = s
+        .project_name(project)
+        .unwrap_or_else(|| project.root.clone());
+    let name = name.as_str();
     let mut body = col()
         .key("project-dashboard-page")
         .w_full()
@@ -613,15 +608,21 @@ fn project_page(s: &Shell, project: &ProjectRef, lead: bool, narrow: bool, p: &P
             );
         } else {
             let target = project.clone();
+            let unresolved = s.unresolved_lead(project).is_some();
+            let mut help = format!(
+                "Open or start the Team Lead for {} on {}.",
+                project.root, project.host
+            );
+            if unresolved {
+                help.push_str(" An earlier request for it is not confirmed yet.");
+            }
             body = body.child(
                 action(
                     "project-lead-start",
                     "Start Team Lead",
-                    format!(
-                        "Open or start the Team Lead for {} on {}.",
-                        project.root, project.host
-                    ),
+                    help,
                     project.host == "local"
+                        && !unresolved
                         && s.launch_capable("project.lead.open", "project.inspect"),
                     p,
                 )
@@ -777,7 +778,7 @@ pub fn status(s: &Shell, p: &Palette) -> Option<El> {
                 .color(p.muted),
         );
     }
-    let Some((id, _)) = s.provision.submission.as_ref() else {
+    let Some(entry) = s.shown_submission() else {
         return if s.nav.selection == Selection::AddProject {
             s.provision.add_outcome.as_ref().map(|message| {
                 text(message.clone())
@@ -791,24 +792,42 @@ pub fn status(s: &Shell, p: &Palette) -> Option<El> {
             None
         };
     };
+    if let Some(reason) = super::recovery::failure(entry) {
+        return Some(
+            text(reason)
+                .key("provision-error")
+                .role("alert")
+                .font(XS)
+                .color(p.destructive)
+                .wrap(),
+        );
+    }
+    if entry.state.finished() {
+        return None;
+    }
     let client = &s.live.as_ref()?.client;
-    let entry = client.submissions().iter().find(|entry| &entry.id == id)?;
-    let expected_host = s
-        .provision
-        .submission_add
-        .as_ref()
-        .map_or("local", |(scope, _)| scope.host.as_str());
+    let add = s.provision.submission_add.as_ref().filter(|_| {
+        s.provision
+            .submission
+            .as_ref()
+            .is_some_and(|(id, _)| *id == entry.id)
+    });
+    let expected_host = add.map_or(entry.host.as_str(), |(scope, _)| scope.host.as_str());
     let host_label = super::add_project::host_label(expected_host);
-    let same_owner = entry.host == expected_host
-        && (s.provision.submission_add.is_none() || entry.op == "project.lead.open");
+    let same_owner =
+        entry.host == expected_host && (add.is_none() || entry.op == "project.lead.open");
     let recover = matches!(
         entry.state,
         State::CheckReceipt | State::Pending | State::Missing | State::InspectTarget
     );
-    let available = same_owner && client.can_check_receipt(id);
+    let free = s.can_follow(entry);
+    let available = same_owner && free && client.can_check_receipt(&entry.id);
     let local = expected_host == "local";
     let message = if !same_owner {
         "The original owner could not be identified. Preserve this unresolved submission for review.".into()
+    } else if recover && !free {
+        "The owner has not confirmed the outcome. Finish the other launch before checking its receipt."
+            .into()
     } else if recover && !available {
         format!(
             "{} has not confirmed the outcome. Reconnect to the original owner before checking its receipt.",
@@ -834,6 +853,22 @@ pub fn status(s: &Shell, p: &Palette) -> Option<El> {
             .color(p.muted)
             .wrap(),
     );
+    // Why the owner could not confirm it: what the operator needs before deciding.
+    if let Some(reason) = entry
+        .evidence
+        .as_ref()
+        .filter(|evidence| recover && evidence["phase"].is_string())
+        .and_then(|evidence| evidence["message"].as_str())
+    {
+        layout = layout.child(
+            text(reason.to_owned())
+                .key("provision-reason")
+                .role("status")
+                .font(XS)
+                .color(p.muted)
+                .wrap(),
+        );
+    }
     if let Some(problem) = &s.provision.receipt_problem {
         layout = layout.child(
             text(problem.clone())
@@ -844,8 +879,11 @@ pub fn status(s: &Shell, p: &Palette) -> Option<El> {
                 .wrap(),
         );
     }
-    let id = id.clone();
-    let host = expected_host.to_owned();
+    if !recover {
+        return Some(layout);
+    }
+    let id = entry.id.clone();
+    let host = entry.host.clone();
     let help = if local {
         "Look up this submission on its original local owner without sending another launch.".into()
     } else {
@@ -854,20 +892,26 @@ pub fn status(s: &Shell, p: &Palette) -> Option<El> {
             host_label
         )
     };
-    Some(layout.children(recover.then(|| {
-        action(
-            "provision-receipt",
-            "Check receipt",
-            help,
-            available,
-            p,
-        )
-        .on_press(move |s: &mut Shell| {
-            if s.provision.submission.as_ref().is_none_or(|(request, _)| request != &id) { return; }
-            let Some(live) = &mut s.live else { return };
-            if !live.client.submissions().iter().any(|entry| entry.id == id && entry.host == host) || !live.client.can_check_receipt(&id) { return; }
-            let result = live.client.check_receipt(&id);
-            s.provision.receipt_problem = result.err().map(|code| format!("The original owner's receipt could not be checked ({code}). The submission is still unresolved."));
-        })
-    })))
+    let mut actions = row().gap(8.0).child(
+        action("provision-receipt", "Check receipt", help, available, p)
+            .on_press(move |s: &mut Shell| s.check_shown_receipt(&id, &host)),
+    );
+    if same_owner && s.can_dismiss(entry) {
+        let id = entry.id.clone();
+        actions = actions.child(
+            action(
+                "provision-dismiss",
+                "Dismiss",
+                format!("Forget this unconfirmed request on {host_label} after inspecting it. Nothing is started or stopped; a new launch is a separate action."),
+                true,
+                p,
+            )
+            .on_press(move |s: &mut Shell, tx: &mut Tx| {
+                s.dismiss_shown(&id);
+                // The pressed control leaves with the request.
+                tx.focus("project-scope", false);
+            }),
+        );
+    }
+    Some(layout.child(actions))
 }

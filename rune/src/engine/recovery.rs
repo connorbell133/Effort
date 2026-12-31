@@ -41,7 +41,7 @@ const JOURNALED: [(&str, &[&str]); 10] = [
     ("checkout.action", &["effort", "action", "path", "name"]),
     ("effort.create", &["name"]),
     ("effort.init", &["session"]),
-    ("project.lead.open", &["projectOwner"]),
+    ("project.lead.open", &["projectOwner", "expectedProject"]),
 ];
 
 pub fn provisioning(op: &str) -> bool {

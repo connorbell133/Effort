@@ -1336,7 +1336,9 @@ fn peer_project_launch_recovers_only_on_the_original_owner_without_replay() {
     reads.closed("studio");
     drop(reads);
     assert!(journal.text().contains(&owner));
-    assert!(!journal.text().contains("/fixture"));
+    // The owning project is what a relaunch lists. The folder that was chosen stays private.
+    assert!(journal.text().contains(r#"[\"studio\",\"/fixture\"]"#));
+    assert!(!journal.text().contains("private-project"));
     let mut reads = Reads::new(["studio".into()]);
     reads.use_journal(journal.0.clone()).unwrap();
     connect_project(&mut reads, &"b".repeat(64), true);
@@ -1347,6 +1349,19 @@ fn peer_project_launch_recovers_only_on_the_original_owner_without_replay() {
     assert!(
         matches!(reads.submit("studio",open,remote_folder()), Err(Rejected::Unconfirmed(ref known)) if *known == id)
     );
+    // Another folder of the same project is the same Team Lead; another project is not held up.
+    let mut other_folder = remote_folder();
+    other_folder["checkout"] = "/fixture".into();
+    assert_eq!(
+        reads.submit("studio", open, other_folder.clone()),
+        Err(Rejected::Unconfirmed(id.clone()))
+    );
+    assert!(sent(&mut reads).is_empty());
+    let mut other_project = other_folder;
+    other_project["checkout"] = "/other".into();
+    other_project["expectedProject"] = r#"["studio","/other"]"#.into();
+    assert!(reads.submit("studio", open, other_project).is_ok());
+    assert_eq!(one(&mut reads).1["op"], open);
     for receipt in [
         Value::Null,
         json!({"requestId":id,"operation":open,"phase":"complete","effort":{"host":"local","name":"Atlas","orchestrator":"block:lead"}}),

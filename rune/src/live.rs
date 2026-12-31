@@ -234,7 +234,12 @@ impl Shell {
         live.client.enable_fixture_editor();
     }
 
-    fn connect_in(&mut self, hosts: Vec<(String, Vec<String>)>, wake: Waker, dir: PathBuf) {
+    pub(crate) fn connect_in(
+        &mut self,
+        hosts: Vec<(String, Vec<String>)>,
+        wake: Waker,
+        dir: PathBuf,
+    ) {
         let inventory = hosts
             .iter()
             .map(|(host, _)| (host.clone(), HostState::Unavailable))
@@ -542,6 +547,7 @@ impl Shell {
                 Update::Sessions { host, sessions } => {
                     self.provision.observe_portfolio(host, sessions);
                     self.dashboard.listed(host, sessions);
+                    self.creations_listed(host, sessions);
                 }
                 Update::PeerTopology { host, .. } => {
                     self.dashboard.listed(host, &[]);
