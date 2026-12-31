@@ -16,6 +16,7 @@ use crate::model::{
     Author, HostState, Line, Navigator, Selection, Session, SessionKind, Target, Worker,
 };
 use crate::operator::Sent;
+use crate::wake::Wake;
 use crate::{Panel, Shell};
 
 pub struct Live {
@@ -453,7 +454,7 @@ impl Shell {
         let Some(live) = &mut self.live else {
             // No engine (the fixture), but Settings' test still waits for permission and posts.
             if self.notes.deliver(now, &self.nav) {
-                tx.wake_after(std::time::Duration::from_secs(1));
+                tx.wake_after_key(Wake::Notes.into(), std::time::Duration::from_secs(1));
             }
             return self.poll_checkout_success(now, tx) | self.poll_burst_success(now, tx);
         };
@@ -462,7 +463,7 @@ impl Shell {
             updates.extend(live.client.inspect_session(self.inspector.target(), true));
         }
         if self.inspector.target().is_some() {
-            tx.wake_after(std::time::Duration::from_secs(30));
+            tx.wake_after_key(Wake::Inspector.into(), std::time::Duration::from_secs(30));
         }
         for host in live.client.take_unsettled() {
             live.settling.entry(host).or_insert(now + SETTLE_SECS);
@@ -476,7 +477,10 @@ impl Shell {
             updates.extend(live.client.refresh_portfolio(&host));
         }
         if let Some(at) = live.settling.values().copied().reduce(f64::min) {
-            tx.wake_after(std::time::Duration::from_secs_f64(at - now));
+            tx.wake_after_key(
+                Wake::Settling.into(),
+                std::time::Duration::from_secs_f64(at - now),
+            );
         }
         let shown =
             !std::mem::replace(&mut self.notes.visible, tx.window_visible()) && self.notes.visible;
@@ -487,13 +491,22 @@ impl Shell {
                 live.screen_at = Some(now);
                 updates.extend(live.client.read_screen());
             }
-            tx.wake_after(std::time::Duration::from_secs_f64(every));
+            tx.wake_after_key(
+                Wake::Screen.into(),
+                std::time::Duration::from_secs_f64(every),
+            );
         }
         // `useDiffState`: the open worker's changes, read on selection and when its row changes.
         if self.changes.stale {
             let (asked, read) = live.client.read_diff(self.changes.recorded);
             self.changes.stale = !asked;
             updates.extend(read);
+        }
+        let (due, next) = live.client.tick(now);
+        updates.extend(due);
+        if let Some(at) = next {
+            let wait = std::time::Duration::from_secs_f64((at - now).max(0.0));
+            tx.wake_after_key(Wake::Reads.into(), wait);
         }
         crate::transcript_view::hold_reading(self, &updates, tx);
         // The same screen again, or the same failure, changes nothing to draw.
@@ -519,7 +532,7 @@ impl Shell {
         };
         let changed = self.composer_tick(now, tx) || changed;
         if self.notes.deliver(now, &self.nav) {
-            tx.wake_after(std::time::Duration::from_secs(1));
+            tx.wake_after_key(Wake::Notes.into(), std::time::Duration::from_secs(1));
         }
         self.poll_provision(tx)
             | self.poll_assign(now, tx)
@@ -1090,7 +1103,8 @@ impl Live {
                         read: read.clone(),
                         code: code.clone(),
                     }) {
-                        eprintln!("{host}: {read:?} failed: {code}");
+                        // Never the read itself: it names sessions, workers and files.
+                        eprintln!("{} failed: {code}", read.op());
                     }
                     if code == "ambiguous_session"
                         && let Read::Board { session } = &read

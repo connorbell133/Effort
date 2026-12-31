@@ -19,6 +19,7 @@ use crate::engine::recovery::{ASSIGN_PROJECT, Rejected, State, Submission};
 use crate::model::{Session, SessionKind, Target};
 use crate::sidebar::Scope;
 use crate::theme::{self, Palette, SM, SM_MEDIUM, XS};
+use crate::wake::Wake;
 
 /// How often a confirmed assignment asks for the portfolio again, and how many times. The owner
 /// reads its configs about once a second, so its first answer can still show the old group.
@@ -269,7 +270,7 @@ impl Shell {
                 state.refreshes += 1;
                 asked = true;
             }
-            tx.wake_after(Duration::from_secs_f64(REFRESH_EVERY));
+            tx.wake_after_key(Wake::Assign.into(), Duration::from_secs_f64(REFRESH_EVERY));
         }
         if asked {
             live.client.refresh_portfolio("local");

@@ -385,7 +385,7 @@ async function bridge() {
       negotiated = true;
       owner.resolve();
     } else if (negotiated && !abort.signal.aborted) {
-      process.stdout.write(JSON.stringify({ kind: "error", token, code: "disconnected",
+      process.stdout.write(JSON.stringify({ kind: "error", token: binding.token, code: "disconnected",
         message: `Lost the Effort owner connection. ${resync}` }) + "\n");
       abort.abort();
     }

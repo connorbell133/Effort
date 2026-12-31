@@ -14,6 +14,7 @@ pub use conversation::Earlier;
 mod installed;
 pub mod recovery;
 pub mod run_window;
+mod timing;
 pub mod transport;
 mod writes;
 
@@ -186,7 +187,7 @@ impl Read {
         }
     }
 
-    fn op(&self) -> &'static str {
+    pub(crate) fn op(&self) -> &'static str {
         match self {
             Self::Portfolio => "portfolio",
             Self::ComposerCommands(_) => "harness.commands",
@@ -518,6 +519,8 @@ struct Link {
     /// Never reset, so a reply from an earlier connection matches nothing.
     last_id: u64,
     pending: HashMap<u64, (Read, u64)>,
+    /// When [`Reads::tick`] first saw each pending read.
+    since: HashMap<u64, f64>,
     /// The newest request for each thing: an older reply for it is dropped.
     latest: HashMap<Read, u64>,
     boards: HashMap<String, Board>,
@@ -550,6 +553,8 @@ struct List {
     plain: bool,
     /// A Rex session changed: [`Reads::take_unsettled`].
     unsettled: bool,
+    /// The first read failed, so nothing is listed yet: [`Reads::tick`] asks again.
+    retry: timing::Retry,
     /// Live sessions whose Board was asked for from this list.
     live: HashSet<String>,
 }
@@ -596,6 +601,7 @@ pub struct Reads {
     inspected: Option<(Target, Read)>,
     /// Bumped on every selection, and captured by each request as it starts.
     generation: u64,
+    tail: timing::Tail,
     outgoing: Vec<(String, String)>,
     journal: Option<recovery::Journal>,
     held: Vec<writes::Held>,
@@ -1137,6 +1143,7 @@ impl Reads {
         let during = std::mem::take(&mut list.during);
         let mut updates = if let Some(code) = frame["code"].as_str() {
             list.error = Some(code.into());
+            list.retry.failed(list.rows.is_none());
             vec![failed(host, Read::Portfolio, code)]
         } else if let Value::Array(mut rows) = frame["result"].take()
             && sessions(&rows).is_some()
@@ -1146,11 +1153,13 @@ impl Reads {
             }
             list.rows = Some(rows);
             list.error = None;
+            list.retry = timing::Retry::default();
             // A read still to come answers for the sessions that changed meanwhile.
             let plain = !again && std::mem::take(&mut list.plain);
             self.listed(host, true, plain)
         } else {
             list.error = Some("invalid_result".into());
+            list.retry.failed(list.rows.is_none());
             vec![failed(host, Read::Portfolio, "invalid_result")]
         };
         if again {
@@ -1568,20 +1577,10 @@ impl Reads {
                 && event["effort"] == t.session.as_str()
                 && t.worker.as_deref().is_some_and(|w| event["block"] == w)
         });
-        let Some(open) = open else { return vec![] };
-        let read = Read::Transcript {
-            session: open.session.clone(),
-            block: open.worker.clone().unwrap_or_default(),
-        };
-        let refresh = self
-            .inspected
-            .as_ref()
-            .is_some_and(|(target, _)| target == open);
-        let mut updates: Vec<_> = self.request(host, read).into_iter().collect();
-        if refresh {
-            updates.extend(self.read_inspected());
+        if open.is_some() {
+            self.tail.changed();
         }
-        updates
+        vec![]
     }
 
     fn load_selection_on(&mut self, host: &str) -> Vec<Update> {
@@ -1598,6 +1597,7 @@ impl Reads {
         let Some(target) = self.selection.clone() else {
             return vec![];
         };
+        self.tail = timing::Tail::default(); // This read covers every change before it.
         let session = target.session.clone();
         let board = Read::Board {
             session: session.clone(),
@@ -1609,9 +1609,9 @@ impl Reads {
         updates
     }
 
-    /// Reads the selected worker's screen again, unless a screen read is still in flight on its
-    /// host: one at a time, as `useLiveState`'s loads never overlap. The reply counts only for
-    /// the host, session, block and selection it was asked for.
+    /// Reads the selected worker's screen again, unless this selection's last screen read is
+    /// still in flight: one at a time, as `useLiveState`'s loads never overlap. The reply counts
+    /// only for the host, session, block and selection it was asked for.
     pub fn read_screen(&mut self) -> Vec<Update> {
         let Some(Target {
             host,
@@ -1621,17 +1621,11 @@ impl Reads {
         else {
             return vec![];
         };
-        let busy = self.links.get(&host).is_some_and(|link| {
-            link.pending
-                .values()
-                .any(|(read, _)| matches!(read, Read::Screen { .. }))
-        });
-        if busy {
+        let read = Read::Screen { session, block };
+        if self.asking(&host, &read) {
             return vec![];
         }
-        self.request(&host, Read::Screen { session, block })
-            .into_iter()
-            .collect()
+        self.request(&host, read).into_iter().collect()
     }
 
     /// Reads the selected worker's changes, unless this selection already has that read in

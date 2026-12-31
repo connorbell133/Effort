@@ -176,6 +176,25 @@ fn a_failure_before_dispatch_sends_and_journals_nothing() {
 }
 
 #[test]
+fn a_write_without_an_answer_is_never_timed_out() {
+    let journal = Journal::new("untimed");
+    let mut reads = client(&journal);
+    let id = reads.submit("local", "burst.create", burst()).unwrap();
+    let (host, frame) = one(&mut reads);
+    reads.tick(0.0);
+    let (updates, _) = reads.tick(1e6);
+    assert!(
+        !updates
+            .iter()
+            .any(|u| matches!(u, engine::Update::Submissions))
+    );
+    assert_eq!(state(&reads, &id), State::Sending);
+    assert!(sent(&mut reads).is_empty(), "nothing is sent again");
+    reply(&mut reads, &host, &frame, json!({"status": "succeeded"}));
+    assert_ne!(state(&reads, &id), State::Sending, "its late answer counts");
+}
+
+#[test]
 fn a_lost_launch_is_looked_up_on_its_own_host_after_a_restart() {
     let journal = Journal::new("launch");
     let mut reads = client(&journal);
