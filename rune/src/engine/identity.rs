@@ -56,7 +56,8 @@ impl Owner {
     }
 }
 
-/// What this Mac says about the owner, read off the window's thread once per connection.
+/// What this Mac says about the owner, read off the window's thread for each connection, and again while
+/// the owner needs an upgrade: the installed app is what changes then.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Found {
     /// The app the owner runs from, else its command.
@@ -106,6 +107,8 @@ fn installed_build(contents: &Path) -> Build {
 /// What to do about an engine that lacks what this preview needs.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Upgrade {
+    /// Which Effort is installed is not known yet, so neither is the fix.
+    Unknown,
     /// The installed Effort has another, recorded build: only the running engine is old.
     StopOld(Option<u32>),
     /// The installed Effort is itself too old, or was not found.
@@ -114,9 +117,13 @@ pub enum Upgrade {
 
 impl Upgrade {
     pub(super) fn new(owner: &Owner, found: Option<&Found>) -> Self {
+        let Some(found) = found else {
+            return Self::Unknown;
+        };
         // An app without a recorded commit is from before the engines this preview needs.
         let installed = found
-            .and_then(|f| f.installed.as_ref())
+            .installed
+            .as_ref()
             .and_then(|(_, build)| build.revision.as_ref());
         let running = owner.build.as_ref().and_then(|b| b.revision.as_ref());
         match installed {
@@ -128,6 +135,7 @@ impl Upgrade {
     /// What is wrong and what fixes it.
     pub fn message(&self) -> String {
         match self {
+            Self::Unknown => "The running Effort engine is too old for the preview.".into(),
             Self::StopOld(pid) => format!(
                 "An older Effort engine is still running. Stop it{} so the installed Effort can start its own.",
                 pid.map_or(String::new(), |pid| format!(" (process {pid})"))
@@ -195,7 +203,13 @@ mod tests {
         };
         // rc.3 installed and running: another restart changes nothing.
         assert_eq!(Upgrade::new(&old, Some(&found(None))), Upgrade::Install);
-        assert_eq!(Upgrade::new(&old, None), Upgrade::Install);
+        assert_eq!(
+            Upgrade::new(&old, Some(&Found::default())),
+            Upgrade::Install
+        );
+        // Before this Mac was asked, no fix is named.
+        assert_eq!(Upgrade::new(&old, None), Upgrade::Unknown);
+        assert!(!Upgrade::Unknown.message().contains("nstall"));
         assert!(
             Upgrade::Install
                 .message()

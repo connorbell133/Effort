@@ -68,6 +68,9 @@ fn peer_status(old: &ConnectionStatus, next: Option<&ConnectionStatus>) -> Conne
     row
 }
 
+/// The wake for [`Client::watch_owner`]: keyed, so each poll moves the one wake instead of adding another.
+const OWNER_WAKE: rune::WakeKey = rune::WakeKey::new(u64::MAX);
+
 /// Where the write journal and the Inbox marks are kept: the preview's bundle identifier when
 /// installed, `Effort Rune` from a checkout. Production uses `EFFORT_RUNE_STATE` directly;
 /// unit windows use it as a private parent and always get separate journals.
@@ -426,6 +429,9 @@ impl Shell {
             return self.poll_checkout_success(now, tx) | self.poll_burst_success(now, tx);
         };
         let mut updates = live.client.poll();
+        if live.client.watch_owner(now) {
+            tx.wake_after_key(OWNER_WAKE, crate::engine::transport::OWNER_AGAIN);
+        }
         if self.inspector.elapsed(now) {
             updates.extend(live.client.inspect_session(self.inspector.target(), true));
         }

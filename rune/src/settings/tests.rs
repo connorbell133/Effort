@@ -951,10 +951,22 @@ fn an_engine_too_old_for_the_preview_is_told_apart_from_one_to_restart() {
             "protocol": {"version": 1, "operations": ["portfolio", "board"]},
         }),
     );
+    let fix = "Install the Effort build from the same commit as this preview.";
+    // The notice comes first without a fix, until this Mac says which Effort is installed.
     pump(&mut rt, "the notice", |n| {
         node(n, "local-owner-upgrade-needed").is_some()
     });
-    let fix = "Install the Effort build from the same commit as this preview.";
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while read(&mut rt, |s| {
+        s.live.as_ref().unwrap().client.owner_found().is_none()
+    }) {
+        assert!(std::time::Instant::now() < deadline, "never looked");
+        rt.update(|s, tx| {
+            s.poll(0.0, tx);
+        });
+        std::thread::yield_now();
+    }
+    rt.frame(0.0);
     let words = read(&mut rt, |s| {
         let client = &s.live.as_ref().unwrap().client;
         client.local_owner_upgrade().unwrap().message()

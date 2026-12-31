@@ -24,6 +24,8 @@ use super::{ConnectionState, ConnectionStatus, HostStatus, Reads, Update};
 use crate::model::Target;
 
 const RECONNECT: Duration = Duration::from_millis(500);
+/// How often the installed Effort is looked at again while the running engine needs an upgrade.
+pub const OWNER_AGAIN: Duration = Duration::from_secs(10);
 
 enum Incoming {
     Relay {
@@ -59,6 +61,10 @@ pub struct Client {
     peers: Option<Peers>,
     /// What this Mac says about the local owner, once read for this connection.
     found: Option<Found>,
+    /// When it was last asked for, on the clock [`Client::watch_owner`] is given.
+    found_asked: Option<f64>,
+    /// Where the installed Effort is, for [`Found::read`].
+    desktop: fn() -> Option<PathBuf>,
     /// For the journal writer's reports: the same queue and wake the relays use.
     report: Sender<Incoming>,
     wake: Arc<dyn Fn() + Send + Sync>,
@@ -127,6 +133,8 @@ impl Client {
             connections: HashMap::new(),
             peers: None,
             found: None,
+            found_asked: None,
+            desktop: super::installed::desktop_app,
             report: send,
             wake,
         };
@@ -668,13 +676,29 @@ impl Client {
     /// Asks this Mac about the owner that just answered. Reading a process and a file may be slow.
     fn find_owner(&self) {
         let pid = self.owner().and_then(|owner| owner.pid);
-        let (report, wake) = (self.report.clone(), self.wake.clone());
+        let (report, wake, desktop) = (self.report.clone(), self.wake.clone(), self.desktop);
         thread::spawn(move || {
-            let found = Found::read(pid, super::installed::desktop_app());
+            let found = Found::read(pid, desktop());
             if report.send(Incoming::Found(pid, found)).is_ok() {
                 wake();
             }
         });
+    }
+
+    /// While the running engine needs an upgrade, looks again at which Effort is installed: installing it
+    /// leaves the old engine connected, and the fix is then to stop that. True while it wants another call
+    /// after [`OWNER_AGAIN`].
+    pub fn watch_owner(&mut self, now: f64) -> bool {
+        if !self.local_owner_needs_upgrade() {
+            self.found_asked = None;
+            return false;
+        }
+        let asked = *self.found_asked.get_or_insert(now);
+        if now - asked >= OWNER_AGAIN.as_secs_f64() {
+            self.found_asked = Some(now);
+            self.find_owner();
+        }
+        true
     }
 
     pub fn offers(&self, host: &str, op: &str) -> bool {
@@ -757,6 +781,9 @@ impl Client {
             Incoming::Found(pid, found) => {
                 // Only for the owner still connected: a replaced one has another process.
                 if self.owner().is_none_or(|owner| owner.pid != pid) {
+                    return vec![];
+                }
+                if self.found.as_ref() == Some(&found) {
                     return vec![];
                 }
                 self.found = Some(found);
@@ -953,6 +980,59 @@ mod tests {
         assert!(!client.local_owner_needs_upgrade());
         negotiate(&mut client, true);
         assert!(!client.local_owner_needs_upgrade());
+    }
+
+    #[test]
+    fn installing_the_named_effort_under_an_old_engine_changes_the_fix() {
+        fn app() -> PathBuf {
+            std::env::temp_dir().join(format!("rune-upgrade-{}/Effort.app", std::process::id()))
+        }
+        const COMMIT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        const RELAY: &str = r#"
+import json, sys
+print(json.dumps({"link": "up", "engine": "typescript", "version": 1}), flush=True)
+for line in sys.stdin:
+    frame = json.loads(line)
+    if frame.get("op") == "ping":
+        print(json.dumps({"id": frame["id"], "result": {"runtime": "typescript", "pid": int(sys.argv[1]),
+            "protocol": {"version": 1, "operations": ["portfolio", "board"]}}}), flush=True)
+"#;
+        let engine = app().join("Contents/Resources/engine/node");
+        std::fs::create_dir_all(&engine).unwrap();
+        let install = |manifest: Value| {
+            std::fs::write(engine.join("engine-artifact.json"), manifest.to_string()).unwrap();
+        };
+        install(json!({"desktopRelease": "0.1.4-rc.3"}));
+        let pid = std::process::id();
+        let argv = ["python3", "-c", RELAY, &pid.to_string()].map(String::from);
+        let mut client = Client::connect(vec![("local".into(), argv.to_vec())], || {});
+        client.desktop = || Some(app().join("Contents"));
+        let next = |client: &mut Client, what: &str, done: &dyn Fn(&Client) -> bool| {
+            let stop = std::time::Instant::now() + Duration::from_secs(20);
+            while !done(client) {
+                assert!(std::time::Instant::now() < stop, "never saw {what}");
+                let _ = client.wait(Duration::from_millis(20));
+            }
+        };
+        assert!(!client.watch_owner(0.0), "nothing to watch before a link");
+        next(&mut client, "an old engine", &|c| {
+            c.local_owner_upgrade().is_some()
+        });
+        next(&mut client, "what is installed", &|c| c.found.is_some());
+        assert_eq!(client.local_owner_upgrade(), Some(Upgrade::Install));
+
+        assert!(client.watch_owner(100.0));
+        install(json!({"desktopRelease": "0.1.3", "sourceRevision": COMMIT}));
+        // Not before the interval, and an unchanged answer is no news.
+        assert!(client.watch_owner(109.0));
+        assert_eq!(client.found_asked, Some(100.0));
+        assert!(client.watch_owner(110.0));
+        next(&mut client, "the new Effort", &|c| {
+            c.local_owner_upgrade() == Some(Upgrade::StopOld(Some(pid)))
+        });
+        let same = client.found.clone().unwrap();
+        assert!(client.apply(Incoming::Found(Some(pid), same)).is_empty());
+        std::fs::remove_dir_all(app().parent().unwrap()).unwrap();
     }
 
     #[test]
