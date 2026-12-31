@@ -105,6 +105,10 @@ for line in sys.stdin:
             # As host-relay.mjs: saved, but its host's confirmation never came.
             say({"version": 1, "id": request["id"], "code": "unconfirmed", "error": "not confirmed"})
             continue
+        if params["value"] == "15":
+            # An older bridge: saved, but its lost reply comes back worded as a failure.
+            refuse(request, "The host did not confirm this operation.")
+            continue
         # As configEdits.ts: a write answers with the rows of its own key only.
         answer(request, rows(params["key"]))
         changed()

@@ -889,6 +889,8 @@ impl Shell {
                 Call::Project => state.project_error = Some(message),
                 Call::Set { .. } | Call::Unset { .. } => {
                     state.cap_refused = Some(format!("Could not change {CAP_TITLE}: {message}"));
+                    // An older host's bridge words a lost reply as a failure: the change may be saved.
+                    reread = readable;
                 }
                 Call::Setup => {
                     state.setup.busy = false;

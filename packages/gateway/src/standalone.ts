@@ -13,7 +13,7 @@ import { gatewayProvisioningJournal } from "./provisioningJournal.ts";
 import { browserCall, browserLocalOnly, browserResult, canForwardBrowserCall, isBrowserMethod, isBrowserWrite, isGlobalBrowserEdit, type BrowserMethod } from "./browserRoutes.ts";
 import { bridgeNames, createPassword, passwordFile, readPassword, removePassword, watchedPassword } from "./bridgeAuth.ts";
 import { PENDING, publicHandlers, readWhileAway, type Handlers } from "./bridgePolicy.ts";
-import { namedUnavailable, watchEngine, type EngineAvailability } from "./engineAvailability.ts";
+import { HostUnavailable, namedUnavailable, watchEngine, type EngineAvailability } from "./engineAvailability.ts";
 import { serveBridge } from "./http.ts";
 import { installGatewayLogin, removeGatewayLogin, requireMac } from "./launchAgent.ts";
 import { checkPassword, HostConnection, hostPasswords, PeerReplyUncertain } from "./peers.ts";
@@ -75,7 +75,8 @@ function httpSurface(router: ReturnType<typeof routeHosts<ReturnType<typeof brow
         if (!unconfirmed || !isBrowserWrite(name)) throw namedUnavailable(error, availability());
         const message = "The host did not confirm this operation. Check the Board before retrying.";
         if (burst) return { phase: "uncertain", effort: raw[0], requestId: burst.requestId, message };
-        throw Error(message, { cause: error });
+        // 503: a 500's text would read as this host's own refusal to another Effort.
+        throw new HostUnavailable("unresponsive", { message, cause: error });
       }
     };
     return [[name, run] as const];
