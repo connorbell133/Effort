@@ -88,11 +88,16 @@ fn an_explicit_choice_assigns_once_and_regroups_the_effort() {
         button["description"],
         "Assign the Loose effort (session:loose-test) on This Mac to Fixture at /fixture/beacon. Its session, worktrees and history stay as they are."
     );
-    assert!(
-        shown(&rt, "assign-project-settings")
-            .to_string()
-            .contains("burst.default")
-    );
+    let effect = shown(&rt, "assign-project-effect").to_string();
+    for line in [
+        "Workers started later in Loose use Fixture's profiles and checkout policy.",
+        "Changes for Loose: default: backend → ui, profiles.p0.model: not set → opus, profiles.p1.model: not set → opus, profiles.p2.model: not set → opus and 2 more.",
+        "No longer used: profiles.orchestrator.model.",
+        "Checkout policy: max_checkouts: 0 → 2.",
+        "Fixture takes these from Loose, for every effort in it: profiles.api.model.",
+    ] {
+        assert!(effect.contains(line), "{line} is not in {effect}");
+    }
     let popup = rect(&rt, "assign-project");
     let footer = rect(&rt, &confirm);
     assert!((popup[0] + popup[2] / 2.0 - 640.0).abs() < 1.0);
@@ -252,7 +257,8 @@ fn a_stale_selection_and_a_lost_session_cannot_be_confirmed() {
     pump(&mut rt, "the owner's refusal", |nodes| {
         node(nodes, "assign-project-problem").is_some()
     });
-    assert!(!clickable(&shown(&rt, &option(BEACON))));
+    assert!(node(&tree(&rt), &option(BEACON)).is_none());
+    assert!(node(&tree(&rt), "assign-project-empty").is_none());
     assert!(!clickable(&shown(
         &rt,
         &target.key("assign-project-confirm")
@@ -313,4 +319,105 @@ fn escape_closes_without_sending_and_returns_focus_to_the_row() {
     assert!(submissions(&mut rt).is_empty());
     let row = loose("local").key("assign-project");
     assert!(has_state(&shown(&rt, &row), "focused"));
+}
+
+#[test]
+fn a_project_whose_settings_would_conflict_is_disabled_with_the_owners_reason() {
+    let mut rt = window("settings-conflict", &["local"]);
+    let target = loose("local");
+    let confirm = choose(&mut rt);
+    let atlas = shown(&rt, &option(ATLAS));
+    assert!(!clickable(&atlas));
+    let described = atlas["description"].as_str().unwrap();
+    assert!(
+        described.contains("burst.default (Atlas, Loose)"),
+        "{described}"
+    );
+    let (refused, open) = (rect(&rt, &option(ATLAS)), rect(&rt, &option(BEACON)));
+    assert!(
+        open[1] - (refused[1] + refused[3]) > 12.0,
+        "the reason shows between the options"
+    );
+    assert!(
+        clickable(&shown(&rt, &confirm)),
+        "the other project stays available"
+    );
+    // Even a forced choice of the refused project sends nothing.
+    rt.update(|s, _| {
+        s.provision.assign.dialog.as_mut().unwrap().chosen = Some(ATLAS.into());
+        s.confirm_assign(&target, ATLAS);
+    });
+    assert!(submissions(&mut rt).is_empty());
+}
+
+#[test]
+fn an_effort_that_changes_no_setting_is_still_told_what_its_workers_will_use() {
+    let mut rt = window("no-effect", &["local"]);
+    choose(&mut rt);
+    let effect = shown(&rt, "assign-project-effect").to_string();
+    assert!(effect.contains("Workers started later in Loose use Fixture's profiles"));
+    assert!(effect.contains("Those match what Loose uses now."));
+}
+
+#[test]
+fn an_unconfirmed_request_stays_recoverable_after_the_portfolio_shows_its_project() {
+    let mut rt = window("uncertain-shown", &["local"]);
+    let target = loose("local");
+    let confirm = choose(&mut rt);
+    act(&mut rt, &confirm, Action::Click);
+    let receipt = target.key("assign-project-receipt");
+    pump(&mut rt, "the receipt check", |nodes| {
+        node(nodes, &receipt).is_some()
+    });
+    press(&mut rt, Key::Escape);
+    rt.update(|s, _| {
+        s.live.as_mut().unwrap().client.refresh_portfolio("local");
+        s.sidebar.scope = Some(Scope::Project {
+            host: "local".into(),
+            key: BEACON.into(),
+        });
+    });
+    let session = target.key("session");
+    pump(&mut rt, "the effort in its project", |nodes| {
+        node(nodes, &session).is_some()
+    });
+    let row = target.key("assign-project");
+    assert_eq!(shown(&rt, &row)["name"], "Assignment unconfirmed…");
+    act(&mut rt, &row, Action::Click);
+    pump(&mut rt, "the receipt check again", |nodes| {
+        node(nodes, &receipt).is_some_and(|n| clickable(&n))
+    });
+    act(&mut rt, &receipt, Action::Click);
+    pump(&mut rt, "the settled request", |nodes| {
+        node(nodes, "assign-project").is_none() && node(nodes, &row).is_none()
+    });
+    assert!(submissions(&mut rt)[0].state.finished());
+}
+
+#[test]
+fn an_unconfirmed_request_outlives_its_efforts_row() {
+    let mut rt = window("uncertain-gone", &["local"]);
+    let target = loose("local");
+    let confirm = choose(&mut rt);
+    act(&mut rt, &confirm, Action::Click);
+    let receipt = target.key("assign-project-receipt");
+    pump(&mut rt, "the receipt check", |nodes| {
+        node(nodes, &receipt).is_some()
+    });
+    press(&mut rt, Key::Escape);
+    rt.update(|s, _| s.live.as_mut().unwrap().client.refresh_portfolio("local"));
+    let session = target.key("session");
+    pump(&mut rt, "the effort to go", |nodes| {
+        node(nodes, &session).is_none()
+    });
+    let row = target.key("assign-project");
+    assert_eq!(shown(&rt, &row)["name"], "Loose: assignment unconfirmed…");
+    act(&mut rt, &row, Action::Click);
+    pump(&mut rt, "the receipt check again", |nodes| {
+        node(nodes, &receipt).is_some_and(|n| clickable(&n))
+    });
+    act(&mut rt, &receipt, Action::Click);
+    pump(&mut rt, "the settled request", |nodes| {
+        node(nodes, "assign-project").is_none() && node(nodes, &row).is_none()
+    });
 }

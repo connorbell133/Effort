@@ -1221,6 +1221,7 @@ fn sidebar_list(s: &Shell, p: &Palette) -> El {
     for (project, name, lead) in shortcuts {
         list = list.child(project_shortcut_row(s, project, &name, lead, p));
     }
+    list = list.children(crate::provision::orphaned_assignments(s, &filtered, p));
     let hosts = s.sidebar_hosts(&filtered);
     for host in &hosts {
         let sessions: Vec<&Session> = filtered

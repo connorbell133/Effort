@@ -12,7 +12,9 @@ use serde_json::json;
 
 use super::view::{action, action_surface};
 use crate::Shell;
-use crate::engine::config::{Call, EFFORT_PROJECT, EffortProject, Reply};
+use crate::engine::config::{
+    Call, EFFORT_PROJECT, EffortProject, ExistingProject, ProjectEffect, Reply, SettingChange,
+};
 use crate::engine::recovery::{ASSIGN_PROJECT, Rejected, State, Submission};
 use crate::model::{Session, SessionKind, Target};
 use crate::sidebar::Scope;
@@ -84,7 +86,10 @@ impl Assign {
         if let Some(dialog) = self.dialog.as_mut().filter(|d| d.request == *request) {
             if let Read::Ready(project) = &read
                 && let Some(chosen) = &dialog.chosen
-                && !project.projects.iter().any(|p| &p.key == chosen)
+                && !project
+                    .projects
+                    .iter()
+                    .any(|p| &p.key == chosen && p.joining.is_ok())
             {
                 dialog.chosen = None;
             }
@@ -176,26 +181,33 @@ impl Shell {
         }
     }
 
-    fn assign_ready(&self) -> Result<(&EffortProject, &str, &str), &'static str> {
+    fn assign_ready(&self) -> Result<(&str, &ExistingProject), String> {
         let dialog = self.provision.assign.dialog.as_ref().ok_or("")?;
         if unresolved(self, &dialog.target).is_some() {
-            return Err("An earlier assignment of this effort is not confirmed yet.");
+            return Err("An earlier assignment of this effort is not confirmed yet.".into());
         }
         if let Some(reason) = problem(self, &dialog.target) {
-            return Err(reason);
+            return Err(reason.into());
         }
         let Read::Ready(project) = &dialog.read else {
-            return Err("The owner has not listed its projects.");
+            return Err("The owner has not listed its projects.".into());
         };
         if project.problem.is_some() {
-            return Err("The owner cannot assign this effort now.");
+            return Err("The owner cannot assign this effort now.".into());
         }
         let session = project
             .session
             .as_deref()
             .ok_or("The owner has no exact Rex session for this effort.")?;
-        let chosen = dialog.chosen.as_deref().ok_or("Choose a project.")?;
-        Ok((project, session, chosen))
+        let chosen = project
+            .projects
+            .iter()
+            .find(|p| Some(&p.key) == dialog.chosen.as_ref())
+            .ok_or("Choose a project.")?;
+        match &chosen.joining {
+            Ok(_) => Ok((session, chosen)),
+            Err(reason) => Err(reason.clone()),
+        }
     }
 
     fn confirm_assign(&mut self, target: &Target, chosen: &str) {
@@ -208,7 +220,7 @@ impl Shell {
         {
             return;
         }
-        let Ok((project, session, key)) = self.assign_ready() else {
+        let Ok((session, project)) = self.assign_ready() else {
             return;
         };
         let params = json!({
@@ -216,7 +228,7 @@ impl Shell {
             "effort": target.session,
             "session": session,
             "revision": project.revision,
-            "project": key,
+            "project": project.key,
         });
         let Some(live) = &mut self.live else { return };
         let submitted = live.client.submit("local", ASSIGN_PROJECT, params);
@@ -328,22 +340,67 @@ impl Shell {
 
 /// The sidebar row under an unassigned effort, like a plain session's **Make this an effort**.
 pub fn assign_controls(s: &Shell, target: &Target, session: &Session, p: &Palette) -> Option<El> {
-    if session.kind != SessionKind::Effort || !unassigned(s, target) {
+    let unresolved = unresolved(s, target).is_some();
+    // A lost reply can leave the request open after the portfolio already shows its project.
+    if !unresolved && (session.kind != SessionKind::Effort || !unassigned(s, target)) {
         return None;
     }
-    let unresolved = unresolved(s, target).is_some();
+    Some(assign_row(s, target, &session.name, unresolved, p))
+}
+
+/// Unresolved requests whose effort has no session row to sit under: it is gone or archived.
+pub fn orphaned_assignments(s: &Shell, listed: &[&Session], p: &Palette) -> Vec<El> {
+    let Some(live) = s.live.as_ref() else {
+        return vec![];
+    };
+    // Before the owner's first portfolio every effort looks gone.
+    if !s.dashboard.portfolio.iter().any(|row| row.host == "local") {
+        return vec![];
+    }
+    let mut targets: Vec<Target> = live
+        .client
+        .submissions()
+        .iter()
+        .filter(|entry| entry.op == ASSIGN_PROJECT && !entry.state.finished())
+        .filter_map(|entry| {
+            Some(Target::session(
+                &entry.host,
+                entry.params["effort"].as_str()?,
+            ))
+        })
+        .filter(|target| {
+            !listed
+                .iter()
+                .any(|session| session.host == target.host && session.id == target.session)
+                && (s.nav.session(&target.host, &target.session).is_none()
+                    || s.dashboard
+                        .listing(target)
+                        .is_some_and(|row| row.signals.archived))
+        })
+        .collect();
+    targets.dedup();
+    targets
+        .iter()
+        .map(|target| assign_row(s, target, &target.session, true, p))
+        .collect()
+}
+
+fn assign_row(s: &Shell, target: &Target, name: &str, unresolved: bool, p: &Palette) -> El {
     let reason = problem(s, target).filter(|_| !unresolved);
+    let orphan = s.nav.session(&target.host, &target.session).is_none();
     let enabled = reason.is_none();
-    let label = if s.provision.assign.confirmed.contains_key(target) {
-        "Assigned · refreshing…"
+    let label = if orphan {
+        format!("{name}: assignment unconfirmed…")
     } else if unresolved {
-        "Assignment unconfirmed…"
+        "Assignment unconfirmed…".into()
+    } else if s.provision.assign.confirmed.contains_key(target) {
+        "Assigned · refreshing…".into()
     } else {
-        "Assign to project…"
+        "Assign to project…".into()
     };
     let mut help = format!(
-        "Choose an existing project for the {} effort (session {}) on {}. Nothing changes until you confirm.",
-        session.name, session.id, session.host
+        "Choose an existing project for the {name} effort (session {}) on {}. Nothing changes until you confirm.",
+        target.session, target.host
     );
     if unresolved {
         help.push_str(" An earlier request has no confirmed outcome; open it to check.");
@@ -353,30 +410,28 @@ pub fn assign_controls(s: &Shell, target: &Target, session: &Session, p: &Palett
         help.push_str(reason);
     }
     let target = target.clone();
-    Some(
-        row()
-            .key(target.key("assign-project"))
-            .role("button")
-            .label(label)
-            .description(help)
-            .aria_disabled(!enabled)
-            .focusable(enabled)
-            .press_on_return()
-            .focus_ring(2.0, -2.0, p.ring)
-            .h(34.0)
-            .pl(36.0)
-            .pr(10.0)
-            .pt(4.0)
-            .pb(6.0)
-            .center_y()
-            .child(
-                text(label)
-                    .font(XS)
-                    .color(if enabled { p.fg } else { p.muted })
-                    .a11y_hidden(),
-            )
-            .on_press(move |s: &mut Shell, tx: &mut Tx| s.open_assign(target.clone(), tx)),
-    )
+    row()
+        .key(target.key("assign-project"))
+        .role("button")
+        .label(label.clone())
+        .description(help)
+        .aria_disabled(!enabled)
+        .focusable(enabled)
+        .press_on_return()
+        .focus_ring(2.0, -2.0, p.ring)
+        .h(34.0)
+        .pl(36.0)
+        .pr(10.0)
+        .pt(4.0)
+        .pb(6.0)
+        .center_y()
+        .child(
+            text(label)
+                .font(XS)
+                .color(if enabled { p.fg } else { p.muted })
+                .a11y_hidden(),
+        )
+        .on_press(move |s: &mut Shell, tx: &mut Tx| s.open_assign(target.clone(), tx))
 }
 
 fn close(s: &mut Shell, tx: &mut Tx) {
@@ -423,15 +478,22 @@ fn choices(dialog: &Dialog, project: &EffortProject, enabled: bool, p: &Palette)
             true
         });
     for choice in &project.projects {
+        let refused = choice.joining.as_ref().err();
+        let enabled = enabled && refused.is_none();
         let selected = dialog.chosen.as_ref() == Some(&choice.key);
         let (target, key) = (dialog.target.clone(), choice.key.clone());
         list = list.child(
             action_surface(
                 option_key(&dialog.target, &choice.key),
                 &choice.name,
-                format!(
-                    "Choose {} at {} on This Mac for the {} effort.",
-                    choice.name, choice.root, dialog.target.session
+                refused.map_or_else(
+                    || {
+                        format!(
+                            "Choose {} at {} on This Mac for the {} effort.",
+                            choice.name, choice.root, dialog.target.session
+                        )
+                    },
+                    |reason| format!("{} is unavailable. {reason}", choice.root),
                 ),
                 enabled,
                 p,
@@ -477,8 +539,75 @@ fn choices(dialog: &Dialog, project: &EffortProject, enabled: bool, p: &Palette)
                 }
             }),
         );
+        if let Some(reason) = refused {
+            // The option's description reads the same words.
+            list = list.child(
+                row().px(10.0).pb(6.0).child(
+                    text(reason.clone())
+                        .font(XS)
+                        .color(p.destructive)
+                        .wrap()
+                        .min_w(0.0)
+                        .a11y_hidden(),
+                ),
+            );
+        }
     }
     list
+}
+
+/// At most four of them, and how many more there are.
+fn few(items: impl ExactSizeIterator<Item = String>) -> String {
+    let more = items.len().saturating_sub(4);
+    let mut line = items.take(4).collect::<Vec<_>>().join(", ");
+    if more > 0 {
+        line.push_str(&format!(" and {more} more"));
+    }
+    line
+}
+
+/// What joining changes, one line for each kind of change the owner reported.
+fn effect_lines(effort: &str, project: &str, effect: &ProjectEffect) -> Vec<String> {
+    let short = |key: &str| key.trim_start_matches("burst.").to_owned();
+    let change = |c: &SettingChange| {
+        format!(
+            "{}: {} → {}",
+            short(&c.key).trim_start_matches("checkout_policy."),
+            c.from.as_deref().unwrap_or("not set"),
+            c.to
+        )
+    };
+    let mut lines = vec![format!(
+        "Workers started later in {effort} use {project}'s profiles and checkout policy."
+    )];
+    if !effect.changed.is_empty() {
+        lines.push(format!(
+            "Changes for {effort}: {}.",
+            few(effect.changed.iter().map(change))
+        ));
+    }
+    if !effect.dropped.is_empty() {
+        lines.push(format!(
+            "No longer used: {}.",
+            few(effect.dropped.iter().map(|key| short(key)))
+        ));
+    }
+    if !effect.checkout.is_empty() {
+        lines.push(format!(
+            "Checkout policy: {}.",
+            few(effect.checkout.iter().map(change))
+        ));
+    }
+    if !effect.adopted.is_empty() {
+        lines.push(format!(
+            "{project} takes these from {effort}, for every effort in it: {}.",
+            few(effect.adopted.iter().map(|key| short(key)))
+        ));
+    }
+    if lines.len() == 1 {
+        lines.push(format!("Those match what {effort} uses now."));
+    }
+    lines
 }
 
 /// What an unconfirmed request offers: read its receipt, or drop it once the owner has none.
@@ -550,6 +679,14 @@ fn recovery(s: &Shell, target: &Target, entry: &Submission, p: &Palette) -> El {
     layout
 }
 
+fn chosen_project(dialog: &Dialog) -> Option<&ExistingProject> {
+    let Read::Ready(project) = &dialog.read else {
+        return None;
+    };
+    let chosen = dialog.chosen.as_ref()?;
+    project.projects.iter().find(|p| &p.key == chosen)
+}
+
 pub fn dialog(s: &Shell, height: f32, p: &Palette) -> Option<El> {
     let dialog = s.provision.assign.dialog.as_ref()?;
     let target = &dialog.target;
@@ -604,29 +741,28 @@ pub fn dialog(s: &Shell, height: f32, p: &Palette) -> Option<El> {
                     p.destructive,
                 ));
             }
-            if project.projects.is_empty() {
-                panel = panel.child(note(
-                    "assign-project-empty",
-                    "status",
-                    "This Mac has no project yet. Add a project first.",
-                    p.muted,
-                ));
-            } else {
+            if !project.projects.is_empty() {
                 panel = panel.child(choices(
                     dialog,
                     project,
                     pending.is_none() && project.problem.is_none(),
                     p,
                 ));
-            }
-            if !project.settings.is_empty() {
+            } else if project.problem.is_none() {
                 panel = panel.child(note(
-                    "assign-project-settings",
+                    "assign-project-empty",
+                    "status",
+                    "This Mac has no saved project yet. Add a project first.",
+                    p.muted,
+                ));
+            }
+            if let Some(choice) = chosen_project(dialog)
+                && let Ok(effect) = &choice.joining
+            {
+                panel = panel.child(note(
+                    "assign-project-effect",
                     "note",
-                    format!(
-                        "This effort holds {} of its own. The project uses each one it has not set itself.",
-                        project.settings.join(", ")
-                    ),
+                    effect_lines(&target.session, &choice.name, effect).join("\n"),
                     p.muted,
                 ));
             }
@@ -637,25 +773,16 @@ pub fn dialog(s: &Shell, height: f32, p: &Palette) -> Option<El> {
     }
     let ready = s.assign_ready();
     let chosen = dialog.chosen.clone();
-    let name = match (&dialog.read, &chosen) {
-        (Read::Ready(project), Some(key)) => project
-            .projects
-            .iter()
-            .find(|p| &p.key == key)
-            .map(|p| (p.name.clone(), p.root.clone())),
-        _ => None,
-    };
-    let confirm_help = match (&ready, &name) {
-        (Ok((_, session, _)), Some((name, root))) => format!(
-            "Assign the {} effort ({session}) on This Mac to {name} at {root}. Its session, worktrees and history stay as they are.",
-            target.session
+    let confirm_help = match &ready {
+        Ok((session, project)) => format!(
+            "Assign the {} effort ({session}) on This Mac to {} at {}. Its session, worktrees and history stay as they are.",
+            target.session, project.name, project.root
         ),
-        (Err(reason), _) => (*reason).into(),
-        _ => "Choose a project.".into(),
+        Err(reason) => reason.clone(),
     };
     let enabled = ready.is_ok();
-    let confirm_label = name.map_or("Assign to project".into(), |(name, _)| {
-        format!("Assign to {name}")
+    let confirm_label = chosen_project(dialog).map_or("Assign to project".into(), |project| {
+        format!("Assign to {}", project.name)
     });
     let confirm_target = target.clone();
     let footer = row()

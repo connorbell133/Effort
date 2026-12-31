@@ -13,8 +13,23 @@ rows = [
     {"name": "Atlas", "session": "Atlas", "effort": True, "live": True, "projectKey": ATLAS, "projectName": "Fixture"},
     {"name": "Loose", "session": "Loose", "effort": True, "live": True},
 ]
-projects = [{"key": ATLAS, "name": "Fixture", "root": "/fixture/atlas"},
-            {"key": BEACON, "name": "Fixture", "root": "/fixture/beacon"}]
+effect = {"adopted": ["burst.profiles.api.model"],
+          "changed": [{"key": "burst.default", "from": "backend", "to": "ui"}] + [
+              {"key": "burst.profiles.p%d.model" % i, "from": None, "to": "opus"} for i in range(5)],
+          "dropped": ["burst.profiles.orchestrator.model"],
+          "checkout": [{"key": "burst.checkout_policy.max_checkouts", "from": "0", "to": "2"}]}
+if mode == "no-effect":
+    effect = {"adopted": [], "changed": [], "dropped": [], "checkout": []}
+CONFLICT = "Joining Fixture would leave its efforts disagreeing on burst.default (Atlas, Loose)."
+
+
+def choices():
+    atlas = {"key": ATLAS, "name": "Fixture", "root": "/fixture/atlas", "revision": REVISION}
+    atlas.update({"problem": {"code": "settings_conflict", "message": CONFLICT}} if mode == "settings-conflict"
+                 else {"effect": {"adopted": [], "changed": [], "dropped": [], "checkout": []}})
+    return [atlas, {"key": BEACON, "name": "Fixture", "root": "/fixture/beacon", "revision": revision, "effect": effect}]
+
+
 receipts = {}
 stale_reads = 0
 revision = REVISION
@@ -31,7 +46,7 @@ for line in sys.stdin:
     if op == "ping":
         result = {"runtime": "typescript", "protocol": {"version": 1, "audiences": ["app"], "operations": ops}}
     elif op == "portfolio":
-        result = rows
+        result = rows if mode != "uncertain-gone" or not receipts else rows[:1]
         if stale_reads:
             stale_reads -= 1
             result = [{k: v for k, v in row.items() if row["name"] != "Loose" or not k.startswith("project")} for row in rows]
@@ -40,9 +55,15 @@ for line in sys.stdin:
             "host": "local", "epoch": "fixture", "sequence": 1, "observedAt": "2026-12-17T00:00:00Z"}, "blocks": []}
     elif op == "effort.project.inspect":
         assert host == "local" and params == {"host": "local", "effort": "Loose"}, params
-        result = {"host": "local", "effort": "Loose", "label": "Loose", "session": SESSION, "revision": revision,
-                  "project": None, "projects": projects, "settings": ["burst.default"]}
+        if "projectKey" in rows[1]:
+            say({"version": 1, "id": request["id"], "result": {
+                "host": "local", "effort": "Loose", "label": "Loose", "session": SESSION, "projects": [],
+                "project": {"key": BEACON, "name": "Fixture"},
+                "problem": {"code": "already_assigned", "message": "This effort already belongs to Fixture."}}})
+            continue
+        result = {"host": "local", "effort": "Loose", "label": "Loose", "session": SESSION, "project": None, "projects": choices()}
         if mode == "recreated":
+            result["projects"] = []
             result["problem"] = {"code": "session_changed", "message": "The effort's recorded Rex session is no longer running."}
     elif op == "effort.project.assign":
         request_id = params.pop("requestId")
@@ -59,11 +80,11 @@ for line in sys.stdin:
             result = {**base, "phase": "uncertain", "message": "Synthetic lost request"}
         else:
             rows[1].update(projectKey=BEACON, projectName="Fixture")
-            stale_reads = 1
+            stale_reads = 0 if mode in ("uncertain-shown", "uncertain-gone") else 1
             result = receipts[request_id] = {**base, "phase": "complete", "effort": {
                 "host": "local", "name": "Loose", "session": "Loose", "path": "/fixture/Loose.json",
                 "project": {"key": ATLAS if mode == "wrong-project" else BEACON, "name": "Fixture"}}}
-            if mode == "uncertain":
+            if mode.startswith("uncertain"):
                 result = {**base, "phase": "uncertain", "message": "Synthetic missing confirmation"}
     elif op == "provisioning.lookup":
         result = receipts.get(params["requestId"])

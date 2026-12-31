@@ -180,16 +180,13 @@ pub struct ClosedHandoffSnapshot {
     pub at: Option<String>,
 }
 
-/// `effort.project.inspect`: what an assignment must name, and the owner's own choices for it.
+/// `effort.project.inspect`: one effort, and the owner's own choices for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EffortProject {
     pub effort: String,
     pub session: Option<String>,
-    pub revision: String,
     pub projects: Vec<ExistingProject>,
-    /// Project settings the effort's own file still holds.
-    pub settings: Vec<String>,
-    /// Why the owner would refuse an assignment now, in its words.
+    /// Why the owner would refuse any assignment now, in its words.
     pub problem: Option<String>,
 }
 
@@ -198,6 +195,26 @@ pub struct ExistingProject {
     pub key: String,
     pub name: String,
     pub root: String,
+    /// Covers the effort's association and `joining`: an assignment sends it back.
+    pub revision: String,
+    /// What joining does to the settings in effect, or why the owner refuses this project.
+    pub joining: Result<ProjectEffect, String>,
+}
+
+/// The owner's resolved difference; Rune only words it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProjectEffect {
+    pub adopted: Vec<String>,
+    pub changed: Vec<SettingChange>,
+    pub dropped: Vec<String>,
+    pub checkout: Vec<SettingChange>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SettingChange {
+    pub key: String,
+    pub from: Option<String>,
+    pub to: String,
 }
 
 /// A call in flight: the effort it is for and what it asked.
@@ -677,6 +694,30 @@ pub(crate) fn closed_handoff_snapshot(result: &Value) -> Option<ClosedHandoffSna
     })
 }
 
+fn project_effect(value: &Value) -> Option<ProjectEffect> {
+    let keys = |name: &str| -> Option<Vec<String>> {
+        let rows = value[name].as_array()?.iter();
+        rows.map(|key| key.as_str().map(str::to_owned)).collect()
+    };
+    let changes = |name: &str| -> Option<Vec<SettingChange>> {
+        let rows = value[name].as_array()?.iter();
+        rows.map(|row| {
+            Some(SettingChange {
+                key: row["key"].as_str()?.into(),
+                from: row["from"].as_str().map(str::to_owned),
+                to: row["to"].as_str()?.into(),
+            })
+        })
+        .collect()
+    };
+    Some(ProjectEffect {
+        adopted: keys("adopted")?,
+        changed: changes("changed")?,
+        dropped: keys("dropped")?,
+        checkout: changes("checkout")?,
+    })
+}
+
 fn effort_project(result: &Value) -> Option<EffortProject> {
     if result["host"] != "local" {
         return None;
@@ -685,7 +726,6 @@ fn effort_project(result: &Value) -> Option<EffortProject> {
     Some(EffortProject {
         effort: text(&result["effort"])?,
         session: text(&result["session"]),
-        revision: text(&result["revision"])?,
         projects: result["projects"]
             .as_array()?
             .iter()
@@ -694,13 +734,13 @@ fn effort_project(result: &Value) -> Option<EffortProject> {
                     key: text(&row["key"])?,
                     name: text(&row["name"])?,
                     root: text(&row["root"])?,
+                    revision: text(&row["revision"])?,
+                    joining: match text(&row["problem"]["message"]) {
+                        Some(problem) => Err(problem),
+                        None => Ok(project_effect(&row["effect"])?),
+                    },
                 })
             })
-            .collect::<Option<_>>()?,
-        settings: result["settings"]
-            .as_array()?
-            .iter()
-            .map(text)
             .collect::<Option<_>>()?,
         problem: text(&result["problem"]["message"]),
     })

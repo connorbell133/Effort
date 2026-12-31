@@ -18,7 +18,7 @@ use crate::engine::config::{Call, Reply};
 use crate::engine::recovery::{Rejected, State};
 use crate::model::{ProjectRef, Selection, SessionKind, Target};
 
-pub use assign::{assign_controls, dialog as assign_dialog};
+pub use assign::{assign_controls, dialog as assign_dialog, orphaned_assignments};
 pub use view::{adopt_controls, page, status};
 
 impl ProjectRef {
