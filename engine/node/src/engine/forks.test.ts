@@ -1,3 +1,4 @@
+import "./fixtures/scratchHome.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
