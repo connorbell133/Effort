@@ -609,9 +609,21 @@ impl Client {
         self.reads.submissions()
     }
 
-    pub fn refresh_portfolio(&mut self, host: &str) {
-        self.reads.refresh_portfolio(host);
+    /// See [`Reads::refresh_portfolio`].
+    pub fn refresh_portfolio(&mut self, host: &str) -> Vec<Update> {
+        let updates = self.reads.refresh_portfolio(host);
         self.flush();
+        updates
+    }
+
+    /// See [`Reads::list_error`].
+    pub fn list_error(&self, host: &str) -> Option<&str> {
+        self.reads.list_error(host)
+    }
+
+    /// See [`Reads::take_unsettled`].
+    pub fn take_unsettled(&mut self) -> Vec<String> {
+        self.reads.take_unsettled()
     }
 
     pub fn usable(&self, host: &str, op: &str, needs_rex: bool) -> Result<(), &'static str> {

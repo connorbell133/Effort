@@ -603,3 +603,28 @@ test("the archived report is read only through the explicitly capable owner of t
   assert.equal(calls.length, 1);
   assert.ok(!attic.calls.some(([method]) => ["archived", "readFile"].includes(method)));
 });
+
+test("a list that changed on the host is announced, for a summary and for a session with no effort", { timeout: 5000 }, async t => {
+  const studio = await owner("studio");
+  t.after(() => studio.close());
+  const a = start("studio", studio);
+  t.after(() => a.end());
+  await a.greeted();
+  const announced = () => a.frames.filter(f => f.event?.event === "portfolio.changed").length;
+
+  // A Board's own patch leaves the list alone; an effort's summary carries its attention.
+  studio.push({ patch: { effort: "Atlas", block: "block:a", fields: {} } });
+  await a.until(f => f.patch);
+  assert.equal(announced(), 0);
+  studio.push({ patch: { summary: { name: "Borealis", effort: true, live: true, session: "Borealis" } } });
+  await a.until(f => f.patch?.effort === "Borealis");
+  await a.until(f => f.event?.event === "portfolio.changed");
+  assert.equal(announced(), 1);
+
+  // The desktop's {} (a plain session came or went): announced once this side has read the list.
+  a.frames.length = 0;
+  const reads = studio.calls.filter(([method]) => method === "portfolio").length;
+  studio.push({});
+  await a.until(f => f.event?.event === "portfolio.changed");
+  assert.equal(studio.calls.filter(([method]) => method === "portfolio").length, reads + 1);
+});

@@ -335,6 +335,8 @@ pub struct Message {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TranscriptPage {
     pub records: Vec<Value>,
+    /// Where `records` starts in the whole conversation (`TranscriptSlice.start`).
+    pub start: usize,
     pub whole: bool,
 }
 
@@ -508,6 +510,7 @@ struct Link {
     /// The newest request for each thing: an older reply for it is dropped.
     latest: HashMap<Read, u64>,
     boards: HashMap<String, Board>,
+    list: List,
     /// Owner selectors which cannot identify a single Board. Retained until a later inventory
     /// names a canonical selector again. No read or new write can route through one.
     ambiguous: HashSet<String>,
@@ -518,6 +521,32 @@ struct Link {
     /// New refreshes supersede earlier local inventory reads.
     connection_inventory: Option<u64>,
     connection_edit: Option<(u64, connections::editing::Scope)>,
+}
+
+/// The host's list of efforts, kept current as `sharedLoad` keeps the renderer's: summaries
+/// replace their own row, and at most one more read waits behind the one in flight.
+#[derive(Default)]
+struct List {
+    /// The rows last answered, with later summaries applied. `None` until the first answer.
+    rows: Option<Vec<Value>>,
+    /// Summaries that arrived while a read runs: its answer may have been computed before them.
+    during: Vec<Value>,
+    /// Asked for again while a read runs.
+    again: bool,
+    /// Why the last read did not give a whole list. The rows stay what they were.
+    error: Option<String>,
+    /// A Rex session changed: [`Reads::take_unsettled`].
+    unsettled: bool,
+    /// Live sessions whose Board was asked for from this list.
+    live: HashSet<String>,
+}
+
+/// `patchSummaries`: the row of the same name gives way to `summary`, else it is added.
+fn patch_summary(rows: &mut Vec<Value>, summary: Value) {
+    match rows.iter_mut().find(|row| row["name"] == summary["name"]) {
+        Some(row) => *row = summary,
+        None => rows.push(summary),
+    }
 }
 
 /// A Rex block ID accepted by the desktop and the owner.
@@ -560,8 +589,40 @@ pub struct Reads {
 }
 
 impl Reads {
-    pub fn refresh_portfolio(&mut self, host: &str) {
-        self.request(host, Read::Portfolio);
+    /// Reads the host's list again: one read at a time, and one more when asked meanwhile.
+    pub fn refresh_portfolio(&mut self, host: &str) -> Vec<Update> {
+        if let Some(link) = self.links.get_mut(host)
+            && link
+                .latest
+                .get(&Read::Portfolio)
+                .is_some_and(|id| link.pending.contains_key(id))
+        {
+            link.list.again = true;
+            return vec![];
+        }
+        let refused = self.request(host, Read::Portfolio);
+        if let (Some(Update::Failed { code, .. }), Some(link)) =
+            (&refused, self.links.get_mut(host))
+        {
+            link.list.error = Some(code.clone());
+        }
+        refused.into_iter().collect()
+    }
+
+    /// Why `host`'s list may be out of date: its last read failed, or left out efforts.
+    pub fn list_error(&self, host: &str) -> Option<&str> {
+        self.links.get(host)?.list.error.as_deref()
+    }
+
+    /// Hosts whose Rex sessions changed since the last call. Rex tells the client before the
+    /// engine has listed its sessions again, so the caller lets that settle, then refreshes.
+    pub fn take_unsettled(&mut self) -> Vec<String> {
+        self.links
+            .iter_mut()
+            .filter_map(|(host, link)| {
+                std::mem::take(&mut link.list.unsettled).then(|| host.clone())
+            })
+            .collect()
     }
 
     pub fn new(hosts: impl IntoIterator<Item = String>) -> Self {
@@ -804,6 +865,9 @@ impl Reads {
             });
             return updates;
         }
+        if read == Read::Portfolio {
+            return self.portfolio_reply(host, &mut frame);
+        }
         if let Read::Board { session } = &read {
             let board = link.boards.get_mut(session).expect("a Board was requested");
             let update = if let Some(code) = frame["code"].as_str() {
@@ -840,7 +904,6 @@ impl Reads {
         if matches!(read, Read::Diff { .. }) && result["reason"] == "block_unavailable" {
             return vec![failed(host, read, "block_unavailable")];
         }
-        let mut ambiguous_inventory = HashSet::new();
         let update = match &read {
             Read::ComposerCommands(scope) => {
                 composer::commands(result).map(|commands| Update::ComposerCommands {
@@ -854,15 +917,8 @@ impl Reads {
                     models,
                 })
             }
-            Read::Portfolio => sessions(result).map(|(sessions, ambiguous)| {
-                ambiguous_inventory = ambiguous;
-                Update::Sessions {
-                    host: host.into(),
-                    sessions,
-                }
-            }),
-            Read::Board { .. } | Read::RetireBatchBoard { .. } => {
-                unreachable!("Board replies are reconciled above")
+            Read::Portfolio | Read::Board { .. } | Read::RetireBatchBoard { .. } => {
+                unreachable!("list and Board replies are reconciled above")
             }
             Read::Preview {
                 session,
@@ -1037,91 +1093,183 @@ impl Reads {
         let Some(update) = update else {
             return vec![failed(host, read, "invalid_result")];
         };
-        let mut updates = vec![];
-        if let Update::Sessions { sessions, .. } = &update {
-            let recovered = self
-                .selection
-                .as_ref()
-                .filter(|t| {
-                    t.host == host
-                        && self.links[host].ambiguous.contains(&t.session)
-                        && sessions.iter().any(|row| row.id == t.session && row.live)
-                })
-                .cloned();
-            let blocked = {
-                let link = self.links.get_mut(host).expect("caller found the host");
-                // A selector is usable again only when an owner inventory actually lists its
-                // canonical row. Merely omitting a previously ambiguous row is not evidence.
-                link.ambiguous
-                    .retain(|id| !sessions.iter().any(|row| row.id == *id));
-                link.ambiguous.extend(ambiguous_inventory);
-                link.boards.retain(|id, _| !link.ambiguous.contains(id));
-                let mut pending_ids = HashSet::new();
-                link.pending.retain(|id, (read, _)| {
-                    if read.session().is_some_and(|s| link.ambiguous.contains(s)) {
-                        pending_ids.insert(*id);
-                        false
-                    } else {
-                        true
-                    }
-                });
-                link.latest
-                    .retain(|read, _| !read.session().is_some_and(|s| link.ambiguous.contains(s)));
-                // Replies to already dispatched reads cannot update the Board, and reads not
-                // yet handed to the transport are no longer dispatched at all.
-                self.outgoing.retain(|(on, line)| {
-                    on != host
-                        || !serde_json::from_str::<Value>(line)
-                            .ok()
-                            .and_then(|frame| frame["id"].as_u64())
-                            .is_some_and(|id| pending_ids.contains(&id))
-                });
-                link.ambiguous.clone()
-            };
-            if !blocked.is_empty() {
-                eprintln!(
-                    "Effort owner {host} returned ambiguous session selectors; those rows were omitted."
-                );
-                updates.push(failed(host, Read::Portfolio, "ambiguous_session"));
-                let mut selectors: Vec<_> = blocked.iter().collect();
-                selectors.sort();
-                updates.extend(selectors.into_iter().map(|id| {
-                    failed(
-                        host,
-                        Read::Board {
-                            session: id.clone(),
-                        },
-                        "ambiguous_session",
-                    )
-                }));
-                if self.refuse_ambiguous_held(host, &blocked) {
-                    updates.push(Update::Submissions);
-                }
+        vec![update]
+    }
+
+    fn portfolio_reply(&mut self, host: &str, frame: &mut Value) -> Vec<Update> {
+        let list = &mut self
+            .links
+            .get_mut(host)
+            .expect("caller found the host")
+            .list;
+        let again = std::mem::take(&mut list.again);
+        let during = std::mem::take(&mut list.during);
+        let mut updates = if let Some(code) = frame["code"].as_str() {
+            list.error = Some(code.into());
+            vec![failed(host, Read::Portfolio, code)]
+        } else if let Value::Array(mut rows) = frame["result"].take()
+            && sessions(&rows).is_some()
+        {
+            for summary in during {
+                patch_summary(&mut rows, summary);
             }
-            for session in sessions.iter().filter(|s| s.live) {
-                // A selection read can finish before the inventory mounts this session.
-                if let Some(rows) = self.links[host]
+            list.rows = Some(rows);
+            list.error = None;
+            self.listed(host, true)
+        } else {
+            list.error = Some("invalid_result".into());
+            vec![failed(host, Read::Portfolio, "invalid_result")]
+        };
+        if again {
+            updates.extend(self.refresh_portfolio(host));
+        }
+        updates
+    }
+
+    /// Applies one effort's summary to the list. A name the list does not have is read as well:
+    /// it can be another effort's new name, and only the owner's list drops the old one.
+    fn summary(&mut self, host: &str, summary: &Value) -> Vec<Update> {
+        let link = self.links.get_mut(host).expect("caller found the host");
+        if sessions(std::slice::from_ref(summary)).is_none() {
+            return self.refresh_portfolio(host);
+        }
+        if link
+            .latest
+            .get(&Read::Portfolio)
+            .is_some_and(|id| link.pending.contains_key(id))
+        {
+            patch_summary(&mut link.list.during, summary.clone());
+            if link.list.rows.is_none() {
+                return vec![];
+            }
+        }
+        let Some(rows) = &mut link.list.rows else {
+            return self.refresh_portfolio(host); // The first read failed.
+        };
+        let known = rows.iter().any(|row| row["name"] == summary["name"]);
+        patch_summary(rows, summary.clone());
+        let mut updates = self.listed(host, false);
+        if !known {
+            updates.extend(self.refresh_portfolio(host));
+        }
+        updates
+    }
+
+    /// The host's list as it is now, with the Board reads it calls for: `answered` when the owner
+    /// has just sent all of it.
+    fn listed(&mut self, host: &str, answered: bool) -> Vec<Update> {
+        let Some((sessions, ambiguous_inventory)) = self
+            .links
+            .get(host)
+            .and_then(|link| sessions(link.list.rows.as_ref()?))
+        else {
+            return vec![];
+        };
+        let mut updates = vec![];
+        let recovered = self
+            .selection
+            .as_ref()
+            .filter(|t| {
+                t.host == host
+                    && self.links[host].ambiguous.contains(&t.session)
+                    && sessions.iter().any(|row| row.id == t.session && row.live)
+            })
+            .cloned();
+        let blocked = {
+            let link = self.links.get_mut(host).expect("caller found the host");
+            // A selector is usable again only when an owner inventory actually lists its
+            // canonical row. Merely omitting a previously ambiguous row is not evidence.
+            let before = link.ambiguous.clone();
+            link.ambiguous
+                .retain(|id| !sessions.iter().any(|row| row.id == *id));
+            link.ambiguous.extend(ambiguous_inventory);
+            link.boards.retain(|id, _| !link.ambiguous.contains(id));
+            let mut pending_ids = HashSet::new();
+            link.pending.retain(|id, (read, _)| {
+                if read.session().is_some_and(|s| link.ambiguous.contains(s)) {
+                    pending_ids.insert(*id);
+                    false
+                } else {
+                    true
+                }
+            });
+            link.latest
+                .retain(|read, _| !read.session().is_some_and(|s| link.ambiguous.contains(s)));
+            // Replies to already dispatched reads cannot update the Board, and reads not
+            // yet handed to the transport are no longer dispatched at all.
+            self.outgoing.retain(|(on, line)| {
+                on != host
+                    || !serde_json::from_str::<Value>(line)
+                        .ok()
+                        .and_then(|frame| frame["id"].as_u64())
+                        .is_some_and(|id| pending_ids.contains(&id))
+            });
+            if link.ambiguous.is_empty() || (!answered && link.ambiguous == before) {
+                HashSet::new()
+            } else {
+                link.list.error = Some("ambiguous_session".into());
+                link.ambiguous.clone()
+            }
+        };
+        if !blocked.is_empty() {
+            eprintln!(
+                "Effort owner {host} returned ambiguous session selectors; those rows were omitted."
+            );
+            updates.push(failed(host, Read::Portfolio, "ambiguous_session"));
+            let mut selectors: Vec<_> = blocked.iter().collect();
+            selectors.sort();
+            updates.extend(selectors.into_iter().map(|id| {
+                failed(
+                    host,
+                    Read::Board {
+                        session: id.clone(),
+                    },
+                    "ambiguous_session",
+                )
+            }));
+            if self.refuse_ambiguous_held(host, &blocked) {
+                updates.push(Update::Submissions);
+            }
+        }
+        let live = sessions.iter().filter(|s| s.live);
+        let link = self.links.get_mut(host).expect("caller found the host");
+        let before = std::mem::replace(&mut link.list.live, live.map(|s| s.id.clone()).collect());
+        for session in sessions.iter().filter(|s| s.live) {
+            // The engine patches an effort's Board; a plain session's has no patches, and one
+            // that could not be read has nothing to patch. The owner's own answer reads those.
+            let known = before.contains(&session.id);
+            if known && !(answered && self.links[host].wants_board(session)) {
+                continue;
+            }
+            // A selection read can finish before the inventory mounts this session.
+            if !known
+                && let Some(rows) = self.links[host]
                     .boards
                     .get(&session.id)
                     .and_then(Board::workers)
-                {
-                    updates.push(workers_update(host, &session.id, rows));
-                }
-                let board = Read::Board {
-                    session: session.id.clone(),
-                };
-                updates.extend(self.request(host, board));
-            }
-            if let Some(Target {
-                session,
-                worker: Some(block),
-                ..
-            }) = recovered
             {
-                updates.extend(self.request(host, Read::Transcript { session, block }));
+                updates.push(workers_update(host, &session.id, rows));
             }
+            let board = Read::Board {
+                session: session.id.clone(),
+            };
+            updates.extend(self.request(host, board));
         }
-        updates.insert(0, update);
+        if let Some(Target {
+            session,
+            worker: Some(block),
+            ..
+        }) = recovered
+        {
+            updates.extend(self.request(host, Read::Transcript { session, block }));
+        }
+        updates.insert(
+            0,
+            Update::Sessions {
+                host: host.into(),
+                sessions,
+            },
+        );
         updates
     }
 
@@ -1157,6 +1305,7 @@ impl Reads {
             });
         }
         link.latest.clear();
+        link.list = List::default();
         updates.extend(set_status(link, host, HostStatus::Disconnected));
         if self.lose_writes(host, false) {
             updates.push(Update::Submissions);
@@ -1210,6 +1359,7 @@ impl Reads {
                             | Read::Diff { .. }
                     )
                 });
+                link.list = List::default();
                 updates.extend(set_status(link, host, HostStatus::RexDown));
                 if self.lose_writes(host, true) {
                     updates.push(Update::Submissions);
@@ -1301,7 +1451,7 @@ impl Reads {
         let mut updates: Vec<_> = set_status(link, host, HostStatus::Ready)
             .into_iter()
             .collect();
-        updates.extend(self.request(host, Read::Portfolio));
+        updates.extend(self.refresh_portfolio(host));
         updates.extend(self.load_selection_on(host));
         updates
     }
@@ -1317,12 +1467,25 @@ impl Reads {
         else {
             return vec![];
         };
+        let mut updates = if frame["summary"].is_object() {
+            self.summary(host, &frame["summary"])
+        } else if link
+            .list
+            .rows
+            .as_ref()
+            .is_some_and(|rows| !rows.iter().any(|row| row["name"] == effort))
+        {
+            self.refresh_portfolio(host)
+        } else {
+            vec![]
+        };
+        let link = self.links.get_mut(host).expect("caller found the host");
         let Some(board) = link.boards.get_mut(effort) else {
-            return vec![]; // Portfolio or selection will request the initial snapshot.
+            return updates; // Portfolio or selection will request the initial snapshot.
         };
         match board.patch(effort, frame) {
-            Patch::Ignored | Patch::Applied(None) => vec![],
-            Patch::Applied(Some(rows)) => vec![workers_update(host, effort, rows)],
+            Patch::Ignored | Patch::Applied(None) => {}
+            Patch::Applied(Some(rows)) => updates.push(workers_update(host, effort, rows)),
             Patch::Refresh(watermark) => {
                 let read = Read::Board {
                     session: effort.into(),
@@ -1333,19 +1496,28 @@ impl Reads {
                     .is_some_and(|id| link.pending.contains_key(id))
                 {
                     board.defer(watermark);
-                    return vec![];
+                } else {
+                    updates.extend(self.request(host, read));
                 }
-                self.request(host, read).into_iter().collect()
             }
         }
+        updates
     }
 
     fn event(&mut self, host: &str, event: &Value) -> Vec<Update> {
         if event["event"] == "effort.config_changed" {
             return vec![Update::ConfigChanged { host: host.into() }];
         }
-        if event["event"] != "transcript.changed" {
-            return vec![];
+        match event["event"].as_str() {
+            // A peer relay's own signal: that host's desktop has already read its list again.
+            Some("portfolio.changed") if host != "local" => return self.refresh_portfolio(host),
+            Some("session_created" | "session_destroyed" | "session_label_changed") => {
+                let link = self.links.get_mut(host).expect("caller found the host");
+                link.list.unsettled = link.status == HostStatus::Ready;
+                return vec![];
+            }
+            Some("transcript.changed") => {}
+            _ => return vec![],
         }
         let open = self.selection.as_ref().filter(|t| {
             t.host == host
@@ -1830,6 +2002,19 @@ impl Link {
         }
     }
 
+    fn wants_board(&self, row: &SessionRow) -> bool {
+        let read = Read::Board {
+            session: row.id.clone(),
+        };
+        let asked = self.latest.get(&read);
+        !asked.is_some_and(|id| self.pending.contains_key(id))
+            && (!row.effort
+                || self
+                    .boards
+                    .get(&row.id)
+                    .is_none_or(|b| b.workers().is_none()))
+    }
+
     fn frame(&self, id: u64, op: &str, params: &Value) -> Value {
         let mut frame = json!({"version": 1, "id": id, "op": op, "params": params});
         if self.app_audience {
@@ -1904,9 +2089,8 @@ fn string(value: &Value) -> Option<String> {
     value.as_str().map(str::to_owned)
 }
 
-fn sessions(result: &Value) -> Option<(Vec<SessionRow>, HashSet<String>)> {
-    let rows = result
-        .as_array()?
+fn sessions(rows: &[Value]) -> Option<(Vec<SessionRow>, HashSet<String>)> {
+    let rows = rows
         .iter()
         .map(|s| {
             let id = string(&s["name"])?;
@@ -2109,6 +2293,10 @@ fn messages(result: &Value) -> Option<(Vec<Message>, TranscriptPage)> {
         messages,
         TranscriptPage {
             records,
+            start: result["start"]
+                .as_u64()
+                .and_then(|n| n.try_into().ok())
+                .unwrap_or_default(),
             whole: result["start"].as_u64() == Some(0),
         },
     ))

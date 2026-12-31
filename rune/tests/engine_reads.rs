@@ -1857,3 +1857,215 @@ fn conditional_retirement_requires_a_current_negotiated_owner() {
         [Update::Failed { code, .. }] if code == "unsupported_operation"));
     assert!(sent(&mut reads).is_empty());
 }
+
+fn effort(name: &str, live: bool) -> Value {
+    json!({"name": name, "effort": true, "live": live, "session": name, "needs_you": 0, "inbox": []})
+}
+
+/// Names of the live sessions in the last inventory among `updates`.
+fn listed(updates: &[Update]) -> Option<Vec<&str>> {
+    updates.iter().rev().find_map(|update| match update {
+        Update::Sessions { sessions, .. } => Some(
+            sessions
+                .iter()
+                .filter(|row| row.live)
+                .map(|row| row.id.as_str())
+                .collect(),
+        ),
+        _ => None,
+    })
+}
+
+/// A connected host that listed Atlas and answered its Board.
+fn listing_atlas(host: &str) -> Reads {
+    let mut reads = Reads::new([host.to_owned()]);
+    let first = id_of(&connect(&mut reads, host, &ALL), "portfolio");
+    reply(&mut reads, host, first, json!([effort("Atlas", true)]));
+    let read = id_of(&sent(&mut reads), "board");
+    reply(&mut reads, host, read, board("one", 1, "working"));
+    reads
+}
+
+fn event(reads: &mut Reads, host: &str, event: Value) -> Vec<Update> {
+    reads.line(host, &json!({"version": 1, "event": event}).to_string())
+}
+
+#[test]
+fn an_effort_started_or_ended_elsewhere_is_listed_from_its_summary() {
+    let mut reads = listing_atlas("local");
+    let updates = patch(
+        &mut reads,
+        "local",
+        json!({"summary": effort("Borealis", true)}),
+    );
+    assert_eq!(listed(&updates).unwrap(), ["Atlas", "Borealis"]);
+    // Its Board is read, and the list is read once more: a new name may be a rename.
+    let asked = sent(&mut reads);
+    let portfolio = id_of(&asked, "portfolio");
+    assert_eq!(asked.iter().filter(|(_, f)| f["op"] == "board").count(), 1);
+    assert_eq!(
+        asked.iter().find(|(_, f)| f["op"] == "board").unwrap().1["params"]["effort"],
+        "Borealis"
+    );
+    let updates = reply(
+        &mut reads,
+        "local",
+        portfolio,
+        json!([effort("Borealis", true)]),
+    );
+    assert_eq!(listed(&updates).unwrap(), ["Borealis"]);
+
+    let updates = patch(
+        &mut reads,
+        "local",
+        json!({"summary": effort("Borealis", false)}),
+    );
+    assert_eq!(listed(&updates).unwrap(), Vec::<&str>::new());
+    assert!(sent(&mut reads).is_empty(), "an ended effort reads nothing");
+}
+
+#[test]
+fn a_summary_updates_attention_without_reading_any_board_again() {
+    let mut reads = listing_atlas("local");
+    let mut row = effort("Atlas", true);
+    row["problems"] = json!(["Rex lost a block"]);
+    row["needs_you"] = json!(1);
+    row["inbox"] = json!([{"id": "q", "kind": "ask", "block": "block:a", "title": "ASK a", "text": "Which?", "at": "2026-12-13T10:00:00Z", "actionable": true}]);
+    let updates = patch(&mut reads, "local", json!({"summary": row}));
+    let Some(Update::Sessions { sessions, .. }) = updates.first() else {
+        panic!("{updates:?}");
+    };
+    assert_eq!(sessions[0].signals.problems, ["Rex lost a block"]);
+    assert_eq!(sessions[0].signals.actionable(), 1);
+    assert!(sent(&mut reads).is_empty());
+}
+
+#[test]
+fn list_refreshes_are_coalesced_and_a_summary_outlives_an_older_reply() {
+    let mut reads = listing_atlas("local");
+    for _ in 0..5 {
+        reads.refresh_portfolio("local");
+    }
+    let first = id_of(&sent(&mut reads), "portfolio");
+    // It arrives while the read runs, so that reply may have been computed before it.
+    let updates = patch(
+        &mut reads,
+        "local",
+        json!({"summary": effort("Atlas", false)}),
+    );
+    assert_eq!(listed(&updates).unwrap(), Vec::<&str>::new());
+    let updates = reply(&mut reads, "local", first, json!([effort("Atlas", true)]));
+    assert_eq!(listed(&updates).unwrap(), Vec::<&str>::new());
+    let second = id_of(&sent(&mut reads), "portfolio");
+    // The queued read was asked for after the summary, so its answer stands.
+    let updates = reply(&mut reads, "local", second, json!([effort("Cirrus", true)]));
+    assert_eq!(listed(&updates).unwrap(), ["Cirrus"]);
+    assert!(
+        sent(&mut reads).iter().all(|(_, f)| f["op"] == "board"),
+        "five refreshes read twice"
+    );
+}
+
+#[test]
+fn a_failed_list_read_keeps_the_list_and_runs_only_the_refresh_already_queued() {
+    let mut reads = listing_atlas("local");
+    reads.refresh_portfolio("local");
+    reads.refresh_portfolio("local");
+    let first = id_of(&sent(&mut reads), "portfolio");
+    let refused =
+        |id| json!({"version": 1, "id": id, "code": "operation_failed", "error": "x"}).to_string();
+    let updates = reads.line("local", &refused(first));
+    assert!(
+        matches!(
+            &updates[..],
+            [Update::Failed {
+                read: Read::Portfolio,
+                ..
+            }]
+        ),
+        "{updates:?}"
+    );
+    let second = id_of(&sent(&mut reads), "portfolio");
+    reads.line("local", &refused(second));
+    assert!(
+        sent(&mut reads).is_empty(),
+        "a failure is not retried on its own"
+    );
+    let updates = patch(
+        &mut reads,
+        "local",
+        json!({"summary": effort("Atlas", true)}),
+    );
+    assert_eq!(listed(&updates).unwrap(), ["Atlas"]);
+}
+
+#[test]
+fn rex_session_events_ask_for_the_list_and_a_disconnect_forgets_them() {
+    let mut reads = listing_atlas("local");
+    for name in [
+        "session_created",
+        "session_destroyed",
+        "session_label_changed",
+    ] {
+        // Rex tells the client before the engine has listed its sessions again, so the read
+        // waits for the caller's settle time instead of leaving at once.
+        assert!(event(&mut reads, "local", json!({"event": name, "session": "s2"})).is_empty());
+        assert!(sent(&mut reads).is_empty());
+        assert_eq!(reads.take_unsettled(), ["local"], "{name}");
+        assert!(reads.take_unsettled().is_empty());
+    }
+    event(
+        &mut reads,
+        "local",
+        json!({"event": "block_state_changed", "session": "s1", "block": "block:a"}),
+    );
+    assert!(
+        reads.take_unsettled().is_empty(),
+        "the engine patches the Board for these"
+    );
+    event(
+        &mut reads,
+        "local",
+        json!({"event": "session_created", "session": "s3"}),
+    );
+    reads.closed("local");
+    assert!(reads.take_unsettled().is_empty());
+}
+
+#[test]
+fn a_plain_session_has_no_patches_so_each_list_reads_its_board() {
+    let mut reads = listing_atlas("local");
+    reads.refresh_portfolio("local");
+    let id = id_of(&sent(&mut reads), "portfolio");
+    let mut plain = effort("scratch", true);
+    plain["effort"] = json!(false);
+    let updates = reply(
+        &mut reads,
+        "local",
+        id,
+        json!([effort("Atlas", true), plain]),
+    );
+    assert_eq!(listed(&updates).unwrap(), ["Atlas", "scratch"]);
+    let asked = sent(&mut reads);
+    assert_eq!(
+        asked.len(),
+        1,
+        "Atlas keeps the Board its patches maintain: {asked:?}"
+    );
+    assert_eq!(asked[0].1["params"]["effort"], "scratch");
+}
+
+#[test]
+fn a_host_relay_says_when_its_list_changed() {
+    let mut reads = listing_atlas("studio");
+    event(&mut reads, "studio", json!({"event": "portfolio.changed"}));
+    let first = id_of(&sent(&mut reads), "portfolio");
+    event(&mut reads, "studio", json!({"event": "portfolio.changed"}));
+    event(&mut reads, "studio", json!({"event": "portfolio.changed"}));
+    assert!(sent(&mut reads).is_empty());
+    reply(&mut reads, "studio", first, json!([effort("Atlas", true)]));
+    let second = id_of(&sent(&mut reads), "portfolio");
+    let updates = reply(&mut reads, "studio", second, json!([]));
+    assert_eq!(listed(&updates).unwrap(), Vec::<&str>::new());
+    assert!(sent(&mut reads).is_empty());
+}

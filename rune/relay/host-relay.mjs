@@ -122,6 +122,9 @@ export function relay({ config, password, selector, version = "", HostConnection
     exit();
   };
 
+  // Rune reads the list again, one read at a time however many of these arrive.
+  const listChanged = () => write({ version: 1, event: { event: "portfolio.changed" } });
+
   let ownerAdvertised = false;
   let authenticatedDiscovery = false;
   function currentProjectOwner() {
@@ -195,8 +198,11 @@ export function relay({ config, password, selector, version = "", HostConnection
         const effort = event.patch.effort ?? event.patch.summary?.name;
         // shortcut: a patch only says "read this Board again"; forward its fields if the reads cost too much.
         if (effort) write({ patch: { effort: id(effort) } });
+        if (event.patch.summary) listChanged();
         return;
       }
+      // The connection has just read this host's list again: a session came, went or was renamed there.
+      if (event.portfolio) listChanged();
       if (event.effort) write({ patch: { effort: id(event.effort) } });
       const effort = event.block && watched.get(id(event.block));
       if (effort) write({ version: 1, event: { event: "transcript.changed", effort, block: id(event.block) } });
