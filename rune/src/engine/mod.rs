@@ -12,6 +12,7 @@ pub mod connections;
 mod installed;
 pub mod recovery;
 pub mod run_window;
+mod timing;
 pub mod transport;
 mod writes;
 
@@ -582,6 +583,7 @@ pub struct Reads {
     inspected: Option<(Target, Read)>,
     /// Bumped on every selection, and captured by each request as it starts.
     generation: u64,
+    tail: timing::Tail,
     outgoing: Vec<(String, String)>,
     journal: Option<recovery::Journal>,
     held: Vec<writes::Held>,
@@ -1524,20 +1526,10 @@ impl Reads {
                 && event["effort"] == t.session.as_str()
                 && t.worker.as_deref().is_some_and(|w| event["block"] == w)
         });
-        let Some(open) = open else { return vec![] };
-        let read = Read::Transcript {
-            session: open.session.clone(),
-            block: open.worker.clone().unwrap_or_default(),
-        };
-        let refresh = self
-            .inspected
-            .as_ref()
-            .is_some_and(|(target, _)| target == open);
-        let mut updates: Vec<_> = self.request(host, read).into_iter().collect();
-        if refresh {
-            updates.extend(self.read_inspected());
+        if open.is_some() {
+            self.tail.changed();
         }
-        updates
+        vec![]
     }
 
     fn load_selection_on(&mut self, host: &str) -> Vec<Update> {
@@ -1554,6 +1546,7 @@ impl Reads {
         let Some(target) = self.selection.clone() else {
             return vec![];
         };
+        self.tail = timing::Tail::default(); // This read covers every change before it.
         let session = target.session.clone();
         let board = Read::Board {
             session: session.clone(),

@@ -621,6 +621,13 @@ impl Client {
         self.reads.list_error(host)
     }
 
+    /// See [`Reads::tick`].
+    pub fn tick(&mut self, now: f64) -> (Vec<Update>, Option<f64>) {
+        let ticked = self.reads.tick(now);
+        self.flush();
+        ticked
+    }
+
     /// See [`Reads::take_unsettled`].
     pub fn take_unsettled(&mut self) -> Vec<String> {
         self.reads.take_unsettled()

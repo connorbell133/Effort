@@ -10,6 +10,7 @@ pub enum Wake {
     Composer,
     Inspector,
     Settling,
+    Reads,
     Screen,
     Notes,
     MicMeter,

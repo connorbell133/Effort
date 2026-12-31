@@ -376,13 +376,16 @@ fn rex_down_keeps_transcripts_and_a_reconnect_reads_afresh() {
     assert!(fresh > lost && fresh > portfolio);
     assert!(reply(&mut reads, "local", lost, slice("stale")).is_empty());
 
-    // A change event re-reads the open conversation, and the older read is then dropped.
-    reads.line(
-        "local",
-        r#"{"version":1,"event":{"event":"transcript.changed","effort":"Atlas","block":"block:a"}}"#,
+    // A change event re-reads the open conversation once the read in flight has landed.
+    changed_a(&mut reads);
+    reads.tick(0.0);
+    assert!(sent(&mut reads).is_empty());
+    assert_eq!(
+        texts(&reply(&mut reads, "local", fresh, slice("older"))),
+        ["older"]
     );
+    reads.tick(0.0);
     let changed = id_of(&sent(&mut reads), "transcript.slice");
-    assert!(reply(&mut reads, "local", fresh, slice("older")).is_empty());
     assert_eq!(
         texts(&reply(&mut reads, "local", changed, slice("newer"))),
         ["newer"]
@@ -731,10 +734,8 @@ fn transcript_tool_results_reuse_the_pending_call_id() {
         "Recorded legacy input."
     );
 
-    reads.line(
-        "local",
-        r#"{"version":1,"event":{"event":"transcript.changed","effort":"Atlas","block":"block:a"}}"#,
-    );
+    changed_a(&mut reads);
+    reads.tick(0.0);
     let refreshed = id_of(&sent(&mut reads), "transcript.slice");
     let mut updated = fixture["messages"].clone();
     updated[4] = fixture["result"].clone();
@@ -2068,4 +2069,103 @@ fn a_host_relay_says_when_its_list_changed() {
     let updates = reply(&mut reads, "studio", second, json!([]));
     assert_eq!(listed(&updates).unwrap(), Vec::<&str>::new());
     assert!(sent(&mut reads).is_empty());
+}
+
+fn changed_a(reads: &mut Reads) {
+    let event = json!({"event": "transcript.changed", "effort": "Atlas", "block": "block:a"});
+    let frame = json!({"version": 1, "event": event}).to_string();
+    assert!(reads.line("local", &frame).is_empty());
+}
+
+/// The one transcript read sent since the last look, if any.
+fn tail(reads: &mut Reads) -> Option<u64> {
+    let sent = sent(reads);
+    let all: Vec<_> = sent
+        .iter()
+        .filter(|(_, f)| f["op"] == "transcript.slice")
+        .collect();
+    assert!(all.len() < 2, "two reads at once");
+    Some(all.first()?.1["id"].as_u64().unwrap())
+}
+
+#[test]
+fn a_streaming_conversation_is_read_at_a_steady_rate_up_to_its_last_change() {
+    let mut reads = Reads::new(["local".to_owned()]);
+    connect(&mut reads, "local", &ALL);
+    reads.select(Target::worker("local", "Atlas", "block:a"));
+    let first = tail(&mut reads).unwrap();
+    reply(&mut reads, "local", first, slice("start"));
+
+    // Ten changes a second for ten seconds; the owner takes 100 ms over each read.
+    let (mut asked, mut flight, mut newest_read) = (0, None, 0);
+    for step in 0..=1000_u32 {
+        let now = f64::from(step) / 100.0;
+        if let Some((id, at, seen)) = flight
+            && now >= at
+        {
+            reply(&mut reads, "local", id, slice("more"));
+            newest_read = seen;
+            flight = None;
+        }
+        if step % 10 == 0 {
+            changed_a(&mut reads);
+        }
+        reads.tick(now);
+        if let Some(id) = tail(&mut reads) {
+            assert!(flight.is_none(), "a read while one is in flight");
+            flight = Some((id, now + 0.1, step));
+            asked += 1;
+        }
+    }
+    assert!((35..=41).contains(&asked), "{asked} reads in ten seconds");
+    // The last change came at 10 s, after what was read so far.
+    if let Some((id, _, seen)) = flight {
+        reply(&mut reads, "local", id, slice("almost"));
+        newest_read = seen;
+    }
+    if newest_read < 1000 {
+        let (_, next) = reads.tick(10.01);
+        let next = next.expect("the last change is still to be read");
+        assert!(next <= 10.26, "{next}");
+        reads.tick(next);
+        let last = tail(&mut reads).expect("the last change is read");
+        reply(&mut reads, "local", last, slice("end"));
+    }
+    // Then nothing more.
+    let (updates, next) = reads.tick(20.0);
+    assert!(updates.is_empty() && tail(&mut reads).is_none());
+    assert_eq!(next, None);
+}
+
+#[test]
+fn a_change_does_not_outlive_its_selection_or_connection() {
+    let mut reads = Reads::new(["local".to_owned()]);
+    connect(&mut reads, "local", &ALL);
+    let select = |reads: &mut Reads, block: &str| {
+        reads.select(Target::worker("local", "Atlas", block));
+        tail(reads).unwrap()
+    };
+    select(&mut reads, "block:a");
+    changed_a(&mut reads);
+    // B's own first read is all B needs, also while A's is still out.
+    let b = select(&mut reads, "block:b");
+    reply(&mut reads, "local", b, slice("b"));
+    reads.tick(0.0);
+    assert!(tail(&mut reads).is_none(), "A's change read B");
+    // A change to a worker that is not open reads nothing.
+    changed_a(&mut reads);
+    reads.tick(1.0);
+    assert!(tail(&mut reads).is_none());
+
+    let a = select(&mut reads, "block:a");
+    changed_a(&mut reads);
+    reads.closed("local");
+    reads.tick(2.0);
+    assert!(tail(&mut reads).is_none(), "asked a closed relay");
+    let again = connect(&mut reads, "local", &ALL);
+    let fresh = id_of(&again, "transcript.slice");
+    assert!(fresh > a);
+    reply(&mut reads, "local", fresh, slice("fresh"));
+    reads.tick(2.0);
+    assert!(tail(&mut reads).is_none(), "the reconnect already read it");
 }

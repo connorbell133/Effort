@@ -488,6 +488,12 @@ impl Shell {
             self.changes.stale = !asked;
             updates.extend(read);
         }
+        let (due, next) = live.client.tick(now);
+        updates.extend(due);
+        if let Some(at) = next {
+            let wait = std::time::Duration::from_secs_f64((at - now).max(0.0));
+            tx.wake_after_key(Wake::Reads.into(), wait);
+        }
         // The same screen again, or the same failure, changes nothing to draw.
         let changed = updates.iter().any(|u| live.news(u));
         self.apply(updates);
