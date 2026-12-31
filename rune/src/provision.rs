@@ -71,11 +71,13 @@ pub struct Provision {
     submission_add: Option<(AddScope, String)>,
     submission_adopt: Option<Target>,
     confirmed_adoptions: HashMap<Target, Target>,
-    /// Finished Team Lead creations whose project the owner's portfolio has listed since.
-    listed_creations: HashSet<String>,
+    /// Finished Team Lead creations that no longer speak for their project: its portfolio lists
+    /// it, or a later request or the operator replaced them.
+    retired_creations: HashSet<String>,
     notice: Option<(Selection, String)>,
     add_outcome: Option<String>,
-    receipt_problem: Option<String>,
+    /// The submission whose lookup or dismissal could not be made, and why.
+    receipt_problem: Option<(String, String)>,
     asked_agents: bool,
     agents: Vec<(String, String)>,
     waiting_catalogs: Vec<String>,
@@ -132,10 +134,6 @@ impl Provision {
         self.add_project.close();
         self.recent_menu = false;
         self.inspection = None;
-    }
-
-    fn busy(&self) -> bool {
-        self.inspection.is_some() || self.submission.is_some()
     }
 
     pub fn read_reply(&mut self, reply: &Reply) {
@@ -330,7 +328,7 @@ impl Shell {
     }
 
     fn launch_problem(&self, op: &str, read: &str) -> Option<&'static str> {
-        if self.provision.busy() {
+        if self.provision_busy() {
             return Some("An effort or project launch is already in progress.");
         }
         let Some(live) = self.live.as_ref() else {
@@ -368,13 +366,7 @@ impl Shell {
                 "Start with a letter or digit. Use at most 64 letters, digits, spaces, _ . or -.",
             );
         }
-        let key = |s: &str| {
-            s.split(|c: char| !c.is_ascii_alphanumeric())
-                .filter(|part| !part.is_empty())
-                .collect::<Vec<_>>()
-                .join("-")
-                .to_ascii_lowercase()
-        };
+        let key = crate::model::effort_key;
         let candidate = key(name);
         let portfolio_takes_name = self.dashboard.portfolio.iter().any(|e| {
             e.host == "local" && (key(&e.name) == candidate || key(&e.label) == candidate)
@@ -450,7 +442,7 @@ impl Shell {
     }
 
     fn pick_recent_folder(&mut self, path: &str, tx: &mut Tx) {
-        if self.provision.busy() || !self.recent_folders().contains(&path) {
+        if self.provision_busy() || !self.recent_folders().contains(&path) {
             return;
         }
         self.provision.form.folder = TextEdit::new(path);
@@ -518,7 +510,8 @@ impl Shell {
     }
 
     fn add_capable(&self, scope: &AddScope) -> bool {
-        !self.provision.busy()
+        !self.provision_busy()
+            && !self.add_unresolved(scope)
             && self.live.as_ref().is_some_and(|live| {
                 live.client
                     .writable(&scope.host, "project.lead.open")
@@ -941,6 +934,7 @@ impl Shell {
         let Some(live) = &mut self.live else { return };
         match live.client.submit(&host, op, params) {
             Ok(id) | Err(Rejected::Unconfirmed(id)) => {
+                self.retire_finished_beside(&id);
                 self.provision.submission = Some((id, origin));
                 self.provision.submission_add = add_submission;
                 self.provision.submission_adopt = adoption;

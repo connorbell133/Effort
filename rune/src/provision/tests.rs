@@ -641,7 +641,7 @@ fn local_add_project_confirms_the_owner_root_then_recovers_one_exact_lead() {
     act(&mut rt, "add-project-native-choose", Action::Click);
     rt.resolve_file_dialog(Some(path.clone().into())).unwrap();
     rt.frame(0.0);
-    assert!(read(&mut rt, |s| !s.provision.busy()));
+    assert!(read(&mut rt, |s| !s.provision_busy()));
     let action = node(&tree(&rt), &confirm).unwrap();
     assert!(!crate::tests::has_state(&action, "disabled"));
     assert_eq!(
@@ -734,7 +734,7 @@ fn local_add_project_requires_receipt_lookup_from_the_same_owner() {
         action["description"],
         format!("Selected {path} on This Mac. Adding projects is unavailable here.")
     );
-    assert!(read(&mut rt, |s| !s.provision.busy()));
+    assert!(read(&mut rt, |s| !s.provision_busy()));
 }
 
 #[test]

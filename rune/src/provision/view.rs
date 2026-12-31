@@ -4,10 +4,10 @@ use rune::{
 
 use super::ProjectRef;
 use crate::Shell;
-use crate::engine::recovery::State;
+use crate::engine::recovery::{State, Submission};
 use crate::model::{Selection, Session, Target};
 use crate::settings::view::{BASE_SEMIBOLD, group};
-use crate::theme::{self, Palette, SM, SM_MEDIUM, XS};
+use crate::theme::{self, Palette, SM, SM_MEDIUM, XS, XS_MEDIUM};
 
 pub(super) fn action_surface(
     key: impl Into<String>,
@@ -155,7 +155,7 @@ fn folder_option_key(path: &str) -> String {
 }
 
 fn working_directory(s: &Shell, p: &Palette) -> El {
-    let enabled = !s.provision.busy();
+    let enabled = !s.provision_busy();
     let dir = &s.provision.form.folder;
     let recent = s.recent_folders();
     let help = s
@@ -272,6 +272,7 @@ fn new_effort(s: &Shell, p: &Palette) -> El {
         "The Rex session's label. Starts with a letter or digit, then letters, digits, spaces, _ . - (no slash), 64 at most.",
     );
     let problem = s.start_problem();
+    let status = status(s, p);
     let help = "Validate the directory on this Mac and start the named effort with the shown orchestrator.";
     let start = action_surface(
         "new-effort-start",
@@ -328,7 +329,7 @@ fn new_effort(s: &Shell, p: &Palette) -> El {
                                 name_help,
                                 &form.name,
                                 |s| &mut s.provision.form.name,
-                                !s.provision.busy(),
+                                !s.provision_busy(),
                                 p,
                             )
                             .placeholder("Payments v2", p.muted),
@@ -343,22 +344,26 @@ fn new_effort(s: &Shell, p: &Palette) -> El {
                         .gap(12.0)
                         .center_y()
                         .justify_end()
-                        .children(problem.filter(|_| !s.provision.busy()).map(|reason| {
-                            text(reason)
-                                .key("new-effort-blocker")
-                                .font(XS)
-                                .color(p.muted)
-                                .wrap()
-                        }))
+                        .children(
+                            problem
+                                .filter(|_| !s.provision_busy() || status.is_none())
+                                .map(|reason| {
+                                    text(reason)
+                                        .key("new-effort-blocker")
+                                        .font(XS)
+                                        .color(p.muted)
+                                        .wrap()
+                                }),
+                        )
                         .child(start),
                 )
-                .children(status(s, p)),
+                .children(status),
         )
 }
 
 fn orchestrator(s: &Shell, p: &Palette) -> El {
     let form = &s.provision.form;
-    let enabled = !s.provision.busy();
+    let enabled = !s.provision_busy();
     let mut choices = col()
         .key("new-effort-model-choices")
         .min_h(0.0)
@@ -754,14 +759,10 @@ pub fn status(s: &Shell, p: &Palette) -> Option<El> {
     if let Some((page, notice)) = &s.provision.notice
         && page == &s.nav.selection
     {
-        return Some(
-            text(notice.clone())
-                .key("provision-error")
-                .role("alert")
-                .font(XS)
-                .color(p.destructive)
-                .wrap(),
-        );
+        let failed = s
+            .shown_submission()
+            .filter(|entry| super::recovery::failure(entry).is_some());
+        return Some(failure(s, notice, failed, p));
     }
     if let Some((_, intent)) = &s.provision.inspection {
         let message = match &intent.kind {
@@ -793,14 +794,7 @@ pub fn status(s: &Shell, p: &Palette) -> Option<El> {
         };
     };
     if let Some(reason) = super::recovery::failure(entry) {
-        return Some(
-            text(reason)
-                .key("provision-error")
-                .role("alert")
-                .font(XS)
-                .color(p.destructive)
-                .wrap(),
-        );
+        return Some(failure(s, &reason, Some(entry), p));
     }
     if entry.state.finished() {
         return None;
@@ -828,6 +822,10 @@ pub fn status(s: &Shell, p: &Palette) -> Option<El> {
     } else if recover && !free {
         "The owner has not confirmed the outcome. Finish the other launch before checking its receipt."
             .into()
+    } else if recover && s.host_removed(entry) {
+        format!(
+            "{host_label} is no longer a configured connection, so its owner cannot confirm the outcome."
+        )
     } else if recover && !available {
         format!(
             "{} has not confirmed the outcome. Reconnect to the original owner before checking its receipt.",
@@ -845,14 +843,24 @@ pub fn status(s: &Shell, p: &Palette) -> Option<El> {
     } else {
         format!("Waiting for the owner on {}…", host_label)
     };
-    let mut layout = col().gap(8.0).child(
-        text(message)
-            .key("provision-status")
-            .role("status")
-            .font(XS)
-            .color(p.muted)
-            .wrap(),
-    );
+    let subject = super::recovery::subject(entry);
+    let mut layout = col()
+        .gap(8.0)
+        .child(
+            text(subject.clone())
+                .key("provision-subject")
+                .font(XS_MEDIUM)
+                .color(p.fg)
+                .wrap(),
+        )
+        .child(
+            text(message)
+                .key("provision-status")
+                .role("status")
+                .font(XS)
+                .color(p.muted)
+                .wrap(),
+        );
     // Why the owner could not confirm it: what the operator needs before deciding.
     if let Some(reason) = entry
         .evidence
@@ -869,7 +877,12 @@ pub fn status(s: &Shell, p: &Palette) -> Option<El> {
                 .wrap(),
         );
     }
-    if let Some(problem) = &s.provision.receipt_problem {
+    if let Some((_, problem)) = s
+        .provision
+        .receipt_problem
+        .as_ref()
+        .filter(|(id, _)| *id == entry.id)
+    {
         layout = layout.child(
             text(problem.clone())
                 .key("provision-receipt-error")
@@ -885,10 +898,12 @@ pub fn status(s: &Shell, p: &Palette) -> Option<El> {
     let id = entry.id.clone();
     let host = entry.host.clone();
     let help = if local {
-        "Look up this submission on its original local owner without sending another launch.".into()
+        format!(
+            "Look up this submission on its original local owner without sending another launch. {subject}."
+        )
     } else {
         format!(
-            "Look up this submission on its original owner on {} without sending another launch.",
+            "Look up this submission on its original owner on {} without sending another launch. {subject}.",
             host_label
         )
     };
@@ -897,21 +912,43 @@ pub fn status(s: &Shell, p: &Palette) -> Option<El> {
             .on_press(move |s: &mut Shell| s.check_shown_receipt(&id, &host)),
     );
     if same_owner && s.can_dismiss(entry) {
-        let id = entry.id.clone();
-        actions = actions.child(
-            action(
-                "provision-dismiss",
-                "Dismiss",
-                format!("Forget this unconfirmed request on {host_label} after inspecting it. Nothing is started or stopped; a new launch is a separate action."),
-                true,
-                p,
-            )
-            .on_press(move |s: &mut Shell, tx: &mut Tx| {
-                s.dismiss_shown(&id);
-                // The pressed control leaves with the request.
-                tx.focus("project-scope", false);
-            }),
-        );
+        actions = actions.child(dismiss(entry, p));
     }
     Some(layout.child(actions))
+}
+
+/// Why nothing was made, and for a journaled creation the way to stop listing it.
+fn failure(s: &Shell, reason: &str, entry: Option<&Submission>, p: &Palette) -> El {
+    let error = text(reason.to_owned())
+        .key("provision-error")
+        .role("alert")
+        .font(XS)
+        .color(p.destructive)
+        .wrap();
+    match entry.filter(|entry| s.can_dismiss(entry)) {
+        Some(entry) => col()
+            .gap(8.0)
+            .child(error)
+            .child(row().child(dismiss(entry, p))),
+        None => error,
+    }
+}
+
+fn dismiss(entry: &Submission, p: &Palette) -> El {
+    let id = entry.id.clone();
+    action(
+        "provision-dismiss",
+        "Dismiss",
+        format!(
+            "Forget this request after inspecting it: {}. Nothing is started or stopped; a new launch is a separate action.",
+            super::recovery::subject(entry)
+        ),
+        true,
+        p,
+    )
+    .on_press(move |s: &mut Shell, tx: &mut Tx| {
+        s.dismiss_shown(&id);
+        // The pressed control leaves with the request.
+        tx.focus("project-scope", false);
+    })
 }

@@ -547,7 +547,6 @@ impl Shell {
                 Update::Sessions { host, sessions } => {
                     self.provision.observe_portfolio(host, sessions);
                     self.dashboard.listed(host, sessions);
-                    self.creations_listed(host, sessions);
                 }
                 Update::PeerTopology { host, .. } => {
                     self.dashboard.listed(host, &[]);
@@ -651,6 +650,7 @@ impl Shell {
                 _ => {}
             }
         }
+        self.retire_listed_creations();
         self.archive_follow_up();
         for update in &updates {
             self.burst_update(update);

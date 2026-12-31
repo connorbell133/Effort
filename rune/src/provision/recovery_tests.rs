@@ -11,7 +11,7 @@ use crate::Shell;
 use crate::engine::config::Reply;
 use crate::engine::recovery::State;
 use crate::engine::{HostStatus, Rows, SessionRow, Update, WorkerRow};
-use crate::model::{HostState, ProjectRef, Selection, Target};
+use crate::model::{ProjectRef, Selection, Target};
 use crate::sidebar::Scope;
 use crate::tests::{act, has_state, node, press, pump, read, tree, window_sized};
 
@@ -117,6 +117,22 @@ fn pressable(rt: &Runtime<Shell>, key: &str) -> bool {
     })
 }
 
+fn submissions(rt: &mut Runtime<Shell>) -> Vec<crate::engine::recovery::Submission> {
+    read(rt, |s| {
+        s.live.as_ref().unwrap().client.submissions().to_vec()
+    })
+}
+
+fn list(rt: &mut Runtime<Shell>, sessions: Vec<SessionRow>) {
+    rt.update(|s, _| {
+        s.apply(vec![Update::Sessions {
+            host: "local".into(),
+            sessions,
+        }])
+    });
+    rt.frame(0.0);
+}
+
 fn ready(rt: &mut Runtime<Shell>) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     while read(rt, |s| s.dashboard.portfolio.is_empty()) {
@@ -219,7 +235,7 @@ fn a_pending_team_lead_keeps_its_exact_project_across_navigation_and_relaunch() 
     let shortcut = Target::session("local", &key("local", ROOT)).key("project-team-lead");
     assert!(node(&nodes, &shortcut).is_some(), "sidebar shortcut");
     rt.update(|s, _| s.start_project_lead(project("local", ROOT)));
-    assert!(read(&mut rt, |s| !s.provision.busy()));
+    assert!(read(&mut rt, |s| !s.provision_busy()));
     pump(&mut rt, "the owner's lookup is offered", |nodes| {
         node(nodes, "provision-receipt").is_some_and(|n| !has_state(&n, "disabled"))
     });
@@ -301,15 +317,11 @@ fn a_failed_creation_keeps_its_project_until_the_portfolio_has_spoken_for_it() {
     assert_eq!(fixture.count("project.lead.open"), 2);
 
     // Once listed, the owner's portfolio is the only authority: deletion is final.
-    let list = |rt: &mut Runtime<Shell>, sessions: Vec<SessionRow>| {
-        rt.update(|s, _| {
-            s.apply(vec![Update::Sessions {
-                host: "local".into(),
-                sessions,
-            }])
-        });
-        rt.frame(0.0);
-    };
+    // An archived member is no project row, so the failure is still the only trace of it.
+    let mut archived = row(&own.key);
+    archived.signals.archived = true;
+    list(&mut rt, vec![archived]);
+    assert_eq!(read(&mut rt, |s| s.provisional_projects().len()), 1);
     list(&mut rt, vec![row(&own.key)]);
     assert_eq!(read(&mut rt, |s| s.sidebar_projects().len()), 1);
     list(&mut rt, vec![]);
@@ -359,30 +371,24 @@ fn a_peers_pending_project_belongs_to_its_host_and_its_original_owner() {
     rt.update(|s, _| s.check_shown_receipt("rune-fixture", "studio"));
     assert_eq!(fixture.count("provisioning.lookup"), 0);
 
-    // Removing the connection hides the project but keeps the record.
+    // Removing the connection leaves the record reachable, so it can be let go.
     rt.update(|s, _| {
         s.apply(vec![Update::PeerTopology {
             host: "studio".into(),
             status: None,
         }])
     });
-    rt.frame(0.0);
+    open_page(&mut rt, &project("local", ROOT), true);
+    act(&mut rt, "project-scope", Action::Click);
+    act(&mut rt, &option("studio", ROOT), Action::Click);
+    assert_eq!(selection(&mut rt), Selection::Project(pending, true));
+    assert_eq!(
+        node(&tree(&rt), "provision-status").unwrap()["name"],
+        "studio is no longer a configured connection, so its owner cannot confirm the outcome."
+    );
+    act(&mut rt, "provision-dismiss", Action::Click);
     assert!(read(&mut rt, |s| s.provisional_projects().is_empty()));
-    assert_eq!(
-        read(&mut rt, |s| s
-            .live
-            .as_ref()
-            .unwrap()
-            .client
-            .submissions()
-            .len()),
-        1
-    );
-    rt.update(|s, _| s.nav.hosts.push(("studio".into(), HostState::Unavailable)));
-    assert_eq!(
-        read(&mut rt, |s| s.provisional_projects()),
-        [(pending, "Project".to_owned())]
-    );
+    assert!(submissions(&mut rt).is_empty());
 }
 
 #[test]
@@ -472,7 +478,7 @@ fn an_inspection_from_an_earlier_visit_never_launches() {
             selected: Some(own.root.clone()),
         });
         s.poll_provision(tx);
-        assert!(!s.provision.busy());
+        assert!(!s.provision_busy());
     });
     assert!(read(&mut rt, |s| s
         .live
@@ -557,4 +563,179 @@ fn a_retired_worker_and_an_absent_owner_keep_the_draft_without_choosing_a_siblin
         read(&mut rt, |s| s.nav.open_target().cloned()),
         Some(worker)
     );
+}
+
+#[test]
+fn a_request_the_owner_last_called_running_cannot_be_dismissed_after_a_lost_lookup() {
+    let fixture = Fixture::new("running");
+    let mut plan = plan("exit", "");
+    plan["lookup"] = json!(["in_progress", "exit"]);
+    let mut rt = fixture.launch(&fixture.state("first"), &["local"], &plan);
+    start(&mut rt, "provision-receipt");
+    for state in [State::Pending, State::CheckReceipt] {
+        pump(&mut rt, "the owner can be asked", |nodes| {
+            node(nodes, "provision-receipt").is_some_and(|n| !has_state(&n, "disabled"))
+        });
+        act(&mut rt, "provision-receipt", Action::Click);
+        pump(&mut rt, "the owner's answer, or its loss", |nodes| {
+            node(nodes, "provision-receipt").is_some()
+        });
+        assert_eq!(submissions(&mut rt)[0].state, state);
+        assert!(node(&tree(&rt), "provision-dismiss").is_none(), "{state:?}");
+    }
+}
+
+#[test]
+fn an_unresolved_request_holds_back_only_its_own_target() {
+    let fixture = Fixture::new("unrelated");
+    let mut rt = fixture.launch(
+        &fixture.state("first"),
+        &["local"],
+        &plan("uncertain", "missing"),
+    );
+    start(&mut rt, "provision-receipt");
+    let other = project("local", "/fixture/two/Project");
+    open_page(&mut rt, &other, true);
+    let nodes = tree(&rt);
+    // The other project says nothing about it, and can still get its Team Lead.
+    for key in ["provision-status", "provision-receipt", "provision-dismiss"] {
+        assert!(node(&nodes, key).is_none(), "{key}");
+    }
+    act(&mut rt, "project-lead-start", Action::Click);
+    pump(&mut rt, "its own request", |nodes| {
+        node(nodes, "provision-receipt").is_some()
+    });
+    assert_eq!(fixture.count("project.lead.open"), 2);
+    assert_eq!(
+        node(&tree(&rt), "provision-subject").unwrap()["name"],
+        "Team Lead for /fixture/two/Project on This Mac"
+    );
+
+    // So can an effort. Its own unresolved request then stays on its page.
+    let page = Selection::NewEffort(Some(other.clone()));
+    rt.update(|s, tx| s.open_provision_page(page.clone(), tx));
+    rt.frame(0.0);
+    assert!(node(&tree(&rt), "provision-receipt").is_none());
+    act(&mut rt, "new-effort-name", Action::Focus);
+    rt.paste("Payments v2");
+    rt.frame(0.0);
+    act(&mut rt, "new-effort-start", Action::Click);
+    pump(&mut rt, "the effort's request", |nodes| {
+        node(nodes, "provision-receipt").is_some()
+    });
+    open_page(&mut rt, &project("local", ROOT), true);
+    act(&mut rt, "provision-dismiss", Action::Click);
+    act(&mut rt, "project-lead-start", Action::Click);
+    pump(&mut rt, "a third project launch", |nodes| {
+        node(nodes, "provision-receipt").is_some()
+    });
+    rt.update(|s, tx| s.open_provision_page(page, tx));
+    rt.frame(0.0);
+    assert_eq!(
+        node(&tree(&rt), "provision-subject").unwrap()["name"],
+        "New effort Payments v2 on This Mac"
+    );
+    // The same name again, however it is typed, only returns to that request.
+    rt.update(|s, _| s.provision.form.name = rune::TextEdit::new("payments-v2"));
+    rt.frame(0.0);
+    act(&mut rt, "new-effort-start", Action::Click);
+    pump(&mut rt, "the original request", |nodes| {
+        node(nodes, "provision-receipt").is_some()
+    });
+    assert_eq!(fixture.count("effort.create"), 1);
+}
+
+#[test]
+fn a_receipt_checked_from_another_page_opens_the_team_lead_there() {
+    let fixture = Fixture::new("elsewhere");
+    let mut rt = fixture.launch(
+        &fixture.state("first"),
+        &["local"],
+        &plan("uncertain", "complete"),
+    );
+    start(&mut rt, "provision-receipt");
+    rt.update(|s, tx| s.open(Target::worker("local", "Atlas", "block:worker"), tx));
+    rt.frame(0.0);
+    act(&mut rt, "provision-receipt", Action::Click);
+    let lead = Target::worker("local", "Fixture lead", "block:lead");
+    pump(&mut rt, "the confirmed Team Lead", |nodes| {
+        node(nodes, &lead.key("composer")).is_some()
+    });
+}
+
+#[test]
+fn an_uncertain_add_project_is_recovered_from_its_projects_page() {
+    let fixture = Fixture::new("add");
+    let mut rt = fixture.launch(
+        &fixture.state("first"),
+        &["local"],
+        &plan("uncertain", "complete"),
+    );
+    ready(&mut rt);
+    let path = format!("{ROOT}/nested");
+    let folder = |purpose: &str| crate::model::encode_key(purpose, ["local", path.as_str()]);
+    act(&mut rt, "project-scope", Action::Click);
+    act(&mut rt, "sidebar-scope-add-project", Action::Click);
+    pump(&mut rt, "the folder picker", |nodes| {
+        node(nodes, "add-project-native-choose").is_some()
+    });
+    act(&mut rt, "add-project-native-choose", Action::Click);
+    rt.resolve_file_dialog(Some(path.clone().into())).unwrap();
+    rt.frame(0.0);
+    act(&mut rt, &folder("add-project-confirm"), Action::Click);
+    pump(&mut rt, "the owning project's review", |nodes| {
+        node(nodes, &folder("add-project-confirm-owner")).is_some()
+    });
+    act(&mut rt, &folder("add-project-confirm-owner"), Action::Click);
+    pump(&mut rt, "an uncertain outcome", |nodes| {
+        node(nodes, "provision-receipt").is_some()
+    });
+
+    rt.update(|s, tx| s.open(Target::worker("local", "Atlas", "block:worker"), tx));
+    rt.frame(0.0);
+    act(&mut rt, "project-scope", Action::Click);
+    act(&mut rt, &option("local", ROOT), Action::Click);
+    act(&mut rt, "provision-receipt", Action::Click);
+    let lead = Target::worker("local", "Fixture lead", "block:lead");
+    pump(&mut rt, "the added project's Team Lead", |nodes| {
+        node(nodes, &lead.key("composer")).is_some()
+    });
+    assert_eq!(fixture.count("project.lead.open"), 1);
+    assert!(read(&mut rt, |s| s.provision.add_outcome.is_none()));
+}
+
+#[test]
+fn a_dismissed_failure_takes_its_earlier_attempts_with_it() {
+    let fixture = Fixture::new("attempts");
+    let plan = plan("failed", "missing");
+    let mut rt = fixture.launch(&fixture.state("first"), &["local"], &plan);
+    start(&mut rt, "provision-error");
+    act(&mut rt, "project-lead-start", Action::Click);
+    pump(&mut rt, "the second failure", |nodes| {
+        node(nodes, "provision-error").is_some()
+    });
+    assert_eq!(submissions(&mut rt).len(), 2);
+    act(&mut rt, "provision-dismiss", Action::Click);
+    assert!(node(&tree(&rt), "provision-error").is_none());
+    assert!(read(&mut rt, |s| s.provisional_projects().is_empty()));
+
+    // `useLeadRecovery` holds a failure in memory, so neither client has one after a relaunch.
+    act(&mut rt, "project-lead-start", Action::Click);
+    pump(&mut rt, "a third failure", |nodes| {
+        node(nodes, "provision-error").is_some()
+    });
+    drop(rt);
+    let mut rt = fixture.relaunch(&["local"], &plan);
+    assert!(read(&mut rt, |s| s.provisional_projects().is_empty()));
+}
+
+#[test]
+fn a_failure_in_a_listed_project_does_not_outlive_the_project() {
+    let fixture = Fixture::new("listed");
+    let mut plan = plan("failed", "missing");
+    plan["rows"][0]["projectKey"] = key("local", ROOT).into();
+    let mut rt = fixture.launch(&fixture.state("first"), &["local"], &plan);
+    start(&mut rt, "provision-error");
+    list(&mut rt, vec![]);
+    assert!(read(&mut rt, |s| s.sidebar_projects().is_empty()));
 }
