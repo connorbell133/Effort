@@ -2,12 +2,12 @@
 // From a checkout Node runs this file. The preview carries it bundled (bundle.mjs) with Ghostty's wasm beside it,
 // run by the installed Effort app's runtime.
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { createInterface } from "node:readline";
 import { performance } from "node:perf_hooks";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { sdkRelay } from "../../../apps/desktop/src/main/sdkRelay.ts";
 import { prepareRexTerminal } from "../../../apps/desktop/src/main/rexTerminal.ts";
 
@@ -438,7 +438,8 @@ async function bridge() {
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+// Node names the module by its real path, and argv by the one it was started with.
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   bridge().catch(error => {
     const token = process.argv[6];
     process.stdout.write(JSON.stringify({ kind: "error", token, message: error.message }) + "\n");
