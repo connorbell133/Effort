@@ -62,9 +62,14 @@ function server() {
     block.output = (block.output + text).split("\n").slice(-400).join("\n");
     emit("terminal.title_changed", session.session_id, block.block_id);
   };
+  // A negative PID is the whole process group, which the block's command leads.
+  const hangUp = block => {
+    if (block.exit !== undefined || !block.child.pid) return;
+    try { process.kill(-block.child.pid, "SIGHUP"); } catch (error) { if (error.code !== "ESRCH") throw error; }
+  };
   const close = (session, block) => {
     session.blocks.delete(block.block_id);
-    if (block.exit === undefined) block.child.kill("SIGHUP");
+    hangUp(block);
     emit("block_closed", session.session_id, block.block_id);
   };
   const methods = {
@@ -80,7 +85,7 @@ function server() {
       const block = { block_id: id("block"), label, cwd: options.cwd, output: "" };
       const [command, ...args] = options.command;
       // Its own process group: closing the block or the server ends the worker's children too.
-      block.child = spawn(command, args, { cwd: options.cwd, stdio: ["pipe", "pipe", "pipe"],
+      block.child = spawn(command, args, { cwd: options.cwd, detached: true, stdio: ["pipe", "pipe", "pipe"],
         env: { ...process.env, ...options.env, REX_BLOCK: block.block_id, REX_SESSION: session_id } });
       block.child.stdin.on("error", () => {});
       for (const stream of [block.child.stdout, block.child.stderr])
@@ -170,7 +175,7 @@ function server() {
   rmSync(socketPath, { force: true });
   listener.listen(socketPath);
   const stop = () => {
-    for (const session of sessions.values()) for (const block of session.blocks.values()) if (block.exit === undefined) block.child.kill("SIGHUP");
+    for (const session of sessions.values()) for (const block of session.blocks.values()) hangUp(block);
     rmSync(socketPath, { force: true });
     process.exit(0);
   };

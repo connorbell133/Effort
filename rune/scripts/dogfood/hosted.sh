@@ -6,14 +6,18 @@
 # app's window is used before and after the preview, on the newer engine: the rollback someone would really make.
 # It runs stage.sh and pair.mjs as the Mac rehearsal does, without their Terminal leg, then checks the receipts.
 # It proves nothing about Rex: Terminal, Open in Rex and harness hooks stay with the rehearsal on a Mac that has it.
+# It opens windows and takes the front, so outside GitHub Actions it needs DOGFOOD_ALLOW_LOCAL=1.
 # EVIDENCE_DIR has pictures and logs with this machine's paths. Do not publish it.
 set -euo pipefail
 trap 'status=$?; echo "FAIL: line $LINENO exited $status: $BASH_COMMAND" >&2' ERR
+[[ ${GITHUB_ACTIONS:-} == true || ${DOGFOOD_ALLOW_LOCAL:-} == 1 ]] ||
+  { echo "hosted.sh is for a hosted Mac: it opens windows on this one. Set DOGFOOD_ALLOW_LOCAL=1 to run it here." >&2; exit 2; }
 here="$(cd -- "$(dirname -- "$0")" && pwd)"
 repo="$(cd "$here/../../.." && pwd)"
 source "$here/../preview/disk-image.sh"
 preview="${1:?preview DMG}" effort="${2:?packaged Effort.app}" evidence="${3:?evidence folder}" released="${4:-}"
-work="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rune-hosted.XXXXXX")"
+# The real path: a process names itself by it, and /tmp is a link on a Mac.
+work="$(cd "$(mktemp -d "${RUNNER_TEMP:-/tmp}/rune-hosted.XXXXXX")" && pwd -P)"
 stage='' mounted=false
 finish() {
   status=$?
@@ -29,6 +33,9 @@ finish() {
         if [[ -s "$evidence/$name.log" ]]; then echo "--- $name.log"; tail -n 20 "$evidence/$name.log"; fi
       done >&2
     fi
+    # Two more apps with Effort's name are not left lying around. The rest of the stage stays to be looked at.
+    for _ in {1..50}; do pgrep -f "$stage/(apps|electron)/" >/dev/null || break; sleep 0.2; done
+    rm -rf -- "${stage:?}/apps" "${stage:?}/electron"
   fi
   rm -rf -- "${work:?}"
   exit "$status"

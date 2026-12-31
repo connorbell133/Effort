@@ -18,7 +18,8 @@
 // current draft-lifetime contract, and sends one distinct message to B before Electron answers A on rollback.
 // DOGFOOD_REVISION=COMMIT requires Settings, About to name that commit as the preview's, and as the engine's too.
 // DOGFOOD_ONLY=browser runs only the windowless browser leg (no Mac slot needed). Everything else opens
-// windows: hold the shared Mac slot. Evidence goes to $DOGFOOD_STAGE/evidence.
+// windows: hold the shared Mac slot. Evidence goes to $DOGFOOD_STAGE/evidence. Without ffmpeg there are no videos
+// of the two windows, only their pictures; DOGFOOD_FINAL=1 requires it.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -44,6 +45,7 @@ assert.match(stage ?? "", /^\/private\/tmp\/eft368\.[^/]+$/);
 const [A, B, C] = blockList.split(" ");
 const cdpPort = Number(env0.DOGFOOD_CDP_PORT), bridgePort = Number(env0.DOGFOOD_BRIDGE_PORT);
 for (const p of [Number(gatewayPort), ...(only === "browser" ? [] : [cdpPort, bridgePort])]) assert.ok(p > 1024 && p !== 5199, `port ${p}`);
+if (finalLeg) execFileSync("ffmpeg", ["-version"], { stdio: "ignore" }); // the final evidence includes both videos
 const out = join(stage, "evidence");
 mkdirSync(join(out, "receipts"), { recursive: true });
 const started = performance.now();
@@ -252,9 +254,14 @@ async function openRune(tag) {
   };
   const quitEarly = () => { if (child.exitCode === null) child.kill(); };
   try { await rpc("hello"); } catch (error) { quitEarly(); throw error; }
-  await rpc("record.start", { path: join(out, `rune-${tag}.mp4`), fps: 24, maxDuration: 300 }).catch(error => { quitEarly(); throw error; });
+  let recording = true;
+  await rpc("record.start", { path: join(out, `rune-${tag}.mp4`), fps: 24, maxDuration: 300 }).catch(error => {
+    if (!error.message.includes("requires ffmpeg")) { quitEarly(); throw error; }
+    recording = false;
+    log("rune-video-skipped", { tag, why: "no ffmpeg" });
+  });
   const quit = async () => {
-    await rpc("record.stop").catch(error => log("record-stop", { message: error.message }));
+    if (recording) await rpc("record.stop").catch(error => log("record-stop", { message: error.message }));
     // The inspector refuses quit without confirm. Its reply can be lost as the process exits, so the exit decides.
     const asked = rpc("quit", { confirm: true }).then(() => null, error => error.message);
     const exited = () => child.exitCode !== null || child.signalCode !== null;
