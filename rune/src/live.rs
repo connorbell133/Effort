@@ -343,6 +343,7 @@ impl Shell {
                     .sent_at
                     .insert(target.clone(), std::time::SystemTime::now());
                 self.operator.refused.remove(target);
+                self.operator.last_send.insert(target.clone(), id.clone());
                 self.operator.sent.insert(id, (target.clone(), text));
             }
             Err(Rejected::Unconfirmed(_)) => {
@@ -687,6 +688,7 @@ impl Shell {
                 .iter()
                 .find(|e| e.id == *id)
                 .map(|e| &e.state);
+            let latest = self.operator.last_send.get(target) == Some(id);
             match state {
                 None => done.push(id.clone()),
                 Some(State::Refused(code)) => {
@@ -698,7 +700,9 @@ impl Shell {
                     self.operator
                         .refused
                         .insert(target.clone(), format!("Not sent ({code})."));
-                    self.operator.sent_at.remove(target);
+                    if latest {
+                        self.operator.sent_at.remove(target);
+                    }
                     done.push(id.clone());
                 }
                 // The owner confirmed it. A conversation shows it once recorded; a worker shown
@@ -716,10 +720,11 @@ impl Shell {
                     }
                 }
                 Some(State::Sending | State::Checking) => {}
-                // `unmarkSent`: a send that failed does not show Working.
-                Some(_) => {
+                // `unmarkSent`: a send that failed does not show Sent.
+                Some(_) if latest => {
                     self.operator.sent_at.remove(target);
                 }
+                Some(_) => {}
             }
         }
         for id in done {

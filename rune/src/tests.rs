@@ -1561,8 +1561,18 @@ fn needs_you_answer_and_a_lost_acknowledgement_agree_everywhere() {
     );
     assert_eq!(pending[0]["name"], answer.as_str());
 
+    // A failed send no longer shows Sent, but it never clears the mark of a newer one.
+    assert!(read(&mut rt, |s| !s.operator.sent_at.contains_key(&a)));
+    let newer = a.clone();
+    rt.update(move |s, _| {
+        let now = std::time::SystemTime::now();
+        s.operator.sent_at.insert(newer.clone(), now);
+        s.operator.last_send.insert(newer, "newer-send".into());
+    });
+
     // The engine got it after all: the question resolves, the uncertainty stays for inspection.
     check(&mut rt, "answer");
+    assert!(read(&mut rt, |s| s.operator.sent_at.contains_key(&a)));
     assert!(
         keyed(&tree(&rt), "delivery:")
             .iter()

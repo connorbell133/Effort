@@ -64,9 +64,11 @@ pub struct Operator {
     pub refused: HashMap<Target, String>,
     /// When each worker was last sent something from this window (`markSent`), in memory only.
     pub sent_at: HashMap<Target, SystemTime>,
+    /// The submission `sent_at` is about: an older send that failed leaves a newer one's mark alone.
+    pub last_send: HashMap<Target, String>,
 }
 
-/// `SENT_FOR_MS`: how long a send shows Working when Rex has reported nothing since.
+/// `SENT_FOR_MS`: how long a send shows Sent when Rex has reported nothing since.
 const SENT_FOR: Duration = Duration::from_secs(60);
 
 /// Milliseconds since the epoch of an RFC 3339 time, `YYYY-MM-DDTHH:MM:SS[.fff]` then `Z` or a
