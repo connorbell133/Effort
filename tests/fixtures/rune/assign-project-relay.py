@@ -47,6 +47,9 @@ for line in sys.stdin:
         result = {"runtime": "typescript", "protocol": {"version": 1, "audiences": ["app"], "operations": ops}}
     elif op == "portfolio":
         result = rows if mode != "uncertain-gone" or not receipts else rows[:1]
+        if mode in ("uncertain-plain", "never-settled") and receipts:
+            # The effort's config went; its Rex session is still there.
+            result = [rows[0], {"name": "Loose", "session": "Loose", "effort": False, "live": True}]
         if stale_reads:
             stale_reads -= 1
             result = [{k: v for k, v in row.items() if row["name"] != "Loose" or not k.startswith("project")} for row in rows]
@@ -80,10 +83,12 @@ for line in sys.stdin:
             result = {**base, "phase": "uncertain", "message": "Synthetic lost request"}
         else:
             rows[1].update(projectKey=BEACON, projectName="Fixture")
-            stale_reads = 0 if mode in ("uncertain-shown", "uncertain-gone") else 1
+            stale_reads = 0 if mode.startswith("uncertain-") or mode == "never-settled" else 1
             result = receipts[request_id] = {**base, "phase": "complete", "effort": {
                 "host": "local", "name": "Loose", "session": "Loose", "path": "/fixture/Loose.json",
                 "project": {"key": ATLAS if mode == "wrong-project" else BEACON, "name": "Fixture"}}}
+            if mode == "never-settled":
+                result = receipts[request_id] = {**base, "phase": "uncertain", "message": "Synthetic crash"}
             if mode.startswith("uncertain"):
                 result = {**base, "phase": "uncertain", "message": "Synthetic missing confirmation"}
     elif op == "provisioning.lookup":

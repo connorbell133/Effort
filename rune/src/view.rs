@@ -2106,8 +2106,10 @@ fn session_children(
 ) -> El {
     let target = Target::session(&session.host, &session.id);
     let make_effort = match session.kind {
-        SessionKind::Plain => Some(crate::provision::adopt_controls(s, &target, session, p)),
         SessionKind::Effort => crate::provision::assign_controls(s, &target, session, p),
+        // An effort whose config went keeps its session, and an unconfirmed assignment with it.
+        SessionKind::Plain => crate::provision::assign_controls(s, &target, session, p)
+            .or_else(|| Some(crate::provision::adopt_controls(s, &target, session, p))),
     };
     if session.workers.is_empty() {
         list = list.child(

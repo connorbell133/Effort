@@ -423,3 +423,62 @@ fn an_unconfirmed_request_outlives_its_efforts_row() {
         node(nodes, "assign-project").is_none() && node(nodes, &row).is_none()
     });
 }
+
+/// The effort's config went while its Rex session kept running, so the portfolio lists a plain
+/// session of the same name.
+fn unconfirmed_under_a_plain_session(mode: &str) -> Runtime<Shell> {
+    let mut rt = window(mode, &["local"]);
+    let target = loose("local");
+    let confirm = choose(&mut rt);
+    act(&mut rt, &confirm, Action::Click);
+    let receipt = target.key("assign-project-receipt");
+    pump(&mut rt, "the receipt check", |nodes| {
+        node(nodes, &receipt).is_some()
+    });
+    assert!(node(&tree(&rt), &target.key("assign-project-discard")).is_none());
+    press(&mut rt, Key::Escape);
+    rt.update(|s, _| {
+        let updates = s.live.as_mut().unwrap().client.refresh_portfolio("local");
+        s.apply(updates);
+    });
+    let start = std::time::Instant::now();
+    while !read(&mut rt, |s| {
+        s.nav
+            .session("local", "Loose")
+            .is_some_and(|session| session.kind == SessionKind::Plain)
+    }) {
+        assert!(start.elapsed().as_secs() < 20, "never listed as plain");
+        pump(&mut rt, "a poll", |_| true);
+    }
+    rt.frame(0.0);
+    let row = target.key("assign-project");
+    assert_eq!(shown(&rt, &row)["name"], "Assignment unconfirmed…");
+    assert!(node(&tree(&rt), &target.key("make-effort")).is_none());
+    act(&mut rt, &row, Action::Click);
+    pump(&mut rt, "the receipt check again", |nodes| {
+        node(nodes, &receipt).is_some_and(|n| clickable(&n))
+    });
+    act(&mut rt, &receipt, Action::Click);
+    rt
+}
+
+#[test]
+fn an_unconfirmed_request_stays_recoverable_when_its_effort_becomes_a_plain_session() {
+    let mut rt = unconfirmed_under_a_plain_session("uncertain-plain");
+    pump(&mut rt, "the settled request", |nodes| {
+        node(nodes, "assign-project").is_none()
+            && node(nodes, &loose("local").key("assign-project")).is_none()
+    });
+    assert!(submissions(&mut rt)[0].state.finished());
+}
+
+#[test]
+fn a_receipt_the_owner_will_never_settle_can_be_discarded_once_it_was_looked_up() {
+    let mut rt = unconfirmed_under_a_plain_session("never-settled");
+    let discard = loose("local").key("assign-project-discard");
+    pump(&mut rt, "the discard", |nodes| {
+        node(nodes, &discard).is_some()
+    });
+    act(&mut rt, &discard, Action::Click);
+    assert!(submissions(&mut rt).is_empty());
+}

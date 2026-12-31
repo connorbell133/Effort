@@ -52,6 +52,8 @@ pub struct Assign {
     dialog: Option<Dialog>,
     /// Requests whose outcome this window still has to show.
     waiting: HashMap<String, Target>,
+    /// Requests whose receipt the operator had looked up from this window.
+    looked: std::collections::HashSet<String>,
     confirmed: HashMap<Target, Confirmed>,
 }
 
@@ -251,6 +253,7 @@ impl Shell {
         let Some(live) = &mut self.live else { return };
         if live.client.dismiss(id).is_ok() {
             self.provision.assign.waiting.remove(id);
+            self.provision.assign.looked.remove(id);
             self.read_assign();
         }
     }
@@ -272,9 +275,11 @@ impl Shell {
             }
             tx.wake_after_key(Wake::Assign.into(), Duration::from_secs_f64(REFRESH_EVERY));
         }
-        if asked {
-            live.client.refresh_portfolio("local");
-        }
+        let updates = if asked {
+            live.client.refresh_portfolio("local")
+        } else {
+            vec![]
+        };
         let settled: Vec<(String, State)> = live
             .client
             .submissions()
@@ -283,9 +288,11 @@ impl Shell {
             .map(|e| (e.id.clone(), e.state.clone()))
             .collect();
         let changed = !settled.is_empty();
+        self.apply(updates);
         for (id, state) in settled {
             let assign = &mut self.provision.assign;
             let target = assign.waiting.remove(&id).expect("filtered on it");
+            assign.looked.remove(&id);
             let shown = assign
                 .dialog
                 .as_mut()
@@ -655,13 +662,23 @@ fn recovery(s: &Shell, target: &Target, entry: &Submission, p: &Palette) -> El {
         .on_press({
             let id = id.clone();
             move |s: &mut Shell| {
-                if let Some(live) = &mut s.live {
-                    let _ = live.client.check_receipt(&id);
+                if let Some(live) = &mut s.live
+                    && live.client.check_receipt(&id).is_ok()
+                {
+                    s.provision.assign.looked.insert(id.clone());
                 }
             }
         }),
     );
-    if matches!(entry.state, State::Missing | State::InspectTarget) {
+    // The owner can hold a receipt it will never settle, as after a crash while assigning. It
+    // refuses a second assignment, so forgetting this one is safe once it has said so.
+    let unsettled = entry.state == State::CheckReceipt
+        && s.provision.assign.looked.contains(&entry.id)
+        && entry
+            .evidence
+            .as_ref()
+            .is_some_and(|said| said["phase"] == "uncertain");
+    if unsettled || matches!(entry.state, State::Missing | State::InspectTarget) {
         actions = actions.child(
             action(
                 target.key("assign-project-discard"),
