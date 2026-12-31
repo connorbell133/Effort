@@ -434,6 +434,21 @@ fn a_peers_original_owner_confirms_its_team_lead_after_a_relaunch() {
 }
 
 #[test]
+fn new_effort_asks_for_harnesses_again_when_the_owner_left_before_answering() {
+    let fixture = Fixture::new("agents");
+    let mut plan = plan("failed", "missing");
+    plan["catalog_exit"] = true.into();
+    let mut rt = fixture.launch(&fixture.state("first"), &["local"], &plan);
+    ready(&mut rt);
+    let page = Selection::NewEffort(Some(project("local", ROOT)));
+    rt.update(|s, tx| s.open_provision_page(page, tx));
+    pump(&mut rt, "the harness the returned owner offers", |nodes| {
+        node(nodes, "new-effort-harness:fixture-codex").is_some()
+    });
+    assert_eq!(fixture.count("harness.catalog"), 1);
+}
+
+#[test]
 fn an_inspection_from_an_earlier_visit_never_launches() {
     let fixture = Fixture::new("rapid");
     let mut rt = fixture.launch(

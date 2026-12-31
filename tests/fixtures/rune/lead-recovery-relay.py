@@ -6,6 +6,7 @@ answer for an earlier launch, as the engine's own receipts do. `plan` fixes ever
   launch        "uncertain" | "failed" | "exit" (the owner leaves without acknowledging)
   lookup        "complete" | "missing" | "uncertain"
   owner         the authenticated peer owner a remote host reports
+  catalog_exit  leave once, instead of answering the first harness.catalog
 """
 import json
 import os
@@ -88,6 +89,9 @@ for line in sys.stdin:
                   {"key": "burst.agents.fixture-codex.cmd", "value": "fixture-codex"},
                   {"key": "burst.agents.fixture-codex.model", "value": "--model {model}"}]
     elif operation == "harness.catalog":
+        if plan.get("catalog_exit") and not records():
+            record(operation, params)
+            sys.exit()
         result = {"models": [{"id": "fixture-model", "label": "Fixture model", "description": ""}],
                   "efforts": ["high"]}
     else:

@@ -195,6 +195,13 @@ impl Provision {
                 );
                 return;
             }
+            // The owner left before answering: the open form asks again once it is back.
+            Reply::Lost {
+                call: Call::LaunchAgents | Call::LaunchCatalog { .. },
+            } => {
+                self.asked_agents = false;
+                return;
+            }
             _ => {}
         }
         self.record_inspection("local", reply);
