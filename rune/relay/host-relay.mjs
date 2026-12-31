@@ -84,8 +84,13 @@ function folderResult(value, requested, password) {
 
 // A delivered send is exactly HTTP 200 with a `null` body, on every release's bridge. The connection also
 // answers null for a 202 ("not loaded yet") and drops the body, so anything else is refused here, as lost.
+// An owner's own error to a send or a verdict travels as the cause, apart from the connection's words for a lost reply.
 const confirmingSends = get => async (url, init) => {
   const response = await get(url, init);
+  if (response.status === 500 && /\/bridge\/(?:send|reviewAction)$/.test(String(url))) {
+    const said = (await response.clone().json().catch(() => null))?.error;
+    if (typeof said === "string") throw Object.assign(Error("The owner answered with an error."), { said });
+  }
   if (!String(url).endsWith("/bridge/send") || !response.ok) return response;
   if (response.status === 200 && (await response.clone().text()).trim() === "null") return response;
   throw Error("unconfirmed send");
@@ -381,7 +386,9 @@ export function relay({ config, password, selector, version = "", HostConnection
       // Only a request the host rejected as invalid is known not to have run; a send that failed any other way may have.
       const code = error?.name === "BadRequest" ? "invalid_request" : "host_failed";
       log(`${config.name}: ${op} failed (${code})`);
-      refuse(code, `${config.name} did not confirm ${op}.`);
+      // For display only: it does not say whether the owner acted. It can quote the user's text, so it is never logged.
+      const said = error?.cause?.said?.trim();
+      refuse(code, said && said.length <= 2000 && !(password && said.includes(password)) ? said : `${config.name} did not confirm ${op}.`);
     }
   }
 
