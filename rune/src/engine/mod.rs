@@ -962,9 +962,7 @@ impl Reads {
             }
             return vec![failed(host, read, code)];
         }
-        if tail {
-            self.tail.answered();
-        } else if matches!(read, Read::Live { .. }) {
+        if matches!(read, Read::Live { .. }) {
             self.live.answered();
         }
         if tail || matches!(read, Read::EarlierTranscript { .. }) {
