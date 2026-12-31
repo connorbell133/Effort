@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { DamagedFileError } from "../shared/damagedFile.ts";
 import { EngineError } from "../shared/engineProtocol.ts";
@@ -81,10 +81,11 @@ function evidence(saved: Saved): ProvisioningReceipt {
         ...(owner._provisioning?.requestId !== saved.requestId && { disposition: "reused" }) });
     }
   }
-  const files = "effort" in intent ? [join(effortHome, "efforts", intent.effort + ".json")] : configFiles();
-  for (const file of files) {
-    const config = loadConfig(file);
-    if (!config._path) continue;
+  // loadConfig takes a path that does not exist for a session's name, and searches every config for it.
+  const configs = "effort" in intent
+    ? [join(effortHome, "efforts", intent.effort + ".json")].filter(file => existsSync(file)).map(file => loadConfig(file))
+    : readableConfigs().configs;
+  for (const config of configs) {
     let mark = config._provisioning;
     let reopened = false;
     if (intent.operation === "project.lead.open") {

@@ -172,6 +172,17 @@ test("typed provisioning deduplicates effort and project ownership and never res
     assert.equal(readFileSync(damaged, "utf8"), text);
   }
   writeFileSync(damaged, `{ "session_id": "session:another-fixture", `);
+  // As when the host died before it journaled an outcome: another effort's damaged config does not stop either lookup.
+  const forget = (requestId: string) => {
+    const path = join(dir, "state", "provisioning-receipts", requestId + ".json");
+    const record = JSON.parse(readFileSync(path, "utf8"));
+    delete record.outcome.result;
+    writeFileSync(path, JSON.stringify(record));
+  };
+  forget("register-empty");
+  assert.equal((await send(after, "provisioning.lookup", { requestId: "register-empty" }))?.phase, "uncertain");
+  forget(reopened.requestId);
+  assert.deepEqual(await send(after, "provisioning.lookup", { requestId: reopened.requestId }), { ...finished, effort: { ...(finished as { effort: object }).effort, disposition: "reused" } });
   const registered = await send(after, "effort.init", registration);
   assert.equal(registered.phase, "complete", JSON.stringify(registered));
   assert.deepEqual(await send(after, "provisioning.lookup", { requestId: registration.requestId }), registered);
