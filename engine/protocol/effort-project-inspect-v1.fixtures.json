@@ -1,0 +1,133 @@
+{
+  "accepted": [
+    {
+      "request": {
+        "version": 1,
+        "id": 51,
+        "op": "effort.project.inspect",
+        "params": {
+          "host": "local",
+          "effort": "Fixture"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 51,
+        "result": {
+          "host": "local",
+          "effort": "Fixture",
+          "label": "Fixture",
+          "session": "session:session-1",
+          "revision": "0123456789abcdef",
+          "project": null,
+          "projects": [
+            {
+              "key": "[\"local\",\"/tmp/fixture\"]",
+              "name": "Fixture project",
+              "root": "/tmp/fixture"
+            }
+          ],
+          "settings": [
+            "burst.default"
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 52,
+        "op": "effort.project.inspect",
+        "params": {
+          "host": "local",
+          "effort": "Fixture"
+        }
+      },
+      "reply": {
+        "version": 1,
+        "id": 52,
+        "result": {
+          "host": "local",
+          "effort": "Fixture",
+          "label": "Fixture",
+          "session": "session:session-1",
+          "revision": "0123456789abcdef",
+          "project": {
+            "key": "[\"local\",\"/tmp/fixture\"]",
+            "name": "Fixture project"
+          },
+          "projects": [],
+          "settings": [],
+          "problem": {
+            "code": "already_assigned",
+            "message": "This effort already belongs to Fixture project."
+          }
+        }
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "request": {
+        "version": 1,
+        "id": 51,
+        "op": "effort.project.inspect",
+        "params": {
+          "host": "studio",
+          "effort": "Fixture"
+        }
+      },
+      "code": "invalid_request"
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": 51,
+        "op": "effort.project.inspect",
+        "params": {
+          "host": "local",
+          "effort": "Fixture",
+          "cwd": "/tmp/fixture"
+        }
+      },
+      "code": "invalid_request"
+    }
+  ],
+  "invalidResults": [
+    {
+      "host": "local",
+      "effort": "Fixture",
+      "label": "Fixture",
+      "session": "session:session-1",
+      "revision": "latest",
+      "project": null,
+      "projects": [
+        {
+          "key": "[\"local\",\"/tmp/fixture\"]",
+          "name": "Fixture project",
+          "root": "/tmp/fixture"
+        }
+      ],
+      "settings": [
+        "burst.default"
+      ]
+    },
+    {
+      "host": "local",
+      "effort": "Fixture",
+      "label": "Fixture",
+      "revision": "0123456789abcdef",
+      "project": null,
+      "projects": [
+        {
+          "key": "[\"local\",\"/tmp/fixture\"]",
+          "name": "Fixture project",
+          "root": "/tmp/fixture"
+        }
+      ],
+      "settings": [
+        "burst.default"
+      ]
+    }
+  ]
+}

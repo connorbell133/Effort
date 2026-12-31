@@ -81,6 +81,179 @@
       ],
       "additionalProperties": false
     },
+    "effortProjectParams": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "const": "local"
+        },
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        }
+      },
+      "required": [
+        "host",
+        "effort"
+      ],
+      "additionalProperties": false
+    },
+    "assignParams": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "const": "local"
+        },
+        "requestId": {
+          "$ref": "#/$defs/requestId"
+        },
+        "effort": {
+          "$ref": "operations-v1.schema.json#/$defs/effort"
+        },
+        "session": {
+          "type": "string",
+          "pattern": "^session:[A-Za-z0-9_-]{1,128}$"
+        },
+        "revision": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        },
+        "project": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        }
+      },
+      "required": [
+        "host",
+        "requestId",
+        "effort",
+        "session",
+        "revision",
+        "project"
+      ],
+      "additionalProperties": false
+    },
+    "projectName": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        }
+      },
+      "required": [
+        "key",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "effortProject": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "const": "local"
+        },
+        "effort": {
+          "type": "string",
+          "minLength": 1
+        },
+        "label": {
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
+        },
+        "session": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revision": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        },
+        "project": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/projectName"
+            }
+          ]
+        },
+        "projects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+              },
+              "name": {
+                "type": "string",
+                "pattern": "^[^\\u0000]*$"
+              },
+              "root": {
+                "type": "string",
+                "pattern": "^/[^\\u0000]*$"
+              }
+            },
+            "required": [
+              "key",
+              "name",
+              "root"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "settings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "problem": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "enum": [
+                "session_unrecorded",
+                "session_changed",
+                "session_shared",
+                "already_assigned",
+                "project_unusable",
+                "project_missing",
+                "revision_conflict"
+              ]
+            },
+            "message": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "code",
+            "message"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "host",
+        "effort",
+        "label",
+        "session",
+        "revision",
+        "project",
+        "projects",
+        "settings"
+      ],
+      "additionalProperties": false
+    },
     "inspectParams": {
       "oneOf": [
         {
@@ -275,6 +448,9 @@
         },
         "terminalOnly": {
           "type": "boolean"
+        },
+        "project": {
+          "$ref": "#/$defs/projectName"
         }
       },
       "required": [
@@ -297,6 +473,7 @@
               "enum": [
                 "effort.create",
                 "effort.init",
+                "effort.project.assign",
                 "project.lead.open"
               ]
             },
@@ -325,6 +502,7 @@
               "enum": [
                 "effort.create",
                 "effort.init",
+                "effort.project.assign",
                 "project.lead.open"
               ]
             },

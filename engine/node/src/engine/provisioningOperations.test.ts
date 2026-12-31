@@ -162,6 +162,22 @@ test("typed provisioning deduplicates effort and project ownership and never res
   assert.deepEqual(await send(after, "provisioning.lookup", { requestId: registration.requestId }), registered);
   assert.deepEqual(rows().filter(row => row.label === manual.label), [manual]);
 
+  // EFT-400: over the owner's socket, an explicit assignment regroups the portfolio every client reads.
+  const effort = "Manual-Effort";
+  const row = async () => (await send(after, "portfolio", {})).find(entry => entry.name === effort);
+  assert.equal((await row())?.projectKey, undefined);
+  const shown = await send(after, "effort.project.inspect", { host: "local", effort });
+  assert.equal(shown.problem, undefined, JSON.stringify(shown));
+  const assignment = { host: "local" as const, effort, requestId: "assign-effort", session: shown.session!, revision: shown.revision, project: project.key };
+  await assert.rejects(send(after, "effort.project.assign", { ...assignment, host: "studio" as "local" }), /Invalid engine operation parameters/);
+  const assigned = await send(after, "effort.project.assign", assignment);
+  assert.equal(assigned.phase, "complete", JSON.stringify(assigned));
+  assert.deepEqual(await send(after, "provisioning.lookup", { requestId: assignment.requestId }), assigned);
+  let regrouped = await row();
+  for (let i = 0; i < 100 && regrouped?.projectKey !== project.key; i++) { await delay(50); regrouped = await row(); }
+  assert.equal(regrouped?.projectKey, project.key);
+  assert.deepEqual(rows().filter(entry => entry.label === manual.label), [manual], "the session is untouched");
+
   const blocked = { label: "Blocked Effort", session_id: "session:blocked-fixture", block: "block:blocked-fixture" };
   writeFileSync(rexDB, JSON.stringify([...rows(), blocked]));
   await cancelWhileLocked("effort.init", { host: "local", requestId: "cancel-registration", session: blocked.session_id },

@@ -1166,12 +1166,18 @@ export async function serveCommand(args: string[]) {
               return runWorkflowInWorker(new URL("./provisioningOperations.ts", import.meta.url), request.op, request.params, {
                 pool: "provisioning", timeoutMs: PROVISIONING_TIMEOUT_MS,
               });
+            // A short config write behind the same durable receipts: it never waits for a launch, and a lost caller
+            // does not cancel it.
+            case "effort.project.assign":
+              return runWorkflowInWorker(new URL("./provisioningOperations.ts", import.meta.url), request.op, request.params,
+                { pool: "configuration" });
             case "project.folders": return projectFolders(request.params);
             case "project.git":
               return runWorkflowInWorker(new URL("./provisioningOperations.ts", import.meta.url), request.op, request.params,
                 { pool: "configuration" });
             case "provisioning.lookup":
             case "project.inspect":
+            case "effort.project.inspect":
             case "project.provider":
             case "project.lead.binding":
             case "provisioning.resume":

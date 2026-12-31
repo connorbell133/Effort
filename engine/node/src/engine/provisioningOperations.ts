@@ -3,18 +3,20 @@ import { basename, join } from "node:path";
 import { EngineError } from "../shared/engineProtocol.ts";
 import { effortKey } from "../shared/effort.ts";
 import type {
-  EffortCreate, EffortInit, LocalProjectSelection, ProjectLeadOpen, ProvisionedEffort,
+  EffortCreate, EffortInit, EffortProjectAssign, LocalProjectSelection, ProjectLeadOpen, ProvisionedEffort,
   ProvisioningId, ProvisioningOperation, ProvisioningReceipt, ProjectGitSetup, ProjectLeadBindingRequest,
 } from "../shared/provisioning.ts";
 import { acquireLock, configFiles, effortHome, initConfig, loadConfig, loadState, recordedSession, rex, sessions } from "./core.ts";
 import { resolveLeadBinding } from "../adapters/leadBinding.ts";
 import { holdEffortName, inspectProject, inspectProjectProvider, newEffort, openProjectLead, projectSetupGit, resumeProvisionedLead } from "./launch.ts";
 import { operationFingerprint, operationJournal } from "./operationJournal.ts";
+import { assignEffortProject, AssignmentRefused, inspectEffortProject, savedAssignment } from "./projectAssignment.ts";
 import { ProjectLeadError } from "./projectLeadError.ts";
 
 type Intent =
   | { operation: "effort.create"; effort: string; project: string }
   | { operation: "effort.init"; effort: string; session: string; label: string }
+  | { operation: "effort.project.assign"; effort: string; session: string; project: string }
   | { operation: "project.lead.open"; project: string };
 type Outcome = { intent: Intent; dispatched: boolean; result?: ProvisioningReceipt };
 const journal = operationJournal<"provisioning", Outcome>("provisioning", "provisioning-receipts");
@@ -22,6 +24,7 @@ type Saved = NonNullable<ReturnType<typeof journal.read>>;
 type Work =
   | { op: "effort.create"; params: EffortCreate }
   | { op: "effort.init"; params: EffortInit }
+  | { op: "effort.project.assign"; params: EffortProjectAssign }
   | { op: "project.lead.open"; params: ProjectLeadOpen };
 
 const slug = (name: string) => name.replace(/[^A-Za-z0-9_.-]+/g, "-");
@@ -35,6 +38,8 @@ function projectOf(params: LocalProjectSelection) {
 }
 
 function intentOf(work: Work): Intent {
+  if (work.op === "effort.project.assign")
+    return { operation: work.op, effort: work.params.effort, session: work.params.session, project: work.params.project };
   if (work.op === "effort.init") {
     const found = sessions().filter(session => session.session_id === work.params.session);
     if (found.length !== 1 || typeof found[0]!.label !== "string" || !/^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$/.test(found[0]!.label.trim()))
@@ -51,9 +56,18 @@ function intentOf(work: Work): Intent {
     : { operation: work.op, project: project.key };
 }
 
-function evidence(saved: Saved) {
+function evidence(saved: Saved): ProvisioningReceipt {
   if (saved.outcome.result?.phase === "complete" || saved.outcome.result?.phase === "failed") return saved.outcome.result;
   const { intent } = saved.outcome;
+  if (intent.operation === "effort.project.assign") {
+    // The association and its request ID are one atomic config write, so the config alone settles an interrupted request.
+    const found = savedAssignment(intent.effort, saved.requestId);
+    if (typeof found === "object") return complete(saved, found);
+    if (found === "other" && saved.outcome.dispatched)
+      return unknown(saved, "The effort's config no longer shows this assignment. Refresh the effort before choosing a project.");
+    return { phase: "failed", operation: intent.operation, requestId: saved.requestId,
+      message: "The host stopped before it saved this assignment, so this request changed nothing. Review the effort and try again." };
+  }
   if (intent.operation === "effort.init") {
     // Registration can be recovered from exact durable ownership even if the host stopped
     // before journaling a retry's reused receipt. A label alone cannot establish ownership.
@@ -170,6 +184,8 @@ async function provision(work: Work, signal?: AbortSignal): Promise<Provisioning
       } else if (work.op === "effort.init") {
         if (intent.operation !== "effort.init") throw Error("Missing session identity");
         effort = await initialize(intent, requestId, signal);
+      } else if (work.op === "effort.project.assign") {
+        effort = await assignEffortProject(work.params, provisioning.onDispatch, signal);
       } else {
         const { effort: name, host, checkout, agent, expectedProject } = work.params;
         effort = await openProjectLead(name ? loadConfig(name, { allowPath: false }) : {}, host, checkout, agent, expectedProject, provisioning) as ProvisionedEffort;
@@ -181,7 +197,14 @@ async function provision(work: Work, signal?: AbortSignal): Promise<Provisioning
         phase: outcome.dispatched ? "uncertain" : "failed",
         operation: work.op, requestId, message,
         ...(error instanceof ProjectLeadError && { problem: { ...error.projectLead } }),
+        ...(error instanceof AssignmentRefused && { problem: { code: error.code, message } }),
       };
+      if (work.op === "effort.project.assign" && outcome.dispatched) {
+        // The write threw: read back whether the rename landed instead of leaving a local fact uncertain.
+        outcome.result = undefined;
+        const settled = evidence(saved);
+        outcome.result = settled.phase === "failed" ? { ...settled, message } : settled;
+      }
     }
     journal.save(saved);
     return evidence(saved);
@@ -201,11 +224,12 @@ function leadBinding({ effort, block, project }: ProjectLeadBindingRequest) {
   });
 }
 
-export function runWorkflowOperation(op: Work["op"] | "project.inspect" | "project.provider" | "project.git" | "project.lead.binding" |
+export function runWorkflowOperation(op: Work["op"] | "project.inspect" | "effort.project.inspect" | "project.provider" | "project.git" | "project.lead.binding" |
   "provisioning.lookup" | "provisioning.resume", params: Work["params"] | LocalProjectSelection | ProjectGitSetup | ProjectLeadBindingRequest |
   ProvisioningId, signal?: AbortSignal) {
   switch (op) {
     case "project.inspect": return projectOf(params as LocalProjectSelection);
+    case "effort.project.inspect": return inspectEffortProject((params as { effort: string }).effort);
     case "project.provider": return provider(params as LocalProjectSelection);
     case "project.git": {
       const request = params as ProjectGitSetup;

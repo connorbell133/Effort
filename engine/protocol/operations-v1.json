@@ -702,6 +702,28 @@
     "recovery": "receipted-write",
     "fixtures": "effort-init-v1.fixtures.json"
   },
+  "effort.project.inspect": {
+    "version": 1,
+    "advertise": "effort.project.inspect",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": true,
+    "params": "provisioning-v1.schema.json#/$defs/effortProjectParams",
+    "result": "provisioning-v1.schema.json#/$defs/effortProject",
+    "recovery": "read",
+    "fixtures": "effort-project-inspect-v1.fixtures.json"
+  },
+  "effort.project.assign": {
+    "version": 1,
+    "advertise": "effort.project.assign",
+    "legacy": false,
+    "needsRex": true,
+    "localOnly": true,
+    "params": "provisioning-v1.schema.json#/$defs/assignParams",
+    "result": "provisioning-v1.schema.json#/$defs/receipt",
+    "recovery": "receipted-write",
+    "fixtures": "effort-project-assign-v1.fixtures.json"
+  },
   "project.inspect": {
     "version": 1,
     "advertise": "project.inspect",

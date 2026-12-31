@@ -175,6 +175,11 @@ export const projectPolicyKey = (key: string) => key === "burst.checkout_policy"
 // The max_checkouts rule lives in the settings schema with every other key's; these names stay for their importers.
 export { CHECKOUT_CAP_RULE, validCheckoutCap } from "../shared/settingsSchema.ts";
 
+/** The local projects with a saved setup, whether or not an effort still belongs to them. */
+export const savedLocalProjects = (): Bag[] => stored().filter(saved => saved.host === "local");
+/** The project-owned settings (burst.default, burst.profiles.*) an effort's own file holds. */
+export const heldProjectSettings = (cfg: Bag): string[] => Object.keys(flat(cfg.burst ?? {}, "burst")).filter(projectOwnedKey).sort();
+
 /**
  * The project-owned burst values (burst.default, burst.profiles.*) that the efforts of this project still hold in their
  * own files, from before profiles moved to the project. projectConfig promotes them while the project has not set
