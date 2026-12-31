@@ -71,7 +71,8 @@ enum RelayEvent {
 
 /// The shell's and [`run_relay`]'s exit code for a command that is not there.
 const NOT_FOUND: i32 = 127;
-/// `relayExit.ts`: an engine that never listens holds the lock and could not be stopped.
+/// `relayExit.ts`: an engine that never listens holds the lock and could not be stopped, or one
+/// that listens never answered a ping.
 const STUCK_OWNER: i32 = 75;
 /// `relayExit.ts`: an older rex-effort service owns the socket, or the engine is damaged.
 const FOREIGN_OWNER: i32 = 78;
