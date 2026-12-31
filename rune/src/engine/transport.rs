@@ -854,7 +854,8 @@ fn relay(
                 }
                 Connection::stop(&mut connection.lock());
             }
-            Err(error) => eprintln!("{host}: could not start {}: {error}", argv[0]),
+            // Never its path or arguments: they name this person's folders and hosts.
+            Err(error) => eprintln!("could not start an engine relay: {error}"),
         }
         if !deliver(RelayEvent::Closed) {
             return;

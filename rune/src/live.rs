@@ -1053,7 +1053,8 @@ impl Live {
                         read: read.clone(),
                         code: code.clone(),
                     }) {
-                        eprintln!("{host}: {read:?} failed: {code}");
+                        // Never the read itself: it names sessions, workers and files.
+                        eprintln!("{} failed: {code}", read.op());
                     }
                     if code == "ambiguous_session"
                         && let Read::Board { session } = &read
