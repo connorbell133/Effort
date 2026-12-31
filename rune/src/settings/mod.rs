@@ -6,7 +6,7 @@
 
 pub mod appearance;
 pub mod archived;
-mod components;
+pub(crate) mod components;
 mod connections;
 pub(crate) use connections::editing as connection_editor;
 pub mod effort;

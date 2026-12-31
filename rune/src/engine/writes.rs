@@ -279,6 +279,13 @@ impl Reads {
                             && e.params["block"] == params["block"]
                             && e.params["fence"] == *fence
                     })
+                    // One verdict per work round, whichever it was: a second waits for the first.
+                    || (recovery::verdict(op)
+                        && recovery::verdict(&e.op)
+                        && e.host == host
+                        && ["effort", "block", "expectedRound"]
+                            .iter()
+                            .all(|field| e.params[field] == inspect[field]))
                     // One effort takes one unresolved cleanup or project assignment at a time.
                     || (matches!(op, "upkeep.apply" | recovery::ASSIGN_PROJECT)
                         && e.op == op

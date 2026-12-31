@@ -3820,6 +3820,8 @@ mod conversation;
 mod freshness;
 mod navigation;
 mod sidebar;
+mod sidebar_attention;
+mod work_review;
 
 /// Workers `a` and `b` change the same file name; `a`'s first diff is answered only after `b`'s
 /// has been, and the Board patch that follows shows the window has taken both replies. `e` has no

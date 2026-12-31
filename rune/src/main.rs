@@ -28,6 +28,7 @@ mod transcript_markdown;
 mod transcript_rows;
 mod transcript_view;
 mod view;
+mod work_review;
 mod worker_actions;
 
 use std::collections::HashMap;
@@ -72,6 +73,8 @@ pub struct Shell {
     changes: changes::Changes,
     /// Inbox marks and filters, and what this window sent.
     operator: operator::Operator,
+    /// Rejections being written on completion reports.
+    reviews: work_review::Reviews,
     /// Inbox items shown as macOS notifications, and their clicks.
     notes: integrations::notes::Notes,
     /// The files attached to each draft, sent with it.
@@ -144,6 +147,7 @@ impl Shell {
             live_files: Default::default(),
             changes: changes::Changes::default(),
             operator: operator::Operator::default(),
+            reviews: Default::default(),
             notes: Default::default(),
             attachments: HashMap::new(),
             drop_over: None,
