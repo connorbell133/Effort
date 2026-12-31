@@ -672,12 +672,12 @@ fn recovery(s: &Shell, target: &Target, entry: &Submission, p: &Palette) -> El {
     );
     // The owner can hold a receipt it will never settle, as after a crash while assigning. It
     // refuses a second assignment, so forgetting this one is safe once it has said so.
+    // So is one whose lookup the owner can only answer with an error.
     let unsettled = entry.state == State::CheckReceipt
-        && s.provision.assign.looked.contains(&entry.id)
-        && entry
-            .evidence
-            .as_ref()
-            .is_some_and(|said| said["phase"] == "uncertain");
+        && entry.evidence.as_ref().is_some_and(|said| {
+            crate::engine::recovery::lookup_failed(said)
+                || (said["phase"] == "uncertain" && s.provision.assign.looked.contains(&entry.id))
+        });
     if unsettled || matches!(entry.state, State::Missing | State::InspectTarget) {
         actions = actions.child(
             action(

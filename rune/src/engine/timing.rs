@@ -1,5 +1,5 @@
 //! What the passing of time asks of [`Reads`]: a conversation that keeps changing is read at a
-//! steady rate, a read nobody answers ends, and a first list that failed is asked for again.
+//! steady rate, a read nobody answers ends, and a first list or an open conversation that failed is asked for again.
 //! The caller owns the clock. Writes are never timed: one without an answer stays unconfirmed.
 
 use serde_json::json;
@@ -17,15 +17,29 @@ pub(super) struct Tail {
     changed: bool,
     /// When a change was last read. `None` right after the selection's own first read.
     asked: Option<f64>,
+    retry: Retry,
 }
 
 impl Tail {
     pub(super) fn changed(&mut self) {
         self.changed = true;
+        if self.retry.exhausted() {
+            self.retry = Retry::default();
+        }
+    }
+
+    /// The conversation's read ended without an answer, so what it was to show is still unread.
+    pub(super) fn failed(&mut self) {
+        self.retry.failed(true);
+        self.changed = true;
+    }
+
+    pub(super) fn answered(&mut self) {
+        self.retry = Retry::default();
     }
 }
 
-/// Failed tries for a first list, and when the next one is due.
+/// Failed tries for a first list or the open conversation, and when the next one is due.
 #[derive(Default)]
 pub(super) struct Retry {
     failures: usize,
@@ -38,6 +52,10 @@ impl Retry {
     pub(super) fn failed(&mut self, nothing_listed: bool) {
         self.at = None;
         self.failures = if nothing_listed { self.failures + 1 } else { 0 };
+    }
+
+    fn exhausted(&self) -> bool {
+        self.failures > RETRY_SECS.len()
     }
 
     fn due(&mut self, now: f64) -> Option<f64> {
@@ -135,18 +153,18 @@ impl Reads {
         if self.asking(&target.host, &read) {
             return Ok(vec![]); // Its answer, or its end, brings the next call.
         }
-        if let Some(at) = self
-            .tail
-            .asked
-            .map(|at| at + TAIL_SECS)
-            .filter(|at| now < *at)
-        {
+        if self.tail.retry.exhausted() {
+            return Ok(vec![]); // The next change starts over.
+        }
+        let at = match self.tail.retry.due(now) {
+            Some(at) => Some(at),
+            None => self.tail.asked.map(|at| at + TAIL_SECS),
+        };
+        if let Some(at) = at.filter(|at| now < *at) {
             return Err(at);
         }
-        self.tail = Tail {
-            changed: false,
-            asked: Some(now),
-        };
+        self.tail.changed = false;
+        self.tail.asked = Some(now);
         let mut updates: Vec<_> = self.request(&target.host, read).into_iter().collect();
         if self.inspected.as_ref().is_some_and(|(t, _)| *t == target) {
             updates.extend(self.read_inspected());

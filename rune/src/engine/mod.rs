@@ -933,13 +933,17 @@ impl Reads {
             | Read::Diff { session, block, .. } => Some(Target::worker(host, session, block)),
             _ => None,
         };
+        let tail = matches!(read, Read::Transcript { .. });
         if let Some(code) = frame["code"].as_str() {
+            if tail {
+                self.tail.failed();
+            }
             return vec![failed(host, read, code)];
         }
-        if matches!(
-            read,
-            Read::Transcript { .. } | Read::EarlierTranscript { .. }
-        ) {
+        if tail {
+            self.tail.answered();
+        }
+        if tail || matches!(read, Read::EarlierTranscript { .. }) {
             return self.conversation_reply(host, read, &frame["result"]);
         }
         if matches!(read, Read::ComposerCommands(_) | Read::ComposerModels(_))

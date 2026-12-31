@@ -2135,6 +2135,49 @@ fn a_streaming_conversation_is_read_at_a_steady_rate_up_to_its_last_change() {
     assert_eq!(next, Some(30.0));
 }
 
+/// A lost or refused read of the last change must not leave the conversation quietly old.
+#[test]
+fn a_failed_read_of_the_last_change_is_tried_again() {
+    let mut reads = Reads::new(["local".to_owned()]);
+    connect(&mut reads, "local", &ALL);
+    reads.select(Target::worker("local", "Atlas", "block:a"));
+    let first = tail(&mut reads).unwrap();
+    reply(&mut reads, "local", first, slice("start"));
+    let refuse = |reads: &mut Reads, id: u64| {
+        let line = json!({"version": 1, "id": id, "code": "operation_failed"});
+        reads.line("local", &line.to_string());
+    };
+    changed_a(&mut reads);
+    reads.tick(1.0);
+    let id = tail(&mut reads).unwrap();
+    refuse(&mut reads, id);
+    // Not at once, and another change does not hurry it.
+    reads.tick(1.5);
+    changed_a(&mut reads);
+    assert_eq!(reads.tick(2.0).1, Some(2.5));
+    assert_eq!(tail(&mut reads), None);
+    reads.tick(2.5);
+    let id = tail(&mut reads).expect("the change is read again");
+    reply(&mut reads, "local", id, slice("end"));
+    reads.tick(10.0);
+    assert_eq!(tail(&mut reads), None, "answered: nothing left to read");
+
+    // An owner that keeps refusing is not asked forever; the next change starts over.
+    changed_a(&mut reads);
+    let mut asked = 0;
+    for second in 11..400 {
+        reads.tick(f64::from(second));
+        if let Some(id) = tail(&mut reads) {
+            asked += 1;
+            refuse(&mut reads, id);
+        }
+    }
+    assert_eq!(asked, 7);
+    changed_a(&mut reads);
+    reads.tick(400.0);
+    assert!(tail(&mut reads).is_some());
+}
+
 #[test]
 fn a_change_does_not_outlive_its_selection_or_connection() {
     let mut reads = Reads::new(["local".to_owned()]);
@@ -2194,12 +2237,13 @@ fn a_read_without_an_answer_ends_and_a_late_answer_is_dropped() {
     assert!(id_of(&sent(&mut reads), "screen") > screen);
     assert!(reply(&mut reads, "local", screen, json!("late")).is_empty());
 
-    // What changed while the lost read held the conversation is read once it ends.
+    // What changed while the lost read held the conversation is read soon after it ends.
     changed_a(&mut reads);
     reads.tick(34.9);
     assert!(tail(&mut reads).is_none());
     let (updates, _) = reads.tick(35.0);
     assert!(ended(&updates).contains(&"transcript.slice"));
+    reads.tick(36.0);
     let again = tail(&mut reads).expect("the change is read");
     assert!(reply(&mut reads, "local", lost, slice("late")).is_empty());
     let shown = reply(&mut reads, "local", again, slice("now"));
