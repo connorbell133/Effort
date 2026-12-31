@@ -2340,16 +2340,33 @@ fn upkeep_plan_view(
             } else {
                 p.fg
             };
+            // `flex-wrap gap-x-3 wrap-anywhere`: a reason too long to sit beside the name goes under
+            // it. The space is the name's margin, since a gap would also part the two lines.
+            let name = text(item.name.clone())
+                .font(SM_MEDIUM)
+                .color(color)
+                .wrap_anywhere()
+                .shrink();
+            let detail = item.detail.clone().map(|detail| {
+                text(detail)
+                    .font(XS)
+                    .color(p.muted)
+                    .wrap_anywhere()
+                    .shrink()
+            });
             row_el = row_el.child(
-                text(item.name.clone())
-                    .font(SM_MEDIUM)
-                    .color(color)
-                    .wrap()
-                    .shrink(),
+                row()
+                    .flex_wrap()
+                    .center_y()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .child(if detail.is_some() {
+                        name.mr(12.0)
+                    } else {
+                        name
+                    })
+                    .children(detail),
             );
-            if let Some(detail) = &item.detail {
-                row_el = row_el.child(text(detail.clone()).font(XS).color(p.muted).wrap().shrink());
-            }
             if index > 0 {
                 list = list.child(
                     row()

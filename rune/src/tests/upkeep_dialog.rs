@@ -6,7 +6,7 @@ use super::{element, node, tree, window_sized};
 use crate::Shell;
 use crate::dashboard::Upkeep;
 use crate::engine::PreviewResource;
-use crate::model::Target;
+use crate::model::{Target, item_key};
 
 /// The dashboard of Atlas with `action`'s preview open.
 fn previewed(action: Upkeep, lines: &[&str], resources: Vec<PreviewResource>) -> Runtime<Shell> {
@@ -58,3 +58,43 @@ fn a_preview_the_owner_bound_to_nothing_still_says_why_it_cannot_be_confirmed() 
     assert!(element(&rt, &atlas().key("retire-confirm")).disabled);
 }
 
+#[test]
+fn a_kept_rows_long_reason_leaves_its_name_whole() {
+    let name = "alpha-worker-b";
+    let path = format!("/Users/someone/Development/{}", "nested-folder/".repeat(12));
+    let reason = format!("orphan worktree, 0 uncommitted paths; run rex-effort abandon '{path}'");
+    let rt = previewed(
+        Upkeep::Sweep,
+        &[
+            &format!("kept /w/{name}: {reason}"),
+            "kept /w/short: in use",
+        ],
+        vec![],
+    );
+    let drawn = |text: &str| {
+        let mut all = rt.elements().into_iter();
+        all.find(|e| e.text.as_deref() == Some(text))
+            .unwrap_or_else(|| panic!("{text} is drawn"))
+    };
+    let row = |i: usize| {
+        let key = item_key("sweep-plan-static", &atlas(), &format!("kept:{i}"));
+        element(&rt, &key).rect
+    };
+    let (name, reason) = (drawn(name), drawn(&reason));
+    assert_eq!(name.rect[3], 20.0, "the name stays on one line");
+    assert!(name.text_size.unwrap()[0] <= name.rect[2] + 0.5);
+    let [x, y, w, h] = reason.rect;
+    assert!(
+        y >= name.rect[1] + name.rect[3] || x >= name.rect[0] + name.rect[2],
+        "{:?} overlaps {:?}",
+        name.rect,
+        reason.rect
+    );
+    assert!(reason.text_size.unwrap()[0] <= w + 0.5);
+    let [rx, ry, rw, rh] = row(0);
+    assert!(x >= rx && x + w <= rx + rw && y >= ry && y + h <= ry + rh);
+    // A short reason stays beside its name.
+    let (name, reason) = (drawn("short"), drawn("in use"));
+    assert!(reason.rect[0] >= name.rect[0] + name.rect[2]);
+    assert_eq!(row(1)[3], 32.0);
+}
