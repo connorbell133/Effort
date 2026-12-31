@@ -3677,6 +3677,15 @@ fn deliveries(s: &Shell, target: &Target, worker: &Worker, mut lane: El, p: &Pal
             }
             State::Settled(_) | State::Refused(_) => continue,
             State::Sending => ("Sending", "Sending…".to_owned()),
+            // The journal keeps no words, so nothing is left to show after a restart but this.
+            _ if sent.is_none() => (
+                "Delivery not confirmed",
+                format!(
+                    "Delivery not confirmed for a message sent before Effort restarted. Its text was not kept. {}Check {}'s conversation or terminal for it before sending it again.",
+                    entry.reason().map_or(String::new(), |why| why + " "),
+                    worker.name
+                ),
+            ),
             _ => (
                 "Delivery not confirmed",
                 format!(
@@ -3701,11 +3710,7 @@ fn deliveries(s: &Shell, target: &Target, worker: &Worker, mut lane: El, p: &Pal
             .key(status)
             .role("status")
             .label(label)
-            .description(if sent.is_none() && uncertain {
-                format!("{line} Sent before Effort restarted; its text is not kept.")
-            } else {
-                line.clone()
-            })
+            .description(line.clone())
             .live_region(LiveRegion::Polite)
             .justify_end()
             .gap(8.0)

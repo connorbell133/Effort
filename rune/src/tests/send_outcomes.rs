@@ -302,6 +302,40 @@ fn an_unconfirmed_send_says_why_and_dismissing_returns_its_text_to_that_worker_o
 }
 
 #[test]
+fn an_unconfirmed_send_from_before_a_relaunch_says_its_text_was_not_kept() {
+    let hosts = Hosts::new("relaunched");
+    let mut rt = hosts.open(offer(true));
+    hosts.set("local.mode", "unknown");
+    let row = |rt: &Runtime<Shell>| node(&tree(rt), &on("local").key("worker")).unwrap();
+    let before = row(&rt);
+    send(&mut rt, "Ship it");
+    noticed(&mut rt, "the doubt");
+    // The sidebar marks no unconfirmed send, so a relaunch has no mark to bring back.
+    assert_eq!(row(&rt)["description"], before["description"]);
+    drop(rt);
+
+    let mut rt = hosts.open(offer(true));
+    noticed(&mut rt, "the restored notice");
+    assert!(
+        keyed(&tree(&rt), "pending:").is_empty(),
+        "no bubble without its text"
+    );
+    let shown = rt
+        .elements()
+        .into_iter()
+        .filter_map(|e| e.text)
+        .find(|t| t.starts_with("Delivery not confirmed"))
+        .expect("the notice is drawn");
+    assert_eq!(
+        shown,
+        "Delivery not confirmed for a message sent before Effort restarted. Its text was not kept. Check Worker A's conversation or terminal for it before sending it again."
+    );
+    assert_eq!(notice(&rt).unwrap()["description"], shown);
+    dismiss(&mut rt);
+    assert_eq!(hosts.sends("local"), 1);
+}
+
+#[test]
 fn dismissing_a_send_the_conversation_shows_does_not_offer_it_again() {
     let hosts = Hosts::new("landed");
     let mut rt = hosts.open(offer(false));
