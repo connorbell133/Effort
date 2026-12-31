@@ -109,7 +109,7 @@ picture() {
   window=$(/usr/bin/osascript -l JavaScript - "$pid" <<'JXA'
 ObjC.import("CoreGraphics");
 function run([pid]) {
-  // On screen, without the desktop's own; 0 is relative to no window.
+  // On screen, without those of the desktop; 0 is relative to no window.
   const all = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1 | 16, 0))) || [];
   const own = all.find(w => w.kCGWindowOwnerPID === Number(pid) && w.kCGWindowLayer === 0);
   return own ? String(own.kCGWindowNumber) : "";
