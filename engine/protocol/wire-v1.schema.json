@@ -371,6 +371,10 @@
           "const": true,
           "description": "The owner accepts finishedOnly on exact-block upkeep.preview/apply and verifies Finished eligibility before closing."
         },
+        "sendRefusals": {
+          "const": true,
+          "description": "The owner rejects block.send only when nothing reached the recipient. Every other doubt is a result with status unknown."
+        },
         "audiences": {
           "type": "array",
           "items": {

@@ -560,6 +560,8 @@ export const engineCapabilities = {
   traceContext: "w3c",
   boardBlockStatus: true,
   upkeepFinishedOnly: true,
+  // `block.send` fails only before anything reached the recipient; any other doubt is an `unknown` result.
+  sendRefusals: true,
   // A request may say it is the app's (`audience: "app"`): its refusals then name the app's choices, not CLI flags.
   audiences: ["app"],
 };

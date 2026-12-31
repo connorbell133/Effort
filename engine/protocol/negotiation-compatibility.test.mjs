@@ -40,6 +40,7 @@ test("the Node owner preserves the v1 link greeting and unversioned ping exchang
         traceContext: "w3c",
         boardBlockStatus: true,
         upkeepFinishedOnly: true,
+        sendRefusals: true,
         audiences: ["app"],
       },
       pid: owner.pid,

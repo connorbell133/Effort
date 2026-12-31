@@ -38,6 +38,11 @@ The local Unix socket and the `rex-effort serve --connect` relay exchange UTF-8 
    preview cannot confirm this operation. An unavailable capability never permits a fallback.
    The owner rechecks Finished eligibility, current block identity and PRs under its upkeep/work
    locks before closing the exact block. Rex itself does not offer an atomic compare-and-close.
+   With `sendRefusals: true`, any rejection of `block.send` means that nothing
+   reached the recipient, so a client can say the message was not sent. The
+   owner reports every other doubt as a result with status `unknown`. Without
+   it, treat `operation_failed` on a send as unconfirmed. A lost reply is
+   unconfirmed either way, and the client never repeats the send itself.
    Send `audience: "app"` in the request envelope only when the peer lists
    `app` in `audiences`. The engine then words refusals and errors for the
    app's own choices instead of CLI flags and commands. The rules and results

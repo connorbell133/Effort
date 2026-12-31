@@ -31,6 +31,8 @@ export function createBlockSender(io: SendIO) {
     let work: Awaited<ReturnType<typeof lockDeliveryWork>> | undefined;
     let locked = false;
     let marked = false;
+    // The input may have reached the recipient: from here an error never says it was not sent (`sendRefusals`).
+    let attempted = false;
     const lock = async () => {
       signal?.throwIfAborted();
       if (!locked) work = await io.lockWork?.(effort, block, signal);
@@ -44,7 +46,8 @@ export function createBlockSender(io: SendIO) {
       signal?.throwIfAborted();
     };
     const sendToHarness = async (send: (home: string, session: string, text: string) => Promise<boolean>, session: string) => {
-      try { return await send(homedir(), session, text); }
+      attempted = true;
+      try { return attempted = await send(homedir(), session, text); }
       catch (error) { throw new UnknownDelivery(error); }
     };
     const done = (sending.get(block) ?? Promise.resolve()).catch(() => {}).then(async () => {
@@ -111,6 +114,7 @@ export function createBlockSender(io: SendIO) {
       const [, ...args] = sendArgs(block, text);
       const pause = harnessFor(kind)?.submitPause;
       signal?.throwIfAborted();
+      attempted = true;
       await terminalDelivery(io.rex, [...session, ...args], [...session, "-b", block, "enter"], pause);
       io.changed(effort, block);
     }).finally(() => {
@@ -118,6 +122,7 @@ export function createBlockSender(io: SendIO) {
       if (sending.get(block) === done) sending.delete(block);
     });
     sending.set(block, done);
-    await done;
+    try { await done; }
+    catch (error) { throw attempted && !(error instanceof UnknownDelivery) ? new UnknownDelivery(error) : error; }
   };
 }
