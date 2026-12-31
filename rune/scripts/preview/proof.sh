@@ -10,6 +10,9 @@
 # window is never opened, and the copy is removed afterwards.
 # Usage: proof.sh PREVIEW.dmg ENGINE_DIST   (ENGINE_DIST: pnpm --dir engine/node build --engine-only)
 #        proof.sh PREVIEW.dmg --released EFFORT.dmg
+#        proof.sh PREVIEW.dmg --built EFFORT.app
+# --built takes an unpacked Effort.app packaged from the same checkout, the pairing the preview is meant for. Its
+# engine must report the preview's own commit, and a saved host must get its relay from that app's gateway.
 set -euo pipefail
 # A command that fails on its own says which one it was, even when it printed nothing.
 trap 'status=$?; echo "FAIL: line $LINENO exited $status: $BASH_COMMAND" >&2' ERR
@@ -19,8 +22,10 @@ released_version=0.1.4-rc.3
 released_sha256=4183883377230b3702df31ca65b5c43659c33765f8f915c037f319253ea2dc6d
 
 dmg=${1:?preview DMG}
-released=''
-if [[ ${2:-} == --released ]]; then
+released='' built=''
+if [[ ${2:-} == --built ]]; then
+  built=$(cd "${3:?packaged Effort.app}" && pwd)
+elif [[ ${2:-} == --released ]]; then
   released=${3:?released Effort DMG}
   echo "$released_sha256  $released" | shasum -a 256 -c - >/dev/null || { echo "FAIL: not the pinned Effort $released_version DMG" >&2; exit 1; }
 else
@@ -39,7 +44,7 @@ preview="$app/Contents/MacOS/effort-rune"
 fixture_env=(REX_EFFORT_HOME="$fixture/config" REX_EFFORT_STATE="$fixture/state"
   REX_SERVER="unix://$fixture/no-rex.sock" EFFORT_RUNE_APPS="$apps")
 owner_env=(env -i HOME="$HOME" PATH=/usr/bin:/bin SHELL=/bin/zsh "${fixture_env[@]}")
-preview_pid='' relay_pid='' owner_pid='' mounted=false
+preview_pid='' relay_pid='' host_pid='' owner_pid='' mounted=false
 # Stops one recorded process: only a single numeric PID that still runs something of the fixture's.
 stop() {
   [[ $1 =~ ^[0-9]+$ ]] || return 0
@@ -49,9 +54,10 @@ cleanup() {
   if [[ $mounted == true ]]; then hdiutil detach -quiet "$fixture/volume" || true; fi
   [[ -n $owner_pid ]] || owner_pid=$(lsof -t "$fixture/state/serve.sock" 2>/dev/null | head -1) || true
   stop "$relay_pid" || true
+  stop "$host_pid" || true
   stop "$preview_pid" || true
   stop "$owner_pid" || true
-  if [[ -n $released ]]; then
+  if [[ -n $released$built ]]; then
     for _ in $(seq 50); do [[ -n $owner_pid ]] && kill -0 "$owner_pid" 2>/dev/null || break; sleep 0.2; done
     # A second app with Effort's bundle identifier is not left lying around.
     rm -rf -- "${fixture:?}/Applications/Effort.app"
@@ -75,7 +81,11 @@ key() { plutil -extract "$1" raw -o - "$app/Contents/Info.plist"; }
 [[ $(key CFBundleIdentifier) == "$id" ]] || fail "bundle identifier"
 [[ $(lipo -archs "$preview") == arm64 ]] || fail "architecture"
 codesign --verify --deep --strict "$app"
-echo "PASS package: $id $(key CFBundleShortVersionString), arm64, signature verifies, copied from the DMG"
+revision=$(key EffortSourceRevision) || fail "the package does not say which commit it was built from"
+[[ $revision =~ ^[0-9a-f]{40}(-dirty)?$ ]] || fail "source revision: $revision"
+[[ $(tr -c '[:print:]' '\n' < "$preview" | grep -cF "$revision") -gt 0 ]] || fail "the binary does not carry commit $revision"
+[[ -z ${EXPECTED_REVISION:-} || $revision == "$EXPECTED_REVISION" ]] || fail "built from $revision, not $EXPECTED_REVISION"
+echo "PASS package: $id $(key CFBundleShortVersionString), commit $revision, arm64, signature verifies, copied from the DMG"
 
 if [[ -n $released ]]; then
   disk_image attach -readonly -nobrowse -noautoopen -mountpoint "$fixture/volume" "$released"
@@ -87,6 +97,10 @@ if [[ -n $released ]]; then
   codesign --verify --deep --strict "$apps/Effort.app" || fail "the released app's signature does not verify"
   spctl --assess --type execute "$apps/Effort.app" || fail "Gatekeeper rejects the released app"
   echo "PASS engine: released Effort $released_version from the pinned DMG, signature and Gatekeeper assessment pass"
+elif [[ -n $built ]]; then
+  ditto "$built" "$apps/Effort.app"
+  codesign --verify --deep --strict "$apps/Effort.app" || fail "the built app's signature does not verify"
+  echo "PASS engine: Effort $(plutil -extract CFBundleShortVersionString raw -o - "$desktop/Info.plist") packaged from this checkout"
 else
   mkdir -p "$desktop/MacOS" "$desktop/Resources/bin" "$desktop/Resources/engine/node"
   ln -s "$node" "$desktop/MacOS/Effort"
@@ -112,9 +126,16 @@ echo "PASS terminal helper: loads Ghostty on the staged app's runtime and refuse
 ping() {
   (echo '{"id":1,"op":"ping"}'; sleep 2) |
     "${owner_env[@]}" ELECTRON_RUN_AS_NODE=1 "$desktop/MacOS/Effort" "$desktop/Resources/bin/rex-effort-engine" serve --connect-only 2>/dev/null |
-    grep -q '"runtime":"typescript"'
+    grep '"runtime":"typescript"'
 }
-ping && fail "an owner was already listening before the launch"
+# An app that carries the gateway gets one saved host, which never answers: its relay starting is the check.
+hosts=false
+if [[ -n $released$built ]]; then
+  hosts=true
+  mkdir -p "$fixture/config"
+  echo '{"hosts":{"proof":"https://rune-proof.invalid"}}' > "$fixture/config/burst.json"
+fi
+ping >/dev/null && fail "an owner was already listening before the launch"
 open_env=()
 for pair in "${fixture_env[@]}" PATH=/usr/bin:/bin SHELL=/bin/zsh; do open_env+=(--env "$pair"); done
 env -i HOME="$HOME" PATH=/usr/bin:/bin /usr/bin/open -g -n "${open_env[@]}" "$app"
@@ -122,26 +143,44 @@ await pgrep -f "$preview\$" || fail "the preview did not launch"
 preview_pid=$(pgrep -f "$preview\$")
 [[ $preview_pid =~ ^[0-9]+$ ]] || fail "expected one preview process, got: $preview_pid"
 relay="$desktop/MacOS/Effort $desktop/Resources/bin/rex-effort-engine serve --connect"
-relay_started() { relay_pid=$(pgrep -P "$preview_pid") && [[ $(ps -o command= -p "$relay_pid") == "$relay" ]]; }
+child() { # the preview's one child whose command matches this pattern
+  local pid
+  for pid in $(pgrep -P "$preview_pid"); do
+    # shellcheck disable=SC2053 # a pattern
+    if [[ $(ps -ww -o command= -p "$pid") == $1 ]]; then echo "$pid"; fi
+  done
+}
+relay_started() { relay_pid=$(child "$relay") && [[ $relay_pid =~ ^[0-9]+$ ]]; }
+host_started() { host_pid=$(child "*/host-relay.mjs * proof *") && [[ $host_pid =~ ^[0-9]+$ ]]; }
 await relay_started || fail "the preview did not start the staged app's engine relay"
 await test -S "$fixture/state/serve.sock" || fail "no owner socket"
-ping || fail "the owner did not answer"
+answer=$(ping) || fail "the owner did not answer"
+engine_revision=$(sed -n 's/.*"build":{[^}]*"revision":"\([0-9a-f]*\(-dirty\)\{0,1\}\)".*/\1/p' <<< "$answer")
+if [[ -n $built ]]; then
+  [[ $engine_revision == "$revision" ]] || fail "the engine reports commit ${engine_revision:-none}, not the preview's $revision"
+fi
 owner_pid=$(lsof -t "$fixture/state/serve.sock" | sort -u)
 [[ $owner_pid =~ ^[0-9]+$ ]] || fail "expected one owner process, got: $owner_pid"
 echo "PASS launch: preview $preview_pid started relay $relay_pid from the staged Effort.app; owner $owner_pid answers"
+echo "engine build: ${engine_revision:-the engine does not report one}"
+if [[ $hosts == true ]]; then
+  await host_started || fail "a saved host got no relay from the staged Effort.app"
+  echo "PASS hosts: a saved host's relay $host_pid runs over the staged app's gateway"
+fi
 
 kill "$preview_pid"
 gone() { ! kill -0 "$1" 2>/dev/null; }
 await gone "$preview_pid" || fail "the preview did not quit"
 await gone "$relay_pid" || fail "the relay outlived the preview"
-ping || fail "the owner stopped answering after the preview quit"
+[[ -z $host_pid ]] || await gone "$host_pid" || fail "the host relay outlived the preview"
+ping >/dev/null || fail "the owner stopped answering after the preview quit"
 [[ $(lsof -t "$fixture/state/serve.sock" | sort -u) == "$owner_pid" ]] || fail "the owner was replaced"
 echo "PASS quit: preview and relay exited on SIGTERM; owner $owner_pid still answers"
 
 rm -rf -- "${fixture:?}/Applications/Effort Rune Preview.app"
 [[ ! -e $app ]] || fail "the preview is still installed"
 [[ -f $desktop/Info.plist ]] || fail "uninstall touched Effort.app"
-ping || fail "the owner stopped answering after uninstall"
+ping >/dev/null || fail "the owner stopped answering after uninstall"
 echo "PASS uninstall: the preview is removed; the staged Effort.app and its owner are untouched"
 # Reported and left alone: on a Mac that has used a preview, these may be someone's.
 id_paths=("Preferences/$id.plist" "Saved Application State/$id.savedState" "Caches/$id" "Application Support/$id")
