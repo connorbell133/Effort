@@ -16,6 +16,7 @@ use engine::recovery::{Class, Rejected, State, operation};
 use engine::transport::Client;
 use engine::{HostStatus, Reads};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 const UP: &str = r#"{"version":1,"engine":"typescript","link":"up"}"#;
 const DOWN: &str = r#"{"version":1,"engine":"typescript","link":"down"}"#;
@@ -347,6 +348,31 @@ fn private_and_terminal_input_never_reaches_the_journal() {
     }
     assert_eq!(reads.submissions().len(), 5);
     assert!(journal.text().contains("digest") && !journal.text().contains(MARKER));
+
+    // Nor can an approval's decision be told from its digest: there are only three to try.
+    let mut stored = vec![];
+    for decision in ["accept", "acceptForSession", "decline"] {
+        let journal = Journal::new(&format!("decision-{decision}"));
+        let mut reads = client(&journal);
+        let id = reads.submit("local", "terminal.approve", json!({"effort": "Atlas", "block": "block:a", "approvalId": 5, "decision": decision})).unwrap();
+        let record = serde_json::from_str::<Value>(&journal.text()).unwrap()[0].take();
+        for guess in ["accept", "acceptForSession", "decline"] {
+            // As `recovery::digest` binds them: the fields sorted, each with its name.
+            let fields = json!([
+                ["approvalId", 5],
+                ["block", "block:a"],
+                ["decision", guess],
+                ["effort", "Atlas"]
+            ]);
+            let input = json!([id, "local", "terminal.approve", fields]).to_string();
+            let tried: String = Sha256::digest(input)
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            stored.push(record["digest"] == tried);
+        }
+    }
+    assert!(!stored.contains(&true), "{stored:?}");
 
     // A journal holding anything else is not trusted.
     drop(reads);

@@ -128,7 +128,8 @@ pub(super) fn inspect_fields(op: &str, params: &Map<String, Value>) -> Value {
 }
 
 /// Binds the exact inputs to one submission on one host without storing them. Salted by the ID,
-/// so equal inputs do not show as equal on disk.
+/// so equal inputs do not show as equal on disk. An approval's decision is left out: it is one of
+/// three, so a digest over it would tell which.
 pub(super) fn digest(id: &str, host: &str, op: &str, params: &Value) -> String {
     fn sorted(value: &Value) -> Value {
         match value {
@@ -143,7 +144,13 @@ pub(super) fn digest(id: &str, host: &str, op: &str, params: &Value) -> String {
             other => other.clone(),
         }
     }
-    let input = json!([id, host, op, sorted(params)]).to_string();
+    let mut params = params.clone();
+    if op == APPROVE
+        && let Some(fields) = params.as_object_mut()
+    {
+        fields.remove("decision");
+    }
+    let input = json!([id, host, op, sorted(&params)]).to_string();
     Sha256::digest(input)
         .iter()
         .map(|byte| format!("{byte:02x}"))
