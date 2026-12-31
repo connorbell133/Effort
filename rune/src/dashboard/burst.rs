@@ -614,7 +614,9 @@ impl Shell {
                 self.present_burst(&target, &submission.id, title, text, false);
             } else if let Some(burst) = self.dashboard.burst.as_mut().filter(|b| b.target == target)
             {
+                // The launch may have changed what was checked: the next poll asks again.
                 burst.check = None;
+                burst.requested = None;
                 // The record goes with this answer, so the owner's words are kept here.
                 let said = match &submission.state {
                     State::Settled(value) => [&value["message"], &value["result"]["message"]]

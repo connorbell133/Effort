@@ -113,6 +113,29 @@ fn a_failed_launch_stays_in_the_dialog_through_a_recheck() {
 }
 
 #[test]
+fn a_failed_launch_checks_the_plan_again_by_itself() {
+    let (mut rt, log) = launched("failed-burst-alone");
+    pump(&mut rt, "the failure", |n| {
+        node(n, &atlas().key("burst-failure")).is_some()
+    });
+    // No config change, focus or press: only the app's own poll, which `pump` leaves out, past its
+    // debounce. Start comes back with the answer to a new check.
+    for now in [0.0, 0.2] {
+        rt.update(|s, tx| {
+            s.poll_burst_choices(now, tx);
+        });
+    }
+    pump(&mut rt, "ready to retry", |n| {
+        node(n, &atlas().key("burst-start")).is_some_and(|x| !has_state(&x, "disabled"))
+    });
+    assert!(failure(&rt), "the warning outlives the check");
+    let checks = std::fs::read_to_string(log.with_extension("checks")).unwrap();
+    assert_eq!(checks.lines().count(), 2, "one for opening, one after");
+    let _ = std::fs::remove_file(log.with_extension("checks"));
+    let _ = std::fs::remove_file(log);
+}
+
+#[test]
 fn a_started_bursts_toast_names_it_and_promises_no_receipt() {
     for (name, title) in [
         ("started-burst", "Burst started"),
