@@ -4,8 +4,8 @@ const deliveryKeys = [
   "HOME", "PATH", "USER", "LOGNAME", "TMPDIR", "TMP", "TEMP", "XDG_CONFIG_HOME",
   "LANG", "LANGUAGE", "LC_ALL", "LC_ADDRESS", "LC_COLLATE", "LC_CTYPE", "LC_IDENTIFICATION",
   "LC_MEASUREMENT", "LC_MESSAGES", "LC_MONETARY", "LC_NAME", "LC_NUMERIC", "LC_PAPER", "LC_TELEPHONE", "LC_TIME",
-  // The worker must resolve the same registered effort and acquire the same locks as the daemon.
-  "REX_EFFORT_HOME", "REX_EFFORT_STATE",
+  // The worker must ask the same Rex server, resolve the same registered effort and acquire the same locks as the daemon.
+  "REX_SERVER", "REX_EFFORT_HOME", "REX_EFFORT_STATE",
 ] as const;
 
 const workerKeys = [...deliveryKeys, "SHELL", "TERM", "TZ", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME",
