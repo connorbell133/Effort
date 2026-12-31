@@ -762,9 +762,11 @@ impl Shell {
             self.settings_update(update);
         }
         let before = self.open_worker_state();
+        let closed = self.nav.closed_selection().map(|(t, _)| t.clone());
         let Some(live) = &mut self.live else { return };
         let inboxes = notes::inboxes(&updates);
         live.apply(&mut self.nav, updates);
+        let resumed = closed.filter(|t| self.nav.open_target() == Some(t));
         self.retire_batch_follow_up();
         self.settings_follow_efforts();
         // A board or host change for the open worker: its changes may be different now.
@@ -834,6 +836,11 @@ impl Shell {
         self.visit_open();
         self.notify(&inboxes);
         self.update_badge();
+        // The worker came back under its ID: what it did meanwhile is read as when it is opened.
+        if let Some(target) = resumed {
+            self.drafts.entry(target.clone()).or_default();
+            self.read_selection(target);
+        }
     }
 
     /// `ChatView`: looking at a worker reads its reports, also those that arrive while it is
@@ -903,6 +910,7 @@ impl Live {
                         editor.peer_setup_disconnected(&host, &mut self.client);
                     }
                     nav.sessions.retain(|session| session.host != host);
+                    nav.closed.retain(|target, _| target.host != host);
                     self.transcripts.retain(|target, _| target.host != host);
                     self.transcript_pages
                         .retain(|target, _| target.host != host);
@@ -1030,6 +1038,12 @@ impl Live {
                             },
                         })
                         .collect();
+                    if let Some(open) = nav.open_target().filter(|t| t.host == host)
+                        && !fresh.iter().any(|s| s.id == open.session)
+                    {
+                        let session = open.session.clone();
+                        nav.keep_closing(&host, &session, |_| false);
+                    }
                     nav.sessions.retain(|s| s.host != host);
                     nav.sessions.extend(fresh);
                 }
@@ -1052,6 +1066,17 @@ impl Live {
                     } else {
                         self.action_boards.remove(&effort);
                     }
+                    nav.keep_closing(&host, &session, |id| {
+                        rows.workers.iter().any(|row| row.id == id)
+                    });
+                    nav.closed.retain(|t, _| {
+                        t.host != host
+                            || t.session != session
+                            || !rows
+                                .workers
+                                .iter()
+                                .any(|row| Some(&row.id) == t.worker.as_ref())
+                    });
                     let workers = rows
                         .workers
                         .into_iter()
@@ -1087,6 +1112,10 @@ impl Live {
                     messages,
                     page,
                 } => {
+                    // A closed worker's owner may have nothing recorded: what was read stays.
+                    if messages.is_empty() && nav.closed.contains_key(&target) {
+                        continue;
+                    }
                     let session = nav.session(&target.host, &target.session);
                     let lines = messages.into_iter().map(|m| line(m, session)).collect();
                     self.transcript_pages.insert(target.clone(), page);
@@ -1132,6 +1161,8 @@ impl Live {
                     if code == "ambiguous_session"
                         && let Read::Board { session } = &read
                     {
+                        nav.closed
+                            .retain(|t, _| t.host != host || t.session != *session);
                         self.transcripts
                             .retain(|t, _| t.host != host || t.session != *session);
                         // The projected transcript and action snapshots added by the row renderer
@@ -1194,6 +1225,8 @@ impl Live {
             .find(|w| Some(&w.id) == target.worker.as_ref());
         if let Some(worker) = worker {
             worker.output.clone_from(&lines);
+        } else if let Some(closed) = nav.closed.get_mut(&target) {
+            closed.worker.output.clone_from(&lines);
         }
         self.transcripts.insert(target, lines);
     }

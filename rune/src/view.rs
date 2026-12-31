@@ -2936,6 +2936,9 @@ fn conversation(s: &Shell, docked: bool, inset: f32, window: f32, zoom: f32, p: 
         Selection::None | Selection::AddProject => pane
             .child(header(None, docked, inset))
             .child(crate::start::page(s, window, p)),
+        Selection::Unresolved(target, _) if s.nav.closed.contains_key(target) => {
+            crate::closed_worker::page(s, pane, target, docked, inset, window, p)
+        }
         Selection::Unresolved(target, error) => pane
             .child(header(
                 Some(breadcrumb(
@@ -3064,7 +3067,7 @@ fn conversation(s: &Shell, docked: bool, inset: f32, window: f32, zoom: f32, p: 
 /// The chat header (`h-[--workspace-topbar-height] px-5`), its content reserving room for the
 /// panel toggle: `pr-24`, or `pr-10` while the inspector is docked open. `inset` is its left
 /// padding ([`titlebar_inset`]).
-fn header(content: Option<El>, docked: bool, inset: f32) -> El {
+pub(crate) fn header(content: Option<El>, docked: bool, inset: f32) -> El {
     let bar = row()
         .key("conversation-header")
         .h(theme::TOPBAR_H)
@@ -3265,7 +3268,13 @@ fn panel_toggle(docked: Option<bool>, pressed: bool, p: &Palette) -> El {
 /// React's list is end-aligned and caps the current segment at `100% - 4.5rem`, so the earlier
 /// segment (`min-w-10`), the separator and both gaps always fill 72 points, pushed to the end:
 /// here, an end-aligned 60-point group before the last gap.
-fn breadcrumb(earlier: String, name: String, current: &str, extra: Option<El>, p: &Palette) -> El {
+pub(crate) fn breadcrumb(
+    earlier: String,
+    name: String,
+    current: &str,
+    extra: Option<El>,
+    p: &Palette,
+) -> El {
     let title = text(current.to_owned())
         .key("conversation-title")
         .role("heading")
@@ -3343,7 +3352,8 @@ fn status(s: &Shell, p: &Palette) -> El {
         )
         .child(text("Working").font(XS_MEDIUM).color(p.fg.alpha(0.8)))
     } else {
-        line.child(text(state.to_owned()).font(XS_MEDIUM).color(p.muted))
+        let said = if state == "closed" { "Closed" } else { state };
+        line.child(text(said.to_owned()).font(XS_MEDIUM).color(p.muted))
     }
 }
 
@@ -3420,7 +3430,7 @@ pub(crate) fn transcript_messages(
 /// lane: the worker's as assistant rows, the person's as a `You` bubble, and a turn Effort or
 /// another block typed as a `SentMessageRow` card headed by its sender. Then this window's sends
 /// that the transcript does not show yet, and the working line.
-fn transcript(
+pub(crate) fn transcript(
     s: &Shell,
     target: &Target,
     session: &Session,
@@ -3480,7 +3490,13 @@ fn transcript(
 /// folder (`pb-2 gap-x-3 text-xs text-muted-foreground`), then its terminal text read-only in a
 /// `rounded-lg` panel (`bg-secondary border-border/70`, dark `bg-input/32`) that follows the end.
 /// This window's unsettled sends stay under it, so a lost reply can still be checked here.
-fn screen(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &Palette) -> El {
+pub(crate) fn screen(
+    s: &Shell,
+    target: &Target,
+    session: &Session,
+    worker: &Worker,
+    p: &Palette,
+) -> El {
     let (text_now, error) = s.screen(target);
     let state = s
         .nav
@@ -3554,7 +3570,9 @@ fn screen(s: &Shell, target: &Target, session: &Session, worker: &Worker, p: &Pa
         .child(
             text(text_now.unwrap_or(if error.is_some() {
                 ""
-            } else if s.nav.stale_reason(&target.host).is_some() {
+            } else if s.nav.open_target() != Some(target)
+                || s.nav.stale_reason(&target.host).is_some()
+            {
                 "This screen has not been read."
             } else {
                 "Reading the screen…"

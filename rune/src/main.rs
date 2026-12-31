@@ -2,6 +2,7 @@
 
 mod archived_chat;
 mod changes;
+mod closed_worker;
 mod code_block;
 mod components;
 mod composer;

@@ -242,14 +242,14 @@ fn available_targets(s: &Shell) -> HashSet<Target> {
 }
 
 fn activate(s: &mut Shell, event: ControlTarget, tx: &mut Tx) {
-    if s.nav.open_target() != Some(&event.scope)
+    if s.nav.read_worker(&event.scope).is_none()
         || event.generation != s.transcript_controls.generation
-        || s.terminal_shown(&event.scope)
+        || s.nav.open_target() == Some(&event.scope) && s.terminal_shown(&event.scope)
         || s.settings.is_some()
     {
         return;
     }
-    let Some(worker) = s.nav.worker(&event.scope) else {
+    let Some(worker) = s.nav.read_worker(&event.scope) else {
         return;
     };
     let records = records(s, &event.scope);
@@ -268,7 +268,7 @@ fn activate(s: &mut Shell, event: ControlTarget, tx: &mut Tx) {
     {
         tx.copy_then(copy.text.to_owned(), move |s: &mut Shell, result, tx| {
             if result.is_ok()
-                && s.nav.open_target() == Some(&event.scope)
+                && s.nav.read_worker(&event.scope).is_some()
                 && s.transcript_controls.generation == event.generation
             {
                 s.transcript_controls

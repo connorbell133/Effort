@@ -568,7 +568,7 @@ fn a_retired_worker_and_an_absent_owner_keep_the_draft_without_choosing_a_siblin
         |rt: &Runtime<Shell>| node(&tree(rt), "conversation-status").unwrap()["name"].clone();
 
     board(&mut rt, &["block:sibling"]);
-    assert_eq!(status(&rt), "worker-not-found");
+    assert_eq!(status(&rt), "closed");
     assert!(node(&tree(&rt), &sibling.key("composer")).is_none());
     host(&mut rt, HostStatus::Disconnected);
     assert_eq!(status(&rt), "host-unavailable");
