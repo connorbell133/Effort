@@ -67,6 +67,29 @@ test("typed text at the prompt is told from an empty prompt and a styled placeho
   assert.equal(typingIn("no prompt here\n", marker), false);
 });
 
+test("Claude's prompt, a no-break space after its marker, tells a draft from an empty prompt", () => {
+  const marker = "^[❯›] ?";
+  assert.equal(typingIn("output\n❯\u00a0half typed\n", marker), true);
+  assert.equal(typingIn("output\n❯\u00a0\n", marker), false);
+  assert.equal(typingIn("output\n❯\u00a0\x1b[7mT\x1b[0;2mry \"fix lint\"\x1b[0m\n", marker), false);
+});
+
+test("Codex's styled prompt tells a draft from an empty prompt and a styled placeholder", () => {
+  const marker = "^[❯›] ?";
+  const prompt = "output\n\x1b[0m\x1b[1m›\x1b[0m";
+  assert.equal(typingIn(prompt + " half typed", marker), true);
+  assert.equal(typingIn(prompt + " half typed\n\n\x1b[0m\x1b[2m  gpt-5 · ~/app\x1b[0m\n", marker), true);
+  assert.equal(typingIn(prompt + " \n", marker), false);
+  assert.equal(typingIn(prompt + " \x1b[2mAsk Codex to do anything\x1b[0m\n", marker), false);
+  assert.equal(typingIn(prompt + "\x1b[2m Ask Codex to do anything\x1b[0m\n", marker), false);
+  // A dialog's selected row is styled from its marker on: nobody typed it.
+  assert.equal(typingIn("output\n\x1b[0m\x1b[36m› 1. Yes, proceed\x1b[0m\n", marker), false);
+  // A hyperlink or window title around the prompt is not text.
+  assert.equal(typingIn("output\n\x1b]0;codex\x07\x1b[1m›\x1b[0m \x1b]8;;http://x\x1b\\half\x1b]8;;\x1b\\\n", marker), true);
+  // A pattern written against the raw bytes still works.
+  assert.equal(typingIn(prompt + " half typed", "^\\x1b\\[0m\\x1b\\[1m›\\x1b\\[0m ?"), true);
+});
+
 test("send refuses over typed text, --queue waits for it to clear, --force sends anyway", async () => {
   const b = { id: "block:1", name: "w" };
   await assert.rejects(sendGuard(b, "", {}, () => true), /unsent text.*--queue.*--force/);
