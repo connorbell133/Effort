@@ -3031,8 +3031,12 @@ for line in sys.stdin:
             out.write(json.dumps(params, sort_keys=True) + "\n")
         if "typed-queue" in log and params.get("after"):
             answer({"phase":"queued","requestId":params["requestId"],"effort":params["effort"],"name":params["name"],"queueId":"fixture-queue-1","after":"owner-resolved-a","afterName":"Resolved Worker A"})
+        elif "failed-burst" in log:
+            answer({"phase":"failed","requestId":params["requestId"],"effort":params["effort"],"message":"Fixture refusal"})
+        elif params.get("after"):
+            answer({"phase":"queued","requestId":params["requestId"],"effort":params["effort"]})
         else:
-            answer({"phase": "queued" if params.get("after") else "started", "requestId": params["requestId"], "effort": params["effort"]})
+            answer({"phase":"started","requestId":params["requestId"],"effort":params["effort"],"name":"fixture-worker","harness":"waiting" if "waiting-burst" in log else "ready"})
     elif op == "operation.lookup":
         if "restored-queue" in log:
             answer({"operation":"burst.create","host":"owner-machine.local","result":{"phase":"queued","requestId":params["requestId"],"effort":params["effort"],"name":"restored-proof","queueId":"fixture-restored-queue","after":"owner-resolved-a","afterName":"Resolved Worker A"}})
@@ -3876,6 +3880,7 @@ fn the_dashboard_shows_owners_and_binds_archive_to_its_preview() {
 
 mod approvals;
 mod attachments;
+mod burst_outcomes;
 mod closing;
 mod control_operability;
 mod conversation;

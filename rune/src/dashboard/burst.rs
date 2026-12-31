@@ -22,7 +22,11 @@ pub(crate) struct Burst {
     choices: Choices,
     requested: Option<BurstSpec>,
     inputs: Option<String>,
+    /// Why the plan cannot be checked now; the next check clears it.
     error: Option<String>,
+    /// The last launch was not confirmed. Only a new launch or closing the dialog clears it, so a
+    /// recheck never invites a duplicate.
+    failure: Option<&'static str>,
     popup: Option<PickerPopup>,
     recheck_due: Option<(BurstSpec, String, f64)>,
 }
@@ -60,6 +64,7 @@ impl Burst {
             requested: None,
             inputs: None,
             error: None,
+            failure: None,
             popup: None,
             recheck_due: None,
         }
@@ -507,8 +512,10 @@ impl Shell {
             .as_mut()
             .unwrap()
             .client
-            .submit(&target.host, "burst.create", params)
-        {
+            .submit(&target.host, "burst.create", params);
+        let burst = self.dashboard.burst.as_mut().unwrap();
+        burst.failure = None;
+        match sent {
             Ok(id) => {
                 self.dashboard.burst_submitted.insert(
                     target.clone(),
@@ -519,7 +526,9 @@ impl Shell {
                 );
             }
             Err(_) => {
-                self.dashboard.burst.as_mut().unwrap().error = Some("The burst was not sent. Inspect any existing recovery record before launching again.".into());
+                burst.failure = Some(
+                    "The burst was not sent. Inspect any existing recovery record before launching again.",
+                );
             }
         }
     }
@@ -599,7 +608,9 @@ impl Shell {
             } else if let Some(burst) = self.dashboard.burst.as_mut().filter(|b| b.target == target)
             {
                 burst.check = None;
-                burst.error = Some("The burst was not confirmed as started. Inspect the owner’s result before retrying.".into());
+                burst.failure = Some(
+                    "The burst was not confirmed as started. Inspect the owner’s result before retrying.",
+                );
             }
             let _ = self.live.as_mut().unwrap().client.dismiss(&submission.id);
             self.dashboard.burst_submitted.remove(&target);
@@ -1258,10 +1269,14 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
         );
     }
     panel = panel.child(skills);
-    if let Some(error) = &burst.error {
+    for (purpose, problem) in [
+        ("burst-failure", burst.failure),
+        ("burst-error", burst.error.as_deref()),
+    ] {
+        let Some(problem) = problem else { continue };
         panel = panel.child(
-            text(error.clone())
-                .key(target.key("burst-error"))
+            text(problem.to_owned())
+                .key(target.key(purpose))
                 .role("status")
                 .font(SM)
                 .color(p.muted)
