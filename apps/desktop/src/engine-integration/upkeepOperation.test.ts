@@ -207,6 +207,12 @@ for (const mode of ["engine", "engine without Rex events"]) {
     assert.ok(stale.resources.some(resource => resource.status === "stale"));
     assert.ok(existsSync(blocks));
     await assert.rejects(run("retire", "Lead"), /is the orchestrator/);
+    // One block by its ID, as another host's Rune asks: a preview of only that one, which its own tokens confirm.
+    const one = await ask<UpkeepPreview>("upkeepPreview", "Fixture", "retire", [], service.id);
+    assert.deepEqual(one.resources.map(item => item.label), ["Later"]);
+    const swapped = select(one).map(item => ({ ...item, fingerprint: "0".repeat(64) }));
+    const kept = await ask<UpkeepResult>("upkeepApply", "Fixture", "retire", swapped, [], service.id);
+    assert.deepEqual(kept.resources.map(item => item.status), ["stale"]);
     const currentState = JSON.parse(readFileSync(state, "utf8"));
     currentState.predecessors[service.id] = "block:original";
     writeFileSync(state, JSON.stringify(currentState));

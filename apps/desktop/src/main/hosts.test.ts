@@ -10,7 +10,7 @@ import * as fixtures from "../../../../engine/node/src/shared/fixtures.ts";
 import type { HostStatus } from "../../../../engine/node/src/shared/hostIds.ts";
 import { checkHostUrl, hostPasswords, parseHosts, routeHosts, VIA_HEADER } from "./hosts.ts";
 import { httpHandlers } from "@effort/gateway";
-import { handlers } from "./handlers.ts";
+import { handlers, upkeepRequest } from "./handlers.ts";
 import { createRunAction } from "./runActions.ts";
 import { type Handlers, PENDING, serveBridge } from "./http.ts";
 
@@ -520,6 +520,13 @@ test("summary patches before the first local snapshot survive pending and seed t
   // A later complete snapshot can remove an effort when there is no intervening patch to preserve.
   read = async () => [other];
   assert.deepEqual(await r.handlers.portfolio(), [other]);
+});
+
+test("an upkeep for one block names exactly that block, and only retire takes one", () => {
+  assert.deepEqual(upkeepRequest("main", "retire", [], "block:a"), { effort: "main", action: "retire", block: "block:a", exactBlock: true });
+  assert.deepEqual(upkeepRequest("main", "retire"), { effort: "main", action: "retire" });
+  assert.throws(() => upkeepRequest("main", "close", [], "block:a"), /Only retire/);
+  assert.throws(() => upkeepRequest("main", "retire", [], null as unknown as string), /Only retire/);
 });
 
 test("a problem in burst.json's hosts is listed, not thrown", async (t) => {

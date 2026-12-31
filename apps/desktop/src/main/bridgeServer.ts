@@ -71,7 +71,7 @@ export function startBridge(sdk?: rex.SdkRelay) {
       own.toolImage = forwarded(own.toolImage);
       own.session = forwarded(own.session);
       return serveBridge(httpHandlers(routed, { ready: rex.up, availability: rex.availability, offlineReads: router.offlineReads }), router.subscribe, undefined, root && existsSync(join(root, "index.html")) ? root : undefined, {
-        info: { version: appVersion(), boardRevisions: true },
+        info: { version: appVersion(), boardRevisions: true, exactUpkeep: true },
         own: {
           handlers: {
             ...httpHandlers(own, { ready: rex.up, availability: rex.availability }),
