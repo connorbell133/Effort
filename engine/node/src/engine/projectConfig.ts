@@ -45,12 +45,18 @@ type Resolution = {
   members?: Bag[];
   identities: Map<string, ReturnType<typeof projectOf>>;
   configs: Map<string, ProjectConfig>;
+  observed?: ObservedBlocks;
 };
+/** An effort's live blocks as the owner last saw them: none without a Rex session, undefined when only Rex can say. */
+type ObservedBlocks = (cfg: Bag) => Bag[] | undefined;
 const resolution = new AsyncLocalStorage<Resolution>();
 
-/** One command/poll sees one resolution snapshot; no stale process-wide config cache. */
-export function withProjectResolution<T>(fn: () => T): T {
-  return resolution.getStore() ? fn() : resolution.run({ identities: new Map(), configs: new Map() }, fn);
+/**
+ * One command/poll sees one resolution snapshot; no stale process-wide config cache. The owner passes what it observes:
+ * each effort's resolution looks at every other effort, and asking Rex for each one made N efforts cost N² Rex calls.
+ */
+export function withProjectResolution<T>(fn: () => T, observed?: ObservedBlocks): T {
+  return resolution.getStore() ? fn() : resolution.run({ identities: new Map(), configs: new Map(), observed }, fn);
 }
 
 export function invalidateResolution() {
@@ -82,7 +88,10 @@ function jjWorkspace(path: string) {
 }
 
 /** The named config often has no checkout. Read the actual orchestrator cwd, never this process's cwd. */
-export function projectIdentity(cfg: Bag, blocks?: Bag[], readBlocks = () => rawBlocks(effortSessionId(cfg), cfg)) {
+export function projectIdentity(
+  cfg: Bag, blocks?: Bag[],
+  readBlocks = () => resolution.getStore()?.observed?.(cfg) ?? rawBlocks(effortSessionId(cfg), cfg),
+) {
   const cache = resolution.getStore();
   const cacheKey = JSON.stringify([cfg.project, cfg.checkout, cfg.orchestrator, cfg.session]);
   if (!blocks && cache?.identities.has(cacheKey)) return cache.identities.get(cacheKey)!;
