@@ -235,6 +235,7 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | CheckoutLane | States, "Panel · orchestrator tabs", Checkouts, all five lanes at the same offsets; queued lanes on States, "Panel and chat · where the dashboard's parts went" | glass-panel |
 | ChangesSummary | States, "Panel · Changes", "Panel · Changes, filter and more menu" (more open) and "Panel · other states" (filter on, no more button), each panel line for line | glass-panel |
 | PanelMessage | States, "Panel · other states", "Details did not load" and "Changes with a filter that matches nothing" | glass-panel |
+| GlassPanel | Components · panel, every group's panel, and the Changes, Checkouts and Work panels on States: same width, same height, lines at the same inset | glass-panel |
 
 ## Components
 
@@ -324,8 +325,9 @@ One entry per Paper component, alphabetical.
 - [x] **FooterBar**: the sidebar's bottom bar.
   - States: Project link shown or hidden; usage ring none, ok, low, open.
   - On demand: the ring opens the UsagePopover.
-- [ ] **GlassPanel**: the right panel's glass shell.
+- [x] **GlassPanel**: the right panel's glass shell.
   - States: framed or unframed.
+  - Unframed is built but not compared yet: Paper draws it only inside the Window.
 - [x] **GlassSidebar**: the whole left sidebar.
   - States: framed or unframed; summary shown or hidden; amber "another project needs you" dot
     shown or hidden.

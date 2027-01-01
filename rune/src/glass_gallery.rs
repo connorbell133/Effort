@@ -1385,21 +1385,17 @@ fn rows_page(g: &Gallery, theme: &Theme) -> Vec<El> {
     ]
 }
 
-/// Paper's "Components · panel" sheet, group for group at the same offsets, then a third column
-/// for the panel's parts that Paper draws only on its States page.
+/// Paper's "Components · panel" sheet, group for group at the same offsets, then two columns
+/// for the panel's parts that Paper draws only on its States page, in the panels it draws them
+/// in.
 fn panel_page(theme: &Theme) -> Vec<El> {
     let pane = |words: &str, lines: Vec<El>| {
         col()
             .gap(tokens::GAP)
             .child(text(words.to_owned()).font(tokens::MENU).color(theme.text))
-            .child(
-                surface::glass(col(), theme)
-                    .w(380.0)
-                    .padding(tokens::PAD + surface::EDGE)
-                    .children(lines),
-            )
+            .child(panel::glass_panel(true, lines, theme))
     };
-    let column = |groups: Vec<El>| col().w(380.0).gap(28.0).children(groups);
+    let column = |groups: Vec<El>| col().w(tokens::PANEL_W).gap(28.0).children(groups);
     let tabs = |key: &str, names: &[(&'static str, &'static str)], open: &str, burst: bool| {
         let list = names.iter().map(|&(label, count)| panel::Tab {
             button: button(&format!("g-tabs-{key}-{label}"), label),
@@ -1714,6 +1710,21 @@ fn panel_page(theme: &Theme) -> Vec<El> {
                         .child(tone("g-tone-failed", "Stop", Tone::Failed)),
                 ],
             ),
+            // Unframed, the panel fills the height it is given and brings no glass of its own.
+            col()
+                .gap(tokens::GAP)
+                .child(
+                    text("Glass panel · unframed, inside a window's glass")
+                        .font(tokens::MENU)
+                        .color(theme.text),
+                )
+                .child(surface::glass(row(), theme).h(120.0).self_start().child(
+                    panel::glass_panel(
+                        false,
+                        vec![tabs("unframed", &[("Details", "")], "Details", true)],
+                        theme,
+                    ),
+                )),
         ]),
         column(vec![
             pane(
