@@ -18,10 +18,10 @@ Each layer uses only the ones before it. Within a layer, any order.
 1. Foundations: tokens, backdrop, glass.
 2. Marks: PixelSymbol, ModelMark, PullRequestMark, the icon set, the wordmark.
 3. Controls: AskButton, icon button, VoiceButton, SearchField, reply field, Meter, UsageRow,
-   SetupGuide, HealthLine, DetailRow, DayDivider, SectionHead, JumpToLatest, NoteRow.
+   SetupGuide, HealthLine, DetailRow, DayDivider, SectionHead, JumpToLatest, NoteRow, ZoneLabel.
 4. Overlays: Menu with MenuItem, MenuDivider and MenuCaption; RowMenu; filter menu; project picker;
    UsageProvider and UsagePopover; ConfirmDialog; HoverCard; slash and @ menus; Changes more menu.
-5. Rows: SidebarRow, AskCard, FoldLine, ZoneLabel, FooterBar, StateLine, EventRow, ActivityRow,
+5. Rows: SidebarRow, AskCard, FoldLine, FooterBar, StateLine, EventRow, ActivityRow,
    AnswerRow, WorkRow, FileRow, DiffLine and DiffBlock, CheckoutLane with LaneAgent, TaskBlock,
    CodeBlock, ChatImage and ImageGrid, UserBubble, AgentText, Notice, PanelMessage, VerdictBar.
 6. Composites: AskPin, Composer, ChatTopBar, PanelTabs, ChangesSummary.
@@ -66,9 +66,14 @@ These are on the Components, States or Screens pages as plain layers. Each needs
 - [ ] **Loading placeholder**: skeleton bars for a panel section, no words.
 - [ ] **Shell details**: "Command" label, the command in code, and two buttons ("Open
   localhost:5173", "Stop").
-- [ ] **Subagent list**: a row per subagent with its model ("Explore checkout routes", "Haiku
-  4.5") and a "3 finished" fold.
-- [ ] **Setup fold**: the "Setup" line that opens to Started by and Folder.
+- [x] **Subagent list**: a row per subagent with its model ("Explore checkout routes", "Haiku
+  4.5") and a "3 finished" fold. The rows are SidebarRows, which the caller builds; the fold's
+  words start under their names.
+  - Not in Paper: the list with its finished subagents showing.
+- [x] **Setup fold**: the "Setup" line that opens to Started by and Folder. A ZoneLabel with a
+  fold chevron, then two DetailRows, 6 above them and 8 below.
+  - Paper draws it closed (a burst's Details) and open without a chevron (a shell's Details).
+    Open with its chevron is built from ZoneLabel's code.
 - [x] **Handoff text**: the handoff body under the Notes tab's "Handoff" head, a paragraph at a
   time. "Copy" and "Rewrite" are the head's own actions.
 - [x] **Orchestrator task text**: the paragraph under the Details tab's "Orchestrator" head that
@@ -302,6 +307,8 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | GlassPanel | Components · panel, every group's panel, and the Changes, Checkouts and Work panels on States: same width, same height, lines at the same inset | glass-panel |
 | Orchestrator task text | States, "Panel · orchestrator tabs", "Right panel · Details", the head, its three lines and the row under them within half a point | glass-panel |
 | Handoff text | States, "Panel · orchestrator tabs", "Right panel · Notes and handoff", the head and both paragraphs within half a point | glass-panel |
+| Subagent list | States, "Panel · Details, working burst", Subagents, the label, the row and the fold at the same offsets | glass-panel |
+| Setup fold | States, "Panel · Details, working burst", Setup closed; "Panel · other states", "Details for a shell", Setup with its two facts, every line at the same height | glass-panel |
 | Burst Changes | States, "Panel · Changes", 380 by 427, every line at the same height; "Panel · other states", "Changes with a filter that matches nothing", 380 by 210 | glass-panel-burst-changes, glass-panel-burst-changes-no-match |
 | Orchestrator Checkouts | States, "Panel · orchestrator tabs", "Right panel · Checkouts", 380 by 252.5, every line within half a point | glass-panel-effort-checkouts |
 | Orchestrator Work | States, "Panel · orchestrator tabs", "Right panel · Work", 380 by 292, every line within half a point | glass-panel-effort-work |
@@ -525,4 +532,5 @@ One entry per Paper component, alphabetical.
 - [x] **ZoneLabel**: hairline and heading with optional filter, add and fold controls.
   - States: filter none, off, on; add present or absent; fold none, open, closed.
   - On demand: the filter button opens the filter menu; the plus opens the new-effort form.
-  - Fold is built from the component's code only: no Paper screen draws a folding zone yet.
+  - Lives in `ui/controls`, because the right panel's sections start with it too. Fold closed
+    is compared on the burst panel's Setup; fold open is built from the component's code only.

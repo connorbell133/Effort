@@ -24,7 +24,8 @@ pub fn detail_row(label: &str, value: &str, code: bool, theme: &Theme) -> El {
                     tokens::MENU
                 })
                 .color(theme.body)
-                .wrap()
+                // A path too long for the line breaks inside itself, as Paper's does.
+                .wrap_anywhere()
                 .grow(1.0)
                 .min_w(0.0),
         )

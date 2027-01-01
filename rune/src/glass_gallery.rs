@@ -482,7 +482,7 @@ fn controls_page(g: &Gallery, theme: &Theme) -> Vec<El> {
             ),
             group(
                 "ZoneLabel",
-                vec![sidebar::zone_label(
+                vec![controls::zone_label(
                     "Efforts",
                     vec![
                         controls::icon_button(
@@ -1330,7 +1330,7 @@ fn rows_page(g: &Gallery, theme: &Theme) -> Vec<El> {
             };
             actions = vec![icon("fold", "Show or hide", glyph, false)];
         }
-        sidebar::zone_label(
+        controls::zone_label(
             if fold.is_some() { "Setup" } else { "Efforts" },
             actions,
             fold == Some(false),
@@ -1758,6 +1758,61 @@ fn panel_page(theme: &Theme) -> Vec<El> {
                         theme,
                     ),
                 )),
+            pane(
+                "Subagents, then Setup closed",
+                vec![
+                    controls::zone_label("Subagents", vec![], false, theme),
+                    panel::subagent_list(
+                        vec![sidebar::sidebar_row(
+                            &SidebarRow {
+                                kind: RowKind::Burst,
+                                status: PixelStatus::Running,
+                                name: "Explore checkout routes",
+                                nested: false,
+                                note: None,
+                                owner: Some("Haiku 4.5"),
+                                port: None,
+                                pull_request: None,
+                                harness: None,
+                                selected: false,
+                                lit: false,
+                            },
+                            SidebarRowParts {
+                                open: button("g-subagent", "Explore checkout routes"),
+                                fold: None,
+                                menu: None,
+                            },
+                            theme,
+                        )],
+                        Some((button("g-subagents-finished", "3 finished"), "3 finished")),
+                        theme,
+                    ),
+                    panel::setup(
+                        Some((button("g-setup-closed", "Show the setup"), false)),
+                        "",
+                        "",
+                        theme,
+                    ),
+                ],
+            ),
+            pane(
+                "Setup: a shell's, without a fold",
+                vec![panel::setup(
+                    None,
+                    "payment-form",
+                    "~/dev/storefront/.worktrees/payment-form",
+                    theme,
+                )],
+            ),
+            pane(
+                "Setup: open (not in Paper)",
+                vec![panel::setup(
+                    Some((button("g-setup-open", "Hide the setup"), true)),
+                    "payment-form",
+                    "~/dev/storefront/.worktrees/payment-form",
+                    theme,
+                )],
+            ),
         ]),
         column(vec![
             pane(

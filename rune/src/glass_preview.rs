@@ -799,7 +799,7 @@ fn tree(p: &Preview, theme: &Theme) -> Vec<El> {
         let toggle = fold_button(LEAD.row.name, open).on_press(on(|p| p.lead_open = !p.lead_open));
         out.extend(group(p, &LEAD, open, toggle, &query, theme));
     }
-    out.push(sidebar::zone_label(
+    out.push(controls::zone_label(
         "Efforts",
         vec![
             controls::icon_button(

@@ -15,6 +15,7 @@ mod reply_field;
 mod search_field;
 mod track;
 mod voice_button;
+mod zone_label;
 
 pub use ask_button::{Tone, ask_button};
 pub use focus::focus;
@@ -26,3 +27,4 @@ pub use reply_field::reply_field;
 pub use search_field::search_field;
 pub use track::track;
 pub use voice_button::voice_button;
+pub use zone_label::zone_label;

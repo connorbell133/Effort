@@ -8,7 +8,6 @@ mod health_line;
 mod note_line;
 mod setup_guide;
 mod sidebar_row;
-mod zone_label;
 
 pub use ask_card::ask_card;
 pub use fold_line::{Fold, fold_line};
@@ -18,4 +17,3 @@ pub use health_line::health_line;
 pub use note_line::note_line;
 pub use setup_guide::setup_guide;
 pub use sidebar_row::{RowKind, SidebarRow, SidebarRowParts, sidebar_row};
-pub use zone_label::zone_label;
