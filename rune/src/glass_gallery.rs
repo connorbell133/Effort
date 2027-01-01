@@ -1419,30 +1419,313 @@ fn panel_page(theme: &Theme) -> Vec<El> {
         ("Work", ""),
         ("Notes", ""),
     ];
+    // A work row: "t" a ticket, "p" a pull request; then its title, linked ticket, reference,
+    // status and tone. Only the row that needs you has a button.
+    let work = |key: &str,
+                kind: &str,
+                title: &str,
+                ticket: &str,
+                reference: &str,
+                status: &str,
+                tone: panel::WorkTone| {
+        let needs = tone == panel::WorkTone::Needs;
+        panel::work_row(
+            &panel::WorkRow {
+                pull_request: kind == "p",
+                title,
+                ticket: (!ticket.is_empty()).then_some(ticket),
+                reference,
+                status,
+                tone,
+            },
+            needs.then(|| (button(&format!("g-work-{key}"), title), "Open pull request")),
+            theme,
+        )
+    };
+    let file = |key: &str,
+                name: &str,
+                folder: &str,
+                added: &str,
+                removed: &str,
+                open: bool,
+                change: panel::FileChange| {
+        panel::file_row(
+            &panel::FileRow {
+                name,
+                folder,
+                added: (!added.is_empty()).then_some(added),
+                removed: (!removed.is_empty()).then_some(removed),
+                open,
+                change,
+            },
+            button(&format!("g-file-{key}-{name}"), name),
+            theme,
+        )
+    };
+    let verdict = |state: panel::Verdict| {
+        panel::verdict_bar(
+            state,
+            "refund tests are missing",
+            button(&format!("g-verdict-{state:?}-accept"), "Accept"),
+            button(&format!("g-verdict-{state:?}-reject"), "Reject"),
+            theme,
+        )
+    };
+    let tone =
+        |key: &str, label: &str, tone| controls::ask_button(button(key, label), label, tone, theme);
+    use panel::{Change, FileChange, Verdict, WorkTone};
     vec![
-        column(vec![pane(
-            "Panel tabs: working burst, finished burst, shell",
-            vec![
-                tabs(
-                    "working",
-                    &[("Details", ""), ("Changes", "4")],
-                    "Details",
-                    true,
+        column(vec![
+            pane(
+                "Panel tabs: working burst, finished burst, shell",
+                vec![
+                    tabs(
+                        "working",
+                        &[("Details", ""), ("Changes", "4")],
+                        "Details",
+                        true,
+                    ),
+                    tabs(
+                        "finished",
+                        &[("Details", ""), ("Changes", "4"), ("Report", "")],
+                        "Report",
+                        true,
+                    ),
+                    tabs("shell", &[("Details", "")], "Details", true),
+                ],
+            ),
+            pane(
+                "Work row: plain, needs you, failed, merged",
+                vec![
+                    work(
+                        "ticket",
+                        "t",
+                        "Gift card redemption",
+                        "",
+                        "EFT-217",
+                        "In Review",
+                        WorkTone::Plain,
+                    ),
+                    work(
+                        "needs",
+                        "p",
+                        "Add gift card redemption",
+                        "",
+                        "#126",
+                        "Ready to merge",
+                        WorkTone::Needs,
+                    ),
+                    work(
+                        "failed",
+                        "p",
+                        "Add promo codes",
+                        "",
+                        "#129",
+                        "Checks failed",
+                        WorkTone::Failed,
+                    ),
+                    work(
+                        "merged",
+                        "p",
+                        "Rework the payment form",
+                        "",
+                        "#118",
+                        "Merged",
+                        WorkTone::Merged,
+                    ),
+                    work(
+                        "linked",
+                        "p",
+                        "Add gift card redemption",
+                        "EFT-217",
+                        "#126",
+                        "Checks running",
+                        WorkTone::Plain,
+                    ),
+                ],
+            ),
+            pane(
+                "Meter: normal and low",
+                vec![
+                    controls::meter("5-hour", "71% left", 0.71, false, theme),
+                    controls::meter("Weekly", "18% left", 0.18, true, theme),
+                ],
+            ),
+            pane(
+                "Detail row: text and code",
+                vec![
+                    panel::detail_row("Profile", "writer", false, theme),
+                    panel::detail_row(
+                        "Folder",
+                        "~/dev/storefront/.worktrees/gift-cards",
+                        true,
+                        theme,
+                    ),
+                ],
+            ),
+        ]),
+        column(vec![
+            pane(
+                "File row: open, new, deleted",
+                vec![
+                    file(
+                        "sheet",
+                        "CartSummary.tsx",
+                        "src/checkout",
+                        "96",
+                        "31",
+                        true,
+                        FileChange::Edited,
+                    ),
+                    file(
+                        "sheet",
+                        "totals.ts",
+                        "src/checkout",
+                        "58",
+                        "",
+                        false,
+                        FileChange::New,
+                    ),
+                    file(
+                        "sheet",
+                        "OldSummary.tsx",
+                        "src/checkout/legacy",
+                        "",
+                        "6",
+                        false,
+                        FileChange::Deleted,
+                    ),
+                ],
+            ),
+            pane(
+                "Diff line: same, removed, added",
+                vec![
+                    panel::diff_line(
+                        Some("41"),
+                        Change::Same,
+                        "  const items = useCart();",
+                        theme,
+                    ),
+                    panel::diff_line(
+                        Some("42"),
+                        Change::Removed,
+                        "  const total = sum(items);",
+                        theme,
+                    ),
+                    panel::diff_line(
+                        Some("42"),
+                        Change::Added,
+                        "  const totals = useTotals(items);",
+                        theme,
+                    ),
+                ],
+            ),
+            pane(
+                "Verdict bar: waiting, accepted, rejected, no orchestrator",
+                vec![
+                    verdict(Verdict::Waiting),
+                    verdict(Verdict::Accepted),
+                    verdict(Verdict::Rejected),
+                    verdict(Verdict::Unreviewed),
+                    verdict(Verdict::YouAccepted),
+                    verdict(Verdict::YouRejected),
+                ],
+            ),
+            pane(
+                "Button tones added: needs you, finished, failed",
+                vec![
+                    row()
+                        .px(tokens::PAD)
+                        .py(tokens::TIGHT)
+                        .gap(tokens::GAP)
+                        .child(tone("g-tone-needs", "Open pull request", Tone::Needs))
+                        .child(tone("g-tone-finished", "Accept", Tone::Finished))
+                        .child(tone("g-tone-failed", "Stop", Tone::Failed)),
+                ],
+            ),
+        ]),
+        column(vec![
+            pane(
+                "Right panel · Checkouts",
+                vec![tabs("checkouts", &EFFORT_TABS, "Checkouts", false)],
+            ),
+            pane(
+                "Right panel · Work",
+                vec![
+                    tabs("work", &EFFORT_TABS, "Work", false),
+                    work(
+                        "effort",
+                        "t",
+                        "Checkout redesign",
+                        "",
+                        "EFT-210",
+                        "1 done · 2 in review · 1 in progress",
+                        WorkTone::Plain,
+                    ),
+                    work(
+                        "effort-needs",
+                        "p",
+                        "Rebuild the payment form",
+                        "EFT-212",
+                        "#126",
+                        "Ready to merge",
+                        WorkTone::Needs,
+                    ),
+                    work(
+                        "effort-plain",
+                        "p",
+                        "Show tax and shipping in the cart summary",
+                        "EFT-214",
+                        "#131",
+                        "Checks running",
+                        WorkTone::Plain,
+                    ),
+                    work(
+                        "effort-merged",
+                        "p",
+                        "Order summary totals",
+                        "EFT-211",
+                        "#119",
+                        "Merged",
+                        WorkTone::Merged,
+                    ),
+                ],
+            ),
+            // As wide as Paper draws it on the chat sheet, under an opened Edit row.
+            col()
+                .gap(tokens::GAP)
+                .child(
+                    text("Diff block · the chat's plain lines")
+                        .font(tokens::MENU)
+                        .color(theme.text),
+                )
+                .child(
+                    panel::diff_block(
+                        vec![
+                            panel::diff_line(
+                                None,
+                                Change::Removed,
+                                "return subtotal + tax;",
+                                theme,
+                            ),
+                            panel::diff_line(
+                                None,
+                                Change::Added,
+                                "const cents = Math.round(subtotal * 100);",
+                                theme,
+                            ),
+                            panel::diff_line(
+                                None,
+                                Change::Added,
+                                "return (cents + taxCents(cents)) / 100;",
+                                theme,
+                            ),
+                        ],
+                        theme,
+                    )
+                    .w(619.0),
                 ),
-                tabs(
-                    "finished",
-                    &[("Details", ""), ("Changes", "4"), ("Report", "")],
-                    "Report",
-                    true,
-                ),
-                tabs("shell", &[("Details", "")], "Details", true),
-            ],
-        )]),
-        column(vec![]),
-        column(vec![pane(
-            "Right panel · Checkouts",
-            vec![tabs("checkouts", &EFFORT_TABS, "Checkouts", false)],
-        )]),
+        ]),
     ]
 }
 

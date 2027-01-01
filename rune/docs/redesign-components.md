@@ -175,6 +175,9 @@ Settle each from the newer drawing (Screens and States over the Components sheet
 - RowMenu's shadow is a raw colour, darker than the shadow token.
 - A bordered pane's border takes up room in Paper and is drawn inside the box in Rune, so Rune
   adds the border's width to the pane's padding.
+- Paper lays each text out in a box a whole number of points wide, rounded up. Rune lays text
+  out at its true width, so a text that follows another on a line (a tab, a fact after a dot, a
+  text button) starts up to a point further left in Rune for each text before it.
 
 ## Checked against Paper
 
@@ -223,6 +226,11 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | HoverCard | Old: components, "Hover card example" (its only drawing) | glass-overlays |
 | HoverCardFact | Old: components, "Hover card example" (its only drawing) | glass-overlays |
 | PanelTabs | Components · panel, "Panel tabs", all three rows at the same offsets; orchestrator tabs on States, "Panel · orchestrator tabs", Checkouts | glass-panel |
+| WorkRow | Components · panel, "Work row", all five rows at the same offsets; States, "Panel · orchestrator tabs", Work | glass-panel |
+| FileRow | Components · panel, "File row", all three rows at the same offsets | glass-panel |
+| DiffLine | Components · panel, "Diff line", all three lines at the same offsets; plain on Components · chat, "Diff block" | glass-panel |
+| DiffBlock | Components · chat, "Diff block", same width, height and lines | glass-panel |
+| VerdictBar | Components · panel, "Verdict bar", all six bars at the same offsets | glass-panel |
 
 ## Components
 
@@ -287,9 +295,10 @@ One entry per Paper component, alphabetical.
 - [x] **DayDivider**: a date and time label between two rules. One state.
 - [x] **DetailRow**: a label and value pair.
   - States: value in monospace or plain.
-- [ ] **DiffBlock**: a bordered box of diff lines. One state.
+- [x] **DiffBlock**: a bordered box of diff lines. One state.
   - Uses: DiffLine.
-- [ ] **DiffLine**: one line of a diff.
+  - Compared with plain lines only: no drawing puts numbered lines in a block.
+- [x] **DiffLine**: one line of a diff.
   - States: full (numbered, coloured) or plain (in chat); change same, added, removed.
 - [ ] **EffortPanelTabs**: the orchestrator panel's tab row.
   - States: open tab details, checkouts, work, notes.
@@ -297,8 +306,10 @@ One entry per Paper component, alphabetical.
   - States: kind burst, effort, lead; status running, asks, failed, unseen, waiting, idle; note
     present or absent; link (Brief, Report) with chevron present or absent.
   - Uses: PixelSymbol.
-- [ ] **FileRow**: a changed file with a fold chevron and line counts.
+- [x] **FileRow**: a changed file with a fold chevron and line counts.
   - States: closed, open; change edited, new, deleted; each count present or absent.
+  - Not in Paper, kept from Rune: the whole row is the button that folds it, a closed row takes
+    the hover fill under the pointer, and a folder too long for the row is cut with "…".
 - [x] **FoldLine**: the toggles for finished bursts and shells under an effort.
   - States: finished only, shells only, both; open none, finished, shells.
 - [x] **FooterBar**: the sidebar's bottom bar.
@@ -416,7 +427,7 @@ One entry per Paper component, alphabetical.
 - [ ] **UserBubble**: a message the user sent.
   - States: sent; not sent ("Not sent: reason", Retry, Discard); with or without an image tile.
   - Uses: ChatImage.
-- [ ] **VerdictBar**: the verdict on a burst, with override buttons.
+- [x] **VerdictBar**: the verdict on a burst, with override buttons.
   - States: waiting (Accept, Reject…); accepted (Reject…); rejected (none); none, no orchestrator
     (Accept, Reject…); you accepted (Reject…); you rejected (none).
   - Uses: AskButton.
@@ -427,7 +438,7 @@ One entry per Paper component, alphabetical.
 - [ ] **Window**: the whole window: sidebar, chat column, optional right panel.
   - States: panel open or closed.
   - Uses: GlassSidebar, ChatColumn, ChatTopBar, GlassPanel, PanelTabs.
-- [ ] **WorkRow**: a pull request or ticket row with status and an optional action button.
+- [x] **WorkRow**: a pull request or ticket row with status and an optional action button.
   - States: kind ticket, pull request; tone plain, needs, failed, merged; linked ticket present or
     absent; action button present or absent.
   - Uses: PullRequestMark, AskButton. Icon: ticket.
