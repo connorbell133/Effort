@@ -9,10 +9,11 @@ use crate::Shell;
 use crate::ui::marks::{PixelStatus, PullRequest};
 use crate::ui::panel::tabs::{
     self, BurstDetails, ChangedFile, Changes, Checkouts, EffortDetails, Handoff, Lane, Notes,
+    Report,
 };
 use crate::ui::panel::{
-    self, Change, ChangesSummary, CheckoutLane, FileChange, FileRow, Tab, Verdict, WorkRow,
-    WorkTone,
+    self, Change, ChangesSummary, CheckoutLane, FileChange, FileRow, ReportLine, Tab, Verdict,
+    WorkRow, WorkTone,
 };
 use crate::ui::sidebar::{self, RowKind, SidebarRow, SidebarRowParts};
 use crate::ui::surface;
@@ -25,6 +26,8 @@ pub enum Scene {
     BurstChanges,
     /// "Panel · other states", "Changes with a filter that matches nothing".
     BurstChangesNoMatch,
+    /// "Panel · Report".
+    BurstReport,
     /// "Panel · Details, working burst".
     BurstDetails,
     /// "Panel · Details, merge waiting".
@@ -240,6 +243,45 @@ fn burst_changes(theme: &Theme) -> Vec<El> {
             more: Some((button("more", "More view options"), false)),
             files,
             message: None,
+        },
+        theme,
+    )
+}
+
+fn burst_report(theme: &Theme) -> Vec<El> {
+    use ReportLine::{Heading, Paragraph, Point};
+    tabs::report(
+        Report {
+            title: "Gift card redemption",
+            lines: vec![
+                Paragraph(
+                    "Gift cards can be redeemed at checkout and stack with one promo code. A \
+                     card that does not cover the total leaves the rest to the payment form.",
+                ),
+                Heading("What changed"),
+                Point(
+                    "A gift card field in the payment step, with the remaining balance shown \
+                     once a code is applied.",
+                ),
+                Point("Balance checks go through the new /gift-cards endpoint."),
+                Point(
+                    "The order total is worked out in the totals reducer, so the cart summary \
+                     and receipt agree.",
+                ),
+                Heading("Checked"),
+                Point("22 tests added, all passing. Typecheck passes."),
+                Point(
+                    "Paid one order with a gift card alone and one split with a card, in the \
+                     local shop.",
+                ),
+                Heading("Not done"),
+                Point("Refunds to a gift card. They still go to the original card."),
+                Point("Expired cards show the general error message."),
+            ],
+            verdict: Verdict::Waiting,
+            reason: "",
+            accept: button("accept", "Accept"),
+            reject: button("reject", "Reject"),
         },
         theme,
     )
@@ -565,6 +607,7 @@ pub fn view(scene: Scene, fields: &Fields, cx: &mut Cx<Shell>) -> El {
             strip(&CHANGES, "Changes", true, &theme),
             burst_changes(&theme),
         ),
+        Scene::BurstReport => (strip(&REPORT, "Report", true, &theme), burst_report(&theme)),
         Scene::BurstChangesNoMatch => (
             strip(&CHANGES, "Changes", true, &theme),
             burst_changes_no_match(&theme),
@@ -603,6 +646,7 @@ mod tests {
             (Scene::BurstDetailsMergeWaiting, 336.0),
             (Scene::BurstDetailsMerged, 302.0),
             (Scene::BurstChanges, 427.0),
+            (Scene::BurstReport, 648.5),
             (Scene::BurstChangesNoMatch, 210.0),
             (Scene::BurstDetailsFailed, 166.0),
             (Scene::EffortDetails, 320.5),

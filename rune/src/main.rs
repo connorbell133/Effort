@@ -414,6 +414,11 @@ fn shell() -> AppSpec<Shell> {
                     glass_panel_preview::Scene::BurstDetailsMerged,
                 ))
             }),
+            ("glass-panel-burst-report", |s| {
+                s.glass = Some(glass_preview::Preview::panel(
+                    glass_panel_preview::Scene::BurstReport,
+                ))
+            }),
             ("glass-panel-burst-changes", |s| {
                 s.glass = Some(glass_preview::Preview::panel(
                     glass_panel_preview::Scene::BurstChanges,

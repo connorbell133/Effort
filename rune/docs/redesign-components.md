@@ -218,7 +218,9 @@ Burst panel:
   - States: files; a filter that matches nothing (the summary without its counts, then a
     PanelMessage).
   - Not done: the more menu and the filter field, which are unticked.
-- [ ] **Burst Report**: waits for the Report body. The Reject reason form waits too.
+- [x] **Burst Report**: the Report body, then the VerdictBar.
+  - Paper draws the Reject reason form alone in a panel, so where it goes in this tab once
+    "Reject…" is pressed is not decided, and the tab does not place it.
   - The verdict line alone in a panel, as "Panel · Report, verdict states" draws each of the
     six, is shown by `glass-panel-burst-verdicts` and matches: 69 tall with buttons, 61 without.
 - A tab that did not load ("Details did not load": the tab strip, then a PanelMessage) is shown
@@ -343,6 +345,7 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | Changes filter field | States, "Panel · Changes, filter and more menu", "Filter open", the field's box, its text and its clear mark at the same place | glass-panel |
 | Burst Details | States, "Panel · Details, working burst" (380 by 524.5, every line within half a point), "Panel · Details, merge waiting" (380 by 336) and "Panel · Details, merged" (380 by 302), both to the point | glass-panel-burst-details, glass-panel-burst-details-merge-waiting, glass-panel-burst-details-merged |
 | Burst Changes | States, "Panel · Changes", 380 by 427, every line at the same height; "Panel · other states", "Changes with a filter that matches nothing", 380 by 210 | glass-panel-burst-changes, glass-panel-burst-changes-no-match |
+| Burst Report | States, "Panel · Report", 380 by 648.5, every line within half a point | glass-panel-burst-report |
 | Orchestrator Details | States, "Panel · orchestrator tabs", "Right panel · Details, the orchestrator's own block", 380 by 320.5, every line within half a point | glass-panel-effort-details |
 | Orchestrator Checkouts | States, "Panel · orchestrator tabs", "Right panel · Checkouts", 380 by 252.5, every line within half a point | glass-panel-effort-checkouts |
 | Orchestrator Notes | States, "Panel · orchestrator tabs", "Right panel · Notes and handoff", 380 by 305, every line within half a point | glass-panel-effort-notes |
