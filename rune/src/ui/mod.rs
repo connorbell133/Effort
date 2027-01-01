@@ -70,19 +70,22 @@ mod tests {
     /// Every file in this folder but `skip`, with its source up to its own tests.
     fn sources(skip: &str) -> Vec<(String, String)> {
         let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src/ui"));
-        let list = |dir: &std::path::Path| -> Vec<std::path::PathBuf> {
+        // Every file under `dir`, through folders inside folders (`panel/tabs`).
+        fn list(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
             let entries = std::fs::read_dir(dir).unwrap();
-            entries.map(|entry| entry.unwrap().path()).collect()
-        };
+            entries
+                .map(|entry| entry.unwrap().path())
+                .flat_map(|path| {
+                    if path.is_dir() {
+                        list(&path)
+                    } else {
+                        vec![path]
+                    }
+                })
+                .collect()
+        }
         list(dir)
             .into_iter()
-            .flat_map(|path| {
-                if path.is_dir() {
-                    list(&path)
-                } else {
-                    vec![path]
-                }
-            })
             .filter(|path| path.file_name().unwrap() != skip)
             .map(|path| {
                 let source = std::fs::read_to_string(&path).unwrap();
@@ -94,6 +97,8 @@ mod tests {
     }
 
     /// A block draws only with layers above its own, and names them as `crate::ui::<layer>`.
+    /// A folder inside a layer (`panel/tabs`) names its own layer the same way, since it may
+    /// not climb to it.
     #[test]
     fn a_layer_imports_only_the_layers_above_it() {
         const LAYERS: [&str; 9] = [
@@ -111,7 +116,8 @@ mod tests {
             for used in code.split("crate::ui::").skip(1) {
                 let used = used.split(|c: char| !c.is_alphanumeric() && c != '_');
                 let used = used.into_iter().next().unwrap();
-                let above = place(used).is_some_and(|at| at < own);
+                let nested = path.matches(['/', '\\']).count() > 1 && used == layer;
+                let above = nested || place(used).is_some_and(|at| at < own);
                 assert!(above, "{path} (layer {layer}) imports `{used}`");
             }
         }

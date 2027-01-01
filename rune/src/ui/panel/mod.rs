@@ -1,4 +1,4 @@
-//! The lines of the right panel.
+//! The lines of the right panel, and in `tabs` what each of its tabs holds.
 
 mod changes_summary;
 mod checkout_lane;
@@ -12,6 +12,7 @@ mod note_row;
 mod panel_message;
 mod panel_tabs;
 mod section_head;
+pub mod tabs;
 mod verdict_bar;
 mod work_row;
 

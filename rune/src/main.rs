@@ -12,6 +12,7 @@ mod engine;
 mod file_inspector;
 mod fixture;
 mod glass_gallery;
+mod glass_panel_preview;
 mod glass_preview;
 mod inspector;
 mod integrations;
@@ -396,6 +397,16 @@ fn shell() -> AppSpec<Shell> {
             ("glass-sidebar-effort-menu", |s| {
                 s.glass = Some(glass_preview::Preview::showing(
                     glass_preview::Overlay::RowMenu("Mobile nav"),
+                ))
+            }),
+            ("glass-panel-burst-changes", |s| {
+                s.glass = Some(glass_preview::Preview::panel(
+                    glass_panel_preview::Scene::BurstChanges,
+                ))
+            }),
+            ("glass-panel-burst-changes-no-match", |s| {
+                s.glass = Some(glass_preview::Preview::panel(
+                    glass_panel_preview::Scene::BurstChangesNoMatch,
                 ))
             }),
             ("glass-foundations", |s| {

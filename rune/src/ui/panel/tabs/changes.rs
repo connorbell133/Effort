@@ -1,0 +1,49 @@
+use rune::{El, col};
+
+use crate::ui::panel::{Change, ChangesSummary, FileRow, changes_summary, diff_line, file_row};
+use crate::ui::tokens::{self, Theme};
+
+/// One changed file of the Changes tab.
+pub struct ChangedFile<'a> {
+    pub row: FileRow<'a>,
+    /// The whole row's button, which shows or hides the file's diff.
+    pub button: El,
+    /// The file's diff, drawn while the row is open: each line's number, what it did and its
+    /// code.
+    pub lines: Vec<(&'a str, Change, &'a str)>,
+}
+
+/// What a burst's Changes tab shows.
+pub struct Changes<'a> {
+    pub summary: ChangesSummary<'a>,
+    /// The summary's filter button.
+    pub filter: El,
+    /// The summary's more button, and whether its menu is open.
+    pub more: Option<(El, bool)>,
+    pub files: Vec<ChangedFile<'a>>,
+    /// A panel message after the files, for a filter that matches none of them.
+    pub message: Option<El>,
+}
+
+/// A burst's Changes tab: the totals, then each changed file with its diff under it while it is
+/// open.
+pub fn changes(parts: Changes, theme: &Theme) -> Vec<El> {
+    let mut lines = vec![changes_summary(
+        &parts.summary,
+        parts.filter,
+        parts.more,
+        theme,
+    )];
+    for file in parts.files {
+        lines.push(file_row(&file.row, file.button, theme));
+        if file.row.open {
+            let diff = file
+                .lines
+                .into_iter()
+                .map(|(number, change, code)| diff_line(Some(number), change, code, theme));
+            lines.push(col().pt(tokens::HALF_PAD).pb(tokens::SNUG).children(diff));
+        }
+    }
+    lines.extend(parts.message);
+    lines
+}

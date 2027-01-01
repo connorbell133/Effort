@@ -40,6 +40,8 @@ pub struct Preview {
     reply: TextEdit,
     /// The ask card shows its reply field in place of "Reply…".
     replying: bool,
+    /// The right panel's drawing to show in place of the sidebar.
+    panel: Option<crate::glass_panel_preview::Scene>,
 }
 
 impl Default for Preview {
@@ -55,6 +57,7 @@ impl Default for Preview {
             search: TextEdit::default(),
             reply: TextEdit::default(),
             replying: false,
+            panel: None,
         }
     }
 }
@@ -64,6 +67,14 @@ impl Preview {
     pub fn showing(overlay: Overlay) -> Self {
         Self {
             overlay: Some(overlay),
+            ..Self::default()
+        }
+    }
+
+    /// The preview of one of the right panel's drawings, for a scene that shows it.
+    pub fn panel(scene: crate::glass_panel_preview::Scene) -> Self {
+        Self {
+            panel: Some(scene),
             ..Self::default()
         }
     }
@@ -842,6 +853,9 @@ fn tree(p: &Preview, theme: &Theme) -> Vec<El> {
 }
 
 pub fn view(p: &Preview, cx: &mut Cx<Shell>) -> El {
+    if let Some(scene) = p.panel {
+        return crate::glass_panel_preview::view(scene, cx);
+    }
     let theme = Theme::glass();
     let (width, height) = cx.window_size();
     let search = text_input(&p.search, tokens::MENU)

@@ -156,7 +156,7 @@ Panel:
 - [ ] Loading: skeleton bars.
 - [ ] Did not load: "Details for cart-summary did not load" / "Check that the Effort engine is
   running, then try again." "Try again".
-- [ ] Filter matches nothing: "0 of 4 files" / "No changed file matches “README”" / "The filter
+- [x] Filter matches nothing: "0 of 4 files" / "No changed file matches “README”" / "The filter
   looks at file names and folders." "Clear filter".
 - [ ] Stale data: "GitHub did not answer" "Data is 40m old" "Try again".
 - [ ] Shell details; a just-started burst (Task and Setup only); no changes ("None").
@@ -173,6 +173,30 @@ Sidebar:
 - [~] Engine stopped: "Engine stopped" "Start it".
 - Not in Paper: sidebar loading, an empty project or first run, no efforts, search with no
   results, usage loading or failing, empty Notes, Work and Checkouts tabs.
+
+## Panel tabs
+
+What each tab of the right panel holds, assembled in `src/ui/panel/tabs/` from ticked components
+only and shown on Paper's own sample data by a preview scene (`src/glass_panel_preview.rs`). A tab
+that needs an unticked component is not assembled: it waits for that component.
+
+Burst panel:
+
+- [ ] **Burst Details**: waits for TaskBlock, the Subagent list's "3 finished" fold and the Setup
+  fold. The merge-waiting, merged and just-started drawings wait for the same.
+- [x] **Burst Changes**: ChangesSummary, then a FileRow per file with its DiffLines under it while
+  it is open, 6 above them and 10 below.
+  - States: files; a filter that matches nothing (the summary without its counts, then a
+    PanelMessage).
+  - Not done: the more menu and the filter field, which are unticked.
+- [ ] **Burst Report**: waits for the Report body. The Reject reason form waits too.
+
+Orchestrator panel:
+
+- [ ] **Orchestrator Details**
+- [ ] **Orchestrator Checkouts**
+- [ ] **Orchestrator Work**
+- [ ] **Orchestrator Notes**
 
 ## Where Paper disagrees with itself
 
@@ -256,6 +280,7 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | ChangesSummary | States, "Panel · Changes", "Panel · Changes, filter and more menu" (more open) and "Panel · other states" (filter on, no more button), each panel line for line | glass-panel |
 | PanelMessage | States, "Panel · other states", "Details did not load" and "Changes with a filter that matches nothing" | glass-panel |
 | GlassPanel | Components · panel, every group's panel, and the Changes, Checkouts and Work panels on States: same width, same height, lines at the same inset | glass-panel |
+| Burst Changes | States, "Panel · Changes", 380 by 427, every line at the same height; "Panel · other states", "Changes with a filter that matches nothing", 380 by 210 | glass-panel-burst-changes, glass-panel-burst-changes-no-match |
 
 ## Components
 
