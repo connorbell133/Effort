@@ -61,8 +61,12 @@ These are on the Components, States or Screens pages as plain layers. Each needs
 - [ ] **Reject reason form**: "What is missing? This is sent to gift-cards.", a text area, "Cancel"
   and "Send rejection". Shows in the panel after "Reject…".
 - [ ] **Changes filter field**: a file filter input with a clear button, inline above the list.
-- [ ] **Report body**: title, paragraph, headings ("What changed", "Checked", "Not done") and dash
-  bullets.
+- [x] **Report body**: title, paragraph, headings ("What changed", "Checked", "Not done") and dash
+  bullets. Plain layers in Paper, not AgentText.
+  - A heading's line is half a point taller in Paper than its text's 20, so Rune puts 8.5
+    above a heading where Paper's code says 8.
+  - Not in Paper: any other markdown (links, code, tables, nested lists), and how the body
+    scrolls (the layer is only named "Report, scrolls").
 - [ ] **Loading placeholder**: skeleton bars for a panel section, no words.
 - [ ] **Shell details**: "Command" label, the command in code, and two buttons ("Open
   localhost:5173", "Stop").
@@ -310,6 +314,7 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | Subagent list | States, "Panel · Details, working burst", Subagents, the label, the row and the fold at the same offsets | glass-panel |
 | Setup fold | States, "Panel · Details, working burst", Setup closed; "Panel · other states", "Details for a shell", Setup with its two facts, every line at the same height | glass-panel |
 | TaskBlock | States, "Panel · Details, working burst" (three lines, a two-line finish) and "Panel · other states", "Details for a burst that just started" and "Details for a shell" (code), every line at the same height | glass-panel |
+| Report body | States, "Panel · Report", the title and every line under it at the same height | glass-panel |
 | Burst Changes | States, "Panel · Changes", 380 by 427, every line at the same height; "Panel · other states", "Changes with a filter that matches nothing", 380 by 210 | glass-panel-burst-changes, glass-panel-burst-changes-no-match |
 | Orchestrator Checkouts | States, "Panel · orchestrator tabs", "Right panel · Checkouts", 380 by 252.5, every line within half a point | glass-panel-effort-checkouts |
 | Orchestrator Work | States, "Panel · orchestrator tabs", "Right panel · Work", 380 by 292, every line within half a point | glass-panel-effort-work |

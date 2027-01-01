@@ -1541,7 +1541,7 @@ fn panel_page(theme: &Theme) -> Vec<El> {
     };
     let tone =
         |key: &str, label: &str, tone| controls::ask_button(button(key, label), label, tone, theme);
-    use panel::{Change, FileChange, Verdict, WorkTone};
+    use panel::{Change, FileChange, ReportLine, Verdict, WorkTone};
     vec![
         column(vec![
             pane(
@@ -2169,6 +2169,41 @@ fn panel_page(theme: &Theme) -> Vec<El> {
                     .w(619.0),
                 ),
         ]),
+        column(vec![pane(
+            "Report body",
+            vec![panel::report_body(
+                "Gift card redemption",
+                &[
+                    ReportLine::Paragraph(
+                        "Gift cards can be redeemed at checkout and stack with one promo code. \
+                         A card that does not cover the total leaves the rest to the payment \
+                         form.",
+                    ),
+                    ReportLine::Heading("What changed"),
+                    ReportLine::Point(
+                        "A gift card field in the payment step, with the remaining balance \
+                         shown once a code is applied.",
+                    ),
+                    ReportLine::Point("Balance checks go through the new /gift-cards endpoint."),
+                    ReportLine::Point(
+                        "The order total is worked out in the totals reducer, so the cart \
+                         summary and receipt agree.",
+                    ),
+                    ReportLine::Heading("Checked"),
+                    ReportLine::Point("22 tests added, all passing. Typecheck passes."),
+                    ReportLine::Point(
+                        "Paid one order with a gift card alone and one split with a card, in \
+                         the local shop.",
+                    ),
+                    ReportLine::Heading("Not done"),
+                    ReportLine::Point(
+                        "Refunds to a gift card. They still go to the original card.",
+                    ),
+                    ReportLine::Point("Expired cards show the general error message."),
+                ],
+                theme,
+            )],
+        )]),
     ]
 }
 

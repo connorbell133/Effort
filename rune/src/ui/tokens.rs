@@ -114,6 +114,7 @@ pub const MENU_ROW: TextStyle = TextStyle::new(13.0, 400.0).lh(20.0);
 pub const MENU_ROW_MONO: TextStyle = MENU_ROW.mono();
 pub const ROW: TextStyle = TextStyle::new(14.0, 400.0).lh(20.0);
 pub const ROW_SEMIBOLD: TextStyle = TextStyle::new(14.0, 600.0).lh(20.0);
+pub const ROW_TITLE: TextStyle = TextStyle::new(14.0, 400.0).lh(22.0);
 pub const EFFORT: TextStyle = TextStyle::new(15.0, 600.0).lh(20.0);
 pub const TITLE: TextStyle = TextStyle::new(16.0, 600.0).lh(22.0);
 
