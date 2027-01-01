@@ -1492,6 +1492,9 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
     let notices = (!problems.is_empty()).then(|| {
         col()
             .key(target.key("burst-problems"))
+            // A long reason scrolls here, so it cannot push Start out of a short window.
+            .max_h(120.0)
+            .scroll(ScrollSpec::default())
             .gap(8.0)
             .px(24.0)
             .py(12.0)

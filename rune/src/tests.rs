@@ -3038,7 +3038,7 @@ for line in sys.stdin:
         if "typed-queue" in log and params.get("after"):
             answer({"phase":"queued","requestId":params["requestId"],"effort":params["effort"],"name":params["name"],"queueId":"fixture-queue-1","after":"owner-resolved-a","afterName":"Resolved Worker A"})
         elif "failed-burst" in log:
-            answer({"phase":"failed","requestId":params["requestId"],"effort":params["effort"],"message":"Fixture refusal"})
+            answer({"phase":"failed","requestId":params["requestId"],"effort":params["effort"],"message":"Fixture refusal" + " and its reason" * (400 if "failed-burst-long" in log else 0)})
         elif params.get("after"):
             answer({"phase":"queued","requestId":params["requestId"],"effort":params["effort"]})
         else:

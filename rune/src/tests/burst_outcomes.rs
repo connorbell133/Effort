@@ -135,6 +135,31 @@ fn a_failed_launch_stays_in_the_dialog_through_a_recheck() {
 }
 
 #[test]
+fn a_long_failure_scrolls_and_leaves_start_in_the_window() {
+    let (mut rt, log) = launched("failed-burst-long");
+    let failure = atlas().key("burst-failure");
+    pump(&mut rt, "the failure", |n| node(n, &failure).is_some());
+    // The dialog grows to its new height over several frames.
+    for _ in 0..30 {
+        rt.frame(1.0 / 60.0);
+    }
+    let [_, form, _, form_height] = rect(&rt, &atlas().key("burst-fields"));
+    let [_, top, _, height] = rect(&rt, &atlas().key("burst-problems"));
+    let [_, start, _, start_height] = rect(&rt, &atlas().key("burst-start"));
+    assert!(height > 40.0 && form_height > 100.0 && form + form_height <= top);
+    assert!(top + height <= start && start + start_height <= 800.0);
+    let before = rect(&rt, &failure)[1];
+    rt.wheel(640.0, top + height / 2.0, -200.0);
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rect(&rt, &failure)[1] < before,
+        "the rest scrolls into view"
+    );
+    let _ = std::fs::remove_file(log);
+}
+
+#[test]
 fn a_failed_launch_checks_the_plan_again_by_itself() {
     let (mut rt, log) = launched("failed-burst-alone");
     pump(&mut rt, "the failure", |n| {
