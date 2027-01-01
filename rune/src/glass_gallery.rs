@@ -2221,6 +2221,15 @@ fn panel_page(theme: &Theme) -> Vec<El> {
                 "Shell details · no buttons (not in Paper)",
                 vec![panel::shell_details("pnpm test --watch", None, None, theme)],
             ),
+            pane(
+                "Loading placeholder",
+                vec![
+                    panel::loading_placeholder(theme)
+                        .key("g-loading")
+                        .role("status")
+                        .label("Loading the details"),
+                ],
+            ),
         ]),
     ]
 }
