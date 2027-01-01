@@ -23,6 +23,8 @@ pub struct Theme {
     pub line: Color,
     /// The stronger border of a field the person types in.
     pub field_line: Color,
+    /// Laid over `field_line` while the composer has focus: the two together are `text`.
+    pub field_focus: Color,
     pub field: Color,
     pub shadow: Color,
     /// A menu or popover: the raised fill laid over the glass tint.
@@ -76,6 +78,9 @@ impl Theme {
             hover: white(0x0d),
             line: white(0x1f),
             field_line: white(0x6b),
+            // What white at `text`'s 0xf0 is made of over white at `field_line`'s 0x6b; change
+            // it with either.
+            field_focus: Color::WHITE.alpha(f32::from(0xf0 - 0x6b_u8) / f32::from(0xff - 0x6b_u8)),
             field: black(0x40),
             shadow: black(0x66),
             // `raised` (white at 9 %) over `surface` (#1e1a1c at 80 %), worked out as CSS

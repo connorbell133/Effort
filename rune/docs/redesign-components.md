@@ -322,6 +322,8 @@ here, also where it differs from a drawing.
 - A filter that matches nothing: the filter field stays above the "No changed file matches"
   message, so the filter can be changed where it was typed. This differs from Paper, whose
   drawing of that state has no field: Rune's panel is 32 taller than the drawing, 380 by 242.
+- Composer focus: while focus is in the composer its border goes from the field line's colour
+  to the text colour. No ring is added around it. Paper draws no focused composer.
 - A tall single picture: one picture alone is never taller than 60% of the chat that shows.
   Not built yet: it is built when the real chat is wired, because it needs that height.
 
@@ -510,11 +512,13 @@ One entry per Paper component, alphabetical.
     joined to a pin above (flat top corners) or not; model claude, codex.
   - Uses: ModelMark, VoiceButton. Icons: remove, attach, send.
   - Not in Paper: the model picker menu, the attach picker, file chips, slash and @ menus.
+  - With focus anywhere in it the composer's border is the text colour in place of the field
+    line's, with no ring around it: decided by the maintainer, not drawn. The gallery's last
+    sample on the chat page shows it once its field is pressed.
   - One queued message is labelled "Queued"; of several, the first is "Next" and each after it
     "Then". Paper draws at most two; only the first has "Send now".
   - Not in Paper, kept from Rune or built from the code only: a draft of several lines (the box
-    grows with it), more than two queued messages, the look of the field with focus (none is
-    added: the composer's border is already the strong one), the low-context text without its
+    grows with it), more than two queued messages, the low-context text without its
     action, and the attach and model buttons under the pointer (the hover fill). The remove
     icon is a 22-point button over its 14-point icon; nothing moves.
 - [x] **ConfirmDialog**: confirmation with Cancel and a filled confirm button. One state.

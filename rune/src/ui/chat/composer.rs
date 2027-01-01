@@ -222,6 +222,8 @@ pub fn composer(says: Composer, theme: &Theme) -> El {
         })
         .fill(theme.raised)
         .border(1.0, theme.field_line)
+        // With focus the border is the text colour, and there is no ring around it.
+        .focus_within_ring(1.0, -1.0, theme.field_focus)
         .children(queue)
         .children(reason)
         .child(

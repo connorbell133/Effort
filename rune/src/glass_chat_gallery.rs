@@ -766,6 +766,28 @@ fn composers(g: &Gallery, theme: &Theme) -> El {
     )
 }
 
+/// Not in Paper: the maintainer decided a composer with focus has its border in the text
+/// colour and no ring. Press its field to see it.
+fn focused_composer(g: &Gallery, theme: &Theme) -> El {
+    extra(
+        "composer-focus",
+        "Composer with focus: its border is the text colour (not in Paper; press the field)",
+        579.0,
+        // A text of its own: a field that shares its text with another cannot take focus.
+        message_box(
+            g,
+            "focus",
+            MessageBox {
+                draft: Draft::Kept,
+                sending: Sending::Ready,
+                ..MessageBox::default()
+            },
+            theme,
+        ),
+        theme,
+    )
+}
+
 /// The foot of a 380-wide chat (378 inside its border), as the States page draws it: what sits
 /// above the composer.
 fn foot(key: &str, words: &str, parts: Vec<El>, theme: &Theme) -> El {
@@ -1203,6 +1225,7 @@ pub fn page(g: &Gallery, theme: &Theme) -> Vec<El> {
                         .chain(narrow_top_bars(theme))
                         .chain(notices_in_chat(theme))
                         .chain(feet(g, theme))
+                        .chain([focused_composer(g, theme)])
                         .collect(),
                     )),
             ),
