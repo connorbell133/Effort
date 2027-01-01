@@ -6,8 +6,9 @@
 use rune::{Cx, El, Tx, col, el, row};
 
 use crate::Shell;
-use crate::ui::panel::tabs::{self, ChangedFile, Changes};
-use crate::ui::panel::{self, Change, ChangesSummary, FileChange, FileRow, Tab};
+use crate::ui::marks::{PixelStatus, PullRequest};
+use crate::ui::panel::tabs::{self, ChangedFile, Changes, Checkouts, Lane};
+use crate::ui::panel::{self, Change, ChangesSummary, CheckoutLane, FileChange, FileRow, Tab};
 use crate::ui::surface;
 use crate::ui::tokens::{self, Theme};
 
@@ -18,6 +19,8 @@ pub enum Scene {
     BurstChanges,
     /// "Panel · other states", "Changes with a filter that matches nothing".
     BurstChangesNoMatch,
+    /// "Panel · orchestrator tabs", "Right panel · Checkouts".
+    EffortCheckouts,
 }
 
 /// A sample button: everything a control needs, and a press that does nothing.
@@ -30,8 +33,9 @@ fn button(key: &str, name: &str) -> El {
         .on_press(|_: &mut Shell, _: &mut Tx| {})
 }
 
-/// A burst's tab strip: Details, Changes with its count, and the button that closes the panel.
-fn burst_tabs(names: &[(&'static str, &'static str)], open: &str, theme: &Theme) -> El {
+/// A tab strip: each tab's name and count, with `open` lit. `burst`: a burst's strip, which
+/// ends in the button that closes the panel; an effort's has none.
+fn strip(names: &[(&'static str, &'static str)], open: &str, burst: bool, theme: &Theme) -> El {
     let list = names.iter().map(|&(label, count)| Tab {
         button: button(&format!("tab-{label}"), label),
         label,
@@ -40,9 +44,19 @@ fn burst_tabs(names: &[(&'static str, &'static str)], open: &str, theme: &Theme)
     });
     panel::panel_tabs(
         list.collect(),
-        Some(button("collapse", "Close the panel")),
+        burst.then(|| button("collapse", "Close the panel")),
         theme,
     )
+}
+
+fn effort_tabs(open: &str, theme: &Theme) -> El {
+    const TABS: [(&str, &str); 4] = [
+        ("Details", ""),
+        ("Checkouts", ""),
+        ("Work", ""),
+        ("Notes", ""),
+    ];
+    strip(&TABS, open, false, theme)
 }
 
 fn file<'a>(
@@ -155,19 +169,90 @@ fn burst_changes_no_match(theme: &Theme) -> Vec<El> {
     )
 }
 
+/// One checkout: its branch, the status of each block in it, then what is wrong, its
+/// uncommitted work and its pull request with its number.
+fn lane<'a>(
+    branch: &'a str,
+    agents: &[PixelStatus],
+    trouble: Option<&'a str>,
+    changes: Option<&'a str>,
+    pull_request: Option<(PullRequest, &'a str)>,
+) -> Lane<'a> {
+    let agents = agents.iter().enumerate().map(|(at, &status)| {
+        let agent = row()
+            .key(format!("glass-panel-lane-{branch}-{at}"))
+            .role("img")
+            .label(format!("A block in {branch}, {status:?}"));
+        (agent, status)
+    });
+    Lane {
+        lane: CheckoutLane {
+            branch,
+            fork: branch != "main",
+            changes,
+            pull_request: pull_request.map(|(state, _)| state),
+            number: pull_request.map(|(_, number)| number),
+            trouble,
+            finished: false,
+        },
+        agents: agents.collect(),
+    }
+}
+
+fn effort_checkouts(theme: &Theme) -> Vec<El> {
+    use PixelStatus::{Asks, Running, Unseen};
+    tabs::checkouts(
+        Checkouts {
+            count: "5 checkouts",
+            note: "1 needs a look",
+            finished: Some((
+                button("show-finished", "Show finished checkouts"),
+                "Show finished (2)",
+            )),
+            lanes: vec![
+                lane("main", &[], None, None, None),
+                lane("checkout-redesign", &[Asks], None, None, None),
+                lane(
+                    "cart-summary",
+                    &[Running],
+                    None,
+                    Some("3 uncommitted"),
+                    Some((PullRequest::Open, "#131")),
+                ),
+                lane(
+                    "gift-cards",
+                    &[Asks, Running],
+                    Some("Two writers"),
+                    Some("7 uncommitted"),
+                    None,
+                ),
+                lane(
+                    "payment-form",
+                    &[Unseen],
+                    None,
+                    None,
+                    Some((PullRequest::Ready, "#126")),
+                ),
+            ],
+        },
+        theme,
+    )
+}
+
 pub fn view(scene: Scene, cx: &mut Cx<Shell>) -> El {
     let theme = Theme::glass();
     let (width, height) = cx.window_size();
     const CHANGES: [(&str, &str); 2] = [("Details", ""), ("Changes", "4")];
     let (strip, lines) = match scene {
         Scene::BurstChanges => (
-            burst_tabs(&CHANGES, "Changes", &theme),
+            strip(&CHANGES, "Changes", true, &theme),
             burst_changes(&theme),
         ),
         Scene::BurstChangesNoMatch => (
-            burst_tabs(&CHANGES, "Changes", &theme),
+            strip(&CHANGES, "Changes", true, &theme),
             burst_changes_no_match(&theme),
         ),
+        Scene::EffortCheckouts => (effort_tabs("Checkouts", &theme), effort_checkouts(&theme)),
     };
     let lines = std::iter::once(strip).chain(lines).collect();
     el().key("glass-panel-preview")
@@ -196,6 +281,7 @@ mod tests {
         for (scene, height) in [
             (Scene::BurstChanges, 427.0),
             (Scene::BurstChangesNoMatch, 210.0),
+            (Scene::EffortCheckouts, 252.5),
         ] {
             let mut rt = window_sized((404.0, 700.0));
             rt.update(|s, _| s.glass = Some(Preview::panel(scene)));
@@ -203,10 +289,10 @@ mod tests {
             let panel = rect(&rt, "glass-panel");
             assert_eq!(panel[2], 380.0, "{scene:?}");
             // The test window draws at scale 1, where a row that lines texts up by their
-            // baselines rounds up to half a point taller than at scale 2, which the pictures
-            // are compared at. A missing or extra line is 18 or more.
+            // baselines rounds to a whole point, up to half a point off its height at scale
+            // 2, which the pictures are compared at. A missing or extra line is 18 or more.
             let off = panel[3] - height;
-            assert!((0.0..=3.0).contains(&off), "{scene:?} is {off} taller");
+            assert!((-3.0..=3.0).contains(&off), "{scene:?} is {off} taller");
         }
     }
 }

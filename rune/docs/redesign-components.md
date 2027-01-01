@@ -194,7 +194,13 @@ Burst panel:
 Orchestrator panel:
 
 - [ ] **Orchestrator Details**
-- [ ] **Orchestrator Checkouts**
+- [x] **Orchestrator Checkouts**: a SectionHead that counts the checkouts, with "Show finished
+  (2)" at its right, then a CheckoutLane per checkout, each agent a LaneAgent without its name.
+  - The head's line is 18.5 tall in Rune and about 18.4 in Paper, which lines its two sizes of
+    text up a quarter point apart; the lanes under it land within half a point.
+  - Not done: the "Queued 2" group, which is unticked.
+  - Not in Paper: the finished checkouts that "Show finished (2)" shows, and an effort with no
+    checkouts.
 - [ ] **Orchestrator Work**
 - [ ] **Orchestrator Notes**
 
@@ -281,6 +287,7 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | PanelMessage | States, "Panel · other states", "Details did not load" and "Changes with a filter that matches nothing" | glass-panel |
 | GlassPanel | Components · panel, every group's panel, and the Changes, Checkouts and Work panels on States: same width, same height, lines at the same inset | glass-panel |
 | Burst Changes | States, "Panel · Changes", 380 by 427, every line at the same height; "Panel · other states", "Changes with a filter that matches nothing", 380 by 210 | glass-panel-burst-changes, glass-panel-burst-changes-no-match |
+| Orchestrator Checkouts | States, "Panel · orchestrator tabs", "Right panel · Checkouts", 380 by 252.5, every line within half a point | glass-panel-effort-checkouts |
 
 ## Components
 

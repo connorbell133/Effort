@@ -2,5 +2,7 @@
 //! after `panel_tabs`. One file per tab of Paper's panel screens, named after it.
 
 mod changes;
+mod checkouts;
 
 pub use changes::{ChangedFile, Changes, changes};
+pub use checkouts::{Checkouts, Lane, checkouts};
