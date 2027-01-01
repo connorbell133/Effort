@@ -33,6 +33,9 @@ pub(crate) const UNAVAILABLE: &str = "Unavailable in this build, so nothing is s
 const NOT_CONNECTED: &str = "Shown as Effort shows it, but not connected in this build.";
 
 pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
+    if let Some(preview) = &s.glass {
+        return crate::glass_preview::view(preview, cx);
+    }
     let prefs = &s.appearance.prefs;
     let p = Palette::new(prefs.mode.dark(cx.system_dark()));
     // Electron's page zoom times the system's text size and the interface font size, as

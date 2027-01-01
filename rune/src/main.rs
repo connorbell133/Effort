@@ -11,6 +11,7 @@ mod dashboard;
 mod engine;
 mod file_inspector;
 mod fixture;
+mod glass_preview;
 mod inspector;
 mod integrations;
 mod live;
@@ -30,6 +31,7 @@ mod tool_rows;
 mod transcript_markdown;
 mod transcript_rows;
 mod transcript_view;
+mod ui;
 mod view;
 mod wake;
 mod work_review;
@@ -110,6 +112,8 @@ pub struct Shell {
     /// Activity disclosures for the current worker.
     tool_rows: tool_rows::Disclosures,
     transcript_controls: transcript_view::Controls,
+    /// The redesign's preview (`--scene glass-sidebar`), drawn in place of the window while set.
+    glass: Option<glass_preview::Preview>,
 }
 
 /// `RightPanelTabs`'s surfaces.
@@ -170,6 +174,7 @@ impl Shell {
             code: Default::default(),
             tool_rows: Default::default(),
             transcript_controls: Default::default(),
+            glass: None,
             grain: Pixels::from_rgba(
                 theme::GRAIN_TILE,
                 theme::GRAIN_TILE,
@@ -363,6 +368,7 @@ fn shell() -> AppSpec<Shell> {
                 }
             }),
             ("add-project", Shell::stage_add_project),
+            ("glass-sidebar", |s| s.glass = Some(Default::default())),
         ],
         // The mono slot holds what `font-mono` resolves to in Chromium on a Mac; Settings →
         // Appearance puts a typed family ahead of either.

@@ -1,0 +1,543 @@
+//! The redesign's sidebar on sample data (`--scene glass-sidebar`): the storefront story from the
+//! Paper file, so the building blocks in `ui/` can be seen and pressed before the real sidebar
+//! is rebuilt from them. This file is scaffolding and goes when that lands.
+
+use rune::{Cx, El, TextEdit, Tx, el, row, text_input};
+
+use crate::Shell;
+use crate::ui::marks::{PixelStatus, PullRequest};
+use crate::ui::rows::{self, AskParts, Fold, RowKind, TreeRow, TreeRowParts};
+use crate::ui::sidebar::{self, Sidebar};
+use crate::ui::tokens::{self, Theme};
+use crate::ui::{controls, surface};
+
+/// What the person has done in the preview.
+pub struct Preview {
+    /// The one effort that is open.
+    open: Option<&'static str>,
+    lead_open: bool,
+    selected: &'static str,
+    fold: Fold,
+    top_level: bool,
+    stopped: bool,
+    search: TextEdit,
+    reply: TextEdit,
+}
+
+impl Default for Preview {
+    fn default() -> Self {
+        Self {
+            open: Some("Checkout redesign"),
+            lead_open: true,
+            selected: "cart-summary",
+            fold: Fold::None,
+            top_level: false,
+            stopped: true,
+            search: TextEdit::default(),
+            reply: TextEdit::default(),
+        }
+    }
+}
+
+/// One row of the story.
+#[derive(Clone, Copy)]
+struct Sample {
+    kind: RowKind,
+    status: PixelStatus,
+    name: &'static str,
+    note: Option<&'static str>,
+    owner: Option<&'static str>,
+    port: Option<&'static str>,
+    pull_request: Option<PullRequest>,
+    harness: Option<&'static str>,
+    /// The question a burst asks: it is drawn as an ask card.
+    ask: Option<&'static str>,
+}
+
+const fn burst(name: &'static str) -> Sample {
+    Sample {
+        kind: RowKind::Burst,
+        status: PixelStatus::Running,
+        name,
+        note: None,
+        owner: None,
+        port: None,
+        pull_request: None,
+        harness: None,
+        ask: None,
+    }
+}
+
+struct Effort {
+    row: Sample,
+    /// What a closed effort says needs you inside it.
+    closed_note: Option<&'static str>,
+    bursts: &'static [Sample],
+    finished: &'static [Sample],
+    shells: &'static [Sample],
+}
+
+const LEAD: Effort = Effort {
+    row: Sample {
+        kind: RowKind::Lead,
+        status: PixelStatus::Waiting,
+        ..burst("Team lead")
+    },
+    closed_note: None,
+    bursts: &[
+        Sample {
+            pull_request: Some(PullRequest::Open),
+            ..burst("dependency-bump")
+        },
+        Sample {
+            status: PixelStatus::Unseen,
+            ..burst("flaky-tests")
+        },
+    ],
+    finished: &[],
+    shells: &[],
+};
+
+const EFFORTS: &[Effort] = &[
+    Effort {
+        row: Sample {
+            kind: RowKind::Effort,
+            status: PixelStatus::Asks,
+            ..burst("Checkout redesign")
+        },
+        closed_note: Some("gift-cards is asking"),
+        bursts: &[
+            Sample {
+                status: PixelStatus::Asks,
+                harness: Some("claude"),
+                ask: Some("Refund to store credit now, or wait for the payments API?"),
+                ..burst("gift-cards")
+            },
+            Sample {
+                status: PixelStatus::Asks,
+                note: Some("Ready to merge"),
+                pull_request: Some(PullRequest::Ready),
+                harness: Some("claude"),
+                ..burst("payment-form")
+            },
+            Sample {
+                status: PixelStatus::Failed,
+                note: Some("3 tests failing"),
+                pull_request: Some(PullRequest::Failed),
+                harness: Some("codex"),
+                ..burst("promo-codes")
+            },
+            Sample {
+                pull_request: Some(PullRequest::Open),
+                harness: Some("claude"),
+                ..burst("cart-summary")
+            },
+            Sample {
+                owner: Some("gift-cards"),
+                harness: Some("codex"),
+                ..burst("gift-cards-tests")
+            },
+        ],
+        finished: &[Sample {
+            status: PixelStatus::Idle,
+            pull_request: Some(PullRequest::Merged),
+            harness: Some("claude"),
+            ..burst("order-emails")
+        }],
+        shells: &[
+            Sample {
+                kind: RowKind::Shell,
+                owner: Some("cart-summary"),
+                port: Some(":5173"),
+                ..burst("pnpm dev")
+            },
+            Sample {
+                kind: RowKind::Shell,
+                status: PixelStatus::Failed,
+                ..burst("pnpm test --watch")
+            },
+        ],
+    },
+    Effort {
+        row: Sample {
+            kind: RowKind::Effort,
+            status: PixelStatus::Asks,
+            ..burst("Onboarding emails")
+        },
+        closed_note: Some("Ship behind a flag, or wait?"),
+        bursts: &[burst("welcome-series")],
+        finished: &[],
+        shells: &[],
+    },
+    Effort {
+        row: Sample {
+            kind: RowKind::Effort,
+            ..burst("Mobile nav")
+        },
+        closed_note: None,
+        bursts: &[Sample {
+            pull_request: Some(PullRequest::Open),
+            ..burst("drawer")
+        }],
+        finished: &[],
+        shells: &[],
+    },
+    Effort {
+        row: Sample {
+            kind: RowKind::Effort,
+            status: PixelStatus::Idle,
+            ..burst("Search filters")
+        },
+        closed_note: None,
+        bursts: &[],
+        finished: &[],
+        shells: &[],
+    },
+];
+
+/// Changes the preview's state from a press.
+fn on(change: impl Fn(&mut Preview) + 'static) -> impl Fn(&mut Shell, &mut Tx) + 'static {
+    move |s: &mut Shell, _tx: &mut Tx| {
+        if let Some(preview) = &mut s.glass {
+            change(preview);
+        }
+    }
+}
+
+/// A pressable element with what every control needs: a key, a role, a name and what it does.
+fn button(key: String, name: String, does: String) -> El {
+    row().key(key).role("button").label(name).description(does)
+}
+
+fn status_words(status: PixelStatus) -> &'static str {
+    match status {
+        PixelStatus::Running => "working",
+        PixelStatus::Asks => "needs you",
+        PixelStatus::Failed => "failed",
+        PixelStatus::Unseen => "finished, not opened yet",
+        PixelStatus::Waiting => "stopped without finishing",
+        PixelStatus::Idle => "idle",
+    }
+}
+
+fn tree_row(
+    p: &Preview,
+    sample: &Sample,
+    nested: bool,
+    note: Option<&str>,
+    fold: Option<(bool, El)>,
+    theme: &Theme,
+) -> El {
+    let name = sample.name;
+    let open = button(
+        format!("glass-row:{name}"),
+        name.to_owned(),
+        format!(
+            "Opens {name}. Status: {}.{}",
+            status_words(sample.status),
+            sample
+                .pull_request
+                .map_or(String::new(), |pr| format!(" {}.", pr.label()))
+        ),
+    )
+    .on_press(on(move |p| {
+        p.selected = name;
+        if sample_is_effort(name) {
+            p.open = Some(name);
+            p.fold = Fold::None;
+        }
+    }));
+    rows::tree_row(
+        &TreeRow {
+            kind: sample.kind,
+            status: sample.status,
+            name,
+            nested,
+            note,
+            owner: sample.owner,
+            port: sample.port,
+            pull_request: sample.pull_request,
+            harness: sample.harness,
+            selected: p.selected == name,
+        },
+        TreeRowParts {
+            open,
+            fold,
+            menu: None,
+        },
+        theme,
+    )
+}
+
+fn sample_is_effort(name: &str) -> bool {
+    EFFORTS.iter().any(|effort| effort.row.name == name)
+}
+
+fn ask_card(p: &Preview, sample: &Sample, question: &str, theme: &Theme) -> El {
+    let name = sample.name;
+    let field = text_input(&p.reply, tokens::MENU)
+        .key(format!("glass-reply:{name}"))
+        .role("textbox")
+        .label(format!("Reply to {name}"))
+        .description("Your answer to the question. Return sends it.")
+        .on_edit_opt(|s: &mut Shell| s.glass.as_mut().map(|p| &mut p.reply))
+        .on_submit(on(|p| p.reply = TextEdit::default()));
+    rows::ask_card(
+        name,
+        sample.harness,
+        question,
+        AskParts {
+            open: button(
+                format!("glass-ask-open:{name}"),
+                format!("Open {name}"),
+                format!("Opens the conversation with {name} to read the whole question."),
+            )
+            .on_press(on(move |p| p.selected = name)),
+            reply: Some((
+                field,
+                button(
+                    format!("glass-ask-dictate:{name}"),
+                    "Dictate".into(),
+                    "Dictates a reply. Not connected in this preview.".into(),
+                )
+                .on_press(on(|_| {})),
+                button(
+                    format!("glass-ask-send:{name}"),
+                    "Send".into(),
+                    format!("Sends your reply to {name}. The preview only clears the field."),
+                )
+                .on_press(on(|p| p.reply = TextEdit::default())),
+            )),
+        },
+        theme,
+    )
+}
+
+/// An effort or the Team lead, with what shows under it while it is open.
+fn group(
+    p: &Preview,
+    effort: &Effort,
+    open: bool,
+    toggle: El,
+    query: &str,
+    theme: &Theme,
+) -> Vec<El> {
+    let shown = |rows: &'static [Sample]| {
+        rows.iter().filter(move |row| {
+            row.name.to_lowercase().contains(query) && !(p.top_level && row.owner.is_some())
+        })
+    };
+    let (bursts, finished, shells) = (
+        shown(effort.bursts).collect::<Vec<_>>(),
+        shown(effort.finished).collect::<Vec<_>>(),
+        shown(effort.shells).collect::<Vec<_>>(),
+    );
+    let note = effort.closed_note.filter(|_| !open);
+    let mut out = vec![tree_row(
+        p,
+        &effort.row,
+        false,
+        note,
+        Some((open, toggle)),
+        theme,
+    )];
+    if !open {
+        return out;
+    }
+    let child = |sample: &&Sample| match sample.ask {
+        Some(question) => ask_card(p, sample, question, theme),
+        None => tree_row(p, sample, true, sample.note, None, theme),
+    };
+    out.extend(bursts.iter().map(child));
+    if bursts.is_empty() && finished.is_empty() && shells.is_empty() {
+        out.push(rows::note_line("No bursts yet", theme));
+    }
+    // A search shows everything it matches, so there is nothing left to fold.
+    if !query.is_empty() {
+        out.extend(finished.iter().chain(&shells).map(child));
+        return out;
+    }
+    let name = effort.row.name;
+    let toggle = |count: usize, one: &str, many: &str, which: Fold| {
+        (count > 0).then(|| {
+            let words = format!("{count} {}", if count == 1 { one } else { many });
+            let does = format!("Shows or hides the {many} of {name}.");
+            let key = format!("glass-fold:{name}:{many}");
+            (
+                words.clone(),
+                button(key, words, does).on_press(on(move |p| {
+                    p.fold = if p.fold == which { Fold::None } else { which };
+                })),
+            )
+        })
+    };
+    out.extend(rows::fold_line(
+        toggle(finished.len(), "finished", "finished", Fold::Finished),
+        toggle(shells.len(), "shell", "shells", Fold::Shells),
+        p.fold,
+        theme,
+    ));
+    match p.fold {
+        Fold::Finished => out.extend(finished.iter().map(child)),
+        Fold::Shells => out.extend(shells.iter().map(child)),
+        Fold::None => {}
+    }
+    out
+}
+
+fn tree(p: &Preview, theme: &Theme) -> Vec<El> {
+    let query = p.search.text.trim().to_lowercase();
+    let matches = |effort: &Effort| {
+        query.is_empty()
+            || [effort.bursts, effort.finished, effort.shells]
+                .into_iter()
+                .flatten()
+                .chain([&effort.row])
+                .any(|row| row.name.to_lowercase().contains(&query))
+    };
+    let fold_button = |name: &'static str, open: bool| {
+        button(
+            format!("glass-fold:{name}"),
+            format!(
+                "{} the bursts of {name}",
+                if open { "Hide" } else { "Show" }
+            ),
+            format!("Shows or hides what is inside {name}."),
+        )
+    };
+    let mut out = Vec::new();
+    if matches(&LEAD) {
+        let open = p.lead_open || !query.is_empty();
+        let toggle = fold_button(LEAD.row.name, open).on_press(on(|p| p.lead_open = !p.lead_open));
+        out.extend(group(p, &LEAD, open, toggle, &query, theme));
+    }
+    out.push(controls::zone_label(
+        "Efforts",
+        vec![
+            controls::icon_button(
+                button(
+                    "glass-filter".into(),
+                    if p.top_level {
+                        "Filter bursts, set"
+                    } else {
+                        "Filter bursts"
+                    }
+                    .into(),
+                    "Shows only top-level bursts, or all of them.".into(),
+                )
+                .on_press(on(|p| p.top_level = !p.top_level)),
+                &crate::ui::marks::FILTER,
+                p.top_level,
+                theme,
+            ),
+            controls::icon_button(
+                button(
+                    "glass-new-effort".into(),
+                    "New effort".into(),
+                    "Opens the new effort form. Not connected in this preview.".into(),
+                )
+                .on_press(on(|_| {})),
+                &crate::ui::marks::ADD,
+                false,
+                theme,
+            ),
+        ],
+        theme,
+    ));
+    for effort in EFFORTS.iter().filter(|effort| matches(effort)) {
+        let name = effort.row.name;
+        let open = p.open == Some(name) || !query.is_empty();
+        let toggle = fold_button(name, open).on_press(on(move |p| {
+            p.open = if p.open == Some(name) {
+                None
+            } else {
+                Some(name)
+            };
+            p.fold = Fold::None;
+        }));
+        out.extend(group(p, effort, open, toggle, &query, theme));
+    }
+    out
+}
+
+pub fn view(p: &Preview, cx: &mut Cx<Shell>) -> El {
+    let theme = Theme::glass();
+    let (width, height) = cx.window_size();
+    let search = text_input(&p.search, tokens::MENU)
+        .key("glass-search")
+        .role("searchbox")
+        .label("Search efforts and bursts")
+        .description("Filters this project's efforts and bursts by name.")
+        .on_edit_opt(|s: &mut Shell| s.glass.as_mut().map(|p| &mut p.search));
+    let mut footer = Vec::new();
+    if p.stopped {
+        footer.push(sidebar::health_line(
+            "Engine stopped",
+            Some((
+                button(
+                    "glass-engine-start".into(),
+                    "Start it".into(),
+                    "Starts the engine. The preview only hides this line.".into(),
+                )
+                .on_press(on(|p| p.stopped = false)),
+                "Start it",
+            )),
+            &theme,
+        ));
+    }
+    footer.push(sidebar::setup_guide(
+        rune::col()
+            .key("glass-setup-guide")
+            .role("button")
+            .label("Setup guide, 2 of 3 done")
+            .description("Opens the setup guide. Not connected in this preview.")
+            .on_press(on(|_| {})),
+        2,
+        3,
+        &theme,
+    ));
+    footer.push(sidebar::footer_bar(
+        Some(
+            button(
+                "glass-project-page".into(),
+                "Project".into(),
+                "Opens the project's page. Not connected in this preview.".into(),
+            )
+            .on_press(on(|_| {})),
+        ),
+        button(
+            "glass-settings".into(),
+            "Settings".into(),
+            "Opens settings. Not connected in this preview.".into(),
+        )
+        .on_press(on(|_| {})),
+        &theme,
+    ));
+    el().key("glass-preview")
+        .w_full()
+        .h_full()
+        .child(surface::backdrop(&theme, [width, height]))
+        .child(
+            row()
+                .w_full()
+                .h_full()
+                .padding(tokens::PAD)
+                .child(sidebar::sidebar(
+                    Sidebar {
+                        project: "storefront",
+                        project_button: button(
+                            "glass-project".into(),
+                            "Project: storefront".into(),
+                            "Chooses another project. Not connected in this preview.".into(),
+                        )
+                        .on_press(on(|_| {})),
+                        elsewhere: true,
+                        summary: Some("4 need you  ·  1 failed"),
+                        search,
+                        tree: tree(p, &theme),
+                        footer,
+                    },
+                    &theme,
+                )),
+        )
+}
