@@ -351,6 +351,23 @@ fn pinned_question(theme: &Theme) -> El {
     )
 }
 
+fn code_blocks(theme: &Theme) -> El {
+    group(
+        "Code block and day divider",
+        "Without a language it is a shell's screen.",
+        vec![
+            chat::code_block(
+                Some(("ts", button("g-code-copy", "Copy the code"))),
+                "expect(totals.tax).toBe(4.13)\n// received 4.12",
+                theme,
+            ),
+            chat::code_block(None, "VITE v6.2.0 ready in 412 ms", theme),
+            chat::day_divider("Today 2:14 PM", theme),
+        ],
+        theme,
+    )
+}
+
 fn event_rows(theme: &Theme) -> El {
     let line = |at: u8, status, name: &str, event: &str, note: &str, link: &'static str, time| {
         chat::event_row(
@@ -457,6 +474,7 @@ pub fn page(_g: &Gallery, theme: &Theme) -> Vec<El> {
                     .child(column(vec![
                         activity_rows(theme),
                         event_rows(theme),
+                        code_blocks(theme),
                         activity_steps(theme),
                     ]))
                     .child(column(vec![state_lines(theme), pinned_question(theme)])),

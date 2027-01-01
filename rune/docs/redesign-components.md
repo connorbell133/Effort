@@ -378,6 +378,7 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | Orchestrator Work | States, "Panel · orchestrator tabs", "Right panel · Work", 380 by 292, every line within half a point | glass-panel-effort-work |
 | StateLine | Components · chat, "State line", all five lines at the same height, 619 by 212.5 | glass-chat |
 | EventRow | Components · chat, "Event row", all five rows at the same height, 619 by 232.5 | glass-chat |
+| CodeBlock | Components · chat, "Code block and day divider", both blocks and the divider at the same place, 619 by 212.5 | glass-chat |
 | AnswerRow | Components · chat, "Pinned question and answer rows", the pin's three rows at the same place and 32 apart | glass-chat |
 | ActivityRow | Components · chat, "Activity row", every row at the same height; live, thinking and line counts on States, "Chat · turns, questions and menus", example 2, 378 by 226, each row within two points across | glass-chat |
 
@@ -434,9 +435,11 @@ One entry per Paper component, alphabetical.
   - Uses: PullRequestMark, LaneAgent.
   - Finished, and a failed or merged pull request, are built from the component's code only: no
     Paper drawing shows them. The lane is not pressable: Paper gives it a radius but no press.
-- [ ] **CodeBlock**: code or shell output.
+- [x] **CodeBlock**: code or shell output.
   - States: with the language header and copy button, or without (a shell's screen).
-  - Not in Paper: the copied state, syntax colours, the "Run" icon for shell code.
+  - Not in Paper: the copied state, syntax colours, the "Run" icon for shell code, and a line
+    too long for the block (Rune cuts it at the block's edge; wrapping and sideways scrolling
+    are not drawn). The copy icon is a 22-point button over its 14-point icon; nothing moves.
 - [ ] **Composer**: message box with queue, reason line and controls.
   - States: idle, ready, working (Stop); empty or with a draft; one queued message, or two
     ("Next", "Then"); reason line present or absent; low-context text with or without its action;
