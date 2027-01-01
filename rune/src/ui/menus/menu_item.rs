@@ -47,7 +47,14 @@ pub fn menu_item(item: El, says: Item, theme: &Theme) -> El {
         .no_focus_ring()
         .h(tokens::ITEM_H)
         .px(tokens::SNUG)
-        .gap(if noted { tokens::GAP } else { tokens::PAD })
+        .gap(if noted {
+            tokens::GAP
+        } else if says.alert.is_empty() {
+            tokens::PAD
+        } else {
+            // Paper draws a name and its amber count this close, so a long name shows whole.
+            tokens::TIGHT
+        })
         .center_y()
         .radius(tokens::RADIUS_ITEM)
         .hover_fill(theme.active)

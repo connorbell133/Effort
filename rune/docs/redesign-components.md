@@ -24,7 +24,7 @@ Each layer uses only the ones before it. Within a layer, any order.
 5. Rows: SidebarRow, AskCard, FoldLine, ZoneLabel, FooterBar, StateLine, EventRow, ActivityRow,
    AnswerRow, WorkRow, FileRow, DiffLine and DiffBlock, CheckoutLane with LaneAgent, TaskBlock,
    CodeBlock, ChatImage and ImageGrid, UserBubble, AgentText, Notice, PanelMessage, VerdictBar.
-6. Composites: AskPin, Composer, ChatTopBar, PanelTabs, EffortPanelTabs, ChangesSummary.
+6. Composites: AskPin, Composer, ChatTopBar, PanelTabs, ChangesSummary.
 7. Regions: GlassSidebar, ChatColumn, GlassPanel.
 8. Window.
 
@@ -98,8 +98,7 @@ Everything that shows only after a press, hover or keystroke, with its contents 
   - Not in Paper, kept from Rune: where it opens (under the project's name, left edges in line,
     4 apart); Escape, a press outside or the name again closes it and focus goes back to the
     name; the arrow keys move between items.
-  - Differs: Paper lets "marketing-site" run whole into the gap before "2 need you"; Rune cuts
-    it to "marketing-…" to keep the gap.
+  - A name and its amber count sit 4 apart, as drawn, so "marketing-site" shows whole.
 - [x] **Usage popover**, from the footer ring: "Usage" and "Choose what shows here"; then one
   block per provider with its plan and rows: Claude (5-hour, Weekly), Codex (5-hour, Weekly),
   Vercel AI Gateway, pay as you go ("This month" against a budget, then a line per model).
@@ -329,10 +328,6 @@ One entry per Paper component, alphabetical.
   - Compared with plain lines only: no drawing puts numbered lines in a block.
 - [x] **DiffLine**: one line of a diff.
   - States: full (numbered, coloured) or plain (in chat); change same, added, removed.
-- [ ] **EffortPanelTabs**: the orchestrator panel's tab row.
-  - States: open tab details, checkouts, work, notes.
-  - Not built: no drawing in the file places it. Every orchestrator panel draws its tabs with
-    PanelTabs set to effort, which is the same row, so Rune draws them with PanelTabs too.
 - [ ] **EventRow**: a one-line log of what a block did.
   - States: kind burst, effort, lead; status running, asks, failed, unseen, waiting, idle; note
     present or absent; link (Brief, Report) with chevron present or absent.

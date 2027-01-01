@@ -773,7 +773,8 @@ fn overlays_page(theme: &Theme) -> Vec<El> {
             "Effort menu · a red item",
             vec![menus::menu(
                 pane("g-menu-effort", "Effort"),
-                MENU_W,
+                // Paper's newer drawing of this menu, with the longer list, is wider.
+                220.0,
                 vec![
                     plain("g-effort-burst", "New burst…"),
                     plain("g-effort-settings", "Effort settings…"),
