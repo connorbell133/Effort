@@ -280,11 +280,12 @@ pub fn usage_row(label: &str, note: &str, value: &str, share: f32, low: bool, th
                         .min_w(0.0)
                         .truncate(),
                 )
-                .child(
+                // An empty note would still set the line's height by its smaller font.
+                .children((!note.is_empty()).then(|| {
                     text(note.to_owned())
                         .font(tokens::FACT_MENU)
-                        .color(theme.quiet),
-                )
+                        .color(theme.quiet)
+                }))
                 .child(
                     text(value.to_owned())
                         .font(tokens::MENU)
@@ -343,9 +344,32 @@ pub fn day_divider(label: &str, theme: &Theme) -> El {
         .child(rule())
 }
 
-/// The title over a section of a panel, a quiet fact beside it, and at the right a word that
-/// acts on the section: the button and its word.
-pub fn section_head(title: &str, note: &str, action: Option<(El, &str)>, theme: &Theme) -> El {
+/// The title over a section of a panel, a quiet fact beside it, and at the right the words that
+/// act on the section, a dot between them: each one's button and its word.
+pub fn section_head(title: &str, note: &str, actions: Vec<(El, &str)>, theme: &Theme) -> El {
+    let mut words = row().gap(tokens::TIGHT).items_baseline();
+    for (at, (button, word)) in actions.into_iter().enumerate() {
+        if at > 0 {
+            words = words.child(
+                text("·")
+                    .font(tokens::FACT_MENU_MEDIUM)
+                    .color(theme.body)
+                    .a11y_hidden(),
+            );
+        }
+        words = words.child(
+            focus(button, theme)
+                .radius(tokens::RADIUS_SMALL)
+                .hover_group()
+                .child(
+                    text(word.to_owned())
+                        .font(tokens::FACT_MENU_MEDIUM)
+                        .color(theme.body)
+                        .group_color(theme.text)
+                        .a11y_hidden(),
+                ),
+        );
+    }
     row()
         .px(tokens::PAD)
         .pt(tokens::PAD)
@@ -366,18 +390,7 @@ pub fn section_head(title: &str, note: &str, action: Option<(El, &str)>, theme: 
                 .min_w(0.0)
                 .truncate(),
         )
-        .children(action.map(|(button, word)| {
-            focus(button, theme)
-                .radius(tokens::RADIUS_SMALL)
-                .hover_group()
-                .child(
-                    text(word.to_owned())
-                        .font(tokens::FACT_MENU_MEDIUM)
-                        .color(theme.body)
-                        .group_color(theme.text)
-                        .a11y_hidden(),
-                )
-        }))
+        .child(words)
 }
 
 /// The pill over a conversation the reader has scrolled up in: it names what arrived since and

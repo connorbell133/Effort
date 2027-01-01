@@ -40,8 +40,9 @@ Each layer uses only the ones before it. Within a layer, any order.
   Smooth on the GPU renderer; the CPU test renderer draws rings, so take gallery pictures without
   `RUNE_CPU_FIRST`.
 - [x] **Glass**: surface fill, 40 blur, hairline border, shadow.
-- [x] **Icon set**: every icon a component draws, at its own size and stroke (`ui/marks.rs`), and
-  the usage ring and wordmark. The checkout lane's fork line and main mark come with that row.
+- [~] **Icon set**: every icon a component draws, at its own size and stroke (`ui/marks.rs`), and
+  the usage ring and wordmark. The paths are copied from the components' code; each icon is
+  compared with a drawing when the component that draws it is. The checkout lane's fork line and main mark come with that row.
 - [ ] **Appearance settings**: glass strength and chat tint are settings.
 - Rule for the right side of a row: two fixed 14 slots, pull request then model; an empty slot
   stays empty; bursts show a model mark only when one burst in the effort runs a different model
@@ -53,7 +54,7 @@ Each layer uses only the ones before it. Within a layer, any order.
 
 These are on the Components, States or Screens pages as plain layers. Each needs a Rune component.
 
-- [~] **Reply field**: the inline field in an ask card ("Type a reply, then press Enter"), also
+- [x] **Reply field**: the inline field in an ask card ("Type a reply, then press Enter"), also
   shown holding dictated text while the voice button listens.
 - [x] **Project picker rows**: a host header (status dot and name, such as "laptop · not
   reachable") and a project row with an amber count ("2 need you").
@@ -172,6 +173,48 @@ Settle each from the newer drawing (Screens and States over the Components sheet
   apart.
 - MenuItem's radius is 5, between the row (6) and small (4) tokens.
 - RowMenu's shadow is a raw colour, darker than the shadow token.
+- A bordered pane's border takes up room in Paper and is drawn inside the box in Rune, so Rune
+  adds the border's width to the pane's padding.
+
+## Checked against Paper
+
+An item is ticked `[x]` only when it has a row here: the Paper drawing it was put beside, and the
+gallery scene that shows it. A test (`every_ticked_item_names_its_paper_drawing`) fails when a
+tick has no row or a row has no tick, so an item cannot be called done without this.
+
+| Item | Paper drawing | Gallery scene |
+| --- | --- | --- |
+| Colour tokens | The file's token list, value by value | glass-foundations |
+| Text styles | The file's token list and each component's code | glass-foundations |
+| Space and size | The file's token list | glass-foundations |
+| Radii | The file's token list | glass-foundations |
+| Backdrop | Foundations, "Tokens, shapes and marks" | glass-foundations |
+| Glass | Foundations, "Tokens, shapes and marks" | glass-foundations |
+| PixelSymbol | Foundations, "Pixel symbols", cell by cell | glass-marks |
+| ModelMark | Foundations, "Model marks" | glass-marks |
+| PullRequestMark | Foundations, "Pull request marks" | glass-marks |
+| AskButton | Components · sidebar, "Ask buttons" | glass-controls |
+| VoiceButton | Components · sidebar, ask cards replying and listening | glass-controls |
+| Reply field | Components · sidebar, ask cards replying and listening | glass-controls |
+| SearchField | Components · sidebar, "Search field" | glass-controls |
+| SetupGuide | Components · sidebar, "Setup guide" | glass-controls |
+| Meter | Components · panel, "Meter: normal and low" | glass-controls |
+| DetailRow | Components · panel, "Detail row: text and code" | glass-controls |
+| DayDivider | Components · chat, "Code block and day divider" | glass-controls |
+| JumpToLatest | Components · chat, "Jump to latest" | glass-controls |
+| NoteRow | States, "Panel · orchestrator tabs", Notes | glass-controls |
+| SectionHead | States, "Panel · orchestrator tabs", Notes | glass-controls |
+| UsageRow | States, "Sidebar · usage popover" | glass-overlays |
+| UsageProvider | States, "Sidebar · usage popover" | glass-overlays |
+| UsagePopover | States, "Sidebar · usage popover", sizes to the point | glass-overlays |
+| Menu | Components · sidebar, "Menus" | glass-overlays |
+| MenuItem | Components · sidebar, "Menus" and "Filter menu" | glass-overlays |
+| MenuDivider | Components · sidebar, "Filter menu" | glass-overlays |
+| Project picker rows | Components · sidebar, "Menus", project picker | glass-overlays |
+| MenuCaption | Old: components, "View menu example" (its only drawing) | glass-overlays |
+| ConfirmDialog | Old: components, "Confirm dialog example" (its only drawing) | glass-overlays |
+| HoverCard | Old: components, "Hover card example" (its only drawing) | glass-overlays |
+| HoverCardFact | Old: components, "Hover card example" (its only drawing) | glass-overlays |
 
 ## Components
 
@@ -228,13 +271,13 @@ One entry per Paper component, alphabetical.
     joined to a pin above (flat top corners) or not; model claude, codex.
   - Uses: ModelMark, VoiceButton. Icons: remove, attach, send.
   - Not in Paper: the model picker menu, the attach picker, file chips, slash and @ menus.
-- [~] **ConfirmDialog**: confirmation with Cancel and a filled confirm button. One state.
+- [x] **ConfirmDialog**: confirmation with Cancel and a filled confirm button. One state.
   - Not in Paper: a scrim behind it.
 
 ### D to M
 
-- [~] **DayDivider**: a date and time label between two rules. One state.
-- [~] **DetailRow**: a label and value pair.
+- [x] **DayDivider**: a date and time label between two rules. One state.
+- [x] **DetailRow**: a label and value pair.
   - States: value in monospace or plain.
 - [ ] **DiffBlock**: a bordered box of diff lines. One state.
   - Uses: DiffLine.
@@ -265,26 +308,26 @@ One entry per Paper component, alphabetical.
   - Built so far without: the collapse button, unframed.
 - [~] **HealthLine**: a failure strip above the sidebar footer.
   - States: with or without the action.
-- [~] **HoverCard**: a detail card for a block.
+- [x] **HoverCard**: a detail card for a block.
   - States: note shown or hidden; any list of facts.
   - Uses: HoverCardFact.
-- [~] **HoverCardFact**: one label and value row in a hover card. One state.
+- [x] **HoverCardFact**: one label and value row in a hover card. One state.
 - [ ] **ImageGrid**: rows of chat images.
   - States: one, two or three per row; a short last row.
   - Uses: ChatImage.
-- [~] **JumpToLatest**: a pill that jumps to the newest message. One state.
+- [x] **JumpToLatest**: a pill that jumps to the newest message. One state.
 - [ ] **LaneAgent**: the block working in a checkout.
   - States: status running, asks, failed, unseen, waiting, idle; name shown or hidden.
   - Uses: PixelSymbol.
 - [x] **Menu**: the popup menu container.
   - States: width. Holds MenuItem, MenuDivider, MenuCaption.
-- [~] **MenuCaption**: a section heading in a menu. One state.
+- [x] **MenuCaption**: a section heading in a menu. One state.
 - [x] **MenuDivider**: a separator in a menu. One state.
 - [x] **MenuItem**: one menu row.
   - States: rest, hover; note, shortcut and check mark each present or absent; monospace label;
     danger (red label).
   - Not in Paper: disabled, submenu, leading icon.
-- [~] **Meter**: a usage-limit bar with a label and value.
+- [x] **Meter**: a usage-limit bar with a label and value.
   - States: normal, low (amber).
 
 ### M to S
@@ -292,7 +335,7 @@ One entry per Paper component, alphabetical.
 - [x] **ModelMark**: the mark for the harness that runs a row.
   - States: claude, codex, none (an empty slot that keeps the column).
   - Not in Paper: OpenCode and other harnesses. Rune's current marks stay for those.
-- [~] **NoteRow**: a timestamped note, or the "Add a note…" field.
+- [x] **NoteRow**: a timestamped note, or the "Add a note…" field.
   - States: written note; empty field.
   - Not in Paper: the field while typing or focused.
 - [ ] **Notice**: a centred empty or blocked state.
@@ -311,14 +354,15 @@ One entry per Paper component, alphabetical.
     still frame; the Rune build steps the dither through eight frames.
 - [x] **PullRequestMark**: a pull request state mark.
   - States: open, failed and ready (drawn alike); merged (purple merge curve); none (empty slot).
-- [~] **RowMenu**: the menu of a row's actions.
+- **RowMenu**: not built, on purpose. No drawing in the file uses it: the sidebar sheet and every
+  screen draw a row's menu with Menu at 190 wide, so Rune does too.
   - States: burst and Team lead ("Open in Rex", "Copy block id"); effort ("Sweep finished work…",
     "Archive effort…").
   - Uses: MenuItem.
 - [x] **SearchField**: the sidebar's search box.
   - States: placeholder only.
   - Not in Paper: typed text, focus, clear.
-- [~] **SectionHead**: a section title with an optional note and text action.
+- [x] **SectionHead**: a section title with an optional note and text actions ("Copy · Rewrite").
   - States: note present or absent; action present or absent.
 - [x] **SetupGuide**: the setup progress card.
   - States: any count of steps done, from none to all.
@@ -349,15 +393,15 @@ One entry per Paper component, alphabetical.
   - Uses: PixelSymbol, PullRequestMark, ModelMark. Icons: terminal, chevron down and right, more.
   - On demand: hover swaps the model mark (or port) for the more button, which opens the row menu.
   - Built so far without: kind summary, the hover more button.
-- [~] **UsagePopover**: floating panel with usage for each pinned subscription or gateway.
+- [x] **UsagePopover**: floating panel with usage for each pinned subscription or gateway.
   - States: width; one UsageProvider per provider. Header "Usage" and the link "Choose what shows
     here".
   - Uses: UsageProvider, UsageRow.
   - Not in Paper: what "Choose what shows here" opens.
-- [~] **UsageProvider**: one provider's block inside the usage popover.
+- [x] **UsageProvider**: one provider's block inside the usage popover.
   - States: mark claude, codex, none (plain square); divider above present or absent.
   - Uses: ModelMark, UsageRow.
-- [~] **UsageRow**: one limit or spend line with an optional bar.
+- [x] **UsageRow**: one limit or spend line with an optional bar.
   - States: normal or low (amber value and bar); bar shown when fill is above 0, hidden at 0.
 - [ ] **UserBubble**: a message the user sent.
   - States: sent; not sent ("Not sent: reason", Retry, Discard); with or without an image tile.
@@ -367,7 +411,7 @@ One entry per Paper component, alphabetical.
     (Accept, Reject…); you accepted (Reject…); you rejected (none).
   - Uses: AskButton.
   - Not in Paper: what "Reject…" opens.
-- [~] **VoiceButton**: bare microphone that toggles dictation.
+- [x] **VoiceButton**: bare microphone that toggles dictation.
   - States: rest, listening (filled capsule, text colour).
   - Built so far without: listening.
 - [ ] **Window**: the whole window: sidebar, chat column, optional right panel.

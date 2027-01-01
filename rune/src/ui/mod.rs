@@ -24,6 +24,41 @@ pub mod tokens;
 
 #[cfg(test)]
 mod tests {
+    /// The redesign's list calls an item done (`[x]`) only when its "Checked against Paper"
+    /// table names the drawing it was compared with and the gallery scene that shows it.
+    #[test]
+    fn every_ticked_item_names_its_paper_drawing() {
+        use std::collections::BTreeSet;
+        let list = include_str!("../../docs/redesign-components.md");
+        let ticked: BTreeSet<&str> = list
+            .lines()
+            .filter_map(|line| line.strip_prefix("- [x] **"))
+            .filter_map(|line| line.split("**").next())
+            .collect();
+        let table = list
+            .split("## Checked against Paper")
+            .nth(1)
+            .and_then(|rest| rest.split("\n## ").next())
+            .expect("the list has a Checked against Paper section");
+        let mut checked = BTreeSet::new();
+        for row in table.lines().filter(|line| line.starts_with("| ")).skip(2) {
+            let cells: Vec<&str> = row.trim_matches('|').split('|').map(str::trim).collect();
+            assert!(
+                cells.len() == 3 && cells.iter().all(|cell| !cell.is_empty()),
+                "a row needs an item, a Paper drawing and a gallery scene: {row}"
+            );
+            assert!(
+                cells[2].starts_with("glass-"),
+                "the third cell is a gallery scene: {row}"
+            );
+            checked.insert(cells[0]);
+        }
+        assert_eq!(
+            ticked, checked,
+            "ticked items (left) and items with a Paper drawing recorded (right) differ"
+        );
+    }
+
     /// Every file in this folder but `skip`, with its source up to its own tests.
     fn sources(skip: &str) -> Vec<(String, String)> {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/ui");

@@ -82,6 +82,22 @@ component should look like when Paper shows it.
 - The work lands in steps on one branch, so an incomplete list is fine. A component that
   differs from its Paper drawing is not.
 
+One component at a time, and each one goes through every step before the next starts:
+
+1. Read its code in Paper, and find every place the file draws it (search by component across
+   all pages, not only the sheet you have open).
+2. Build it, and show every variant and state in the gallery.
+3. Put the gallery picture beside each Paper drawing, and measure the rendered sizes against
+   Paper's to the point. Fix every difference, or record it under "Where Paper disagrees with
+   itself" in `docs/redesign-components.md`.
+4. Tick it in the list and add its row to "Checked against Paper": the drawing it was compared
+   with and the gallery scene. A test fails when a tick has no row.
+5. Do not commit a layer with a component of that layer still marked `[~]` unless the commit
+   message names it and says why.
+
+"Built from Paper's numbers" is not a check. If Paper has no drawing of a component, say so in
+the list and to the maintainer; do not tick it.
+
 ## Match the renderer by measurement
 
 Compare every screen against Effort's React renderer (`packages/ui`) in the same viewport

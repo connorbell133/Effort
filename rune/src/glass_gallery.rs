@@ -612,12 +612,18 @@ fn controls_page(g: &Gallery, theme: &Theme) -> Vec<El> {
             group(
                 "SectionHead · title, with a note, with an action",
                 vec![
-                    controls::section_head("Checkouts", "", None, theme),
-                    controls::section_head("Work", "3 open", None, theme),
+                    controls::section_head("Checkouts", "", vec![], theme),
+                    controls::section_head("Work", "3 open", vec![], theme),
                     controls::section_head(
-                        "Notes",
-                        "2",
-                        Some((button("g-section", "Hand off"), "Hand off")),
+                        "Handoff",
+                        "Written 3:10 PM",
+                        vec![
+                            (button("g-section-copy", "Copy the handoff"), "Copy"),
+                            (
+                                button("g-section-rewrite", "Rewrite the handoff"),
+                                "Rewrite",
+                            ),
+                        ],
                         theme,
                     ),
                 ],
@@ -732,24 +738,6 @@ fn overlays_page(theme: &Theme) -> Vec<El> {
                         },
                     ),
                     plain("g-burst-copy", "Copy block id"),
-                ],
-                theme,
-            )],
-        ))
-        .child(stack(
-            "RowMenu · the same, on its own pane",
-            vec![overlays::row_menu(
-                pane("g-menu-row", "Row"),
-                vec![
-                    item(
-                        "g-row-open",
-                        Item {
-                            label: "Open in Rex",
-                            lit: true,
-                            ..Item::default()
-                        },
-                    ),
-                    plain("g-row-copy", "Copy block id"),
                 ],
                 theme,
             )],

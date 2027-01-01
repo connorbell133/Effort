@@ -8,6 +8,10 @@ use super::controls;
 use super::marks;
 use super::tokens::{self, Theme};
 
+/// A lifted pane's hairline edge. Paper's border takes up room and Rune's is drawn inside the
+/// box, so each pane adds it to its padding.
+const EDGE: f32 = 1.0;
+
 /// A pane lifted off the window: it blurs what is behind it under `fill`, with a hairline edge
 /// and a shadow `drop` points down.
 fn lifted(
@@ -21,12 +25,11 @@ fn lifted(
     pane.radius(radius)
         .backdrop_blur(BackdropBlur::new(theme.glass_blur))
         .fill(fill)
-        .border(1.0, theme.line)
+        .border(EDGE, theme.line)
         .box_shadow(Shadow {
             x: 0.0,
             y: drop,
-            // Paper's two shadows: 12 down blurs 32, 16 down blurs 40.
-            blur: drop * 2.0 + 8.0,
+            blur: drop * 8.0 / 3.0,
             spread: 0.0,
             color: shadow,
             inset: false,
@@ -44,23 +47,7 @@ pub fn menu(pane: El, width: f32, items: Vec<El>, theme: &Theme) -> El {
         theme,
     )
     .w(width)
-    .padding(tokens::HALF_PAD)
-    .children(items)
-}
-
-/// The menu a row's more button opens: narrower and tighter than a menu, on plain glass.
-pub fn row_menu(pane: El, items: Vec<El>, theme: &Theme) -> El {
-    const W: f32 = 190.0;
-    lifted(
-        pane,
-        tokens::RADIUS_CARD,
-        theme.surface,
-        theme.shadow_deep,
-        16.0,
-        theme,
-    )
-    .w(W)
-    .padding(tokens::TIGHT)
+    .padding(tokens::HALF_PAD + EDGE)
     .children(items)
 }
 
@@ -207,8 +194,8 @@ pub fn usage_popover(pane: El, choose: El, providers: Vec<El>, theme: &Theme) ->
         theme,
     )
     .w(W)
-    .px(tokens::SYMBOL)
-    .py(tokens::MARK)
+    .px(tokens::SYMBOL + EDGE)
+    .py(tokens::MARK + EDGE)
     .gap(tokens::HALF_PAD)
     .child(
         row()
@@ -324,7 +311,7 @@ pub fn confirm_dialog(
         theme,
     )
     .w(W)
-    .padding(tokens::INDENT)
+    .padding(tokens::INDENT + EDGE)
     .gap(tokens::INDENT)
     .child(
         col()
@@ -372,7 +359,7 @@ pub fn hover_card(
         theme,
     )
     .w(W)
-    .padding(tokens::SYMBOL)
+    .padding(tokens::SYMBOL + EDGE)
     .gap(tokens::PAD)
     .child(
         col()

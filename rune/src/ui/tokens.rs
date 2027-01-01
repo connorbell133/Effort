@@ -25,8 +25,6 @@ pub struct Theme {
     pub field_line: Color,
     pub field: Color,
     pub shadow: Color,
-    /// The row menu's heavier shadow.
-    pub shadow_deep: Color,
     /// A menu or popover: the raised fill laid over the glass tint.
     pub overlay: Color,
     pub text: Color,
@@ -78,7 +76,6 @@ impl Theme {
             field_line: white(0x6b),
             field: black(0x40),
             shadow: black(0x66),
-            shadow_deep: black(0x80),
             // `raised` (white at 9 %) over `surface` (#1e1a1c at 80 %), worked out as CSS
             // blends them; change it with either.
             overlay: solid("#373335").alpha(0.818),
