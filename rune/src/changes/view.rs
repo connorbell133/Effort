@@ -711,25 +711,46 @@ fn column(side: Side, base: &str, file: &File, patch: &Rc<Patch>, wrap: bool, p:
     let (keyed, sized, built) = (Rc::clone(patch), Rc::clone(patch), Rc::clone(patch));
     let (base, p) = (Rc::<str>::from(base), p.clone());
     let (key_base, step_base, stepped) = (Rc::clone(&base), Rc::clone(&base), Rc::clone(patch));
+    let line = |row: &&Row| matches!(row.what, What::Line(_));
     // Rows out of reach are not built, so the column takes focus for one that scrolls away
     // (see `code_line`) and the arrows go on from that line.
     el.focusable(true)
         .tab_index(-1)
         .on_key_preview(move |s: &mut Shell, event, tx| {
             let down = event.key == Key::Down;
-            let holds = tx.focused().is_some_and(|key| key.contains(":column:"));
-            if !holds || !(down || event.key == Key::Up) || event.mods != Mods::default() {
+            if !(down || event.key == Key::Up) || event.mods != Mods::default() {
                 return false;
             }
+            let Some(focused) = tx.focused() else {
+                return false;
+            };
+            let holds = focused.contains(":column:");
+            let from = if holds {
+                s.changes.parked.as_deref()
+            } else {
+                Some(focused)
+            };
             let rows = &stepped.rows[side as usize];
             let key = |row: &Row| row_key(&step_base, side, row);
             let Some(at) = rows
                 .iter()
-                .position(|row| s.changes.parked.as_ref() == Some(&key(row)))
+                .position(|row| from == Some(key(row).as_str()) && line(&row))
             else {
                 return false;
             };
-            let line = |row: &&Row| matches!(row.what, What::Line(_));
+            let beside = if down {
+                Some(at + 1)
+            } else {
+                at.checked_sub(1)
+            };
+            // Rune's own step gives up after 64 rows without a line, so only a line beside is its.
+            if !holds
+                && beside
+                    .and_then(|i| rows.get(i))
+                    .is_none_or(|row| line(&row))
+            {
+                return false;
+            }
             let next = if down {
                 rows[at + 1..].iter().find(line)
             } else {

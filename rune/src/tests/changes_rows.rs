@@ -164,6 +164,28 @@ fn rows_out_of_view_are_reached_by_key_and_copied() {
     assert_eq!(text.lines().count(), 2803);
 }
 
+#[test]
+fn split_view_keys_cross_the_rows_blank_on_one_side() {
+    let path = "src/added.rs";
+    let added: String = (0..100).map(|i| format!("+new {i}\n")).collect();
+    let (mut rt, target) =
+        open_files(&[(path, format!("@@ -1,2 +1,102 @@\n first\n{added} last\n"))]);
+    rt.update(|s, _| s.changes.split = true);
+    glide(&mut rt);
+    let base = model::item_key("diff-line", &target, path);
+    let focused = |rt: &Runtime<Shell>, key: &str| {
+        node(&tree(rt), key).is_some_and(|row| has_state(&row, "focused"))
+    };
+    let (first, last) = (format!("{base}:0:old:0"), format!("{base}:0:old:101"));
+    act(&mut rt, &first, Action::Focus);
+    press(&mut rt, Key::Down);
+    glide(&mut rt);
+    assert!(focused(&rt, &last), "Down crosses the blank rows");
+    press(&mut rt, Key::Up);
+    glide(&mut rt);
+    assert!(focused(&rt, &first), "and Up comes back");
+}
+
 /// Sideways, a line not built yet is already in range.
 #[test]
 fn the_widest_line_sets_the_sideways_range_before_it_is_built() {
