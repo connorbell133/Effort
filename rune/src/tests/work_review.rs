@@ -50,6 +50,8 @@ for line in sys.stdin:
             os._exit(0)
         if mode == "ok":
             answer(("accepted " if op == "verdict.accept" else "rejected ") + "Worker A")
+        elif mode.startswith("refuse "):
+            say({"version": 1, "id": request["id"], "code": "invalid_request", "error": mode[7:]})
         else:
             say({"version": 1, "id": request["id"], "code": "operation_failed", "error": mode})
 "#;
@@ -290,6 +292,61 @@ fn an_unsent_rejection_keeps_its_text_for_an_explicit_retry() {
             .len()),
         1
     );
+}
+
+#[test]
+fn a_refused_verdict_says_why_and_leaves_the_controls_usable() {
+    let mut owner = Owner::start("refused", &EXACT, board(3.into(), Value::Null, Some(DONE)));
+    let why = "Worker A's checkout changed. Check the Board and try again.";
+    owner.mode(&format!("refuse {why}"));
+    act(&mut owner.rt, &a("work-accept"), Action::Click);
+    let nodes = owner.see("the refused acceptance", |n| says(n, why));
+    assert!(says(&nodes, "Could not record verdict."));
+    assert!(verdicts(&nodes, "work-verdict").is_empty(), "no Dismiss");
+    assert!(node(&nodes, &a("work-accept")).is_some());
+
+    // A refused rejection keeps what was typed, and the same press works once the owner agrees.
+    owner.write("No tests");
+    act(&mut owner.rt, &a("work-reject-send"), Action::Click);
+    let nodes = owner.see("the refused rejection", |n| {
+        says(n, why) && node(n, &a("work-reject-send")).is_some()
+    });
+    assert!(
+        node(&nodes, &a("work-reject-text"))
+            .unwrap()
+            .to_string()
+            .contains("No tests")
+    );
+    owner.mode("ok");
+    act(&mut owner.rt, &a("work-reject-send"), Action::Click);
+    owner.see("the rejection", |n| says(n, "Rejection sent"));
+    assert_eq!(owner.asked().len(), 3);
+}
+
+#[test]
+fn a_rejection_the_board_says_was_sent_shows_as_sent() {
+    let sent = serde_json::json!({"verdict": "rejected", "text": "No tests", "round": 3, "done": DONE,
+        "delivery": "sent", "at": "2026-12-16T09:30:00Z", "by": "app"});
+    let mut owner = Owner::start("sent", &EXACT, board(3.into(), Value::Null, Some(DONE)));
+    // This window's own answer was lost; the Board then says what became of it.
+    owner.mode("The host did not confirm the command before its deadline.");
+    owner.write("No tests");
+    act(&mut owner.rt, &a("work-reject-send"), Action::Click);
+    owner.see("the lost answer", |n| {
+        !verdicts(n, "work-verdict").is_empty()
+    });
+    owner.board(board(4.into(), sent, Some(DONE)));
+    let nodes = owner.see("the sent rejection", |n| says(n, "Rejection sent"));
+    assert!(verdicts(&nodes, "work-verdict").is_empty());
+    // Forgetting the lost answer does not bring the controls back.
+    let dismiss = verdicts(&nodes, "work-verdict-dismiss")[0]["key"].clone();
+    act(&mut owner.rt, dismiss.as_str().unwrap(), Action::Click);
+    let nodes = tree(&owner.rt);
+    assert!(says(&nodes, "Rejection sent"));
+    for control in ["work-accept", "work-reject", "work-reject-send"] {
+        assert!(node(&nodes, &a(control)).is_none(), "{control}");
+    }
+    assert_eq!(owner.asked().len(), 1);
 }
 
 #[test]

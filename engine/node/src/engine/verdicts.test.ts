@@ -80,7 +80,9 @@ test("accept pins live selection but explicitly recorded work remains reviewable
   assert.equal(selected.expectedAvailability, "recorded");
   const accept = (expectation = selected) => verdictCommand(cfg, "accept", id, "reviewed",
     { callerBlock: "block:reviewer" }, expectation, () => []);
-  await assert.rejects(accept({ ...selected, expectedAvailability: "live" }), /availability changed/);
+  // `invalid_request` is what tells a client that nothing was recorded.
+  await assert.rejects(accept({ ...selected, expectedAvailability: "live" }), { code: "invalid_request", message: /availability changed/ });
+  await assert.rejects(accept({ ...selected, expectedCheckout: join(scratch, "other") }), { code: "invalid_request", message: /checkout changed/ });
   assert.equal(loadState(cfg).verdicts[id], undefined);
   assert.equal(await accept(), "accepted task: reviewed");
   assert.equal(await accept(), "accepted task: reviewed");
