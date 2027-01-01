@@ -1,9 +1,9 @@
 // The redesign's parts, each in every state, over the window backdrop: the app's copy of the Paper file's
 // Components page. It covers the whole window, above the current shell, so a part is judged on its own.
-import type { ReactNode } from "react";
-
 import { type ThemePreferenceMode, useTheme } from "../../hooks/useTheme";
 import { cn } from "../../lib/utils";
+import { GalleryControls } from "./GalleryControls";
+import { Sample, Section } from "./GalleryParts";
 import { ModelMark } from "./ModelMark";
 import { PixelSymbol } from "./PixelSymbol";
 import type { PixelKind, PixelStatus } from "./PixelSymbol.logic";
@@ -29,27 +29,6 @@ const STATUSES: { status: PixelStatus; name: string; note: string }[] = [
 const HARNESSES = ["claude", "codex", "opencode", "gemini"];
 const PULL_REQUESTS: PullRequestState[] = ["open", "failed", "ready", "merged"];
 
-function Section({ title, note, children }: { title: string; note: string; children: ReactNode }) {
-  return (
-    <section className="flex flex-col gap-(--space-pad) rounded-panel border border-line bg-surface p-5 shadow-[0_30px_80px_var(--color-shadow)] backdrop-blur-[40px]">
-      <header className="flex flex-col gap-1">
-        <h2 className="text-title font-medium text-text">{title}</h2>
-        <p className="text-fact text-quiet">{note}</p>
-      </header>
-      {children}
-    </section>
-  );
-}
-
-function Sample({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex items-center gap-(--space-gap)">
-      {children}
-      <span className="text-row text-body">{label}</span>
-    </div>
-  );
-}
-
 export function Gallery() {
   const { appearanceMode, setAppearanceMode } = useTheme();
   return (
@@ -58,7 +37,7 @@ export function Gallery() {
         <header className="flex flex-wrap items-end justify-between gap-(--space-pad)">
           <div className="flex flex-col gap-1">
             <h1 className="text-title font-medium text-text">Design gallery</h1>
-            <p className="text-fact text-quiet">The redesign's parts, bottom up. Marks first.</p>
+            <p className="text-fact text-quiet">The redesign's parts, bottom up: marks, then small controls.</p>
           </div>
           <div role="group" aria-label="Theme" className="flex gap-1 rounded-lg border border-line p-1">
             {MODES.map((mode) => (
@@ -128,6 +107,8 @@ export function Gallery() {
             </Sample>
           </div>
         </Section>
+
+        <GalleryControls />
       </div>
     </main>
   );
