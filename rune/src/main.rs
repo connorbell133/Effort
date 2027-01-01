@@ -12,6 +12,7 @@ mod engine;
 mod file_inspector;
 mod fixture;
 mod glass_chat_gallery;
+mod glass_chat_preview;
 mod glass_gallery;
 mod glass_panel_preview;
 mod glass_preview;
@@ -512,6 +513,36 @@ fn shell() -> AppSpec<Shell> {
             }),
             ("glass-chat", |s| {
                 s.gallery = Some(glass_gallery::Gallery::new(glass_gallery::Page::Chat))
+            }),
+            ("glass-chat-burst-working", |s| {
+                glass_chat_preview::show(s, glass_chat_preview::Scene::BurstWorking)
+            }),
+            ("glass-chat-running", |s| {
+                glass_chat_preview::show(s, glass_chat_preview::Scene::Running)
+            }),
+            ("glass-chat-steps", |s| {
+                glass_chat_preview::show(s, glass_chat_preview::Scene::Steps)
+            }),
+            ("glass-chat-finished-turn", |s| {
+                glass_chat_preview::show(s, glass_chat_preview::Scene::FinishedTurn)
+            }),
+            ("glass-chat-questions", |s| {
+                glass_chat_preview::show(s, glass_chat_preview::Scene::Questions)
+            }),
+            ("glass-chat-stopped-kept", |s| {
+                glass_chat_preview::show(s, glass_chat_preview::Scene::StoppedKept)
+            }),
+            ("glass-chat-low-context", |s| {
+                glass_chat_preview::show(s, glass_chat_preview::Scene::LowContext)
+            }),
+            ("glass-chat-slash-menu", |s| {
+                glass_chat_preview::show(s, glass_chat_preview::Scene::SlashMenu)
+            }),
+            ("glass-chat-file-menu", |s| {
+                glass_chat_preview::show(s, glass_chat_preview::Scene::FileMenu)
+            }),
+            ("glass-chat-just-started", |s| {
+                glass_chat_preview::show(s, glass_chat_preview::Scene::JustStarted)
             }),
         ],
         // The mono slot holds what `font-mono` resolves to in Chromium on a Mac; Settings →

@@ -130,7 +130,7 @@ fn extra(key: &str, words: &str, width: f32, sample: El, theme: &Theme) -> El {
 /// An activity row on sample words. `fold`: `""` for a row that does not open, `">"` closed,
 /// `"v"` open.
 #[allow(clippy::too_many_arguments)]
-fn activity(
+pub(crate) fn activity(
     key: &str,
     activity: Activity,
     label: &str,
@@ -189,7 +189,7 @@ fn picture(key: &str, size: ImageSize, theme: &Theme) -> El {
 
 /// The first `count` of Paper's five sample pictures, as a grid. `narrow`: in a chat too
 /// narrow for three to a row.
-fn grid(key: &str, count: usize, narrow: bool, theme: &Theme) -> El {
+pub(crate) fn grid(key: &str, count: usize, narrow: bool, theme: &Theme) -> El {
     const NAMES: [&str; 5] = [
         "cart-summary.png",
         "cart-empty.png",
@@ -341,9 +341,9 @@ fn chat_images(theme: &Theme) -> El {
     )
 }
 
-/// "Chat · turns, questions and menus", example 2: a running turn opened to its steps.
-fn activity_steps(theme: &Theme) -> El {
-    let diff = panel::diff_block(
+/// The edit Paper's diff block shows, as the chat draws it.
+pub(crate) fn sample_diff(theme: &Theme) -> El {
+    panel::diff_block(
         vec![
             panel::diff_line(None, Change::Removed, "return subtotal + tax;", theme),
             panel::diff_line(
@@ -360,7 +360,12 @@ fn activity_steps(theme: &Theme) -> El {
             ),
         ],
         theme,
-    );
+    )
+}
+
+/// "Chat · turns, questions and menus", example 2: a running turn's live line, opened, and the
+/// steps under it.
+pub(crate) fn running_turn(theme: &Theme) -> Vec<El> {
     let steps = col()
         .pl(tokens::INDENT)
         .child(activity(
@@ -393,7 +398,7 @@ fn activity_steps(theme: &Theme) -> El {
             false,
             theme,
         ))
-        .child(diff)
+        .child(sample_diff(theme))
         .child(activity(
             "step-edit-tax",
             Activity::Edit,
@@ -414,6 +419,22 @@ fn activity_steps(theme: &Theme) -> El {
             false,
             theme,
         ));
+    vec![
+        activity(
+            "live",
+            Activity::Edit,
+            "Editing",
+            "totals.ts · 6 steps so far",
+            ("", ""),
+            "v",
+            true,
+            theme,
+        ),
+        steps,
+    ]
+}
+
+fn activity_steps(theme: &Theme) -> El {
     extra(
         "steps",
         "Activity row: a running turn's live line, opened to its steps (States, \"Chat · turns, questions and menus\", 2)",
@@ -421,17 +442,7 @@ fn activity_steps(theme: &Theme) -> El {
         col()
             .px(tokens::INDENT)
             .pt(tokens::GAP)
-            .child(activity(
-                "live",
-                Activity::Edit,
-                "Editing",
-                "totals.ts · 6 steps so far",
-                ("", ""),
-                "v",
-                true,
-                theme,
-            ))
-            .child(steps),
+            .children(running_turn(theme)),
         theme,
     )
 }
@@ -557,7 +568,7 @@ fn pinned_question(theme: &Theme) -> El {
 
 /// "Chat · turns, questions and menus", example 4: one of several questions, joined to the
 /// composer under it, its answers without notes.
-fn stepped_question(theme: &Theme) -> El {
+pub(crate) fn stepped_question(theme: &Theme) -> El {
     let answer = |shortcut: &str, label: &str, picked| {
         chat::answer_row(
             button(&format!("g-stepped-{shortcut}"), label),

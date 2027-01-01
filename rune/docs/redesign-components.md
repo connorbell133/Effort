@@ -167,9 +167,9 @@ Chat:
   until this loads".
 - [ ] Engine stopped, empty chat: "The engine is not running" / "Nothing new shows here until it
   starts. Your draft is kept." "Start the engine". Composer: "Sends when the engine starts".
-- [ ] Engine stopped, chat kept: "The engine on this Mac stopped" / "This is the chat as of 3:10
+- [x] Engine stopped, chat kept: "The engine on this Mac stopped" / "This is the chat as of 3:10
   PM. Nothing new will show until it starts." Composer: "You can send again once the engine is
-  running."
+  running." Scene `glass-chat-stopped-kept`.
 - [ ] Host unreachable: "studio is not answering" / "Last heard from it at 2:41 PM. Effort keeps
   trying every 10 seconds." "Try now", "Hosts". Composer: "Sending is off: studio is unreachable".
 - [ ] Agent exited: "Exited" "code 1 at 3:02 PM" "Restart" "Terminal". Composer: "Sends after a
@@ -177,12 +177,16 @@ Chat:
 - [ ] Finished: "Finished" "2:31 PM, accepted" "Report".
 - [ ] Closed, read-only: "Closed" "Dec 28. Read-only." "Report", in place of the composer.
 - [ ] Shell running: "Running" "pnpm dev, localhost:5173" "Stop".
-- [ ] Just started: "Starting" "Its first step will show here".
-- [ ] Send failed: "Not sent: the host did not answer" "Retry" "Discard".
+- [x] Just started: "Starting" "Its first step will show here". Scene `glass-chat-just-started`.
+- [x] Send failed: "Not sent: the host did not answer" "Retry" "Discard". Drawn only on the
+  Components sheet: scene `glass-chat`.
 - [ ] Unconfirmed burst: "This Mac has not confirmed the burst totals-rounding" / "It may have
   started. Check Checkouts before you start it again." "Check again", "Dismiss".
-- [ ] Low context: "12% left" "Compact".
-- [ ] A running turn as one live line; opened to its steps; a finished turn opened.
+- [x] Low context: "12% left" "Compact". Scene `glass-chat-low-context`.
+- [x] A running turn as one live line; opened to its steps; a finished turn opened. Scenes
+  `glass-chat-running`, `glass-chat-steps`, `glass-chat-finished-turn`.
+- [x] Several questions waiting, and the slash and @ menus open. Scenes `glass-chat-questions`,
+  `glass-chat-slash-menu`, `glass-chat-file-menu`.
 - [ ] Images: one full width, two as halves, three per row; two per row in a narrow chat.
 
 Panel:
@@ -385,6 +389,7 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | EventRow | Components · chat, "Event row", all five rows at the same height, 619 by 232.5 | glass-chat |
 | ChatImage | Components · chat, "Activity row": the opened picture (593 by 296.5) and a cell of the two-image grid (292.5 wide with its name), bar for bar; the tile on "Agent text and user bubble", 120 square | glass-chat |
 | ImageGrid | Components · chat, "Activity row": one picture, two halves and five at three to a row, every cell at the same place, the group 619 by 1321; two to a row on States, "Chat · states", "Images at 360 px" | glass-chat |
+| ChatColumn | Screens, "Window · burst working", the chat, 876 by 1198, every row at the same height and within three points across; States, "Chat · turns, questions and menus", all nine, each 380 wide and the same height to the point (328, 392, 386, 434, 467, 230, 320, 320, 226) | glass-chat-burst-working, glass-chat-running, glass-chat-steps, glass-chat-finished-turn, glass-chat-questions, glass-chat-stopped-kept, glass-chat-low-context, glass-chat-slash-menu, glass-chat-file-menu, glass-chat-just-started |
 | ChatTopBar | Components · chat, "Chat top bar", both, 619 by 180.5, the names within two points and the buttons at the same place; with no effort and no terminal, and too narrow for the effort's name, on States, "Chat · states", "Team lead, new conversation" and "Host unreachable" | glass-chat |
 | Composer | Components · chat, "Composer", all five, 619 by 552.5, every part within a point; two queued, joined under a pin, with a reason under a notice, and low context at 338 wide on States, "Chat · turns, questions and menus", examples 1, 4, 5 and 6 | glass-chat |
 | CodeBlock | Components · chat, "Code block and day divider", both blocks and the divider at the same place, 619 by 212.5 | glass-chat |
@@ -439,9 +444,17 @@ One entry per Paper component, alphabetical.
   - On demand: the more menu and the filter field.
   - The filter and more icons are 22-point buttons over their 14-point icons, so they can be
     pressed and focused; nothing moves.
-- [ ] **ChatColumn**: the whole chat: top bar, timeline, composer area.
+- [x] **ChatColumn**: the whole chat: top bar, timeline, composer area.
   - States: framed or unframed; fixed height or fit; reading width (820).
   - Uses: ChatTopBar, UserBubble, AgentText, ActivityRow, Composer.
+  - The reading width is the token `READING_W`. The caller hands the timeline as its own pane,
+    so it can scroll; scrolling, and staying at the latest message, are not in Paper and stay
+    as Rune has them.
+  - The unframed chat has no fill of its own: the Window supplies it. Until the Window is
+    built the preview lays the glass tint and the chat tint flat behind it, so only the place
+    of each part was compared on Screens, not the colour behind them.
+  - A long detail is cut short a few points from where Paper cuts it (Paper cuts some at a
+    word, Rune at a letter).
 - [x] **ChatImage**: a picture in the chat.
   - States: size fit (full row), grid (share of a row), tile (120 square); file name present or
     absent.

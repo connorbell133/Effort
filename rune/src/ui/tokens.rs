@@ -183,6 +183,8 @@ pub const ICON_BUTTON: f32 = 22.0;
 pub const ICON_BUTTON_BLEED: f32 = (ICON_BUTTON - MARK) / 2.0;
 pub const SIDEBAR_W: f32 = 332.0;
 pub const PANEL_W: f32 = 380.0;
+/// The widest the chat's timeline and composer get: the reading width.
+pub const READING_W: f32 = 820.0;
 
 // Radii.
 pub const RADIUS_SMALL: f32 = 4.0;

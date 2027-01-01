@@ -24,6 +24,8 @@ pub enum Page {
     Rows,
     Panel,
     Chat,
+    /// One chat on sample data, as Paper's Screens or States page draws it.
+    ChatScene(crate::glass_chat_preview::Scene),
 }
 
 /// The gallery's page and what has been typed into its sample fields.
@@ -2360,6 +2362,9 @@ pub fn view(g: &Gallery, cx: &mut Cx<Shell>) -> El {
         Page::Rows => rows_page(g, &theme),
         Page::Panel => panel_page(g, &theme),
         Page::Chat => crate::glass_chat_gallery::page(g, &theme),
+        Page::ChatScene(scene) => {
+            return crate::glass_chat_preview::view(scene, g, [width, height], &theme);
+        }
     };
     // The panel and chat pages keep the margins of Paper's sheets, so the two pictures line up.
     let inset = match g.page {
