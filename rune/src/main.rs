@@ -11,6 +11,7 @@ mod dashboard;
 mod engine;
 mod file_inspector;
 mod fixture;
+mod glass_chat_gallery;
 mod glass_gallery;
 mod glass_panel_preview;
 mod glass_preview;
@@ -508,6 +509,9 @@ fn shell() -> AppSpec<Shell> {
             }),
             ("glass-controls", |s| {
                 s.gallery = Some(glass_gallery::Gallery::new(glass_gallery::Page::Controls))
+            }),
+            ("glass-chat", |s| {
+                s.gallery = Some(glass_gallery::Gallery::new(glass_gallery::Page::Chat))
             }),
         ],
         // The mono slot holds what `font-mono` resolves to in Chromium on a Mac; Settings →

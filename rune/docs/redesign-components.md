@@ -375,6 +375,7 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | Queued group | States, "Panel · orchestrator tabs", "Right panel · Checkouts, with a queue", 380 by 287, every line to the point | glass-panel-effort-checkouts-queued |
 | Orchestrator Notes | States, "Panel · orchestrator tabs", "Right panel · Notes and handoff", 380 by 305, every line within half a point | glass-panel-effort-notes |
 | Orchestrator Work | States, "Panel · orchestrator tabs", "Right panel · Work", 380 by 292, every line within half a point | glass-panel-effort-work |
+| StateLine | Components · chat, "State line", all five lines at the same height, 619 by 212.5 | glass-chat |
 
 ## Components
 
@@ -547,11 +548,13 @@ One entry per Paper component, alphabetical.
 
 ### S to Z
 
-- [ ] **StateLine**: one line with a block's state (symbol, word, detail) and up to two text actions.
+- [x] **StateLine**: one line with a block's state (symbol, word, detail) and up to two text actions.
   - States: kind burst, effort, lead; status running, asks, failed, unseen, waiting, idle (word is
     amber for asks, red for failed, green for unseen, else text); action present or absent; second
     action present or absent.
   - Uses: PixelSymbol.
+  - The sheet draws a burst's line only; an effort's and the Team lead's differ by the symbol.
+  - Not in Paper: an action brightens under the pointer, as every quiet control does.
 - [x] **TaskBlock**: label, task text and done condition for what a block was asked to do.
   - States: plain text or code (monospace); finish line present or absent.
   - No drawing places it as code: the shell's Details draws the same values as plain layers,

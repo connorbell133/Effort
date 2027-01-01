@@ -23,6 +23,7 @@ pub enum Page {
     Overlays,
     Rows,
     Panel,
+    Chat,
 }
 
 /// The gallery's page and what has been typed into its sample fields.
@@ -51,7 +52,7 @@ impl Gallery {
 }
 
 /// A sample button: everything a control needs, and a press that does nothing.
-fn button(key: &str, name: &str) -> El {
+pub(crate) fn button(key: &str, name: &str) -> El {
     row()
         .key(key.to_owned())
         .role("button")
@@ -2344,10 +2345,11 @@ pub fn view(g: &Gallery, cx: &mut Cx<Shell>) -> El {
         Page::Overlays => overlays_page(&theme),
         Page::Rows => rows_page(g, &theme),
         Page::Panel => panel_page(g, &theme),
+        Page::Chat => crate::glass_chat_gallery::page(g, &theme),
     };
-    // The panel page keeps the margins of Paper's sheet, so the two pictures line up.
+    // The panel and chat pages keep the margins of Paper's sheets, so the two pictures line up.
     let inset = match g.page {
-        Page::Panel => [80.0, 64.0, 60.0],
+        Page::Panel | Page::Chat => [80.0, 64.0, 60.0],
         _ => [tokens::INDENT; 3],
     };
     el().key("glass-gallery")
