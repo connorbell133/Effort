@@ -419,6 +419,11 @@ fn shell() -> AppSpec<Shell> {
                     glass_panel_preview::Scene::BurstVerdicts,
                 ))
             }),
+            ("glass-panel-effort-details", |s| {
+                s.glass = Some(glass_preview::Preview::panel(
+                    glass_panel_preview::Scene::EffortDetails,
+                ))
+            }),
             ("glass-panel-effort-checkouts", |s| {
                 s.glass = Some(glass_preview::Preview::panel(
                     glass_panel_preview::Scene::EffortCheckouts,

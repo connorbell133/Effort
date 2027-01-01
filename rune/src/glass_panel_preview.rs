@@ -7,7 +7,7 @@ use rune::{Cx, El, Tx, col, el, row, text};
 
 use crate::Shell;
 use crate::ui::marks::{PixelStatus, PullRequest};
-use crate::ui::panel::tabs::{self, ChangedFile, Changes, Checkouts, Lane};
+use crate::ui::panel::tabs::{self, ChangedFile, Changes, Checkouts, EffortDetails, Lane};
 use crate::ui::panel::{
     self, Change, ChangesSummary, CheckoutLane, FileChange, FileRow, Tab, Verdict, WorkRow,
     WorkTone,
@@ -26,6 +26,8 @@ pub enum Scene {
     BurstDetailsFailed,
     /// "Panel · Report, verdict states", without the reject reason form.
     BurstVerdicts,
+    /// "Panel · orchestrator tabs", "Right panel · Details, the orchestrator's own block".
+    EffortDetails,
     /// "Panel · orchestrator tabs", "Right panel · Checkouts".
     EffortCheckouts,
     /// "Panel · orchestrator tabs", "Right panel · Work".
@@ -248,6 +250,25 @@ fn effort_checkouts(theme: &Theme) -> Vec<El> {
     )
 }
 
+fn effort_details(theme: &Theme) -> Vec<El> {
+    tabs::effort_details(
+        EffortDetails {
+            state: "Waiting for your answer",
+            task: "Redesign the checkout: payment form, cart summary and gift cards. One writer \
+                   per checkout; check each report before it reaches me.",
+            facts: vec![
+                ("Ticket", "EFT-210 Checkout redesign", false),
+                ("Checkout", "checkout-redesign", true),
+                ("Model", "Claude, default · medium", false),
+                ("Started", "Today 1:50 PM", false),
+                ("Changes", "None", false),
+            ],
+            context: Some(("64% left", 0.64)),
+        },
+        theme,
+    )
+}
+
 fn effort_work(theme: &Theme) -> Vec<El> {
     // A pull request's row: its title, linked ticket, number, status and tone. The one that
     // needs you has a button.
@@ -379,6 +400,7 @@ pub fn view(scene: Scene, cx: &mut Cx<Shell>) -> El {
             strip(&CHANGES, "Changes", true, &theme),
             burst_changes_no_match(&theme),
         ),
+        Scene::EffortDetails => (effort_tabs("Details", &theme), effort_details(&theme)),
         Scene::EffortCheckouts => (effort_tabs("Checkouts", &theme), effort_checkouts(&theme)),
         Scene::EffortWork => (effort_tabs("Work", &theme), effort_work(&theme)),
     };
@@ -410,6 +432,7 @@ mod tests {
             (Scene::BurstChanges, 427.0),
             (Scene::BurstChangesNoMatch, 210.0),
             (Scene::BurstDetailsFailed, 166.0),
+            (Scene::EffortDetails, 320.5),
             (Scene::EffortCheckouts, 252.5),
             (Scene::EffortWork, 292.0),
         ] {

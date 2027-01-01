@@ -3,8 +3,10 @@
 
 mod changes;
 mod checkouts;
+mod effort_details;
 mod work;
 
 pub use changes::{ChangedFile, Changes, changes};
 pub use checkouts::{Checkouts, Lane, checkouts};
+pub use effort_details::{EffortDetails, effort_details};
 pub use work::work;

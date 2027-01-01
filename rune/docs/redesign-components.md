@@ -223,8 +223,9 @@ Burst panel:
 
 Orchestrator panel:
 
-- [ ] **Orchestrator Details**: waits for the Orchestrator task text. The rest is ticked: a
-  SectionHead, five DetailRows and a Meter.
+- [x] **Orchestrator Details**: a SectionHead ("Orchestrator" and what it is doing), the
+  Orchestrator task text, a DetailRow per fact and the context Meter.
+  - Not in Paper: an effort with no ticket, or whose context is low.
 - [x] **Orchestrator Checkouts**: a SectionHead that counts the checkouts, with "Show finished
   (2)" at its right, then a CheckoutLane per checkout, each agent a LaneAgent without its name.
   - The head's line is 18.5 tall in Rune and about 18.4 in Paper, which lines its two sizes of
@@ -332,6 +333,7 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | Reject reason form | States, "Panel · Report, verdict states", "After you press Reject…", 380 by 158, the words, the field and both buttons at the same place | glass-panel |
 | Changes filter field | States, "Panel · Changes, filter and more menu", "Filter open", the field's box, its text and its clear mark at the same place | glass-panel |
 | Burst Changes | States, "Panel · Changes", 380 by 427, every line at the same height; "Panel · other states", "Changes with a filter that matches nothing", 380 by 210 | glass-panel-burst-changes, glass-panel-burst-changes-no-match |
+| Orchestrator Details | States, "Panel · orchestrator tabs", "Right panel · Details, the orchestrator's own block", 380 by 320.5, every line within half a point | glass-panel-effort-details |
 | Orchestrator Checkouts | States, "Panel · orchestrator tabs", "Right panel · Checkouts", 380 by 252.5, every line within half a point | glass-panel-effort-checkouts |
 | Orchestrator Work | States, "Panel · orchestrator tabs", "Right panel · Work", 380 by 292, every line within half a point | glass-panel-effort-work |
 
