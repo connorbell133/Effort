@@ -294,6 +294,25 @@ test("a worktree add that fails removes only the branch it made, so the same nam
   }
 });
 
+test("a worktree add refused for a branch that differs only in case keeps that branch", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "effort-worktree-case-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, "Case"), "");
+  if (!existsSync(join(dir, "case"))) return t.skip("the temp folder's filesystem is case-sensitive");
+  const main = join(dir, "main"), path = join(dir, "fix");
+  const git = (...args: string[]) => execFileSync("git", ["-C", main, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
+  mkdirSync(main);
+  git("init", "-q");
+  git("commit", "-q", "--allow-empty", "-m", "base");
+  git("branch", "Fix");
+  const commit = git("rev-parse", "HEAD");
+  await assert.rejects(
+    withGitWorktreeAdd(main, { branch: "fix", commit, path }, () => { run("git", "-C", main, "worktree", "add", "-q", "-b", "fix", path, commit); }),
+    /already exists/,
+  );
+  assert.equal(git("for-each-ref", "--format=%(refname)", "refs/heads/Fix"), "refs/heads/Fix");
+});
+
 test("two efforts leasing at the same moment get different ports, and a port taken during the probe is skipped", () => {
   const home = mkdtempSync(join(tmpdir(), "effort-port-race-"));
   try {

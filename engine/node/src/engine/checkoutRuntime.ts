@@ -1,7 +1,7 @@
-import { withCommandDeadline } from "./commandDeadline.ts";
+import { commandTimeout, withCommandDeadline } from "./commandDeadline.ts";
 import { CHECKOUT_BOOTSTRAP_TIMEOUT_MS } from "../shared/advancedWorkflow.ts";
 // What a checkout needs to run: leased ports, service blocks, exclusive holds, and the bootstrap of a new worktree.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, globSync, lstatSync, mkdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { createServer } from "node:net";
@@ -79,7 +79,8 @@ export async function withGitWorktreeAdd(
   try {
     signal?.throwIfAborted();
     const ref = "refs/heads/" + branch;
-    const existed = run("git", "-C", repo, "for-each-ref", "--format=%(refname)", ref).trim();
+    // Looked up as `worktree add` does, so `Fix` counts as `fix` on a case-insensitive disk. Only a clear "no" (1) allows cleanup.
+    const existed = spawnSync("git", ["-C", repo, "show-ref", "-q", "--verify", ref], commandTimeout()).status !== 1;
     try {
       add();
     } catch (error) {
