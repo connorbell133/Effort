@@ -115,10 +115,14 @@ pub const MENU_MEDIUM: TextStyle = TextStyle::new(13.0, 500.0).lh(18.0);
 pub const MENU_SEMIBOLD: TextStyle = TextStyle::new(13.0, 600.0).lh(18.0);
 pub const MENU_ROW: TextStyle = TextStyle::new(13.0, 400.0).lh(20.0);
 pub const MENU_ROW_MONO: TextStyle = MENU_ROW.mono();
+/// A notice's paragraph, on a 19-point line.
+pub const MENU_LOOSE: TextStyle = TextStyle::new(13.0, 400.0).lh(19.0);
 pub const ROW: TextStyle = TextStyle::new(14.0, 400.0).lh(20.0);
 pub const ROW_SEMIBOLD: TextStyle = TextStyle::new(14.0, 600.0).lh(20.0);
 pub const ROW_TITLE: TextStyle = TextStyle::new(14.0, 400.0).lh(22.0);
 pub const EFFORT: TextStyle = TextStyle::new(15.0, 600.0).lh(20.0);
+/// A notice's title, on the title's 22-point line.
+pub const EFFORT_TITLE: TextStyle = TextStyle::new(15.0, 600.0).lh(22.0);
 pub const TITLE: TextStyle = TextStyle::new(16.0, 600.0).lh(22.0);
 
 /// How bright the unlit cells of a running pixel symbol are, as a share of `text`: Paper's

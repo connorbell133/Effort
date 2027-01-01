@@ -432,6 +432,76 @@ fn activity_steps(theme: &Theme) -> El {
     )
 }
 
+fn notices(theme: &Theme) -> El {
+    group(
+        "Notice",
+        "Every state that used to show a loading skeleton forever.",
+        vec![row().h(150.0).child(chat::notice(
+            None,
+            "The engine is not running",
+            "Nothing new shows here until it starts. Your draft is kept.",
+            Some((
+                button("g-notice-start", "Start the engine"),
+                "Start the engine",
+            )),
+            Some((button("g-notice-hosts", "Hosts"), "Hosts")),
+            theme,
+        ))],
+        theme,
+    )
+}
+
+/// A notice in the timeline of a 360-wide chat, `height` tall, as "Chat · states" draws two.
+fn notice_in_chat(key: &str, words: &str, height: f32, notice: El, theme: &Theme) -> El {
+    extra(
+        key,
+        words,
+        358.0,
+        col()
+            .h(height)
+            .px(tokens::INDENT)
+            .pt(tokens::GAP)
+            .child(notice),
+        theme,
+    )
+}
+
+fn notices_in_chat(theme: &Theme) -> Vec<El> {
+    vec![
+        notice_in_chat(
+            "notice-lead",
+            "Notice with a symbol and no button (States, \"Chat · states\", \"Team lead, new conversation\")",
+            354.0,
+            chat::notice(
+                Some(PixelKind::Lead),
+                "Ask the Team lead",
+                "It knows every effort in storefront and can start one for you.",
+                None,
+                None,
+                theme,
+            ),
+            theme,
+        ),
+        notice_in_chat(
+            "notice-one",
+            "Notice with one button (States, \"Chat · states\", \"Engine stopped\")",
+            319.0,
+            chat::notice(
+                None,
+                "The engine is not running",
+                "Nothing new shows here until it starts. Your draft is kept.",
+                Some((
+                    button("g-notice-one-start", "Start the engine"),
+                    "Start the engine",
+                )),
+                None,
+                theme,
+            ),
+            theme,
+        ),
+    ]
+}
+
 /// The three answers Paper's pinned question holds.
 fn answers(theme: &Theme) -> Vec<El> {
     let answer = |shortcut: &str, label: &str, note: &str, picked| {
@@ -640,7 +710,12 @@ pub fn page(_g: &Gallery, theme: &Theme) -> Vec<El> {
                         chat_images(theme),
                         narrow_images(theme),
                     ]))
-                    .child(column(vec![state_lines(theme), pinned_question(theme)])),
+                    .child(column(
+                        vec![state_lines(theme), pinned_question(theme), notices(theme)]
+                            .into_iter()
+                            .chain(notices_in_chat(theme))
+                            .collect(),
+                    )),
             ),
     ]
 }

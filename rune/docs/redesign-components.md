@@ -381,6 +381,7 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | ChatImage | Components · chat, "Activity row": the opened picture (593 by 296.5) and a cell of the two-image grid (292.5 wide with its name), bar for bar; the tile on "Agent text and user bubble", 120 square | glass-chat |
 | ImageGrid | Components · chat, "Activity row": one picture, two halves and five at three to a row, every cell at the same place, the group 619 by 1321; two to a row on States, "Chat · states", "Images at 360 px" | glass-chat |
 | CodeBlock | Components · chat, "Code block and day divider", both blocks and the divider at the same place, 619 by 212.5 | glass-chat |
+| Notice | Components · chat, "Notice" (two buttons), 619 by 200.5; States, "Chat · states", "Team lead, new conversation" (symbol, no button) and "Engine stopped" (one button), every line to the point | glass-chat |
 | UserBubble | Components · chat, "Agent text and user bubble", both bubbles, the tile and the not-sent line at the same place, 619 by 380.5 | glass-chat |
 | AgentText | Components · chat, "Agent text and user bubble", the line at the same place | glass-chat |
 | AnswerRow | Components · chat, "Pinned question and answer rows", the pin's three rows at the same place and 32 apart | glass-chat |
@@ -532,7 +533,7 @@ One entry per Paper component, alphabetical.
 - [x] **NoteRow**: a timestamped note, or the "Add a note…" field.
   - States: written note; empty field.
   - Not in Paper: the field while typing or focused.
-- [ ] **Notice**: a centred empty or blocked state.
+- [x] **Notice**: a centred empty or blocked state.
   - States: symbol none, burst, effort, lead; no button, one, or two.
   - Uses: PixelSymbol, AskButton.
 - [x] **PanelMessage**: a left-aligned load or error message in a panel.
