@@ -8,12 +8,13 @@ use rune::{Cx, El, TextEdit, Tx, col, el, row, text, text_input};
 use crate::Shell;
 use crate::ui::marks::{PixelStatus, PullRequest};
 use crate::ui::panel::tabs::{
-    self, ChangedFile, Changes, Checkouts, EffortDetails, Handoff, Lane, Notes,
+    self, BurstDetails, ChangedFile, Changes, Checkouts, EffortDetails, Handoff, Lane, Notes,
 };
 use crate::ui::panel::{
     self, Change, ChangesSummary, CheckoutLane, FileChange, FileRow, Tab, Verdict, WorkRow,
     WorkTone,
 };
+use crate::ui::sidebar::{self, RowKind, SidebarRow, SidebarRowParts};
 use crate::ui::surface;
 use crate::ui::tokens::{self, Theme};
 
@@ -24,6 +25,12 @@ pub enum Scene {
     BurstChanges,
     /// "Panel · other states", "Changes with a filter that matches nothing".
     BurstChangesNoMatch,
+    /// "Panel · Details, working burst".
+    BurstDetails,
+    /// "Panel · Details, merge waiting".
+    BurstDetailsMergeWaiting,
+    /// "Panel · Details, merged".
+    BurstDetailsMerged,
     /// "Panel · other states", "Details did not load".
     BurstDetailsFailed,
     /// "Panel · Report, verdict states", without the reject reason form.
@@ -110,6 +117,69 @@ fn file<'a>(
         button: button(&format!("file-{name}"), name),
         lines,
     }
+}
+
+/// A burst's Details: its task and finish line, its pull request with its status and tone,
+/// then whether it is the working burst, which alone has context and subagents to show.
+fn burst_details(
+    task: &str,
+    finish: &str,
+    pull_request: Option<(&str, &str, &str, &str, WorkTone)>,
+    working: bool,
+    theme: &Theme,
+) -> Vec<El> {
+    let work = pull_request.map(|(title, ticket, reference, status, tone)| {
+        let row = WorkRow {
+            pull_request: true,
+            title,
+            ticket: Some(ticket),
+            reference,
+            status,
+            tone,
+        };
+        let open = (tone == WorkTone::Needs).then(|| {
+            (
+                button("open-pull-request", "Open pull request"),
+                "Open pull request",
+            )
+        });
+        (row, open)
+    });
+    let subagent = sidebar::sidebar_row(
+        &SidebarRow {
+            kind: RowKind::Burst,
+            status: PixelStatus::Running,
+            name: "Explore checkout routes",
+            nested: false,
+            note: None,
+            owner: Some("Haiku 4.5"),
+            port: None,
+            pull_request: None,
+            harness: None,
+            selected: false,
+            lit: false,
+        },
+        SidebarRowParts {
+            open: button("subagent", "Explore checkout routes"),
+            fold: None,
+            menu: None,
+        },
+        theme,
+    );
+    tabs::burst_details(
+        BurstDetails {
+            task,
+            finish,
+            work: work.into_iter().collect(),
+            context: working.then_some(("62%", 0.62, false)),
+            subagents: working.then_some(subagent).into_iter().collect(),
+            finished: working.then(|| (button("finished", "3 finished"), "3 finished")),
+            setup: (button("setup", "Show the setup"), false),
+            started_by: "",
+            folder: "",
+        },
+        theme,
+    )
 }
 
 fn burst_changes(theme: &Theme) -> Vec<El> {
@@ -420,6 +490,10 @@ pub fn view(scene: Scene, fields: &Fields, cx: &mut Cx<Shell>) -> El {
     let (width, height) = cx.window_size();
     const DETAILS: [(&str, &str); 1] = [("Details", "")];
     const CHANGES: [(&str, &str); 2] = [("Details", ""), ("Changes", "4")];
+    const REPORT: [(&str, &str); 3] = [("Details", ""), ("Changes", "4"), ("Report", "")];
+    const GIFT_CARDS: &str =
+        "Let shoppers pay with a gift card at checkout, alone or with a card for the rest.";
+    const DONE_WHEN: &str = "Done when a pull request is open and tests pass";
     let (strip, lines) = match scene {
         Scene::BurstVerdicts => {
             return el()
@@ -437,6 +511,55 @@ pub fn view(scene: Scene, fields: &Fields, cx: &mut Cx<Shell>) -> El {
                 Some((button("retry", "Try again"), "Try again")),
                 &theme,
             )],
+        ),
+        Scene::BurstDetails => (
+            strip(&CHANGES, "Details", true, &theme),
+            burst_details(
+                "Show tax and shipping in the cart summary, with a totals reducer the payment \
+                 form can reuse. Keep the old summary behind checkout_v2.",
+                "Done when a pull request is open and tests and typecheck pass",
+                Some((
+                    "Show tax and shipping in the cart summary",
+                    "EFT-214",
+                    "#131",
+                    "Checks running",
+                    WorkTone::Plain,
+                )),
+                true,
+                &theme,
+            ),
+        ),
+        Scene::BurstDetailsMergeWaiting => (
+            strip(&REPORT, "Details", true, &theme),
+            burst_details(
+                GIFT_CARDS,
+                DONE_WHEN,
+                Some((
+                    "Add gift card redemption",
+                    "EFT-217",
+                    "#126",
+                    "Ready to merge",
+                    WorkTone::Needs,
+                )),
+                false,
+                &theme,
+            ),
+        ),
+        Scene::BurstDetailsMerged => (
+            strip(&REPORT, "Details", true, &theme),
+            burst_details(
+                GIFT_CARDS,
+                DONE_WHEN,
+                Some((
+                    "Add gift card redemption",
+                    "EFT-217",
+                    "#126",
+                    "Merged",
+                    WorkTone::Merged,
+                )),
+                false,
+                &theme,
+            ),
         ),
         Scene::BurstChanges => (
             strip(&CHANGES, "Changes", true, &theme),
@@ -476,6 +599,9 @@ mod tests {
     #[test]
     fn each_panel_is_the_size_paper_draws_it() {
         for (scene, height) in [
+            (Scene::BurstDetails, 524.5),
+            (Scene::BurstDetailsMergeWaiting, 336.0),
+            (Scene::BurstDetailsMerged, 302.0),
             (Scene::BurstChanges, 427.0),
             (Scene::BurstChangesNoMatch, 210.0),
             (Scene::BurstDetailsFailed, 166.0),

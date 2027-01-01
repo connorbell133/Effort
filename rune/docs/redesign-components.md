@@ -206,8 +206,13 @@ that needs an unticked component is not assembled: it waits for that component.
 
 Burst panel:
 
-- [ ] **Burst Details**: waits for TaskBlock, the Subagent list's "3 finished" fold and the Setup
-  fold. The merge-waiting, merged and just-started drawings wait for the same.
+- [x] **Burst Details**: a TaskBlock, then Work (a WorkRow each, 3 above and 1 below), Context
+  (a Meter, 6 above and 4 below), Subagents (the Subagent list) and Setup (the Setup fold),
+  each under a ZoneLabel. A section with nothing in it is left out.
+  - States: a working burst; a merge waiting (amber "Open pull request"); merged (purple).
+  - On the working burst every line sits half a point above Paper's but the subagent's row,
+    which is level with it; the other two drawings match to the point.
+  - Not in Paper: Setup open in a burst's panel, a burst with a ticket row, low context.
 - [x] **Burst Changes**: ChangesSummary, then a FileRow per file with its DiffLines under it while
   it is open, 6 above them and 10 below.
   - States: files; a filter that matches nothing (the summary without its counts, then a
@@ -336,6 +341,7 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | Loading placeholder | States, "Panel · other states", "Details while loading", all ten bars at the same place and size | glass-panel |
 | Reject reason form | States, "Panel · Report, verdict states", "After you press Reject…", 380 by 158, the words, the field and both buttons at the same place | glass-panel |
 | Changes filter field | States, "Panel · Changes, filter and more menu", "Filter open", the field's box, its text and its clear mark at the same place | glass-panel |
+| Burst Details | States, "Panel · Details, working burst" (380 by 524.5, every line within half a point), "Panel · Details, merge waiting" (380 by 336) and "Panel · Details, merged" (380 by 302), both to the point | glass-panel-burst-details, glass-panel-burst-details-merge-waiting, glass-panel-burst-details-merged |
 | Burst Changes | States, "Panel · Changes", 380 by 427, every line at the same height; "Panel · other states", "Changes with a filter that matches nothing", 380 by 210 | glass-panel-burst-changes, glass-panel-burst-changes-no-match |
 | Orchestrator Details | States, "Panel · orchestrator tabs", "Right panel · Details, the orchestrator's own block", 380 by 320.5, every line within half a point | glass-panel-effort-details |
 | Orchestrator Checkouts | States, "Panel · orchestrator tabs", "Right panel · Checkouts", 380 by 252.5, every line within half a point | glass-panel-effort-checkouts |

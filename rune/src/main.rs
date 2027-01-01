@@ -399,6 +399,21 @@ fn shell() -> AppSpec<Shell> {
                     glass_preview::Overlay::RowMenu("Mobile nav"),
                 ))
             }),
+            ("glass-panel-burst-details", |s| {
+                s.glass = Some(glass_preview::Preview::panel(
+                    glass_panel_preview::Scene::BurstDetails,
+                ))
+            }),
+            ("glass-panel-burst-details-merge-waiting", |s| {
+                s.glass = Some(glass_preview::Preview::panel(
+                    glass_panel_preview::Scene::BurstDetailsMergeWaiting,
+                ))
+            }),
+            ("glass-panel-burst-details-merged", |s| {
+                s.glass = Some(glass_preview::Preview::panel(
+                    glass_panel_preview::Scene::BurstDetailsMerged,
+                ))
+            }),
             ("glass-panel-burst-changes", |s| {
                 s.glass = Some(glass_preview::Preview::panel(
                     glass_panel_preview::Scene::BurstChanges,
