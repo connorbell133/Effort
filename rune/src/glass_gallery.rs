@@ -1908,8 +1908,8 @@ fn panel_page(g: &Gallery, theme: &Theme) -> Vec<El> {
                 "Subagents, then Setup closed",
                 vec![
                     controls::zone_label("Subagents", vec![], false, theme),
-                    panel::subagent_list(
-                        vec![sidebar::sidebar_row(
+                    panel::subagent_list(vec![
+                        sidebar::sidebar_row(
                             &SidebarRow {
                                 kind: RowKind::Burst,
                                 status: PixelStatus::Running,
@@ -1929,10 +1929,12 @@ fn panel_page(g: &Gallery, theme: &Theme) -> Vec<El> {
                                 menu: None,
                             },
                             theme,
-                        )],
-                        Some((button("g-subagents-finished", "3 finished"), "3 finished")),
-                        theme,
-                    ),
+                        ),
+                        crate::glass_panel_preview::finished_subagents(
+                            "g-subagents-finished",
+                            theme,
+                        ),
+                    ]),
                     panel::setup(
                         Some((button("g-setup-closed", "Show the setup"), false)),
                         "",

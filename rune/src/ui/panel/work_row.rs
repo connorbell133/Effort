@@ -43,10 +43,13 @@ pub fn work_row(says: &WorkRow, action: Option<(El, &str)>, theme: &Theme) -> El
             .child(fact(ticket, theme.quiet))
             .child(fact("·", theme.quiet).a11y_hidden());
     }
-    facts = facts
-        .child(fact(says.reference, theme.quiet))
-        .child(fact("·", theme.quiet).a11y_hidden())
-        .child(fact(says.status, color));
+    facts = facts.child(fact(says.reference, theme.quiet));
+    // A ticket with no status ends at its reference, with no dot after it.
+    if !says.status.is_empty() {
+        facts = facts
+            .child(fact("·", theme.quiet).a11y_hidden())
+            .child(fact(says.status, color));
+    }
     row()
         .px(tokens::PAD)
         .py(tokens::HALF_PAD)

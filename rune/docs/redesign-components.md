@@ -83,8 +83,8 @@ These are on the Components, States or Screens pages as plain layers. Each needs
   localhost:5173", "Stop"). A TaskBlock in code with the buttons 12 under the command.
   - Not in Paper: a shell with neither button.
 - [x] **Subagent list**: a row per subagent with its model ("Explore checkout routes", "Haiku
-  4.5") and a "3 finished" fold. The rows are SidebarRows, which the caller builds; the fold's
-  words start under their names.
+  4.5") and a "3 finished" fold. The rows are SidebarRows, which the caller builds; the fold
+  is a SidebarRow of the summary kind everywhere, as the maintainer decided.
   - Not in Paper: the list with its finished subagents showing.
 - [x] **Setup fold**: the "Setup" line that opens to Started by and Folder. A ZoneLabel with a
   fold chevron, then two DetailRows, 6 above them and 8 below.
@@ -262,8 +262,8 @@ Burst panel:
     goes: "Reject…" swaps the verdict line for the form, Cancel swaps it back, and the report
     stays above. `glass-panel-burst-report-rejecting` shows it, 380 by 738.5: the form's
     words, field and buttons sit as in Paper's drawing of the form, within half a point.
-  - Kept from the verdict line, and not decided: the hairline above it stays above the form,
-    so the form does not read as the report's last lines.
+  - The hairline above the verdict line stays above the form, as the maintainer decided, so
+    the form does not read as the report's last lines.
   - The verdict line alone in a panel, as "Panel · Report, verdict states" draws each of the
     six, is shown by `glass-panel-burst-verdicts` and matches: 69 tall with buttons, 61 without.
     The form's own panel is there too, after the fourth verdict as in Paper, 380 by 158.
@@ -323,16 +323,21 @@ Settle each from the newer drawing (Screens and States over the Components sheet
   plain layers.
 - "3 finished" under the subagents is a plain text layer on States ("Panel · Details, working
   burst"), though SidebarRow has a summary kind; on Screens ("Window · burst working") the
-  same line is a SidebarRow of that kind. Each scene is built as its own drawing has it.
+  same line is a SidebarRow of that kind. The maintainer decided it is the row everywhere;
+  both sit at the same place.
 - The sidebar's story is told twice. "Sidebar alone" has cart-summary asking, gift-cards ready
   to merge and a fifth effort, Pricing page. SampleSidebar, which every window uses and calls
   "the one set of sample data every screen shares", has gift-cards asking, payment-form ready
   to merge, cart-summary working and four efforts. `glass-sidebar` keeps the first and the
-  `glass-window-…` scenes the second.
+  `glass-window-…` scenes the second. The maintainer decided to leave both: they are sample
+  data, gone once the sidebar shows real efforts.
 - SampleSidebar lights the row that is open in the chat, but "Window · burst asks" opens
   gift-cards, which the sidebar draws as an ask card and not a row: nothing is lit there.
-- In "Window · burst asks" the panel's ticket row is given its state as the reference and no
-  status, so its facts end in a stray dot: "EFT-217 · In progress ·". Built as drawn.
+  The maintainer decided it stays as drawn: an open ask card gets no selected look.
+- In "Window · burst asks" the panel's ticket row had its state as the reference and no
+  status, so its facts ended in a stray dot: "EFT-217 · In progress ·". The maintainer
+  decided to drop the dot. Paper's row now has the key as its reference and the state as its
+  status, and a WorkRow with no status ends at its reference.
 - "Window · panel on Checkouts, and closed" puts two windows on one artboard, so the backdrop
   behind each is half of one twice as tall. The two scenes each show their half.
 - RowMenu's shadow is a raw colour, darker than the shadow token.
@@ -747,6 +752,9 @@ One entry per Paper component, alphabetical.
     the States drawings'), where focus goes when the panel closes (to the top bar's button),
     and what is behind the sidebar's fold line (the finished bursts and shells of "Sidebar
     alone"). Pressing a sidebar row lights it and leaves the chat as it is.
+  - Decided by the maintainer for the real app: the window fills the app's window with no
+    room around it, and a window too narrow for its three parts keeps what Rune does today,
+    checked when the window is wired.
   - Not built, because Paper draws none of it: a window too narrow for its three parts, the
     sidebar hidden, and the panel or sidebar sliding in or out.
 - [x] **WorkRow**: a pull request or ticket row with status and an optional action button.

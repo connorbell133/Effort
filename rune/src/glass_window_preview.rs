@@ -232,7 +232,6 @@ fn cart_summary(theme: &Theme) -> Vec<El> {
                 ),
                 subagent("finished", "3 finished", None, true, theme),
             ],
-            finished: None,
             setup: (samples::button("setup", "Show the setup"), false),
             started_by: "",
             folder: "",
@@ -248,21 +247,19 @@ fn gift_cards(theme: &Theme) -> Vec<El> {
             task: "Let customers pay with a gift card at checkout, and refund a gift card \
                    purchase.",
             finish: DONE_WHEN,
-            // As Paper draws it: the ticket's key, its state, and no status after them.
             work: vec![(
                 WorkRow {
                     pull_request: false,
                     title: "Add gift card redemption",
-                    ticket: Some("EFT-217"),
-                    reference: "In progress",
-                    status: "",
+                    ticket: None,
+                    reference: "EFT-217",
+                    status: "In progress",
                     tone: WorkTone::Plain,
                 },
                 None,
             )],
             context: Some(("88%", 0.88, true)),
             subagents: vec![],
-            finished: None,
             setup: (samples::button("setup", "Show the setup"), false),
             started_by: "",
             folder: "",

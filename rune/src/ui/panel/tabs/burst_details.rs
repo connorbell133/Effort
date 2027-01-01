@@ -14,11 +14,9 @@ pub struct BurstDetails<'a> {
     /// How much context it has used, such as "62%", that share from 0 to 1, and whether it is
     /// running out.
     pub context: Option<(&'a str, f32, bool)>,
-    /// A sidebar row for each subagent still working.
+    /// A sidebar row for each subagent still working, then the summary row that shows or hides
+    /// the finished ones, such as "3 finished".
     pub subagents: Vec<El>,
-    /// The words that show or hide the finished subagents, such as "3 finished", and their
-    /// button.
-    pub finished: Option<(El, &'a str)>,
     /// The Setup section's chevron, and whether its facts show.
     pub setup: (El, bool),
     pub started_by: &'a str,
@@ -52,9 +50,9 @@ pub fn burst_details(parts: BurstDetails, theme: &Theme) -> Vec<El> {
                 .child(controls::meter("Used", value, share, low, theme)),
         );
     }
-    if !parts.subagents.is_empty() || parts.finished.is_some() {
+    if !parts.subagents.is_empty() {
         lines.push(label("Subagents"));
-        lines.push(subagent_list(parts.subagents, parts.finished, theme));
+        lines.push(subagent_list(parts.subagents));
     }
     lines.push(setup(
         Some(parts.setup),

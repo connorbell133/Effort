@@ -224,11 +224,39 @@ fn burst_details(
             finish,
             work: work.into_iter().collect(),
             context: working.then_some(("62%", 0.62, false)),
-            subagents: working.then_some(subagent).into_iter().collect(),
-            finished: working.then(|| (button("finished", "3 finished"), "3 finished")),
+            subagents: if working {
+                vec![subagent, finished_subagents("finished", theme)]
+            } else {
+                vec![]
+            },
             setup: (button("setup", "Show the setup"), false),
             started_by: "",
             folder: "",
+        },
+        theme,
+    )
+}
+
+/// The summary row under a burst's working subagents, which shows or hides the finished ones.
+pub fn finished_subagents(key: &str, theme: &Theme) -> El {
+    sidebar::sidebar_row(
+        &SidebarRow {
+            kind: RowKind::Summary,
+            status: PixelStatus::Running,
+            name: "3 finished",
+            nested: false,
+            note: None,
+            owner: None,
+            port: None,
+            pull_request: None,
+            harness: None,
+            selected: false,
+            lit: false,
+        },
+        SidebarRowParts {
+            open: button(key, "3 finished"),
+            fold: None,
+            menu: None,
         },
         theme,
     )
