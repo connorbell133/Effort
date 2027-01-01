@@ -14,6 +14,7 @@ import { Route as DesignRouteImport } from './routes/design'
 import { Route as ChatIndexRouteImport } from './routes/_chat.index'
 import { Route as ChatNewRouteImport } from './routes/_chat.new'
 import { Route as ChatSettingsRouteImport } from './routes/_chat.settings'
+import { Route as DesignSidebarRouteImport } from './routes/design_.sidebar'
 import { Route as ChatProjectsProjectKeyRouteImport } from './routes/_chat.projects.$projectKey'
 import { Route as ChatSettingsIndexRouteImport } from './routes/_chat.settings.index'
 import { Route as ChatSettingsAgentsRouteImport } from './routes/_chat.settings.agents'
@@ -50,6 +51,11 @@ const ChatSettingsRoute = ChatSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
   getParentRoute: () => ChatRoute,
+} as any)
+const DesignSidebarRoute = DesignSidebarRouteImport.update({
+  id: '/design_/sidebar',
+  path: '/design/sidebar',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const ChatProjectsProjectKeyRoute = ChatProjectsProjectKeyRouteImport.update({
   id: '/projects/$projectKey',
@@ -118,6 +124,7 @@ export interface FileRoutesByFullPath {
   '/design': typeof DesignRoute
   '/new': typeof ChatNewRoute
   '/settings': typeof ChatSettingsRouteWithChildren
+  '/design/sidebar': typeof DesignSidebarRoute
   '/projects/$projectKey': typeof ChatProjectsProjectKeyRoute
   '/settings/agents': typeof ChatSettingsAgentsRoute
   '/settings/appearance': typeof ChatSettingsAppearanceRoute
@@ -134,6 +141,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/design': typeof DesignRoute
   '/new': typeof ChatNewRoute
+  '/design/sidebar': typeof DesignSidebarRoute
   '/': typeof ChatIndexRoute
   '/projects/$projectKey': typeof ChatProjectsProjectKeyRoute
   '/settings/agents': typeof ChatSettingsAgentsRoute
@@ -154,6 +162,7 @@ export interface FileRoutesById {
   '/design': typeof DesignRoute
   '/_chat/new': typeof ChatNewRoute
   '/_chat/settings': typeof ChatSettingsRouteWithChildren
+  '/design_/sidebar': typeof DesignSidebarRoute
   '/_chat/': typeof ChatIndexRoute
   '/_chat/projects/$projectKey': typeof ChatProjectsProjectKeyRoute
   '/_chat/settings/agents': typeof ChatSettingsAgentsRoute
@@ -175,6 +184,7 @@ export interface FileRouteTypes {
     | '/design'
     | '/new'
     | '/settings'
+    | '/design/sidebar'
     | '/projects/$projectKey'
     | '/settings/agents'
     | '/settings/appearance'
@@ -191,6 +201,7 @@ export interface FileRouteTypes {
   to:
     | '/design'
     | '/new'
+    | '/design/sidebar'
     | '/'
     | '/projects/$projectKey'
     | '/settings/agents'
@@ -210,6 +221,7 @@ export interface FileRouteTypes {
     | '/design'
     | '/_chat/new'
     | '/_chat/settings'
+    | '/design_/sidebar'
     | '/_chat/'
     | '/_chat/projects/$projectKey'
     | '/_chat/settings/agents'
@@ -228,6 +240,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   ChatRoute: typeof ChatRouteWithChildren
   DesignRoute: typeof DesignRoute
+  DesignSidebarRoute: typeof DesignSidebarRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -266,6 +279,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/settings'
       preLoaderRoute: typeof ChatSettingsRouteImport
       parentRoute: typeof ChatRoute
+    }
+    '/design_/sidebar': {
+      id: '/design_/sidebar'
+      path: '/design/sidebar'
+      fullPath: '/design/sidebar'
+      preLoaderRoute: typeof DesignSidebarRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/_chat/projects/$projectKey': {
       id: '/_chat/projects/$projectKey'
@@ -405,6 +425,7 @@ const ChatRouteWithChildren = ChatRoute._addFileChildren(ChatRouteChildren)
 const rootRouteChildren: RootRouteChildren = {
   ChatRoute: ChatRouteWithChildren,
   DesignRoute: DesignRoute,
+  DesignSidebarRoute: DesignSidebarRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

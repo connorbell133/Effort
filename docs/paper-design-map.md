@@ -22,6 +22,7 @@ Status words:
 - [Components: chat](#components-chat)
 - [Components: window and samples](#components-window-and-samples)
 - [Unused in Paper](#unused-in-paper)
+- [Still only in the old sidebar](#still-only-in-the-old-sidebar)
 
 ## What differs in kind
 
@@ -214,6 +215,29 @@ Read from the code on 2026-12-31; none of it was run.
 | Kept transcript | The chat store keeps the loaded messages in memory when a read fails and records the error (`lib/chat.ts`) | Nothing survives a page reload while the engine is stopped |
 | Usage limits | Codex only, from its session file. Claude is `limits: null`: Claude Code writes its limits to no file. Limits hang off a block's session, not an account read | A source for Claude's limits, and an account-level read for the footer ring |
 | Gateway spend | None | New: nothing in the engine, gateway or UI reads spend |
+
+## Still only in the old sidebar
+
+The new sidebar (`components/next/SidebarLive.tsx`, shown at `/design/sidebar`) reads the same portfolio and
+boards as the old one. These parts of the old sidebar are not in it yet. Each needs a home before step 10
+deletes the old one.
+
+| Old sidebar | Why it is not in the new one yet |
+|---|---|
+| Archived efforts, and the read-only chats of an effort whose session is gone | No drawing for them |
+| Add project, and starting a Team lead for a project that has none | Both use the lead recovery flow, which has old dialogs |
+| Sweep finished work and Archive effort, on an effort's menu | They use the old upkeep dialog |
+| Selecting several rows (cmd-click, shift-click, Select mode) and retiring them together | No drawing |
+| Retire finished, Mark all read | No drawing; the fold line replaced the section menu |
+| Show (Open, Working, Needs you, All) and Sort (Status, Recent, Name) | The design has one order and one filter, top-level bursts only, which is not saved yet |
+| Arrow keys from the search field through the rows, and Enter to open the first match | Not built |
+| "No matches" when a search finds nothing | Not built |
+| Make this an effort, for a plain Rex session | No drawing |
+| The host's name and connection dot on a project that is not on this Mac | No drawing for the picker's second line |
+| Toasts after copy, retire and stop | No new toast yet; a failure shows as a red line under the effort |
+| App update notice, sample data badge, back and forward buttons | Window chrome, step 9 |
+| Collapse button and resizing | Window, step 9 |
+| Voice on a reply, the usage ring and its popover | Dictation lives in an old component; usage needs engine work |
 
 ## Not checked
 - Component bodies: each "App today" cell comes from file names, exports and local component names.
