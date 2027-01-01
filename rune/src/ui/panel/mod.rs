@@ -16,6 +16,7 @@ mod section_head;
 mod setup;
 mod subagent_list;
 pub mod tabs;
+mod task_block;
 mod verdict_bar;
 mod work_row;
 
@@ -34,5 +35,6 @@ pub use panel_text::{handoff_text, task_text};
 pub use section_head::section_head;
 pub use setup::setup;
 pub use subagent_list::subagent_list;
+pub use task_block::task_block;
 pub use verdict_bar::{Verdict, verdict_bar};
 pub use work_row::{WorkRow, WorkTone, work_row};

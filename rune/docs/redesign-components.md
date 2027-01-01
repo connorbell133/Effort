@@ -309,6 +309,7 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | Handoff text | States, "Panel · orchestrator tabs", "Right panel · Notes and handoff", the head and both paragraphs within half a point | glass-panel |
 | Subagent list | States, "Panel · Details, working burst", Subagents, the label, the row and the fold at the same offsets | glass-panel |
 | Setup fold | States, "Panel · Details, working burst", Setup closed; "Panel · other states", "Details for a shell", Setup with its two facts, every line at the same height | glass-panel |
+| TaskBlock | States, "Panel · Details, working burst" (three lines, a two-line finish) and "Panel · other states", "Details for a burst that just started" and "Details for a shell" (code), every line at the same height | glass-panel |
 | Burst Changes | States, "Panel · Changes", 380 by 427, every line at the same height; "Panel · other states", "Changes with a filter that matches nothing", 380 by 210 | glass-panel-burst-changes, glass-panel-burst-changes-no-match |
 | Orchestrator Checkouts | States, "Panel · orchestrator tabs", "Right panel · Checkouts", 380 by 252.5, every line within half a point | glass-panel-effort-checkouts |
 | Orchestrator Work | States, "Panel · orchestrator tabs", "Right panel · Work", 380 by 292, every line within half a point | glass-panel-effort-work |
@@ -489,8 +490,10 @@ One entry per Paper component, alphabetical.
     amber for asks, red for failed, green for unseen, else text); action present or absent; second
     action present or absent.
   - Uses: PixelSymbol.
-- [ ] **TaskBlock**: label, task text and done condition for what a block was asked to do.
+- [x] **TaskBlock**: label, task text and done condition for what a block was asked to do.
   - States: plain text or code (monospace); finish line present or absent.
+  - No drawing places it as code: the shell's Details draws the same values as plain layers,
+    and the code state is compared with that.
 - [x] **SidebarRow**: one row of the sidebar's list.
   - States: kind burst, effort, lead, summary, shell; status running, asks, failed, unseen, waiting,
     idle; nested or not; note present or absent; owner present or absent (burst and shell only);

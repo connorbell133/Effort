@@ -1663,6 +1663,28 @@ fn panel_page(theme: &Theme) -> Vec<El> {
                     ),
                 ],
             ),
+            pane(
+                "Task block: a task with its finish line, without it, a command",
+                vec![
+                    panel::task_block(
+                        "Task",
+                        "Show tax and shipping in the cart summary, with a totals reducer the \
+                         payment form can reuse. Keep the old summary behind checkout_v2.",
+                        "Done when a pull request is open and tests and typecheck pass",
+                        false,
+                        theme,
+                    ),
+                    panel::task_block(
+                        "Orchestrator",
+                        "Add promo codes to checkout: one code per order, checked against the \
+                         promotions service.",
+                        "",
+                        false,
+                        theme,
+                    ),
+                    panel::task_block("Command", "pnpm dev --port 5173", "", true, theme),
+                ],
+            ),
         ]),
         column(vec![
             pane(
