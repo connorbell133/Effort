@@ -164,6 +164,8 @@ pub struct Changes {
     pub open: HashSet<String>,
     pub split: bool,
     pub wrap: bool,
+    /// The line that had focus when it was scrolled out of reach; its column holds focus for it.
+    parked: Option<String>,
     // Memo of paint ranges for the owner-supplied patch bytes, independent of selection.
     ink: patch_ink::Cache,
     filter_shown: bool,

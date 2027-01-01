@@ -99,7 +99,7 @@ A live window's workspace panel adds **Changes** after Bursts, as `ChatRightPane
 
 As in Effort, a Changes pick belongs to that worker: opening another worker returns to Session.
 
-It draws the renderer's source row (**Live files** / **Recorded @**), file count and totals, expand or collapse all, the include / exclude file filter, unified or split layout, line wrapping, and each file's hunks. Tab enters each diff column, the arrows move by line and Page Up and Page Down by hunk. Every line the engine sends is drawn; `truncated` is the engine's (3,000 lines of whole hunks a file).
+It draws the renderer's source row (**Live files** / **Recorded @**), file count and totals, expand or collapse all, the include / exclude file filter, unified or split layout, line wrapping, and each file's hunks. Tab enters each diff column, the arrows move by line and Page Up and Page Down by hunk. Every line the engine sends can be scrolled to; `truncated` is the engine's (3,000 lines of whole hunks a file). Only the rows near the viewport are built, so a frame costs the same however long the open files are. Keys and selection also reach the rows that are not built, and keys go on from a focused line that was scrolled away.
 
 **Jujutsu setup** opens the owning project dashboard by click or Return. The link requires a current diff that identifies the same project as the worker's effort on that host. Back returns to the worker and its draft.
 
@@ -107,7 +107,7 @@ Rune saves only the include and exclude patterns in `changes-filter.json` in the
 
 Return activates focused toolbar controls and file headers. The single-line filter fields accept comma-separated text and glob patterns. Clearing the last pattern leaves both fields open until you hide the filter or change workers.
 
-Remaining gaps include syntax and word highlighting, struck-through deleted filenames and windowing for large files.
+Remaining gaps include syntax and word highlighting and struck-through deleted filenames.
 
 ## Answer a worker
 

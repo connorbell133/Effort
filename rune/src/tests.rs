@@ -3887,6 +3887,7 @@ fn the_dashboard_shows_owners_and_binds_archive_to_its_preview() {
 mod approvals;
 mod attachments;
 mod burst_outcomes;
+mod changes_rows;
 mod closing;
 mod control_operability;
 mod conversation;
@@ -4131,11 +4132,17 @@ fn an_open_file_shows_every_line_the_engine_sent() {
         s.changes.open = ["whole", "cut"].map(String::from).into();
     });
     rt.frame(0.0);
-    let nodes = tree(&rt);
     for path in ["whole", "cut"] {
+        // Rows are built near the viewport, so the last one is scrolled to first.
         let last = format!("{}:0:all:2998", model::item_key("diff-line", &target, path));
-        assert!(node(&nodes, &last).is_some(), "{path} stops before its end");
+        rt.update(|_, tx| tx.scroll_key_to(last.clone(), 0.0));
+        rt.frame(0.0);
+        assert!(
+            node(&tree(&rt), &last).is_some(),
+            "{path} stops before its end"
+        );
     }
+    let nodes = tree(&rt);
     let note = |path| node(&nodes, &model::item_key("changes-truncated", &target, path));
     assert!(note("cut").is_some() && note("whole").is_none());
 }
