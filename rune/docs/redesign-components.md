@@ -138,7 +138,7 @@ Everything that shows only after a press, hover or keystroke, with its contents 
     Escape, a press outside or the button again.
 - [ ] **Slash menu**, above the composer while typing "/": a command and what it does per row.
 - [ ] **@ menu**, above the composer: a file name and its folder per row.
-- [ ] **Pinned question** (AskPin), above the composer while a block waits, with arrows when
+- [x] **Pinned question** (AskPin), above the composer while a block waits, with arrows when
   several wait.
 - **Reject reason form**, in the panel after "Reject…": ticked above, under "Drawn in Paper
   with no component".
@@ -384,6 +384,8 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | Notice | Components · chat, "Notice" (two buttons), 619 by 200.5; States, "Chat · states", "Team lead, new conversation" (symbol, no button) and "Engine stopped" (one button), every line to the point | glass-chat |
 | UserBubble | Components · chat, "Agent text and user bubble", both bubbles, the tile and the not-sent line at the same place, 619 by 380.5 | glass-chat |
 | AgentText | Components · chat, "Agent text and user bubble", the line at the same place | glass-chat |
+| AskPin | Components · chat, "Pinned question and answer rows", 619 by 276.5, every line to the point; with its stepper and joined to the composer on States, "Chat · turns, questions and menus", example 4 | glass-chat |
+| Pinned question | States, "Chat · turns, questions and menus", example 4: the pin 338 by 208, 12 under the timeline, stepper within half a point | glass-chat |
 | AnswerRow | Components · chat, "Pinned question and answer rows", the pin's three rows at the same place and 32 apart | glass-chat |
 | ActivityRow | Components · chat, "Activity row", every row at the same height; live, thinking and line counts on States, "Chat · turns, questions and menus", example 2, 378 by 226, each row within two points across | glass-chat |
 
@@ -412,10 +414,14 @@ One entry per Paper component, alphabetical.
     buttons, "Reply…" with VoiceButton, the reply field with VoiceButton, or only "Open").
   - Uses: PixelSymbol, ModelMark, AskButton.
   - Not in Paper, kept from Rune: the card's head is pressable and opens the conversation.
-- [ ] **AskPin**: the question pinned above the composer until answered.
+- [x] **AskPin**: the question pinned above the composer until answered.
   - States: kind burst, effort, lead; detail, code box, stepper ("1 of 3") and answers each present
     or absent; attached to the composer (flat bottom corners) or not.
   - Uses: PixelSymbol, AnswerRow. Icons: chevron left and right.
+  - Paper draws two: an effort's question with detail, code and answers, and a burst's with code,
+    stepper and answers, attached. The Team lead's kind and a pin with no code or no answers are
+    built from the component's code only.
+  - The stepper's arrows are 22-point buttons over their 14-point icons; nothing moves.
 - [ ] **CenterPanel**: frosted container for the centre of the window.
   - States: fixed height or fit to content.
 - [x] **ChangesSummary**: header of a changes list.

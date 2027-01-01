@@ -3,6 +3,7 @@
 mod activity_row;
 mod agent_text;
 mod answer_row;
+mod ask_pin;
 mod chat_image;
 mod code_block;
 mod day_divider;
@@ -15,6 +16,7 @@ mod user_bubble;
 pub use activity_row::{Activity, ActivityRow, activity_row};
 pub use agent_text::agent_text;
 pub use answer_row::answer_row;
+pub use ask_pin::{AskPin, Stepper, ask_pin};
 pub use chat_image::{ImageSize, chat_image};
 pub use code_block::code_block;
 pub use day_divider::day_divider;

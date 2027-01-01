@@ -6,7 +6,7 @@
 use rune::{El, col, el, row, text};
 
 use crate::glass_gallery::{Gallery, button};
-use crate::ui::chat::{self, Activity, ActivityRow, ImageSize, NotSent};
+use crate::ui::chat::{self, Activity, ActivityRow, AskPin, ImageSize, NotSent, Stepper};
 use crate::ui::marks::{PixelKind, PixelStatus};
 use crate::ui::panel::{self, Change};
 use crate::ui::surface;
@@ -535,13 +535,69 @@ fn pinned_question(theme: &Theme) -> El {
     group(
         "Pinned question and answer rows",
         "Stays above the composer until answered. The amber edge is the screen's one coloured thing.",
+        vec![chat::ask_pin(
+            AskPin {
+                kind: PixelKind::Effort,
+                title: "Run this command?",
+                detail: "The orchestrator wants to rebase gift-cards onto payment-form.",
+                code: "git -C ../gift-cards rebase payment-form",
+                stepper: None,
+                attached: false,
+            },
+            answers(theme),
+            theme,
+        )],
+        theme,
+    )
+}
+
+/// "Chat · turns, questions and menus", example 4: one of several questions, joined to the
+/// composer under it, its answers without notes.
+fn stepped_question(theme: &Theme) -> El {
+    let answer = |shortcut: &str, label: &str, picked| {
+        chat::answer_row(
+            button(&format!("g-stepped-{shortcut}"), label),
+            shortcut,
+            label,
+            "",
+            picked,
+            theme,
+        )
+    };
+    chat::ask_pin(
+        AskPin {
+            kind: PixelKind::Burst,
+            title: "cart-summary: run this command?",
+            detail: "",
+            code: "pnpm add decimal.js",
+            stepper: Some(Stepper {
+                previous: button("g-stepped-previous", "The question before"),
+                count: "1 of 3",
+                next: button("g-stepped-next", "The next question"),
+            }),
+            attached: true,
+        },
         vec![
-            col()
-                .key("g-chat-answers")
-                .mx(tokens::PAD)
-                .gap(2.0)
-                .children(answers(theme)),
+            answer("1", "Run it", true),
+            answer("2", "Always run pnpm add", false),
+            answer("Esc", "Don't run", false),
         ],
+        theme,
+    )
+}
+
+/// The foot of a 380-wide chat (378 inside its border), as the States page draws it: what sits
+/// above the composer.
+fn foot(key: &str, words: &str, parts: Vec<El>, theme: &Theme) -> El {
+    extra(
+        key,
+        words,
+        378.0,
+        col()
+            .px(tokens::INDENT)
+            .pt(tokens::PAD)
+            .pb(tokens::INDENT)
+            .children(parts),
         theme,
     )
 }
@@ -714,6 +770,12 @@ pub fn page(_g: &Gallery, theme: &Theme) -> Vec<El> {
                         vec![state_lines(theme), pinned_question(theme), notices(theme)]
                             .into_iter()
                             .chain(notices_in_chat(theme))
+                        .chain([foot(
+                            "foot-question",
+                            "Pinned question, one of several, joined to the composer (States, \"Chat · turns, questions and menus\", 4)",
+                            vec![stepped_question(theme)],
+                            theme,
+                        )])
                             .collect(),
                     )),
             ),
