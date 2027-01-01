@@ -378,6 +378,11 @@ fn shell() -> AppSpec<Shell> {
                     glass_preview::Overlay::RowMenu("dependency-bump"),
                 ))
             }),
+            ("glass-sidebar-filter", |s| {
+                s.glass = Some(glass_preview::Preview::showing(
+                    glass_preview::Overlay::Filter,
+                ))
+            }),
             ("glass-sidebar-effort-menu", |s| {
                 s.glass = Some(glass_preview::Preview::showing(
                     glass_preview::Overlay::RowMenu("Mobile nav"),

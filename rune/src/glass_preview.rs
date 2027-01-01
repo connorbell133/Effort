@@ -17,6 +17,8 @@ use crate::ui::{controls, surface};
 pub enum Overlay {
     /// The menu of the row with this name.
     RowMenu(&'static str),
+    /// The filter menu, from the Efforts label's filter button.
+    Filter,
 }
 
 /// What the person has done in the preview.
@@ -328,6 +330,65 @@ fn item(
     )
 }
 
+/// The filter menu, where Paper's "Sidebar · in use" draws it: beside the sidebar, half a pad
+/// from its edge, its top a gap above the Efforts label's line. None until both are laid out.
+fn filter_menu(p: &Preview, cx: &Cx<Shell>, theme: &Theme) -> Option<El> {
+    const OPENER: &str = "glass-filter";
+    const NOT_CONNECTED: &str = "Not connected in this preview.";
+    let (button, sidebar) = (cx.window_layout(OPENER)?, cx.window_layout("sidebar")?);
+    // The button is taller than the label's line and centred on it.
+    let top = button[1] + (tokens::ICON_BUTTON - tokens::SYMBOL) / 2.0 - tokens::GAP;
+    let beside = [
+        button[0],
+        top,
+        sidebar[0] + sidebar[2] - button[0],
+        button[3],
+    ];
+    let submenu = |label: &'static str, shortcut: &'static str| {
+        let says = Item {
+            label,
+            shortcut,
+            ..Item::default()
+        };
+        item(OPENER, says, NOT_CONNECTED, |_| {}, theme)
+    };
+    Some(menus::menu(
+        pane("glass-filter-popup", "menu", "Filter bursts", OPENER)
+            .anchored_rect(beside, Side::Right, Align::Start, tokens::HALF_PAD)
+            .anchored_scope(OPENER)
+            .anchored_round(),
+        MENU_W,
+        vec![
+            submenu("Show", "All  ›"),
+            submenu("Sort by", "Status  ›"),
+            menus::menu_divider(theme),
+            item(
+                OPENER,
+                Item {
+                    label: "Top-level bursts only",
+                    checked: p.top_level,
+                    ..Item::default()
+                },
+                "Shows only top-level bursts, or all of them.",
+                |p| p.top_level = !p.top_level,
+                theme,
+            ),
+            menus::menu_divider(theme),
+            item(
+                OPENER,
+                Item {
+                    label: "Reset to defaults",
+                    ..Item::default()
+                },
+                "Shows every burst again.",
+                |p| p.top_level = false,
+                theme,
+            ),
+        ],
+        theme,
+    ))
+}
+
 /// Paper's menu width, on the sidebar sheet and every screen.
 const MENU_W: f32 = 190.0;
 
@@ -615,17 +676,20 @@ fn tree(p: &Preview, theme: &Theme) -> Vec<El> {
         "Efforts",
         vec![
             controls::icon_button(
-                button(
-                    "glass-filter".into(),
-                    if p.top_level {
-                        "Filter bursts, set"
-                    } else {
-                        "Filter bursts"
-                    }
-                    .into(),
-                    "Shows only top-level bursts, or all of them.".into(),
-                )
-                .on_press(on(|p| p.top_level = !p.top_level)),
+                opener(
+                    p,
+                    Overlay::Filter,
+                    button(
+                        "glass-filter".into(),
+                        if p.top_level {
+                            "Filter bursts, set"
+                        } else {
+                            "Filter bursts"
+                        }
+                        .into(),
+                        "Opens the menu that chooses which bursts show and in what order.".into(),
+                    ),
+                ),
                 &crate::ui::marks::FILTER,
                 p.top_level,
                 theme,
@@ -760,8 +824,9 @@ pub fn view(p: &Preview, cx: &mut Cx<Shell>) -> El {
                 )),
         )
         // At the root, so nothing clips it.
-        .children(p.overlay.map(|overlay| match overlay {
-            Overlay::RowMenu(name) => row_menu(name, &theme),
+        .children(p.overlay.and_then(|overlay| match overlay {
+            Overlay::RowMenu(name) => Some(row_menu(name, &theme)),
+            Overlay::Filter => filter_menu(p, cx, &theme),
         }))
 }
 
@@ -770,7 +835,7 @@ mod tests {
     use rune::{Key, Runtime};
 
     use super::*;
-    use crate::tests::{press, window_sized};
+    use crate::tests::{press, rect, window_sized};
 
     fn preview() -> Runtime<Shell> {
         let mut rt = window_sized((760.0, 1040.0));
@@ -816,5 +881,30 @@ mod tests {
         assert!(drawn(&rt, "glass-menu:Archive effort…"), "an effort's menu");
         click(&mut rt, "glass-menu:Doctor");
         assert!(!drawn(&rt, "glass-row-menu-popup"), "picking closes it");
+    }
+
+    /// Paper's "Sidebar · in use": 6 right of the sidebar, its top 5 above the filter button's.
+    #[test]
+    fn the_filter_button_opens_the_filter_menu_beside_the_sidebar() {
+        opens_and_closes("glass-filter", "glass-filter-popup");
+        let mut rt = preview();
+        click(&mut rt, "glass-filter");
+        let (menu, button, sidebar) = (
+            rect(&rt, "glass-filter-popup"),
+            rect(&rt, "glass-filter"),
+            rect(&rt, "sidebar"),
+        );
+        assert_eq!(menu[0], sidebar[0] + sidebar[2] + 6.0);
+        assert_eq!(menu[1], button[1] - 5.0);
+        let top_level = |rt: &mut Runtime<Shell>| {
+            let mut set = false;
+            rt.update(|s, _| set = s.glass.as_ref().unwrap().top_level);
+            set
+        };
+        click(&mut rt, "glass-menu:Top-level bursts only");
+        assert!(top_level(&mut rt));
+        click(&mut rt, "glass-filter");
+        click(&mut rt, "glass-menu:Reset to defaults");
+        assert!(!top_level(&mut rt));
     }
 }

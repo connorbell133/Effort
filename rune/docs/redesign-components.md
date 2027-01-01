@@ -78,9 +78,12 @@ These are on the Components, States or Screens pages as plain layers. Each needs
 
 Everything that shows only after a press, hover or keystroke, with its contents as drawn.
 
-- [ ] **Filter menu**, from the Efforts filter button, beside the sidebar: "Show" "All ›"; "Sort
+- [x] **Filter menu**, from the Efforts filter button, beside the sidebar: "Show" "All ›"; "Sort
   by" "Status ›"; divider; "Top-level bursts only" (check mark); divider; "Reset to defaults".
+  It sits 6 right of the sidebar's edge, its top 8 above the Efforts label's line.
   - Not in Paper: the "Show" and "Sort by" submenus.
+  - Not in Paper, kept from Rune: Escape, a press outside or the button again closes it and
+    focus goes back to the button; the arrow keys move between items; picking an item closes it.
 - [x] **Burst and Team lead row menu**, from a row's more button: "Open in Rex", "Copy block id".
   - Not in Paper, kept from Rune: where it opens (under the more button, right edges in line, 4
     apart); Escape, a press outside or the button again closes it and focus goes back to the
@@ -223,6 +226,7 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | MenuItem | Components · sidebar, "Menus" and "Filter menu" | glass-overlays |
 | MenuDivider | Components · sidebar, "Filter menu" | glass-overlays |
 | Project picker rows | Components · sidebar, "Menus", project picker | glass-overlays |
+| Filter menu | States, "Sidebar · in use", "Filter menu, beside the sidebar", place and size to the point | glass-sidebar-filter |
 | Burst and Team lead row menu | Components · sidebar, "Menus", 190 by 74 (not drawn in place) | glass-sidebar-row-menu |
 | Effort row menu | States, "Panel · orchestrator tabs", "Sidebar · effort row menu", 220 by 177 (not drawn in place) | glass-sidebar-effort-menu |
 | MenuCaption | Old: components, "View menu example" (its only drawing) | glass-overlays |
