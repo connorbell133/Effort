@@ -1222,6 +1222,7 @@ impl Live {
                 | Update::RetireBatchBoard { .. }
                 | Update::BurstProfiles { .. }
                 | Update::BurstChecked { .. }
+                | Update::BurstCheckSaid { .. }
                 | Update::Diff { .. }
                 | Update::Config { .. }
                 | Update::ConfigChanged { .. }
