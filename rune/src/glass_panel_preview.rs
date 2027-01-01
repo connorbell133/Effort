@@ -8,7 +8,9 @@ use rune::{Cx, El, Tx, col, el, row};
 use crate::Shell;
 use crate::ui::marks::{PixelStatus, PullRequest};
 use crate::ui::panel::tabs::{self, ChangedFile, Changes, Checkouts, Lane};
-use crate::ui::panel::{self, Change, ChangesSummary, CheckoutLane, FileChange, FileRow, Tab};
+use crate::ui::panel::{
+    self, Change, ChangesSummary, CheckoutLane, FileChange, FileRow, Tab, WorkRow, WorkTone,
+};
 use crate::ui::surface;
 use crate::ui::tokens::{self, Theme};
 
@@ -21,6 +23,8 @@ pub enum Scene {
     BurstChangesNoMatch,
     /// "Panel · orchestrator tabs", "Right panel · Checkouts".
     EffortCheckouts,
+    /// "Panel · orchestrator tabs", "Right panel · Work".
+    EffortWork,
 }
 
 /// A sample button: everything a control needs, and a press that does nothing.
@@ -239,6 +243,61 @@ fn effort_checkouts(theme: &Theme) -> Vec<El> {
     )
 }
 
+fn effort_work(theme: &Theme) -> Vec<El> {
+    // A pull request's row: its title, linked ticket, number, status and tone. The one that
+    // needs you has a button.
+    let pull_request = |title: &'static str, ticket, reference, status, tone| {
+        let row = WorkRow {
+            pull_request: true,
+            title,
+            ticket: Some(ticket),
+            reference,
+            status,
+            tone,
+        };
+        let action = (tone == WorkTone::Needs).then(|| {
+            let open = button(&format!("open-{reference}"), "Open pull request");
+            (open, "Open pull request")
+        });
+        (row, action)
+    };
+    let ticket = WorkRow {
+        pull_request: false,
+        title: "Checkout redesign",
+        ticket: None,
+        reference: "EFT-210",
+        status: "1 done · 2 in review · 1 in progress",
+        tone: WorkTone::Plain,
+    };
+    tabs::work(
+        vec![
+            (ticket, None),
+            pull_request(
+                "Rebuild the payment form",
+                "EFT-212",
+                "#126",
+                "Ready to merge",
+                WorkTone::Needs,
+            ),
+            pull_request(
+                "Show tax and shipping in the cart summary",
+                "EFT-214",
+                "#131",
+                "Checks running",
+                WorkTone::Plain,
+            ),
+            pull_request(
+                "Order summary totals",
+                "EFT-211",
+                "#119",
+                "Merged",
+                WorkTone::Merged,
+            ),
+        ],
+        theme,
+    )
+}
+
 pub fn view(scene: Scene, cx: &mut Cx<Shell>) -> El {
     let theme = Theme::glass();
     let (width, height) = cx.window_size();
@@ -253,6 +312,7 @@ pub fn view(scene: Scene, cx: &mut Cx<Shell>) -> El {
             burst_changes_no_match(&theme),
         ),
         Scene::EffortCheckouts => (effort_tabs("Checkouts", &theme), effort_checkouts(&theme)),
+        Scene::EffortWork => (effort_tabs("Work", &theme), effort_work(&theme)),
     };
     let lines = std::iter::once(strip).chain(lines).collect();
     el().key("glass-panel-preview")
@@ -282,6 +342,7 @@ mod tests {
             (Scene::BurstChanges, 427.0),
             (Scene::BurstChangesNoMatch, 210.0),
             (Scene::EffortCheckouts, 252.5),
+            (Scene::EffortWork, 292.0),
         ] {
             let mut rt = window_sized((404.0, 700.0));
             rt.update(|s, _| s.glass = Some(Preview::panel(scene)));

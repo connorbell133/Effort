@@ -3,6 +3,8 @@
 
 mod changes;
 mod checkouts;
+mod work;
 
 pub use changes::{ChangedFile, Changes, changes};
 pub use checkouts::{Checkouts, Lane, checkouts};
+pub use work::work;
