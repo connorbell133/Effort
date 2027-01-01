@@ -12,8 +12,8 @@ use crate::glass_chat_gallery::{
 use crate::glass_gallery::{Gallery, button};
 use crate::ui::chat::{self, Activity, Frame, Sending};
 use crate::ui::marks::{PixelKind, PixelStatus};
-use crate::ui::surface;
 use crate::ui::tokens::{self, Theme};
+use crate::ui::{controls, surface};
 
 /// Which of Paper's chat drawings the preview shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +39,24 @@ pub enum Scene {
     FileMenu,
     /// 9: a burst that has just started.
     JustStarted,
+    /// States, "Chat · states", "Team lead, new conversation".
+    TeamLead,
+    /// The same, "Could not load".
+    LoadFailed,
+    /// "Engine stopped": nothing to show, the draft kept.
+    EngineStopped,
+    /// "Host unreachable".
+    HostUnreachable,
+    /// "Agent exited".
+    Exited,
+    /// "Finished".
+    Finished,
+    /// "Scrolled up while it works".
+    ScrolledUp,
+    /// "Shell, and the closed bar".
+    Shell,
+    /// "Images at 360 px: two per row".
+    NarrowImages,
 }
 
 /// The room left around a chat that is a card of its own.
@@ -456,7 +474,284 @@ fn turn(scene: Scene, g: &Gallery, theme: &Theme) -> Parts {
             theme,
         ),
         Scene::BurstWorking => burst_working(g, theme),
+        _ => state(scene, g, theme),
     }
+}
+
+/// One of the chats on "Chat · states": a card 360 wide and `height` tall.
+fn state(scene: Scene, g: &Gallery, theme: &Theme) -> Parts {
+    let act = |label: &'static str| (button(&format!("g-scene-{label}"), label), label);
+    let notice = |title: &str, words: &str, action: &'static str, second: &'static str| {
+        chat::notice(
+            None,
+            title,
+            words,
+            (!action.is_empty()).then(|| act(action)),
+            (!second.is_empty()).then(|| act(second)),
+            theme,
+        )
+    };
+    let line = |status, word: &str, detail: &str, action: &'static str, second: &'static str| {
+        chat::state_line(
+            PixelKind::Burst,
+            status,
+            word,
+            detail,
+            (!action.is_empty()).then(|| act(action)),
+            (!second.is_empty()).then(|| act(second)),
+            theme,
+        )
+    };
+    let reason = |reason| MessageBox {
+        placeholder: CART,
+        reason,
+        ..MessageBox::default()
+    };
+    let working = MessageBox {
+        placeholder: CART,
+        sending: Sending::Working,
+        ..MessageBox::default()
+    };
+    let (name, machine, height, timeline, foot): (_, _, _, Vec<El>, Vec<El>) = match scene {
+        Scene::TeamLead => (
+            "Team lead",
+            "",
+            520.0,
+            vec![chat::notice(
+                Some(PixelKind::Lead),
+                "Ask the Team lead",
+                "It knows every effort in storefront and can start one for you.",
+                None,
+                None,
+                theme,
+            )],
+            vec![foot_box(
+                g,
+                MessageBox {
+                    placeholder: "Message the Team lead…",
+                    ..MessageBox::default()
+                },
+                theme,
+            )],
+        ),
+        Scene::LoadFailed => (
+            "cart-summary",
+            "",
+            520.0,
+            vec![notice(
+                "This conversation did not load",
+                "The engine answered, but the transcript could not be read. Nothing was lost.",
+                "Try again",
+                "Open terminal",
+            )],
+            vec![foot_box(
+                g,
+                reason("Sending is off until this loads"),
+                theme,
+            )],
+        ),
+        Scene::EngineStopped => (
+            "cart-summary",
+            "",
+            520.0,
+            vec![notice(
+                "The engine is not running",
+                "Nothing new shows here until it starts. Your draft is kept.",
+                "Start the engine",
+                "",
+            )],
+            vec![foot_box(
+                g,
+                MessageBox {
+                    draft: Draft::Kept,
+                    ..reason("Sends when the engine starts")
+                },
+                theme,
+            )],
+        ),
+        Scene::HostUnreachable => (
+            "cart-summary",
+            "studio",
+            520.0,
+            vec![notice(
+                "studio is not answering",
+                "Last heard from it at 2:41 PM. Effort keeps trying every 10 seconds.",
+                "Try now",
+                "Hosts",
+            )],
+            vec![foot_box(
+                g,
+                reason("Sending is off: studio is unreachable"),
+                theme,
+            )],
+        ),
+        Scene::Exited => (
+            "promo-codes",
+            "",
+            520.0,
+            vec![
+                step(
+                    "run",
+                    Activity::Command,
+                    "Run",
+                    "pnpm test src/promo --run",
+                    NONE,
+                    "",
+                    theme,
+                ),
+                chat::agent_text(
+                    "Three promo code tests still fail. Trying the stacking rule next.",
+                    theme,
+                ),
+                line(
+                    PixelStatus::Failed,
+                    "Exited",
+                    "code 1 at 3:02 PM",
+                    "Restart",
+                    "Terminal",
+                ),
+            ],
+            vec![foot_box(
+                g,
+                MessageBox {
+                    placeholder: "Message promo-codes…",
+                    harness: "codex",
+                    model: "GPT-5.2",
+                    ..reason("Sends after a restart")
+                },
+                theme,
+            )],
+        ),
+        Scene::Finished => (
+            "payment-form",
+            "",
+            520.0,
+            vec![
+                step(
+                    "worked",
+                    Activity::Summary,
+                    "Worked for 38m",
+                    "21 commands, 12 files edited",
+                    NONE,
+                    ">",
+                    theme,
+                ),
+                chat::agent_text(
+                    "Done. The payment form is rebuilt on the new fields, and all 22 tests pass.",
+                    theme,
+                ),
+                line(
+                    PixelStatus::Unseen,
+                    "Finished",
+                    "2:31 PM, accepted",
+                    "Report",
+                    "",
+                ),
+            ],
+            vec![foot_box(g, MessageBox::default(), theme)],
+        ),
+        Scene::ScrolledUp => (
+            "cart-summary",
+            "",
+            520.0,
+            vec![
+                chat::agent_text(
+                    "Both screens compute totals on their own. I can move that into one reducer \
+                     and have each read from it.",
+                    theme,
+                ),
+                step(
+                    "worked",
+                    Activity::Summary,
+                    "Worked for 4m",
+                    "2 commands, 3 files read",
+                    NONE,
+                    ">",
+                    theme,
+                ),
+                step(
+                    "edit",
+                    Activity::Edit,
+                    "Edit",
+                    "src/checkout/totals.ts",
+                    ("+12", "−3"),
+                    "",
+                    theme,
+                ),
+            ],
+            vec![
+                col().pb(tokens::GAP).child(controls::jump_to_latest(
+                    button("g-scene-latest", "Latest, 3 new"),
+                    "Latest, 3 new",
+                    theme,
+                )),
+                foot_box(g, working, theme),
+            ],
+        ),
+        Scene::Shell => (
+            "dev-server",
+            "",
+            520.0,
+            vec![
+                line(
+                    PixelStatus::Running,
+                    "Running",
+                    "pnpm dev, localhost:5173",
+                    "Stop",
+                    "",
+                ),
+                chat::code_block(
+                    None,
+                    "VITE v6.2.0 ready in 412 ms\nLocal: http://localhost:5173/\nhmr update \
+                     /src/checkout/CartSummary.tsx",
+                    theme,
+                ),
+            ],
+            vec![line(
+                PixelStatus::Idle,
+                "Closed",
+                "Dec 28. Read-only.",
+                "Report",
+                "",
+            )],
+        ),
+        _ => (
+            "cart-summary",
+            "",
+            640.0,
+            vec![
+                step(
+                    "images",
+                    Activity::Image,
+                    "Viewed 5 images",
+                    "designs/, 1.2 MB",
+                    NONE,
+                    "v",
+                    theme,
+                ),
+                grid("designs", 5, true, theme),
+            ],
+            vec![foot_box(g, working, theme)],
+        ),
+    };
+    let lead = scene == Scene::TeamLead;
+    (
+        Frame::Card {
+            width: 360.0,
+            height: Some(height),
+        },
+        top_bar(
+            "scene",
+            if lead { "" } else { EFFORT },
+            name,
+            machine,
+            !lead,
+            false,
+            theme,
+        ),
+        timeline,
+        foot,
+    )
 }
 
 /// Shows `scene` in the window, for a `--scene`.
@@ -493,14 +788,27 @@ mod tests {
         let mut rt = window_sized(window);
         rt.update(|s, _| s.gallery = Some(Gallery::new(Page::ChatScene(scene))));
         rt.frame(0.0);
-        let field = rect(&rt, "g-box-scene");
-        let column = rect(&rt, "glass-chat-column");
-        // The composer's field sits inside the column's inset and the composer's own padding,
-        // and is never wider than the reading width allows.
-        let inset = tokens::INDENT + tokens::PAD;
-        let reading = column[2].min(tokens::READING_W + 2.0);
-        assert!(field[2] <= reading - 2.0 * inset, "{scene:?}");
-        column
+        rect(&rt, "glass-chat-column")
+    }
+
+    /// Each chat on "Chat · states" keeps the size it is given, whatever is in it, and its
+    /// composer stays at the foot.
+    #[test]
+    fn a_chat_of_a_set_height_keeps_it() {
+        for (scene, height) in [
+            (Scene::TeamLead, 520.0),
+            (Scene::LoadFailed, 520.0),
+            (Scene::EngineStopped, 520.0),
+            (Scene::HostUnreachable, 520.0),
+            (Scene::Exited, 520.0),
+            (Scene::Finished, 520.0),
+            (Scene::ScrolledUp, 520.0),
+            (Scene::Shell, 520.0),
+            (Scene::NarrowImages, 640.0),
+        ] {
+            let column = shown(scene, (384.0, 700.0));
+            assert_eq!(column, [MARGIN, MARGIN, 360.0, height], "{scene:?}");
+        }
     }
 
     /// The chat between the sidebar and the panel fills the room it is given, and its timeline

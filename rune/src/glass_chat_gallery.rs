@@ -514,6 +514,24 @@ fn notices_in_chat(theme: &Theme) -> Vec<El> {
             ),
             theme,
         ),
+        extra(
+            "notice-panel",
+            "Notice in the panel (States, \"Panel and chat · where the dashboard's parts went\", the unconfirmed burst)",
+            tokens::PANEL_W,
+            panel::glass_panel(
+                true,
+                vec![chat::notice(
+                    None,
+                    "This Mac has not confirmed the burst totals-rounding",
+                    "It may have started. Check Checkouts before you start it again.",
+                    Some((button("g-notice-check", "Check again"), "Check again")),
+                    Some((button("g-notice-dismiss", "Dismiss"), "Dismiss")),
+                    theme,
+                )],
+                theme,
+            ),
+            theme,
+        ),
     ]
 }
 
@@ -608,6 +626,7 @@ pub(crate) enum Draft {
     Typed,
     Slash,
     Mention,
+    Kept,
 }
 
 /// A sample composer's words. The default is Paper's: an idle, empty box on Claude.
@@ -651,6 +670,7 @@ pub(crate) fn message_box(g: &Gallery, key: &str, says: MessageBox, theme: &Them
         Draft::Typed => (&g.draft, |g| &mut g.draft),
         Draft::Slash => (&g.slash, |g| &mut g.slash),
         Draft::Mention => (&g.mention, |g| &mut g.mention),
+        Draft::Kept => (&g.kept, |g| &mut g.kept),
     };
     chat::composer(
         Composer {

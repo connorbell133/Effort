@@ -544,6 +544,33 @@ fn shell() -> AppSpec<Shell> {
             ("glass-chat-just-started", |s| {
                 glass_chat_preview::show(s, glass_chat_preview::Scene::JustStarted)
             }),
+            ("glass-chat-team-lead", |s| {
+                glass_chat_preview::show(s, glass_chat_preview::Scene::TeamLead)
+            }),
+            ("glass-chat-load-failed", |s| {
+                glass_chat_preview::show(s, glass_chat_preview::Scene::LoadFailed)
+            }),
+            ("glass-chat-engine-stopped", |s| {
+                glass_chat_preview::show(s, glass_chat_preview::Scene::EngineStopped)
+            }),
+            ("glass-chat-host-unreachable", |s| {
+                glass_chat_preview::show(s, glass_chat_preview::Scene::HostUnreachable)
+            }),
+            ("glass-chat-exited", |s| {
+                glass_chat_preview::show(s, glass_chat_preview::Scene::Exited)
+            }),
+            ("glass-chat-finished", |s| {
+                glass_chat_preview::show(s, glass_chat_preview::Scene::Finished)
+            }),
+            ("glass-chat-scrolled-up", |s| {
+                glass_chat_preview::show(s, glass_chat_preview::Scene::ScrolledUp)
+            }),
+            ("glass-chat-shell", |s| {
+                glass_chat_preview::show(s, glass_chat_preview::Scene::Shell)
+            }),
+            ("glass-chat-narrow-images", |s| {
+                glass_chat_preview::show(s, glass_chat_preview::Scene::NarrowImages)
+            }),
         ],
         // The mono slot holds what `font-mono` resolves to in Chromium on a Mac; Settings →
         // Appearance puts a typed family ahead of either.

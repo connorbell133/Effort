@@ -146,7 +146,7 @@ Everything that shows only after a press, hover or keystroke, with its contents 
   several wait.
 - **Reject reason form**, in the panel after "Reject…": ticked above, under "Drawn in Paper
   with no component".
-- [ ] **Jump to latest**, while scrolled up: "Latest, 3 new".
+- [x] **Jump to latest**, while scrolled up: "Latest, 3 new". Centred, 8 above the composer.
 - [ ] **Confirm dialog** and **hover card**: components exist, but neither is placed on a current
   page. Build the component; where it opens is not in Paper.
 - Not in Paper: model picker, effort-level picker, the composer's attach menu, the full-size image
@@ -160,34 +160,41 @@ Words are as drawn. Each is a state of a component above, listed so none is skip
 
 Chat:
 
-- [ ] New Team lead: "Ask the Team lead" / "It knows every effort in storefront and can start one
-  for you."
-- [ ] Load failed: "This conversation did not load" / "The engine answered, but the transcript
+- [x] New Team lead: "Ask the Team lead" / "It knows every effort in storefront and can start one
+  for you." Scene `glass-chat-team-lead`.
+- [x] Load failed: "This conversation did not load" / "The engine answered, but the transcript
   could not be read. Nothing was lost." "Try again", "Open terminal". Composer: "Sending is off
-  until this loads".
-- [ ] Engine stopped, empty chat: "The engine is not running" / "Nothing new shows here until it
+  until this loads". Scene `glass-chat-load-failed`.
+- [x] Engine stopped, empty chat: "The engine is not running" / "Nothing new shows here until it
   starts. Your draft is kept." "Start the engine". Composer: "Sends when the engine starts".
+  Scene `glass-chat-engine-stopped`.
 - [x] Engine stopped, chat kept: "The engine on this Mac stopped" / "This is the chat as of 3:10
   PM. Nothing new will show until it starts." Composer: "You can send again once the engine is
   running." Scene `glass-chat-stopped-kept`.
-- [ ] Host unreachable: "studio is not answering" / "Last heard from it at 2:41 PM. Effort keeps
+- [x] Host unreachable: "studio is not answering" / "Last heard from it at 2:41 PM. Effort keeps
   trying every 10 seconds." "Try now", "Hosts". Composer: "Sending is off: studio is unreachable".
-- [ ] Agent exited: "Exited" "code 1 at 3:02 PM" "Restart" "Terminal". Composer: "Sends after a
-  restart".
-- [ ] Finished: "Finished" "2:31 PM, accepted" "Report".
-- [ ] Closed, read-only: "Closed" "Dec 28. Read-only." "Report", in place of the composer.
-- [ ] Shell running: "Running" "pnpm dev, localhost:5173" "Stop".
+  Scene `glass-chat-host-unreachable`.
+- [x] Agent exited: "Exited" "code 1 at 3:02 PM" "Restart" "Terminal". Composer: "Sends after a
+  restart". Scene `glass-chat-exited`.
+- [x] Finished: "Finished" "2:31 PM, accepted" "Report". Scene `glass-chat-finished`.
+- [x] Closed, read-only: "Closed" "Dec 28. Read-only." "Report", in place of the composer. Scene
+  `glass-chat-shell`.
+- [x] Shell running: "Running" "pnpm dev, localhost:5173" "Stop". Scene `glass-chat-shell`.
 - [x] Just started: "Starting" "Its first step will show here". Scene `glass-chat-just-started`.
 - [x] Send failed: "Not sent: the host did not answer" "Retry" "Discard". Drawn only on the
   Components sheet: scene `glass-chat`.
-- [ ] Unconfirmed burst: "This Mac has not confirmed the burst totals-rounding" / "It may have
-  started. Check Checkouts before you start it again." "Check again", "Dismiss".
+- [x] Unconfirmed burst: "This Mac has not confirmed the burst totals-rounding" / "It may have
+  started. Check Checkouts before you start it again." "Check again", "Dismiss". Paper draws it
+  only as a Notice alone in a panel card (States, "Panel and chat · where the dashboard's parts
+  went"), 380 by 158, not in a chat: scene `glass-chat`. Where it shows in the window is not in
+  Paper.
 - [x] Low context: "12% left" "Compact". Scene `glass-chat-low-context`.
 - [x] A running turn as one live line; opened to its steps; a finished turn opened. Scenes
   `glass-chat-running`, `glass-chat-steps`, `glass-chat-finished-turn`.
 - [x] Several questions waiting, and the slash and @ menus open. Scenes `glass-chat-questions`,
   `glass-chat-slash-menu`, `glass-chat-file-menu`.
-- [ ] Images: one full width, two as halves, three per row; two per row in a narrow chat.
+- [x] Images: one full width, two as halves, three per row; two per row in a narrow chat. Scenes
+  `glass-chat` and `glass-chat-narrow-images`.
 
 Panel:
 
@@ -389,7 +396,7 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | EventRow | Components · chat, "Event row", all five rows at the same height, 619 by 232.5 | glass-chat |
 | ChatImage | Components · chat, "Activity row": the opened picture (593 by 296.5) and a cell of the two-image grid (292.5 wide with its name), bar for bar; the tile on "Agent text and user bubble", 120 square | glass-chat |
 | ImageGrid | Components · chat, "Activity row": one picture, two halves and five at three to a row, every cell at the same place, the group 619 by 1321; two to a row on States, "Chat · states", "Images at 360 px" | glass-chat |
-| ChatColumn | Screens, "Window · burst working", the chat, 876 by 1198, every row at the same height and within three points across; States, "Chat · turns, questions and menus", all nine, each 380 wide and the same height to the point (328, 392, 386, 434, 467, 230, 320, 320, 226) | glass-chat-burst-working, glass-chat-running, glass-chat-steps, glass-chat-finished-turn, glass-chat-questions, glass-chat-stopped-kept, glass-chat-low-context, glass-chat-slash-menu, glass-chat-file-menu, glass-chat-just-started |
+| ChatColumn | Screens, "Window · burst working", the chat, 876 by 1198, every row at the same height and within three points across; States, "Chat · turns, questions and menus", all nine, each 380 wide and the same height to the point (328, 392, 386, 434, 467, 230, 320, 320, 226); States, "Chat · states", all nine, each 360 by 520 (the images one 360 by 640), every line at the same height and within two points across | glass-chat-team-lead, glass-chat-load-failed, glass-chat-engine-stopped, glass-chat-host-unreachable, glass-chat-exited, glass-chat-finished, glass-chat-scrolled-up, glass-chat-shell, glass-chat-narrow-images, glass-chat-burst-working, glass-chat-running, glass-chat-steps, glass-chat-finished-turn, glass-chat-questions, glass-chat-stopped-kept, glass-chat-low-context, glass-chat-slash-menu, glass-chat-file-menu, glass-chat-just-started |
 | ChatTopBar | Components · chat, "Chat top bar", both, 619 by 180.5, the names within two points and the buttons at the same place; with no effort and no terminal, and too narrow for the effort's name, on States, "Chat · states", "Team lead, new conversation" and "Host unreachable" | glass-chat |
 | Composer | Components · chat, "Composer", all five, 619 by 552.5, every part within a point; two queued, joined under a pin, with a reason under a notice, and low context at 338 wide on States, "Chat · turns, questions and menus", examples 1, 4, 5 and 6 | glass-chat |
 | CodeBlock | Components · chat, "Code block and day divider", both blocks and the divider at the same place, 619 by 212.5 | glass-chat |
@@ -399,6 +406,7 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | AskPin | Components · chat, "Pinned question and answer rows", 619 by 276.5, every line to the point; with its stepper and joined to the composer on States, "Chat · turns, questions and menus", example 4 | glass-chat |
 | Slash menu | Components · chat, "Menu", 619 by 124.5; States, "Chat · turns, questions and menus", example 7, 378 by 224, each row within a point | glass-chat |
 | @ menu | States, "Chat · turns, questions and menus", example 8, 378 by 224, each row within a point | glass-chat |
+| Jump to latest | States, "Chat · states", "Scrolled up while it works": the button 122 by 28, centred, 8 above the composer, the whole chat 360 by 520 with every line at the same height | glass-chat-scrolled-up |
 | Pinned question | States, "Chat · turns, questions and menus", example 4: the pin 338 by 208, 12 under the timeline, stepper within half a point | glass-chat |
 | AnswerRow | Components · chat, "Pinned question and answer rows", the pin's three rows at the same place and 32 apart | glass-chat |
 | ActivityRow | Components · chat, "Activity row", every row at the same height; live, thinking and line counts on States, "Chat · turns, questions and menus", example 2, 378 by 226, each row within two points across | glass-chat |

@@ -42,6 +42,7 @@ pub struct Gallery {
     pub(crate) draft: TextEdit,
     pub(crate) slash: TextEdit,
     pub(crate) mention: TextEdit,
+    pub(crate) kept: TextEdit,
 }
 
 impl Gallery {
@@ -58,6 +59,7 @@ impl Gallery {
             draft: TextEdit::new("Keep the old summary behind checkout_v2"),
             slash: TextEdit::new("/"),
             mention: TextEdit::new("Look at @tot"),
+            kept: TextEdit::new("Also check the tax rounding"),
         }
     }
 }
