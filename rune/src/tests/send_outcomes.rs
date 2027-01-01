@@ -290,15 +290,43 @@ fn an_unconfirmed_send_says_why_and_dismissing_returns_its_text_to_that_worker_o
     assert_eq!(draft(&mut rt, "studio"), "");
     assert_eq!((hosts.sends("local"), hosts.sends("studio")), (1, 0));
 
-    // A composer that holds something keeps it.
+    // A composer that holds something keeps it, after the returned text, and the caret's place.
     rt.update(|s, tx| s.open(on("local"), tx));
     rt.frame(0.0);
     send(&mut rt, "Ship it");
     noticed(&mut rt, "the second failure");
     write(&mut rt, "local", "A newer thought");
+    rt.update(|s, _| s.drafts.get_mut(&on("local")).unwrap().set_caret(7));
     dismiss(&mut rt);
-    assert_eq!(draft(&mut rt, "local"), "A newer thought");
+    assert_eq!(draft(&mut rt, "local"), "Ship it\n\nA newer thought");
+    assert_eq!(
+        read(&mut rt, |s| s.drafts[&on("local")].focus),
+        "Ship it\n\nA newer".len()
+    );
     assert_eq!(hosts.sends("local"), 2);
+
+    // The same words typed again are not doubled.
+    send(&mut rt, "Ship it");
+    noticed(&mut rt, "the third failure");
+    write(&mut rt, "local", "Ship it");
+    dismiss(&mut rt);
+    assert_eq!(draft(&mut rt, "local"), "Ship it");
+    assert_eq!(hosts.sends("local"), 3);
+
+    // Files attached with nothing typed stay, and the text comes back alone.
+    send(&mut rt, "Ship it");
+    noticed(&mut rt, "the fourth failure");
+    let file = hosts.0.join("notes.txt");
+    std::fs::write(&file, "notes").unwrap();
+    let file = crate::integrations::attachments::Attachment::pick(1, file).unwrap();
+    rt.update(|s, _| {
+        s.attachments.insert(on("local"), vec![file]);
+    });
+    rt.frame(0.0);
+    assert_eq!(read(&mut rt, |s| s.attachments[&on("local")].len()), 1);
+    dismiss(&mut rt);
+    assert_eq!(draft(&mut rt, "local"), "Ship it");
+    assert_eq!(read(&mut rt, |s| s.attachments[&on("local")].len()), 1);
 }
 
 #[test]
