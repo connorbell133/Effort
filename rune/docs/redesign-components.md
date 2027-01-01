@@ -71,6 +71,8 @@ These are on the Components, States or Screens pages as plain layers. Each needs
 - [ ] **Setup fold**: the "Setup" line that opens to Started by and Folder.
 - [ ] **Handoff text**: the handoff body under the Notes tab's "Handoff" head, with "Copy" and
   "Rewrite".
+- [ ] **Orchestrator task text**: the paragraph under the Details tab's "Orchestrator" head that
+  says what the effort is for. Drawn like a paragraph of the Handoff text, with 8 under it.
 - [ ] **Decision line**: "You answered gift-cards", "Store credit now · 2:14 PM".
 - [ ] **Queued group**: the "Queued 2" group in Checkouts ("After cart-summary").
 
@@ -154,7 +156,7 @@ Chat:
 Panel:
 
 - [ ] Loading: skeleton bars.
-- [ ] Did not load: "Details for cart-summary did not load" / "Check that the Effort engine is
+- [x] Did not load: "Details for cart-summary did not load" / "Check that the Effort engine is
   running, then try again." "Try again".
 - [x] Filter matches nothing: "0 of 4 files" / "No changed file matches “README”" / "The filter
   looks at file names and folders." "Clear filter".
@@ -190,10 +192,17 @@ Burst panel:
     PanelMessage).
   - Not done: the more menu and the filter field, which are unticked.
 - [ ] **Burst Report**: waits for the Report body. The Reject reason form waits too.
+  - The verdict line alone in a panel, as "Panel · Report, verdict states" draws each of the
+    six, is shown by `glass-panel-burst-verdicts` and matches: 69 tall with buttons, 61 without.
+- A tab that did not load ("Details did not load": the tab strip, then a PanelMessage) is shown
+  by `glass-panel-burst-details-failed` and matches, 380 by 166. It needs no assembly of its own.
+- Not done, each waiting for an unticked item: a tab while loading (Loading placeholder), a
+  shell's Details (Shell details), a burst that just started (TaskBlock, Setup fold).
 
 Orchestrator panel:
 
-- [ ] **Orchestrator Details**
+- [ ] **Orchestrator Details**: waits for the Orchestrator task text. The rest is ticked: a
+  SectionHead, five DetailRows and a Meter.
 - [x] **Orchestrator Checkouts**: a SectionHead that counts the checkouts, with "Show finished
   (2)" at its right, then a CheckoutLane per checkout, each agent a LaneAgent without its name.
   - The head's line is 18.5 tall in Rune and about 18.4 in Paper, which lines its two sizes of
@@ -205,7 +214,8 @@ Orchestrator panel:
   - Not in Paper: an effort with no ticket or no pull requests. The stale line ("GitHub did not
     answer", "Data is 40m old", "Try again") is drawn as a SectionHead on "Panel and chat · where
     the dashboard's parts went" and is not assembled here.
-- [ ] **Orchestrator Notes**
+- [ ] **Orchestrator Notes**: waits for the Handoff text. The rest is ticked: the note field (8
+  above and below it, inset 12), two NoteRows and a SectionHead with "Copy · Rewrite".
 
 ## Where Paper disagrees with itself
 
@@ -283,11 +293,11 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | FileRow | Components · panel, "File row", all three rows at the same offsets | glass-panel |
 | DiffLine | Components · panel, "Diff line", all three lines at the same offsets; plain on Components · chat, "Diff block" | glass-panel |
 | DiffBlock | Components · chat, "Diff block", same width, height and lines | glass-panel |
-| VerdictBar | Components · panel, "Verdict bar", all six bars at the same offsets | glass-panel |
+| VerdictBar | Components · panel, "Verdict bar", all six bars at the same offsets; each alone in a panel on States, "Panel · Report, verdict states" | glass-panel, glass-panel-burst-verdicts |
 | LaneAgent | States, "Panel · orchestrator tabs", Checkouts, symbol alone; named on Archive, "Not chosen · dashboard option A" (its only drawing with names) | glass-panel |
 | CheckoutLane | States, "Panel · orchestrator tabs", Checkouts, all five lanes at the same offsets; queued lanes on States, "Panel and chat · where the dashboard's parts went" | glass-panel |
 | ChangesSummary | States, "Panel · Changes", "Panel · Changes, filter and more menu" (more open) and "Panel · other states" (filter on, no more button), each panel line for line | glass-panel |
-| PanelMessage | States, "Panel · other states", "Details did not load" and "Changes with a filter that matches nothing" | glass-panel |
+| PanelMessage | States, "Panel · other states", "Details did not load" and "Changes with a filter that matches nothing" | glass-panel, glass-panel-burst-details-failed |
 | GlassPanel | Components · panel, every group's panel, and the Changes, Checkouts and Work panels on States: same width, same height, lines at the same inset | glass-panel |
 | Burst Changes | States, "Panel · Changes", 380 by 427, every line at the same height; "Panel · other states", "Changes with a filter that matches nothing", 380 by 210 | glass-panel-burst-changes, glass-panel-burst-changes-no-match |
 | Orchestrator Checkouts | States, "Panel · orchestrator tabs", "Right panel · Checkouts", 380 by 252.5, every line within half a point | glass-panel-effort-checkouts |

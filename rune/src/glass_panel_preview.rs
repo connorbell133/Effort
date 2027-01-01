@@ -3,13 +3,14 @@
 //! Nothing here is connected: a press does nothing. This file is scaffolding and goes when the
 //! real panel is rebuilt from `ui/panel/tabs`.
 
-use rune::{Cx, El, Tx, col, el, row};
+use rune::{Cx, El, Tx, col, el, row, text};
 
 use crate::Shell;
 use crate::ui::marks::{PixelStatus, PullRequest};
 use crate::ui::panel::tabs::{self, ChangedFile, Changes, Checkouts, Lane};
 use crate::ui::panel::{
-    self, Change, ChangesSummary, CheckoutLane, FileChange, FileRow, Tab, WorkRow, WorkTone,
+    self, Change, ChangesSummary, CheckoutLane, FileChange, FileRow, Tab, Verdict, WorkRow,
+    WorkTone,
 };
 use crate::ui::surface;
 use crate::ui::tokens::{self, Theme};
@@ -21,6 +22,10 @@ pub enum Scene {
     BurstChanges,
     /// "Panel · other states", "Changes with a filter that matches nothing".
     BurstChangesNoMatch,
+    /// "Panel · other states", "Details did not load".
+    BurstDetailsFailed,
+    /// "Panel · Report, verdict states", without the reject reason form.
+    BurstVerdicts,
     /// "Panel · orchestrator tabs", "Right panel · Checkouts".
     EffortCheckouts,
     /// "Panel · orchestrator tabs", "Right panel · Work".
@@ -298,11 +303,74 @@ fn effort_work(theme: &Theme) -> Vec<El> {
     )
 }
 
+/// Paper's "Panel · Report, verdict states": a captioned panel for each verdict, at the
+/// artboard's own margins. Its "After you press Reject…" panel is left out: the reject reason
+/// form is not built.
+fn verdicts(theme: &Theme) -> El {
+    let states = [
+        (Verdict::Waiting, "Orchestrator has not judged yet", ""),
+        (Verdict::Accepted, "Orchestrator accepted", ""),
+        (
+            Verdict::Rejected,
+            "Orchestrator rejected",
+            "refund tests are missing",
+        ),
+        (
+            Verdict::Unreviewed,
+            "No orchestrator, a Team lead burst",
+            "",
+        ),
+        (Verdict::YouAccepted, "You accepted", ""),
+        (
+            Verdict::YouRejected,
+            "You rejected",
+            "refunds are not covered by tests",
+        ),
+    ];
+    let panels = states.into_iter().map(|(state, caption, reason)| {
+        let bar = panel::verdict_bar(
+            state,
+            reason,
+            button(&format!("accept-{state:?}"), "Accept"),
+            button(&format!("reject-{state:?}"), "Reject"),
+            theme,
+        );
+        col()
+            .gap(tokens::GAP)
+            .child(text(caption).font(tokens::MENU).color(theme.text))
+            .child(panel::glass_panel(true, vec![bar], theme).key(format!("glass-panel-{state:?}")))
+    });
+    col()
+        .px(80.0)
+        .pt(64.0)
+        .gap(28.0)
+        .items_start()
+        .children(panels)
+}
+
 pub fn view(scene: Scene, cx: &mut Cx<Shell>) -> El {
     let theme = Theme::glass();
     let (width, height) = cx.window_size();
+    const DETAILS: [(&str, &str); 1] = [("Details", "")];
     const CHANGES: [(&str, &str); 2] = [("Details", ""), ("Changes", "4")];
     let (strip, lines) = match scene {
+        Scene::BurstVerdicts => {
+            return el()
+                .key("glass-panel-preview")
+                .w_full()
+                .h_full()
+                .child(surface::backdrop(&theme, [width, height]))
+                .child(verdicts(&theme));
+        }
+        Scene::BurstDetailsFailed => (
+            strip(&DETAILS, "Details", true, &theme),
+            vec![panel::panel_message(
+                "Details for cart-summary did not load",
+                "Check that the Effort engine is running, then try again.",
+                Some((button("retry", "Try again"), "Try again")),
+                &theme,
+            )],
+        ),
         Scene::BurstChanges => (
             strip(&CHANGES, "Changes", true, &theme),
             burst_changes(&theme),
@@ -341,6 +409,7 @@ mod tests {
         for (scene, height) in [
             (Scene::BurstChanges, 427.0),
             (Scene::BurstChangesNoMatch, 210.0),
+            (Scene::BurstDetailsFailed, 166.0),
             (Scene::EffortCheckouts, 252.5),
             (Scene::EffortWork, 292.0),
         ] {
