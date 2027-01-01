@@ -3,10 +3,11 @@
 //! Nothing here is connected: a press does nothing. This file is scaffolding and goes when the
 //! real panel is rebuilt from `ui/panel/tabs`.
 
-use rune::{Cx, El, TextEdit, Tx, col, el, row, text, text_input};
+use rune::{Align, Cx, El, Side, TextEdit, Tx, col, el, row, text, text_input};
 
 use crate::Shell;
 use crate::ui::marks::{PixelStatus, PullRequest};
+use crate::ui::menus::{self, Item};
 use crate::ui::panel::tabs::{
     self, BurstDetails, ChangedFile, Changes, Checkouts, EffortDetails, Handoff, Lane, Notes,
     Report,
@@ -26,6 +27,10 @@ pub enum Scene {
     BurstChanges,
     /// "Panel · other states", "Changes with a filter that matches nothing".
     BurstChangesNoMatch,
+    /// "Panel · Changes, filter and more menu", "Filter open".
+    BurstChangesFilter,
+    /// "Panel · Changes, filter and more menu", "More menu open".
+    BurstChangesMore,
     /// "Panel · Report".
     BurstReport,
     /// "Panel · Details, working burst".
@@ -58,6 +63,7 @@ pub enum Scene {
 pub struct Fields {
     note: TextEdit,
     reason: TextEdit,
+    filter: TextEdit,
 }
 
 impl Default for Fields {
@@ -65,6 +71,7 @@ impl Default for Fields {
         Fields {
             note: TextEdit::default(),
             reason: TextEdit::new("Refunds to a gift card are not covered by tests"),
+            filter: TextEdit::new("totals"),
         }
     }
 }
@@ -200,24 +207,31 @@ fn burst_details(
     )
 }
 
-fn burst_changes(theme: &Theme) -> Vec<El> {
-    let files = vec![
+/// A burst's Changes. `filter`: the filter field is open on "totals", and only the files it
+/// matches show. `menu`: the more menu is open. With neither, the first file's diff is open.
+fn burst_changes(filter: Option<&Fields>, menu: bool, theme: &Theme) -> Vec<El> {
+    let diff = if filter.is_some() || menu {
+        vec![]
+    } else {
+        vec![
+            ("41", Change::Same, "  const items = useCart();"),
+            ("42", Change::Removed, "  const total = sum(items);"),
+            ("42", Change::Added, "  const totals = useTotals(items);"),
+            ("43", Change::Added, "  const { tax, shipping } = totals;"),
+            ("44", Change::Same, " "),
+            ("45", Change::Same, "  return ("),
+            ("46", Change::Removed, "    <Total value={total} />"),
+            ("46", Change::Added, "    <Totals {...totals} />"),
+        ]
+    };
+    let mut files = vec![
         file(
             "CartSummary.tsx",
             "src/checkout",
             Some("96"),
             Some("31"),
             FileChange::Edited,
-            vec![
-                ("41", Change::Same, "  const items = useCart();"),
-                ("42", Change::Removed, "  const total = sum(items);"),
-                ("42", Change::Added, "  const totals = useTotals(items);"),
-                ("43", Change::Added, "  const { tax, shipping } = totals;"),
-                ("44", Change::Same, " "),
-                ("45", Change::Same, "  return ("),
-                ("46", Change::Removed, "    <Total value={total} />"),
-                ("46", Change::Added, "    <Totals {...totals} />"),
-            ],
+            diff,
         ),
         file(
             "totals.ts",
@@ -244,6 +258,9 @@ fn burst_changes(theme: &Theme) -> Vec<El> {
             vec![],
         ),
     ];
+    if filter.is_some() {
+        files.retain(|file| file.row.name.contains("totals"));
+    }
     tabs::changes(
         Changes {
             summary: ChangesSummary {
@@ -251,11 +268,20 @@ fn burst_changes(theme: &Theme) -> Vec<El> {
                 added: Some("+182"),
                 removed: Some("−37"),
                 compared: Some("cart-summary, since it branched from main"),
-                filtered: false,
-                divider: true,
+                filtered: filter.is_some(),
+                divider: filter.is_none(),
             },
             filter: button("filter", "Filter files"),
-            more: Some((button("more", "More view options"), false)),
+            more: Some((button("more", "More view options"), menu)),
+            field: filter.map(|fields| {
+                (
+                    field(&fields.filter, "filter-field", "Filter files", |f| {
+                        &mut f.filter
+                    }),
+                    "Filter files",
+                    button("filter-clear", "Clear filter"),
+                )
+            }),
             files,
             message: None,
         },
@@ -315,6 +341,7 @@ fn burst_changes_no_match(theme: &Theme) -> Vec<El> {
             },
             filter: button("filter", "Filter files"),
             more: None,
+            field: None,
             files: vec![],
             message: Some(panel::panel_message(
                 "No changed file matches “README”",
@@ -675,7 +702,15 @@ pub fn view(scene: Scene, fields: &Fields, cx: &mut Cx<Shell>) -> El {
         ),
         Scene::BurstChanges => (
             strip(&CHANGES, "Changes", true, &theme),
-            burst_changes(&theme),
+            burst_changes(None, false, &theme),
+        ),
+        Scene::BurstChangesFilter => (
+            strip(&CHANGES, "Changes", true, &theme),
+            burst_changes(Some(fields), false, &theme),
+        ),
+        Scene::BurstChangesMore => (
+            strip(&CHANGES, "Changes", true, &theme),
+            burst_changes(None, true, &theme),
         ),
         Scene::BurstReport => (strip(&REPORT, "Report", true, &theme), burst_report(&theme)),
         Scene::BurstChangesNoMatch => (
@@ -700,6 +735,62 @@ pub fn view(scene: Scene, fields: &Fields, cx: &mut Cx<Shell>) -> El {
                 .items_start()
                 .child(panel::glass_panel(true, lines, &theme).key("glass-panel")),
         )
+        .children(
+            (scene == Scene::BurstChangesMore)
+                .then(|| more_menu(cx, &theme))
+                .flatten(),
+        )
+}
+
+/// The Changes tab's more menu where Paper's "More menu open" has it: a point under the more
+/// button, a pad and a tight step in from the panel's right edge, the pointer on the first
+/// item. None until the panel is laid out.
+fn more_menu(cx: &Cx<Shell>, theme: &Theme) -> Option<El> {
+    const OPENER: &str = "glass-panel-more";
+    let (more, panel) = (cx.window_layout(OPENER)?, cx.window_layout("glass-panel")?);
+    let inset = tokens::PAD + tokens::TIGHT;
+    let under = [panel[0], more[1], panel[2] - inset, more[3]];
+    let item = |key: &str, says: Item| {
+        menus::menu_item(button(key, says.label).role("menuitem"), says, theme)
+    };
+    let pane = col()
+        .key("glass-panel-more-menu")
+        .role("menu")
+        .label("More view options")
+        .anchored_rect(under, Side::Bottom, Align::End, surface::EDGE)
+        .anchored_scope(OPENER)
+        .anchored_round();
+    Some(menus::menu(
+        pane,
+        200.0,
+        vec![
+            item(
+                "more-expand",
+                Item {
+                    label: "Expand all files",
+                    lit: true,
+                    ..Item::default()
+                },
+            ),
+            item(
+                "more-wrap",
+                Item {
+                    label: "Wrap long lines",
+                    checked: true,
+                    ..Item::default()
+                },
+            ),
+            menus::menu_divider(theme),
+            item(
+                "more-split",
+                Item {
+                    label: "Split view",
+                    ..Item::default()
+                },
+            ),
+        ],
+        theme,
+    ))
 }
 
 #[cfg(test)]
@@ -718,6 +809,8 @@ mod tests {
             (Scene::BurstChanges, 427.0),
             (Scene::BurstReport, 648.5),
             (Scene::BurstChangesNoMatch, 210.0),
+            (Scene::BurstChangesFilter, 229.0),
+            (Scene::BurstChangesMore, 267.0),
             (Scene::BurstDetailsFailed, 166.0),
             (Scene::BurstDetailsStarted, 211.0),
             (Scene::BurstDetailsLoading, 326.0),

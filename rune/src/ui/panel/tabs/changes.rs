@@ -1,5 +1,6 @@
 use rune::{El, col};
 
+use crate::ui::controls;
 use crate::ui::panel::{Change, ChangesSummary, FileRow, changes_summary, diff_line, file_row};
 use crate::ui::tokens::{self, Theme};
 
@@ -20,6 +21,9 @@ pub struct Changes<'a> {
     pub filter: El,
     /// The summary's more button, and whether its menu is open.
     pub more: Option<(El, bool)>,
+    /// The filter field, while it is open: its text input, its placeholder and the button
+    /// that clears it.
+    pub field: Option<(El, &'a str, El)>,
     pub files: Vec<ChangedFile<'a>>,
     /// A panel message after the files, for a filter that matches none of them.
     pub message: Option<El>,
@@ -34,15 +38,26 @@ pub fn changes(parts: Changes, theme: &Theme) -> Vec<El> {
         parts.more,
         theme,
     )];
+    let filtering = parts.field.is_some();
+    if let Some((field, placeholder, clear)) = parts.field {
+        lines.push(controls::filter_field(field, placeholder, clear, theme));
+    }
+    let mut files = vec![];
     for file in parts.files {
-        lines.push(file_row(&file.row, file.button, theme));
+        files.push(file_row(&file.row, file.button, theme));
         if file.row.open {
             let diff = file
                 .lines
                 .into_iter()
                 .map(|(number, change, code)| diff_line(Some(number), change, code, theme));
-            lines.push(col().pt(tokens::HALF_PAD).pb(tokens::SNUG).children(diff));
+            files.push(col().pt(tokens::HALF_PAD).pb(tokens::SNUG).children(diff));
         }
+    }
+    if filtering {
+        // The matches sit 6 under the field.
+        lines.push(col().pt(tokens::HALF_PAD).children(files));
+    } else {
+        lines.extend(files);
     }
     lines.extend(parts.message);
     lines

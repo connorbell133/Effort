@@ -429,6 +429,16 @@ fn shell() -> AppSpec<Shell> {
                     glass_panel_preview::Scene::ShellDetails,
                 ))
             }),
+            ("glass-panel-burst-changes-filter", |s| {
+                s.glass = Some(glass_preview::Preview::panel(
+                    glass_panel_preview::Scene::BurstChangesFilter,
+                ))
+            }),
+            ("glass-panel-burst-changes-more", |s| {
+                s.glass = Some(glass_preview::Preview::panel(
+                    glass_panel_preview::Scene::BurstChangesMore,
+                ))
+            }),
             ("glass-panel-burst-report", |s| {
                 s.glass = Some(glass_preview::Preview::panel(
                     glass_panel_preview::Scene::BurstReport,

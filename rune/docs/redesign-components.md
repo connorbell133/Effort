@@ -128,8 +128,10 @@ Everything that shows only after a press, hover or keystroke, with its contents 
   It sits 8 right of the sidebar's edge, their bottoms in line.
   - Not in Paper, kept from Rune: Escape, a press outside or the ring again closes it and focus
     goes back to the ring.
-- [ ] **Changes more menu**: "Expand all files", "Wrap long lines" (check mark), divider, "Split
-  view".
+- [x] **Changes more menu**: "Expand all files", "Wrap long lines" (check mark), divider, "Split
+  view". A Menu 200 wide, a point under the more button and 16 in from the panel's right edge.
+  - Not in Paper: what each item does, and how the menu closes. Rune's other menus close on
+    Escape, a press outside or the button again.
 - [ ] **Slash menu**, above the composer while typing "/": a command and what it does per row.
 - [ ] **@ menu**, above the composer: a file name and its folder per row.
 - [ ] **Pinned question** (AskPin), above the composer while a block waits, with arrows when
@@ -216,9 +218,11 @@ Burst panel:
   - Not in Paper: Setup open in a burst's panel, a burst with a ticket row, low context.
 - [x] **Burst Changes**: ChangesSummary, then a FileRow per file with its DiffLines under it while
   it is open, 6 above them and 10 below.
-  - States: files; a filter that matches nothing (the summary without its counts, then a
-    PanelMessage).
-  - Not done: the more menu and the filter field, which are unticked.
+  - States: files; the filter field open (the field under the summary, which loses its
+    hairline, then the matches 6 under it); a filter that matches nothing (the summary
+    without its counts, then a PanelMessage); the more menu open.
+  - The field is as wide as the panel's inside, 12 wider each side than the lines around it,
+    as Paper draws it.
 - [x] **Burst Report**: the Report body, then the VerdictBar.
   - Paper draws the Reject reason form alone in a panel, so where it goes in this tab once
     "Reject…" is pressed is not decided, and the tab does not place it.
@@ -270,6 +274,13 @@ Settle each from the newer drawing (Screens and States over the Components sheet
 - PullRequestMark draws open, failed and ready alike, as decided; only the row's note tells them
   apart.
 - MenuItem's radius is 5, between the row (6) and small (4) tokens.
+- Changes with its filter on: "Filter open" draws the filter field under the summary; "Changes
+  with a filter that matches nothing" has the filter on and no field. Rune follows each drawing.
+- The Reject reason form is drawn alone in a panel, with no report above it and no verdict line,
+  so where it goes in the Report tab is not drawn.
+- TaskBlock has a code state that no screen uses: the shell's Details draws the same look from
+  plain layers.
+- "3 finished" under the subagents is a plain text layer, though SidebarRow has a summary kind.
 - RowMenu's shadow is a raw colour, darker than the shadow token.
 - A bordered pane's border takes up room in Paper and is drawn inside the box in Rune, so Rune
   adds the border's width to the pane's padding.
@@ -350,7 +361,8 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | Reject reason form | States, "Panel · Report, verdict states", "After you press Reject…", 380 by 158, the words, the field and both buttons at the same place | glass-panel, glass-panel-burst-verdicts |
 | Changes filter field | States, "Panel · Changes, filter and more menu", "Filter open", the field's box, its text and its clear mark at the same place | glass-panel |
 | Burst Details | States, "Panel · Details, working burst" (380 by 524.5, every line within half a point), "Panel · Details, merge waiting" (380 by 336) and "Panel · Details, merged" (380 by 302), both to the point | glass-panel-burst-details, glass-panel-burst-details-merge-waiting, glass-panel-burst-details-merged |
-| Burst Changes | States, "Panel · Changes", 380 by 427, every line at the same height; "Panel · other states", "Changes with a filter that matches nothing", 380 by 210 | glass-panel-burst-changes, glass-panel-burst-changes-no-match |
+| Burst Changes | States, "Panel · Changes", 380 by 427, every line at the same height; "Panel · other states", "Changes with a filter that matches nothing", 380 by 210; "Panel · Changes, filter and more menu", "Filter open", 380 by 229, and "More menu open", 380 by 267, all to the point | glass-panel-burst-changes, glass-panel-burst-changes-no-match, glass-panel-burst-changes-filter, glass-panel-burst-changes-more |
+| Changes more menu | States, "Panel · Changes, filter and more menu", "More menu open", 200 by 117, 78 under the panel's top and 16 in from its right edge, to the point | glass-panel-burst-changes-more, glass-panel |
 | Burst Report | States, "Panel · Report", 380 by 648.5, every line within half a point | glass-panel-burst-report |
 | Shell Details | States, "Panel · other states", "Details for a shell", 380 by 281, every line to the point | glass-panel-shell-details |
 | Orchestrator Details | States, "Panel · orchestrator tabs", "Right panel · Details, the orchestrator's own block", 380 by 320.5, every line within half a point | glass-panel-effort-details |
