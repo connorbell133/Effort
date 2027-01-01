@@ -461,6 +461,14 @@ pub enum Update {
         read: Read,
         code: String,
     },
+    /// The owner's own reason for the failed burst check just before it. For display only and
+    /// never logged: it can quote private input.
+    BurstCheckSaid {
+        host: String,
+        session: String,
+        spec: BurstSpec,
+        said: String,
+    },
     /// A dry run bound to its original host, effort and action.
     Preview {
         host: String,
@@ -968,7 +976,18 @@ impl Reads {
             } else if matches!(read, Read::Live { .. }) {
                 self.live.failed();
             }
-            return vec![failed(host, read, code)];
+            let said = match (&read, frame["error"].as_str().and_then(recovery::sentence)) {
+                (Read::BurstCheck { session, spec }, Some(said)) => Some(Update::BurstCheckSaid {
+                    host: host.into(),
+                    session: session.clone(),
+                    spec: spec.clone(),
+                    said,
+                }),
+                _ => None,
+            };
+            return std::iter::once(failed(host, read, code))
+                .chain(said)
+                .collect();
         }
         if matches!(read, Read::Live { .. }) {
             self.live.answered();

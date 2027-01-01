@@ -74,6 +74,7 @@ fn read_worker(client: &mut Client, block: &str) -> Value {
                 | Update::PeerTopology { .. }
                 | Update::FileLookup { .. }
                 | Update::LiveFile { .. }
+                | Update::BurstCheckSaid { .. }
                 | Update::ComposerCommands { .. }
                 | Update::OwnerFound
                 | Update::ComposerModels { .. } => {}
