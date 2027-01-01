@@ -6,6 +6,7 @@
 //! brightens to the text colour under the pointer, and focus draws the field line around it.
 
 mod ask_button;
+mod filter_field;
 mod focus;
 mod icon_button;
 mod jump_to_latest;
@@ -18,6 +19,7 @@ mod voice_button;
 mod zone_label;
 
 pub use ask_button::{Tone, ask_button};
+pub use filter_field::filter_field;
 pub use focus::focus;
 pub use icon_button::icon_button;
 pub use jump_to_latest::jump_to_latest;

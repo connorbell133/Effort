@@ -32,6 +32,7 @@ pub struct Gallery {
     dictated: TextEdit,
     note: TextEdit,
     reason: TextEdit,
+    filter: TextEdit,
 }
 
 impl Gallery {
@@ -43,6 +44,7 @@ impl Gallery {
             dictated: TextEdit::new("Use the per-line rule"),
             note: TextEdit::default(),
             reason: TextEdit::new("Refunds to a gift card are not covered by tests"),
+            filter: TextEdit::new("totals"),
         }
     }
 }
@@ -2234,6 +2236,33 @@ fn panel_page(g: &Gallery, theme: &Theme) -> Vec<El> {
                     button("g-reject-send", "Send rejection"),
                     theme,
                 )],
+            ),
+            pane(
+                "Changes filter field, under the summary",
+                vec![
+                    changes_tabs("filter"),
+                    panel::changes_summary(
+                        &panel::ChangesSummary {
+                            files: "4 files",
+                            added: Some("+182"),
+                            removed: Some("−37"),
+                            compared: Some("cart-summary, since it branched from main"),
+                            filtered: true,
+                            divider: false,
+                        },
+                        button("g-changes-filter-filter", "Filter files"),
+                        Some((button("g-changes-filter-more", "More view options"), false)),
+                        theme,
+                    ),
+                    controls::filter_field(
+                        field(&g.filter, "g-changes-filter", "Filter files", |g| {
+                            &mut g.filter
+                        }),
+                        "Filter files",
+                        button("g-changes-filter-clear", "Clear filter"),
+                        theme,
+                    ),
+                ],
             ),
             pane(
                 "Loading placeholder",

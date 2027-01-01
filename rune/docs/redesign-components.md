@@ -63,7 +63,12 @@ These are on the Components, States or Screens pages as plain layers. Each needs
   - Not in Paper: the empty field (it keeps Rune's "What is missing?" placeholder), focus (the
     border thickens in the text colour, as the search field's does), and whether the form
     replaces the verdict line or sits under the report. Paper draws it alone in a panel.
-- [ ] **Changes filter field**: a file filter input with a clear button, inline above the list.
+- [x] **Changes filter field**: a file filter input with a clear button, inline above the list.
+  It is as wide as the panel's lines, so its edges sit 12 outside the text above and below it,
+  as drawn.
+  - Not in Paper: the empty field (Rune shows the placeholder its caller gives), focus (the
+    border thickens in the text colour, as the search field's does). The clear button is a
+    22-point button over its 14-point icon; nothing moves.
 - [x] **Report body**: title, paragraph, headings ("What changed", "Checked", "Not done") and dash
   bullets. Plain layers in Paper, not AgentText.
   - A heading's line is half a point taller in Paper than its text's 20, so Rune puts 8.5
@@ -325,6 +330,7 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | Shell details | States, "Panel · other states", "Details for a shell", the label, the command and both buttons at the same offsets | glass-panel |
 | Loading placeholder | States, "Panel · other states", "Details while loading", all ten bars at the same place and size | glass-panel |
 | Reject reason form | States, "Panel · Report, verdict states", "After you press Reject…", 380 by 158, the words, the field and both buttons at the same place | glass-panel |
+| Changes filter field | States, "Panel · Changes, filter and more menu", "Filter open", the field's box, its text and its clear mark at the same place | glass-panel |
 | Burst Changes | States, "Panel · Changes", 380 by 427, every line at the same height; "Panel · other states", "Changes with a filter that matches nothing", 380 by 210 | glass-panel-burst-changes, glass-panel-burst-changes-no-match |
 | Orchestrator Checkouts | States, "Panel · orchestrator tabs", "Right panel · Checkouts", 380 by 252.5, every line within half a point | glass-panel-effort-checkouts |
 | Orchestrator Work | States, "Panel · orchestrator tabs", "Right panel · Work", 380 by 292, every line within half a point | glass-panel-effort-work |
@@ -360,8 +366,8 @@ One entry per Paper component, alphabetical.
   - States: added, removed, compared line and divider each present or absent; filter off, on; more
     rest, open, none.
   - On demand: the more menu and the filter field.
-  - Not in Paper: the filter field itself. The filter and more icons are 22-point buttons over
-    their 14-point icons, so they can be pressed and focused; nothing moves.
+  - The filter and more icons are 22-point buttons over their 14-point icons, so they can be
+    pressed and focused; nothing moves.
 - [ ] **ChatColumn**: the whole chat: top bar, timeline, composer area.
   - States: framed or unframed; fixed height or fit; reading width (820).
   - Uses: ChatTopBar, UserBubble, AgentText, ActivityRow, Composer.
