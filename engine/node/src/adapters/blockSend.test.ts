@@ -52,7 +52,7 @@ test("only an error before the input is attempted says nothing was sent", async 
   assert.deepEqual(locked.commands, []);
 });
 
-test("typing over someone's unsent text is refused before the work advances; a native send never asks", async t => {
+test("typing over someone's unsent text is refused before the work advances; a bound native send never asks", async t => {
   const draft = { name: "Error", message: "Worker has unsent text at its prompt." };
   let marked = false;
   const overrides: Partial<IO> = {
@@ -77,13 +77,16 @@ test("typing over someone's unsent text is refused before the work advances; a n
   await assert.rejects(codex.send(effort, block, text), draft);
   assert.deepEqual([codex.commands, marked], [[], false]);
 
-  // The harness's own server takes these, so the terminal's draft is left as it is.
-  native.mock.mockImplementation(async () => true);
+  // A ready server can still reject the turn, so the draft refuses before the server is asked to take it.
   readiness.mock.mockImplementation(async () => "ready" as const);
-  await codex.send(effort, block, text);
+  await assert.rejects(codex.send(effort, block, text), draft);
+  assert.deepEqual([codex.commands, native.mock.callCount(), marked], [[], 0, false]);
+
+  // A bound lead is never typed, so its terminal's draft is left as it is.
+  native.mock.mockImplementation(async () => true);
   const binding = { ...target, session: "thread-a", kind: "codex" } as const;
   await fixture({ ...overrides, leadBinding: async () => binding }).send(effort, block, text, binding);
-  assert.deepEqual([codex.commands, marked], [[], true]);
+  assert.deepEqual([native.mock.callCount(), marked], [1, true]);
 });
 
 test("a stale, unowned or differently occupied terminal rejects before either Rex command", async () => {
