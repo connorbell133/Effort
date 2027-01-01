@@ -227,7 +227,7 @@ pub fn ask_card(
     theme: &Theme,
 ) -> El {
     let head = row()
-        .h(tokens::CONTROL_H + 2.0)
+        .h(tokens::ROW_LINE_H)
         .gap(tokens::GAP)
         .center_y()
         .child(marks::pixel_symbol(

@@ -35,6 +35,11 @@ pub struct Theme {
     pub failed: Color,
     pub done: Color,
     pub merged: Color,
+    /// A filled button, and the words on it.
+    pub button: Color,
+    pub button_text: Color,
+    /// The tint over the chat region of the window. A setting.
+    pub chat_tint: Color,
     /// How far a glass pane blurs what is behind it, in points.
     pub glass_blur: f32,
 }
@@ -42,6 +47,11 @@ pub struct Theme {
 /// White at `alpha` of 255, as Paper writes its text and line colours.
 fn white(alpha: u8) -> Color {
     Color::WHITE.alpha(f32::from(alpha) / 255.0)
+}
+
+/// Black at `alpha` of 255.
+fn black(alpha: u8) -> Color {
+    Color::BLACK.alpha(f32::from(alpha) / 255.0)
 }
 
 fn solid(code: &str) -> Color {
@@ -62,8 +72,8 @@ impl Theme {
             hover: white(0x0d),
             line: white(0x1f),
             field_line: white(0x6b),
-            field: Color::BLACK.alpha(0.25),
-            shadow: Color::BLACK.alpha(0.4),
+            field: black(0x40),
+            shadow: black(0x66),
             text: white(0xf0),
             body: white(0xb8),
             quiet: white(0xa3),
@@ -73,6 +83,9 @@ impl Theme {
             failed: solid("#ff8478"),
             done: solid("#5fb98c"),
             merged: solid("#b79cff"),
+            button: white(0xe6),
+            button_text: solid("#1e1a1c"),
+            chat_tint: black(0x14),
             glass_blur: 40.0,
         }
     }
@@ -111,14 +124,25 @@ pub const ROW_INSET: f32 = 7.0;
 // Sizes.
 /// A small control: a text button, a reply field.
 pub const ROW_H: f32 = 26.0;
-/// A field or a button that stands alone.
-pub const CONTROL_H: f32 = 32.0;
+/// A square button in the composer and the chat's top bar.
+pub const CONTROL: f32 = 28.0;
+/// A bar or a field that spans its pane: the sidebar's header, search field and footer, a tab
+/// row.
+pub const BAR_H: f32 = 32.0;
+/// A one-line row with its inset above and below; an ask card's head.
+pub const ROW_LINE_H: f32 = LINE_H + 2.0 * ROW_INSET;
+/// The health line above the sidebar's footer.
+pub const HEALTH_H: f32 = 36.0;
 /// A row's line, which its marks centre on.
 pub const LINE_H: f32 = 20.0;
 /// A pixel symbol.
 pub const SYMBOL: f32 = 16.0;
 /// Every other mark and icon.
 pub const MARK: f32 = 14.0;
+/// A chevron or arrow beside a line of small text.
+pub const ICON_SMALL: f32 = 12.0;
+/// An icon that is a button on its own bar: settings, the panel toggles, send.
+pub const ICON_LARGE: f32 = 16.0;
 /// An icon button's target, around a `MARK` icon.
 pub const ICON_BUTTON: f32 = 22.0;
 /// How far an icon button reaches past its icon on each side.
@@ -128,5 +152,10 @@ pub const SIDEBAR_W: f32 = 332.0;
 // Radii.
 pub const RADIUS_SMALL: f32 = 4.0;
 pub const RADIUS_ROW: f32 = 6.0;
+/// Code blocks and images.
+pub const RADIUS_LARGE: f32 = 8.0;
+/// Cards and menus.
 pub const RADIUS_CARD: f32 = 10.0;
+/// The composer, a message bubble, the usage popover.
+pub const RADIUS_XL: f32 = 12.0;
 pub const RADIUS_PANEL: f32 = 22.0;

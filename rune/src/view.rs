@@ -33,6 +33,9 @@ pub(crate) const UNAVAILABLE: &str = "Unavailable in this build, so nothing is s
 const NOT_CONNECTED: &str = "Shown as Effort shows it, but not connected in this build.";
 
 pub fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
+    if let Some(page) = s.gallery {
+        return crate::glass_gallery::view(page, cx);
+    }
     if let Some(preview) = &s.glass {
         return crate::glass_preview::view(preview, cx);
     }

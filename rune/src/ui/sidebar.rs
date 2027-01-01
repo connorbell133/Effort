@@ -78,7 +78,7 @@ pub fn sidebar(parts: Sidebar, theme: &Theme) -> El {
         .padding(tokens::PAD)
         .child(
             row()
-                .h(tokens::CONTROL_H)
+                .h(tokens::BAR_H)
                 .px(tokens::PAD)
                 .center_y()
                 .child(marks::wordmark(theme)),
@@ -107,7 +107,7 @@ pub fn health_line(words: &str, action: Option<(El, &str)>, theme: &Theme) -> El
     row()
         .role("alert")
         .label(words.to_owned())
-        .min_h(tokens::CONTROL_H + 4.0)
+        .min_h(tokens::HEALTH_H)
         .px(tokens::PAD)
         .gap(tokens::GAP)
         .center_y()
@@ -165,7 +165,7 @@ pub fn setup_guide(button: El, done: usize, total: usize, theme: &Theme) -> El {
 /// The last line: a link to the project's page at the left, settings at the right.
 pub fn footer_bar(project: Option<El>, settings: El, theme: &Theme) -> El {
     row()
-        .h(tokens::CONTROL_H)
+        .h(tokens::BAR_H)
         .px(tokens::PAD)
         .gap(tokens::GAP)
         .center_y()

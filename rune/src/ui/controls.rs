@@ -67,7 +67,7 @@ pub fn text_button(button: El, word: &str, weight: Weight, theme: &Theme) -> El 
 /// The border is the stronger field line, and thickens in the text colour while typing.
 pub fn search_field(field: El, placeholder: &str, theme: &Theme) -> El {
     row()
-        .h(tokens::CONTROL_H)
+        .h(tokens::BAR_H)
         .px(tokens::SNUG)
         .gap(tokens::GAP)
         .center_y()

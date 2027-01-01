@@ -30,15 +30,18 @@ Each layer uses only the ones before it. Within a layer, any order.
 
 ## Foundations
 
-- [~] **Colour tokens**. Built so far without: review, reading, chat tint, button, button text.
-- [~] **Text styles**: title 16 semibold, effort 15 semibold, row 14, menu 13, fact 12; system UI
-  font, Menlo for code.
-- [~] **Space and size**: gap 8, pad 12, indent 20, one-line row 26, control 28. The Rune build
-  uses 32 for its control height: recheck against each component.
-- [~] **Radii**: sm 4, row 6, lg 8, card 10, xl 12, panel 22. Built so far without: lg, xl.
-- [~] **Backdrop**: page colour under three radial lights (warm top right, cool left, deep bottom).
-  The Rune render shows rings: not yet matching.
-- [~] **Glass**: surface fill, 40 blur, hairline border, shadow.
+- [x] **Colour tokens**. Left out on purpose: review and reading, which only retired components
+  use.
+- [x] **Text styles**: title 16 semibold, effort 15 semibold, row 14, menu 13, fact 12; system UI
+  font, Menlo for code. Rune's own monospace font stands in for Menlo.
+- [x] **Space and size**: gap 8, pad 12, indent 20, one-line row 26, control 28.
+- [x] **Radii**: sm 4, row 6, lg 8, card 10, xl 12, panel 22.
+- [x] **Backdrop**: page colour under three radial lights (warm top right, cool left, deep bottom).
+  Smooth on the GPU renderer; the CPU test renderer draws rings, so take gallery pictures without
+  `RUNE_CPU_FIRST`.
+- [x] **Glass**: surface fill, 40 blur, hairline border, shadow.
+- [x] **Icon set**: every icon a component draws, at its own size and stroke (`ui/marks.rs`), and
+  the usage ring and wordmark. The checkout lane's fork line and main mark come with that row.
 - [ ] **Appearance settings**: glass strength and chat tint are settings.
 - Rule for the right side of a row: two fixed 14 slots, pull request then model; an empty slot
   stays empty; bursts show a model mark only when one burst in the effort runs a different model
@@ -284,7 +287,7 @@ One entry per Paper component, alphabetical.
 
 ### M to S
 
-- [~] **ModelMark**: the mark for the harness that runs a row.
+- [x] **ModelMark**: the mark for the harness that runs a row.
   - States: claude, codex, none (an empty slot that keeps the column).
   - Not in Paper: OpenCode and other harnesses. Rune's current marks stay for those.
 - [ ] **NoteRow**: a timestamped note, or the "Add a note…" field.
@@ -299,12 +302,12 @@ One entry per Paper component, alphabetical.
 - [ ] **PanelTabs**: the right panel's tab strip.
   - States: burst (Details, Changes with count, Report when there is one, collapse button) or
     effort (Details, Checkouts, Work, Notes); each tab open or not.
-- [~] **PixelSymbol**: the 8 by 8 pixel status symbol.
+- [x] **PixelSymbol**: the 8 by 8 pixel status symbol.
   - States: kind burst (circle), effort (lane), lead (rhombus); status running (dithered), asks,
     failed (cross cut out), unseen, waiting, idle.
   - Not in Paper: the motion of a running symbol. Paper calls it "dithered, moving" but draws one
     still frame; the Rune build steps the dither through eight frames.
-- [~] **PullRequestMark**: a pull request state mark.
+- [x] **PullRequestMark**: a pull request state mark.
   - States: open, failed and ready (drawn alike); merged (purple merge curve); none (empty slot).
 - [ ] **RowMenu**: the menu of a row's actions.
   - States: burst and Team lead ("Open in Rex", "Copy block id"); effort ("Sweep finished work…",

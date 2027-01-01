@@ -11,6 +11,7 @@ mod dashboard;
 mod engine;
 mod file_inspector;
 mod fixture;
+mod glass_gallery;
 mod glass_preview;
 mod inspector;
 mod integrations;
@@ -114,6 +115,8 @@ pub struct Shell {
     transcript_controls: transcript_view::Controls,
     /// The redesign's preview (`--scene glass-sidebar`), drawn in place of the window while set.
     glass: Option<glass_preview::Preview>,
+    /// The redesign's gallery (`--scene glass-marks` and its siblings), drawn the same way.
+    gallery: Option<glass_gallery::Page>,
 }
 
 /// `RightPanelTabs`'s surfaces.
@@ -175,6 +178,7 @@ impl Shell {
             tool_rows: Default::default(),
             transcript_controls: Default::default(),
             glass: None,
+            gallery: None,
             grain: Pixels::from_rgba(
                 theme::GRAIN_TILE,
                 theme::GRAIN_TILE,
@@ -369,6 +373,12 @@ fn shell() -> AppSpec<Shell> {
             }),
             ("add-project", Shell::stage_add_project),
             ("glass-sidebar", |s| s.glass = Some(Default::default())),
+            ("glass-foundations", |s| {
+                s.gallery = Some(glass_gallery::Page::Foundations)
+            }),
+            ("glass-marks", |s| {
+                s.gallery = Some(glass_gallery::Page::Marks)
+            }),
         ],
         // The mono slot holds what `font-mono` resolves to in Chromium on a Mac; Settings →
         // Appearance puts a typed family ahead of either.
