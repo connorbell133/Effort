@@ -222,6 +222,7 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | ConfirmDialog | Old: components, "Confirm dialog example" (its only drawing) | glass-overlays |
 | HoverCard | Old: components, "Hover card example" (its only drawing) | glass-overlays |
 | HoverCardFact | Old: components, "Hover card example" (its only drawing) | glass-overlays |
+| PanelTabs | Components · panel, "Panel tabs", all three rows at the same offsets; orchestrator tabs on States, "Panel · orchestrator tabs", Checkouts | glass-panel |
 
 ## Components
 
@@ -350,9 +351,10 @@ One entry per Paper component, alphabetical.
 - [ ] **PanelMessage**: a left-aligned load or error message in a panel.
   - States: text shown or hidden; button shown or hidden.
   - Uses: AskButton.
-- [ ] **PanelTabs**: the right panel's tab strip.
+- [x] **PanelTabs**: the right panel's tab strip.
   - States: burst (Details, Changes with count, Report when there is one, collapse button) or
     effort (Details, Checkouts, Work, Notes); each tab open or not.
+  - Not in Paper: a closed tab brightens under the pointer, as every quiet control does.
 - [x] **PixelSymbol**: the 8 by 8 pixel status symbol.
   - States: kind burst (circle), effort (lane), lead (rhombus); status running (dithered), asks,
     failed (cross cut out), unseen, waiting, idle.

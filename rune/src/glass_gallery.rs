@@ -21,6 +21,7 @@ pub enum Page {
     Controls,
     Overlays,
     Rows,
+    Panel,
 }
 
 /// The gallery's page and what has been typed into its sample fields.
@@ -1384,6 +1385,67 @@ fn rows_page(g: &Gallery, theme: &Theme) -> Vec<El> {
     ]
 }
 
+/// Paper's "Components · panel" sheet, group for group at the same offsets, then a third column
+/// for the panel's parts that Paper draws only on its States page.
+fn panel_page(theme: &Theme) -> Vec<El> {
+    let pane = |words: &str, lines: Vec<El>| {
+        col()
+            .gap(tokens::GAP)
+            .child(text(words.to_owned()).font(tokens::MENU).color(theme.text))
+            .child(
+                surface::glass(col(), theme)
+                    .w(380.0)
+                    .padding(tokens::PAD + surface::EDGE)
+                    .children(lines),
+            )
+    };
+    let column = |groups: Vec<El>| col().w(380.0).gap(28.0).children(groups);
+    let tabs = |key: &str, names: &[(&'static str, &'static str)], open: &str, burst: bool| {
+        let list = names.iter().map(|&(label, count)| panel::Tab {
+            button: button(&format!("g-tabs-{key}-{label}"), label),
+            label,
+            count,
+            open: label == open,
+        });
+        panel::panel_tabs(
+            list.collect(),
+            burst.then(|| button(&format!("g-tabs-{key}-collapse"), "Close the panel")),
+            theme,
+        )
+    };
+    const EFFORT_TABS: [(&str, &str); 4] = [
+        ("Details", ""),
+        ("Checkouts", ""),
+        ("Work", ""),
+        ("Notes", ""),
+    ];
+    vec![
+        column(vec![pane(
+            "Panel tabs: working burst, finished burst, shell",
+            vec![
+                tabs(
+                    "working",
+                    &[("Details", ""), ("Changes", "4")],
+                    "Details",
+                    true,
+                ),
+                tabs(
+                    "finished",
+                    &[("Details", ""), ("Changes", "4"), ("Report", "")],
+                    "Report",
+                    true,
+                ),
+                tabs("shell", &[("Details", "")], "Details", true),
+            ],
+        )]),
+        column(vec![]),
+        column(vec![pane(
+            "Right panel · Checkouts",
+            vec![tabs("checkouts", &EFFORT_TABS, "Checkouts", false)],
+        )]),
+    ]
+}
+
 pub fn view(g: &Gallery, cx: &mut Cx<Shell>) -> El {
     let theme = Theme::glass();
     let (width, height) = cx.window_size();
@@ -1393,6 +1455,12 @@ pub fn view(g: &Gallery, cx: &mut Cx<Shell>) -> El {
         Page::Controls => controls_page(g, &theme),
         Page::Overlays => overlays_page(&theme),
         Page::Rows => rows_page(g, &theme),
+        Page::Panel => panel_page(&theme),
+    };
+    // The panel page keeps the margins of Paper's sheet, so the two pictures line up.
+    let inset = match g.page {
+        Page::Panel => [80.0, 64.0, 60.0],
+        _ => [tokens::INDENT; 3],
     };
     el().key("glass-gallery")
         .w_full()
@@ -1402,8 +1470,9 @@ pub fn view(g: &Gallery, cx: &mut Cx<Shell>) -> El {
             row()
                 .w_full()
                 .h_full()
-                .padding(tokens::INDENT)
-                .gap(tokens::INDENT)
+                .px(inset[0])
+                .py(inset[1])
+                .gap(inset[2])
                 .items_start()
                 .children(sheets),
         )
