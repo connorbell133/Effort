@@ -81,9 +81,14 @@ Everything that shows only after a press, hover or keystroke, with its contents 
 - [ ] **Filter menu**, from the Efforts filter button, beside the sidebar: "Show" "All ›"; "Sort
   by" "Status ›"; divider; "Top-level bursts only" (check mark); divider; "Reset to defaults".
   - Not in Paper: the "Show" and "Sort by" submenus.
-- [ ] **Burst and Team lead row menu**, from a row's more button: "Open in Rex", "Copy block id".
-- [ ] **Effort row menu**: "New burst…", "Effort settings…", "Doctor", divider, "Sweep finished
-  work…", "Archive effort…" (red).
+- [x] **Burst and Team lead row menu**, from a row's more button: "Open in Rex", "Copy block id".
+  - Not in Paper, kept from Rune: where it opens (under the more button, right edges in line, 4
+    apart); Escape, a press outside or the button again closes it and focus goes back to the
+    button; the arrow keys move between items; the row stays lit while its menu is open. A
+    shell's menu is not drawn either: it gets this one, as Rune's shells share the burst's.
+- [x] **Effort row menu**: "New burst…", "Effort settings…", "Doctor", divider, "Sweep finished
+  work…", "Archive effort…" (red). 220 wide on its newer drawing, not 190.
+  - Not in Paper, kept from Rune: where it opens and how it closes, as the burst's menu.
 - [ ] **Project picker**, from the project name: host "studio"; "storefront" (checked);
   "marketing-site" "2 need you"; host "laptop · not reachable"; "mobile-app"; divider; "Add
   project…".
@@ -218,6 +223,8 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | MenuItem | Components · sidebar, "Menus" and "Filter menu" | glass-overlays |
 | MenuDivider | Components · sidebar, "Filter menu" | glass-overlays |
 | Project picker rows | Components · sidebar, "Menus", project picker | glass-overlays |
+| Burst and Team lead row menu | Components · sidebar, "Menus", 190 by 74 (not drawn in place) | glass-sidebar-row-menu |
+| Effort row menu | States, "Panel · orchestrator tabs", "Sidebar · effort row menu", 220 by 177 (not drawn in place) | glass-sidebar-effort-menu |
 | MenuCaption | Old: components, "View menu example" (its only drawing) | glass-overlays |
 | ConfirmDialog | Old: components, "Confirm dialog example" (its only drawing) | glass-overlays |
 | HoverCard | Old: components, "Hover card example" (its only drawing) | glass-overlays |

@@ -373,6 +373,16 @@ fn shell() -> AppSpec<Shell> {
             }),
             ("add-project", Shell::stage_add_project),
             ("glass-sidebar", |s| s.glass = Some(Default::default())),
+            ("glass-sidebar-row-menu", |s| {
+                s.glass = Some(glass_preview::Preview::showing(
+                    glass_preview::Overlay::RowMenu("dependency-bump"),
+                ))
+            }),
+            ("glass-sidebar-effort-menu", |s| {
+                s.glass = Some(glass_preview::Preview::showing(
+                    glass_preview::Overlay::RowMenu("Mobile nav"),
+                ))
+            }),
             ("glass-foundations", |s| {
                 s.gallery = Some(glass_gallery::Gallery::new(
                     glass_gallery::Page::Foundations,

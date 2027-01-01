@@ -2,17 +2,27 @@
 //! Paper file, so the building blocks in `ui/` can be seen and pressed before the real sidebar
 //! is rebuilt from them. This file is scaffolding and goes when that lands.
 
-use rune::{Cx, El, TextEdit, Tx, el, row, text_input};
+use rune::{Align, Cx, El, Side, TextEdit, Tx, col, el, row, text_input};
 
 use crate::Shell;
 use crate::ui::controls::Tone;
 use crate::ui::marks::{PixelKind, PixelStatus, PullRequest};
+use crate::ui::menus::{self, Item};
 use crate::ui::sidebar::{self, Fold, RowKind, Sidebar, SidebarRow, SidebarRowParts};
 use crate::ui::tokens::{self, Theme};
 use crate::ui::{controls, surface};
 
+/// What is open over the sidebar.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Overlay {
+    /// The menu of the row with this name.
+    RowMenu(&'static str),
+}
+
 /// What the person has done in the preview.
 pub struct Preview {
+    /// The one menu or popover that is open.
+    overlay: Option<Overlay>,
     /// The one effort that is open.
     open: Option<&'static str>,
     lead_open: bool,
@@ -29,6 +39,7 @@ pub struct Preview {
 impl Default for Preview {
     fn default() -> Self {
         Self {
+            overlay: None,
             open: Some("Checkout redesign"),
             lead_open: true,
             selected: "cart-summary",
@@ -38,6 +49,16 @@ impl Default for Preview {
             search: TextEdit::default(),
             reply: TextEdit::default(),
             replying: false,
+        }
+    }
+}
+
+impl Preview {
+    /// The preview with `overlay` already open, for a scene that shows it.
+    pub fn showing(overlay: Overlay) -> Self {
+        Self {
+            overlay: Some(overlay),
+            ..Self::default()
         }
     }
 }
@@ -251,6 +272,120 @@ fn button(key: String, name: String, does: String) -> El {
     row().key(key).role("button").label(name).description(does)
 }
 
+/// A button that opens `overlay`, or closes it while it is open.
+fn opener(p: &Preview, overlay: Overlay, button: El) -> El {
+    button
+        .expanded(p.overlay == Some(overlay))
+        .on_press(on(move |p| {
+            p.overlay = (p.overlay != Some(overlay)).then_some(overlay);
+        }))
+}
+
+/// Closes what is open after `change`, and puts focus back on the button that opened it.
+fn close(
+    opener: &str,
+    change: impl Fn(&mut Preview) + 'static,
+) -> impl Fn(&mut Shell, &mut Tx) + 'static {
+    let opener = opener.to_owned();
+    move |s: &mut Shell, tx: &mut Tx| {
+        if let Some(preview) = &mut s.glass {
+            change(preview);
+            preview.overlay = None;
+        }
+        tx.focus(opener.clone(), false);
+    }
+}
+
+/// The pane of a menu or popover that `opener` opened. Paper does not draw how one closes, so
+/// this is Rune's: Escape or a press outside it, and the arrow keys move between its items.
+fn pane(key: &str, role: &'static str, name: &str, opener: &str) -> El {
+    col()
+        .key(key.to_owned())
+        .role(role)
+        .label(name.to_owned())
+        .focus_group()
+        .modal_tx(true, close(opener, |_| {}))
+}
+
+/// A menu item that closes the menu it is in after `change`.
+fn item(
+    opener: &str,
+    says: Item,
+    does: &str,
+    change: impl Fn(&mut Preview) + 'static,
+    theme: &Theme,
+) -> El {
+    menus::menu_item(
+        button(
+            format!("glass-menu:{}", says.label),
+            says.label.to_owned(),
+            does.to_owned(),
+        )
+        .role("menuitem")
+        .on_press(close(opener, change)),
+        says,
+        theme,
+    )
+}
+
+/// Paper's menu width, on the sidebar sheet and every screen.
+const MENU_W: f32 = 190.0;
+
+fn row_menu_key(name: &str) -> String {
+    format!("glass-row-menu:{name}")
+}
+
+/// A row's menu. Paper draws what is in it but not where it opens, so it opens where Rune's
+/// row menu does: under its button, their right edges in line.
+fn row_menu(name: &'static str, theme: &Theme) -> El {
+    const NOT_CONNECTED: &str = "Not connected in this preview.";
+    let opener = row_menu_key(name);
+    let plain = |label: &'static str| {
+        let says = Item {
+            label,
+            ..Item::default()
+        };
+        item(&opener, says, NOT_CONNECTED, |_| {}, theme)
+    };
+    let effort = sample_is_effort(name);
+    let items = if effort {
+        vec![
+            plain("New burst…"),
+            plain("Effort settings…"),
+            plain("Doctor"),
+            menus::menu_divider(theme),
+            plain("Sweep finished work…"),
+            item(
+                &opener,
+                Item {
+                    label: "Archive effort…",
+                    danger: true,
+                    ..Item::default()
+                },
+                NOT_CONNECTED,
+                |_| {},
+                theme,
+            ),
+        ]
+    } else {
+        vec![plain("Open in Rex"), plain("Copy block id")]
+    };
+    menus::menu(
+        pane(
+            "glass-row-menu-popup",
+            "menu",
+            &format!("{name}: actions"),
+            &opener,
+        )
+        .anchored(opener.clone(), Side::Bottom, Align::End, tokens::TIGHT)
+        .anchored_round(),
+        // Paper's newer drawing of the effort menu, with the longer list, is wider.
+        if effort { 220.0 } else { MENU_W },
+        items,
+        theme,
+    )
+}
+
 fn status_words(status: PixelStatus) -> &'static str {
     match status {
         PixelStatus::Running => "working",
@@ -301,12 +436,21 @@ fn sidebar_row(
             pull_request: sample.pull_request,
             harness: sample.harness,
             selected: p.selected == name,
-            lit: false,
+            // The row stays lit under its open menu, so the button that opened it still shows.
+            lit: p.overlay == Some(Overlay::RowMenu(name)),
         },
         SidebarRowParts {
             open,
             fold,
-            menu: None,
+            menu: Some(opener(
+                p,
+                Overlay::RowMenu(name),
+                button(
+                    row_menu_key(name),
+                    format!("{name}: actions"),
+                    format!("Opens the menu of actions for {name}."),
+                ),
+            )),
         },
         theme,
     )
@@ -615,4 +759,62 @@ pub fn view(p: &Preview, cx: &mut Cx<Shell>) -> El {
                     &theme,
                 )),
         )
+        // At the root, so nothing clips it.
+        .children(p.overlay.map(|overlay| match overlay {
+            Overlay::RowMenu(name) => row_menu(name, &theme),
+        }))
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::{Key, Runtime};
+
+    use super::*;
+    use crate::tests::{press, window_sized};
+
+    fn preview() -> Runtime<Shell> {
+        let mut rt = window_sized((760.0, 1040.0));
+        rt.update(|s, _| s.glass = Some(Preview::default()));
+        rt.frame(0.0);
+        rt
+    }
+
+    fn drawn(rt: &Runtime<Shell>, key: &str) -> bool {
+        rt.elements().iter().any(|e| e.key.as_deref() == Some(key))
+    }
+
+    fn click(rt: &mut Runtime<Shell>, key: &str) {
+        rt.click(key);
+        rt.settle_all();
+        rt.frame(0.0);
+    }
+
+    /// Each button opens its own overlay, and Escape, the button again or a press outside
+    /// closes it.
+    fn opens_and_closes(button: &str, popup: &str) {
+        let mut rt = preview();
+        assert!(!drawn(&rt, popup), "{popup} starts closed");
+        click(&mut rt, button);
+        assert!(drawn(&rt, popup), "{button} opens {popup}");
+        press(&mut rt, Key::Escape);
+        rt.settle_all();
+        rt.frame(0.0);
+        assert!(!drawn(&rt, popup), "Escape closes {popup}");
+        click(&mut rt, button);
+        click(&mut rt, button);
+        assert!(!drawn(&rt, popup), "{button} closes {popup}");
+        click(&mut rt, button);
+        click(&mut rt, "glass-search");
+        assert!(!drawn(&rt, popup), "a press outside closes {popup}");
+    }
+
+    #[test]
+    fn a_rows_more_button_opens_its_menu() {
+        opens_and_closes("glass-row-menu:dependency-bump", "glass-row-menu-popup");
+        let mut rt = preview();
+        click(&mut rt, "glass-row-menu:Mobile nav");
+        assert!(drawn(&rt, "glass-menu:Archive effort…"), "an effort's menu");
+        click(&mut rt, "glass-menu:Doctor");
+        assert!(!drawn(&rt, "glass-row-menu-popup"), "picking closes it");
+    }
 }
