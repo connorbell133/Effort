@@ -6,7 +6,7 @@
 use rune::{El, col, el, row, text};
 
 use crate::glass_gallery::{Gallery, button};
-use crate::ui::chat::{self, Activity, ActivityRow, ImageSize};
+use crate::ui::chat::{self, Activity, ActivityRow, ImageSize, NotSent};
 use crate::ui::marks::{PixelKind, PixelStatus};
 use crate::ui::panel::{self, Change};
 use crate::ui::surface;
@@ -480,10 +480,33 @@ fn messages(theme: &Theme) -> El {
     group(
         "Agent text and user bubble",
         "The agent writes on the panel. Only the user gets a bubble. A failed send says why.",
-        vec![chat::agent_text(
-            "The reducer is in and the cart summary reads from it.",
-            theme,
-        )],
+        vec![
+            chat::agent_text(
+                "The reducer is in and the cart summary reads from it.",
+                theme,
+            ),
+            chat::user_bubble(
+                "Yes, do that.",
+                Some(chat::chat_image(
+                    picture("attached", ImageSize::Tile, theme),
+                    ImageSize::Tile,
+                    "",
+                    theme,
+                )),
+                None,
+                theme,
+            ),
+            chat::user_bubble(
+                "What do the other storefronts do?",
+                None,
+                Some(NotSent {
+                    reason: "the host did not answer",
+                    retry: button("g-bubble-retry", "Retry"),
+                    discard: button("g-bubble-discard", "Discard"),
+                }),
+                theme,
+            ),
+        ],
         theme,
     )
 }

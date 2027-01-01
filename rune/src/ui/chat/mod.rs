@@ -9,6 +9,7 @@ mod day_divider;
 mod event_row;
 mod image_grid;
 mod state_line;
+mod user_bubble;
 
 pub use activity_row::{Activity, ActivityRow, activity_row};
 pub use agent_text::agent_text;
@@ -19,3 +20,4 @@ pub use day_divider::day_divider;
 pub use event_row::{EventRow, event_row};
 pub use image_grid::{image_grid, images_per_row};
 pub use state_line::state_line;
+pub use user_bubble::{NotSent, user_bubble};

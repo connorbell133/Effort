@@ -381,6 +381,7 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | ChatImage | Components · chat, "Activity row": the opened picture (593 by 296.5) and a cell of the two-image grid (292.5 wide with its name), bar for bar; the tile on "Agent text and user bubble", 120 square | glass-chat |
 | ImageGrid | Components · chat, "Activity row": one picture, two halves and five at three to a row, every cell at the same place, the group 619 by 1321; two to a row on States, "Chat · states", "Images at 360 px" | glass-chat |
 | CodeBlock | Components · chat, "Code block and day divider", both blocks and the divider at the same place, 619 by 212.5 | glass-chat |
+| UserBubble | Components · chat, "Agent text and user bubble", both bubbles, the tile and the not-sent line at the same place, 619 by 380.5 | glass-chat |
 | AgentText | Components · chat, "Agent text and user bubble", the line at the same place | glass-chat |
 | AnswerRow | Components · chat, "Pinned question and answer rows", the pin's three rows at the same place and 32 apart | glass-chat |
 | ActivityRow | Components · chat, "Activity row", every row at the same height; live, thinking and line counts on States, "Chat · turns, questions and menus", example 2, 378 by 226, each row within two points across | glass-chat |
@@ -605,9 +606,11 @@ One entry per Paper component, alphabetical.
   - Uses: ModelMark, UsageRow.
 - [x] **UsageRow**: one limit or spend line with an optional bar.
   - States: normal or low (amber value and bar); bar shown when fill is above 0, hidden at 0.
-- [ ] **UserBubble**: a message the user sent.
+- [x] **UserBubble**: a message the user sent.
   - States: sent; not sent ("Not sent: reason", Retry, Discard); with or without an image tile.
   - Uses: ChatImage.
+  - Not in Paper: more than one attached picture, and Retry and Discard under the pointer
+    (they brighten, as every quiet control does).
 - [x] **VerdictBar**: the verdict on a burst, with override buttons.
   - States: waiting (Accept, Reject…); accepted (Reject…); rejected (none); none, no orchestrator
     (Accept, Reject…); you accepted (Reject…); you rejected (none).
