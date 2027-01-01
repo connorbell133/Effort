@@ -272,6 +272,7 @@ Orchestrator panel:
 Settle each from the newer drawing (Screens and States over the Components sheet) when building.
 
 - Queue labels: the Components sheet says "Queued"; Screens and States say "Next" and "Then".
+  The component's code settles it: "Queued" for one message, "Next" and "Then" for two.
 - Context: the burst panel says "Used 62%", the orchestrator panel "64% left", the composer "12%
   left" and "12% context left".
 - ConfirmDialog and HoverCard are filled with the raised colour alone, which is see-through off a
@@ -380,6 +381,7 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | EventRow | Components · chat, "Event row", all five rows at the same height, 619 by 232.5 | glass-chat |
 | ChatImage | Components · chat, "Activity row": the opened picture (593 by 296.5) and a cell of the two-image grid (292.5 wide with its name), bar for bar; the tile on "Agent text and user bubble", 120 square | glass-chat |
 | ImageGrid | Components · chat, "Activity row": one picture, two halves and five at three to a row, every cell at the same place, the group 619 by 1321; two to a row on States, "Chat · states", "Images at 360 px" | glass-chat |
+| Composer | Components · chat, "Composer", all five, 619 by 552.5, every part within a point; two queued, joined under a pin, with a reason under a notice, and low context at 338 wide on States, "Chat · turns, questions and menus", examples 1, 4, 5 and 6 | glass-chat |
 | CodeBlock | Components · chat, "Code block and day divider", both blocks and the divider at the same place, 619 by 212.5 | glass-chat |
 | Notice | Components · chat, "Notice" (two buttons), 619 by 200.5; States, "Chat · states", "Team lead, new conversation" (symbol, no button) and "Engine stopped" (one button), every line to the point | glass-chat |
 | UserBubble | Components · chat, "Agent text and user bubble", both bubbles, the tile and the not-sent line at the same place, 619 by 380.5 | glass-chat |
@@ -455,12 +457,19 @@ One entry per Paper component, alphabetical.
   - Not in Paper: the copied state, syntax colours, the "Run" icon for shell code, and a line
     too long for the block (Rune cuts it at the block's edge; wrapping and sideways scrolling
     are not drawn). The copy icon is a 22-point button over its 14-point icon; nothing moves.
-- [ ] **Composer**: message box with queue, reason line and controls.
+- [x] **Composer**: message box with queue, reason line and controls.
   - States: idle, ready, working (Stop); empty or with a draft; one queued message, or two
     ("Next", "Then"); reason line present or absent; low-context text with or without its action;
     joined to a pin above (flat top corners) or not; model claude, codex.
   - Uses: ModelMark, VoiceButton. Icons: remove, attach, send.
   - Not in Paper: the model picker menu, the attach picker, file chips, slash and @ menus.
+  - One queued message is labelled "Queued"; of several, the first is "Next" and each after it
+    "Then". Paper draws at most two; only the first has "Send now".
+  - Not in Paper, kept from Rune or built from the code only: a draft of several lines (the box
+    grows with it), more than two queued messages, the look of the field with focus (none is
+    added: the composer's border is already the strong one), the low-context text without its
+    action, and the attach and model buttons under the pointer (the hover fill). The remove
+    icon is a 22-point button over its 14-point icon; nothing moves.
 - [x] **ConfirmDialog**: confirmation with Cancel and a filled confirm button. One state.
   - Not in Paper: a scrim behind it.
 

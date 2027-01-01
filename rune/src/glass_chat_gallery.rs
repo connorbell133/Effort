@@ -5,8 +5,10 @@
 
 use rune::{El, col, el, row, text};
 
-use crate::glass_gallery::{Gallery, button};
-use crate::ui::chat::{self, Activity, ActivityRow, AskPin, ImageSize, NotSent, Stepper};
+use crate::glass_gallery::{Gallery, button, field};
+use crate::ui::chat::{
+    self, Activity, ActivityRow, AskPin, Composer, ImageSize, NotSent, Queued, Sending, Stepper,
+};
 use crate::ui::marks::{PixelKind, PixelStatus};
 use crate::ui::panel::{self, Change};
 use crate::ui::surface;
@@ -586,6 +588,147 @@ fn stepped_question(theme: &Theme) -> El {
     )
 }
 
+/// Which of the gallery's texts a sample composer holds.
+#[derive(Clone, Copy)]
+pub(crate) enum Draft {
+    Empty,
+    Typed,
+}
+
+/// A sample composer's words. The default is Paper's: an idle, empty box on Claude.
+pub(crate) struct MessageBox<'a> {
+    pub placeholder: &'a str,
+    pub draft: Draft,
+    pub sending: Sending,
+    pub queue: &'a [&'a str],
+    pub reason: &'a str,
+    pub context: &'a str,
+    pub action: &'a str,
+    pub harness: &'a str,
+    pub model: &'a str,
+    pub effort: &'a str,
+    pub joined: bool,
+}
+
+impl Default for MessageBox<'_> {
+    fn default() -> Self {
+        Self {
+            placeholder: "Message payment-form…",
+            draft: Draft::Empty,
+            sending: Sending::Idle,
+            queue: &[],
+            reason: "",
+            context: "",
+            action: "",
+            harness: "claude",
+            model: "Default",
+            effort: "Medium",
+            joined: false,
+        }
+    }
+}
+
+/// A composer on sample words, its field and buttons keyed under `key`.
+pub(crate) fn message_box(g: &Gallery, key: &str, says: MessageBox, theme: &Theme) -> El {
+    let press = |part: &str, name: &str| button(&format!("g-box-{key}-{part}"), name);
+    let (edit, pick): (_, fn(&mut Gallery) -> &mut rune::TextEdit) = match says.draft {
+        Draft::Empty => (&g.message, |g| &mut g.message),
+        Draft::Typed => (&g.draft, |g| &mut g.draft),
+    };
+    chat::composer(
+        Composer {
+            field: field(edit, &format!("g-box-{key}"), "Message", pick),
+            placeholder: says.placeholder,
+            sending: says.sending,
+            queue: says
+                .queue
+                .iter()
+                .enumerate()
+                .map(|(at, words)| Queued {
+                    words,
+                    remove: press(&format!("remove-{at}"), "Remove from the queue"),
+                })
+                .collect(),
+            send_now: press("now", "Send now"),
+            reason: says.reason,
+            context: says.context,
+            context_action: (!says.action.is_empty())
+                .then(|| (press("context", says.action), says.action)),
+            attach: press("attach", "Attach a file"),
+            model: press("model", "Choose the model"),
+            harness: says.harness,
+            model_name: says.model,
+            effort: says.effort,
+            voice: press("voice", "Dictate"),
+            listening: false,
+            send: press(
+                "send",
+                if says.sending == Sending::Working {
+                    "Stop"
+                } else {
+                    "Send"
+                },
+            ),
+            joined: says.joined,
+        },
+        theme,
+    )
+}
+
+fn composers(g: &Gallery, theme: &Theme) -> El {
+    group(
+        "Composer",
+        "Idle, typed, working with a queue, low context, and sending off with its reason.",
+        vec![
+            message_box(g, "idle", MessageBox::default(), theme),
+            message_box(
+                g,
+                "ready",
+                MessageBox {
+                    draft: Draft::Typed,
+                    sending: Sending::Ready,
+                    ..MessageBox::default()
+                },
+                theme,
+            ),
+            message_box(
+                g,
+                "working",
+                MessageBox {
+                    placeholder: "Return adds it to the queue",
+                    sending: Sending::Working,
+                    queue: &["Also update the snapshot tests"],
+                    ..MessageBox::default()
+                },
+                theme,
+            ),
+            message_box(
+                g,
+                "context",
+                MessageBox {
+                    context: "12% left",
+                    action: "Compact",
+                    harness: "codex",
+                    model: "GPT-5.2",
+                    effort: "",
+                    ..MessageBox::default()
+                },
+                theme,
+            ),
+            message_box(
+                g,
+                "reason",
+                MessageBox {
+                    reason: "Sending is off: studio is unreachable",
+                    ..MessageBox::default()
+                },
+                theme,
+            ),
+        ],
+        theme,
+    )
+}
+
 /// The foot of a 380-wide chat (378 inside its border), as the States page draws it: what sits
 /// above the composer.
 fn foot(key: &str, words: &str, parts: Vec<El>, theme: &Theme) -> El {
@@ -724,7 +867,97 @@ fn event_rows(theme: &Theme) -> El {
 }
 
 /// The sheet: a title, then the timeline's parts on the left and the composer's on the right.
-pub fn page(_g: &Gallery, theme: &Theme) -> Vec<El> {
+/// The feet the States page draws on "Chat · turns, questions and menus".
+fn feet(g: &Gallery, theme: &Theme) -> Vec<El> {
+    vec![
+        foot(
+            "foot-queue",
+            "Composer with two queued messages (example 1)",
+            vec![message_box(
+                g,
+                "queue",
+                MessageBox {
+                    placeholder: "Message cart-summary…",
+                    sending: Sending::Working,
+                    queue: &[
+                        "Also check the gift card path",
+                        "Run the checkout tests again",
+                    ],
+                    ..MessageBox::default()
+                },
+                theme,
+            )],
+            theme,
+        ),
+        foot(
+            "foot-question",
+            "Pinned question, one of several, joined to the composer (example 4)",
+            vec![
+                stepped_question(theme),
+                message_box(
+                    g,
+                    "joined",
+                    MessageBox {
+                        placeholder: "Message the orchestrator…",
+                        joined: true,
+                        ..MessageBox::default()
+                    },
+                    theme,
+                ),
+            ],
+            theme,
+        ),
+        foot(
+            "foot-stopped",
+            "Notice above a composer that says why sending is off (example 5)",
+            vec![
+                col().pb(tokens::GAP).child(chat::notice(
+                    None,
+                    "The engine on this Mac stopped",
+                    "This is the chat as of 3:10 PM. Nothing new will show until it starts.",
+                    Some((
+                        button("g-foot-stopped-start", "Start the engine"),
+                        "Start the engine",
+                    )),
+                    None,
+                    theme,
+                )),
+                message_box(
+                    g,
+                    "stopped",
+                    MessageBox {
+                        placeholder: "Message cart-summary…",
+                        reason: "You can send again once the engine is running.",
+                        ..MessageBox::default()
+                    },
+                    theme,
+                ),
+            ],
+            theme,
+        ),
+        foot(
+            "foot-context",
+            "Composer when context is low, in a narrow chat (example 6)",
+            vec![message_box(
+                g,
+                "low",
+                MessageBox {
+                    placeholder: "Message gift-cards…",
+                    context: "12% left",
+                    action: "Compact",
+                    harness: "codex",
+                    model: "GPT-5.2",
+                    effort: "",
+                    ..MessageBox::default()
+                },
+                theme,
+            )],
+            theme,
+        ),
+    ]
+}
+
+pub fn page(g: &Gallery, theme: &Theme) -> Vec<El> {
     let column = |groups: Vec<El>| {
         col()
             .grow(1.0)
@@ -767,16 +1000,16 @@ pub fn page(_g: &Gallery, theme: &Theme) -> Vec<El> {
                         narrow_images(theme),
                     ]))
                     .child(column(
-                        vec![state_lines(theme), pinned_question(theme), notices(theme)]
-                            .into_iter()
-                            .chain(notices_in_chat(theme))
-                        .chain([foot(
-                            "foot-question",
-                            "Pinned question, one of several, joined to the composer (States, \"Chat · turns, questions and menus\", 4)",
-                            vec![stepped_question(theme)],
-                            theme,
-                        )])
-                            .collect(),
+                        vec![
+                            state_lines(theme),
+                            pinned_question(theme),
+                            composers(g, theme),
+                            notices(theme),
+                        ]
+                        .into_iter()
+                        .chain(notices_in_chat(theme))
+                        .chain(feet(g, theme))
+                        .collect(),
                     )),
             ),
     ]

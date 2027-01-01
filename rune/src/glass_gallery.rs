@@ -35,6 +35,9 @@ pub struct Gallery {
     note: TextEdit,
     reason: TextEdit,
     filter: TextEdit,
+    /// The chat page's composers: one empty, and one for each draft Paper draws.
+    pub(crate) message: TextEdit,
+    pub(crate) draft: TextEdit,
 }
 
 impl Gallery {
@@ -47,6 +50,8 @@ impl Gallery {
             note: TextEdit::default(),
             reason: TextEdit::new("Refunds to a gift card are not covered by tests"),
             filter: TextEdit::new("totals"),
+            message: TextEdit::default(),
+            draft: TextEdit::new("Keep the old summary behind checkout_v2"),
         }
     }
 }
@@ -62,7 +67,12 @@ pub(crate) fn button(key: &str, name: &str) -> El {
 }
 
 /// A sample text field bound to one of the gallery's texts.
-fn field(edit: &TextEdit, key: &str, name: &str, pick: fn(&mut Gallery) -> &mut TextEdit) -> El {
+pub(crate) fn field(
+    edit: &TextEdit,
+    key: &str,
+    name: &str,
+    pick: fn(&mut Gallery) -> &mut TextEdit,
+) -> El {
     text_input(edit, tokens::MENU)
         .key(key.to_owned())
         .role("textbox")
