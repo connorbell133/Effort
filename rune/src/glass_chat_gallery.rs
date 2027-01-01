@@ -7,7 +7,8 @@ use rune::{El, col, el, row, text};
 
 use crate::glass_gallery::{Gallery, button, field};
 use crate::ui::chat::{
-    self, Activity, ActivityRow, AskPin, Composer, ImageSize, NotSent, Queued, Sending, Stepper,
+    self, Activity, ActivityRow, AskPin, ChatTopBar, Composer, ImageSize, NotSent, Queued, Sending,
+    Stepper,
 };
 use crate::ui::marks::{PixelKind, PixelStatus};
 use crate::ui::panel::{self, Change};
@@ -867,6 +868,71 @@ fn event_rows(theme: &Theme) -> El {
 }
 
 /// The sheet: a title, then the timeline's parts on the left and the composer's on the right.
+/// A top bar on sample words, its buttons keyed under `key`.
+pub(crate) fn top_bar(
+    key: &str,
+    effort: &str,
+    name: &str,
+    machine: &str,
+    terminal: bool,
+    panel_open: bool,
+    theme: &Theme,
+) -> El {
+    chat::chat_top_bar(
+        ChatTopBar {
+            effort,
+            name,
+            machine,
+            terminal: terminal.then(|| button(&format!("g-bar-{key}-terminal"), "Open terminal")),
+            panel: button(&format!("g-bar-{key}-panel"), "Toggle right panel"),
+            panel_open,
+        },
+        theme,
+    )
+}
+
+fn top_bars(theme: &Theme) -> El {
+    let effort = "Checkout redesign";
+    group(
+        "Chat top bar",
+        "Effort, block name, terminal, panel toggle (lit when the panel is open). The machine shows only when the block is not on this Mac.",
+        vec![
+            top_bar("open", effort, "cart-summary", "", true, true, theme),
+            top_bar("away", effort, "cart-summary", "studio", true, false, theme),
+        ],
+        theme,
+    )
+}
+
+/// The top bars of two 360-wide chats on "Chat · states": the Team lead's, and one on another
+/// machine, where the effort's name gives way.
+fn narrow_top_bars(theme: &Theme) -> Vec<El> {
+    vec![
+        extra(
+            "bar-lead",
+            "Chat top bar with no effort and no terminal (States, \"Chat · states\", \"Team lead, new conversation\")",
+            358.0,
+            top_bar("lead", "", "Team lead", "", false, false, theme),
+            theme,
+        ),
+        extra(
+            "bar-narrow",
+            "Chat top bar too narrow for the effort's name (States, \"Chat · states\", \"Host unreachable\")",
+            358.0,
+            top_bar(
+                "narrow",
+                "Checkout redesign",
+                "cart-summary",
+                "studio",
+                true,
+                false,
+                theme,
+            ),
+            theme,
+        ),
+    ]
+}
+
 /// The feet the States page draws on "Chat · turns, questions and menus".
 fn feet(g: &Gallery, theme: &Theme) -> Vec<El> {
     vec![
@@ -1004,9 +1070,11 @@ pub fn page(g: &Gallery, theme: &Theme) -> Vec<El> {
                             state_lines(theme),
                             pinned_question(theme),
                             composers(g, theme),
+                            top_bars(theme),
                             notices(theme),
                         ]
                         .into_iter()
+                        .chain(narrow_top_bars(theme))
                         .chain(notices_in_chat(theme))
                         .chain(feet(g, theme))
                         .collect(),

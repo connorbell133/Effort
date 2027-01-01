@@ -118,6 +118,7 @@ pub const MENU_ROW_MONO: TextStyle = MENU_ROW.mono();
 /// A notice's paragraph, on a 19-point line.
 pub const MENU_LOOSE: TextStyle = TextStyle::new(13.0, 400.0).lh(19.0);
 pub const ROW: TextStyle = TextStyle::new(14.0, 400.0).lh(20.0);
+pub const ROW_MEDIUM: TextStyle = TextStyle::new(14.0, 500.0).lh(20.0);
 pub const ROW_SEMIBOLD: TextStyle = TextStyle::new(14.0, 600.0).lh(20.0);
 pub const ROW_TITLE: TextStyle = TextStyle::new(14.0, 400.0).lh(22.0);
 pub const EFFORT: TextStyle = TextStyle::new(15.0, 600.0).lh(20.0);
@@ -160,6 +161,8 @@ pub const CONTROL: f32 = 28.0;
 pub const BAR_H: f32 = 32.0;
 /// A one-line row with its inset above and below; an ask card's head.
 pub const ROW_LINE_H: f32 = LINE_H + 2.0 * ROW_INSET;
+/// The bar across the top of the chat.
+pub const TOP_BAR_H: f32 = 52.0;
 /// The health line above the sidebar's footer.
 pub const HEALTH_H: f32 = 36.0;
 /// One line of a diff.

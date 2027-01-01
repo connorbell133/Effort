@@ -381,6 +381,7 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | EventRow | Components · chat, "Event row", all five rows at the same height, 619 by 232.5 | glass-chat |
 | ChatImage | Components · chat, "Activity row": the opened picture (593 by 296.5) and a cell of the two-image grid (292.5 wide with its name), bar for bar; the tile on "Agent text and user bubble", 120 square | glass-chat |
 | ImageGrid | Components · chat, "Activity row": one picture, two halves and five at three to a row, every cell at the same place, the group 619 by 1321; two to a row on States, "Chat · states", "Images at 360 px" | glass-chat |
+| ChatTopBar | Components · chat, "Chat top bar", both, 619 by 180.5, the names within two points and the buttons at the same place; with no effort and no terminal, and too narrow for the effort's name, on States, "Chat · states", "Team lead, new conversation" and "Host unreachable" | glass-chat |
 | Composer | Components · chat, "Composer", all five, 619 by 552.5, every part within a point; two queued, joined under a pin, with a reason under a notice, and low context at 338 wide on States, "Chat · turns, questions and menus", examples 1, 4, 5 and 6 | glass-chat |
 | CodeBlock | Components · chat, "Code block and day divider", both blocks and the divider at the same place, 619 by 212.5 | glass-chat |
 | Notice | Components · chat, "Notice" (two buttons), 619 by 200.5; States, "Chat · states", "Team lead, new conversation" (symbol, no button) and "Engine stopped" (one button), every line to the point | glass-chat |
@@ -443,9 +444,12 @@ One entry per Paper component, alphabetical.
   - Not in Paper: the full-size viewer a click opens. Paper's note says a fit picture is
     never taller than 60% of the window; no drawing shows one that tall, and the component
     does not know the window, so that limit is not built.
-- [ ] **ChatTopBar**: effort / block name with the terminal and panel toggles.
+- [x] **ChatTopBar**: effort / block name with the terminal and panel toggles.
   - States: with effort or without (Team lead); machine name present or absent; terminal button
     shown or hidden; panel toggle lit or not. The `view` switch is retired: do not build it.
+  - In a bar too narrow for both names the effort's is cut short first, as Paper's is. Paper's
+    text boxes are a little wider than Rune's, so the cut falls two points apart.
+  - Not in Paper: the toggles under the pointer (the hover fill, as the composer's buttons).
 - [x] **CheckoutLane**: one checkout (branch) row with its agents and pull request facts.
   - States: fork line or main-checkout mark; finished or not; agents, trouble word, changes and
     number each present or absent; pull request none, open, failed, ready, merged.
