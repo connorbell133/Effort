@@ -42,7 +42,7 @@ pub enum Scene {
     ShellDetails,
     /// "Panel · other states", "Details did not load".
     BurstDetailsFailed,
-    /// "Panel · Report, verdict states", without the reject reason form.
+    /// "Panel · Report, verdict states".
     BurstVerdicts,
     /// "Panel · orchestrator tabs", "Right panel · Details, the orchestrator's own block".
     EffortDetails,
@@ -55,9 +55,18 @@ pub enum Scene {
 }
 
 /// What is typed into the drawings' fields.
-#[derive(Default)]
 pub struct Fields {
     note: TextEdit,
+    reason: TextEdit,
+}
+
+impl Default for Fields {
+    fn default() -> Self {
+        Fields {
+            note: TextEdit::default(),
+            reason: TextEdit::new("Refunds to a gift card are not covered by tests"),
+        }
+    }
 }
 
 /// A sample text field bound to one of the preview's texts.
@@ -489,9 +498,8 @@ fn effort_work(theme: &Theme) -> Vec<El> {
 }
 
 /// Paper's "Panel · Report, verdict states": a captioned panel for each verdict, at the
-/// artboard's own margins. Its "After you press Reject…" panel is left out: the reject reason
-/// form is not built.
-fn verdicts(theme: &Theme) -> El {
+/// artboard's own margins, with the reject reason form in its own panel where Paper has it.
+fn verdicts(fields: &Fields, theme: &Theme) -> El {
     let states = [
         (Verdict::Waiting, "Orchestrator has not judged yet", ""),
         (Verdict::Accepted, "Orchestrator accepted", ""),
@@ -512,19 +520,47 @@ fn verdicts(theme: &Theme) -> El {
             "refunds are not covered by tests",
         ),
     ];
-    let panels = states.into_iter().map(|(state, caption, reason)| {
-        let bar = panel::verdict_bar(
-            state,
-            reason,
-            button(&format!("accept-{state:?}"), "Accept"),
-            button(&format!("reject-{state:?}"), "Reject"),
-            theme,
-        );
+    let captioned = |caption: &str, key: String, line: El| {
         col()
             .gap(tokens::GAP)
-            .child(text(caption).font(tokens::MENU).color(theme.text))
-            .child(panel::glass_panel(true, vec![bar], theme).key(format!("glass-panel-{state:?}")))
-    });
+            .child(
+                text(caption.to_owned())
+                    .font(tokens::MENU)
+                    .color(theme.text),
+            )
+            .child(panel::glass_panel(true, vec![line], theme).key(key))
+    };
+    let mut panels: Vec<El> = states
+        .into_iter()
+        .map(|(state, caption, reason)| {
+            let bar = panel::verdict_bar(
+                state,
+                reason,
+                button(&format!("accept-{state:?}"), "Accept"),
+                button(&format!("reject-{state:?}"), "Reject"),
+                theme,
+            );
+            captioned(caption, format!("glass-panel-{state:?}"), bar)
+        })
+        .collect();
+    let form = panel::reject_form(
+        "gift-cards",
+        field(&fields.reason, "reject-reason", "What is missing?", |f| {
+            &mut f.reason
+        }),
+        button("reject-cancel", "Cancel"),
+        button("reject-send", "Send rejection"),
+        theme,
+    );
+    // Paper puts it after the fourth verdict.
+    panels.insert(
+        4,
+        captioned(
+            "After you press Reject…",
+            "glass-panel-reject-form".to_owned(),
+            form,
+        ),
+    );
     col()
         .px(80.0)
         .pt(64.0)
@@ -549,7 +585,7 @@ pub fn view(scene: Scene, fields: &Fields, cx: &mut Cx<Shell>) -> El {
                 .w_full()
                 .h_full()
                 .child(surface::backdrop(&theme, [width, height]))
-                .child(verdicts(&theme));
+                .child(verdicts(fields, &theme));
         }
         Scene::BurstDetailsFailed => (
             strip(&DETAILS, "Details", true, &theme),

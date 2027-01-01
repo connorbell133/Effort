@@ -186,9 +186,9 @@ Panel:
 - [x] Shell details; a just-started burst (Task and Setup only).
 - [ ] No changes ("None").
 - [x] Details for a working burst, a merge waiting (amber "Open pull request") and merged (purple).
-- [ ] Report with each verdict: not judged, accepted, rejected, no orchestrator, you accepted, you
+- [x] Report with each verdict: not judged, accepted, rejected, no orchestrator, you accepted, you
   rejected.
-- [ ] Orchestrator tabs: Details, Checkouts, Work, Notes.
+- [x] Orchestrator tabs: Details, Checkouts, Work, Notes.
 
 Sidebar:
 
@@ -224,6 +224,7 @@ Burst panel:
     "Reject…" is pressed is not decided, and the tab does not place it.
   - The verdict line alone in a panel, as "Panel · Report, verdict states" draws each of the
     six, is shown by `glass-panel-burst-verdicts` and matches: 69 tall with buttons, 61 without.
+    The form's own panel is there too, after the fourth verdict as in Paper, 380 by 158.
 - A tab that did not load ("Details did not load": the tab strip, then a PanelMessage) is shown
   by `glass-panel-burst-details-failed` and matches, 380 by 166. It needs no assembly of its own.
 - A burst that just started is Burst Details with only its TaskBlock and Setup:
@@ -346,7 +347,7 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | Report body | States, "Panel · Report", the title and every line under it at the same height | glass-panel |
 | Shell details | States, "Panel · other states", "Details for a shell", the label, the command and both buttons at the same offsets | glass-panel |
 | Loading placeholder | States, "Panel · other states", "Details while loading", all ten bars at the same place and size | glass-panel |
-| Reject reason form | States, "Panel · Report, verdict states", "After you press Reject…", 380 by 158, the words, the field and both buttons at the same place | glass-panel |
+| Reject reason form | States, "Panel · Report, verdict states", "After you press Reject…", 380 by 158, the words, the field and both buttons at the same place | glass-panel, glass-panel-burst-verdicts |
 | Changes filter field | States, "Panel · Changes, filter and more menu", "Filter open", the field's box, its text and its clear mark at the same place | glass-panel |
 | Burst Details | States, "Panel · Details, working burst" (380 by 524.5, every line within half a point), "Panel · Details, merge waiting" (380 by 336) and "Panel · Details, merged" (380 by 302), both to the point | glass-panel-burst-details, glass-panel-burst-details-merge-waiting, glass-panel-burst-details-merged |
 | Burst Changes | States, "Panel · Changes", 380 by 427, every line at the same height; "Panel · other states", "Changes with a filter that matches nothing", 380 by 210 | glass-panel-burst-changes, glass-panel-burst-changes-no-match |
