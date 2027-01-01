@@ -68,8 +68,9 @@ These are on the Components, States or Screens pages as plain layers. Each needs
   - Not in Paper: any other markdown (links, code, tables, nested lists), and how the body
     scrolls (the layer is only named "Report, scrolls").
 - [ ] **Loading placeholder**: skeleton bars for a panel section, no words.
-- [ ] **Shell details**: "Command" label, the command in code, and two buttons ("Open
-  localhost:5173", "Stop").
+- [x] **Shell details**: "Command" label, the command in code, and two buttons ("Open
+  localhost:5173", "Stop"). A TaskBlock in code with the buttons 12 under the command.
+  - Not in Paper: a shell with neither button.
 - [x] **Subagent list**: a row per subagent with its model ("Explore checkout routes", "Haiku
   4.5") and a "3 finished" fold. The rows are SidebarRows, which the caller builds; the fold's
   words start under their names.
@@ -315,6 +316,7 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | Setup fold | States, "Panel · Details, working burst", Setup closed; "Panel · other states", "Details for a shell", Setup with its two facts, every line at the same height | glass-panel |
 | TaskBlock | States, "Panel · Details, working burst" (three lines, a two-line finish) and "Panel · other states", "Details for a burst that just started" and "Details for a shell" (code), every line at the same height | glass-panel |
 | Report body | States, "Panel · Report", the title and every line under it at the same height | glass-panel |
+| Shell details | States, "Panel · other states", "Details for a shell", the label, the command and both buttons at the same offsets | glass-panel |
 | Burst Changes | States, "Panel · Changes", 380 by 427, every line at the same height; "Panel · other states", "Changes with a filter that matches nothing", 380 by 210 | glass-panel-burst-changes, glass-panel-burst-changes-no-match |
 | Orchestrator Checkouts | States, "Panel · orchestrator tabs", "Right panel · Checkouts", 380 by 252.5, every line within half a point | glass-panel-effort-checkouts |
 | Orchestrator Work | States, "Panel · orchestrator tabs", "Right panel · Work", 380 by 292, every line within half a point | glass-panel-effort-work |

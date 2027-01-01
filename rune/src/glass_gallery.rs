@@ -2204,6 +2204,24 @@ fn panel_page(theme: &Theme) -> Vec<El> {
                 theme,
             )],
         )]),
+        column(vec![
+            pane(
+                "Shell details",
+                vec![panel::shell_details(
+                    "pnpm dev --port 5173",
+                    Some((
+                        button("g-shell-open", "Open localhost:5173"),
+                        "Open localhost:5173",
+                    )),
+                    Some((button("g-shell-stop", "Stop the shell"), "Stop")),
+                    theme,
+                )],
+            ),
+            pane(
+                "Shell details · no buttons (not in Paper)",
+                vec![panel::shell_details("pnpm test --watch", None, None, theme)],
+            ),
+        ]),
     ]
 }
 
