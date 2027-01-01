@@ -317,6 +317,8 @@ here, also where it differs from a drawing.
 
 - Filter field width: the Changes filter field stays as Paper draws it, as wide as the panel's
   lines, so the text in it starts in line with the text above and below it.
+- A tall single picture: one picture alone is never taller than 60% of the chat that shows.
+  Not built yet: it is built when the real chat is wired, because it needs that height.
 
 ## Checked against Paper
 
@@ -478,7 +480,8 @@ One entry per Paper component, alphabetical.
     the gallery draws the same bars so the two can be compared.
   - Not in Paper: the full-size viewer a click opens. Paper's note says a fit picture is
     never taller than 60% of the window; no drawing shows one that tall, and the component
-    does not know the window, so that limit is not built.
+    does not know the window. The maintainer decided the limit is built when the real chat
+    is wired, which knows the height that shows.
 - [x] **ChatTopBar**: effort / block name with the terminal and panel toggles.
   - States: with effort or without (Team lead); machine name present or absent; terminal button
     shown or hidden; panel toggle lit or not. The `view` switch is retired: do not build it.
