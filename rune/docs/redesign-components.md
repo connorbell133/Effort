@@ -177,14 +177,15 @@ Chat:
 
 Panel:
 
-- [ ] Loading: skeleton bars.
+- [x] Loading: skeleton bars.
 - [x] Did not load: "Details for cart-summary did not load" / "Check that the Effort engine is
   running, then try again." "Try again".
 - [x] Filter matches nothing: "0 of 4 files" / "No changed file matches “README”" / "The filter
   looks at file names and folders." "Clear filter".
 - [ ] Stale data: "GitHub did not answer" "Data is 40m old" "Try again".
-- [ ] Shell details; a just-started burst (Task and Setup only); no changes ("None").
-- [ ] Details for a working burst, a merge waiting (amber "Open pull request") and merged (purple).
+- [x] Shell details; a just-started burst (Task and Setup only).
+- [ ] No changes ("None").
+- [x] Details for a working burst, a merge waiting (amber "Open pull request") and merged (purple).
 - [ ] Report with each verdict: not judged, accepted, rejected, no orchestrator, you accepted, you
   rejected.
 - [ ] Orchestrator tabs: Details, Checkouts, Work, Notes.
@@ -225,8 +226,12 @@ Burst panel:
     six, is shown by `glass-panel-burst-verdicts` and matches: 69 tall with buttons, 61 without.
 - A tab that did not load ("Details did not load": the tab strip, then a PanelMessage) is shown
   by `glass-panel-burst-details-failed` and matches, 380 by 166. It needs no assembly of its own.
-- Not done, each waiting for an unticked item: a tab while loading (Loading placeholder), a
-  shell's Details (Shell details), a burst that just started (TaskBlock, Setup fold).
+- A burst that just started is Burst Details with only its TaskBlock and Setup:
+  `glass-panel-burst-details-started`, 380 by 211, to the point.
+- A tab while loading is the tab strip, then the Loading placeholder:
+  `glass-panel-burst-details-loading`, 380 by 326, every bar to the point. It needs no assembly
+  of its own.
+- [x] **Shell Details**: Shell details, then Setup without a fold.
 
 Orchestrator panel:
 
@@ -346,6 +351,7 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | Burst Details | States, "Panel · Details, working burst" (380 by 524.5, every line within half a point), "Panel · Details, merge waiting" (380 by 336) and "Panel · Details, merged" (380 by 302), both to the point | glass-panel-burst-details, glass-panel-burst-details-merge-waiting, glass-panel-burst-details-merged |
 | Burst Changes | States, "Panel · Changes", 380 by 427, every line at the same height; "Panel · other states", "Changes with a filter that matches nothing", 380 by 210 | glass-panel-burst-changes, glass-panel-burst-changes-no-match |
 | Burst Report | States, "Panel · Report", 380 by 648.5, every line within half a point | glass-panel-burst-report |
+| Shell Details | States, "Panel · other states", "Details for a shell", 380 by 281, every line to the point | glass-panel-shell-details |
 | Orchestrator Details | States, "Panel · orchestrator tabs", "Right panel · Details, the orchestrator's own block", 380 by 320.5, every line within half a point | glass-panel-effort-details |
 | Orchestrator Checkouts | States, "Panel · orchestrator tabs", "Right panel · Checkouts", 380 by 252.5, every line within half a point | glass-panel-effort-checkouts |
 | Orchestrator Notes | States, "Panel · orchestrator tabs", "Right panel · Notes and handoff", 380 by 305, every line within half a point | glass-panel-effort-notes |

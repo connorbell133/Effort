@@ -34,6 +34,12 @@ pub enum Scene {
     BurstDetailsMergeWaiting,
     /// "Panel · Details, merged".
     BurstDetailsMerged,
+    /// "Panel · other states", "Details for a burst that just started".
+    BurstDetailsStarted,
+    /// "Panel · other states", "Details while loading".
+    BurstDetailsLoading,
+    /// "Panel · other states", "Details for a shell".
+    ShellDetails,
     /// "Panel · other states", "Details did not load".
     BurstDetailsFailed,
     /// "Panel · Report, verdict states", without the reject reason form.
@@ -603,6 +609,34 @@ pub fn view(scene: Scene, fields: &Fields, cx: &mut Cx<Shell>) -> El {
                 &theme,
             ),
         ),
+        Scene::BurstDetailsStarted => (
+            strip(&DETAILS, "Details", true, &theme),
+            burst_details(
+                "Add promo codes to checkout: one code per order, checked against the \
+                 promotions service.",
+                DONE_WHEN,
+                None,
+                false,
+                &theme,
+            ),
+        ),
+        Scene::BurstDetailsLoading => (
+            strip(&DETAILS, "Details", true, &theme),
+            vec![panel::loading_placeholder(&theme)],
+        ),
+        Scene::ShellDetails => (
+            strip(&DETAILS, "Details", true, &theme),
+            tabs::shell(
+                tabs::Shell {
+                    command: "pnpm dev --port 5173",
+                    open: Some((button("open", "Open localhost:5173"), "Open localhost:5173")),
+                    stop: Some((button("stop", "Stop"), "Stop")),
+                    started_by: "payment-form",
+                    folder: "~/dev/storefront/.worktrees/payment-form",
+                },
+                &theme,
+            ),
+        ),
         Scene::BurstChanges => (
             strip(&CHANGES, "Changes", true, &theme),
             burst_changes(&theme),
@@ -649,6 +683,9 @@ mod tests {
             (Scene::BurstReport, 648.5),
             (Scene::BurstChangesNoMatch, 210.0),
             (Scene::BurstDetailsFailed, 166.0),
+            (Scene::BurstDetailsStarted, 211.0),
+            (Scene::BurstDetailsLoading, 326.0),
+            (Scene::ShellDetails, 281.0),
             (Scene::EffortDetails, 320.5),
             (Scene::EffortCheckouts, 252.5),
             (Scene::EffortWork, 292.0),
